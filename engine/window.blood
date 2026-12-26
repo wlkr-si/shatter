@@ -304,15 +304,20 @@ priv fn act(door: str, step: Step) needs { World } fails { WindowError } {
 }
 
 priv fn Step.read(line: str) -> Step fails { WindowError } {
+    if line.starts_with("type ") && line.len() > 5 { return .Type { text: line[5..line.len()].clone() } }
     let words = line.trim()
     let cut = words.find(" ") ?? words.len()
     let rest = words[cut..words.len()].trim()
+    if rest.is_empty() { fail WindowError { why: "Give a window action and its value.", code: "usage" } }
     match words[0..cut] {
         "click" | "double-click" | "drag" => pointer_step(words[0..cut], rest)?,
-        "show" => .Show { page: rest },
+        "show" => .Show { page: page_named(rest)? },
         "press" => .Press { target: rest },
         "type" => .Type { text: rest },
-        "key" => .Key { chord: rest },
+        "key" => {
+            let _ = chord(rest)?
+            .Key { chord: rest }
+        }
         "scroll" => .Scroll { by: std.num.parse_f64(rest) ?? { fail WindowError { code: "usage", why: "Scroll by a number of points." } } },
         "wait" => .Wait { text: rest },
         other => fail WindowError { why: "A step starts with show, press, click, double-click, drag, type, key, scroll or wait, not '$other'.", code: "usage" },
@@ -336,6 +341,9 @@ priv fn pointer_step(kind: str, rest: str) -> Step fails { WindowError } {
 
 priv fn clear_way(path: str, replace: bool) needs { World } fails { WindowError } {
     if !path.starts_with("/") || !path.ends_with(".png") { fail WindowError { why: "Give an absolute path ending in .png.", code: "usage" } }
+    if shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path) ?? path) {
+        fail WindowError { why: "Save this picture through the Shatter command." }
+    }
     let kind = try { std.sys.Fs.lstat(path)?.kind } catch { std.sys.IoError { .. } => return }
     if !replace || !(kind is .File) { fail WindowError { why: "Choose another name or add --replace.", code: "conflict" } }
 }
@@ -438,11 +446,15 @@ priv struct Shoot {
     replace: bool
 }
 
-priv fn offscreen(shot: Shoot) -> (Picture, str) needs { World } fails { WindowError } {
+priv fn actions(shot: Shoot) -> Vec<Step> fails { WindowError } {
     let steps: Vec<Step> = []
     if !shot.page.is_empty() { steps.push(.Show { page: page_named(shot.page)? }) }
     for line in shot.steps { steps.push(Step.read(line)?) }
     if !shot.theme.is_empty() && shot.theme != "light" && shot.theme != "dark" { fail WindowError { why: "theme is light or dark, not '${shot.theme}'.", code: "usage" } }
+    steps
+}
+
+priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World } fails { WindowError } {
     let app = window_bundle()?
     if !shot.path.is_empty() { clear_way(shot.path, shot.replace)? }
     let root = home()
@@ -534,8 +546,9 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
             }
             let steps = std.json.decode<Vec<str>>(std.json.encode(shatter.field(request, "steps"))) ?? []
             let shot = Shoot { path, page, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace }
+            let actions = actions(shot)?
             if dry { return unchanged }
-            let (pic, outline) = offscreen(shot)?
+            let (pic, outline) = offscreen(shot, actions)?
             if replace && !target.is_empty() { std.sys.Fs.rename(shot.path, target)? }
             pic.path = target
             let result = shatter.put(std.json.encode(pic), "changed", std.json.encode(!pic.path.is_empty() || !shot.steps.is_empty()))

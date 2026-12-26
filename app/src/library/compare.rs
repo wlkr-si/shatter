@@ -163,7 +163,14 @@ fn picture(k: Look, l: &Library, image: &Image, r: &Review, side: usize, size: [
     let target = &r.reply["changes"][r.step][if side == 0 { "left" } else { "right" }];
     let value = |key: &str| target[key].as_f64().unwrap_or_default() as f32;
     let (x, y, bw, bh) = (value("x"), value("y"), value("w"), value("h"));
-    let detail = bw > 0. && bw < iw * 0.45 && bh < ih * 0.35 && h > 260.;
+    let present = &r.reply["changes"][r.step][if side == 0 { "right" } else { "left" }];
+    let detail_size = if bh == 0. {
+        [present["w"].as_f64().unwrap_or_default() as f32, present["h"].as_f64().unwrap_or_default() as f32]
+    } else {
+        [bw, bh]
+    };
+    let [detail_width, detail_height] = detail_size;
+    let detail = bw > 0. && detail_width < iw * 0.45 && detail_height < ih * 0.35 && h > 260.;
     let strip = if detail { (h * 0.27).min(152.) } else { 0. };
     let area = h - strip;
     let scale = ((half - 20.) / iw).min((area - 20.) / ih).max(0.001);
@@ -171,7 +178,11 @@ fn picture(k: Look, l: &Library, image: &Image, r: &Review, side: usize, size: [
     let py = (area - ih * scale) / 2.;
     let frame = el().absolute(px, py).size(iw * scale, ih * scale).role("image").label(if side == 0 { "Before" } else { "After" });
     let mut panel = panel.child(l.paint(frame, image, k));
-    if bw > 0. {
+    if bw > 0. && bh == 0. {
+        let gap = el().absolute(px + x * scale - 5., py + y * scale - 2.).size(bw * scale + 10., 4.).fill(k.page)
+            .child(el().absolute(0., 1.).size(bw * scale + 10., 2.).fill(k.focus)).inert();
+        panel = panel.child(gap);
+    } else if bw > 0. {
         let border = el()
             .absolute(px + x * scale - 5., py + y * scale - 5.)
             .size(bw * scale + 10., bh * scale + 10.)
@@ -182,7 +193,7 @@ fn picture(k: Look, l: &Library, image: &Image, r: &Review, side: usize, size: [
         panel = panel.child(border);
     }
     if detail {
-        let zoom = ((half - 36.) / bw).min((strip - 32.) / bh).min(2.25).max(scale);
+        let zoom = ((half - 36.) / detail_width).min((strip - 32.) / detail_height).min(2.25).max(scale);
         let left = (half / 2. - (x + bw / 2.) * zoom).clamp((half - iw * zoom).min(0.), 0.);
         let top = (strip / 2. - (y + bh / 2.) * zoom).clamp((strip - ih * zoom).min(0.), 0.);
         let enlarged = el().absolute(left, top).size(iw * zoom, ih * zoom);

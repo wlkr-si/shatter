@@ -267,11 +267,14 @@ priv fn motion_summary(dx: i64, dy: i64) -> str {
     "Moved ${std.text.join(parts, " and ")}"
 }
 
+priv fn reading_box(line: shatter.ReadLine) -> shatter.PickBox {
+    shatter.PickBox { x: line.x, y: line.y, w: line.w, h: line.h }
+}
+
 priv fn changed_line(page: shatter.Reading, box: shatter.PickBox) -> Option<shatter.ReadLine> {
     let result: Option<shatter.ReadLine> = .None
     for line in page.lines {
-        let area = shatter.PickBox { x: line.x, y: line.y, w: line.w, h: line.h }
-        if !change_intersects(area, box) { continue }
+        if !change_intersects(reading_box(line), box) { continue }
         if result.is_some() || line.confidence < 0.5 || line.text.is_empty() || line.text.len() > 64 { return .None }
         result = .Some(line.clone())
     }
@@ -295,43 +298,124 @@ priv fn total_amount(line: str) -> str {
     value.clone()
 }
 
-priv fn describe_text(mut changes: Vec<PictureChange>, left: str, right: str) -> str needs { World } {
+priv fn clear_reading(line: shatter.ReadLine, review: Vec<shatter.PickBox>) -> bool {
+    line.confidence >= 0.9 && !line.corrected && line.turn == 0 &&
+        !review.any({ box => change_intersects(reading_box(line), box) })
+}
+
+priv fn clock_reading(text: str) -> bool {
+    let parts = text.split(":")
+    if parts.len() != 2 || parts[0].len() != 2 || parts[1].len() != 2 { return false }
+    (std.num.parse_u64(parts[0]) ?? 24) < 24 && (std.num.parse_u64(parts[1]) ?? 60) < 60
+}
+
+priv fn text_change(mut item: PictureChange, one: shatter.ReadLine, two: shatter.ReadLine, sure: bool) {
+    let old = one.text
+    let fresh = two.text
+    let amount = total_amount(old)
+    let new_amount = total_amount(fresh)
+    let states: Vec<str> = ["Active", "Approved", "Canceled", "Closed", "Complete", "Completed", "Disabled", "Done", "Enabled", "Failed", "Inactive", "Off", "On", "Open", "Paid", "Paused", "Pending", "Ready", "Rejected", "Running", "Sent", "Unpaid"]
+    item.kind = "text"
+    item.summary = if !sure { "Text may have changed" }
+        else if !amount.is_empty() && !new_amount.is_empty() {
+            item.left = reading_box(one)
+            item.right = reading_box(two)
+            "Total changed from $amount to $new_amount"
+        } else if states.contains(old) && states.contains(fresh) { "Changed from $old to $fresh" }
+        else if clock_reading(old) && clock_reading(fresh) { "Time changed" }
+        else { "Text changed" }
+}
+
+priv fn name_row(mut item: PictureChange, present: shatter.Reading, absent: shatter.Reading, review: Vec<shatter.PickBox>) {
+    let added = item.kind == "added"
+    let row = if added { item.right } else { item.left }
+    let gap = if added { item.left } else { item.right }
+    let label: Option<shatter.ReadLine> = .None
+    for line in present.lines {
+        if !change_intersects(reading_box(line), row) { continue }
+        if label is .Some(first) {
+            if (line.y - first.y).abs() >= std.num.max(line.h, first.h) { return }
+            if line.x >= first.x { continue }
+        }
+        label = .Some(line.clone())
+    }
+    let .Some(line) = label else { return }
+    if gap.y <= line.h || !clear_reading(line, review) || line.text.is_empty() || line.text.len() > 64 ||
+        absent.lines.any({ other => other.text == line.text }) { return }
+    let upper = -1
+    let lower = absent.h
+    for other in absent.lines {
+        if (other.x - line.x).abs() > line.h || other.turn != 0 { continue }
+        if other.y + other.h <= line.y - line.h / 2 { upper = std.num.max(upper, other.y + other.h) }
+        else { lower = std.num.min(lower, other.y) }
+    }
+    if upper < 0 || lower == absent.h || lower <= upper || lower - upper > line.h * 4 { return }
+    gap.y = (upper + lower) / 2
+    if added { item.left = gap } else { item.right = gap }
+    let text = line.text
+    item.summary = if added { "Row added: $text" } else { "Row removed: $text" }
+}
+
+priv fn inside_reading(inner: shatter.PickBox, line: shatter.ReadLine) -> bool {
+    inner.x >= line.x - 12 && inner.y >= line.y - 12 &&
+        inner.x + inner.w <= line.x + line.w + 12 && inner.y + inner.h <= line.y + line.h + 12
+}
+
+priv fn describe_text(mut changes: Vec<PictureChange>, left: str, right: str, theme: bool) -> str needs { World } {
     let before = look_read(left, "{}")
     let .Ok(a) = try std.json.decode<shatter.Reading>(before) else { return "unavailable" }
     let after = look_read(right, "{}")
     let .Ok(b) = try std.json.decode<shatter.Reading>(after) else { return "unavailable" }
+    if a.incomplete || b.incomplete { return "unavailable" }
+    let reviews: Vec<Vec<shatter.PickBox>> = []
     for page in [before, after] {
         let scan = shatter.look_private(page)
         if shatter.flag(scan, "truncated") || shatter.field(scan, "private").len() != 0 { return "private" }
+        let spots = shatter.field(scan, "review")
+        reviews.push(std.json.decode<Vec<shatter.PickBox>>(spots.encode()) ?? [])
     }
+    let text_pairs: Vec<PictureChange> = []
     for item in mut changes {
+        if item.kind == "added" || item.kind == "removed" {
+            if item.kind == "added" { name_row(mut item, b, a, reviews[1]) } else { name_row(mut item, a, b, reviews[0]) }
+            continue
+        }
         if item.kind != "area" { continue }
         let .Some(one) = changed_line(a, item.left) else { continue }
         let .Some(two) = changed_line(b, item.right) else { continue }
-        let old = one.text
-        let fresh = two.text
-        if old == fresh {
-            let dx = two.x - one.x
-            let dy = two.y - one.y
-            if a.w == b.w && a.h == b.h && (dx.abs() >= 5 || dy.abs() >= 5) && (one.w - two.w).abs() < 4 && (one.h - two.h).abs() < 4 {
-                item.kind = "moved"
-                item.summary = motion_summary(if dx.abs() < 4 { 0 } else { dx }, if dy.abs() < 4 { 0 } else { dy })
-            }
-            continue
+        if one.text == two.text { continue }
+        let sure = clear_reading(one, reviews[0]) && clear_reading(two, reviews[1])
+        text_change(mut item, one, two, sure)
+        if sure && (one.x - two.x).abs() <= 4 && (one.y - two.y).abs() <= 4 {
+            text_pairs.push(item.clone())
         }
-        let amount = total_amount(old)
-        let new_amount = total_amount(fresh)
-        let states: Vec<str> = ["Active", "Approved", "Canceled", "Closed", "Complete", "Completed", "Disabled", "Done", "Enabled", "Failed", "Inactive", "Off", "On", "Open", "Paid", "Paused", "Pending", "Ready", "Rejected", "Running", "Sent", "Unpaid"]
-        item.kind = "text"
-        item.summary = if !amount.is_empty() && !new_amount.is_empty() {
-            item.left = shatter.PickBox { x: one.x, y: one.y, w: one.w, h: one.h }
-            item.right = shatter.PickBox { x: two.x, y: two.y, w: two.w, h: two.h }
-            "Total changed from $amount to $new_amount"
-        } else if states.contains(old) && states.contains(fresh) {
-            "Changed from $old to $fresh"
-        } else if old.contains(":") && fresh.contains(":") && old.len() <= 6 && fresh.len() <= 6 {
-            "Time changed"
-        } else { "Text changed" }
+    }
+    if !text_pairs.is_empty() {
+        let i = changes.len()
+        while i > 0 {
+            i -= 1
+            let item = changes[i]
+            if item.kind != "moved" { continue }
+            let .Some(one) = changed_line(a, item.left) else { continue }
+            let .Some(two) = changed_line(b, item.right) else { continue }
+            if one.text == two.text || !inside_reading(item.left, one) || !inside_reading(item.right, two) { continue }
+            if text_pairs.any({ pair => change_intersects(pair.left, reading_box(one)) && change_intersects(pair.right, reading_box(two)) }) {
+                let fallback = item.clone()
+                let _ = changes.remove(i) ?? fallback
+            }
+        }
+    }
+    if theme {
+        for one in a.lines {
+            if changes.len() > 64 { break }
+            let box = reading_box(one)
+            let .Some(two) = changed_line(b, box) else { continue }
+            if one.text == two.text || !clear_reading(one, reviews[0]) || !clear_reading(two, reviews[1]) ||
+                (one.x - two.x).abs() > 4 || (one.y - two.y).abs() > 4 { continue }
+            let item = PictureChange { kind: "text", summary: "", left: box, right: reading_box(two) }
+            text_change(mut item, one, two, true)
+            changes.push(item)
+        }
     }
     "estimate"
 }
@@ -372,13 +456,16 @@ priv fn explain_changes(result: str, left: str, right: str, read: bool) -> str n
         let single = band.h * 3 < dy.abs() * 2 && band.h * 3 >= dy.abs() && (band.y - top).abs() < 14
         let summary = if dy > 0 { if single { "Row added" } else { "Content entered view" } }
             else { if single { "Row removed" } else { "Content left view" } }
-        changes.push(PictureChange { kind: if dy > 0 { "added" } else { "removed" }, left: band, right: band, summary })
+        let gap = shatter.PickBox { x: band.x, y: top, w: band.w }
+        changes.push(PictureChange { kind: if dy > 0 { "added" } else { "removed" },
+            left: if dy > 0 { gap } else { band }, right: if dy > 0 { band } else { gap }, summary })
     }
     if moved.valid() {
         changes.push(PictureChange { kind: "moved", left: moved, right: moved_box(moved, dx, dy), summary: motion_summary(dx, dy) })
     }
     let areas = shatter.changed_areas(remainder)
     let truncated = changes.len() + areas.len() > 64
+    let theme = false
     for area in areas {
         if changes.len() == 64 { break }
         let before = if scaled { projected_box(area, first, base) } else { area }
@@ -392,23 +479,30 @@ priv fn explain_changes(result: str, left: str, right: str, read: bool) -> str n
         if area.w <= 3 && area.h >= 8 && area.h <= 90 {
             kind = "line"
             summary = "Thin vertical line changed"
-        } else if areas.len() == 1 && residual * 100 > (area.w * area.h).to_u64() * 82 {
+        } else if option_count(result, "largest", 0) <= 12 && residual > 0 {
+            summary = "Small pixel differences"
+        } else if !band.valid() && areas.len() == 1 && residual * 100 > (area.w * area.h).to_u64() * 82 {
             let brightness = shatter.field(result, "brightness").as_i64() ?? 0
             kind = "color"
-            summary = if area == base && brightness.abs() > 300 {
+            theme = area == base && first == last && brightness.abs() > 300
+            summary = if theme {
                 if brightness < 0 { "Light background became dark" } else { "Dark background became light" }
             } else { "Color changed" }
         }
         changes.push(PictureChange { kind, summary, left: before, right: after })
     }
     if changes.is_empty() && soft == 0 && option_count(result, "different", 0) > 0 {
-        changes.push(PictureChange { kind: "color", summary: "Color precision changed", left: first, right: last })
+        changes.push(PictureChange { kind: "area", summary: "Pixels differ", left: first, right: last })
     }
-    let ocr = if read && changes.any({ change => change.kind == "area" }) { describe_text(mut changes, left, right) } else { "off" }
-    let answer = "{\"changes\":${std.json.encode(changes)},\"smoothed\":$soft,\"residual\":$residual,\"alignment\":{\"dx\":$dx,\"dy\":$dy,\"scaled\":$scaled},\"ocr\":${shatter.quote(ocr)}}"
+    let ocr = if read && (theme || changes.any({ change => change.kind == "area" || change.kind == "added" || change.kind == "removed" })) {
+        describe_text(mut changes, left, right, theme)
+    } else { "off" }
+    let count = std.num.min(64, changes.len())
+    truncated = truncated || changes.len() > count
+    let answer = "{\"changes\":${std.json.encode(changes.slice(0, count))},\"smoothed\":$soft,\"residual\":$residual,\"alignment\":{\"dx\":$dx,\"dy\":$dy,\"scaled\":$scaled},\"ocr\":${shatter.quote(ocr)}}"
     if changes.is_empty() {
         let note = if option_count(result, "pixels", 0) == 0 { "No pixels were compared" }
-            else if soft > 0 { "Only edge smoothing changed" } else { "No differences found" }
+            else if soft > 0 { "Pixels differ near edges" } else { "No differences found" }
         answer = shatter.put_text(answer, "note", note)
     }
     if truncated { shatter.put(answer, "truncated", "true") } else { answer }

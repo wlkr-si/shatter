@@ -274,6 +274,19 @@ static Offset PictureOffset(const uint32_t *a, const uint32_t *b, size_t stride,
   int margin = best.box.size.width > w*0.4 ? 20 : 6;
   best.box = whole ? overlap : CGRectIntersection(CGRectInset(best.box, -margin, -6), overlap);
   if (!whole && (!best.dx || !best.dy)) best.box = ExtendMotion(best,a,b,(int)stride,w,h,excluded);
+  if (!whole) {
+    size_t fixed = 0, shifted = 0;
+    int offset = best.dy*(int)stride+best.dx;
+    for (int y = CGRectGetMinY(best.box); y < CGRectGetMaxY(best.box); y++) {
+      for (int x = CGRectGetMinX(best.box); x < CGRectGetMaxX(best.box); x++) {
+        int p = y*(int)stride+x;
+        if (excluded && (excluded[p] || excluded[p+offset])) continue;
+        fixed += a[p] != b[p];
+        shifted += a[p] != b[p+offset];
+      }
+    }
+    if (shifted*2 >= fixed) return (Offset){0};
+  }
   return best;
 }
 
@@ -358,7 +371,7 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
   NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
   Extent *bounds = cells.mutableBytes;
   size_t soft = 0, residual = 0;
-  int radius = scaled ? 2 : 1;
+  int radius = scaled ? 2 : 1, largest = 0;
   for (int y = 0; y < h; y++) {
     for (int x = 0; x < w; x++) {
       BOOL moved = delta.count && CGRectContainsPoint(from, CGPointMake(x,y));
@@ -368,7 +381,8 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
       if (excluded && (excluded[y*stride+x] || excluded[v*stride+u])) continue;
       const uint32_t *p = a+y*sa+x, *q = b+v*sb+u;
       if (arrived && !moved) q = &bgA;
-      BOOL revealed = !entire && moved && !arrived && PixelDistance(b[y*sb+x],bgB) > tolerance;
+      int exposed = !entire && moved && !arrived ? PixelDistance(b[y*sb+x],bgB) : 0;
+      BOOL revealed = exposed > tolerance;
       if (!revealed && *p == *q) continue;
       int d = PixelDistance(*p,*q);
       if (!revealed && d <= tolerance) continue;
@@ -380,6 +394,7 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
         continue;
       }
       IncludePixel(&bounds[(y/step)*cols+x/step], x, y);
+      largest = MAX(largest,MAX(d,exposed));
       residual++;
     }
   }
@@ -392,7 +407,7 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
   for (int i = 0; i < 3; i++) brightness += ((const uint8_t *)b)[i] - ((const uint8_t *)a)[i];
   if (small) CGContextRelease(small);
   return @{@"brightness":@(brightness), @"motion":PixelBox(from), @"dx":@(delta.dx), @"dy":@(delta.dy), @"scaled":@(scaled),
-           @"smoothed":@(soft), @"residual":@(residual), @"tiles":tiles};
+           @"smoothed":@(soft), @"residual":@(residual), @"largest":@(largest), @"tiles":tiles};
 }
 
 static void ComparisonTitle(CGContextRef c, NSString *title, CGFloat x, CGFloat y, CGFloat size, BOOL bright) {
@@ -440,11 +455,20 @@ static NSDictionary *ComparisonReport(CGImageRef a, CGImageRef b, NSDictionary *
       CGRect box = ShatterRect(item[side ? @"right" : @"left"]);
       CGRect r = CGRectMake(frame.origin.x + box.origin.x*ratio, CGRectGetMaxY(frame)-CGRectGetMaxY(box)*ratio,
                             box.size.width*ratio, box.size.height*ratio);
-      r = CGRectInset(r,-4*unit,-4*unit);
+      BOOL gapMarker = box.size.height == 0;
+      r = CGRectInset(r,-4*unit,gapMarker ? 0 : -4*unit);
       CGContextSetRGBStrokeColor(c,0,0,0,0.85);
-      CGContextStrokeRectWithWidth(c,r,4*unit);
-      CGContextSetRGBStrokeColor(c,0.2,0.95,0.51,1);
-      CGContextStrokeRectWithWidth(c,r,2*unit);
+      if (gapMarker) {
+        CGRect line = CGRectInset(r,0,-2*unit);
+        CGContextSetRGBFillColor(c,0,0,0,0.85);
+        CGContextFillRect(c,line);
+        CGContextSetRGBFillColor(c,0.2,0.95,0.51,1);
+        CGContextFillRect(c,CGRectInset(line,0,unit));
+      } else {
+        CGContextStrokeRectWithWidth(c,r,4*unit);
+        CGContextSetRGBStrokeColor(c,0.2,0.95,0.51,1);
+        CGContextStrokeRectWithWidth(c,r,2*unit);
+      }
       CGPoint point = CGPointZero;
       for (int i = 0; i < 4; i++) {
         point.x = i < 2 ? MAX(edge-6*unit,r.origin.x-11*unit) : MIN(edge+panel+6*unit,CGRectGetMaxX(r)+11*unit);

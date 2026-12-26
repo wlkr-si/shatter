@@ -121,18 +121,154 @@ NSDictionary *ShatterPictureOptions(NSDictionary *input, BOOL thumb, ShatterErro
   return options;
 }
 
-static CGImageSourceRef OpenPicture(NSString *path, ShatterError error) {
-  if (!ShatterPath(path)) {
-    *error = ShatterRefusal(@"usage", @"Give the path of a picture.");
-    return NULL;
+NSData *ShatterReadMedia(NSString *path, NSUInteger megabytes, ShatterError error) {
+  if (!ShatterPath(path) || !path.isAbsolutePath) return ShatterFail(error, @"usage", @"Give an absolute file path.");
+  int fd = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) {
+    if (errno == ENOENT) return ShatterFail(error, @"not-found", @"The file was not found.");
+    if (errno == EACCES || errno == EPERM) return ShatterFail(error, @"permission", @"Check access to the file.");
+    return ShatterFail(error, @"refused", @"Choose a readable regular file.");
   }
-  if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
-    *error = ShatterRefusal(@"not-found", @"The picture was not found.");
-    return NULL;
-  }
-  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
-  if (!source) *error = ShatterRefusal(@"failed", @"ImageIO could not open this picture.");
+  NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+  struct stat before, after;
+  if (fstat(fd, &before) || !S_ISREG(before.st_mode) || before.st_size <= 0)
+    return ShatterFail(error, @"refused", @"Choose a nonempty regular file.");
+  if ((uint64_t)before.st_size > megabytes * 1048576)
+    return ShatterFail(error, @"refused", [NSString stringWithFormat:@"Choose a file up to %lu MiB.", (unsigned long)megabytes]);
+  NSData *source = [file readDataUpToLength:(NSUInteger)before.st_size + 1 error:nil];
+  if (!source || fstat(file.fileDescriptor, &after)) return ShatterFail(error, @"failed", @"Could not read the file.");
+  if (source.length != (NSUInteger)before.st_size || before.st_size != after.st_size ||
+      before.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec || before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec)
+    return ShatterFail(error, @"conflict", @"The file changed while Shatter was reading it.");
   return source;
+}
+
+static NSString *AnimationDictionary(NSString *type);
+
+BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error) {
+  size_t count = source ? CGImageSourceGetCount(source) : 0;
+  if (!count || CGImageSourceGetStatus(source) != kCGImageStatusComplete) {
+    ShatterFail(error, @"refused", @"Choose a complete, readable picture.");
+    return NO;
+  }
+  if (count > 20000) {
+    ShatterFail(error, @"refused", @"Choose a picture with at most 20,000 frames.");
+    return NO;
+  }
+  NSString *animation = count > 1 ? AnimationDictionary((__bridge NSString *)CGImageSourceGetType(source)) : nil;
+  uint64_t remaining = 2147483648ULL;
+  double elapsed = 0;
+  for (size_t i = 0; i < count; i++) @autoreleasepool {
+    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, i, NULL));
+    uint64_t w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedLongLongValue];
+    uint64_t h = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedLongLongValue];
+    if (!w || !h || w > 131072 || h > 131072 || w * h > 134217728) {
+      ShatterFail(error, @"refused", @"Choose a readable picture up to 128 megapixels and 131072 pixels per side.");
+      return NO;
+    }
+    if (w * h > remaining || (animation && w * h > 32000000)) {
+      ShatterFail(error, @"refused", @"Use fewer or smaller frames. An animation frame can have up to 32 million pixels.");
+      return NO;
+    }
+    remaining -= w * h;
+    if (animation) {
+      NSDictionary *timing = info[animation];
+      double delay = [timing[@"UnclampedDelayTime"] doubleValue];
+      if (!(delay > 0)) delay = [timing[@"DelayTime"] doubleValue];
+      elapsed += delay > 0 ? delay : .1;
+      if (!isfinite(delay) || elapsed > 3600.000001) {
+        ShatterFail(error, @"refused", @"Choose an animation lasting at most one hour.");
+        return NO;
+      }
+    }
+  }
+  return YES;
+}
+
+static BOOL CompletePicture(NSData *data, NSString *type) {
+  const uint8_t *p = data.bytes;
+  NSUInteger n = data.length;
+  if ([type isEqual:UTTypePNG.identifier]) {
+    for (NSUInteger i = 8; i + 12 <= n;) {
+      uint32_t size = OSReadBigInt32(p, i);
+      if (size > n - i - 12) return NO;
+      if (!memcmp(p + i + 4, "IEND", 4)) return !size;
+      i += 12ULL + size;
+    }
+    return NO;
+  }
+  if ([type isEqual:UTTypeJPEG.identifier]) {
+    for (NSUInteger i = n; i > 1; i--) if (p[i-1] == 0xd9 && p[i-2] == 0xff) return YES;
+    return NO;
+  }
+  if ([type isEqual:UTTypeGIF.identifier]) return n && p[n-1] == 0x3b;
+  if ([type isEqual:UTTypeWebP.identifier]) return n >= 12 && OSReadLittleInt32(p, 4) <= n - 8;
+  return YES;
+}
+
+CGImageSourceRef ShatterOpenPicture(NSString *path, NSData **bytes, ShatterError error) {
+  NSData *data = ShatterReadMedia(path, 512, error);
+  if (!data) return NULL;
+  CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+  if (!ShatterPictureFits(source, error)) {
+    if (source) CFRelease(source);
+    return NULL;
+  }
+  if (!CompletePicture(data, (__bridge NSString *)CGImageSourceGetType(source))) {
+    CFRelease(source);
+    ShatterFail(error, @"refused", @"The picture is incomplete. Choose a complete file.");
+    return NULL;
+  }
+  if (bytes) *bytes = data;
+  return source;
+}
+
+CIImage *ShatterReadImage(NSString *path, NSString *code, NSString *message, ShatterError error) {
+  CGImageSourceRef source = ShatterOpenPicture(path, NULL, error);
+  if (!source) return nil;
+  NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+  int orientation = [info[(__bridge NSString *)kCGImagePropertyOrientation] intValue];
+  CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+  CFRelease(source);
+  if (!image) return ShatterFail(error, code, message);
+  CIImage *pixels = [CIImage imageWithCGImage:image];
+  CGImageRelease(image);
+  return orientation >= 2 && orientation <= 8 ? [pixels imageByApplyingOrientation:orientation] : pixels;
+}
+
+BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWritingOptions mode, ShatterError error) {
+  if (!data.length || data.length > 512 * 1048576) {
+    ShatterFail(error, @"refused", @"Choose a smaller output. The file must contain data and fit in 512 MiB.");
+    return NO;
+  }
+  if (!(mode & NSDataWritingWithoutOverwriting)) {
+    NSError *cause = nil;
+    if ([data writeToFile:path options:NSDataWritingAtomic error:&cause]) return YES;
+    *error = cause;
+    return NO;
+  }
+  NSString *stage = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:
+      [@".shatter-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+  int fd = open(stage.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  if (fd < 0) {
+    ShatterFail(error, @"failed", @"Could not stage the file. Check the output folder.");
+    return NO;
+  }
+  NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+  BOOL published = NO;
+  @try {
+    if (![file writeData:data error:nil] || ![file closeAndReturnError:nil]) {
+      ShatterFail(error, @"failed", @"Could not finish the file. Check free disk space.");
+      return NO;
+    }
+    published = renamex_np(stage.fileSystemRepresentation, path.fileSystemRepresentation, RENAME_EXCL) == 0;
+    if (published) return YES;
+    if (errno == EEXIST) ShatterFail(error, @"conflict", @"Choose a new output path.");
+    else ShatterFail(error, @"failed", @"Could not save the file. Check the output folder.");
+    return NO;
+  } @finally {
+    if (!published) unlink(stage.fileSystemRepresentation);
+  }
 }
 
 static NSDictionary *PictureInfo(CGImageSourceRef source, ShatterError error) {
@@ -152,7 +288,7 @@ static NSDictionary *PictureInfo(CGImageSourceRef source, ShatterError error) {
 
 static CGImageRef Decode(CGImageSourceRef source, NSInteger limit, ShatterError error) {
   NSDictionary *info = PictureInfo(source, error);
-  if (!info || !ShatterPictureFits(source, error)) return NULL;
+  if (!info) return NULL;
   NSInteger w = [info[@"w"] integerValue], h = [info[@"h"] integerValue];
   double ratio = limit ? MIN(1, limit / (double)MAX(w, h)) : 1;
   if (limit < 0 || ceil(w * ratio) * ceil(h * ratio) > 134217728) {
@@ -699,6 +835,8 @@ static NSData *AtSize(CGImageRef image, size_t side, NSDictionary *options, doub
 static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictionary *options, ShatterError error) {
   if (!image) return ShatterFail(error, @"failed", @"Could not read the picture pixels.");
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  if (!w || !h || w > 131072 || h > 131072 || w * h > 134217728)
+    return ShatterFail(error, @"refused", @"Choose an output up to 128 megapixels and 131072 pixels per side.");
   size_t longest = MAX(w, h), side = longest;
   NSString *format = options[@"format"];
   if (ShatterDisplayP3(CGImageGetColorSpace(image)) &&
@@ -875,7 +1013,17 @@ NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, 
   if (!w || !h || w > 8192 || h > 8192 || w * h > 12000000 || times.count < 3 || times.count > 1801)
     return ShatterFail(error, @"refused", @"Use a shorter clip or smaller frames.");
   NSUInteger budget = [options[@"max_bytes"] unsignedIntegerValue];
+  if (times.firstObject.doubleValue != 0 || times.lastObject.doubleValue > 3600000)
+    return ShatterFail(error, @"refused", @"Choose an animation lasting at most one hour.");
+  for (NSUInteger i = 1; i < times.count; i++) {
+    if (!IntegerOption(times[i], 1, 3600000) || times[i].integerValue <= times[i-1].integerValue)
+      return ShatterFail(error, @"refused", @"Choose frames with increasing times.");
+  }
   NSUInteger count = times.count - 1;
+  if (!budget && w * h * count > 240000000)
+    return ShatterFail(error, @"refused", @"Use a shorter clip, fewer frames or a smaller width.");
+  if ([input[@"dry"] boolValue])
+    return @{@"dry": @YES, @"changed": @NO, @"format": format, @"path": options[@"path"]};
   size_t originalW = w, originalH = h;
   BOOL lossyWebP = [format isEqual:@"webp"] && ![options[@"lossless"] boolValue];
   double quality = [options[@"quality"] doubleValue];
@@ -894,10 +1042,11 @@ NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, 
         if (!budget || data.length <= budget) {
           NSString *out = options[@"path"];
           NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
-          if (!ShatterWriteImage(data, out, mode, error)) return nil;
           CGImageSourceRef check = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-          size_t frames = check ? CGImageSourceGetCount(check) : count;
+          BOOL complete = ShatterPictureFits(check, error);
+          size_t frames = complete ? CGImageSourceGetCount(check) : 0;
           if (check) CFRelease(check);
+          if (!complete || !ShatterWriteImage(data, out, mode, error)) return nil;
           NSMutableDictionary *result = [@{@"changed": @YES, @"path": out, @"out": out, @"format": format,
                                             @"w": @(w), @"h": @(h), @"bytes": @(data.length), @"frames": @(frames),
                                             @"duration": @(times.lastObject.doubleValue / 1000.0), @"lossless": !lossyWebP ? @YES : @NO} mutableCopy];
@@ -930,7 +1079,7 @@ static NSString *AnimationDictionary(NSString *type) {
 static NSDictionary *WriteAnimation(CGImageSourceRef source, NSDictionary *input, NSDictionary *options,
                                     NSUInteger count, NSString *key, ShatterError error) {
   NSDictionary *info = PictureInfo(source, error);
-  if (!info || !ShatterPictureFits(source, error)) return nil;
+  if (!info) return nil;
   size_t w = [info[@"w"] unsignedIntegerValue], h = [info[@"h"] unsignedIntegerValue];
   NSInteger limit = [options[@"max"] integerValue];
   if (limit && MAX(w, h) > limit) {
@@ -983,16 +1132,14 @@ NSDictionary *ShatterWritePicture(CGImageRef image, NSDictionary *input, Shatter
 static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, BOOL thumb, ShatterError error) {
   NSDictionary *options = ShatterPictureOptions(input, thumb, error);
   if (!options) return nil;
-  if ([input[@"dry"] boolValue]) {
-    if (!PictureInfo(source, error)) return nil;
-    return @{@"dry": @YES, @"changed": @NO, @"format": options[@"format"], @"path": options[@"path"]};
-  }
   NSString *format = options[@"format"];
   NSString *key = AnimationDictionary((__bridge NSString *)CGImageSourceGetType(source));
   NSUInteger count = CGImageSourceGetCount(source);
   if (!thumb && count && ([format isEqual:@"apng"] || ([format isEqual:@"webp"] && key && count > 1))) {
     return WriteAnimation(source, input, options, key ? count : 1, key, error);
   }
+  if ([input[@"dry"] boolValue])
+    return @{@"dry": @YES, @"changed": @NO, @"format": format, @"path": options[@"path"]};
   CGImageRef pixels = Decode(source, [options[@"max"] integerValue], error);
   if (!pixels) return nil;
   NSDictionary *result = WritePixels(pixels, input, options, error);
@@ -1006,7 +1153,7 @@ static NSDictionary *Convert(NSDictionary *input, BOOL thumb, ShatterError error
   if ([path.stringByResolvingSymlinksInPath isEqual:out.stringByResolvingSymlinksInPath]) {
     return ShatterFail(error, @"conflict", @"Choose an output path different from the original.");
   }
-  CGImageSourceRef source = OpenPicture(path, error);
+  CGImageSourceRef source = ShatterOpenPicture(path, NULL, error);
   if (!source) return nil;
   NSDictionary *result = WritePicture(source, input, thumb, error);
   CFRelease(source);
@@ -1326,7 +1473,7 @@ static NSDictionary *Copy(NSDictionary *input, ShatterError error) {
   NSString *path = InputPath(input);
   NSData *data = nil;
   if (!text) {
-    CGImageSourceRef source = OpenPicture(path, error);
+    CGImageSourceRef source = ShatterOpenPicture(path, NULL, error);
     if (!source) return nil;
     CGImageRef pixels = Decode(source, 0, error);
     CFRelease(source);
@@ -1364,34 +1511,6 @@ static NSDictionary *ReadClipboard(NSDictionary *input, ShatterError error) {
     return @{@"text": text, @"kind": @"text"};
   }
   return ShatterFail(error, @"not-found", @"The clipboard has no matching picture or text.");
-}
-
-static NSData *MetadataSource(NSString *path, ShatterError error) {
-  if (!ShatterPath(path) || !path.isAbsolutePath) {
-    return ShatterFail(error, @"usage", @"Give an absolute picture path.");
-  }
-  int fd = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-  if (fd < 0) {
-    if (errno == ENOENT) return ShatterFail(error, @"not-found", @"The picture was not found.");
-    if (errno == EACCES || errno == EPERM) return ShatterFail(error, @"permission", @"Check access to the picture.");
-    return ShatterFail(error, @"refused", @"Choose a readable regular picture file.");
-  }
-  NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
-  struct stat before, after;
-  if (fstat(fd, &before) || !S_ISREG(before.st_mode)) {
-    return ShatterFail(error, @"refused", @"Choose a regular picture file.");
-  }
-  if (before.st_size > 128 * 1024 * 1024) {
-    return ShatterFail(error, @"refused", @"Choose a picture file up to 128 MiB.");
-  }
-  NSError *cause = nil;
-  NSData *source = [file readDataUpToLength:(NSUInteger)before.st_size + 1 error:&cause];
-  if (!source || fstat(fd, &after)) return ShatterFail(error, @"failed", @"Could not read the picture file.");
-  if (source.length != (NSUInteger)before.st_size || before.st_size != after.st_size ||
-      before.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec || before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec) {
-    return ShatterFail(error, @"conflict", @"The picture changed while Shatter was reading it.");
-  }
-  return source;
 }
 
 static BOOL StandardProfile(NSData *data) {
@@ -1546,7 +1665,7 @@ static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
   if (![NSFileManager.defaultManager fileExistsAtPath:out.stringByDeletingLastPathComponent isDirectory:&directory] || !directory) {
     return ShatterFail(error, @"not-found", @"Choose an existing output folder.");
   }
-  NSData *inputData = MetadataSource(InputPath(input), error);
+  NSData *inputData = ShatterReadMedia(InputPath(input), 128, error);
   if (!inputData) return nil;
   CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)inputData, NULL);
   if (!source) return ShatterFail(error, @"usage", @"Choose a readable PNG or JPEG picture.");
@@ -1558,8 +1677,9 @@ static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
     ShatterFail(error, @"refused", @"Lossless tag removal accepts PNG and single-picture JPEG.");
   } else if (!(png ? [format isEqual:@"png"] : [format isEqual:@"jpeg"])) {
     ShatterFail(error, @"usage", @"Match the output extension to the picture format.");
-  } else if (CGImageSourceGetStatus(source) != kCGImageStatusComplete) {
-    ShatterFail(error, @"failed", @"Choose a complete picture file.");
+  } else if (!ShatterPictureFits(source, error)) {
+    CFRelease(source);
+    return nil;
   } else {
     NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
     NSUInteger orientation = [props[(__bridge NSString *)kCGImagePropertyOrientation] unsignedIntegerValue];
@@ -1801,7 +1921,7 @@ void ShatterOpenImage(void) {
     return @{@"formats": formats, @"options": options};
   });
   ShatterRegister(@"image.info", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    CGImageSourceRef source = OpenPicture(InputPath(input), error);
+    CGImageSourceRef source = ShatterOpenPicture(InputPath(input), NULL, error);
     if (!source) return nil;
     NSMutableDictionary *answer = [PictureInfo(source, error) mutableCopy];
     CFRelease(source);

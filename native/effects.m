@@ -806,6 +806,10 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, ShatterError error) {
 
 CGContextRef ShatterApplyEffects(CGImageRef image, NSArray *effects, ShatterError error) {
   size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+  if (!Fits(CGRectMake(0, 0, width, height))) {
+    ShatterFail(error, @"refused", @"Use effects on a picture up to 64 megapixels and 32768 pixels per side.");
+    return NULL;
+  }
   CGColorSpaceRef space = CGImageGetColorSpace(image);
   CGBitmapInfo layout = kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst;
   NSMutableData *data = [NSMutableData dataWithLength:width * height * 4];

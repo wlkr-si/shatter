@@ -436,19 +436,11 @@ static void Draw(CGContextRef c, CGImageRef image, CGRect rect) {
 }
 
 static CGImageRef Decode(NSString *path, ShatterError error) {
-  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
-  if (!source) {
-    *error = ShatterRefusal(@"not-found", @"The picture could not be opened.");
-    return NULL;
-  }
+  CGImageSourceRef source = ShatterOpenPicture(path, NULL, error);
+  if (!source) return NULL;
   NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
   NSUInteger w = [properties[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue];
   NSUInteger h = [properties[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
-  if (!h || !w || w > 134217728 / h) {
-    CFRelease(source);
-    *error = ShatterRefusal(@"refused", @"Use a readable picture up to 128 megapixels.");
-    return NULL;
-  }
   NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
                             (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
                             (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(MAX(w, h)),

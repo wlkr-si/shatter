@@ -110,6 +110,7 @@ static NSDictionary *Info(AVURLAsset *movie) {
 @interface ShatterGIF : NSObject
 @property NSURL *url;
 @property(nonatomic) CGImageSourceRef source;
+@property NSData *bytes;
 @property NSArray<NSNumber *> *starts;
 @property double duration;
 @property size_t width;
@@ -125,15 +126,15 @@ static BOOL GIFPath(NSDictionary *input) {
 }
 
 static ShatterGIF *ReadGIF(NSDictionary *input, ShatterError error) {
-  NSURL *url = VideoURL(input, @"path", error);
-  if (!url) return nil;
   ShatterGIF *gif = [ShatterGIF new];
-  gif.url = url;
-  gif.source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+  NSData *data = nil;
+  gif.source = ShatterOpenPicture(input[@"path"], &data, error);
+  if (!gif.source) return nil;
+  gif.bytes = data;
+  gif.url = [NSURL fileURLWithPath:input[@"path"]];
   size_t count = gif.source ? CGImageSourceGetCount(gif.source) : 0;
   if (!count || ![(__bridge NSString *)CGImageSourceGetType(gif.source) isEqual:UTTypeGIF.identifier])
     return ShatterFail(error, @"refused", @"Choose a readable GIF.");
-  if (count > 20000) return ShatterFail(error, @"refused", @"Choose a GIF with at most 20,000 frames.");
   NSDictionary *first = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(gif.source, 0, NULL));
   gif.width = [first[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue];
   gif.height = [first[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
@@ -151,6 +152,7 @@ static ShatterGIF *ReadGIF(NSDictionary *input, ShatterError error) {
       elapsed += delay > 0 ? delay : .1;
     }
   }
+  if (!isfinite(elapsed) || elapsed > 3600.000001) return ShatterFail(error, @"refused", @"Choose a GIF lasting at most one hour.");
   gif.duration = elapsed;
   gif.starts = starts;
   return gif;
@@ -245,11 +247,8 @@ static NSData *CopyGIFRange(NSData *file, NSUInteger first, NSUInteger stop, NSU
 
 static NSDictionary *TrimGIFBlocks(ShatterGIF *gif, NSURL *out, NSUInteger first, NSUInteger stop, NSDictionary *input, ShatterError error) {
   if (ShatterFilmClientGone(input)) return ShatterFail(error,@"refused",@"The GIF trim was canceled.");
-  NSNumber *bytes = nil;
-  [gif.url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
-  if (!bytes || bytes.unsignedLongLongValue > 134217728) return ShatterFail(error,@"refused",@"Choose a GIF of at most 128 MiB for lossless trimming.");
-  NSData *file = [NSData dataWithContentsOfURL:gif.url options:0 error:nil];
-  NSData *data = CopyGIFRange(file,first,stop,gif.starts.count,error);
+  if (gif.bytes.length > 134217728) return ShatterFail(error,@"refused",@"Choose a GIF of at most 128 MiB for lossless trimming.");
+  NSData *data = CopyGIFRange(gif.bytes,first,stop,gif.starts.count,error);
   if (!data) {
     if (!*error) ShatterFail(error,@"refused",@"Cannot preserve these GIF blocks. Omit --lossless to re-encode.");
     return nil;
@@ -379,8 +378,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
 }
 
 static NSDictionary *GIFInfo(ShatterGIF *gif) {
-  NSNumber *bytes = nil;
-  [gif.url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
+  NSNumber *bytes = @(gif.bytes.length);
   return @{@"path":gif.url.path, @"w":@(gif.width), @"h":@(gif.height), @"duration":@(gif.duration),
            @"fps":@(gif.starts.count / gif.duration), @"frames":@(gif.starts.count), @"audio_tracks":@0,
            @"codec":@"gif", @"plays":GIFPlays(gif), @"bytes":bytes ?: @0};

@@ -21,11 +21,8 @@ static CGContextRef ReadFrame(NSString *path, int w, int h, ShatterError error) 
     *error = ShatterRefusal(@"usage", @"Give absolute paths to the frames.");
     return NULL;
   }
-  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
-  if (!source) {
-    *error = ShatterRefusal(@"refused", @"Choose readable pictures for all the frames.");
-    return NULL;
-  }
+  CGImageSourceRef source = ShatterOpenPicture(path, NULL, error);
+  if (!source) return NULL;
   NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
   NSInteger width = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] integerValue];
   NSInteger height = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] integerValue];
@@ -174,7 +171,7 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
   NSMutableArray<NSData *> *strips = [NSMutableArray array];
   int w = 0, h = 0, top = 0, bottom = 0, right = 0;
   NSMutableArray<NSData *> *margins = [NSMutableArray array];
-  for (NSString *path in files) {
+  for (NSString *path in files) @autoreleasepool {
     CGContextRef context = ReadFrame(path, w, h, error);
     if (!context) return nil;
     if (!w) {
@@ -246,12 +243,12 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
     high = MAX(high, y);
   }
   NSInteger total = high - low + height;
-  if (width * total > 134217728) return ShatterFail(error, @"refused", @"Choose a smaller area or a shorter page.");
+  if (total > 131072 || width * total > 134217728 || (uint64_t)files.count * w * h > 536870912) return ShatterFail(error, @"refused", @"Choose a smaller area or a shorter page.");
   CGContextRef canvas = Bitmap((int)width, (int)total);
   if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the scroll picture.");
   uint32_t *output = CGBitmapContextGetData(canvas);
   NSInteger start = 0, end = 0;
-  for (NSUInteger i = 0; i < files.count; i++) {
+  for (NSUInteger i = 0; i < files.count; i++) @autoreleasepool {
     NSInteger y = [offsets[i] integerValue];
     if (y >= start && y + height <= end) continue;
     CGContextRef context = ReadFrame(files[i], (int)w, (int)h, error);
@@ -285,7 +282,8 @@ static NSRect PreviewViewport(void) {
 
 static NSImage *ScrollThumbnail(NSString *path) {
   if (!ShatterPath(path) || !path.isAbsolutePath) return nil;
-  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+  NSError *cause = nil;
+  CGImageSourceRef source = ShatterOpenPicture(path, NULL, &cause);
   if (!source) return nil;
   NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
                             (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@320};
@@ -794,6 +792,8 @@ void ShatterOpenStitch(void) {
     if (![files isKindOfClass:NSArray.class] || !files.count || files.count > 256) {
       return ShatterFail(error, @"usage", @"Give up to 256 frames in scroll order.");
     }
-    return input[@"offsets"] ? Join(input, error) : Measure(files, [input[@"ignore_bottom"] intValue], error);
+    NSInteger ignored = [input[@"ignore_bottom"] integerValue];
+    if (ignored < 0 || ignored > 8192) return ShatterFail(error, @"usage", @"Ignore at most 8192 rows.");
+    return input[@"offsets"] ? Join(input, error) : Measure(files, (int)ignored, error);
   });
 }

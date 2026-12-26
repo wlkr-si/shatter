@@ -1,8 +1,5 @@
 #import "effects-color.h"
 #import <Accelerate/Accelerate.h>
-#import <fcntl.h>
-#import <sys/stat.h>
-#import <unistd.h>
 
 static CIImage *Filter(NSString *name, CIImage *image, NSDictionary *settings) {
   NSMutableDictionary *inputs = [settings mutableCopy];
@@ -101,22 +98,9 @@ static CIImage *Ramp(CIImage *image, NSDictionary *settings) {
   return Filter(@"CISourceInCompositing", result, @{kCIInputBackgroundImageKey:image});
 }
 
-static NSData *CubeText(NSString *path) {
-  int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-  if (fd < 0) return nil;
-  struct stat info;
-  NSData *data = nil;
-  if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 && info.st_size <= 8 * 1024 * 1024) {
-    NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:NO];
-    data = [file readDataUpToLength:(NSUInteger)info.st_size + 1 error:nil];
-    if (data.length != (NSUInteger)info.st_size) data = nil;
-  }
-  close(fd);
-  return data;
-}
-
 static NSData *Cube(NSString *path, NSUInteger *side, double lo[3], double hi[3]) {
-  NSData *data = CubeText(path);
+  NSError *cause = nil;
+  NSData *data = ShatterReadMedia(path, 8, &cause);
   if (!data) return nil;
   NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
   if (!text) return nil;

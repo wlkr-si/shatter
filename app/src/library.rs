@@ -20,6 +20,7 @@ use ui::{glyph, scroll};
 struct Item {
     meta: Value,
     path: PathBuf,
+    modified: Option<(u64, std::time::SystemTime)>,
     edited: bool,
     day: String,
     time: String,
@@ -55,6 +56,25 @@ impl Item {
         };
     }
 }
+struct Preview {
+    path: PathBuf,
+    full: Image,
+    shown: Image,
+    thumb: Image,
+}
+impl Preview {
+    fn advance(&mut self) -> bool {
+        if self.full.size().is_some() && self.shown.id() != self.full.id() {
+            self.shown = self.full.clone();
+            return true;
+        }
+        if self.shown.id() != self.full.id() && self.shown.id() != self.thumb.id() && (self.thumb.is_ready() || self.thumb.error().is_some()) {
+            self.shown = self.thumb.clone();
+            return true;
+        }
+        false
+    }
+}
 type Grid = Rc<Vec<(usize, usize, bool)>>;
 pub struct Library {
     pub denied: bool,
@@ -77,7 +97,10 @@ pub struct Library {
     layout: RefCell<Grid>,
     layout_version: u64,
     images: RefCell<VecDeque<(PathBuf, Image)>>,
-    latest: String,
+    in_grid: bool,
+    deferred: bool,
+    scroll_y: Rc<Cell<f32>>,
+    preview: RefCell<Option<Preview>>,
     generation: Arc<AtomicU64>,
 }
 impl Library {
@@ -106,7 +129,10 @@ impl Library {
             layout: RefCell::default(),
             layout_version: 0,
             images: RefCell::default(),
-            latest: String::new(),
+            in_grid: false,
+            deferred: false,
+            scroll_y: Rc::default(),
+            preview: RefCell::default(),
             generation: Arc::default(),
         }
     }
@@ -153,13 +179,108 @@ impl Library {
             self.tag = None;
         }
     }
-    fn update(&mut self, entries: Vec<Item>) {
-        self.latest = entries
-            .first()
-            .filter(|e| !self.items.is_empty() && self.items.first().is_some_and(|old| e.id() > old.id()))
-            .map_or(String::new(), |v| v.id().into());
+    pub fn version(&self) -> u64 {
+        self.layout_version
+    }
+    pub fn end_preview(&mut self) {
+        self.large = false;
+        self.preview.take();
+    }
+    fn close_preview(&mut self, tx: &mut Tx) {
+        self.end_preview();
+        self.restore_scroll(tx);
+        tx.unclipped_flights();
+    }
+    pub fn leave_grid(&mut self) {
+        self.in_grid = false;
+        self.deferred = false;
+        self.menu = None;
+    }
+    pub fn restore_scroll(&self, tx: &mut Tx) {
+        tx.scroll_to_instant("captures", 0., self.scroll_y.get());
+        if let Some(pos) = self.position() {
+            let rows = self.layout(self.columns.get());
+            let i = rows.partition_point(|&(_, end, _)| end <= pos);
+            tx.scroll_center_unless_visible_in_instant("captures", format!("capture-rows/{}", self.items[self.visible[rows[i].0]].id()));
+        }
+    }
+    fn position(&self) -> Option<usize> {
+        let id = field(self.selected.as_ref()?, "id");
+        self.visible.iter().position(|&i| self.items[i].id() == id)
+    }
+    pub fn adjacent(&mut self, next: bool, only_images: bool) -> bool {
+        let Some(pos) = self.position() else { return false };
+        let pick = |&i: &usize| !only_images || self.items[i].meta["kind"] != "video";
+        let index = if next { self.visible[pos + 1..].iter().copied().find(pick) } else { self.visible[..pos].iter().copied().rev().find(pick) };
+        let Some(i) = index else { return false };
+        self.pick(i, false, false);
+        true
+    }
+    pub fn ready(&self) -> bool {
+        let loaded = |img: &Image| img.is_ready() || img.error().is_some();
+        self.images.borrow().iter().all(|(_, image)| loaded(image)) && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full))
+    }
+    pub fn refresh_render(&mut self, cache: &ImageCache, meta: Value, modified: Option<(u64, std::time::SystemTime)>) {
+        let Some(i) = self.items.iter().position(|it| it.meta["id"] == meta["id"]) else { return };
+        let item = &mut self.items[i];
+        if item.edited && item.modified == modified {
+            return;
+        }
+        let path = PathBuf::from(field(&meta, "thumb"));
+        self.images.get_mut().retain(|(p, img)| {
+            if *p == item.path || *p == path {
+                cache.evict(img.id());
+                return false;
+            }
+            true
+        });
+        item.path = path;
+        item.edited = true;
+        item.modified = modified;
+        item.meta = meta;
+        if self.selected.as_ref().is_some_and(|v| v["id"] == item.meta["id"]) {
+            self.selected = Some(item.meta.clone())
+        }
+        self.thumbnail(cache, &self.items[i]).warm()
+    }
+    pub fn poll(&mut self) -> bool {
+        self.large && self.preview.get_mut().as_mut().is_some_and(Preview::advance)
+    }
+    fn update(&mut self, entries: Vec<Item>, cache: Option<&ImageCache>) {
+        if self.in_grid
+            && !self.large
+            && !self.items.is_empty()
+            && self.query.text.is_empty()
+            && let Some(offset) = entries.iter().position(|it| it.id() == self.items[0].id())
+            && offset > 0
+            && entries.len() >= self.items.len()
+            && entries[offset..].iter().zip(&self.items).all(|(a, b)| a.meta == b.meta && a.modified == b.modified)
+        {
+            self.deferred = true;
+            return;
+        }
+        self.deferred = false;
+        if let Some(cache) = cache {
+            let stale = |path: &Path| {
+                let Some(id) = path.parent().and_then(Path::file_name).and_then(|v| v.to_str()) else { return true };
+                let old = self.items.iter().find(|it| it.id() == id);
+                let new = entries.iter().find(|it| it.id() == id);
+                !matches!((old, new), (Some(a),Some(b)) if a.path == b.path && a.modified == b.modified)
+            };
+            self.images.get_mut().retain(|(path, image)| {
+                if path.ends_with("render.png") && stale(path) {
+                    cache.evict(image.id());
+                    return false;
+                }
+                true
+            });
+            if self.preview.get_mut().as_ref().is_some_and(|p| stale(&p.path))
+                && let Some(p) = self.preview.take()
+            {
+                cache.evict(p.full.id());
+            }
+        }
         self.items = entries;
-        self.images.borrow_mut().clear();
         self.dates();
     }
     fn dates(&mut self) {
@@ -320,7 +441,7 @@ impl Window {
                     .map(|meta| {
                         let dir = root.join(field(&meta, "id"));
                         let render = dir.join("render.png");
-                        let edited = dir.join("edit.json").is_file();
+                        let edited = meta["edited"] == true || dir.join("edit.json").is_file();
                         if edited && !render.is_file() && meta["kind"] != "video" {
                             let _ = ask(json!({"ask":"render","id":meta["id"]}));
                         }
@@ -347,20 +468,20 @@ impl Window {
                         } else {
                             String::new()
                         };
-                        Item { meta, edited, path, day: String::new(), time: String::new(), duration }
+                        let modified = if edited { stamp(&path) } else { None };
+                        Item { meta, edited, modified, path, day: String::new(), time: String::new(), duration }
                     })
                     .collect())
             },
             move |s, items| {
                 if generation == s.library.generation.load(Ordering::Relaxed) && s.page == "Library" {
-                    s.library.update(items)
+                    s.library.update(items, s.cache.as_ref())
                 }
             },
         );
     }
     fn open_capture(&mut self, i: usize) {
         self.library.pick(i, false, false);
-        self.library.large = false;
         self.go("Editor")
     }
 }
@@ -425,24 +546,64 @@ fn details(k: Look, v: &Value) -> El {
     }
 }
 
+impl Library {
+    fn thumbnail(&self, cache: &ImageCache, item: &Item) -> Image {
+        let mut images = self.images.borrow_mut();
+        if let Some(i) = images.iter().position(|(p, _)| p.as_os_str() == item.path.as_os_str()) {
+            let found = images.remove(i).unwrap();
+            images.push_front(found);
+        } else {
+            images.push_front((item.path.clone(), cache.file_scaled(&item.path, 260., 2.)));
+            images.truncate(64);
+        }
+        images[0].1.clone()
+    }
+    pub fn poster(&self, cache: &ImageCache) -> Option<Image> {
+        let id = field(self.picture()?, "id");
+        let item = self.items.iter().find(|it| it.id() == id)?;
+        if let Some(pos) = self.position() {
+            for j in [pos.checked_sub(1), Some(pos + 1)].into_iter().flatten() {
+                if let Some(&i) = self.visible.get(j) {
+                    self.thumbnail(cache, &self.items[i]).warm();
+                }
+            }
+        }
+        if self.large
+            && let Some(p) = self.preview.borrow().as_ref()
+            && p.path.parent() == item.path.parent()
+            && p.full.size().is_some()
+        {
+            return Some(p.full.clone());
+        }
+        Some(self.thumbnail(cache, item))
+    }
+}
+
 fn image(s: &Window, k: Look, item: &Item, large: bool) -> El {
-    let mut panel = el().fill(k.mat).radius(5.).border(1., k.line);
+    let panel = el().picture(item.id()).fill(k.mat).radius(5.).border(1., k.line);
     let Some(cache) = &s.cache else { return panel };
-    if large {
-        let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
-        let img = cache.file_scaled(path, 1280., 2.);
-        return panel.pixels_fit(img.pixels(), SurfaceFit::Fit);
+    let thumb = s.library.thumbnail(cache, item);
+    if !large {
+        return panel.pixels_fit(thumb.pixels(), SurfaceFit::Fit);
     }
-    let mut images = s.library.images.borrow_mut();
-    if let Some(i) = images.iter().position(|(p, _)| *p == item.path) {
-        let found = images.remove(i).unwrap();
-        images.push_front(found);
-    } else {
-        images.push_front((item.path.clone(), cache.file_scaled(&item.path, 260., 2.)));
-        images.truncate(64);
+    let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
+    let mut preview = s.library.preview.borrow_mut();
+    if preview.as_ref().is_none_or(|p| p.path != path) {
+        let full = cache.file_scaled(&path, 1280., 2.);
+        full.warm();
+        let shown = if thumb.size().is_none()
+            && thumb.error().is_none()
+            && let Some(old) = preview.as_ref()
+        {
+            old.shown.clone()
+        } else {
+            thumb.clone()
+        };
+        *preview = Some(Preview { path, full, shown, thumb })
     }
-    panel = panel.pixels_fit(images[0].1.pixels(), SurfaceFit::Fit);
-    panel
+    let p = preview.as_mut().unwrap();
+    p.advance();
+    panel.pixels_fit(p.shown.pixels(), SurfaceFit::Fit)
 }
 fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let item = &s.library.items[i];
@@ -454,7 +615,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let video = v["kind"] == "video";
     let ext = if video { "mp4" } else { "png" };
     let filename = format!("{id}.{ext}");
-    let mut tile = col()
+    let tile = col()
         .key(format!("capture-{id}"))
         .label(title.to_owned())
         .help(title.to_owned())
@@ -486,9 +647,6 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
             }))
         })
         .child(image(s, k, item, false).size(w - 6., (w - 6.) * 0.59));
-    if id == s.library.latest {
-        tile = tile.transition(Transition::offset(0., -9.).combined(Transition::opacity()))
-    }
     let mut caption = row().center_y().gap(5.).grow(1.).min_w(0.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))
@@ -518,7 +676,13 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     .group_opacity(opacity, 1.);
     let time = k.label(&item.time, k.soft, 12., 400.);
     let mut line = row().w_full().px(3.).min_h(28.).center_y().gap(8.).child(caption);
-    let mut card = col().w(w).hover_group().child(tile);
+    let mut card = col()
+        .key(format!("card-{id}"))
+        .w(w)
+        .hover_group()
+        .child(tile)
+        .transition(Transition::opacity())
+        .transition_motion(motion::ENTER, motion::EXIT);
     if split_caption {
         let mut description = row().w_full().px(3.).gap(8.).center_y().child(time);
         if video {
@@ -541,7 +705,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
     let (key, heights) = (plan.clone(), plan.clone());
     let strips = col()
         .key("capture-rows")
-        .growth(rune::GrowthSpec::default())
+        .growth(rune::GrowthSpec { spring: motion::ENTER, ..Default::default() })
         .w_full()
         .px(24.)
         .pb(18.)
@@ -552,7 +716,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
             move |s: &Window, i| {
                 let (start, end, first) = plan[i];
                 let ids = &s.library.visible[start..end];
-                let mut r = row().gap(14.).h(h);
+                let mut r = row().animate_layout().motion(motion::ENTER).gap(14.).h(h);
                 for &j in ids {
                     r = r.child(tile(s, k, j, w))
                 }
@@ -566,7 +730,18 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
         .virtual_rows_version((l.layout_version, cols))
         .virtual_row_heights(move |_: &Window, i| h + if heights[i].2 { 34. } else { 0. })
         .virtual_overscan(0.6, 0.15);
-    scroll("captures").max_w(free + 48.).min_w(free + 48.).child(strips)
+    let y = l.scroll_y.clone();
+    scroll("captures")
+        .max_w(free + 48.)
+        .min_w(free + 48.)
+        .on_scroll_offset(move |p| y.set(p.offset[1]))
+        .on_hover_change(|s: &mut Window, on, _| {
+            s.library.in_grid = on;
+            if !on && std::mem::take(&mut s.library.deferred) {
+                s.search()
+            }
+        })
+        .child(strips)
 }
 fn filters(l: &Library, k: Look, width: f32) -> El {
     let mut bar = row().center_y().gap(6.).min_w(0.);
@@ -610,6 +785,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         && let Some(it) = l.items.iter().find(|it| l.selected.as_ref().is_some_and(|v| it.meta["id"] == v["id"]))
     {
         return col()
+            .key("large-preview")
             .w_full()
             .grow(1.)
             .px(24.)
@@ -619,7 +795,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 "close-preview",
                 "Close preview",
                 &icons::X,
-                |s, _| s.library.large = false,
+                |s, tx| s.library.close_preview(tx),
             )))
             .child(image(s, k, it, true).w_full().min_h(0.).grow(1.));
     }
@@ -675,7 +851,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         14.,
         400.,
     ));
-    let mut page = col().grow(1.).min_h(0.).w_full();
+    let mut page = col().key("library").grow(1.).min_h(0.).w_full();
     if k.scale > 1.35 && width < 1000. {
         page = page.child(row().w_full().px(24.).h(56.).center_y().justify_between().child(heading).child(search));
         let filter = filters(l, k, width);
@@ -698,7 +874,23 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         page = page.child(permission(k))
     }
     if let Some(i) = l.menu {
-        let mut choices = scroll("choices").max_h(150.).px(24.).gap(2.);
+        let target = format!("filter-{}", ["app", "kind", "tag", "date"][i]);
+        let mut choices = scroll("choices")
+            .w(190.)
+            .grow(0.)
+            .max_h(220.)
+            .padding(5.)
+            .gap(2.)
+            .fill(k.page)
+            .border(1., k.line)
+            .radius(8.)
+            .anchored(target, rune::Side::Bottom, rune::Align::Center, 6.)
+            .panel(k, 0.5, 0.)
+            .on_any_press(|s: &mut Window, _, p, _| {
+                if (p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h) && p.window_y > 102. {
+                    s.library.menu = None
+                }
+            });
         for (j, option) in std::iter::once(String::new()).chain(l.choices[i].iter().cloned()).enumerate() {
             let text = if j == 0 { "All" } else { &option.clone() };
             choices = choices.child(button(k, &format!("choice-{j}"), text, l.filters[i] == option, move |s, tx| {
@@ -710,10 +902,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         }
         page = page.child(choices)
     }
-    if !l.picks.is_empty() || !l.undo.is_empty() {
-        page = page.child(actions::bar(l, k))
-    }
-    let free = width - 48. - if l.details { 212. } else { 0. };
+    let free = width - 48.;
     let mut body = row().grow(1.).min_h(0.).w_full();
     if l.visible.is_empty() {
         if s.pending == 0 && (!l.query.text.is_empty() || !l.items.is_empty()) {
@@ -725,8 +914,12 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if l.details
         && let Some(v) = &l.selected
     {
-        body = body.child(details(k, v))
+        body = body.child(details(k, v).absolute(width - 228., 0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
     }
-    page.child(body)
+    page = page.child(body);
+    if !l.picks.is_empty() || !l.undo.is_empty() {
+        page = page.child(actions::bar(l, k).key("selection-bar").panel(k, 0.5, 1.))
+    }
+    page
 }
 pub use actions::key;

@@ -26,7 +26,13 @@ impl Window {
                     self.open_capture(i)
                 }
             }
-            "preview" => l.large = !l.large,
+            "preview" => {
+                if l.large {
+                    l.close_preview(tx)
+                } else {
+                    l.large = true
+                }
+            }
             "copy" => {
                 let id = ids[0].clone();
                 self.run(
@@ -175,7 +181,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if e.key == Key::Escape {
         tx.blur();
         if l.large {
-            l.large = false
+            l.close_preview(tx)
         } else if l.tag.is_some() {
             l.tag = None
         } else if l.menu.is_some() {
@@ -194,9 +200,12 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if l.visible.is_empty() {
         return false;
     }
-    let pos = l.visible.iter().position(|&i| l.selected.as_ref().is_some_and(|v| v["id"] == l.items[i].meta["id"]));
+    let pos = l.position();
 
     match &e.key {
+        Key::Left | Key::Right if l.large => {
+            l.adjacent(e.key == Key::Right, false);
+        }
         Key::Left | Key::Right | Key::Up | Key::Down => {
             let layout = l.layout(l.columns.get());
             let row = |pos| layout.partition_point(|&(_, end, _)| end <= pos);
@@ -225,7 +234,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             if pos.is_none() {
                 l.pick(l.visible[0], false, false)
             }
-            l.large = !l.large
+            if l.large { l.close_preview(tx) } else { l.large = true }
         }
         Key::Command('a') => l.picks = l.visible.iter().map(|&i| l.items[i].id().into()).collect(),
         Key::Command('c') if l.picks.len() == 1 => s.library_action("copy", tx),

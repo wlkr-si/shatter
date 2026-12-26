@@ -150,6 +150,9 @@ impl Window {
         if self.library.denied {
             return self.go("Library");
         }
+        if rune::is_headless() {
+            return self.fail("Use the live window to capture.".into());
+        }
         let Some((handle, _)) = &self.worker else { return self.fail("Use the live window to capture.".into()) };
         if self.pending > 0 {
             return self.fail("Wait for the current action to finish.".into());

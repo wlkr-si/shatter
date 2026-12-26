@@ -47,11 +47,12 @@ struct Window {
 
 impl Window {
     fn new(handle: AppHandle<Self>) -> Self {
-        let editor_watch = (!rune::is_headless()).then(|| editor::watch(handle.clone()));
-        if !rune::is_headless() {
+        let interactive = !rune::is_headless() || std::env::args().any(|arg| arg == "--realtime");
+        let editor_watch = interactive.then(|| editor::watch(handle.clone()));
+        if interactive {
             library::watch(handle.clone())
         }
-        let worker = if rune::is_headless() {
+        let worker = if !interactive {
             None
         } else {
             let (send, receive) = mpsc::channel::<Job>();
@@ -104,7 +105,19 @@ impl Window {
             let handle = handle.clone();
             let _ = send.send(Box::new(move || {
                 let result = work();
-                handle.update(move |s, _| done(s, result));
+                handle.update(move |s, tx| {
+                    let page = s.page;
+                    let version = s.library.version();
+                    let loading = s.editor.loading();
+                    done(s, result);
+                    if page != s.page || version != s.library.version() || loading {
+                        tx.animated();
+                        tx.unclipped_flights();
+                        if page != s.page && s.page == "Library" {
+                            s.library.restore_scroll(tx);
+                        }
+                    }
+                });
             }));
         } else {
             done(self, work());
@@ -123,6 +136,7 @@ impl Window {
             let _ = watch.send(None);
         }
         self.capture_menu = false;
+        self.library.leave_grid();
         self.movie = None;
         self.editor = editor::Editor::default();
         self.editor_generation += 1;
@@ -203,14 +217,15 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             s.library()
         }
     });
-    root = root.child(match s.page {
+    let page = match s.page {
         "Library" => library::view(s, k, cx.window_width()),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
         "Editor" => editor::view(s, k, width, editor_height),
         "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
         _ => workflows::view(s, k, cx.window_width()),
-    });
+    };
+    root = root.child(page.transition_motion(motion::EXIT, motion::EXIT));
     if !s.notice.is_empty() {
         let span = (width - 48.).min(480. * k.scale);
         root = root.child(
@@ -264,16 +279,19 @@ fn main() {
         ],
         families: ("Geist", "Geist Mono"),
         on_key: Some(keys),
-        poll: Some(|s, now, tx| editor::coast(s, now, tx) || video::poll(s, now, tx)),
+        poll: Some(|s, now, tx| s.library.poll() || editor::coast(s, now, tx) || video::poll(s, now, tx)),
         setup: Some(|s, waker| {
             s.waker = Some(waker.clone());
-            s.cache = Some(ImageCache::new(waker));
+            s.cache = Some(ImageCache::new(waker).with_default_limits(
+                rune::ImageLimits::new().with_max_source_side(65536).with_max_source_pixels(134217728).with_max_source_alloc(768 * 1024 * 1024),
+            ));
             s.go("Library")
         }),
         ..AppSpec::without_init("Shatter", (1120., 760.), view)
     })
     .args(args)
     .titlebar(Titlebar::new(52.))
+    .settle_ready(std::time::Duration::from_secs(2), |s| s.pending == 0 && s.library.ready())
     .open_inactive()
     .on_close_request(|s, _| {
         if let Some((handle, _)) = &s.worker {

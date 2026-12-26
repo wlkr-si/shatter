@@ -49,6 +49,7 @@ pub struct Editor {
     doc: Value,
     revision: Option<u64>,
     image: Option<Picture>,
+    poster: Option<rune::Image>,
     before_effects: Option<Picture>,
     editing: bool,
     selected: String,
@@ -82,6 +83,7 @@ impl Default for Editor {
             doc: Value::Null,
             revision: None,
             image: None,
+            poster: None,
             before_effects: None,
             editing: false,
             selected: String::new(),
@@ -110,6 +112,9 @@ impl Default for Editor {
     }
 }
 impl Editor {
+    pub fn loading(&self) -> bool {
+        self.poster.is_some()
+    }
     fn editing_marks(&self) -> bool {
         self.before_effects.is_some() && (self.editing || self.current().is_some() || !matches!(self.tool, "select" | "hand" | "words"))
     }
@@ -224,6 +229,17 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     let _ = std::fs::remove_file(path);
     Ok((finished, Some(rendered?)))
 }
+fn updated_tile(reply: &Value) -> Option<(Value, Option<(u64, std::time::SystemTime)>)> {
+    if reply["edited"] != true && reply["changed"] != true {
+        return None;
+    }
+    let meta = ask(json!({"ask":"history.show","id":reply["id"]})).ok()?;
+    if meta["edited"] != true {
+        return None;
+    }
+    let modified = library::stamp(std::path::Path::new(field(&meta, "thumb")));
+    Some((meta, modified))
+}
 fn read_picture(reply: &Value) -> Reply<Picture> {
     let shown = field(reply, "path");
     let path = if shown.ends_with(".png") && std::path::Path::new(shown).is_file() {
@@ -311,11 +327,15 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                     if current["unchanged"] != true {
                         continue;
                     }
+                    let tile = updated_tile(&reply);
                     handle.update(move |s, _| {
                         let editor = &mut s.editor;
                         if s.page == "Editor" && editor.id == id && editor.revision == Some(revision) && s.pending == 0 && editor.drag.is_none() {
                             let input = editor.input.take();
                             editor.load(&reply, picture);
+                            if let (Some(cache), Some((meta, modified))) = (&s.cache, tile) {
+                                s.library.refresh_render(cache, meta, modified);
+                            }
                             if editor.selected.is_empty() || editor.current().is_some() {
                                 editor.input = input;
                             } else {
@@ -337,6 +357,7 @@ impl Editor {
         self.revision = reply["revision"].as_u64();
         self.before_effects = plain;
         self.image = Some(picture);
+        self.poster = None;
         self.removed = false;
         self.undo = n(reply, "undo") > 0.;
         self.redo = n(reply, "redo") > 0.;
@@ -369,6 +390,12 @@ impl Window {
     pub fn open_editor(&mut self) {
         let generation = self.editor_generation;
         let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
+        if let Some(meta) = self.library.picture() {
+            self.editor.name = library::name(meta).into();
+            self.editor.poster = self.cache.as_ref().and_then(|cache| self.library.poster(cache));
+            self.editor.id = id.clone();
+        }
+        self.library.end_preview();
         self.run(
             move || {
                 Ok((ask(json!({"ask":"history.show","id":id}))?, ask(json!({"ask":"effects.list"}))?, ask(json!({"ask":"effects.preset.list"}))?))
@@ -392,7 +419,7 @@ impl Window {
     }
 
     fn edit(&mut self, mut action: Value) {
-        if self.editor.id.is_empty() {
+        if self.editor.id.is_empty() || (self.editor.revision.is_none() && action["ask"] != "edit.show") {
             return;
         }
         let id = self.editor.id.clone();
@@ -436,7 +463,8 @@ impl Window {
                     } else {
                         reply["earlier_copy"] = current["earlier_copy"].clone();
                     }
-                    Ok((reply, picture, removed, same))
+                    let tile = updated_tile(&reply);
+                    Ok((reply, picture, removed, same, tile))
                 })())
             },
             move |s, result| {
@@ -446,12 +474,15 @@ impl Window {
                 }
                 let pending = e.pending_mark.take();
                 let retry = e.restyle.take();
-                let (reply, picture, removed, same) = match result {
+                let (reply, picture, removed, same, tile) = match result {
                     Ok(data) => data,
                     Err(reason) => return s.fail(reason),
                 };
                 e.load(&reply, picture);
                 e.removed = removed;
+                if let (Some(cache), Some((meta, modified))) = (&s.cache, tile) {
+                    s.library.refresh_render(cache, meta, modified);
+                }
                 if add {
                     let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
                     e.select(&new);
@@ -619,7 +650,18 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Escape => {
             tx.blur();
-            s.editor.select("")
+            if s.editor.input.is_some() || s.editor.drag.is_some() || s.editor.tool != "select" || !s.editor.selected.is_empty() {
+                s.editor.select("")
+            } else {
+                tx.unclipped_flights();
+                s.library.restore_scroll(tx);
+                s.go("Library")
+            }
+        }
+        Key::Left | Key::Right if s.editor.current().is_none() && s.editor.drag.is_none() => {
+            if s.library.adjacent(event.key == Key::Right, true) {
+                s.go("Editor")
+            }
         }
         Key::Command('z') => s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}})),
         Key::Command('e') => s.export_field(tx),
@@ -670,7 +712,7 @@ fn palette(e: &Editor, k: Look) -> El {
 
 pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let e = &s.editor;
-    if e.image.is_none() {
+    if e.image.is_none() && (e.poster.is_none() || s.error) {
         return col().grow(1.).w_full().center().child(button(k, "back", "Library", false, |s, _| s.go("Library")));
     }
     let pane = if k.scale > 1.5 {
@@ -685,6 +727,14 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let stacked = k.scale > 1.35 && width < 1050.;
     let toolbar_height = if stacked { k.field_height() * 2. } else { 46. };
     let h = (height - 52. - toolbar_height - 16. - warning_height).max(100.);
+    if e.image.is_none() {
+        return col()
+            .key("editor")
+            .w_full()
+            .grow(1.)
+            .child(row().key("editor-title").px(24.).center_y().w_full().h(toolbar_height).child(k.label(&e.name, k.ink, 16., 600.).truncate()))
+            .child(row().key("editor-workspace").w_full().h(h).pl(82.).child(canvas::view(e, k, w, h)));
+    }
     let mut actions = row()
         .center_y()
         .gap(4.)
@@ -724,7 +774,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     } else {
         row().px(24.).center_y().justify_between().w_full().h(toolbar_height).child(title).child(actions)
     };
-    let mut page = col().w_full().grow(1.).child(toolbar);
+    let mut page = col().key("editor").w_full().grow(1.).child(toolbar.key("editor-title"));
     if !e.earlier_copy.is_empty() {
         page = page.child(
             row()
@@ -739,5 +789,5 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .child(button(k, "reveal-saved-copy", "Reveal", false, |s, _| s.reveal_earlier_copy())),
         );
     }
-    page.child(row().w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, k, pane)))
+    page.child(row().key("editor-workspace").w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, k, pane)))
 }

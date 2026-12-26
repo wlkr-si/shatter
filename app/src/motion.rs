@@ -5,16 +5,25 @@ const fn response(seconds: f32) -> Spring {
     Spring::from_omega_zeta(9.25 / seconds, 1.)
 }
 
+pub const FLIGHT: Spring = response(0.170);
 pub const PRESS: Spring = response(0.125);
 pub const ENTER: Spring = response(0.160);
 pub const EXIT: Spring = response(0.100);
 
 pub trait Motion {
+    fn picture(self, id: &str) -> Self;
     fn feedback(self, k: Look) -> Self;
     fn panel(self, k: Look, x: f32, y: f32) -> Self;
 }
 
 impl Motion for El {
+    fn picture(self, id: &str) -> Self {
+        self.key(format!("picture-{id}"))
+            .matched(id.to_owned())
+            .matched_motion(FLIGHT)
+            .transition(Transition::opacity())
+            .transition_motion(EXIT, EXIT)
+    }
     fn feedback(self, k: Look) -> Self {
         self.focusable(true)
             .press_on_return()

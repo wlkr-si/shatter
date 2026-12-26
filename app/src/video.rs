@@ -273,6 +273,11 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == " " => v.toggle(),
         Key::Left => v.seek(v.at - v.step),
         Key::Right => v.seek(v.at + v.step),
+        Key::Escape if v.tool.is_empty() && v.label.is_none() && v.drawing.is_none() && v.selected.is_empty() && v.export.is_none() => {
+            tx.unclipped_flights();
+            s.library.restore_scroll(tx);
+            s.go("Library")
+        }
         Key::Escape => {
             v.tool = "";
             v.label = None;

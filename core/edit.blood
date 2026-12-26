@@ -252,22 +252,50 @@ priv fn cover_strength(height: f64) -> f64 {
     std.num.max(8.0, std.f64.ceil(height / 3.0))
 }
 
-pub fn filter_advice(reply: str) -> str {
-    if !reply.contains("\"blur\"") && !reply.contains("\"pixelate\"") { return reply.clone() }
-    let .List { items } = field(reply, "edit").get("marks") ?? .Null else { return reply.clone() }
+pub fn text_filters(doc: EditDocument) -> Vec<Map<str, std.json.Value>> {
+    doc.marks.filter { m =>
+        let kind = mark_text(m, "kind")
+        (kind == "blur" || kind == "pixelate") && !((m.get("hidden") ?? .Null).as_bool() ?? false)
+    }
+}
+
+pub fn filter_advice(reply: str, doc: EditDocument, w: u64, h: u64, words: Vec<PickBox>) -> str {
+    if !text(reply, "code").is_empty() { return reply.clone() }
+    let margin = doc.outset ?? EditOutset {}
+    let unit = stroke_unit(std.num.min(w, h)).to_f64()
     let weak: Vec<str> = []
-    for i in 0..items.len() {
-        let m = items[i]
-        let kind = (m.get("kind") ?? .Null).as_str() ?? ""
-        if (kind != "blur" && kind != "pixelate") || ((m.get("hidden") ?? .Null).as_bool() ?? false) { continue }
-        let h = (m.get("h") ?? .Null).as_f64() ?? 0.0
-        let w = (m.get("w") ?? .Null).as_f64() ?? 0.0
-        let minimum = cover_strength(h)
-        let size = (m.get("size") ?? .Null).as_f64() ?? minimum
-        let faded = ((m.get("opacity") ?? .Null).as_f64() ?? 1.0) < 1.0
-        if size < minimum || (kind == "blur" && (faded || minimum > 1024.0 || std.num.min(w, h) < minimum)) {
+    for m in text_filters(doc) {
+        let kind = mark_text(m, "kind")
+        let x = number(m, "x")
+        let y = number(m, "y")
+        let width = number(m, "w")
+        let height = number(m, "h")
+        let rotated = number(m, "rotate") != 0.0
+        let left = std.num.max(std.f64.floor(x), -margin.left.to_f64())
+        let top = std.num.max(std.f64.floor(y), -margin.top.to_f64())
+        let right = std.num.min(std.f64.ceil(x + width), (w + margin.right).to_f64())
+        let bottom = std.num.min(std.f64.ceil(y + height), (h + margin.bottom).to_f64())
+        if !rotated && (left >= right || top >= bottom) { continue }
+        let letters = 0.0
+        let partial = false
+        if !rotated {
+            for word in words {
+                let a = word.x.to_f64()
+                let b = word.y.to_f64()
+                let c = (word.x + word.w).to_f64()
+                let d = (word.y + word.h).to_f64()
+                if a >= right || b >= bottom || c <= left || d <= top { continue }
+                letters = std.num.max(letters, word.h.to_f64())
+                if a < left || b < top || c > right || d > bottom { partial = true }
+            }
+        }
+        let minimum = cover_strength(if letters > 0.0 { letters } else { height })
+        let size = number(m, "size", if kind == "blur" { unit * 4.0 } else { cover_strength(height) })
+        let faded = number(m, "opacity", 1.0) < 1.0
+        let short = if rotated { std.num.min(width, height) } else { std.num.min(right - left, bottom - top) }
+        if partial || size < minimum || short < minimum || (kind == "blur" && (faded || minimum > 1024.0)) {
             let name = if kind == "blur" { "Blur" } else { "Pixelate" }
-            weak.push("$name ${(m.get("id") ?? .Null).as_str() ?? ""}")
+            weak.push("$name ${mark_text(m, "id")}")
         }
     }
     if weak.is_empty() { return reply.clone() }

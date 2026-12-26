@@ -95,7 +95,8 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
         std.sys.Fs.write_atomic("$stage/edit-history.json", std.json.encode(history))?
         std.sys.Fs.write_atomic("$stage/edit.json", saved)?
         std.sys.Fs.rename(render, "$stage/render.png")?
-        shatter.put(shatter.put_text("{}", "render", "$dir/render.png"), "edit", saved)
+        let reply = shatter.put(shatter.put_text("{}", "render", "$dir/render.png"), "edit", saved)
+        shatter.filter_advice(reply, doc, item.w, item.h, [])
     } catch {
         std.sys.IoError { kind, .. } => file_error(kind),
         shatter.EditError { code, message } => shatter.refuse(code, message),
@@ -209,6 +210,53 @@ priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditH
     ""
 }
 
+priv fn filter_word_boxes(page: str, w: u64, h: u64) -> Option<Vec<shatter.PickBox>> {
+    if shatter.flag(page, "incomplete") { return .None }
+    let .Ok(reading) = try std.json.decode<shatter.Reading>(page) else { return .None }
+    if reading.w != w.to_i64() || reading.h != h.to_i64() { return .None }
+    let boxes: Vec<shatter.PickBox> = []
+    for line in reading.lines {
+        for word in line.words {
+            if word.x < 0 || word.y < 0 || word.w <= 0 || word.h <= 0 ||
+                word.w > reading.w - word.x || word.h > reading.h - word.y || boxes.len() >= 8192 { return .None }
+            boxes.push(shatter.PickBox { x: word.x, y: word.y, w: word.w, h: word.h })
+        }
+    }
+    .Some(boxes)
+}
+
+priv fn remember_filter_words(key: str, words: Vec<shatter.PickBox>) needs { Search } {
+    let encoded = std.json.encode(words)
+    let _ = Search.update(|mut catalog: Catalog| {
+        if catalog.source_words.len() >= 8 { catalog.source_words.clear() }
+        catalog.source_words.insert(key.clone(), encoded.clone())
+        ""
+    })
+}
+
+priv fn edit_filter_words(item: shatter.Capture, dir: str, doc: shatter.EditDocument, client: i32) -> Vec<shatter.PickBox> needs { World } {
+    if shatter.text_filters(doc).is_empty() { return [] }
+    let .Ok(source) = try std.sys.Fs.lstat(item.original) else { return [] }
+    if !(source.kind is .File) { return [] }
+    let key = "${watch_key(source)}:${source.len}:${source.modified.ns}"
+    let cached = Search.update(|mut catalog: Catalog| { catalog.source_words.get(key) ?? "" })
+    if (try std.json.decode<Vec<shatter.PickBox>>(cached)) is .Ok(words) { return words }
+    let indexed = read_json("$dir/text.json") ?? ""
+    if shatter.text(indexed, "indexed") == "original" || (!has_edit(dir) && shatter.text(indexed, "indexed").is_empty()) {
+        if filter_word_boxes(indexed, item.w, item.h) is .Some(words) {
+            remember_filter_words(key, words)
+            return words
+        }
+    }
+    let input = text_preferences("{\"path\":${shatter.quote(item.original)},\"accurate\":true,\"wait_ms\":1000,\"client\":$client}")
+    let page = shatter.native.call("text.read-bounded", input)
+    let .Some(found) = filter_word_boxes(page, item.w, item.h) else { return [] }
+    let .Ok(now) = try std.sys.Fs.lstat(item.original) else { return [] }
+    if watch_key(now) != watch_key(source) || now.len != source.len || now.modified.ns != source.modified.ns { return [] }
+    remember_filter_words(key, found)
+    found
+}
+
 priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
     let ask = shatter.text(request, "ask")
     if ask == "edit.kinds" { return shatter.edit_mark_catalog() }
@@ -259,12 +307,13 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         let _ = prepare_edit(mut doc, mut history, item, preview)?
         let problem = edit_assets(mut doc, dir, .Render, if preview { "apply" } else { "show" })?
         if !problem.is_empty() { return problem }
+        let words = if !shatter.text(request, "out").is_empty() { edit_filter_words(item, dir, doc, client) } else { [] }
         let result = edit_output(item, dir, request, doc, saved, stamp, original, client)?
         let edited = !doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some() || doc.outset.is_some()
         let answer = shatter.put(result, "edited", "$edited")
         if shatter.edit_redacted(doc) { answer = shatter.put(answer, "redacted", "true") }
         if shatter.text(request, "out").is_empty() { return answer }
-        return shatter.put(answer, "revision", "${history.revision}")
+        return shatter.filter_advice(shatter.put(answer, "revision", "${history.revision}"), doc, item.w, item.h, words)
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     let before = std.json.encode(doc)
@@ -302,6 +351,7 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         asset_paths(mut stored.effects, assets, dir)
         std.json.encode(stored)
     } else { std.json.encode(doc) }
+    let words = edit_filter_words(item, dir, doc, client)
     let changed = !dry && before != after
     let empty = doc.marks.is_empty() && doc.crop.is_none() && doc.effects.is_empty() && doc.backdrop.is_none() && doc.outset.is_none()
     let target = if empty { item.original.clone() } else { "$dir/render.png" }
@@ -324,7 +374,7 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
     }
     let reply = "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edited\":${!empty},\"edit\":$after,\"next\":${history.next},\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
     if shatter.edit_redacted(doc) { reply = shatter.put(reply, "redacted", "true") }
-    shatter.placement_reply(reply, report)
+    shatter.filter_advice(shatter.placement_reply(reply, report), doc, item.w, item.h, words)
 }
 
 priv fn visible_cover(mark: Map<str, std.json.Value>) -> bool {
@@ -343,7 +393,7 @@ pub fn edit(request: str, client: i32 = -1) -> str needs { World } {
     let op = shatter.text(request, "ask")
     if op == "edit.flush" { return flush_edit(request) }
     if op == "render" || op == "export" { return outgoing(shatter.text(request, "id"), request, client) }
-    let result = edit_result(request)
+    let result = edit_result(request, client)
     if shatter.flag(result, "changed") {
         let id = shatter.text(result, "id")
         std.sys.Fs.write_atomic("${home()}/run/library-edits", id) ?? ()

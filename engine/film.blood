@@ -207,8 +207,14 @@ priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } f
     }
     let plan = shatter.film_plan(mut doc,mut history,source,if op == "video.gif" { "{}" } else { request })?
     if op == "index.poster" { return film_draw("film.poster",item,doc,plan,source,shatter.text(request,"out"),0,-1) }
-    if op == "video.gif" { return film_gif(item,mut doc,plan,source,request,client)? }
-    if !editing { return film_output(item,doc,plan,source,request,history.revision,(shatter.field(info,"audio_tracks").as_u64() ?? 0)>0,client)? }
+    if op == "video.gif" {
+        let reply = film_gif(item,mut doc,plan,source,request,client)?
+        return shatter.filter_advice(reply, doc, source.w, source.h, [])
+    }
+    if !editing {
+        let reply = film_output(item,doc,plan,source,request,history.revision,(shatter.field(info,"audio_tracks").as_u64() ?? 0)>0,client)?
+        return shatter.filter_advice(reply, doc, source.w, source.h, [])
+    }
     let after = std.json.encode(doc)
     let dry = shatter.flag(request,"dry")
     let changed = !dry && before != after
@@ -235,7 +241,8 @@ priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } f
     let tracks = shatter.field(info,"audio_tracks").as_u64() ?? 0
     let summary = "\"audio_tracks\":$tracks,\"fps\":$fps,\"points\":${source.events.len()},\"clicks\":$clicks,\"burned\":${source.burned},\"truncated\":${source.truncated}"
     let state = "\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"edited\":${!doc.marks.is_empty()}"
-    "{\"id\":\"$id\",\"w\":${source.w},\"h\":${source.h},\"duration\":${source.duration},\"plan\":${std.json.encode(plan)},\"edit\":$after,$summary,$state,\"changed\":$changed,\"dry\":$dry}"
+    let reply = "{\"id\":\"$id\",\"w\":${source.w},\"h\":${source.h},\"duration\":${source.duration},\"plan\":${std.json.encode(plan)},\"edit\":$after,$summary,$state,\"changed\":$changed,\"dry\":$dry}"
+    shatter.filter_advice(reply, doc, source.w, source.h, [])
 }
 
 priv fn film_result(meta: str, request: str, client: i32) -> str needs { World } {

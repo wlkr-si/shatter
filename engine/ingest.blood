@@ -142,7 +142,7 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
     Search.schedule(capture.id)
     if !selection_edit.is_empty() {
         let receipt = visible_record("${home()}/captures", meta)
-        return shatter.put(shatter.put(shatter.put(receipt, "render", shatter.field(initial, "render").encode()), "edit", shatter.field(initial, "edit").encode()), "changed", "true")
+        return shatter.copy_fields(shatter.put(receipt, "changed", "true"), initial, ["render", "edit", "weak_filters", "warning"])
     }
     shatter.put(meta, "changed", "true")
 }

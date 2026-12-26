@@ -16,6 +16,7 @@ pub struct Catalog {
     root: str = ""
     changed: i64 = 0
     unreadable: Set<str> = Set.new()
+    source_words: Map<str, str> = Map.new()
 }
 
 pub struct Changes {

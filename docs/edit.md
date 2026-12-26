@@ -85,7 +85,7 @@ The line width is `unit = max(2, round(min(w, h) / 200))`. Text and callouts use
 
 New blur marks use at least four line widths and one third of the marked height, up to the filter limit of 1024 pixels. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels. A single remaining row or column joins the preceding block. Redact and pixelate replace the covered pixels at full strength regardless of mark opacity. Pixelation retains block averages. Use Redact for secrets.
 
-Edit replies name weak Blur or Pixelate marks in `warning` and `weak_filters`. The editor shows the warning when the mark is selected. The check uses the selected height as an upper estimate of letter height. It flags strengths below one third of that height rounded up, or below 8 pixels. It also flags reduced blur opacity and filter limits. Passing this check does not guarantee privacy.
+Edit and export replies name weak Blur or Pixelate marks in `warning` and `weak_filters`. Effect batches list the affected pictures in `warnings`. The editor displays the warning for a selected mark. On still pictures, Shatter uses the tallest word box that overlaps the mark when it has a reading of the original. For video, a rotated mark or a region without word boxes, it uses the marked height. It flags partial word coverage, low strength, narrow patches and reduced blur opacity. Text may still be recognizable by a person or inferred from the remaining image. Use solid Redact when the original pixels must be removed.
 
 Every mark has `id` and `kind`, and may have `color` (default `#FF3B30` unless noted), `opacity` 0 to 1, `rotate` degrees, `shadow` true or false (default true for arrow, line, shapes, text and step), `locked` and `hidden`.
 

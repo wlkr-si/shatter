@@ -455,7 +455,9 @@ priv fn effect_capture(id: str, added: Vec<Map<str, std.json.Value>>, out: str, 
     if !sheet || !shatter.text(result, "error").is_empty() { return result }
     if dry { return shatter.put_text(result, "path", out) }
     defer { std.sys.Fs.remove(target) ?? () }
-    shatter.native.call("effects.sheet", effect_encoding("{\"path\":${shatter.quote(target)},\"out\":${shatter.quote(out)}}", options))
+    let picture = shatter.native.call("effects.sheet", effect_encoding("{\"path\":${shatter.quote(target)},\"out\":${shatter.quote(out)}}", options))
+    if !shatter.text(picture, "code").is_empty() { return picture }
+    shatter.copy_fields(picture, result, ["weak_filters", "warning"])
 }
 
 priv fn effects_execute(name: str, request: str) -> str needs { World } fails { std.sys.IoError } {
@@ -535,6 +537,7 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
     defer { if staging { std.sys.Fs.remove_tree(stage) ?? () } }
     let latest = ""
     let outputs: Vec<str> = []
+    let warnings: Vec<str> = []
     let names: Set<str> = Set.new()
     for i in 0..paths.len() {
         if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
@@ -565,6 +568,8 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
         let reply = effects_execute("effects.apply", shatter.put_text(shatter.put(item, "dry", "$dry"), "out", out))?
         if !shatter.text(reply, "error").is_empty() { return reply }
         if !preview.is_empty() { return shatter.put_text(reply, "first", "$folder/$name") }
+        let warning = shatter.text(reply, "warning")
+        if !warning.is_empty() { warnings.push("Picture ${i + 1}. $warning") }
         outputs.push("$folder/$name")
     }
     if !dry {
@@ -574,9 +579,19 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
     }
     let first = outputs[0]
     let reply = "{\"changed\":${!dry},\"dry\":$dry,\"count\":${outputs.len()},\"paths\":${std.json.encode(outputs)},\"first\":${shatter.quote(first)}}"
+    if !warnings.is_empty() {
+        let shown = std.num.min<u64>(3, warnings.len())
+        let summary = std.text.join(warnings.slice(0, shown), " ")
+        let warning = if warnings.len() > shown { "$summary See warnings for the other pictures." } else { summary }
+        reply = shatter.put_text(shatter.put(reply, "warnings", std.json.encode(warnings)), "warning", warning)
+    }
     if !dry && reveal {
         let result = process_file("/usr/bin/open", ["-R", first.clone()], 10)
-        if !shatter.text(result, "code").is_empty() { return shatter.put_text(reply, "warning", shatter.text(result, "error")) }
+        if !shatter.text(result, "code").is_empty() {
+            let prior = shatter.text(reply, "warning")
+            let failure = shatter.text(result, "error")
+            return shatter.put_text(reply, "warning", if prior.is_empty() { failure } else { "$prior $failure" })
+        }
         return shatter.put(reply, "revealed", "true")
     }
     reply

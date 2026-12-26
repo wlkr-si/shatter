@@ -390,6 +390,16 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
         let kind = field(m, "kind");
         let id = &m["id"];
         let mut edit = col().key("movie-edit-controls").gap(4.).w_full().pb(12.);
+        let filter = format!("Pixelate {}", v.selected);
+        if kind == "pixelate" && line::items(&v.state, "weak_filters").iter().any(|warning| warning.as_str() == Some(filter.as_str())) {
+            edit = edit.child(
+                k.label("Pixelate may leave text readable. Use Redact for private words.", k.danger, 13., 500.)
+                    .key("weak-filter-warning")
+                    .role("status")
+                    .wrap()
+                    .w_full(),
+            );
+        }
         match kind {
             "zoom" => edit = edit.child(adjust(k, m, "zoom", "Zoom", [1.65, 0.1, 1.1, 12.])),
             "speed" => edit = edit.child(adjust(k, m, "rate", "Speed", [2., 0.25, 0.1, 32.])),

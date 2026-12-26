@@ -131,14 +131,14 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "compare" => compare_command(args, dry),
         "split" if args.len() >= 2 => {
-            req = shatter.put(req, "path", shatter.quote(absolute(args[1])))
+            req = shatter.put(req, "path", shatter.quote(picture_source(args[1])))
             tool_flags(args, 2, req, ["--columns", "--rows", "--folder"])
         }
         "combine" | "resize" => {
             let paths: Vec<str> = []
             let i: u64 = 1
             while i < args.len() && !args[i].starts_with("--") {
-                paths.push(absolute(args[i]))
+                paths.push(picture_source(args[i]))
                 i += 1
             }
             req = shatter.put(req, "paths", std.json.encode(paths))

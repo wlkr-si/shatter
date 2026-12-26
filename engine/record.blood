@@ -164,7 +164,9 @@ priv fn export_recording(request: str) -> str needs { World } {
     }
     if !std.text.lower(out).ends_with(".$ext") { return shatter.refuse("usage", "Choose a .$ext file for this recording.") }
     let dry = shatter.flag(request, "dry")
+    if ext == "mp4" { return outgoing(id, request) }
     try {
+        if std.sys.Fs.exists("${home()}/captures/$id/edit.json")? { return shatter.refuse("refused", "Export the edited picture as PNG.") }
         if !(std.sys.Fs.lstat(original)?.kind is .File) { return shatter.refuse("refused", "The original is not a regular file.") }
         if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
         if !dry { let _ = std.sys.Fs.copy_file_with(original, out, std.sys.CopyOptions { overwrite: .FailIfExists })? }

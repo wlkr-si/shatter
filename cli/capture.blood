@@ -8,12 +8,12 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
     match op {
         "image.info" | "image.convert" | "image.thumb" => {
             if args.len() <= i { return usage("Give a picture path after $op.") }
-            input = shatter.put(input, "path", shatter.quote(absolute(args[i])))
+            input = shatter.put(input, "path", shatter.quote(picture_source(args[i])))
             i += 1
         }
         "clipboard.write" => {
             if i < args.len() && !args[i].starts_with("--") {
-                input = shatter.put(input, "path", shatter.quote(absolute(args[i])))
+                input = shatter.put(input, "path", shatter.quote(picture_source(args[i])))
                 i += 1
             }
         }
@@ -142,12 +142,11 @@ priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
 
 priv fn publish_capture(reply: str, folder: str, patience: u64) -> str needs { World } {
     let id = shatter.text(reply, "id")
-    let original = shatter.quote(shatter.text(reply, "original"))
     let out = try { shatter.engine.capture_destination(folder, id)? } catch {
         std.sys.IoError { kind, .. } => return shatter.engine.file_error(kind)
     }
     let path = shatter.quote(out)
-    let export = staged_ask("{\"ask\":\"image.convert\",\"path\":$original,\"out\":$path}", patience)
+    let export = staged_ask("{\"ask\":\"export\",\"id\":${shatter.quote(id)},\"out\":$path}", patience)
     if !shatter.text(export, "error").is_empty() { return export }
     shatter.engine.published_still(shatter.put(reply, "out", path))
 }

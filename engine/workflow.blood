@@ -18,7 +18,11 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     let sequence = "${home()}/sequence"
     let index: u64 = 1
     if numbered && std.sys.Fs.exists(sequence)? { index = std.num.parse_u64(read_json(sequence)?) ?? 1 }
-    let name = shatter.pattern_name(pattern, meta, date, std.sys.Clock.now(), index, words)
+    let id = shatter.text(meta, "id")
+    let labels = if shatter.capture_id(id) && std.sys.Fs.exists("${home()}/captures/$id/edit.json")? {
+        shatter.put(shatter.put(meta, "app", shatter.quote("Shatter")), "title", shatter.quote(id))
+    } else { meta.clone() }
+    let name = shatter.pattern_name(pattern, labels, date, std.sys.Clock.now(), index, words)
     if name.is_empty() { return shatter.refuse("usage", "Choose a visible filename up to 240 bytes. Use %pn, %t, %y, %mo, %d, %wy, %h, %mi, %s, %ms, %ra{10}, %id or %%.") }
     let video = shatter.text(meta, "kind") == "video"
     let format = std.text.lower(shatter.field(request, "format").as_str() ?? if video { "mp4" } else { "png" })
@@ -56,12 +60,8 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     let output = if staged { "${home()}/run/workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
     defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }
     let target = "\"out\":${shatter.quote(output)},\"dry\":$dry"
-    let result = if shatter.text(meta, "kind") == "video" {
-        answer("{\"ask\":\"video.trim\",\"path\":${shatter.quote(shatter.text(meta, "original"))},$target}")
-    } else {
-        let quality = std.json.encode((shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0)
-        answer("{\"ask\":\"export\",\"id\":${shatter.quote(id)},\"quality\":$quality,$target}")
-    }
+    let quality = std.json.encode((shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0)
+    let result = outgoing(id, "{\"quality\":$quality,$target}")
     if !shatter.text(result, "error").is_empty() { return result }
     if !dry {
         if staged { let _ = std.sys.Fs.copy_file_with(output, path, std.sys.CopyOptions { overwrite: .FailIfExists })? }
@@ -97,17 +97,14 @@ priv fn process_file(program: str, move args: Vec<str>, seconds: u64) -> str nee
 }
 
 priv fn workflow_file(meta: str) -> str needs { World } {
-    if shatter.text(meta, "kind") == "video" { return shatter.put("{}", "path", shatter.quote(shatter.text(meta, "original"))) }
-    answer("{\"ask\":\"render\",\"id\":${shatter.quote(shatter.text(meta, "id"))}}")
+    outgoing(shatter.text(meta, "id"), "{}")
 }
 
 priv fn run_program(step: str, meta: str) -> str needs { World } {
     let movie = shatter.text(meta, "kind") == "video"
     let path = "${home()}/run/action-${std.sys.Clock.now()}.${if movie { "mp4" } else { "png" }}"
     let out = shatter.quote(path)
-    let result = if movie {
-        answer("{\"ask\":\"video.trim\",\"path\":${shatter.quote(shatter.text(meta, "original"))},\"out\":$out}")
-    } else { answer("{\"ask\":\"export\",\"id\":${shatter.quote(shatter.text(meta, "id"))},\"out\":$out}") }
+    let result = outgoing(shatter.text(meta, "id"), "{\"out\":$out}")
     if !shatter.text(result, "error").is_empty() { return result }
     defer { std.sys.Fs.remove(path) ?? () }
     let args = std.json.decode<Vec<str>>(std.json.encode(shatter.field(step, "args"))) ?? []
@@ -126,8 +123,15 @@ pub fn file_task(request: str) -> str needs { World } {
     if path.is_empty() {
         let meta = capture(shatter.text(request, "id"))
         if !shatter.text(meta, "error").is_empty() { return meta }
-        path = shatter.text(meta, "saved")
-        if path.is_empty() { return shatter.refuse("refused", "Save the capture first, or supply a file path.") }
+        let id = shatter.text(meta, "id")
+        if op != "copy.folder" && (op == "print" || (std.sys.Fs.exists("${home()}/captures/$id/edit.json") ?? true)) {
+            let result = outgoing(id, "{\"dry\":$dry}")
+            if !shatter.text(result, "error").is_empty() || dry { return result }
+            path = shatter.text(result, "path")
+        } else {
+            path = shatter.text(meta, "saved")
+            if path.is_empty() { return shatter.refuse("refused", "Save the capture first, or supply a file path.") }
+        }
     }
     if !path.starts_with("/") || !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "Give an existing absolute file path.") }
     if op == "copy.path" || op == "copy.folder" {
@@ -268,7 +272,11 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
                 obj.push(key, shatter.field(file, "path"))
             } else if value == "%saved" {
                 if shatter.text(meta, "saved").is_empty() { return shatter.refuse("refused", "Save the capture before using %saved.") }
-                obj.push(key, shatter.field(meta, "saved"))
+                if std.sys.Fs.exists("${home()}/captures/$id/edit.json") ?? true {
+                    let file = workflow_file(meta)
+                    if !shatter.text(file, "error").is_empty() { return file }
+                    obj.push(key, shatter.field(file, "path"))
+                } else { obj.push(key, shatter.field(meta, "saved")) }
             } else { obj.push(key, values[i]) }
         }
     }
@@ -282,9 +290,7 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
     }
     let file = op == "effects.apply" || op == "effects.preview" || op == "effects.sheet" || op == "text.read" || op == "codes.read" || op == "pin.open" || op == "image.info" || op == "image.convert" || op == "image.thumb" || (op == "clipboard.write" && shatter.field(step, "text").is_null())
     if file && shatter.field(step, "path").is_null() && !explicit {
-        let rendered = workflow_file(meta)
-        if !shatter.text(rendered, "error").is_empty() { return rendered }
-        obj.push("path", shatter.field(rendered, "path"))
+        obj.push("id", .Str { value: id.clone() })
     }
     std.json.encode(obj.finish())
 }

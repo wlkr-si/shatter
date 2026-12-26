@@ -90,17 +90,7 @@ priv fn toast_action(name: str, source: str, request: str) -> str needs { World 
         if !id.is_empty() { return pin(shatter.put(args, "id", shatter.quote(id))) }
         return pin(shatter.put(args, "path", shatter.quote(file)))
     }
-    let path = file.clone()
-    if !id.is_empty() {
-        let edited = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(id)}}")
-        if !shatter.text(edited, "error").is_empty() { return edited }
-        path = shatter.text(edited, "path")
-        if !(std.sys.Fs.exists(path) ?? false) {
-            let rendered = edit("{\"ask\":\"render\",\"id\":${shatter.quote(id)}}")
-            if !shatter.text(rendered, "error").is_empty() { return rendered }
-            path = shatter.text(rendered, "path")
-        }
-    }
+    let path = if id.is_empty() { file.clone() } else { id.clone() }
     let args = "{\"ask\":\"clipboard.write\",\"path\":${shatter.quote(path)}}"
     picture(shatter.put(args, "pasteboard", std.json.encode(shatter.field(request, "pasteboard"))))
 }
@@ -180,11 +170,8 @@ pub fn announce_capture(receipt: str, rect: str) needs { World } {
     if shatter.text(receipt, "id").is_empty() || !shatter.text(receipt, "error").is_empty() { return }
     if setting_value("sound").as_bool() ?? false { let _ = shatter.native.call("sound.play", "{}") }
     if setting_value("toast").as_bool() ?? true {
-        let path = shatter.text(receipt, "original")
-        if !shatter.text(receipt, "workflow_name").is_empty() {
-            path = shatter.text(workflow_file(receipt), "path")
-            if path.is_empty() { return }
-        }
+        let path = shatter.text(workflow_file(receipt), "path")
+        if path.is_empty() { return }
         let file = shatter.quote(path)
         let id = shatter.quote(shatter.text(receipt, "id"))
         let _ = shatter.native.call("toast.show", "{\"path\":$file,\"id\":$id,\"front\":true,\"from\":$rect}")

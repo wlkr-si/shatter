@@ -1,6 +1,13 @@
 namespace shatter.engine
 
-pub fn picture(request: str) -> str needs { World } {
+pub fn picture(input: str) -> str needs { World } {
+    let request = input.clone()
+    let source = shatter.text(input, "path")
+    if !shatter.text(input, "id").is_empty() || source == "latest" || shatter.capture_id(source) {
+        if !shatter.field(input, "text").is_null() { return shatter.refuse("usage", "Copy either text or a picture.") }
+        request = picture_request(input)
+        if !shatter.text(request, "error").is_empty() { return request }
+    }
     let op = shatter.text(request, "ask")
     let out = shatter.text(request, "out")
     if op.starts_with("clipboard.") && !shatter.field(request, "pasteboard").is_null() && shatter.text(request, "pasteboard").trim().is_empty() {
@@ -184,7 +191,6 @@ pub fn published_still(reply: str) -> str needs { World } {
 
 priv fn finish_still(record: str, request: str) -> str needs { World } fails { std.sys.IoError } {
     let id = shatter.text(record, "id")
-    let original = shatter.quote(shatter.text(record, "original"))
     let out = shatter.text(request, "out")
     let policy = still_policy(request)
     let name = shatter.text(policy, "workflow")
@@ -197,13 +203,17 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
     let save = shatter.field(policy, "save").as_bool() ?? defaults
     let copy = shatter.field(policy, "copy").as_bool() ?? defaults
     let result = record.clone()
+    if !copy && !save && out.is_empty() { return shatter.put(result, "copied", "false") }
+    let rendered = outgoing(id, "{}")
+    if !shatter.text(rendered, "error").is_empty() { return rendered }
+    let visible = shatter.field(rendered, "path").encode()
     if !out.is_empty() || save {
         if out.is_empty() {
             let folder = capture_folder()
             if guarded_save(folder) { return save_refusal() }
             out = capture_destination(folder, id)?
         }
-        let export = shatter.native.call("image.convert", "{\"path\":$original,\"out\":${shatter.quote(out)},\"exclusive\":true}")
+        let export = shatter.native.call("image.convert", "{\"path\":$visible,\"out\":${shatter.quote(out)},\"exclusive\":true}")
         if !shatter.text(export, "error").is_empty() { return export }
         if out.starts_with("${home()}/run/outbox/transfer-") {
             result = shatter.put(result, "out", shatter.quote(out))
@@ -214,7 +224,7 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
     }
     if copy {
         let board = shatter.quote(shatter.text(request, "pasteboard"))
-        let receipt = write_clipboard("{\"path\":$original,\"pasteboard\":$board}")
+        let receipt = write_clipboard("{\"path\":$visible,\"pasteboard\":$board}")
         if !shatter.text(receipt, "error").is_empty() { return receipt }
     }
     shatter.put(result, "copied", "$copy")

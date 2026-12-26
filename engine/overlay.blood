@@ -82,7 +82,6 @@ priv fn keep_pick(file: str, box: shatter.PickBox, scale: i64, marks: str, front
     if !shatter.text(receipt, "error").is_empty() { return shatter.put(receipt, "path", shatter.quote(file)) }
     std.sys.Fs.remove(file) ?? ()
     let id = shatter.text(receipt, "id")
-    let original = shatter.text(receipt, "original")
     if marks != "[]" {
         let applied = edit("{\"ask\":\"edit.apply\",\"id\":${shatter.quote(id)},\"if_revision\":0,\"edit\":{\"marks\":$marks}}")
         if !shatter.text(applied, "error").is_empty() { return pick_failure(applied, id) }
@@ -99,11 +98,10 @@ priv fn keep_pick(file: str, box: shatter.PickBox, scale: i64, marks: str, front
         receipt = shatter.put(shatter.put(receipt, "action", shatter.quote(exit)), "result", action)
         if exit == "save" { receipt = shatter.put(receipt, "saved", shatter.quote(shatter.text(action, "path"))) }
     } else if front {
-        let shown = if marks == "[]" { receipt.clone() } else { shatter.put(receipt, "original", shatter.quote(shatter.text(receipt, "render"))) }
-        let finished = try { finish_still(shown, "{}")? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        let finished = try { finish_still(receipt, "{}")? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if !shatter.text(finished, "error").is_empty() { return pick_failure(finished, id) }
         announce_capture(finished, rect)
-        receipt = shatter.put(finished, "original", shatter.quote(original))
+        receipt = finished
     }
     shatter.put(receipt, "rect", rect)
 }

@@ -54,7 +54,13 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
     let width: u64 = 0
     let height: u64 = 0
     for i in 0..paths.len() {
-        let path = paths[i]
+        let path = paths[i].clone()
+        if path == "latest" || shatter.capture_id(path) {
+            let input = picture_request(shatter.put("{\"dry\":$dry}", "path", shatter.quote(path)))
+            if !shatter.text(input, "error").is_empty() { return input }
+            path = shatter.text(input, "path")
+            let _ = paths.replace(i, path.clone()) ?? ""
+        }
         let problem = check_tool_path(path, true)?
         if !problem.is_empty() { return problem }
         let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
@@ -88,7 +94,7 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
         }
     }
     if dry { return r#"{"dry":true,"changed":false}"# }
-    if compare { return compare_pictures(request) }
+    if compare { return compare_pictures(shatter.put(shatter.put(request, "left", shatter.quote(paths[0])), "right", shatter.quote(paths[1]))) }
     if split || resize { std.sys.Fs.create_dir_mode(folder, 448)? }
     if resize {
         let items: Vec<str> = []
@@ -100,24 +106,13 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
         }
         return "{\"changed\":true,\"items\":[${std.text.join(items, ",")}]}"
     }
-    let data = shatter.put(request, "tiles", "[${std.text.join(tiles, ",")}]")
+    let resolved = if split { shatter.put(request, "path", shatter.quote(paths[0])) } else { request.clone() }
+    let data = shatter.put(resolved, "tiles", "[${std.text.join(tiles, ",")}]")
     shatter.native.call(op, shatter.put(shatter.put(data, "w", "$width"), "h", "$height"))
 }
 
 pub fn tool_request(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
-    if op == "image.compare" {
-        let resolved = request.clone()
-        for key in ["left", "right"] {
-            let path = shatter.text(request, key)
-            if path.is_empty() { return shatter.refuse("usage", "Use shatter compare LEFT RIGHT [--out DIFF.png].") }
-            if path != "latest" && !shatter.capture_id(path) { continue }
-            let input = picture_request(shatter.put("{}", "path", shatter.quote(path)))
-            if !shatter.text(input, "error").is_empty() { return input }
-            resolved = shatter.put(resolved, key, shatter.field(input, "path").encode())
-        }
-        return try { picture_tools(op, resolved)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
-    }
     try { run_tool(op, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 

@@ -55,7 +55,7 @@ Use `overlay mode ruler` then drag for size, distance and angle in points and pi
 - `share fetch URL_FILE --uploader ID --name sample.png --dry-run` checks a direct public HTTPS link in a file. Only with approval use --yes to send up to 32 MiB unchanged, including metadata. Redirects are refused.
 - `history remove ID` moves a capture to the trash. `restore ID` brings it back.
 
-Pass a capture ID to read its current visible pixels. Text, codes and look report `edited:true` for an edited picture. Private history search can still match words indexed before an edit. Give an original file path only when the person explicitly wants the original.
+Pass a capture ID to read its current visible pixels. Clipboard write, image commands, combine, split, resize and compare accept IDs in place of picture paths. Text, codes and look report `edited:true` for an edited picture. Private history search can still match words indexed before an edit. Give an original file path only when the person explicitly wants the original.
 
 For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest","plain":true}`. Use `text ID --plain` or MCP `plain:true` to skip word geometry unless you need positions. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
 

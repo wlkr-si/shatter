@@ -1,0 +1,233 @@
+namespace shatter
+
+priv struct Doubt {
+    box: PickBox
+    reason: str
+}
+
+priv fn contains_center(outer: PickBox, inner: PickBox) -> bool {
+    let x = inner.x + inner.w / 2
+    let y = inner.y + inner.h / 2
+    x >= outer.x && y >= outer.y && x < outer.x + outer.w && y < outer.y + outer.h
+}
+
+priv fn doubt(mut places: Vec<Doubt>, box: PickBox, reason: str) {
+    if box.w <= 0 || box.h <= 0 || places.len() >= 256 { return }
+    for spot in mut places {
+        if contains_center(spot.box, box) || contains_center(box, spot.box) {
+            spot.box = union_box(spot.box, box)
+            return
+        }
+    }
+    places.push(Doubt { box, reason: reason.clone() })
+}
+
+priv fn review_box(box: PickBox, page: Reading, reason: str) -> std.json.Value {
+    let pad = std.num.max<i64>(3, std.num.min(box.h, box.w) / 4)
+    let x = std.num.max<i64>(0, box.x - pad)
+    let y = std.num.max<i64>(0, box.y - pad)
+    let w = std.num.min(page.w, box.x + box.w + pad) - x
+    let h = std.num.min(page.h, box.y + box.h + pad) - y
+    parse_json("{\"x\":$x,\"y\":$y,\"w\":$w,\"h\":$h,\"reason\":${quote(reason)}}")
+}
+
+priv fn mixed_code(value: str) -> bool {
+    if value.len() < 8 { return false }
+    let upper: u64 = 0
+    let lower: u64 = 0
+    let digits: u64 = 0
+    let signs: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if is_digit(c) { digits += 1 }
+        else if latin(c) { lower += 1 }
+        else if c >= 'A' && c <= 'Z' { upper += 1 }
+        else if c == '!' || c == '%' || c == '&' || c == '#' || c == '=' || c == '+' || c == '/' || c == '$' { signs += 1 }
+    }
+    let letters = upper + lower
+    (letters >= 3 && digits >= 2 && (signs > 0 || (upper >= 2 && lower >= 2))) ||
+        (upper >= 3 && lower >= 4 && value.len() >= 14 && (digits + signs > 0 || upper >= 5))
+}
+
+priv fn private_caption(s: str) -> bool {
+    let name = field_name(stripped(s, true))
+    !secret_label(name).is_empty() || id_label(name) || name.ends_with("_ip") || name.ends_with("_address") ||
+        match name {
+            "address" | "email" | "e-mail" | "mobile" | "phone" | "tel" | "iban" | "ssn" | "cpf" | "card" |
+            "ip" | "ipv4" | "ipv6" | "mac" | "credential" | "pin" | "cvv" | "cvc" | "routing" | "insurance" |
+            "license" | "dob" | "passkey" | "otp" | "session" | "reply_to" | "credit_card" | "debit_card" => true,
+            _ => false,
+        }
+}
+
+priv fn public_row(s: str) -> bool {
+    for part in s.split(" ") {
+        let name = stripped(part[..part.find("=") ?? part.len()], true)
+        if public_number_label(name) || name == "sha-256" || name == "sha256" || name == "checksum" ||
+            name == "inventory_sku" || name == "policy" || name.contains("_policy") || name == "requirements" { return true }
+    }
+    false
+}
+
+priv fn doubtful_value(s: str, raw: str) -> bool {
+    if s.contains("://") || s.contains("?token=") || s.contains("session=") || mixed_code(raw) { return true }
+    if s.len() < 7 || !has_digit(s) { return false }
+    let digits = number_run(s)
+    if digits.len() >= 13 && digits.len() <= 19 && !card_sum(digits) { return true }
+    if s.contains(":") && s.split(":").len() >= 4 { return true }
+    let fields = s.split(".")
+    if fields.len() == 3 && (fields.all({ part => part.len() == 4 }) || (digits.len() >= 9 && fields[0].len() == 3 && s.contains("-"))) { return true }
+    false
+}
+
+priv fn field_value(page: Reading, index: u64, first: u64) -> Option<PickBox> {
+    let line = page.lines[index]
+    if first < line.words.len() { return .Some(cover_words(line.words, first, line.words.len())) }
+    let best: Option<PickBox> = .None
+    let distance = std.i64.MAX
+    for j in 0..page.lines.len() {
+        if j == index { continue }
+        let next = page.lines[j]
+        if next.turn != 0 || next.text.is_empty() { continue }
+        let gap = next.x - line.x - line.w
+        let below = next.y - line.y - line.h
+        let size = std.num.max(line.h, next.h)
+        let right = same_row(line_box(line), line_box(next)) && gap >= -size / 3 && gap <= size * 14
+        let under = below >= -size / 3 && below <= size && (next.x - line.x).abs() <= size * 2
+        if !right && !under { continue }
+        let score = if right { gap } else { below + size * 4 }
+        if score < distance {
+            distance = score
+            best = .Some(line_box(next))
+        }
+    }
+    best
+}
+
+priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bool, mut places: Vec<Doubt>) {
+    let line = page.lines[index]
+    let area = line_box(line)
+    let value = std.text.lower(line.text)
+    let ordinary = public_row(value) || value.starts_with("$") || date_shape(value)
+    let short = std.num.min(area.h, area.w)
+    let clipped = area.x <= 2 || area.y <= 2 || area.x + area.w >= page.w - 2 || area.y + area.h >= page.h - 2
+    let has_numbers = has_digit(value)
+    let clock = value.ends_with(" am") || value.ends_with(" pm")
+    let linked = hits.any { hit => contains_center(area, hit) }
+    if !ordinary && !clock && !linked && line.text.len() >= 5 {
+        if clipped && (has_numbers || value.contains("@") || value.contains("=")) {
+            doubt(mut places, area, "Cut off at edge")
+        } else if short <= 13 && (has_numbers && value.len() >= 10 && !value.contains(" ") || value.contains("@") || sensitive && value.contains("=")) {
+            doubt(mut places, area, "Small text")
+        } else if line.confidence < 0.8 && (sensitive || has_numbers) {
+            doubt(mut places, area, "Uncertain reading")
+        } else if sensitive && has_numbers && number_run(value.replace(" ", "")).len() >= 8 {
+            doubt(mut places, area, "Check number")
+        }
+    }
+    if !linked && value.starts_with("ship to:") && line.words.len() == 2 {
+        if field_value(page, index, 2) is .Some(address) {
+            if !hits.any({ hit => contains_center(hit, address) }) { doubt(mut places, address, "Check field") }
+        }
+    }
+    if value.contains("private key") || value.contains("begin ") && value.contains("private") {
+        if !linked {
+            let start = std.num.max<i64>(0, area.x - area.h * 2)
+            doubt(mut places, PickBox { x: start, y: area.y, w: area.x + area.w - start, h: area.h }, "Check key block")
+        }
+    }
+    for i in 0..line.words.len() {
+        let word = line.words[i]
+        let box = word_box(word)
+        let raw = std.text.lower(word.text)
+        let s = stripped(raw, true)
+        let cut = std.num.min(raw.find("=") ?? raw.len(), raw.find(":") ?? raw.len())
+        let label = private_caption(raw[..cut])
+        let inline = cut < raw.len() && cut + 1 < raw.len()
+        if label && !ordinary && line.turn == 0 {
+            let prose: Vec<str> = ["your", "a", "the", "my", "reset", "change", "new"]
+            if cut == raw.len() && i > 0 && i + 1 == line.words.len() && !has_numbers && !value.contains("=") &&
+                prose.contains(std.text.lower(line.words[i - 1].text)) { continue }
+            let first = if inline { i } else { i + 1 }
+            while first < line.words.len() {
+                let sep = std.text.lower(line.words[first].text)
+                if sep != ":" && sep != "=" && sep != "is" && sep != "=>" && sep != "number" && sep != "no." { break }
+                first += 1
+            }
+            if first < line.words.len() && !inline && cut == raw.len() && first == i + 1 && !has_numbers && !value.contains("=") && !value.contains("@") { continue }
+            if field_value(page, index, first) is .Some(target) {
+                let covered = hits.any { hit => contains_center(hit, target) && hit.x <= target.x + 3 && hit.x + hit.w >= target.x + target.w - 3 }
+                if !covered && (target.w >= target.h || inline || first < line.words.len()) {
+                    doubt(mut places, target, if linked { "Possible continuation" } else { "Check field" })
+                }
+            } else if cut < raw.len() || line.words.len() == 1 {
+                doubt(mut places, box, "Check field")
+            }
+        }
+        if ordinary || hits.any({ hit => contains_center(hit, box) }) { continue }
+        if doubtful_value(s, word.text) { doubt(mut places, box, "Check value") }
+    }
+}
+
+priv fn continuation(area: PickBox, anchor: PickBox) -> bool {
+    let gap = area.y - anchor.y - anchor.h
+    gap >= -area.h / 3 && gap <= area.h && area.x >= anchor.x - area.h * 2 && area.x < anchor.x + anchor.w
+}
+
+priv fn check_wraps(page: Reading, hits: Vec<PickBox>, mut places: Vec<Doubt>) {
+    for line in page.lines {
+        if line.turn != 0 || line.text.len() < 4 || line.words.len() > 5 { continue }
+        let box = line_box(line)
+        if hits.any({ hit => contains_center(hit, box) }) { continue }
+        let s = line.text
+        if !has_digit(s) && !s.contains(".") && !s.starts_with(":") && !mixed_code(s) { continue }
+        if public_row(std.text.lower(s)) { continue }
+        let follows = hits.any { hit => continuation(box, hit) }
+        let near = places.any { spot => spot.reason == "Check field" && continuation(box, spot.box) }
+        if near || follows { doubt(mut places, box, "Possible continuation") }
+    }
+}
+
+priv fn private_review(page: Reading, hits: Vec<PickBox>, previous: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let places: Vec<Doubt> = []
+    let all = std.text.lower(page.text)
+    let sensitive = all.contains("bank statement") || all.contains("payment details") || all.contains("tax return") ||
+        all.contains("patient") || all.contains("private key") || all.contains("identity verification") || all.contains("payroll")
+    for i in 0..page.lines.len() {
+        if places.len() >= 256 { break }
+        inspect_row(page, i, hits, sensitive, mut places)
+    }
+    check_wraps(page, hits, mut places)
+    for item in previous {
+        let .Ok(box) = try std.json.decode<PickBox>(item.encode()) else { continue }
+        if box.w == page.w && box.h == page.h { continue }
+        let prompt = page.lines.any { line =>
+            line.words.len() >= 3 && word_box(line.words[0]) == box && line.words[0].text.contains("@") &&
+                !line.words[0].text.contains(".") && line.words[1].text == ":" && line.confidence >= 0.8
+        }
+        if !prompt { doubt(mut places, box, "Uncertain reading") }
+    }
+    places.sort_by { a, b => if a.box.y == b.box.y { std.Ord.cmp(a.box.x, b.box.x) } else { std.Ord.cmp(a.box.y, b.box.y) } }
+    let result = places.map { spot => review_box(spot.box, page, spot.reason) }
+    if page.incomplete || page.lines.is_empty() || places.len() >= 256 {
+        result.push(review_box(PickBox { w: page.w, h: page.h }, page, "Incomplete reading"))
+    }
+    result
+}
+
+priv fn reviewed_boxes(page: Reading, kinds: Vec<str>, limit: u64) -> str {
+    let reply = private_boxes(page, kinds, limit)
+    if kinds.len() != text_patterns("private").len() { return reply }
+    let hits = std.json.decode<Vec<PickBox>>(field(reply, "boxes").encode()) ?? []
+    let previous = std.json.decode<Vec<std.json.Value>>(field(reply, "review").encode()) ?? []
+    let review = private_review(page, hits, previous)
+    review_reply(without_fields(reply, ["warning", "review", "advice"]), review, page.incomplete || page.lines.is_empty() || review.len() > 256)
+}
+
+priv fn reviewed_scan(page: Reading, names: Vec<str>) -> PrivateScan {
+    let scan = private_scan(page, names)
+    let hits: Vec<PickBox> = []
+    for hit in scan.hits { for box in hit.boxes { hits.push(box) } }
+    scan.review = private_review(page, hits, scan.review)
+    scan
+}

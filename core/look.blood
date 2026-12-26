@@ -46,7 +46,7 @@ pub fn look_rows(page: Reading) -> str {
 pub fn look_private(reading: str) -> str {
     let .Ok(page) = try std.json.decode<Reading>(reading) else { return r#"{"private":{},"truncated":true}"# }
     let names = text_patterns("private")
-    let found = private_scan(page, names)
+    let found = reviewed_scan(page, names)
     let kinds = std.json.object()
     let omitted = false
     for name in names {

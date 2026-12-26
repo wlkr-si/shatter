@@ -179,7 +179,7 @@ priv fn match_text_boxes(reading: str, on: str, limit: u64, wrap: bool, whole: b
         if field(spaced, "boxes").len() > 0 || compact.len() < 3 { return spaced }
         return scan_text_boxes(page, ocr_words(compact), limit, wrap, 2)
     }
-    private_boxes(page, kinds, limit)
+    reviewed_boxes(page, kinds, limit)
 }
 
 priv fn review_reply(reply: str, review: Vec<std.json.Value>, incomplete: bool = false) -> str {

@@ -475,12 +475,18 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
             e.select("");
         }));
     }
-    let title = row().center_y().gap(12.).min_w(0.).child(label(&e.name, k.ink, 16., 600.).truncate().min_w(0.)).child(label(
-        &format!("{} × {}", e.size()[0], e.size()[1]),
-        k.soft,
-        12.,
-        400.,
-    ));
+    let title = row()
+        .center_y()
+        .gap(12.)
+        .min_w(0.)
+        .child(
+            label(&e.name, k.ink, 16., 600.)
+                .help(e.name.clone())
+                .truncate()
+                .min_w(0.)
+                .max_w(width - if e.before_effects.is_some() { 540. } else { 430. }),
+        )
+        .child(label(&format!("{} × {}", e.size()[0], e.size()[1]), k.soft, 12., 400.));
     let toolbar = row().px(20.).center_y().justify_between().w_full().h(46.).child(title).child(actions);
     col()
         .w_full()

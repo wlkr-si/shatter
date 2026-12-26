@@ -196,6 +196,7 @@ pub fn commands() -> Vec<Command> {
         entry("logs [--limit N]", "logs", "Read recent actions without request contents", false),
         entry("shot [PNG] [--page PAGE] [--theme light|dark] [--size WxH] [--scale N] [--do STEP] [--tree] [--replace]", "shot", "Picture or read a page offscreen after ordered steps", true),
         entry("window permission --front", "window.permission", "Open Screen Recording in System Settings", true),
+        entry("window shared", "window.shared", "List capture IDs with active upload receipts without opening links", false),
         entry("window status", "window.status", "Read the window page, size and state", false),
         entry("window show [PAGE] [--front]", "window.show", "Open library, editor, settings, workflows or uploaders behind other windows", true),
         entry("window hide", "window.hide", "Close the window", true),

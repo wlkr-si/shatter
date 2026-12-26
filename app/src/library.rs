@@ -57,6 +57,7 @@ pub struct Library {
     items: Vec<Item>,
     pub selected: Option<Value>,
     pub undo: Vec<String>,
+    shared: BTreeSet<String>,
     picks: BTreeSet<String>,
     anchor: String,
     details: bool,
@@ -83,6 +84,7 @@ impl Library {
             items: vec![],
             selected: None,
             undo: vec![],
+            shared: BTreeSet::new(),
             picks: BTreeSet::new(),
             anchor: String::new(),
             details: false,
@@ -174,7 +176,8 @@ pub fn watch(handle: AppHandle<Window>) {
     std::thread::spawn(move || {
         let dir = line::home().join("captures");
         let edits = line::home().join("run/library-edits");
-        let modified = || [&dir, &edits].map(|path| path.metadata().and_then(|m| m.modified()).ok());
+        let uploads = line::home().join("uploaders");
+        let modified = || [&dir, &edits, &uploads].map(|path| path.metadata().and_then(|m| m.modified()).ok());
         let mut last = modified();
         let mut minute = Local::now().timestamp() / 60;
         loop {
@@ -182,12 +185,20 @@ pub fn watch(handle: AppHandle<Window>) {
             let next = modified();
             let now = Local::now().timestamp() / 60;
             if next != last || minute != now {
-                let changed = next != last;
+                let changed = next[..2] != last[..2];
+                let shared = next[2] != last[2];
                 last = next;
                 minute = now;
                 handle.update(move |s, _| {
                     if s.page == "Library" {
-                        if changed { s.search() } else { s.library.dates() }
+                        if changed {
+                            s.search()
+                        } else {
+                            s.library.dates()
+                        }
+                        if shared {
+                            s.shared()
+                        }
                     }
                 });
             }
@@ -208,7 +219,14 @@ impl Window {
                 s.library.shortcut = hotkey
             },
         );
-        self.search()
+        self.search();
+        self.shared()
+    }
+    fn shared(&mut self) {
+        self.run(
+            || ask(json!({"ask":"window.shared"})),
+            |s, result| s.library.shared = rows(&result, "ids").iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        )
     }
     pub fn search(&mut self) {
         let query = self.library.query.text.clone();
@@ -361,7 +379,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))
     }
-    if !field(v, "shared").is_empty() {
+    if s.library.shared.contains(id) || !field(v, "shared").is_empty() {
         caption = caption.child(icon(&icons::ARROWUPRIGHT, 13.).color(k.soft).label("Shared"))
     }
     if video {

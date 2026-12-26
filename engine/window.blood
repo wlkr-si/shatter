@@ -31,6 +31,7 @@ priv struct Window {
     door: str
     app: str
     running: bool = false
+    busy: bool = false
     changed: bool = false
 }
 
@@ -377,7 +378,7 @@ priv fn look_at_window() -> Window needs { World } {
     let up = if v.get_view("windows") is .Some(all) && all.at_view(0) is .Some(w) { window_flag(w.to_owned(), "shown") } else { false }
     if !up { return shut }
     let s = screen(door) ?? { return shut }
-    Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true }
+    Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true, busy: s.parts.any({ p => p.key == "working" }) }
 }
 
 priv fn page_named(page: str) -> str fails { WindowError } {
@@ -394,22 +395,28 @@ priv fn gone_from(door: str) needs { World } {
     std.time.sleep(std.time.millis(200))
 }
 
-priv fn open_window(page: str, front: bool) -> Window needs { World } fails { WindowError, std.sys.IoError } {
+priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World } fails { WindowError, std.sys.IoError } {
     let wanted = if page.is_empty() { "" } else { page_named(page)? }
     let app = window_bundle()?
-    if !look_at_window().open {
+    let now = old.clone()
+    if !now.open {
         if (try rune(window_door(), "quit", "{\"confirm\":true}")).is_ok() { gone_from(window_door()) }
         for round in 0..200u64 {
             if round == 0 && (try rune(window_door(), "hello", "{}")).is_err() { open_behind(app)? }
-            if look_at_window().open { break }
+            now = look_at_window()
+            if now.open { break }
             std.time.sleep(std.time.millis(50))
         }
     }
-    let door = window_door()
-    if !wanted.is_empty() { act(door, .Show { page: wanted })? }
-    if front { bring_forward(door)? }
-    let now = look_at_window()
     if !now.open { fail WindowError { why: "Shatter’s window did not open within ten seconds.", code: "failed" } }
+    if !wanted.is_empty() && now.page != wanted {
+        act(now.door, .Show { page: wanted })?
+        now = look_at_window()
+    } else if now.busy {
+        settle(now.door)
+        now = look_at_window()
+    }
+    if front { bring_forward(now.door)? }
     now
 }
 
@@ -418,7 +425,7 @@ pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
     if !shatter.text(item, "error").is_empty() { return item }
     let key = shatter.text(item, "id")
     try {
-        let now = open_window("library", false)?
+        let now = open_window("library", false, look_at_window())?
         let tile = "capture-$key"
         if (try screen(now.door)?.seek(tile)).is_err() {
             act(now.door, .Press { target: "search" })?
@@ -482,6 +489,20 @@ priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs {
     (picture, if shot.tree { seen(door)? } else { "" })
 }
 
+priv fn shared_captures() -> str needs { World } fails { std.sys.IoError } {
+    let ids: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let dir = profile_dir()
+    for entry in std.sys.Fs.list(dir)? {
+        if !(entry.kind is .File) || !entry.name.starts_with("share-") || !entry.name.ends_with(".json") { continue }
+        let receipt = read_json("$dir/${entry.name}") ?? ""
+        let id = shatter.text(receipt, "capture")
+        if shatter.capture_id(id) && !shatter.flag(receipt, "deleted") && seen.insert(id.clone()) { ids.push(id) }
+    }
+    ids.sort()
+    "{\"ids\":${std.json.encode(ids)}}"
+}
+
 priv fn window_action(request: str) -> str needs { World } fails { WindowError, std.sys.IoError } {
     let name = shatter.text(request, "ask")
     let dry = shatter.flag(request, "dry")
@@ -504,12 +525,13 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
     if !target.is_empty() { clear_way(target, replace)? }
     let path = if replace && !target.is_empty() { "$target.${std.sys.Clock.now()}.png" } else { target.clone() }
     match name {
+        "window.shared" => shared_captures()?,
         "window.status" => std.json.encode(look_at_window()),
         "window.show" => {
             if !page.is_empty() { let _ = page_named(page)? }
             if dry { return unchanged }
             let old = look_at_window()
-            let now = open_window(page, front)?
+            let now = open_window(page, front, old)?
             now.changed = !old.open || old.page != now.page || front
             std.json.encode(now)
         }

@@ -1,6 +1,12 @@
 use super::*;
 use rune::{Drag, Phase};
 
+static CHOOSE: rune::Icon = rune::Icon {
+    name: "shatter-columns",
+    view: 24.,
+    body: r#"<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M9 4v16M15 4v16" stroke="currentColor" stroke-width="1.8"/>"#,
+};
+
 const COLUMNS: [&str; 8] = ["name", "title", "size", "app", "tags", "time", "source", "notes"];
 
 impl Window {
@@ -29,6 +35,10 @@ impl Library {
         for c in &mut cols {
             c.1 = (c.1 * scale).floor();
         }
+        let spare = w - 158. - cols.iter().map(|c| c.1).sum::<f32>();
+        if let Some(name) = cols.iter_mut().find(|c| c.0 == "name") {
+            name.1 += spare;
+        }
         cols
     }
 }
@@ -47,7 +57,7 @@ fn cell(item: &Item, key: &str) -> String {
     match key {
         "name" => name(v).into(),
         "time" => item.time.clone(),
-        "tags" => rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+        "tags" => rows(v, "tags").iter().filter_map(Value::as_str).filter(|tag| *tag != "favorite").collect::<Vec<_>>().join(", "),
         "size" => format!("{} × {}", v["w"], v["h"]),
         _ => field(v, key).to_owned(),
     }
@@ -60,26 +70,39 @@ fn label(key: &str) -> String {
 }
 
 pub(super) fn header(l: &Library, k: Look, w: f32) -> El {
-    let mut line =
-        row().w_full().px(24.).h(34.).center_y().child(button(k, "columns", "Columns", false, |s, _| s.library.choose_columns ^= true).w(94.).px(4.));
-    for (index, (key, width)) in l.sizes(w).into_iter().enumerate() {
+    let mut line = row().w_full().pl(118.).pr(40.).h(34.).center_y();
+    let columns = l.sizes(w);
+    let flexible = columns.iter().position(|c| c.0 == "name");
+    let count = columns.len();
+    for (index, (key, width)) in columns.into_iter().enumerate() {
+        let after = flexible.is_some_and(|i| i <= index);
+        let target = index + usize::from(after);
         let title = label(key);
         line = line.child(
             row().w(width).center_y().pl(8.).child(k.label(&title, k.soft, 12., 500.).grow(1.).min_w(0.).truncate()).child(
                 el().key(format!("width-{key}"))
                     .label(format!("Resize {title}"))
                     .role("slider")
-                    .size(12., 24.)
+                    .size(if target < count { 12. } else { 0. }, 24.)
                     .center()
-                    .hover(k.line)
-                    .child(el().w(1.).h(14.).fill(k.soft))
+                    .hover_group()
+                    .child(el().w(1.).h(14.).fill(k.soft).group_opacity(0., 1.))
                     .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
                         let mut fields = s.library.fields();
-                        let Some((_, w)) = fields.get_mut(index) else { return };
+                        let Some((_, w)) = fields.get_mut(target) else { return };
                         if d.phase == Phase::Down {
                             d.data = *w;
                         }
-                        *w = (d.data + if d.cancelled() { 0. } else { d.dx }).round().clamp(64., 480.);
+                        *w = (d.data
+                            + if d.cancelled() {
+                                0.
+                            } else if after {
+                                -d.dx
+                            } else {
+                                d.dx
+                            })
+                        .round()
+                        .clamp(64., 480.);
                         let value = json!(fields.iter().map(|(key, width)| format!("{key}:{width}")).collect::<Vec<_>>().join(","));
                         tx.instant();
                         if d.phase == Phase::Up && !d.cancelled() {
@@ -91,7 +114,7 @@ pub(super) fn header(l: &Library, k: Look, w: f32) -> El {
             ),
         );
     }
-    line
+    line.child(el().grow(1.)).child(glyph(k, "columns", "Columns", &CHOOSE, |s, _| s.library.choose_columns ^= true))
 }
 pub(super) fn menu(l: &Library, k: Look) -> El {
     let mut menu = col()
@@ -101,7 +124,7 @@ pub(super) fn menu(l: &Library, k: Look) -> El {
         .fill(k.page)
         .radius(8.)
         .border(1., k.line)
-        .anchored("columns", rune::Side::Bottom, rune::Align::Start, 4.)
+        .anchored("columns", rune::Side::Bottom, rune::Align::End, 4.)
         .panel(k, 0., 0.)
         .key("column-menu")
         .role("listbox")
@@ -138,7 +161,7 @@ pub(super) fn menu(l: &Library, k: Look) -> El {
     menu
 }
 
-pub(super) fn row_item(s: &Window, k: Look, item: &Item, w: f32, tile: El, face: El, select: El, details: El, star: El) -> El {
+pub(super) fn row_item(s: &Window, k: Look, item: &Item, w: f32, [tile, face, select, details, star]: [El; 5]) -> El {
     let selected = s.library.picks.contains(item.id());
     let mut line = row().w(w).h(50.).center_y().hover_group().radius(6.).fill(if selected { k.focus.alpha(0.09) } else { k.page }).hover(k.mat);
     let mut cells = row().w(w).h(50.).pl(94.).center_y().inert();

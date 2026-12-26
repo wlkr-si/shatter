@@ -279,7 +279,10 @@ impl Library {
         if let Some(pos) = self.position() {
             let rows = self.layout(self.columns.get());
             let i = rows.partition_point(|&(_, end, _)| end <= pos);
-            tx.scroll_center_unless_visible_in_instant("captures", format!("capture-rows/{}", self.items[self.visible[rows[i].0]].id()));
+            tx.scroll_center_unless_visible_in_instant(
+                "captures",
+                format!("capture-rows-{}/{}", self.columns.get(), self.items[self.visible[rows[i].0]].id()),
+            );
         }
     }
     pub fn awaiting_selection(&self) -> bool {
@@ -934,22 +937,25 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let mut face = el()
         .key("tile-picture")
         .absolute(0., 0.)
-        .matched(id)
-        .matched_motion(motion::FLIGHT)
         .size(w, height)
         .clip_rounded(6.)
         .fill(k.mat)
         .group_fill(k.mat.mix(k.ink, 0.07))
         .group_motion(motion::EXIT, motion::EXIT)
         .press(k.ink.alpha(0.12))
-        .border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line })
         .group_press_scale(if k.reduced { 1. } else { 0.97 })
         .press_motion(motion::PRESS, motion::PRESS)
         .inert()
         .a11y_hidden();
+    if s.library.prefs["library_preview"] != true {
+        face = face.matched(id).matched_motion(motion::FLIGHT);
+    }
     if current && let Some(cache) = &s.cache {
         face = s.library.paint(face, &s.library.thumbnail(cache, item), k);
     }
+    face = face.child(
+        el().absolute(0., 0.).w_full().h_full().radius(6.).border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line }).inert(),
+    );
     let location = field(&s.library.prefs, "library_title");
     let above = location == "above";
     let offset = if above { 28_f32.max(k.field_height() - 4.) } else { 0. };
@@ -968,6 +974,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick_id(&select_id, false, true))
         .absolute(8., 8.)
         .size(26., 26.)
+        .border(1., k.line)
         .fill(k.page)
         .a11y_selected(selected)
         .child(if selected { icon(&icons::CHECK, 15.).color(k.focus) } else { icon(&icons::CIRCLE, 12.).color(k.soft) })
@@ -980,6 +987,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     })
     .absolute(w - 34., 8.)
     .size(26., 26.)
+    .border(1., k.line)
     .fill(k.page)
     .group_opacity(opacity, 1.);
     let favorite = v["tags"].as_array().is_some_and(|tags| tags.iter().any(|t| t == "favorite"));
@@ -989,13 +997,14 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         s.run(move || ask(json!({"ask":"history.tag","id":capture.as_ref(),"tag":"favorite","remove":favorite})), |s, _| s.search());
     })
     .size(26., 26.)
+    .border(1., k.line)
     .fill(k.page)
     .help(if favorite { "Remove favorite" } else { "Favorite" })
     .a11y_selected(favorite)
     .child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.ink }, 17., 500.))
     .group_opacity(if favorite || s.library.list() { 1. } else { opacity }, 1.);
     if s.library.list() {
-        return list::row_item(s, k, item, w, tile, face, select, details, star);
+        return list::row_item(s, k, item, w, [tile, face, select, details, star]);
     }
     let tile = tile.child(face);
     let time = k.label(&item.time, k.soft, 12., 400.);
@@ -1025,7 +1034,6 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
 fn grid(s: &Window, k: Look, free: f32) -> El {
     let l = &s.library;
     let cols = if l.list() { 1 } else { ((free + 14.) / (218. * k.scale.min(1.4))).floor().max(1.) as usize };
-
     let w = ((free + 14.) / cols as f32 - 14.).floor();
     let reason_height = if l.displayed_query.trim().is_empty() { 0. } else { 18. * k.scale };
     let h = if l.list() {
@@ -1044,7 +1052,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
     let plan = l.layout(cols);
     let (key, heights) = (plan.clone(), plan.clone());
     let strips = col()
-        .key("capture-rows")
+        .key(format!("capture-rows-{cols}"))
         .growth(rune::GrowthSpec { spring: motion::ENTER, ..Default::default() })
         .w_full()
         .px(24.)
@@ -1067,7 +1075,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
                 strip.child(r)
             },
         )
-        .virtual_rows_version((l.layout_version, cols))
+        .virtual_rows_version((l.layout_version, cols, w.to_bits(), h.to_bits()))
         .virtual_row_heights(move |_: &Window, i| h + if heights[i].2 { 34. } else { 0. })
         .virtual_row_heights_version((l.layout_version, cols, h.to_bits()))
         .virtual_overscan(0.25, 0.10);
@@ -1204,13 +1212,15 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 s.show_match(i)
             }
         });
+    let search_width = if width < 870. { 158. } else { 224. };
     let mut search = row()
+        .key("search-field")
         .center_y()
         .gap(8.)
         .pl(10.)
         .pr(6.)
         .h(k.field_height())
-        .w(if width < 870. { 158. } else { 224. })
+        .w(search_width)
         .fill(k.mat)
         .radius(6.)
         .child(icon(&icons::SEARCH, 15.).color(k.soft))
@@ -1252,7 +1262,15 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         page = page.child(permission(k))
     }
     let pane = l.picks.len() == 1 && !l.details && l.prefs["library_preview"] == true;
-    let pane_w = if pane { (width * 0.34).min(420.) } else { 0. };
+    let cols = ((width - 34.) / (218. * k.scale.min(1.4))).floor();
+    let pane_w = if !pane {
+        0.
+    } else if l.list() || cols < 2. {
+        (width * 0.34).min(420.)
+    } else {
+        let pitch = (width - 34.) / cols;
+        pitch * (420. / pitch).floor().max(1.)
+    };
     let free = width - 48. - pane_w;
     let mut body = row().grow(1.).min_h(0.).w_full();
     if l.visible.is_empty() {
@@ -1294,8 +1312,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if l.completing && !l.suggestions.is_empty() {
         let mut popup = col()
             .key("completions")
-            .anchored("search", rune::Side::Bottom, rune::Align::End, 8.)
-            .w(244.)
+            .anchored("search-field", rune::Side::Bottom, rune::Align::End, 6.)
+            .w(search_width)
             .padding(5.)
             .gap(2.)
             .fill(k.page)
@@ -1309,8 +1327,15 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             });
         for (i, entry) in l.suggestions.iter().enumerate() {
             let value = entry.clone();
+            let (kind, text) = entry.split_once(':').unwrap_or(("", entry));
+            let category = match kind {
+                "tag" => "Tag",
+                "app" => "App",
+                _ => "Name",
+            };
+            let text = text.trim_matches('"');
             popup = popup.child(
-                ui::control(k, &format!("complete-{i}"), entry, move |s, tx| {
+                ui::control(k, &format!("complete-{i}"), &format!("{text}, {category}"), move |s, tx| {
                     s.library.query = TextEdit::new(&value);
                     s.library.completing = false;
                     tx.blur();
@@ -1319,7 +1344,9 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .w_full()
                 .px(8.)
                 .justify_start()
-                .child(k.label(entry, k.ink, 13., 500.).truncate().min_w(0.)),
+                .gap(6.)
+                .child(k.label(text, k.ink, 13., 500.).truncate().min_w(0.).grow(1.))
+                .child(k.label(category, k.soft, 12., 400.)),
             );
         }
         page = page.child(popup);

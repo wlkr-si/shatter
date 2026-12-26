@@ -1231,7 +1231,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | BMP bit depth | Ran | `image convert FILE --out FILE.bmp --bmp-depth BITS` produced BMP headers at 1, 4, 8, 16, 24 and 32 bits in file. |
 | Auto-switch PNG to JPEG | Ran | `save ID --jpeg-above-kb 1` saved JPEG and `--jpeg-above-kb 1024` saved PNG for the same capture. file confirmed both. |
 | GIF quantizer control | Ran | Movie GIF export and generated GIF recording accept `--palette adaptive` for sampled median cut or `gray` for grayscale with `--colors 2..256`. No still GIF encoder controls claimed. |
-| Column widths | Ran | `shot --do "press columns" --do "press column-source"` added Source. `--do "drag 287 167 342 167"` saved Name at 230 points from 175. |
+| Column widths | Ran | `shot --do "press columns" --do "press column-source"` added Source. `--do "drag 702 167 722 167"` at 1120 points gave Name 20 more points and saved Size at 90 from 110. |
 | Dedicated favorite button | Ran | `shot --do "press favorite-ID"` added the favorite tag in `history show` and changed the button to Remove favorite. |
 | Rename source file | Ran | `history rename latest Review.png` renamed the saved picture only. An occupied name conflicted. After edit and flush its bytes matched the render. |
 | History autocomplete | Ran | `history complete tag:de` returned design. `shot --do "press search" --do "type se" --do "press complete-0"` narrowed to settings.png. |

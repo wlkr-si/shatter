@@ -20,8 +20,10 @@ priv fn viewer_choice(request: str, picked: bool, listing: bool = false) -> str 
         return shatter.refuse("usage", "Choose current, next or previous.")
     }
     let formats: Vec<str> = ["png","jpg","jpeg","gif","webp","tiff","tif","heic","heif","avif","bmp","ico","icns"]
+    let present = false
     let pictures: Vec<str> = []
     for entry in std.sys.Fs.list(folder)? {
+        if entry.name == name { present = true }
         if !(entry.kind is .File) || entry.name.starts_with(".") { continue }
         let parts = entry.name.split(".")
         if parts.len() < 2 || !formats.contains(std.text.lower(parts[parts.len() - 1])) { continue }
@@ -35,7 +37,10 @@ priv fn viewer_choice(request: str, picked: bool, listing: bool = false) -> str 
     }
     let index = for i in 0..pictures.len() {
         if pictures[i].ends_with("\0$name") { break i }
-    } else { return shatter.refuse("not-found", "Choose a regular picture in this folder.") }
+    } else {
+        if !present { return shatter.refuse("not-found", "There is no picture at that address.") }
+        return shatter.refuse("not-found", "Choose a regular picture in this folder.")
+    }
     if direction == "next" && index + 1 == pictures.len() || direction == "previous" && index == 0 {
         return shatter.refuse("not-found", "There is no $direction picture in this folder.")
     }

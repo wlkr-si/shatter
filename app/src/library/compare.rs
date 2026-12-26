@@ -31,7 +31,9 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
         let Some(it) = l.index(id).map(|i| &l.items[i]).filter(|it| it.current()) else {
             return col().w_full().grow(1.).px(24.).child(header).child(k.label("Picture no longer available", k.soft, 14., 500.));
         };
-        header = header.child(k.label(name(&it.meta), k.ink, 14., 500.).truncate().min_w(0.).grow(1.));
+        let side = row().min_w(0.).grow(1.).w(0.);
+        let side = if i == 1 { side.justify_end() } else { side };
+        header = header.child(side.child(k.label(name(&it.meta), k.ink, 14., 500.).truncate().min_w(0.)));
         if let Some(cache) = &s.cache {
             let (left, width) = if i == 0 { (0., cut) } else { (cut, w - cut) };
             let path = if it.edited { it.path.as_path() } else { Path::new(field(&it.meta, "original")) };
@@ -41,7 +43,6 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
         }
     }
     let split = c.split;
-    header = header.child(button(k, "center-divider", &format!("{:.0}%", split * 100.), false, |s, tx| set_split(s, 0.5, tx)).help("Center divider"));
     stage = stage
         .child(el().absolute(cut - 1., 0.).size(2., h).fill(k.focus).inert())
         .child(
@@ -63,6 +64,7 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
                 .focusable(true)
                 .range_value((split * 100.) as f64, 0., 100.)
                 .range_step(1.)
+                .on_double_press(|s: &mut Window, tx: &mut Tx| set_split(s, 0.5, tx))
                 .on_step(move |s: &mut Window, n, tx| set_split(s, split + n as f32 / 100., tx))
                 .absolute(0., 0.)
                 .size(w, h)

@@ -290,7 +290,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             let i = l.visible[to];
             l.pick(i, e.mods.shift, false);
             tx.focus_when_shown(format!("capture-{}", l.items[i].id()), true);
-            tx.scroll_into_view(format!("capture-rows/{}", l.items[l.visible[layout[row(to)].0]].id()));
+            tx.scroll_into_view(format!("capture-rows-{}/{}", l.columns.get(), l.items[l.visible[layout[row(to)].0]].id()));
         }
         Key::Enter => {
             let index = l.visible[pos.unwrap_or_default()];

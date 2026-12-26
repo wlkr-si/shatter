@@ -446,9 +446,9 @@ priv fn receipt_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
 }
 
 priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fails { std.sys.IoError } {
-    let folder = shatter.text(request, "to")
-    let raw = if folder.is_empty() { read_json(profile(id))? } else {
-        let spec = "{\"Storage\":\"folder\",\"Endpoint\":${shatter.quote(folder)},\"StoreID\":\"folder\"}"
+    let destination = shatter.text(request, "to")
+    let raw = if destination.is_empty() { read_json(profile(id))? } else {
+        let spec = "{\"Storage\":\"folder\",\"Endpoint\":${shatter.quote(destination)},\"StoreID\":\"folder\"}"
         folder_store(spec)?
     }
     if share_problem(raw) { return raw }
@@ -481,7 +481,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let dry = shatter.flag(request, "dry")
     if dry {
         let preview = "{\"uploader\":${shatter.quote(id)},\"transfer\":${shatter.quote(transfer)},\"changed\":false,\"dry\":true}"
-        if folder.is_empty() { return preview }
+        if destination.is_empty() { return preview }
         return shatter.put_text(preview, "to", store_base(raw))
     }
     let out = "${home()}/run/outbox/transfer-share-$generated.$ext"
@@ -508,7 +508,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let receipt = shatter.put(reply, "deletion", shatter.quote(""))
     let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
     let receipt = shatter.put(shatter.put(receipt, "transfer", shatter.quote(transfer)), "changed", "true")
-    if !folder.is_empty() {
+    if !destination.is_empty() {
         let local_receipt = shatter.put(receipt, "folder_store", raw)
         return share_receipt(keep_receipt(receipt_path, local_receipt))
     }

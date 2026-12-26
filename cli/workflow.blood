@@ -1,0 +1,20 @@
+namespace shatter.cli
+
+pub fn file_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let preview = args[0] == "name"
+    if args.len() < 2 || (preview && (args[1] != "preview" || args.len() < 3)) { return usage("Use name preview PATTERN or save ID.") }
+    let request = if preview { "{\"ask\":\"name.preview\",\"pattern\":${shatter.quote(args[2])}}" } else { "{\"ask\":\"save\",\"id\":${shatter.quote(args[1])}}" }
+    let i: u64 = if preview { 3 } else { 2 }
+    while i < args.len() {
+        if i + 1 == args.len() { return usage("Give a value for ${args[i]}.") }
+        let value = args[i+1]
+        match args[i] {
+            "--folder" => { request = shatter.put(request, "folder", shatter.quote(absolute(value))) }
+            "--quality" => { request = shatter.put(request, "quality", std.json.encode(std.num.parse_f64(value) ?? -1.0)) }
+            "--format" | "--pattern" | "--app" | "--title" | "--id" => { request = shatter.put(request, args[i][2..args[i].len()], shatter.quote(value)) }
+            _ => return usage("Choose --pattern, --format, --quality or --folder."),
+        }
+        i += 2
+    }
+    ask(shatter.put(request, "dry", "$dry"))
+}

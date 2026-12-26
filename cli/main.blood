@@ -29,6 +29,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "uploader" => uploader_command(args, dry),
         "share" => share_command(args, dry),
         "edit" | "render" | "export" => edit_command(args, dry),
+        "name" | "save" => file_command(args, dry),
         "import" => import_command(args, dry),
         "keys" | "tray" | "toast" | "sound" => desk_command(args, dry),
         "overlay" => overlay_command(args, dry),

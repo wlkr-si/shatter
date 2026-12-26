@@ -9,6 +9,8 @@ pub fn entry(command: str, ask: str, purpose: str, changes: bool) -> Command {
 
 pub fn commands() -> Vec<Command> {
     [
+        entry("name preview PATTERN [--id ID] [--app NAME] [--title TITLE] [--format FORMAT] [--folder DIR]", "name.preview", "Preview a filename in local time", false),
+        entry("save ID [--pattern PATTERN] [--folder DIR] [--format FORMAT] [--quality 0-100]", "save", "Save a flattened capture under a new name", true),
         entry("import FILE [--name NAME] [--tag TAG]", "import", "Keep an original and thumbnail in the library", true),
         entry("edit kinds", "edit.kinds", "List mark kinds", false),
         entry("edit ID [show]", "edit.show", "Read the document and undo and redo counts", false),

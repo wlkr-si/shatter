@@ -1,0 +1,47 @@
+namespace shatter.engine
+
+priv fn save_plan(request: str, meta: str) -> str needs { World } {
+    let time = std.time.parse_rfc3339(shatter.text(meta, "at")) ?? std.sys.Clock.wall()
+    let date = std.time.local(time) ?? std.time.utc(time)
+    let pattern = shatter.field(request, "pattern").as_str() ?? "Shatter-%id"
+    let name = shatter.pattern_name(pattern, meta, date, std.sys.Clock.now())
+    if name.is_empty() { return shatter.refuse("usage", "Choose a visible filename up to 240 bytes. Use %pn, %t, %y, %mo, %d, %wy, %h, %mi, %s, %ms, %ra{10}, %id or %%.") }
+    let video = shatter.text(meta, "kind") == "video"
+    let format = std.text.lower(shatter.field(request, "format").as_str() ?? if video { "mp4" } else { "png" })
+    let formats: Vec<str> = ["png", "jpeg", "jpg", "heic", "tiff"]
+    if (video && format != "mp4") || (!video && !formats.contains(format)) { return shatter.refuse("usage", "Use png, jpeg, heic or tiff for images and mp4 for movies.") }
+    let quality = shatter.field(request, "quality")
+    if !quality.is_null() && ((quality.as_f64() ?? -1.0) < 0.0 || (quality.as_f64() ?? -1.0) > 100.0) { return shatter.refuse("usage", "Choose quality from 0 to 100.") }
+    let folder = shatter.field(request, "folder").as_str() ?? (setting_value("save_folder").as_str() ?? "")
+    if dev() && folder == "~/Pictures/Shatter" { folder = "${home()}/saved" }
+    if folder.starts_with("~/") { folder = "${std.sys.Env.var("HOME") ?? ""}/${folder[2..folder.len()]}" }
+    if !folder.starts_with("/") { return shatter.refuse("usage", "Choose an absolute save folder.") }
+    let file = if name.ends_with(".$format") { name.clone() } else { "$name.$format" }
+    "{\"name\":${shatter.quote(file)},\"path\":${shatter.quote(std.path.join(folder, file))},\"folder\":${shatter.quote(folder)},\"format\":${shatter.quote(format)}}"
+}
+
+priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sys.IoError } {
+    let plan = save_plan(request, meta)
+    if !shatter.text(plan, "error").is_empty() || shatter.text(request, "ask") == "name.preview" { return plan }
+    let id = shatter.text(meta, "id")
+    let path = shatter.text(plan, "path")
+    let dry = shatter.flag(request, "dry")
+    if !dry { std.sys.Fs.make_dir_all(shatter.text(plan, "folder"))? }
+    let target = "\"out\":${shatter.quote(path)},\"dry\":$dry"
+    let result = if shatter.text(meta, "kind") == "video" {
+        answer("{\"ask\":\"video.trim\",\"path\":${shatter.quote(shatter.text(meta, "original"))},$target}")
+    } else {
+        let quality = std.json.encode(shatter.field(request, "quality"))
+        answer("{\"ask\":\"export\",\"id\":${shatter.quote(id)},\"quality\":$quality,$target}")
+    }
+    if !shatter.text(result, "error").is_empty() { return result }
+    if !dry { record_saved(id, path)? }
+    shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
+}
+
+pub fn file_action(request: str) -> str needs { World } {
+    let id = shatter.text(request, "id")
+    let meta = if id.is_empty() && shatter.text(request, "ask") == "name.preview" { request.clone() } else { capture(id) }
+    if !shatter.text(meta, "error").is_empty() { return meta }
+    try { save_file(request, meta)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

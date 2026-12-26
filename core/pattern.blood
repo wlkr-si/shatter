@@ -1,0 +1,60 @@
+namespace shatter
+
+priv fn name_week(date: std.time.Date) -> str {
+    let days = std.time.days_from_civil(date)
+    let thursday = days + 3 - ((days + 3) % 7 + 7) % 7
+    let first = std.time.Date { year: std.time.civil_from_days(thursday).year, month: 1, day: 1 }
+    let week = (thursday - std.time.days_from_civil(first)) / 7 + 1
+    if week < 10 { "0$week" } else { "$week" }
+}
+
+pub fn pattern_name(pattern: str, meta: str, date: std.time.DateTime, seed: u64) -> str {
+    if pattern.is_empty() || pattern.len() > 512 { return "" }
+    let result = ""
+    let rng = std.rand.seeded(seed)
+    let i: u64 = 0
+    while i < pattern.len() {
+        let end = pattern.find_from("%", i) ?? pattern.len()
+        result.push(pattern[i..end])
+        if end == pattern.len() { break }
+        i = end + 1
+        let rest = pattern[i..pattern.len()]
+        let code = ""
+        for key in ["ra", "pn", "mo", "mi", "ms", "wy", "id", "y", "d", "h", "s", "t", "%"] {
+            if rest.starts_with(key) { code = key.clone(); break }
+        }
+        i += code.len()
+        match code {
+            "ra" => {
+                if i == pattern.len() || pattern.byte(i) != '{' { return "" }
+                let close = pattern.find_from("}", i) ?? pattern.len()
+                if close == pattern.len() { return "" }
+                let count = std.num.parse_u64(pattern[i+1..close]) ?? 0
+                if count == 0 || count > 64 { return "" }
+                i = close + 1
+                let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+                for _ in 0..count {
+                    let n = rng.below(62)
+                    result.push(alphabet[n..n+1])
+                }
+            }
+            "pn" => result.push(text(meta, "app")),
+            "t" => result.push(text(meta, "title")),
+            "id" => result.push(text(meta, "id")),
+            "wy" => result.push(name_week(date.date)),
+            "ms" => result.push(std.time.format_civil(date, "%N")[0..3]),
+            _ => {
+                let format = match code {
+                    "y" => "%Y", "mo" => "%m", "d" => "%d", "h" => "%H", "mi" => "%M", "s" => "%S", "%" => "%%",
+                    _ => return "",
+                }
+                std.time.push_civil(mut result, date, format)
+            }
+        }
+        if result.len() > 240 { return "" }
+    }
+    let name = result.trim().replace("/", "_").replace(":", "_").replace("\\", "_")
+    if name.starts_with(".") || name.len() > 240 { return "" }
+    for c in name.chars() { if c < 32 || c == 127 { return "" } }
+    name
+}

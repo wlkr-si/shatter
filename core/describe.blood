@@ -207,6 +207,9 @@ pub fn describe() -> str { describe_topic("") }
 
 pub fn describe_topic(topic: str) -> str {
     let items = commands().filter { item => matches_command(item, topic) }
+    if topic == "bench" {
+        items.push(entry("bench [--live] [--window] [--library] [--load] [--idle] [--runs N] [--scratch DIR]", "bench", "Time a temporary library. The request reads resident resource counters.", true))
+    }
     if items.is_empty() { return refuse("not-found", "No command or request matches. Run shatter --help or shatter describe.") }
     let codes: Map<str, u8> = Map.new()
     for code in ["failed", "usage", "not-found", "permission", "busy", "conflict", "refused", "not-running", "timeout"] {

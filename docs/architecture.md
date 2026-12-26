@@ -35,6 +35,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 
 | File | Operations |
 | --- | --- |
+| `bench.m` | `bench.sample` |
 | `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.convert` `image.thumb` `clipboard.read` `clipboard.write` |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `file.metadata` `file.download` `link.open` |

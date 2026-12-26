@@ -20,6 +20,7 @@ security find-identity -v -p codesigning | grep -F "$identity" | grep -F 'Apple 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 build/Shatter "$app/Contents/MacOS/Shatter"
+cp examples/dashboard.png "$app/Contents/Resources/"
 if [ -f skills/shatter/SKILL.md ]; then cp skills/shatter/SKILL.md "$app/Contents/Resources/"; fi
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

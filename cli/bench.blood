@@ -1,0 +1,316 @@
+namespace shatter.cli
+
+priv struct Bench {
+    exe: str
+    root: str
+    picture: str
+    tag: str
+    runs: u64 = 7
+    live: bool = false
+    window: bool = false
+    library: bool = false
+    load: bool = false
+    idle: bool = false
+}
+
+priv struct BenchError { message: str, code: str = "failed" }
+
+@derive(std.Json, Copy)
+priv struct Counters {
+    pid: u64
+    cpu_ms: f64
+    interrupt_wakes: u64
+    package_wakes: u64
+    footprint_bytes: u64
+    load: f64
+}
+
+@derive(std.Json)
+priv struct Times { median_ms: f64, samples_ms: Vec<f64> }
+
+priv fn times(move ns: Vec<u64>) -> Times {
+    let samples = [n.to_f64() / 1000000.0 for n in ns]
+    ns.sort()
+    let middle = ns.len() / 2
+    Times { median_ms: (ns[middle] + ns[(ns.len()-1)/2]).to_f64() / 2000000.0, samples_ms: samples }
+}
+
+priv fn bench_check(reply: str, step: str) fails { BenchError } {
+    let code = shatter.reply_text(reply, "code")
+    if !code.is_empty() { fail BenchError { code, message: "Benchmark failed during $step." } }
+    if !reply.trim().starts_with("{") { fail BenchError { message: "No benchmark result for $step." } }
+}
+
+priv fn Bench.request(b: Bench, json: str) -> str needs { World } fails { BenchError } {
+    let reply = talk("${b.root}/run/shatter.sock", json, 30_000_000_000)
+    bench_check(reply, shatter.text(json, "ask"))?
+    reply
+}
+
+priv fn Bench.run(b: Bench, move args: Vec<str>) -> (str, u64) needs { World } fails { BenchError, std.sys.IoError } {
+    args.push("--json")
+    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? ""}", "PATH=/usr/bin:/bin", "SHATTER_DEV=1",
+               "SHATTER_LABEL=si.wlkr.shatter.dev.${b.tag}", "SHATTER_HOME=${b.root}"]
+    let start = std.sys.Clock.now()
+    let result = std.sys.Process.run_status(std.sys.Command { program: b.exe.clone(), args: args.clone(), cwd: "/",
+        env: .Some(move env), stdout: .Capture, stderr: .Null, timeout_ns: 45_000_000_000 })?
+    let elapsed = std.sys.Clock.now() - start
+    bench_check(result.stdout, args[0])?
+    if !(result.status is .Code { code: 0 }) { fail BenchError { message: "Benchmark command ${args[0]} failed." } }
+    (result.stdout, elapsed)
+}
+
+priv fn Bench.sample(b: Bench) -> Counters needs { World } fails { BenchError } {
+    let reply = b.request(r#"{"ask":"bench"}"#)?
+    std.json.decode<Counters>(reply) ?? { fail BenchError { message: "No resource counters from the resident." } }
+}
+
+priv fn Bench.series(b: Bench, args: Vec<str>) -> Times needs { World } fails { BenchError, std.sys.IoError } {
+    let ns: Vec<u64> = []
+    for _ in 0..b.runs {
+        let (reply, duration) = b.run(args.clone())?
+        ns.push(duration)
+        match args[0] {
+            "capture" => {
+                let original = shatter.text(reply, "original")
+                if !original.starts_with("${b.root}/captures/") || std.sys.Fs.lstat(original)?.len == 0 {
+                    fail BenchError { message: "The benchmark capture has no original." }
+                }
+            }
+            "render" => std.sys.Fs.remove("${b.root}/preview.bgra")?,
+            "window" => { let _ = b.run(["window", "hide"])? }
+            "history" => {
+                let expected: u64 = if args[1] == "search" { 1 } else { 100 }
+                if shatter.field(reply, "count").as_u64() != .Some(expected) { fail BenchError { message: "Unexpected benchmark history count." } }
+            }
+            _ => {}
+        }
+    }
+    times(move ns)
+}
+
+priv fn Bench.draw(b: Bench) -> Times needs { World } fails { BenchError } {
+    let ns: Vec<u64> = []
+    for _ in 0..b.runs {
+        let _ = b.request(r#"{"ask":"keys.press","name":"region","measure":true}"#)?
+        let until = std.sys.Clock.now() + 12_000_000_000
+        loop {
+            let state = b.request(r#"{"ask":"overlay.state"}"#)?
+            if shatter.flag(state, "open") {
+                let _ = b.request(r#"{"ask":"overlay.close"}"#)?
+                let ms = shatter.field(state, "draw_ms").as_f64() ?? 0.0
+                if ms <= 0.0 || shatter.flag(state, "front") { fail BenchError { message: "No offscreen overlay frame." } }
+                ns.push((ms * 1000000.0).to_u64())
+                break
+            }
+            if std.sys.Clock.now() > until { fail BenchError { code: "timeout", message: "The overlay did not open." } }
+            std.time.sleep(std.time.millis(10))
+        }
+    }
+    times(move ns)
+}
+
+priv fn Bench.shots(b: Bench, kind: str) -> Times needs { World } fails { BenchError, std.sys.IoError } {
+    let file = "${b.root}/shot.png"
+    let input = "{\"kind\":\"$kind\",\"out\":${shatter.quote(file)}}"
+    if kind == "region" { input = shatter.put(input, "rect", r#"{"x":100,"y":100,"w":320,"h":180}"#) }
+    if kind == "window" {
+        let list = b.request(r#"{"ask":"windows"}"#)?
+        let windows = shatter.field(list, "windows")
+        let id = for i in 0..windows.len() {
+            let item = windows.at(i) ?? .Null
+            if (item.get("onscreen") ?? .Null).as_bool() ?? false { break (item.get("id") ?? .Null).as_u64() ?? 0 }
+        } else { 0u64 }
+        if id == 0 { fail BenchError { code: "not-found", message: "There is no window to measure." } }
+        input = shatter.put(input, "window", "$id")
+    }
+    let request = "{\"ask\":\"native\",\"op\":\"screen.capture\",\"input\":$input}"
+    let ns: Vec<u64> = []
+    for _ in 0..b.runs {
+        let start = std.sys.Clock.now()
+        let _ = b.request(request)?
+        ns.push(std.sys.Clock.now() - start)
+        if std.sys.Fs.lstat(file)?.len == 0 { fail BenchError { message: "The benchmark shot is empty." } }
+        std.sys.Fs.remove(file)?
+    }
+    times(move ns)
+}
+
+priv fn Bench.seed(b: Bench, seed: str) needs { World } fails { BenchError, std.sys.IoError } {
+    let item = std.json.decode<shatter.Capture>(seed) ?? { fail BenchError { message: "Could not read the example capture." } }
+    let original = std.path.OsPath.from_str(item.original)
+    let thumb = std.path.OsPath.from_str(item.thumb)
+    for i in 0..4999u64 {
+        item.id = "20251225-120000-${100000000 + i}"
+        let dir = "${b.root}/captures/${item.id}"
+        std.sys.Fs.create_dir_mode(dir, 448)?
+        item.name = if i == 0 { "needle" } else { "dashboard.png" }
+        item.original = "$dir/original.png"
+        item.thumb = "$dir/thumb.jpg"
+        std.sys.Fs.link_os(original, std.path.OsPath.from_str(item.original))?
+        std.sys.Fs.link_os(thumb, std.path.OsPath.from_str(item.thumb))?
+        let fd = std.sys.Fs.open("$dir/meta.json", .CreateNew)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        std.sys.Fs.write_all(fd, std.json.encode(item))?
+    }
+}
+
+priv fn Bench.measure(b: Bench) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    let rows: Map<str, Times> = Map.new()
+    rows.insert("status", b.series(["status"])?)
+    if b.window { rows.insert("open_empty", b.series(["window", "show", "library"])?) }
+    let (seed, _) = b.run(["import", b.picture.clone()])?
+    let id = shatter.text(seed, "id")
+    if b.library {
+        b.seed(seed)?
+        rows.insert("list_5000", b.series(["history", "list", "--limit", "100"])?)
+        rows.insert("search_5000", b.series(["history", "search", "needle"])?)
+        if b.window { rows.insert("open_5000", b.series(["window", "show", "library"])?) }
+    }
+    if b.live {
+        rows.insert("first_draw", b.draw()?)
+        for kind in ["region", "window", "screen"] {
+            let args: Vec<str> = ["capture", kind.clone(), "--no-copy", "--no-save"]
+            if kind == "region" { args.append_move(["100", "100", "320", "180"]) }
+            rows.insert(kind.clone(), b.series(args)?)
+            rows.insert("${kind}_shot", b.shots(kind)?)
+        }
+    }
+    rows.insert("file_region", b.series(["capture", "region", "100", "100", "320", "180", "--from", b.picture.clone(), "--no-copy", "--no-save"])?)
+    let edit = r#"{"version":1,"marks":[{"id":"m1","kind":"rect","x":50,"y":40,"w":160,"h":90}]}"#
+    rows.insert("preview", b.series(["render", id, "--edit", edit, "--format", "bgra", "--out", "${b.root}/preview.bgra"])?)
+    rows.insert("text", b.series(["text", b.picture.clone()])?)
+    std.json.encode(rows)
+}
+
+priv fn Bench.idle_cost(b: Bench) -> str needs { World } fails { BenchError } {
+    std.time.sleep(std.time.millis(4000))
+    let a = b.sample()?
+    let start = std.sys.Clock.now()
+    std.time.sleep(std.time.millis(300000))
+    let z = b.sample()?
+    let elapsed = (std.sys.Clock.now() - start).to_f64() / 1000000000.0
+    if z.pid != a.pid { fail BenchError { message: "Shatter restarted during the idle measurement." } }
+    let cpu = z.cpu_ms - a.cpu_ms
+    "{\"seconds\":$elapsed,\"cpu_ms\":$cpu,\"cpu_percent\":${cpu / (elapsed * 10.0)},\"interrupt_wakes\":${z.interrupt_wakes - a.interrupt_wakes},\"package_wakes\":${z.package_wakes - a.package_wakes}}"
+}
+
+priv fn Bench.workload(b: Bench) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    let points: Map<str, Counters> = Map.new()
+    let first = b.sample()?
+    points.insert("start", first)
+    let frame = r#"{"ask":"capture","kind":"region","x":100,"y":100,"w":320,"h":180,"copy":false,"save":false}"#
+    if !b.live { frame = shatter.put(frame, "from", shatter.quote(b.picture)) }
+    for i in 1..501u64 {
+        let item = b.request(frame)?
+        if !shatter.capture_id(shatter.text(item, "id")) { fail BenchError { message: "No capture ID during load." } }
+        if i == 100 || i == 250 || i == 500 { points.insert("captures_$i", b.sample()?) }
+    }
+    let record: Vec<str> = ["record", "start", "--duration", "0.5", "--no-pointer", "--no-controls", "--wait"]
+    if b.live { record.append_move(["--area", "100", "100", "320", "180"]) } else { record.push("--sample") }
+    for i in 1..21u64 {
+        let (clip, _) = b.run(record.clone())?
+        if !shatter.field(clip, "capture").is_object() { fail BenchError { message: "A recording did not finish." } }
+        if i % 5 == 0 { points.insert("recordings_$i", b.sample()?) }
+    }
+    let (example, _) = b.run(["import", b.picture.clone()])?
+    let id = shatter.text(example, "id")
+    for i in 1..201u64 {
+        let _ = b.request(r#"{"ask":"status"}"#)?
+        let _ = b.request(r#"{"ask":"history.list","limit":20}"#)?
+        let _ = b.request("{\"ask\":\"history.show\",\"id\":\"$id\"}")?
+        let _ = b.request("{\"ask\":\"image.info\",\"path\":${shatter.quote(b.picture)}}")?
+        let _ = b.request("{\"ask\":\"edit.show\",\"id\":\"$id\"}")?
+        if i % 50 == 0 { points.insert("mixed_${i * 5}", b.sample()?) }
+    }
+    std.time.sleep(std.time.millis(3000))
+    let last = b.sample()?
+    if last.pid != first.pid { fail BenchError { message: "Shatter restarted during the workload." } }
+    points.insert("settled", last)
+    std.json.encode(points)
+}
+
+priv fn Bench.session(b: Bench, stress: bool) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(b.root, 448)?
+    let result = try b.run_session(stress)
+    if result.is_err() {
+        let _ = b.request(r#"{"ask":"overlay.close"}"#) ?? ""
+        let _ = b.request(r#"{"ask":"record.stop"}"#) ?? ""
+        if b.window { let _ = b.request(r#"{"ask":"window.hide"}"#) ?? "" }
+    }
+    let _ = b.run(["down"])?
+    std.sys.Fs.remove_tree(b.root)?
+    result?
+}
+
+priv fn Bench.run_session(b: Bench, stress: bool) -> str needs { World } fails { BenchError } {
+    try { b.collect(stress)? } catch {
+        std.sys.IoError { kind, .. } => fail BenchError { message: "Could not run the benchmark: ${std.text.show(kind)}." },
+        _ => ?
+    }
+}
+
+priv fn Bench.collect(b: Bench, stress: bool) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    let (status, _) = b.run(["up"])?
+    if !shatter.flag(status, "dev") || shatter.text(status, "home") != b.root {
+        fail BenchError { message: "The benchmark needs its own temporary resident." }
+    }
+    if b.live && !((shatter.field(status, "permissions").get("screen") ?? .Null).as_bool() ?? false) {
+        fail BenchError { code: "permission", message: "Run without --live or allow screen recording for Shatter." }
+    }
+    if stress {
+        let idle = if b.idle { b.idle_cost()? } else { "null" }
+        let memory = if b.load { b.workload()? } else { "null" }
+        return "\"idle\":$idle,\"memory\":$memory,"
+    }
+    let before = b.sample()?
+    let timings = b.measure()?
+    let after = b.sample()?
+    if before.pid != after.pid { fail BenchError { message: "Shatter restarted during measurement." } }
+    "\"start\":${std.json.encode(before)},\"end\":${std.json.encode(after)},\"timings\":$timings"
+}
+
+priv fn benchmark(args: Vec<str>, dry: bool) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    let mac = std.path.parent(exe) ?? ""
+    let contents = std.path.parent(mac) ?? ""
+    let bundle = std.path.parent(contents) ?? ""
+    let dir = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+    let b = Bench { exe, root: "", tag: "bench-${std.sys.Process.pid()}-${std.sys.Clock.now() % 1000000}", picture: "$contents/Resources/dashboard.png" }
+    let i: u64 = 1
+    while i < args.len() {
+        match args[i] {
+            "--live" => { b.live = true }
+            "--idle" => { b.idle = true }
+            "--library" => { b.library = true }
+            "--window" => { b.window = true }
+            "--load" => { b.load = true }
+            "--scratch" if i+1 < args.len() => { i += 1; dir = absolute(args[i]) }
+            "--runs" if i+1 < args.len() => { i += 1; b.runs = std.num.parse_u64(args[i]) ?? 0 }
+            _ => return usage("See shatter describe bench for measurement options."),
+        }
+        i += 1
+    }
+    if b.runs == 0 || b.runs > 31 { return usage("Choose 1 to 31 runs.") }
+    if shatter.guarded_path(dir) { return usage("Choose a short local scratch directory.") }
+    dir = std.sys.Fs.resolve(dir)?
+    b.root = "$dir/${b.tag}"
+    if shatter.guarded_path(dir) || b.root.len() > 82 { return usage("Choose a shorter local directory with --scratch DIR.") }
+    if dry { return "{\"changed\":false,\"dry\":true,\"runs\":${b.runs},\"live\":${b.live},\"library\":${b.library},\"load\":${b.load},\"idle\":${b.idle},\"window\":${b.window}}" }
+    if !b.exe.ends_with("/Shatter.app/Contents/MacOS/Shatter") || !std.sys.Fs.exists(b.picture)? {
+        return shatter.refuse("refused", "Run bench from a bundled Shatter with its example picture.")
+    }
+    let size = process_result("/usr/bin/du", ["-sk", bundle])?
+    let kb = std.num.parse_u64(size.stdout.split("\t").get(0) ?? "") ?? 0
+    if kb == 0 { fail BenchError { message: "Could not measure the app bundle." } }
+    let costs = if b.load || b.idle { b.session(true)? } else { "" }
+    let speed = b.session(false)?
+    "{\"changed\":false,\"live\":${b.live},\"runs\":${b.runs},\"app_kib\":$kb,$costs$speed}"
+}
+
+pub fn bench_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    try { benchmark(args, dry)? } catch {
+        BenchError { message, code } => shatter.refuse(code, message),
+        std.sys.IoError { kind, .. } => shatter.engine.file_error(kind),
+    }
+}

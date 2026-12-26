@@ -46,6 +46,7 @@ pub fn answer(request: str) -> str needs { World } {
         "settings.list" | "settings.get" | "settings.set" | "settings.apply" => settings(request),
         "skill" => skill(),
         "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),
+        "bench" => shatter.native.call("bench.sample", "{}"),
         "status" => with_timed_status(resident_status()),
         _ if name.starts_with("record.") => record(request),
         _ if name.starts_with("video.") => video(request),

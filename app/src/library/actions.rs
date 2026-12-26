@@ -23,7 +23,7 @@ impl Window {
         match action {
             "open" => {
                 if let Some(&i) = l.visible.iter().find(|&&i| l.items[i].id() == ids[0]) {
-                    tx.blur();
+                    tx.focus_when_shown("tab-editor", true);
                     self.open_capture(i)
                 }
             }
@@ -54,7 +54,7 @@ impl Window {
                 tx.focus_when_shown("tag-name", true)
             }
             "compare" if ids.len() == 2 => {
-                tx.blur();
+                tx.focus_when_shown("compare-divider", true);
                 l.compare = Some(compare::Compare { cutout: None, ids: [ids[0].clone(), ids[1].clone()], split: 0.5, size: [0.; 2] });
             }
             "links" => {
@@ -213,7 +213,10 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
                     .on_submit(|s: &mut Window, tx| s.library_action("history.tag", tx)),
             )
             .child(button(k, "apply-tag", "Apply", true, |s, tx| s.library_action("history.tag", tx)).disabled(tag.text.trim().is_empty()))
-            .child(button(k, "cancel-tag", "Cancel", false, |s, _| s.library.tag = None));
+            .child(button(k, "cancel-tag", "Cancel", false, |s, tx| {
+                s.library.tag = None;
+                tx.focus_when_shown("tag", true);
+            }));
     }
     if !l.picks.is_empty() {
         bar = bar.child(k.label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.));
@@ -222,7 +225,8 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
                 bar = bar.child(button(k, id, title, false, move |s, tx| s.library_action(id, tx)).px(8.))
             }
         }
-        bar = bar.child(glyph(k, "deselect", "Deselect", &icons::X, |s, _| {
+        bar = bar.child(glyph(k, "deselect", "Deselect", &icons::X, |s, tx| {
+            s.library.restore_scroll(tx);
             s.library.picks.clear();
             s.library.details = false;
             s.library.selected = None
@@ -319,8 +323,8 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Enter => {
             let index = l.visible[pos.unwrap_or_default()];
-            tx.blur();
-            s.show_match(index)
+            s.show_match(index);
+            tx.focus_when_shown(if s.page == "Editor" { "tab-editor" } else { "close-preview" }, true)
         }
         Key::Text(t) if t == " " => {
             if pos.is_none() {

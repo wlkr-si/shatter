@@ -401,7 +401,7 @@ fn pattern_show(s: &mut Window) {
 }
 
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.tools.section == 2 {
+    if s.tools.section == 2 && e.key != Key::Escape {
         match &e.key {
             Key::Left => pattern_step(s, -1),
             Key::Right => pattern_step(s, 1),
@@ -419,6 +419,16 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if e.key == Key::Escape && !s.tools.address.is_empty() {
         s.tools.address.clear();
+        tx.focus_when_shown("tool-metadata", true);
+        return true;
+    }
+    if e.key == Key::Escape {
+        if tx.text_focused() {
+            tx.focus_when_shown(format!("tool-{}", SECTIONS[s.tools.section].0), true);
+        } else {
+            s.go("Library");
+            tx.focus_when_shown("library-more", true);
+        }
         return true;
     }
     false

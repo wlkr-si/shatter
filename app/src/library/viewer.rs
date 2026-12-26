@@ -130,18 +130,29 @@ pub(super) fn button_open(k: Look, compact: bool) -> El {
 }
 
 fn close(s: &mut Window, tx: &mut Tx) {
-    tx.blur();
+    tx.focus_when_shown("browse-folder", true);
     s.library.viewer = None;
 }
 
 pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(viewer) = &mut s.library.viewer else { return false };
     match event.key {
+        Key::Escape if viewer.importing.take().is_some() => tx.focus_when_shown("import-folder", true),
         Key::Escape if viewer.entering_path && viewer.picture.is_some() => {
             viewer.entering_path = false;
-            tx.blur();
+            tx.focus_when_shown("folder-edit-path", true);
         }
         Key::Escape => close(s, tx),
+        Key::Left | Key::Right | Key::Up | Key::Down if event.mods.shift && !viewer.entering_path && viewer.zoom > 1. => {
+            match event.key {
+                Key::Left => viewer.pan[0] += 32.,
+                Key::Right => viewer.pan[0] -= 32.,
+                Key::Up => viewer.pan[1] += 32.,
+                _ => viewer.pan[1] -= 32.,
+            }
+            viewer.clamp_pan();
+            tx.instant();
+        }
         Key::Left if !viewer.entering_path => open(s, "--previous", tx),
         Key::Right if !viewer.entering_path => open(s, "--next", tx),
         _ => return false,
@@ -283,7 +294,8 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
             .gap(8.)
             .center_y()
             .child(k.label(&library_text(&place(path)), k.soft, 13., 500.).truncate_middle().grow(1.).help_when_truncated(library_text(path)))
-            .child(button(k, "cancel-import", "Cancel", false, |s, _| {
+            .child(button(k, "cancel-import", "Cancel", false, |s, tx| {
+                tx.focus_when_shown("import-folder", true);
                 if let Some(v) = &mut s.library.viewer {
                     v.importing = None
                 }

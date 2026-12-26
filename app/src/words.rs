@@ -59,8 +59,13 @@ impl Words {
             return true;
         }
         let Some(dir) = Path::new(field(page, "path")).parent() else { return false };
-        let matches = |path: &Path, identity: &str| path.metadata().is_ok_and(|info| identity == format!("{}-{}", info.dev(), info.ino()));
-        matches(dir, directory) && matches(&dir.join("text.json"), field(page, "reading"))
+        let Ok(folder) = dir.metadata() else { return false };
+        let Ok(info) = dir.join("text.json").symlink_metadata() else { return false };
+        let modified = info.mtime() as i128 * 1_000_000_000 + info.mtime_nsec() as i128;
+        let changed = info.ctime() as i128 * 1_000_000_000 + info.ctime_nsec() as i128;
+        info.is_file()
+            && directory == format!("{}-{}", folder.dev(), folder.ino())
+            && field(page, "reading") == format!("{}-{}:{}:{modified}:{changed}", info.dev(), info.ino(), info.len())
     }
 
     fn selection(&self) -> String {
@@ -178,7 +183,16 @@ fn read(s: &mut Window) {
 }
 
 fn close(s: &mut Window, tx: &mut Tx) {
-    tx.focus_when_shown(if s.page == "Editor" { "editor-menu" } else if s.library.large { "preview-words" } else { "tab-library" }, true);
+    let target = if s.page == "Editor" {
+        "editor-menu"
+    } else if s.words.as_ref().is_some_and(|w| matches!(w.source, Source::File(..))) {
+        "folder-words"
+    } else if s.library.large {
+        "preview-words"
+    } else {
+        "tab-library"
+    };
+    tx.focus_when_shown(target, true);
     s.words = None;
     s.notice.clear();
 }
@@ -314,7 +328,7 @@ fn change_line(s: &mut Window, tx: &mut Tx, line: usize, text: Option<String>) {
     let ticket = w.ticket;
     w.address = None;
     w.pending = true;
-    tx.blur();
+    tx.focus_when_shown(format!("words-edit-{}", line + 1), true);
     s.request(request, move |s, result| {
         let Some(w) = s.words.as_mut().filter(|w| w.ticket == ticket) else { return };
         w.pending = false;
@@ -523,6 +537,7 @@ fn picture(w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
     let fit = geometry(page, width, height);
     let mut canvas = el()
         .key("words-picture")
+        .role(if w.address.is_some() { "group" } else { "image" })
         .label(format!("{} with recognized lines", w.name))
         .size(width, height)
         .fill(k.mat)
@@ -638,6 +653,7 @@ fn transcript_row(w: &Words, page: &Value, k: Look, i: usize) -> El {
             .px(8.)
             .fill(k.focus.alpha(if selected { 0.12 } else { 0. }))
             .a11y_selected(selected)
+            .border(if selected { 1.5 } else { 0. }, k.focus)
             .child(k.label(&display, if text.is_empty() { k.soft } else { k.ink }, 13., 400.).truncate().min_w(0.));
         let mut entry = row().gap(2.).w_full().center_y().child(button);
         if line["corrected"] == true {
@@ -698,9 +714,8 @@ fn correction_view(change: &Correction, pending: bool, k: Look) -> El {
         .child(row().grow(1.).min_w(0.).h(k.field_height()).px(8.).center_y().fill(k.mat).radius(6.).border(1., k.line).child(input))
         .child(button(k, "words-save", "Save", true, correct).disabled(pending))
         .child(button(k, "words-cancel", "Cancel", false, |s, tx| {
-            tx.blur();
-            if let Some(w) = &mut s.words {
-                w.correction = None;
+            if let Some(c) = s.words.as_mut().and_then(|w| w.correction.take()) {
+                tx.focus_when_shown(format!("words-edit-{}", c.line + 1), true);
             }
         }))
 }
@@ -765,7 +780,7 @@ pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
         }));
     } else if current {
         actions = actions.child(button(k, "words-back", "Back to words", false, |s, tx| {
-            tx.blur();
+            tx.focus_when_shown("words-qr", true);
             if let Some(w) = &mut s.words {
                 w.qr = None;
             }

@@ -188,7 +188,7 @@ pub fn capture_defaults(request: str) -> bool {
     shatter.field(request, "every").is_null() && shatter.text(request, "out").is_empty() && !shatter.flag(request, "copy") && !shatter.flag(request, "save")
 }
 
-pub fn capture_folder() -> str needs { std.sys.Fs, std.sys.Env } {
+pub fn capture_folder() -> str needs { std.sys.Fs, std.sys.Env, shatter.native.Apple } {
     let folder = setting_value("save_folder").as_str() ?? "~/Pictures/Shatter"
     if dev() && folder == "~/Pictures/Shatter" { folder = "${home()}/saved" }
     if folder.starts_with("~/") { folder = "${std.sys.Env.var("HOME") ?? ""}/${folder[2..folder.len()]}" }

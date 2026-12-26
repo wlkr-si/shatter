@@ -1057,7 +1057,7 @@ NSDictionary *ShatterBoardAccess(BOOL read, ShatterError error, NSDictionary *(^
 NSPasteboard *ShatterBoard(NSDictionary *input) {
   NSString *name = input[@"pasteboard"];
   if (name.length && ![name isEqual:NSPasteboardNameGeneral]) return [NSPasteboard pasteboardWithName:name];
-  if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"]) {
+  if (!shatter_resident() || shatter_development()) {
     return [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"si.wlkr.shatter.dev.%d", getpid()]];
   }
   return NSPasteboard.generalPasteboard;

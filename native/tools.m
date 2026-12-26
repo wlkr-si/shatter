@@ -1063,7 +1063,7 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
     screen = nil;
     for (NSScreen *s in NSScreen.screens) if ([s.deviceDescription[@"NSScreenNumber"] isEqual:display]) screen = s;
   }
-  if (front && !halo && (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"])) {
+  if (front && !halo && (!shatter_resident() || shatter_development())) {
     return ShatterFail(error, @"refused", @"Use a file in development or the installed Shatter app to show a test pattern.");
   }
   BOOL fixed = !halo && input[@"width"] && input[@"height"] && !front;

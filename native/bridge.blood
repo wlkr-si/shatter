@@ -9,6 +9,7 @@ pub shareable extern service Apple {
     priv fn take(reply: u64, mut out: [u8]) = "shatter_take";
     pub fn codec_worker(plan: [u8]) -> u8 = "shatter_codec_worker";
     pub fn index_guard() -> bool = "shatter_index_guard";
+    pub fn development() -> bool = "shatter_development";
     pub fn installed() -> bool = "shatter_installed";
     pub fn peer_path(fd: i32, mut out: [u8]) -> u64 = "shatter_peer_path";
     pub fn resident() -> bool = "shatter_resident";
@@ -23,8 +24,8 @@ priv fn receive(reply: u64) -> str needs { Apple } {
     std.text.from_utf8(bytes) ?? ""
 }
 
-pub fn call(op: str, json: str) -> str needs { Apple, std.sys.Env } {
-    if op == "keys.set" && (std.sys.Env.var("SHATTER_DEV") ?? "") == "1" { return r#"{"code":"refused","error":"Global keys are disabled in development."}"# }
+pub fn call(op: str, json: str) -> str needs { Apple } {
+    if op == "keys.set" && Apple.development() { return r#"{"code":"refused","error":"Global keys are disabled in development."}"# }
     receive(Apple.send(std.bytes.of_str(op), std.bytes.of_str(json)))
 }
 

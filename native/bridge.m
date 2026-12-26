@@ -227,6 +227,11 @@ bool shatter_installed(void) {
   return installed;
 }
 
+bool shatter_development(void) {
+  const char *flag = getenv("SHATTER_DEV");
+  return !shatter_installed() || (flag && strcmp(flag, "1") == 0);
+}
+
 uint64_t shatter_peer_path(int32_t fd, uint8_t *out, size_t capacity) {
   struct sockaddr_un address = {0};
   socklen_t length = sizeof address;

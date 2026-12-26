@@ -150,7 +150,7 @@ static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, ShatterError error
     desired[value] = name;
   }
   if (!apply) return @{@"keys":table,@"changed":@NO,@"registered":@NO};
-  if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] boolValue]) {
+  if (!shatter_resident() || shatter_development()) {
     *error = ShatterRefusal(@"refused",@"Only the installed Shatter resident can register shortcuts.");
     return nil;
   }

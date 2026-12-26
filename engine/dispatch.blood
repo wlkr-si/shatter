@@ -6,7 +6,7 @@ pub fn home() -> str needs { std.sys.Env } {
     std.sys.Env.var_non_empty("SHATTER_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.shatter"
 }
 
-pub fn dev() -> bool needs { std.sys.Env } { (std.sys.Env.var("SHATTER_DEV") ?? "") == "1" }
+pub fn dev() -> bool needs { shatter.native.Apple } { shatter.native.Apple.development() }
 
 priv fn apply_desktop_filter() needs { World } {
     let hide = setting_value("hide_desktop_icons").as_bool() ?? false

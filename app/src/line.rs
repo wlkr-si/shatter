@@ -61,6 +61,11 @@ pub fn home() -> &'static Path {
     &HOME.get().expect("Shatter home is set").0
 }
 
+pub fn development() -> bool {
+    let (_, installed) = HOME.get().expect("Shatter home is set");
+    !installed || std::env::var_os("SHATTER_DEV").is_some_and(|flag| flag == "1")
+}
+
 pub fn connect(name: &str) -> std::io::Result<UnixStream> {
     let (home, installed) = HOME.get().expect("Shatter home is set");
     let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);

@@ -200,7 +200,7 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn private_board(request: &mut Value) {
     if rune::is_headless() {
         request["pasteboard"] = json!(tools::shot_board().as_deref().unwrap_or(OFFSCREEN_BOARD));
-    } else if std::env::var("SHATTER_DEV").as_deref() == Ok("1") {
+    } else if line::development() {
         request["pasteboard"] = json!("shatter-words-dev");
     }
 }

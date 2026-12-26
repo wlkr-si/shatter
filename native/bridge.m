@@ -1,7 +1,4 @@
 #import "bridge.h"
-#import <mach-o/dyld.h>
-#import <sys/socket.h>
-#import <sys/un.h>
 
 static NSMutableDictionary<NSString *, ShatterOp> *ops;
 static NSMutableDictionary<NSNumber *, NSData *> *replies;
@@ -215,29 +212,17 @@ bool shatter_resident(void) {
   }
 }
 
-bool shatter_installed(void) {
-  static dispatch_once_t once;
-  static bool installed;
-  dispatch_once(&once, ^{
-    char executable[PATH_MAX], resolved[PATH_MAX];
-    uint32_t capacity = sizeof executable;
-    installed = _NSGetExecutablePath(executable, &capacity) == 0 && realpath(executable, resolved) &&
-      strcmp(resolved, "/Applications/Shatter.app/Contents/MacOS/Shatter") == 0;
-  });
-  return installed;
-}
-
-bool shatter_development(void) {
-  const char *flag = getenv("SHATTER_DEV");
-  return !shatter_installed() || (flag && strcmp(flag, "1") == 0);
-}
-
-uint64_t shatter_peer_path(int32_t fd, uint8_t *out, size_t capacity) {
-  struct sockaddr_un address = {0};
-  socklen_t length = sizeof address;
-  if (getpeername(fd, (struct sockaddr *)&address, &length) != 0 || address.sun_family != AF_UNIX) return 0;
-  size_t count = strnlen(address.sun_path, sizeof address.sun_path);
-  if (count > capacity) return 0;
-  memcpy(out, address.sun_path, count);
-  return count;
-}
+const struct ShatterNative ShatterNative_v1 = {
+  .call = shatter_call,
+  .event = shatter_event,
+  .watch_wait = shatter_watch_wait,
+  .watch_changed = shatter_watch_changed,
+  .size = shatter_size,
+  .take = shatter_take,
+  .board_writer = shatter_board_writer,
+  .codec_worker = shatter_codec_worker,
+  .index_guard = shatter_index_guard,
+  .resident = shatter_resident,
+  .app_run = shatter_app_run,
+  .app_stop = shatter_app_stop,
+};

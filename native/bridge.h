@@ -1,3 +1,4 @@
+#import "api.h"
 #import <AppKit/AppKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -40,21 +41,5 @@ void ShatterOpenSystem(void);
 void ShatterSystemStart(NSApplication *app);
 void ShatterSystemTray(NSView *_Nullable view);
 void ShatterOpenNet(void);
-
-uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, size_t json_length);
-uint64_t shatter_event(double seconds);
-bool shatter_watch_wait(double seconds);
-void shatter_watch_changed(void);
-size_t shatter_size(uint64_t reply);
-void shatter_take(uint64_t reply, uint8_t *out, size_t length);
-uint8_t shatter_board_writer(void);
-uint8_t shatter_codec_worker(const uint8_t *bytes, size_t length);
-bool shatter_index_guard(void);
-bool shatter_installed(void);
-bool shatter_development(void);
-uint64_t shatter_peer_path(int32_t fd, uint8_t *out, size_t capacity);
-bool shatter_resident(void);
-void shatter_app_run(void);
-void shatter_app_stop(void);
 
 NS_ASSUME_NONNULL_END

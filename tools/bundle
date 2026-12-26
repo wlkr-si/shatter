@@ -9,6 +9,9 @@ if [ "${1:-}" != --built ]; then
     tools/slot blood build shatter.cli.main --opt 3 -o build/Shatter
   fi
 fi
+mode=release
+if [ "${SHATTER_BUILD:-release}" = dev ]; then mode=dev; fi
+tools/slot make -s -f native/Makefile -j3 "mode=$mode"
 app=build/Shatter.app
 id=si.wlkr.shatter
 team=QP9SJRTA44
@@ -64,6 +67,10 @@ plutil -lint -s "$app/Contents/Info.plist"
 sign() {
   codesign --force --options runtime --timestamp=none --sign "$identity" --identifier "$2" --requirements "=designated => identifier \"$2\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$1"
 }
+mkdir -p "$app/Contents/Frameworks"
+native="$app/Contents/Frameworks/ShatterNative.dylib"
+install -m 755 "build/native/$mode/ShatterNative.dylib" "$native"
+sign "$native" "$id.native"
 if [ -x app/bundle ] && [ "${SHATTER_WINDOW:-1}" = 1 ]; then
   shared="$HOME/hq/scratch/2026-12-25-shatter/target"
   if [ -d "$shared" ]; then export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$shared}"; fi

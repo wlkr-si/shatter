@@ -24,6 +24,7 @@ pub fn ask_client(request: str, cancelled: || -> bool, stage_capture: bool) -> s
     if name == "text.view" || name == "text.correct" { return shatter.engine.received_words(reply) }
     if shatter.reply_text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() && !cancelled() {
         if name == "look" || name == "wait" || name == "since" || name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "record.setup" || name == "scroll.start" {
+            if !shatter.native.Apple.load() { return shatter.native.unavailable() }
             let ready = lifecycle("up", false)
             if !shatter.flag(ready, "running") { return ready }
             if name == "capture" { return ask_still(request, patience, cancelled, stage_capture) }
@@ -189,9 +190,6 @@ pub fn main() -> u8 {
 }
 
 priv fn dispatch(input: Vec<str>) -> u8 needs { World } {
-    if input.len() == 1 && input[0] == "--pasteboard-writer" { return shatter.native.Apple.board_writer() }
-    if input.len() == 2 && input[0] == "--codec-worker" { return shatter.native.Apple.codec_worker(std.bytes.of_str(input[1])) }
-    if input.len() == 1 && input[0] == "--index-reader" { return index_reader() ?? 1 }
     let args: Vec<str> = []
     let dry = false
     let json = false
@@ -200,6 +198,14 @@ priv fn dispatch(input: Vec<str>) -> u8 needs { World } {
         else if a == "--json" { json = true }
         else { args.push(a.clone()) }
     }
+    let verb = args.get(0) ?? ""
+    let worker = verb == "--pasteboard-writer" || verb == "--codec-worker" || verb == "--index-reader"
+    if input.is_empty() || worker || verb == "serve" || verb == "up" || verb == "restart" || verb == "uninstall" {
+        if !shatter.native.Apple.load() { return print_reply(shatter.native.unavailable(), json || worker || input.is_empty()) }
+    }
+    if input.len() == 1 && input[0] == "--pasteboard-writer" { return shatter.native.Apple.board_writer() }
+    if input.len() == 2 && input[0] == "--codec-worker" { return shatter.native.Apple.codec_worker(std.bytes.of_str(input[1])) }
+    if input.len() == 1 && input[0] == "--index-reader" { return index_reader() ?? 1 }
     if args.len() == 1 && args[0] == "mcp" && !dry { return mcp() ?? 1 }
     if input.is_empty() && !shatter.native.Apple.resident() { return print_reply(command(["--help"], false), json) }
     if input.is_empty() || (args.len() == 1 && args[0] == "serve") {

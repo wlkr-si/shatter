@@ -1,0 +1,26 @@
+mode ?= release
+dir := build/native/$(mode)
+webp := native/vendor/libwebp-1.6.0
+sources := $(wildcard native/*.m $(webp)/sharpyuv/*.c $(webp)/src/*/*.c) native/process.c
+objects := $(addprefix $(dir)/,$(addsuffix .o,$(sources)))
+frameworks := AppKit AudioToolbox Foundation ScreenCaptureKit AVFoundation CoreAudio CoreMedia CoreVideo CoreImage CoreGraphics CoreText ImageIO UniformTypeIdentifiers Vision Carbon Security QuartzCore VideoToolbox Accelerate ApplicationServices SystemConfiguration
+flags := -mmacosx-version-min=15.0
+opt.release := -O3
+strip.release := -Wl,-x
+opt.dev := -O0
+opt.probe := -O1
+opt.asan := -O1 -fsanitize=address -fno-omit-frame-pointer -g
+flags += $(opt.$(mode))
+link := -lz $(addprefix -framework ,$(frameworks))
+
+$(dir)/ShatterNative.dylib: $(objects)
+	clang $(flags) -dynamiclib $(strip.$(mode)) -Wl,-install_name,@executable_path/../Frameworks/ShatterNative.dylib,-exported_symbol,_ShatterNative_v1,-dead_strip -o $@ $^ $(link)
+
+$(dir)/probe: $(dir)/native/probe.c.o $(objects)
+	clang $(flags) -o $@ $^ $(link)
+
+$(dir)/%.o: % native/Makefile
+	@mkdir -p $(@D)
+	clang $(flags) -fobjc-arc -Wall -Werror -Wblock-capture-autoreleasing -Warc-unsafe-retained-assign -I$(webp) -MMD -MP -c $< -o $@
+
+-include $(objects:.o=.d)

@@ -87,6 +87,10 @@ Use `toast_corner`, `toast_display`, `toast_size`, `toast_seconds`, `toast_fade_
 
 ## The native door
 
+The executable links only libSystem. Its home and peer checks run before a command can ask the resident. The resident, private workers and commands that need local Apple operations load `Contents/Frameworks/ShatterNative.dylib` once. The loader resolves the real executable, rejects a linked library path and looks up the versioned table `ShatterNative_v1` only in that library. A missing or incompatible library gives `failed`. The resident remains the process that talks to ScreenCaptureKit.
+
+`tools/bundle` signs the library with the same Apple Development identity and hardened runtime before it signs and verifies the whole app. Keep the app together when upgrading. The command link, resident identifier and designated requirement stay the same.
+
 `native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker waits for a configuration change. It wakes every 1.5 seconds with watched folders, or every minute for enabled retention or a failed size recount. With none of those, it waits indefinitely. No Blood callbacks, no pointers in Blood. Pixels never cross the door. Operations read and write files by path. For the live overlay, ScreenCaptureKit passes its frozen image directly to AppKit inside the native call.
 
 The bridge opens each area once. `ShatterOpenNet` also opens the storage operations declared in `store.h`. `ShatterRegister` runs on the caller's thread and `ShatterRegisterMain` dispatches to the main thread. `ShatterMain` catches Objective-C exceptions where the block runs. A synchronous failure returns `failed`. For later callbacks use `ShatterCallback` or `ShatterAfter`. Failures queue `native.failed` without exception details.

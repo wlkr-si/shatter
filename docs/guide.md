@@ -18,7 +18,7 @@ Use the **Library** search to find names, apps, tags, words or codes. Try `tag:w
 
 ![Library in List view](pictures/library-list.png)
 
-In a picture preview, open **Words**. Select lines to copy them, or correct a line and press **Return**. Search and Translate show the address before you open it.
+In a picture preview, open **Words**. Select lines to copy them, or correct a line and press **Return**. Set **Word search address** or **Word translation address** under **Advanced** in Settings to show Search or Translate. Words shows the address before you open it.
 
 ![Words with a line selected on a sample receipt](pictures/words.png)
 

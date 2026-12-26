@@ -1,6 +1,6 @@
 # Known gaps, 2026-12-26
 
-This list follows the closeout comments on [#35](https://github.com/wlkr-si/shatter/issues/35) through [#49](https://github.com/wlkr-si/shatter/issues/49). [#50](https://github.com/wlkr-si/shatter/issues/50) is still landing fixes and has no final review comment yet. Evidence from files, generated frames, named pasteboards, offscreen pictures and loopback services does not count as a live check.
+This list follows the closeout comments on [#35](https://github.com/wlkr-si/shatter/issues/35) through [#50](https://github.com/wlkr-si/shatter/issues/50). Evidence from files, generated frames, named pasteboards, offscreen pictures and loopback services does not count as a live check.
 
 ## Live checks still needed
 
@@ -19,7 +19,7 @@ This list follows the closeout comments on [#35](https://github.com/wlkr-si/shat
 - [#47](https://github.com/wlkr-si/shatter/issues/47): Check macOS shortcut refusal and rollback, display removal while menu and preview are open, physical clicks and focus, hover and drag timing, live appearance changes, the file picker and approved audible playback.
 - [#48](https://github.com/wlkr-si/shatter/issues/48): Check router and chosen-host probes through name failure, silent hosts, sleep/wake and network changes. Check live clipboard focus, blur and stale confirmation with disposable content. Check real refresh-rate motion, wheel, hidden controls, Escape and display removal, then manually confirm a browser address.
 - [#49](https://github.com/wlkr-si/shatter/issues/49): Check live scroll preview drag, wheel, Retry and Discard, top with existing Accessibility access and no prompt when unavailable, and interruption by hand or focus change. Check real pin keys and focus return after edit, Escape, close and outside click, and confirm command pins stay non-key.
-- [#50](https://github.com/wlkr-si/shatter/issues/50): Wait for the final fix and review comment before recording its remaining installed checks, idle wake-rate numbers and rough-run findings.
+- [#50](https://github.com/wlkr-si/shatter/issues/50): Check the installed CLI link and default home, Finder and launchd starts, shortcuts across restarts, display removal, sleep and wake, drag and Services. With approval, check region, screen, window and last capture while Clipboard is open. Confirm retry with a slow provider on the general clipboard, and watch for permission dialogs.
 
 ## Known limits from the reviews
 
@@ -38,7 +38,8 @@ This list follows the closeout comments on [#35](https://github.com/wlkr-si/shat
 - [#47](https://github.com/wlkr-si/shatter/issues/47): Sound checks rendered files only. Display removal, physical controls, live appearance and picker behavior remain unverified.
 - [#48](https://github.com/wlkr-si/shatter/issues/48): Each network lookup and probe has a 900 ms limit. MCP cannot start a chosen-host watch. Browser opening requires focused, unscripted confirmation.
 - [#49](https://github.com/wlkr-si/shatter/issues/49): Failed scrolling retains up to 256 frames and 256 MiB for at most one day. Estimates stay marked as guessed. Command pins do not take keyboard focus.
-- [#50](https://github.com/wlkr-si/shatter/issues/50): The final review has not been posted, so no new limit is recorded here.
+- [#50](https://github.com/wlkr-si/shatter/issues/50): The [file-only rough run](rough.md) completed 11,824 requests with two planned restarts and five loopback uploads. Its duration leaves slow leaks unmeasured. The [five-minute idle runs](speed.md) recorded 1,905–1,920 interrupt wakes on Blood 0.0.21. The experimental parked listener on 0.0.23 recorded 102 wakes and slower file and status requests. Shatter keeps 0.0.21.
+- [#52](https://github.com/wlkr-si/shatter/issues/52): The cause of empty display pictures from macOS is unknown. Shatter retries through another capture path and saves nothing if that also fails.
 
 ## Left out on purpose
 

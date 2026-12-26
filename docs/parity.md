@@ -4,8 +4,8 @@ On 26 December 2026 this pass recorded **1078 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 877 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
-| Pending | 41 | A command or a related interaction needs a check, often on the signed installed app. |
+| Ran | 876 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Pending | 42 | A command or a related interaction needs a check, often on the signed installed app. |
 | Gap | 0 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 78 | Shatter is a capture app. |
 | Windows | 31 | The exact Windows mechanism has no macOS counterpart. |
@@ -150,7 +150,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Inspect backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Preview restore | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Goal-based after-capture chooser | Pending | `capture region X Y W H --from FILE` returned a goal run with the setting on. `shot FILE --page workflows --do 'press goal-keep'` saved that capture. Send reached the loopback host and showed the after-send choices. Check chooser presentation and focus on the installed capture shortcut. |
-| Animated thumbnails across all previews | Ran | `settings set library_animation true` and headless shots of a ten-frame GIF at 1.3 and 1.8 s changed the tile. With `--prefer reduce-motion` both shots had identical bytes. |
+| Animated thumbnails across all previews | Pending | `settings set library_animation true` and `shot --page Library` displayed the imported ten-frame GIF. The command does not accept `--prefer reduce-motion`. Check playback and Reduce Motion in the installed Library and previews. |
 | Task display modes | Ran | `shot --do "press show-list"` switched six example pictures to rows. Both views rendered at 720 and 1120 points in both themes. |
 | Preview placement | Ran | `toast show FILE --out PNG --hover --layout` placed the picture in each of the four corners at all three sizes. |
 | Scrollbar width | Ran | `settings set library_scrollbar 9` showed the Scroll captures slider in the narrow list. Zero restores the default. |
@@ -653,7 +653,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pause | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play" --do "wait Pause" --do "press Pause"` returned to Play. Three play and pause cycles worked in one shot, as did Space. |
 | Seek | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "click 560 680"` moved to 0.29 of 0.57 seconds at the default size. |
 | Playback volume | Pending | `shot --page Editor --do 'wait Playhead' --do 'press player-sound'` moved the preview from muted to 50%. A slider drag set 80%. Offscreen output stays silent. Check the sound on the installed app. |
-| Full-screen player | Ran | `shot --page Editor --do 'wait Playhead' --do 'press movie-full-size'` hid editing tools and enlarged the video inside the same window. Escape restored them. |
+| Full-screen player | Ran | `shot --page Library --do "press capture-ID" --do "wait Playhead" --do "press movie-full-size"` enlarged an imported video and hid the editing tools. Adding `--do "key esc"` restored them. |
 | Frame-step keys | Ran | With a generated video, `shot FILE --page Editor --tree --do "wait Playhead" --do "key right"` gave 0.03 s, a second Right 0.07 and Left 0.03. Steps use nominal frame rate. |
 | Frame by time | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
 | Frame width | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
@@ -838,7 +838,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Full JSONPath queries | Ran | `uploader test query0` selected `/files/path.png` with a compound filter. Reverse and forward slices, descendants, root comparisons, length, count, match and OR returned the same link. A 25000-item query stopped with a warning. |
 | Interactive prompt windows | Ran | `shot --page Uploaders --do "press more-echo-proof" --do "press test-echo-proof" --tree` showed Title, Value and Pass. Typing into all three left only Title readable. `uploader test echo-proof --answers-stdin` returned HTTP 200 with both private answers redacted. |
 | Recursive folder upload | Ran | `share folder DIR --recursive --dry-run` listed 2 pictures, 187700 bytes, skipping a link and a cycle. `--yes` returned 2 receipts. |
-| Post-upload action chooser | Ran | `uploader test binary --file examples/code.png --after ask` returned five choices. `shot --page Uploaders` opened Actions and displayed the QR code. |
+| Post-upload action chooser | Ran | `uploader test binary --file examples/code.png --after ask` returned five choices. `shot --page Uploaders --do "press actions-ID" --do "press after-qr"` displayed the receipt’s QR code. |
 | Public profile catalog | Ran | `uploader presets` listed two profiles, both marked unverified. Neither was contacted. |
 | Amazon S3 | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
 | Custom bucket domain | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
@@ -1030,7 +1030,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Animated GIF recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
 | Animated WebP recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
 | Animated PNG recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
-| Generic ZIP compression | Ran | `archive DIR FILE --out FILE.zip` and a `file.archive` workflow step wrote ZIPs. Python and bsdtar read the payloads. Links were omitted and an existing output was refused. |
+| Generic ZIP compression | Ran | `archive DIR FILE --out FILE.zip` and an approved `file.archive` workflow step wrote ZIPs. Python and bsdtar read the payloads. Links were omitted and an existing output was refused. |
 | Generic 7z compression | Ran | `archive DIR FILE --out FILE.7z` used installed 7zz. bsdtar listed the members and read both files with matching contents. The symlink was omitted. |
 
 ## Published effect examples
@@ -1215,7 +1215,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Sticker browser | Ran | `stickers add NAME FILE` and `stickers list` share a folder with the editor’s Picture tool. Saving and selecting a sticker offscreen produced an editable picture mark. |
 | Individual gradient stop positions | Ran | `effects apply FILE` rendered stops at 0, 0.3 and 1 to a 1200 × 800 PNG. |
 | Reverse stops | Ran | `effects apply FILE` rendered the three-stop gradient with `reverse:true`. |
-| Interpolation choice | Ran | `effects apply FILE` rendered the three-stop gradient in `linear-srgb`. |
+| Interpolation choice | Ran | `effects apply FILE --effects '[{"kind":"gradient-map","space":"linear-srgb","stops":[[0,"#30445C"],[0.5,"#96D0BF"],[1,"#FFE7AC"]]}' --out gradient.png` rendered a three-stop gradient. |
 | Compositing mode | Ran | `effects apply FILE` rendered the three-stop gradient using `multiply`. |
 | Auto-crop padding | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Pixelation border | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |

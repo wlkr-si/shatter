@@ -173,7 +173,7 @@ priv fn Selection.trace(mut s: Selection, action: str) {
 
 pub fn PickArea.marks(area: PickArea, scale: i64) -> str {
     let marks: Vec<str> = []
-    for m in area.strokes { marks.push(stroke_json(m,area.rect,scale)) }
+    for m in area.strokes { marks.push(stroke_json(m,area.rect,area.rect,scale)) }
     "[${std.text.join(marks, ",")}]"
 }
 
@@ -471,15 +471,15 @@ pub fn Selection.choose(mut s: Selection, tool: str) -> str {
     ""
 }
 
-priv fn stroke_json(m: PickStroke, r: PickBox, scale: i64) -> str {
+priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str {
     let x = (m.x - r.x) * scale
     let y = (m.y - r.y) * scale
     let x2 = (m.x2 - r.x) * scale
     let y2 = (m.y2 - r.y) * scale
-    let unit = std.num.max<i64>(2, (std.num.min(r.w, r.h) * scale + 100) / 200)
+    let unit = std.num.max<i64>(2, (std.num.min(area.w, area.h) * scale + 100) / 200)
     let width = std.num.max(unit, 3 * scale)
     let fields = match m.kind {
-        "arrow" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2,\"width\":$width",
+        "arrow" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2,\"width\":${std.num.max(unit, 6 * scale)}",
         "text" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 7, 18 * scale)}",
         _ => {
             let extra = if m.kind == "rect" { ",\"width\":$width" } else { "" }
@@ -492,10 +492,10 @@ priv fn stroke_json(m: PickStroke, r: PickBox, scale: i64) -> str {
 pub fn Selection.marks(s: Selection, r: PickBox, scale: i64) -> str {
     let marks: Vec<str> = []
     for area in s.areas {
-        for m in area.strokes { marks.push(stroke_json(m, r, scale)) }
+        for m in area.strokes { marks.push(stroke_json(m, r, area.rect, scale)) }
     }
-    for m in s.strokes { marks.push(stroke_json(m, r, scale)) }
-    if s.draft.visible() { marks.push(stroke_json(s.draft, r, scale)) }
+    for m in s.strokes { marks.push(stroke_json(m, r, s.rect, scale)) }
+    if s.draft.visible() { marks.push(stroke_json(s.draft, r, s.rect, scale)) }
     "[${std.text.join(marks, ",")}]"
 }
 

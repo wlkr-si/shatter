@@ -186,11 +186,15 @@ static CGFloat Fit(CGFloat p, CGFloat size, CGFloat low, CGFloat high) {
 
 static void Frame(NSRect r, CGFloat width, NSColor *color) {
   CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+  NSRect device = CGContextConvertRectToDeviceSpace(c,r);
+  CGFloat x = round(NSMinX(device)), y = round(NSMinY(device));
+  NSRect outer = NSMakeRect(x,y,round(NSMaxX(device))-x,round(NSMaxY(device))-y);
+  CGSize step = CGContextConvertRectToDeviceSpace(c,NSMakeRect(0,0,width,width)).size;
+  NSRect middle = NSInsetRect(outer,MAX(1,round(step.width)),MAX(1,round(step.height)));
   CGContextSetFillColorWithColor(c, color.CGColor);
   CGContextBeginPath(c);
-  CGContextAddRect(c, r);
-  NSRect middle = NSInsetRect(r, width, width);
-  if (!NSIsEmptyRect(middle)) CGContextAddRect(c, middle);
+  CGContextAddRect(c, CGContextConvertRectToUserSpace(c,outer));
+  if (!NSIsEmptyRect(middle)) CGContextAddRect(c, CGContextConvertRectToUserSpace(c,middle));
   CGContextEOFillPath(c);
 }
 
@@ -232,13 +236,13 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     tools = [tools arrayByAddingObject:@[@"more",@"Back",@"chevron.left",@"."]];
   }
   if (picking) tools = [tools arrayByAddingObjectsFromArray:@[
-    @[@"hex",@"Hex",@"number",@"1"], @[@"rgb",@"RGB",@"paintpalette",@"2"],
-    @[@"hsl",@"HSL",@"circle.lefthalf.filled",@"3"], @[@"oklch",@"OKLCH",@"circle.hexagongrid",@"4"],
+    @[@"hex",@"HEX",@"",@"1"], @[@"rgb",@"RGB",@"",@"2"],
+    @[@"hsl",@"HSL",@"",@"3"], @[@"oklch",@"OKLCH",@"",@"4"],
     @[@"copy",@"Copy colour",@"doc.on.doc",@"⌘C"]]];
-  CGFloat cell = 29;
+  CGFloat cell = picking ? 44 : 29, row = 29;
   NSInteger cols = MAX(1,MIN((NSInteger)tools.count,(NSInteger)floor((screen.size.width-16)/cell)));
   NSInteger rows = (tools.count + cols-1)/cols;
-  CGFloat w = cols*cell, h = rows*cell;
+  CGFloat w = cols*cell, h = rows*row;
   CGFloat x = Fit(floor(NSMidX(r)-w/2),w,NSMinX(screen)+8,NSMaxX(screen)-8);
   CGFloat y = NSMaxY(r)+13;
   if (y+h+8 > NSMaxY(screen)) y = NSMinY(r)-h-13;
@@ -248,7 +252,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   NSMutableArray *buttons = [NSMutableArray array];
   for (NSInteger i=0; i<tools.count; i++) {
     NSArray *tool = tools[i];
-    NSRect rect = NSMakeRect(x+(i%cols)*cell,y+(i/cols)*cell,cell,cell);
+    NSRect rect = NSMakeRect(x+(i%cols)*cell,y+(i/cols)*row,cell,row);
     NSString *key = tool[0];
     BOOL enabled = YES;
     if ([key isEqual:@"undo"]) enabled = [s[@"strokes"] count] || f.pending;
@@ -283,6 +287,14 @@ static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent) {
       [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,1,1) xRadius:4 yRadius:4] fill];
     }
     NSColor *color = active ? accent : [NSColor colorWithWhite:1 alpha:enabled ? 0.96 : 0.35];
+    if (![b[@"symbol"] length]) {
+      NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName:color};
+      NSString *label = b[@"label"];
+      NSSize size = [label sizeWithAttributes:style];
+      [label drawAtPoint:NSMakePoint(round(NSMidX(r)-size.width/2),round(NSMidY(r)-size.height/2)) withAttributes:style];
+      continue;
+    }
     NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
     config = [config configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[color]]];
     NSImage *icon = [[NSImage imageWithSystemSymbolName:b[@"symbol"] accessibilityDescription:b[@"label"]] imageWithSymbolConfiguration:config];

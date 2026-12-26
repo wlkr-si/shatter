@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **1012 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **1018 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 481 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 485 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 352 | A useful behavior or option is missing or incomplete. |
+| Gap | 354 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -703,8 +703,14 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Custom CSS | Gap | HTML uses a fixed stylesheet. |
 | Metadata report | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
 | Freshly encoded PNG | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
-| Tag filter | Gap | No in-place modification of originals. |
-| Open metadata links | Gap | No in-place modification of originals. |
+| Filter by group | Ran | `metadata examples/receipt.png --find ExiF` returned the two image dimensions. |
+| Tag filter | Ran | `metadata examples/receipt.png --find pixelwidth` returned 1200. |
+| Filter by value | Ran | `metadata examples/receipt.png --find IEC61966` returned the color profile. |
+| Movie properties | Ran | `metadata FILE.mp4 --find AVC1` matched the codec. The full report included size, duration, frame rate and audio track count. |
+| Extended movie tags | Gap | Shatter reports basic properties on supported movies. |
+| AVI and ASF tags | Gap | Shatter reports basic properties on supported movies. |
+| Matroska tags | Gap | Shatter reports basic properties on supported movies. |
+| Open metadata links | Gap | Tag values are data. Shatter does not launch embedded addresses. |
 | Lossless tag removal | Gap | No in-place modification of originals. |
 | Container-specific video tag removal | Gap | No in-place modification of originals. |
 | Clipboard formats | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |

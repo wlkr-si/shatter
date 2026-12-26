@@ -343,6 +343,27 @@ priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoErr
     let path = shatter.text(req, "path")
     let issue = check_tool_path(path, true)?
     if !issue.is_empty() { return issue }
+    if op == "file.metadata" {
+        let query = std.text.lower(shatter.text(req, "find").trim())
+        if !shatter.field(req, "find").is_null() && (query.is_empty() || query.len() > 512) {
+            return shatter.refuse("usage", "Give search text up to 512 bytes.")
+        }
+        let result = shatter.native.call(op, req)
+        if !shatter.text(result, "error").is_empty() { return result }
+        if shatter.video_path(path) {
+            let info = shatter.native.call("video.info", shatter.put_text("{}", "path", path))
+            if shatter.text(info, "error").is_empty() {
+                let movie = std.json.object()
+                for key in ["w", "h", "codec", "duration", "fps", "audio_tracks"] {
+                    let value = shatter.field(info, key)
+                    if !value.is_null() { movie.push(key, value) }
+                }
+                result = shatter.put(result, "video", std.json.encode(movie.finish()))
+            }
+        }
+        if query.is_empty() { return result }
+        return shatter.find_metadata(result, query)
+    }
     let expected = std.text.lower(shatter.text(req, "check"))
     if op == "file.hash" && !shatter.field(req, "check").is_null() {
         if expected.len() != 64 { return shatter.refuse("usage", "Give a 64-digit SHA-256 digest.") }

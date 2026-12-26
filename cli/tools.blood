@@ -21,7 +21,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
         if key == "--compare" || key == "--out" || key == "--folder" || key == "--path" {
             request = shatter.put(request, field, shatter.quote(absolute(value)))
-        } else if key == "--pattern" || key == "--color" || key == "--other" || key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
+        } else if key == "--find" || key == "--pattern" || key == "--color" || key == "--other" || key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
             request = shatter.put(request, field, shatter.quote(value))
         } else {
             let parsed: Option<u64> = try std.num.parse_u64(value)
@@ -81,8 +81,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "hash" | "metadata" if args.len() >= 2 => {
             let input = "{\"ask\":\"file.$verb\",\"path\":${shatter.quote(absolute(args[1]))}}"
             if verb == "hash" { return tool_flags(args, 2, input, ["--check","--compare"]) }
-            if args.len() != 2 { return usage("Use metadata FILE.") }
-            ask(input)
+            tool_flags(args, 2, input, ["--find"])
         }
         "index" if args.len() >= 2 => {
             let input = "{\"ask\":\"index\",\"folder\":${shatter.quote(absolute(args[1]))},\"dry\":$dry}"

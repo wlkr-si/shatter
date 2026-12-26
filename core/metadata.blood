@@ -1,0 +1,26 @@
+namespace shatter
+
+priv fn collect_tags(value: std.json.Value, group: str, query: str, mut hits: Vec<str>) {
+    let .Object { keys, values } = value else { return }
+    let label = if group.is_empty() { "file" } else { group.clone() }
+    for i in 0..keys.len() {
+        let tag = keys[i]
+        let path = if group.is_empty() { tag.clone() } else { "$group.$tag" }
+        if values[i] is .Object { .. } {
+            collect_tags(values[i], path, query, mut hits)
+            continue
+        }
+        let data = values[i].encode()
+        let text = values[i].as_str() ?? data.clone()
+        if std.text.lower("$label.$tag").contains(query) || std.text.lower(text).contains(query) {
+            hits.push("{\"group\":${quote(label)},\"tag\":${quote(tag)},\"value\":$data}")
+        }
+    }
+}
+
+pub fn find_metadata(result: str, query: str) -> str {
+    let hits: Vec<str> = []
+    collect_tags(parse_json(result), "", query, mut hits)
+    hits.sort()
+    "{\"count\":${hits.len()},\"matches\":[${std.text.join(hits, ",")}]}"
+}

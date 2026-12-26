@@ -96,7 +96,7 @@ pub fn commands() -> Vec<Command> {
         entry("clipboard view [--pasteboard NAME]", "clipboard.view", "List clipboard formats without reading their contents", false),
         entry("index DIR [--absolute] [--recursive|--depth N] [--folders|--folders-only] [--hidden-files] [--hidden-folders] [--format json|compact|text|html|xml] [--indent 0-8] [--blank-lines] [--footer] [--out FILE]", "index", "List paths and sizes. Names are relative by default. Depth 1 lists direct children, 0 scans all levels. Folder totals count only scanned files. Links are skipped. Preview or save to a new file.", true),
         entry("hash FILE [--check SHA256 | --compare FILE]", "file.hash", "Check the SHA-256 digest against a reference or a second file", false),
-        entry("metadata FILE", "file.metadata", "Read file dates, size and embedded image properties", false),
+        entry("metadata FILE [--find TEXT]", "file.metadata", "Read dates, size, image properties and movie details. Filter by group, tag or value", false),
         entry("network", "network", "Read received and sent byte counters for active interfaces", false),
         entry("beautify FILE --out PNG", "image.beautify", "Frame a picture with a gradient, rounded corners and a shadow", true),
         entry("clone FILE X Y W H X2 Y2 --out PNG", "image.clone", "Copy a rectangle to a second position on a new picture", true),

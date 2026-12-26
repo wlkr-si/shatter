@@ -228,40 +228,116 @@ pub fn sxcu_template(text: str) -> Vec<SxcuPart> fails { SxcuError } {
     sxcu_parts(text, mut at, 0, 0)?
 }
 
-priv fn sxcu_select(v: std.json.Value, key: str) -> std.json.Value {
-    if v.is_object() { return v.get(key) ?? std.json.Value.Null }
-    if v.is_array() { return v.at(std.num.parse_u64(key) ?? std.u64.MAX) ?? std.json.Value.Null }
+priv struct SxcuPath {
+    pub keys: Vec<str>
+    pub deep: bool = false
+}
+
+priv fn sxcu_path_children(value: std.json.Value) -> Vec<std.json.Value> {
+    let children: Vec<std.json.Value> = []
+    if value is .List { items } {
+        for i in 0..items.len() { children.push(items[i].clone()) }
+    } else if value is .Object { values, .. } {
+        for i in 0..values.len() { children.push(values[i].clone()) }
+    }
+    children
+}
+
+priv fn sxcu_pick(value: std.json.Value, key: str) -> std.json.Value {
+    if value.is_object() { return value.get(key) ?? .Null }
+    if value.is_array() {
+        let index = std.num.parse_i64(key) ?? std.i64.MIN
+        let at = if index < 0 { value.len().to_i64() + index } else { index }
+        if at >= 0 { return value.at(at.to_u64()) ?? .Null }
+    }
     std.json.Value.Null
+}
+
+priv fn sxcu_path_step(pattern: str, mut at: u64) -> SxcuPath fails { SxcuError } {
+    let deep = false
+    if pattern.byte(at) == '.' {
+        at += 1
+        if at < pattern.len() && pattern.byte(at) == '.' { deep = true; at += 1 }
+    }
+    if at == pattern.len() { fail SxcuError { field: "JSONPath" } }
+    let keys: Vec<str> = []
+    if pattern.byte(at) != '[' {
+        let start = at
+        while at < pattern.len() && pattern.byte(at) != '.' && pattern.byte(at) != '[' { at += 1 }
+        keys.push(pattern[start..at].clone())
+        return SxcuPath { keys: move keys, deep }
+    }
+    at += 1
+    while at < pattern.len() {
+        while at < pattern.len() && pattern.byte(at) == ' ' { at += 1 }
+        if at == pattern.len() { break }
+        let quote = pattern.byte(at)
+        let key = ""
+        if quote == 39 || quote == '"' {
+            at += 1
+            while at < pattern.len() && pattern.byte(at) != quote {
+                if pattern.byte(at) == '\\' && at + 1 < pattern.len() { at += 1 }
+                sxcu_push_char(pattern, mut at, mut key)
+            }
+            if at == pattern.len() { break }
+            at += 1
+            while at < pattern.len() && pattern.byte(at) == ' ' { at += 1 }
+        } else {
+            let begin = at
+            while at < pattern.len() && pattern.byte(at) != ']' && pattern.byte(at) != ',' { at += 1 }
+            key = pattern[begin..at].trim()
+            if key != "*" {
+                let number = std.num.parse_i64(key) ?? std.i64.MIN
+                if number == std.i64.MIN { fail SxcuError { field: "JSONPath selector" } }
+            }
+        }
+        keys.push(move key)
+        if at == pattern.len() { break }
+        let delimiter = pattern.byte(at)
+        at += 1
+        if delimiter == ']' { return SxcuPath { keys: move keys, deep } }
+        if delimiter != ',' { break }
+    }
+    fail SxcuError { field: "JSONPath" }
+}
+
+priv fn sxcu_walk(value: std.json.Value, steps: Vec<SxcuPath>, at: u64, mut budget: u64) -> std.json.Value {
+    if budget == 0 || value.is_null() { return .Null }
+    budget -= 1
+    if at >= steps.len() { return value.clone() }
+    let step = steps[at]
+    for key in step.keys {
+        if key == "*" {
+            for child in sxcu_path_children(value) {
+                let result = sxcu_walk(child, steps, at + 1, mut budget)
+                if !result.is_null() { return result }
+            }
+        } else {
+            let result = sxcu_walk(sxcu_pick(value, key), steps, at + 1, mut budget)
+            if !result.is_null() { return result }
+        }
+    }
+    if step.deep {
+        for child in sxcu_path_children(value) {
+            let result = sxcu_walk(child, steps, at, mut budget)
+            if !result.is_null() { return result }
+        }
+    }
+    .Null
 }
 
 pub fn sxcu_json_path(input: str, pattern: str) -> str fails { SxcuError } {
     let item = std.json.Value.parse(input) catch { std.json.Bad { .. } => return "" }
-    let at: u64 = 0
-    if pattern.starts_with(r"$") { at += 1 }
-    while at < pattern.len() && !item.is_null() {
-        if pattern.byte(at) == '.' { at += 1 }
-        if at == pattern.len() { fail SxcuError { field: "JSONPath" } }
-        let start = at
-        if pattern.byte(at) == '[' {
-            at += 1
-            let first = at
-            let quote: u8 = if at < pattern.len() && (pattern.byte(at) == '"' || pattern.byte(at) == '\'') { pattern.byte(at) } else { ']' }
-            if quote != ']' { at += 1 }
-            let key_start = at
-            while at < pattern.len() && pattern.byte(at) != quote { at += 1 }
-            if at == pattern.len() { fail SxcuError { field: "JSONPath" } }
-            let key = pattern[key_start..at]
-            if quote != ']' { at += 1 }
-            if at == pattern.len() || pattern.byte(at) != ']' || first == at { fail SxcuError { field: "JSONPath" } }
-            at += 1
-            item = sxcu_select(item, key)
-        } else {
-            while at < pattern.len() && pattern.byte(at) != '.' && pattern.byte(at) != '[' { at += 1 }
-            if start == at { fail SxcuError { field: "JSONPath" } }
-            item = sxcu_select(item, pattern[start..at])
-        }
+    let steps: Vec<SxcuPath> = []
+    let at: u64 = if pattern.starts_with(r"$") { 1 } else { 0 }
+    while at < pattern.len() {
+        if steps.len() >= 64 { fail SxcuError { field: "JSONPath depth" } }
+        let step = sxcu_path_step(pattern, mut at)?
+        steps.push(move step)
     }
-    if item.is_null() { return "" }
-    if item is .Str { value } { return value.clone() }
-    item.encode()
+    let budget: u64 = 50000
+    let result = sxcu_walk(item, steps, 0, mut budget)
+    if result.is_null() { return "" }
+    if result is .Str { value } { return value.clone() }
+    result.encode()
 }

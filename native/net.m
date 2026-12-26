@@ -336,9 +336,9 @@ static NSString *SealURL(NSString *value, ShatterSeals *seals, NSError **error) 
     NSRange next = Separator(value, @"/?#", at);
     at = next.location == NSNotFound ? value.length : next.location;
     NSString *segment = [value substringWithRange:NSMakeRange(start, at - start)];
-    BOOL private = ![segment containsString:@"{"] && ![segment containsString:@"$"] &&
-      (CredentialValue(segment) || CredentialKey(last) || (webhook && webhookPosition++ >= 1));
-    NSString *safe = private ? Seal(segment, seals, error) : segment;
+    BOOL private = CredentialValue(segment) || CredentialKey(last) || (webhook && webhookPosition++ >= 1);
+    NSUInteger position = 0;
+    NSString *safe = private ? SealTemplate(segment, &position, 0, YES, seals, 0, error) : segment;
     if (!safe) return nil;
     [result appendFormat:@"/%@", safe];
     if ([segment.lowercaseString isEqual:@"webhooks"]) { webhook = YES; webhookPosition = 0; }
@@ -460,6 +460,10 @@ static NSDictionary *ImportUploader(NSDictionary *input, NSError **error) {
     if (!reference) return nil;
     result[@"Data"] = reference;
   }
+  if (!String(result[@"Name"]).length) {
+    NSString *host = [NSURL URLWithString:seals.origin ?: @""].host;
+    if (host.length) result[@"Name"] = host;
+  }
   if (!SaveSeals(seals, input, error)) return nil;
   return @{@"spec": result, @"accounts": seals.pending.allKeys};
 }
@@ -532,8 +536,13 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *ori
         Reject(error, @"usage", @"A Base64 expression is unclosed.");
         return nil;
       }
+      NSUInteger previous = used.count;
       NSString *text = ResolveDepth([value substringWithRange:NSMakeRange(first, at - first)], used, origin, depth + 1, error);
       if (!text) return nil;
+      if (used.count > previous) {
+        NSRange separator = [text rangeOfString:@":"];
+        if (separator.location != NSNotFound) Remember(used, [text substringFromIndex:NSMaxRange(separator)]);
+      }
       NSString *encoded = [[text dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
       Remember(used, encoded);
       [out appendString:encoded];

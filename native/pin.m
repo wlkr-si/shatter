@@ -95,7 +95,7 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error
     return nil;
   }
   ShatterPin *pin = nil;
-  NSString *source = input[@"source_id"] ?: input[@"path"];
+  NSString *source = [input[@"source_id"] isKindOfClass:NSString.class] ? input[@"source_id"] : input[@"path"];
   if (opening) {
     for (ShatterPin *other in pins.allValues) {
       if ([other.sourceKey isEqual:source]) { pin = other; break; }
@@ -139,7 +139,7 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error
   if (reload) {
     pin.picture = image;
     pin.modified = modified;
-    pin.sourcePath = input[@"path"];
+    pin.sourcePath = [source hasPrefix:@"/"] ? source : input[@"path"];
   }
   pin.zoom = zoom;
   pin.alphaValue = opacity;

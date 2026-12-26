@@ -26,9 +26,8 @@ pub fn pin(request: str) -> str needs { World } {
     let problem = pin_options(request)
     if !problem.is_empty() { return problem }
     if op == "pin.shot" {
-        let out = shatter.text(request, "out")
-        if !out.starts_with("/") || !std.text.lower(out).ends_with(".png") { return shatter.refuse("usage", "Give a new PNG output path.") }
-        if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output path.") }
+        let output = png_destination(shatter.text(request, "out"))
+        if !output.is_empty() { return output }
     }
     if op == "pin.open" || (op == "pin.shot" && id.is_empty()) {
         let input = picture_request(request)

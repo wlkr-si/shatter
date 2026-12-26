@@ -7,7 +7,9 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let req = "{\"ask\":\"pin.$action\",\"dry\":$dry}"
     let i: u64 = 3
     if action == "open" {
-        req = shatter.put(req, "path", shatter.quote(picture_source(args[2])))
+        let source = picture_source(args[2])
+        req = shatter.put(req, "path", shatter.quote(source))
+        if source.starts_with("/") { req = shatter.put(req, "source_id", shatter.quote(source)) }
     } else if action == "shot" && args[2] == "--file" && args.len() >= 4 {
         req = shatter.put(req, "path", shatter.quote(picture_source(args[3])))
         i += 1

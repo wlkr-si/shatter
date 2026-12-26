@@ -245,6 +245,50 @@ static BOOL SharedDetail(const float *a, const float *b, int overlap) {
   return close;
 }
 
+static NSArray *UnchangedRows(NSData *one, NSData *two, int top, int rows) {
+  const float *a = (const float *)one.bytes + top*Columns;
+  const float *b = (const float *)two.bytes + top*Columns;
+  NSMutableDictionary<NSData *, NSNumber *> *positions = [NSMutableDictionary dictionary];
+  for (int y = 1; y < rows; y++) {
+    const float *row = a+y*Columns;
+    if (!Different(row, row-Columns, 2, 1)) continue;
+    NSData *key = [NSData dataWithBytes:row length:Columns*sizeof(float)];
+    positions[key] = positions[key] ? @(-1) : @(y);
+  }
+  NSMutableData *counts = [NSMutableData dataWithLength:2*rows*sizeof(int)];
+  int *votes = (int *)counts.mutableBytes + rows;
+  int best = 0, next = 0;
+  for (int y = 1; y < rows; y++) {
+    const float *row = b+y*Columns;
+    if (!Different(row, row-Columns, 2, 1)) continue;
+    NSNumber *at = positions[[NSData dataWithBytesNoCopy:(void *)row length:Columns*sizeof(float) freeWhenDone:NO]];
+    if (at.intValue > 0) votes[at.intValue-y]++;
+  }
+  for (int dy = 1-rows; dy < rows; dy++) {
+    if (votes[dy] > votes[best]) { next = votes[best]; best = dy; }
+    else if (dy != best) next = MAX(next, votes[dy]);
+  }
+  int overlap = rows - abs(best);
+  if (!best || votes[best] < MAX(12, 2*next+1) || overlap < MAX(32, rows/7)) return nil;
+  a += MAX(best, 0)*Columns;
+  b += MAX(-best, 0)*Columns;
+  int bands = 0, changed = 0, run = 0, longest = 0;
+  for (int y = 0; y < overlap; y++, a += Columns, b += Columns) {
+    int differences = 0;
+    for (int x = 0; x < Columns; x++) differences += fabsf(a[x]-b[x]) > .25;
+    if (!differences) {
+      longest = MAX(longest, ++run);
+      continue;
+    }
+    if (differences < Columns/10) return nil;
+    if (run || y == 0) bands++;
+    run = 0;
+    changed++;
+  }
+  if (!changed || bands > 2 || changed*4 > overlap*3 || longest < overlap/5) return nil;
+  return @[@{@"dy":@(best), @"error":@0, @"masked":@YES}];
+}
+
 static NSArray *Matches(NSData *one, NSData *two, int rows, NSData *first, NSData *second, int top) {
   const float *a = one.bytes, *b = two.bytes;
   NSMutableData *energy = [NSMutableData dataWithLength:2 * (rows + 1) * sizeof(double)];
@@ -315,7 +359,16 @@ static BOOL CheckIntermediate(NSArray *files, NSUInteger middle, int w, int h, i
   CGContextRef sample = before ? ReadFrame(files[middle], w, h, error) : NULL;
   CGContextRef after = sample ? ReadFrame(files[middle+1], w, h, error) : NULL;
   BOOL valid = after != NULL;
-  if (valid && !match) {
+  if (valid && !span && !match) {
+    valid = !memcmp(CGBitmapContextGetData(before), CGBitmapContextGetData(after), w*h*sizeof(uint32_t));
+  } else if (valid && match[@"crossfade"]) {
+    const uint8_t *a = CGBitmapContextGetData(before), *b = CGBitmapContextGetData(after), *m = CGBitmapContextGetData(sample);
+    for (int y = top; y < h-bottom && valid; y++) {
+      for (int x = (y*w+leading)*4; x < ((y+1)*w-trailing)*4; x++) {
+        if (abs(2*m[x]-a[x]-b[x]) > 1) { valid = NO; break; }
+      }
+    }
+  } else if (valid && !match) {
     const uint32_t *a = CGBitmapContextGetData(before), *b = CGBitmapContextGetData(sample), *c = CGBitmapContextGetData(after);
     int end = h-bottom;
     uint32_t fill = b[(span > 0 ? end-span : top)*w+leading];
@@ -355,19 +408,22 @@ static BOOL CheckIntermediate(NSArray *files, NSUInteger middle, int w, int h, i
 static BOOL PinnedPatch(NSData *first, NSData *second, int top, int end, int dy) {
   if (!dy) return NO;
   const float *a = first.bytes, *b = second.bytes;
-  int firstEdge = -1;
+  int firstEdge[2] = {-1, -1};
   for (int y = top+1; y < end; y++) {
-    int xrun = 0;
+    int run[2] = {0, 0};
     for (int x = 0; x < Columns; x++) {
       int at = y*Columns+x;
       float da = a[at] - a[at-Columns], db = b[at] - b[at-Columns];
-      BOOL moves = (y-dy >= top && y-dy < end && fabsf(a[at]-b[at-dy*Columns]) > 8) ||
-                   (y+dy >= top && y+dy < end && fabsf(b[at]-a[at+dy*Columns]) > 8);
-      xrun = (fabsf(da) > 6 && fabsf(db) > 6 && da*db > 0 && moves) ? xrun+1 : 0;
-      if (xrun < Columns/8) continue;
-      if (firstEdge < 0) firstEdge = y;
-      if (y - firstEdge >= 8) return YES;
-      break;
+      BOOL edge = fabsf(da) > 6 && fabsf(db) > 6 && da*db > 0;
+      for (int side = 0; side < 2; side++) {
+        int shift = side ? dy : -dy;
+        BOOL moves = edge && y+shift >= top && y+shift < end &&
+          fabsf((side ? b : a)[at] - (side ? a : b)[at+shift*Columns]) > 8;
+        run[side] = moves ? run[side]+1 : 0;
+        if (run[side] < Columns/8) continue;
+        if (firstEdge[side] < 0) firstEdge[side] = y;
+        if (y - firstEdge[side] >= 8) return YES;
+      }
     }
   }
   return NO;
@@ -448,6 +504,44 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
   BOOL changingSidebar = changingTop &&
       ((!leading && FixedSideStrip(later, top, h-bottom, 0)) ||
        (!trailing && FixedSideStrip(later, top, h-bottom, Columns-Columns/8)));
+  if (changingSidebar) {
+    CGContextRef stable = ReadFrame(files[1], w, h, error);
+    if (!stable) return nil;
+    Frame sample = {w, h, CGBitmapContextGetData(stable)};
+    int left = w/2, rightEdge = w/2;
+    for (NSUInteger i = 2; i < files.count; i++) @autoreleasepool {
+      if (ShatterFilmClientGone(input)) {
+        CGContextRelease(stable);
+        return ShatterFail(error, @"refused", @"The scroll join was canceled.");
+      }
+      CGContextRef view = ReadFrame(files[i], w, h, error);
+      if (!view) { CGContextRelease(stable); return nil; }
+      Frame frame = {w, h, CGBitmapContextGetData(view)};
+      left = SameSide(frame, sample.pixels, left, ignored, NO, 0);
+      rightEdge = SameSide(frame, sample.pixels, rightEdge, ignored, YES, 0);
+      CGContextRelease(view);
+    }
+    int expanded = 0;
+    for (int y = top+1; y < h/3; y++) {
+      const float *row = (const float *)strips.firstObject.bytes + y*Columns;
+      if (Different(row, row-Columns, 4, Columns/2)) expanded = y;
+      else if (expanded) break;
+    }
+    for (int side = 0; side < 2 && expanded > top; side++) {
+      int width = Sidebar(sample, side ? rightEdge : left, top, bottom, side);
+      int x = side ? w-width : 0;
+      for (int y = expanded; y < h-bottom && width; y++) {
+        if (memcmp(first.pixels+y*w+x, sample.pixels+(y-expanded+top)*w+x, width*sizeof(uint32_t))) width = 0;
+      }
+      if (width) {
+        if (side) trailing = width;
+        else leading = width;
+      }
+    }
+    CGContextRelease(stable);
+    changingSidebar = (!leading && FixedSideStrip(later, top, h-bottom, 0)) ||
+                      (!trailing && FixedSideStrip(later, top, h-bottom, Columns-Columns/8));
+  }
   int inset = h >= 96 ? 3 : 0;
   int rows = h - top - bottom - 1 - inset*2;
   NSMutableArray<NSArray<NSDictionary *> *> *pairs = [NSMutableArray array];
@@ -458,14 +552,30 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
       if (previous) {
         if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
         NSArray *matches = Matches(previous, current, rows, strips[pairs.count], strip, top + inset);
+        if (!matches.count || [matches[0][@"error"] doubleValue] > .005) {
+          NSArray *steady = UnchangedRows(strips[pairs.count], strip, top+inset, rows);
+          if (steady) matches = steady;
+        }
         if (earlier && !matches.count && ![pairs.lastObject count]) {
           NSArray *outer = Matches(earlier, current, rows, strips[pairs.count-1], strip, top + inset);
           if (outer.count && [outer[0][@"error"] doubleValue] == 0 && (outer.count == 1 || [outer[1][@"error"] doubleValue] > 0)) {
             int step = [outer[0][@"dy"] intValue];
             NSDictionary *middle = BetweenFrames(earlier, previous, current, rows, step);
+            if (!middle && step) middle = @{@"dy":@(step/2), @"error":@0, @"between":@YES, @"crossfade":@YES};
             if (middle && CheckIntermediate(files, pairs.count, w, h, top, bottom, leading, trailing, step, middle, error)) {
               pairs[pairs.count-1] = @[middle];
               matches = @[@{@"dy": @(step - [middle[@"dy"] intValue]), @"error": @0}];
+            }
+          }
+        }
+        if (pairs.count >= 2 && !matches.count && [strips[pairs.count] isEqual:strips[pairs.count-2]] &&
+            [pairs.lastObject.firstObject[@"error"] doubleValue] == 0 && pairs.lastObject.count) {
+          NSArray *forward = Matches(earlier, current, rows, strips[pairs.count-1], strip, top+inset);
+          if (forward.count && [forward[0][@"error"] doubleValue] == 0 && (forward.count == 1 || [forward[1][@"error"] doubleValue] > 0)) {
+            NSDictionary *duplicate = @{@"dy":@0, @"error":@0, @"between":@YES};
+            if (CheckIntermediate(files, pairs.count-1, w, h, top, bottom, leading, trailing, 0, nil, error)) {
+              pairs[pairs.count-1] = @[duplicate];
+              matches = forward;
             }
           }
         }
@@ -494,7 +604,7 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     }
     NSDictionary *next = i+1 < pairs.count ? pairs[i+1].firstObject : nil;
     if (![best[@"between"] boolValue] && [next[@"dy"] intValue] == -dy && [next[@"error"] doubleValue] == 0 &&
-        distance == 0 && OnlyBlankOutside(strips[i], strips[i+1], strips[i+2], top, h-bottom, dy) &&
+        distance == 0 && ![best[@"masked"] boolValue] && OnlyBlankOutside(strips[i], strips[i+1], strips[i+2], top, h-bottom, dy) &&
         CheckIntermediate(files, i+1, w, h, top, bottom, leading, trailing, dy, nil, error)) {
       pairs[i] = @[@{@"dy":@(dy), @"error":@0, @"between":@YES}];
       continue;
@@ -504,7 +614,7 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     if (!dy || [best[@"between"] boolValue]) continue;
     int bar = ScrollBar(margins[first], margins[i+1], h, top, bottom, dy);
     right = MAX(right, bar);
-    if (distance > 0 && PinnedPatch(strips[first], strips[i+1], top, h-bottom, dy)) [patches addIndex:i];
+    if ((distance > 0 || [best[@"masked"] boolValue]) && PinnedPatch(strips[first], strips[i+1], top, h-bottom, dy)) [patches addIndex:i];
   }
   if (patches.count >= 2) [patches enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) { pairs[i] = @[]; }];
   if (changingSidebar) pairs[0] = @[];

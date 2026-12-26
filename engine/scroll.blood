@@ -53,17 +53,22 @@ priv fn scroll_plan(measured: str, request: str, numbers: Vec<u64>) -> str {
         return shatter.refuse("usage", "Choose a step or overlap smaller than the usable frame height.")
     }
     let pairs = std.json.decode<Vec<Vec<std.json.Value>>>(shatter.field(measured, "pairs").encode()) ?? []
+    let estimates: u64 = 0
     let repairs: Vec<Vec<std.json.Value>> = []
     let failures: Vec<Vec<u64>> = []
     let states: Vec<str> = ["joined"]
     for i in 0..pairs.len() {
         let state = match_state(pairs[i])
         let distance = step * (numbers[i+1] - numbers[i]).to_i64()
-        if state == "failed" && (distance == 0 || distance.abs() >= usable) {
+        if state != "joined" && step != 0 && distance.abs() >= usable {
+            return shatter.refuse("usage", "Choose a smaller step or keep more frames between ${numbers[i]} and ${numbers[i+1]}.")
+        }
+        if state == "failed" && distance == 0 {
             failures.push([numbers[i], numbers[i+1]])
             states.push("failed")
             repairs.push(pairs[i].clone())
-        } else if step != 0 && state != "joined" && distance.abs() < usable {
+        } else if step != 0 && state != "joined" {
+            estimates += 1
             states.push("guessed")
             repairs.push([std.json.Value.parse("{\"dy\":$distance,\"error\":0}") ?? .Null])
         } else {
@@ -75,6 +80,9 @@ priv fn scroll_plan(measured: str, request: str, numbers: Vec<u64>) -> str {
         shatter.stitch_plan(shatter.put(measured, "pairs", std.json.encode(repairs)), step)
     } else {
         shatter.refuse("refused", "Frames ${failures[0][0]} and ${failures[0][1]} do not line up.")
+    }
+    if estimates > 0 && shatter.text(plan, "code").is_empty() {
+        plan = shatter.put(plan, "ambiguous", "$estimates")
     }
     if !shatter.text(plan, "code").is_empty() && failures.is_empty() {
         for i in 1..states.len() {
@@ -350,7 +358,8 @@ priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys
         if run.samples + 1 == run.sequence { run.reason = "Reached the last frame." }
         shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
     } else { shatter.native.call("screen.capture", shatter.put(run.target, "out", shatter.quote(path))) }
-    if !shatter.text(frame, "code").is_empty() {
+    let sequence_frame = run.sequence > 0 && run.frames > 0
+    if !sequence_frame && !shatter.text(frame, "code").is_empty() {
         if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
         return frame
     }
@@ -368,7 +377,7 @@ priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys
             if pid == 0 { return shatter.refuse("refused", "Choose a window with a running owner.") }
             run.target = shatter.put(run.target, "pid", "$pid")
         }
-    } else if w != (shatter.field(run.metadata, "w").as_u64() ?? 0) || h != (shatter.field(run.metadata, "h").as_u64() ?? 0) {
+    } else if !sequence_frame && (w != (shatter.field(run.metadata, "w").as_u64() ?? 0) || h != (shatter.field(run.metadata, "h").as_u64() ?? 0)) {
         std.sys.Fs.remove(path)?
         return shatter.refuse("refused", "The scroll area changed size. Keep it the same size while scrolling.")
     }
@@ -383,7 +392,7 @@ priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys
         std.sys.Fs.remove(path)?
     } else {
         run.bytes += bytes
-        track_scroll(mut run, path, h)
+        track_scroll(mut run, path, shatter.field(run.metadata, "h").as_u64() ?? h)
         run.frames += 1
         run.stationary = 0
     }
@@ -411,7 +420,8 @@ priv fn scroll_expire(run: ScrollRun) needs { World } {
 
 priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request, "dry")
-    if !dry {
+    let repaired = run.expires > 0
+    if !dry && !repaired {
         run.state = "joining"
         let _ = shatter.native.call("scroll.stop", "{\"session\":${run.session}}")
         let source = "${frame_folder()}/source"
@@ -428,20 +438,23 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>) -> str n
         numbers.push(i+1)
     }
     let result = joined(files, numbers, shatter.put(request, "ignore_bottom", "${run.ignore_bottom}"), run.metadata)
-    if dry { return result }
+    if dry || (repaired && shatter.text(result, "code") == "usage") { return result }
     run.id = shatter.text(result, "id")
-    let repaired = run.expires > 0
     run.state = if run.id.is_empty() { "failed" } else { "done" }
     let plan = if run.state == "failed" { result.clone() } else { shatter.field(result, "stitch").encode() }
-    run.failed_pairs = std.json.decode<Vec<Vec<u64>>>(shatter.field(plan, "failed_pairs").encode()) ?? []
     let states = std.json.decode<Vec<str>>(shatter.field(plan, "frame_states").encode()) ?? []
     if states.len() == numbers.len() {
+        run.failed_pairs = std.json.decode<Vec<Vec<u64>>>(shatter.field(plan, "failed_pairs").encode()) ?? []
         run.frame_states = []
         let at: u64 = 0
         for i in 0..run.frames {
             if skip.contains(i+1) { run.frame_states.push("skipped") }
             else { run.frame_states.push(states[at].clone()); at += 1 }
         }
+    }
+    if run.state == "failed" && !run.failed_pairs.is_empty() && states.is_empty() {
+        result = shatter.put(result, "failed_pairs", std.json.encode(run.failed_pairs))
+        result = shatter.put_text(result, "error", "Frames ${run.failed_pairs[0][0]} and ${run.failed_pairs[0][1]} could not be joined. ${shatter.text(result, "error")}")
     }
     run.target = ""
     if run.state == "failed" {

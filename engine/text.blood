@@ -237,7 +237,7 @@ priv fn word_capture(request: str) -> str needs { World } {
 priv fn words_stamp(dir: str) -> str needs { std.sys.Fs } {
     let .Ok(info) = try std.sys.Fs.lstat(dir) else { return "" }
     let indexed = index_stamp(dir) ?? ""
-    if indexed.is_empty() { "" } else { "${watch_key(info)}:$indexed" }
+    if indexed.is_empty() { "" } else { "${watch_key(info)}:$indexed:${reading_identity("$dir/move-revision")}" }
 }
 
 priv fn readable_words(raw: str) -> bool {

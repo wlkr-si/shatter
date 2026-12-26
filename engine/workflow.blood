@@ -147,14 +147,22 @@ priv fn workflow_file(meta: str) -> str needs { World } {
     outgoing(shatter.text(meta, "id"), "{}")
 }
 
-priv fn program_exit(program: str, move args: Vec<str>, seconds: u64, run: str, output: str, deadline: u64) -> str needs { World } {
+priv fn program_exit(program: str, move args: Vec<str>, seconds: u64, run: str, output: str, deadline: u64, sources: Vec<SourceRevision>) -> str needs { World } {
     let env: Vec<str> = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
     for key in ["HOME", "USER", "LANG", "TMPDIR"] {
         if std.sys.Env.var_non_empty(key) is .Some(value) { env.push("$key=$value") }
         else if key == "LANG" { env.push("LANG=en_US.UTF-8") }
     }
     let command = std.sys.Command { program: program.clone(), args, cwd: "/", env: .Some(env), stdout: .Null, stderr: .Null, timeout_ns: 0 }
-    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }) ?? { return shatter.refuse("failed", "Check the program path and executable permission.") }
+    let child = try {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let issue = check_sources(sources)
+        if !issue.is_empty() { return issue }
+        std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    } catch { std.sys.IoError { kind, .. } =>
+        return if kind is .WouldBlock { file_error(kind) } else { shatter.refuse("failed", "Check the program path and executable permission.") }
+    }
     let expires = shatter.native.Apple.continuous_ns() + seconds * 1_000_000_000
     loop {
         if workflow_stopping(run) {
@@ -210,7 +218,7 @@ priv fn movie_matches(path: str, extension: str) -> bool needs { std.sys.Fs } fa
     }
 }
 
-priv fn run_program(step: str, meta: str, run: str, deadline: u64) -> str needs { World } fails { std.sys.IoError } {
+priv fn run_program(step: str, meta: str, run: str, deadline: u64, sources: Vec<SourceRevision>) -> str needs { World } fails { std.sys.IoError } {
     let movie = shatter.text(meta, "kind") == "video"
     let extension = shatter.workflow_extension(step)
     let stage = "${home()}/run/outbox/transfer-action-${std.sys.Clock.now()}"
@@ -232,7 +240,7 @@ priv fn run_program(step: str, meta: str, run: str, deadline: u64) -> str needs 
     if !found { args.push(path.clone()) }
     if workflow_stopping(run) { return stopped_workflow() }
     if std.sys.Clock.now() >= deadline { return shatter.refuse("timeout", "The workflow ran out of time.") }
-    let reply = program_exit(shatter.text(step, "program"), move args, shatter.field(step, "timeout").as_u64() ?? 10, run, output, deadline)
+    let reply = program_exit(shatter.text(step, "program"), move args, shatter.field(step, "timeout").as_u64() ?? 10, run, output, deadline, sources)
     if !shatter.text(reply, "error").is_empty() || extension.is_empty() { return reply }
     if workflow_stopping(run) { return stopped_workflow() }
     if std.sys.Fs.lstat(stage)?.file_id() != workspace.file_id() { return shatter.refuse("conflict", "The program replaced its output folder.") }
@@ -258,7 +266,7 @@ priv fn run_program(step: str, meta: str, run: str, deadline: u64) -> str needs 
         }
     }
     if workflow_stopping(run) { return stopped_workflow() }
-    let derived = ingest(snapshot, shatter.put_text(r#"{"source":"program"}"#, "name", "output.$extension"))
+    let derived = ingest(snapshot, shatter.put_text(r#"{"source":"program"}"#, "name", "output.$extension"), sources)
     if !shatter.text(derived, "code").is_empty() { return derived }
     shatter.put_text(shatter.put(derived, "exit", "0"), "output_extension", extension)
 }
@@ -474,11 +482,64 @@ priv struct WorkflowExecution {
     client: i32 = -1
     run: str = ""
     front: bool = false
+    sources: Vec<SourceRevision> = []
 }
 
 priv fn workflow_cancelled(execution: WorkflowExecution) -> bool needs { shatter.native.Apple, WorkflowRuns } {
     if execution.client < 0 { return workflow_stopping(execution.run) }
     !shatter.text(shatter.native.call("film.check-client", "{\"client\":${execution.client}}"), "code").is_empty()
+}
+
+priv fn workflow_gate(sources: Vec<SourceRevision>, edit_id: str = "") -> str needs { World } {
+    try {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let issue = check_sources(sources)
+        if !issue.is_empty() { return issue }
+        if edit_id.is_empty() { return "{}" }
+        let history = optional_document("${home()}/captures/$edit_id/edit-history.json")?
+        let revision = shatter.field(history, "revision").as_u64() ?? 0
+        "{\"revision\":$revision}"
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn workflow_add_source(source: str, mut sources: Vec<SourceRevision>) needs { World } {
+    let id = if source.starts_with("/") { library_owner(std.sys.Fs.resolve(source) ?? source) ?? "" }
+        else if shatter.capture_reference(source) { shatter.text(capture(source), "id") } else { "" }
+    if !id.is_empty() && !sources.any({ item => item.id == id }) { sources.push(source_revision(id)) }
+}
+
+priv fn workflow_step_sources(input: str, mut sources: Vec<SourceRevision>) needs { World } {
+    workflow_add_source(shatter.text(input, "id"), mut sources)
+    let _ = shatter.map_paths("", shatter.parse_json(input), false) { path, _ =>
+        workflow_add_source(path, mut sources)
+        path.clone()
+    }
+}
+
+priv fn workflow_result(reply: str, sources: Vec<SourceRevision>, run: str) -> str needs { World } {
+    let checked = workflow_gate(sources)
+    if !shatter.text(checked, "error").is_empty() {
+        return shatter.copy_fields(checked, reply, ["id", "changed", "step"])
+    }
+    if run.is_empty() { reply.clone() } else { shatter.put(reply, "workflow_sources", std.json.encode(sources)) }
+}
+
+priv fn workflow_edit_source(reply: str) -> str needs { World } {
+    let id = shatter.text(reply, "id")
+    let want = shatter.field(reply, "revision").as_u64()
+    try {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let source = source_revision(id)
+        let history = optional_document("${home()}/captures/$id/edit-history.json")?
+        if want.is_none() || shatter.field(history, "revision").as_u64() != want {
+            return shatter.refuse("conflict", "Capture $id changed. Start the workflow again.")
+        }
+        let issue = check_sources([source.clone()])
+        if !issue.is_empty() { return issue }
+        std.json.encode(source)
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecution = WorkflowExecution {}) -> str needs { World } {
@@ -495,6 +556,7 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
     }
     let meta = initial.clone()
     let id = shatter.text(meta, "id")
+    let sources: Vec<SourceRevision> = if execution.sources.is_empty() { [source_revision(id)] } else { execution.sources.clone() }
     workflow_use(id, 1)
     defer {
         let current = shatter.text(meta, "id")
@@ -512,6 +574,8 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
     for step in steps {
         let item = std.json.encode(step)
         let op = shatter.text(item, "ask")
+        let before = workflow_gate(sources)
+        if !shatter.text(before, "error").is_empty() { return shatter.put_text(shatter.put(before, "changed", "$changed"), "id", id) }
         let stopping = workflow_cancelled(execution)
         if !stopping && !shatter.workflow_match(item, meta, url) {
             results.push("{\"ask\":${shatter.quote(op)},\"skipped\":true}")
@@ -533,14 +597,26 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
         }
         workflow_step_started(run, results.len()+1, op)
         let interrupted = paused == "stop" || workflow_cancelled(execution)
+        let before = workflow_gate(sources)
+        if !shatter.text(before, "error").is_empty() { return shatter.put_text(shatter.put(before, "changed", "$changed"), "id", id) }
+        workflow_step_sources(item, mut sources)
         let request = if op == "program" || interrupted || paused == "timeout" { "" } else { workflow_request(item, meta, url) }
+        workflow_step_sources(request, mut sources)
+        let edits = op == "edit" || op.starts_with("edit.") && op != "edit.flush" || op == "effect.add" || op == "video.edit"
+        let edit_id = if edits { shatter.text(request, "id") } else { "" }
+        if edit_id == "latest" { edit_id = shatter.text(capture(edit_id), "id") }
+        let guard = workflow_gate(sources, edit_id)
+        if !shatter.text(guard, "error").is_empty() { return shatter.put_text(shatter.put(guard, "changed", "$changed"), "id", id) }
+        if !edit_id.is_empty() && shatter.field(request, "if_revision").is_null() {
+            request = shatter.put(shatter.put_text(request, "id", edit_id), "if_revision", shatter.field(guard, "revision").encode())
+        }
         let reply = if interrupted { stopped_workflow() }
             else if paused == "timeout" { shatter.refuse("timeout", "The workflow waited too long for a choice.") }
             else if std.sys.Clock.now() >= deadline { shatter.refuse("timeout", "The workflow ran out of time.") }
             else if workflow_stopping(run) { stopped_workflow() }
             else if !run.is_empty() && !permitted(name, doc) { permission_refusal(doc) }
             else if op == "program" {
-                try { run_program(item, meta, run, deadline)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+                try { run_program(item, meta, run, deadline, sources)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
             }
             else if !shatter.text(request, "error").is_empty() { request.clone() }
             else {
@@ -552,13 +628,15 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
             }
         if !shatter.text(reply, "error").is_empty() {
             let failure = shatter.put(shatter.put_text(reply, "id", id), "step", "${results.len()+1}")
-            return shatter.put(shatter.put(failure, "changed", "${changed || shatter.flag(reply, "changed")}"), "results", "[${std.text.join(results, ",")}]")
+            let failed = shatter.put(shatter.put(failure, "changed", "${changed || shatter.flag(reply, "changed")}"), "results", "[${std.text.join(results, ",")}]")
+            return workflow_result(failed, sources, run)
         }
         if op == "program" && shatter.capture_id(shatter.text(reply, "id")) {
             let next = shatter.text(reply, "id")
             workflow_use(next, 1)
             if shatter.text(meta, "id") != id { workflow_use(shatter.text(meta, "id"), -1) }
             meta = reply.clone()
+            workflow_add_source(next, mut sources)
             saved_here = ""
             url = ""
         }
@@ -567,9 +645,13 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
             saved_here = shatter.text(reply, "path")
             meta = shatter.put_text(meta, "saved", saved_here)
         }
-        if (op == "edit" || op.starts_with("edit.") || op == "effect.add") && shatter.flag(reply, "changed") {
+        if edits && shatter.flag(reply, "changed") {
             saved_here = ""
             let edited = shatter.text(reply, "id")
+            let current = workflow_edit_source(reply)
+            if !shatter.text(current, "error").is_empty() { return shatter.put_text(shatter.put(current, "changed", "true"), "id", id) }
+            sources.retain({ source => source.id != edited })
+            sources.push(std.json.decode<SourceRevision>(current) ?? SourceRevision { id: edited.clone() })
             for i in 0..results.len() {
                 let previous = results[i]
                 if shatter.flag(previous, "skipped") || shatter.flag(previous, "superseded") { continue }
@@ -588,12 +670,14 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
         requests.push(request.clone())
         results.push(shatter.put_text(reply, "ask", op))
     }
-    let final = shatter.put(shatter.put_text(if shatter.text(meta, "id") == id { initial.clone() } else {
-        shatter.put_text(meta, "input_id", id)
+    let current = shatter.text(meta, "id")
+    let latest = capture(current)
+    let final = shatter.put(shatter.put_text(if current == id { latest.clone() } else {
+        shatter.put_text(latest, "input_id", id)
     }, "workflow_name", name), "changed", "$changed")
     final = visible_record("${home()}/captures", final)
     if !saved_here.is_empty() { final = shatter.put_text(final, "saved", saved_here) }
-    shatter.put(final, "results", "[${std.text.join(results, ",")}]")
+    workflow_result(shatter.put(final, "results", "[${std.text.join(results, ",")}]"), sources, run)
 }
 
 priv fn workflow_source(request: str, doc: str, client: i32) -> str needs { World } {
@@ -694,6 +778,7 @@ pub struct WorkflowRun {
     pasteboard: str = ""
     goal: bool = false
     result: str = ""
+    sources: Vec<SourceRevision> = []
 }
 
 pub shareable service WorkflowRuns {
@@ -757,7 +842,9 @@ priv fn workflow_view(run: WorkflowRun, detail: bool, now: u64) -> str {
     let remaining = (workflow_left(run, now) + 999_999_999) / 1_000_000_000
     let view = "{\"run\":${shatter.quote(run.run)},\"name\":${shatter.quote(run.name)},\"capture\":${shatter.quote(run.capture)},\"state\":${shatter.quote(run.state)},\"step\":${run.step},\"action\":${shatter.quote(run.action)},\"remaining\":$remaining}"
     if run.goal && run.state == "waiting" { view = shatter.put(view, "goals", WORKFLOW_GOALS) }
-    if detail && !run.result.is_empty() { view = shatter.put(view, "result", run.result) }
+    if detail && !run.result.is_empty() {
+        view = shatter.put(shatter.put(view, "result", run.result), "workflow_sources", std.json.encode(run.sources))
+    }
     view
 }
 
@@ -793,7 +880,15 @@ priv fn workflow_controls(request: str, op: str) -> str needs { World } {
     let run = shatter.text(request, "run")
     let now = shatter.native.Apple.continuous_ns()
     if op == "workflow.runs" {
-        if !run.is_empty() { return workflow_lookup(run, true) }
+        if !run.is_empty() {
+            let found = workflow_lookup(run, true)
+            let sources = std.json.decode<Vec<SourceRevision>>(shatter.field(found, "workflow_sources").encode()) ?? []
+            let view = shatter.without_fields(found, ["workflow_sources"])
+            if sources.is_empty() { return view }
+            let gate = workflow_gate(sources)
+            if !shatter.text(gate, "error").is_empty() { return shatter.put(view, "result", gate) }
+            return view
+        }
         return WorkflowRuns.update { mut runs =>
             let views: Vec<str> = []
             for item in runs { views.push(workflow_view(item, false, now)) }
@@ -853,12 +948,15 @@ priv fn workflow_step_started(run: str, step: u64, action: str) needs { World } 
 
 priv fn workflow_finish(run: str, reply: str) needs { World } {
     let code = shatter.text(reply, "code")
+    let sources = std.json.decode<Vec<SourceRevision>>(shatter.field(reply, "workflow_sources").encode()) ?? []
+    let result = shatter.without_fields(reply, ["workflow_sources"])
     let capture = WorkflowRuns.update { mut runs =>
         for item in mut runs {
             if item.run != run { continue }
             item.state = if item.state == "stopping" { "stopped" } else if code == "timeout" { "timeout" } else if !code.is_empty() { "failed" } else { "finished" }
-            item.result = if reply.len() <= 2_097_152 { reply.clone() } else {
-                shatter.put(reply_summary(reply), "result_omitted", "true")
+            item.sources = sources.clone()
+            item.result = if result.len() <= 2_097_152 { result.clone() } else {
+                shatter.put(reply_summary(result), "result_omitted", "true")
             }
             return item.capture.clone()
         }
@@ -873,6 +971,9 @@ priv fn reply_summary(reply: str) -> str {
 
 priv fn workflow_queue(name: str, doc: str, initial: str, goal: bool, front: bool) -> str needs { World } {
     let capture = shatter.text(initial, "id")
+    let sources: Vec<SourceRevision> = [source_revision(capture)]
+    let gate = workflow_gate(sources)
+    if !shatter.text(gate, "error").is_empty() { return gate }
     let now = shatter.native.Apple.continuous_ns()
     let run = "run-$now"
     let reserved = WorkflowRuns.update { mut runs =>
@@ -897,7 +998,7 @@ priv fn workflow_queue(name: str, doc: str, initial: str, goal: bool, front: boo
         return shatter.put_text(shatter.put(reply, "changed", "${shatter.flag(initial, "changed")}"), "id", capture)
     }
     workflow_use(capture, 1)
-    let job = "{\"run\":${shatter.quote(run)},\"name\":${shatter.quote(name)},\"goal\":$goal,\"front\":$front,\"doc\":$doc,\"capture\":$initial}"
+    let job = "{\"run\":${shatter.quote(run)},\"name\":${shatter.quote(name)},\"goal\":$goal,\"front\":$front,\"doc\":$doc,\"capture\":$initial,\"sources\":${std.json.encode(sources)}}"
     if !WorkflowRuns.enqueue(job) {
         let reply = shatter.refuse("busy", "The workflow worker is unavailable.")
         workflow_finish(run, reply)
@@ -943,10 +1044,12 @@ priv fn workflow_wait(run: str, step: u64, op: str, limit: u64, front: bool) -> 
     }
 }
 
-priv fn workflow_goal_work(run: str, meta: str, front: bool) -> str needs { World } {
+priv fn workflow_goal_work(run: str, meta: str, front: bool, sources: Vec<SourceRevision>) -> str needs { World } {
     let id = shatter.text(meta, "id")
     let goal = workflow_wait(run, 1, "goal", 60_000_000_000, front)
     if workflow_stopping(run) || goal == "stop" { return stopped_workflow() }
+    let gate = workflow_gate(sources)
+    if !shatter.text(gate, "error").is_empty() { return gate }
     let input = shatter.put_text("{}", "id", id)
     let reply = match goal {
         "send" => {
@@ -967,7 +1070,8 @@ priv fn workflow_goal_work(run: str, meta: str, front: bool) -> str needs { Worl
         _ => shatter.refuse("timeout", "The capture chooser ran out of time."),
     }
     let result = shatter.put_text(shatter.put_text(reply, "goal", goal), "capture", id)
-    if shatter.text(result, "id").is_empty() { shatter.put_text(result, "id", id) } else { result }
+    if shatter.text(result, "id").is_empty() { result = shatter.put_text(result, "id", id) }
+    workflow_result(result, sources, run)
 }
 
 priv fn current_prompt(ticket: str) -> bool needs { World } {
@@ -997,8 +1101,9 @@ pub fn workflow_worker() needs { World } {
         let run = shatter.text(job, "run")
         let front = shatter.flag(job, "front")
         let meta = shatter.field(job, "capture").encode()
-        let reply = if shatter.flag(job, "goal") { workflow_goal_work(run, meta, front) } else {
-            after_ingest(shatter.text(job, "name"), shatter.field(job, "doc").encode(), meta, WorkflowExecution { run: run.clone(), front })
+        let sources = std.json.decode<Vec<SourceRevision>>(shatter.field(job, "sources").encode()) ?? []
+        let reply = if shatter.flag(job, "goal") { workflow_goal_work(run, meta, front, sources) } else {
+            after_ingest(shatter.text(job, "name"), shatter.field(job, "doc").encode(), meta, WorkflowExecution { run: run.clone(), front, sources })
         }
         workflow_finish(run, reply)
     }

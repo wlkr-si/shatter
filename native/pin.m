@@ -42,7 +42,7 @@ void SHDrawPin(NSImage *image, NSRect bounds) {
     return;
   }
   __weak ShatterPinView *weak = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,16*NSEC_PER_MSEC),dispatch_get_main_queue(),^{ [weak settle]; });
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,16*NSEC_PER_MSEC), ^{ [weak settle]; });
 }
 - (void)mouseDown:(NSEvent *)event {
   ShatterPin *pin = (ShatterPin *)self.window;

@@ -83,6 +83,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
 
 pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
+        "native.failed" => note("native.callback", "failed"),
         "saved.shutdown" => {
             finish_copies()
             let _ = shatter.native.call("saved.terminate", json)

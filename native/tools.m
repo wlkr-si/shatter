@@ -408,7 +408,7 @@ static void Dismiss(NSPanel *panel) {
 
 static void Expire(NSPanel *panel, NSInteger seconds) {
   __weak NSPanel *scheduled = panel;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), ^{
     NSPanel *current = scheduled;
     if (current && (current == patternPanel || current == haloPanel)) Dismiss(current);
   });
@@ -494,9 +494,11 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
       haloPanel = panel;
       NSImage *normal = HaloImage(NO), *pressed = HaloImage(YES);
       haloTick = [NSTimer scheduledTimerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
-        NSPoint p = NSEvent.mouseLocation;
-        [panel setFrameOrigin:NSMakePoint(p.x-32,p.y-32)];
-        view.image = NSEvent.pressedMouseButtons ? pressed : normal;
+        if (!ShatterCallback(^{
+          NSPoint p = NSEvent.mouseLocation;
+          [panel setFrameOrigin:NSMakePoint(p.x-32,p.y-32)];
+          view.image = NSEvent.pressedMouseButtons ? pressed : normal;
+        })) [timer invalidate];
       }];
       [haloTick fire];
     } else {

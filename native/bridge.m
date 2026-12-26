@@ -71,6 +71,16 @@ BOOL ShatterMain(dispatch_block_t work) {
   return ok;
 }
 
+BOOL ShatterCallback(dispatch_block_t work) {
+  if (Perform(work)) return YES;
+  ShatterEmit(@"native.failed", @{});
+  return NO;
+}
+
+void ShatterAfter(dispatch_time_t time, dispatch_block_t work) {
+  dispatch_after(time, dispatch_get_main_queue(), ^{ ShatterCallback(work); });
+}
+
 void ShatterRegisterMain(NSString *name, ShatterOp op) {
   ops[name] = ^NSDictionary *(NSDictionary *input, ShatterError error) {
     __block NSDictionary *answer = nil;
@@ -160,10 +170,27 @@ void shatter_take(uint64_t reply, uint8_t *out, size_t length) {
   [gate unlock];
 }
 
+@interface ShatterApplication : NSApplication
+@end
+
+@implementation ShatterApplication
+- (void)sendEvent:(NSEvent *)event {
+  ShatterCallback(^{ [super sendEvent:event]; });
+}
+- (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender {
+  __block BOOL sent = NO;
+  ShatterCallback(^{ sent = [super sendAction:action to:target from:sender]; });
+  return sent;
+}
+- (void)reportException:(NSException *)exception {
+  ShatterEmit(@"native.failed", @{});
+}
+@end
+
 void shatter_app_run(void) {
   Open();
   @autoreleasepool {
-    NSApplication *app = NSApplication.sharedApplication;
+    NSApplication *app = ShatterApplication.sharedApplication;
     [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
     ShatterSystemStart(app);
     [app run];
@@ -171,7 +198,7 @@ void shatter_app_run(void) {
 }
 
 void shatter_app_stop(void) {
-  dispatch_async(dispatch_get_main_queue(), ^{
+  ShatterAfter(DISPATCH_TIME_NOW, ^{
     [NSApp stop:nil];
     NSEvent *nudge = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
     [NSApp postEvent:nudge atStart:YES];

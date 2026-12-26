@@ -82,10 +82,14 @@ static BOOL QueueServiceImage(NSPasteboard *board, NSString *action) {
 
 @implementation ShatterFileDrop
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
-  return PastedFiles(sender.draggingPasteboard).count ? NSDragOperationCopy : NSDragOperationNone;
+  __block BOOL files = NO;
+  ShatterCallback(^{ files = PastedFiles(sender.draggingPasteboard).count > 0; });
+  return files ? NSDragOperationCopy : NSDragOperationNone;
 }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
-  return QueueFiles(PastedFiles(sender.draggingPasteboard), @"import");
+  __block BOOL queued = NO;
+  ShatterCallback(^{ queued = QueueFiles(PastedFiles(sender.draggingPasteboard), @"import"); });
+  return queued;
 }
 - (void)mouseDown:(NSEvent *)event { [self.superview mouseDown:event]; }
 - (void)rightMouseDown:(NSEvent *)event { [self.superview rightMouseDown:event]; }
@@ -105,27 +109,32 @@ void ShatterSystemTray(NSView *view) {
 
 @implementation ShatterSystemDelegate
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
-  ShatterEmit(@"saved.shutdown", @{});
-  return NSTerminateLater;
+  return ShatterCallback(^{ ShatterEmit(@"saved.shutdown", @{}); }) ? NSTerminateLater : NSTerminateCancel;
 }
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
-  NSMutableArray *files = [NSMutableArray array];
-  for (NSURL *url in urls) {
-    if (url.isFileURL) [files addObject:url];
-    else ShatterEmit(@"system.link", @{@"url":url.absoluteString ?: @""});
-  }
-  QueueFiles(files, @"open");
+  ShatterCallback(^{
+    NSMutableArray *files = [NSMutableArray array];
+    for (NSURL *url in urls) {
+      if (url.isFileURL) [files addObject:url];
+      else ShatterEmit(@"system.link", @{@"url":url.absoluteString ?: @""});
+    }
+    QueueFiles(files, @"open");
+  });
 }
 - (void)application:(NSApplication *)app openFiles:(NSArray<NSString *> *)paths {
-  NSMutableArray *urls = [NSMutableArray array];
-  for (NSString *path in paths) [urls addObject:[NSURL fileURLWithPath:path]];
-  [app replyToOpenOrPrint:QueueFiles(urls, @"open") ? NSApplicationDelegateReplySuccess : NSApplicationDelegateReplyFailure];
+  __block BOOL queued = NO;
+  ShatterCallback(^{
+    NSMutableArray *urls = [NSMutableArray array];
+    for (NSString *path in paths) [urls addObject:[NSURL fileURLWithPath:path]];
+    queued = QueueFiles(urls, @"open");
+  });
+  [app replyToOpenOrPrint:queued ? NSApplicationDelegateReplySuccess : NSApplicationDelegateReplyFailure];
 }
 - (void)shatterService:(NSPasteboard *)board userData:(NSString *)action error:(NSString **)error {
   NSString *chosen = action ?: @"import";
-  if (!QueueFiles(PastedFiles(board), chosen) && !QueueServiceImage(board, chosen) && error) {
-    *error = @"Choose a picture or up to 32 files.";
-  }
+  __block BOOL queued = NO;
+  ShatterCallback(^{ queued = QueueFiles(PastedFiles(board), chosen) || QueueServiceImage(board, chosen); });
+  if (!queued && error) *error = @"Choose a picture or up to 32 files.";
 }
 @end
 
@@ -137,7 +146,9 @@ void ShatterSystemStart(NSApplication *app) {
   static dispatch_source_t termination;
   signal(SIGTERM, SIG_IGN);
   termination = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
-  dispatch_source_set_event_handler(termination, ^{ ShatterEmit(@"saved.shutdown", @{@"signal":@YES}); });
+  dispatch_source_set_event_handler(termination, ^{
+    ShatterCallback(^{ ShatterEmit(@"saved.shutdown", @{@"signal":@YES}); });
+  });
   dispatch_resume(termination);
 }
 

@@ -920,7 +920,7 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible) {
 }
 
 static void CloseBar(void) {
-  dispatch_async(dispatch_get_main_queue(), ^{
+  ShatterAfter(DISPATCH_TIME_NOW, ^{
     [bar finish];
     SHStopBar(recordPanel);
     recordPanel = nil;
@@ -1170,7 +1170,7 @@ static ShatterRecording *current;
   if (_shownSecond == second) return;
   _shownSecond = second;
   BOOL paused = _paused;
-  dispatch_async(dispatch_get_main_queue(), ^{ [bar showTime:second paused:paused]; });
+  ShatterAfter(DISPATCH_TIME_NOW, ^{ [bar showTime:second paused:paused]; });
 }
 
 - (NSDictionary *)pause:(BOOL)pause {
@@ -1207,7 +1207,7 @@ static ShatterRecording *current;
     return;
   }
   void (^unmute)(NSError *) = ^(NSError *failure) {
-    dispatch_async(dispatch_get_main_queue(), ^{ ShatterMuteCues(NO); });
+    ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterMuteCues(NO); });
   };
   if (_stream) [_stream stopCaptureWithCompletionHandler:unmute];
   else unmute(nil);
@@ -1472,7 +1472,7 @@ static ShatterRecording *current;
   BOOL controls = [_options[@"controls"] ?: @YES boolValue];
   _canShow = _canShow && controls;
   if (!_canShow && NSApp && controls) StartBar(_identifier, NO);
-  if (controls) dispatch_async(dispatch_get_main_queue(), ^{
+  if (controls) ShatterAfter(DISPATCH_TIME_NOW, ^{
     if ([bar.session isEqual:self.identifier]) [bar showTime:0 paused:NO];
   });
   _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, recorderQueue);

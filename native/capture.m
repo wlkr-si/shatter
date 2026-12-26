@@ -175,18 +175,24 @@ static void RegisterInventory(void) {
   if ([NSBundle.mainBundle.bundleIdentifier isEqual:@"si.wlkr.shatter"]) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-      Warm();
-      [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil usingBlock:^(NSNotification *event) {
-        NSRunningApplication *app = event.userInfo[NSWorkspaceApplicationKey];
-        if (ShatterBundle(app.bundleIdentifier)) {
-          @synchronized (SCShareableContent.class) { snapshot = nil; loading = nil; }
-          Warm();
-        }
-      }];
+      ShatterCallback(^{
+        Warm();
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil usingBlock:^(NSNotification *event) {
+          ShatterCallback(^{
+            NSRunningApplication *app = event.userInfo[NSWorkspaceApplicationKey];
+            if (ShatterBundle(app.bundleIdentifier)) {
+              @synchronized (SCShareableContent.class) { snapshot = nil; loading = nil; }
+              Warm();
+            }
+          });
+        }];
+      });
     }];
     [center addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-      @synchronized (SCShareableContent.class) { snapshot = nil; loading = nil; }
-      Warm();
+      ShatterCallback(^{
+        @synchronized (SCShareableContent.class) { snapshot = nil; loading = nil; }
+        Warm();
+      });
     }];
   }
   ShatterRegister(@"screen.permission", ^NSDictionary *(NSDictionary *input, ShatterError error) {

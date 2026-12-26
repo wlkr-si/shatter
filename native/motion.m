@@ -164,7 +164,7 @@ void SHDismiss(NSPanel *panel) {
   if (!panel.visible) { [panel orderOut:nil]; return; }
   panel.ignoresMouseEvents = YES;
   SHAnimate(panel.contentView,SHRest,SHExit);
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,PoseTime(SHRest,SHExit)*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,PoseTime(SHRest,SHExit)*NSEC_PER_SEC), ^{
     [panel orderOut:nil];
   });
 }
@@ -174,7 +174,7 @@ static const double StopHold = .125;
 void SHStopBar(NSPanel *panel) {
   panel.ignoresMouseEvents = YES;
   if (!panel.visible) return;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,StopHold*NSEC_PER_SEC),dispatch_get_main_queue(),^{ SHDismiss(panel); });
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,StopHold*NSEC_PER_SEC), ^{ SHDismiss(panel); });
 }
 
 NSRect SHFit(NSSize image, NSRect area) {
@@ -326,7 +326,7 @@ void SHFly(NSImage *image, NSRect start, NSRect end, BOOL editing, void (^arrive
          NSOffsetRect(end,-span.origin.x,-span.origin.y),editing,reduced,NAN);
   [panel orderFrontRegardless];
   [CATransaction commit];
-  dispatch_after(deadline,dispatch_get_main_queue(),^{
+  ShatterAfter(deadline, ^{
     if (travel != panel) return;
     arrived();
     if (travel == panel) SHInterrupt();

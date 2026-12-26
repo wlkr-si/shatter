@@ -603,8 +603,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 @implementation SHPickButton
 - (BOOL)accessibilityPerformPress {
   if (!self.accessibilityEnabled || ![_session isEqual:frozen.token]) return NO;
-  ShatterEmit(@"overlay.input",@{@"session":_session,@"action":@"key",@"key":self.accessibilityIdentifier});
-  return YES;
+  return ShatterCallback(^{
+    ShatterEmit(@"overlay.input",@{@"session":self.session,@"action":@"key",@"key":self.accessibilityIdentifier});
+  });
 }
 @end
 
@@ -682,7 +683,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (_pendingMove && _frameSource) ShatterEmit(@"overlay.input",_pendingMove);
   _pendingMove = nil;
 }
-- (void)frame:(CADisplayLink *)link { [self flushPointer]; }
+- (void)frame:(CADisplayLink *)link {
+  if (!ShatterCallback(^{ [self flushPointer]; })) [link invalidate];
+}
 - (void)viewWillMoveToWindow:(NSWindow *)window {
   if (!window) { [_pacer invalidate]; _pacer = nil; }
   [super viewWillMoveToWindow:window];
@@ -767,19 +770,26 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 }
 - (NSUndoManager *)undoManagerForTextView:(NSTextView *)view { return _textUndo; }
 - (void)textDidChange:(NSNotification *)notification {
-  [self sizeTextEditor];
-  [self publishText];
+  ShatterCallback(^{
+    [self sizeTextEditor];
+    [self publishText];
+  });
 }
 - (BOOL)textView:(NSTextView *)view shouldChangeTextInRange:(NSRange)range replacementString:(NSString *)replacement {
   if (!replacement) return YES;
-  return [[view.string stringByReplacingCharactersInRange:range withString:replacement] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 4096;
+  __block BOOL allowed = NO;
+  ShatterCallback(^{
+    allowed = [[view.string stringByReplacingCharactersInRange:range withString:replacement] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 4096;
+  });
+  return allowed;
 }
 - (BOOL)textView:(NSTextView *)view doCommandBySelector:(SEL)command {
   if (view.hasMarkedText || command != @selector(insertNewline:)) return NO;
   if (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift) return NO;
-  [self publishText];
-  [self sendKey:@"return" shift:NO];
-  return YES;
+  return ShatterCallback(^{
+    [self publishText];
+    [self sendKey:@"return" shift:NO];
+  });
 }
 - (void)pointer:(NSEvent *)e action:(NSString *)action {
   if (!_frameSource) return;
@@ -1162,8 +1172,10 @@ static BOOL Current(NSDictionary *input, ShatterError error) {
 void ShatterOpenOverlay(void) {
   [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
     queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-      displayGeneration++;
-      if (frozen.screens) End(NO);
+      ShatterCallback(^{
+        displayGeneration++;
+        if (frozen.screens) End(NO);
+      });
     }];
   ShatterRegisterMain(@"overlay.open", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Start(input,nil,error);

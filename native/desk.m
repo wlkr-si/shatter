@@ -42,9 +42,10 @@ static OSStatus HotKey(EventHandlerCallRef next, EventRef event, void *context) 
   EventHotKeyID key;
   if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key) != noErr ||
       key.signature != 'Shtr' || !actions[@(key.id)]) return eventNotHandledErr;
-  InterruptToast();
-  ShatterEmit(@"key",@{@"name":actions[@(key.id)],@"front":@YES,@"after_select":@"setting"});
-  return noErr;
+  return ShatterCallback(^{
+    InterruptToast();
+    ShatterEmit(@"key",@{@"name":actions[@(key.id)],@"front":@YES,@"after_select":@"setting"});
+  }) ? noErr : eventNotHandledErr;
 }
 
 static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, ShatterError error) {
@@ -302,7 +303,7 @@ static NSImage *ToastIcon(NSDictionary *control) {
 - (void)expireLater {
   NSUInteger expiry = ++self.expiry;
   __weak SHToastView *view = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC), ^{
     SHToastView *current = view;
     if (current && preview == current && toast && expiry == current.expiry && !current.hovered && !current.dragging) CloseToast();
   });
@@ -371,9 +372,11 @@ static NSImage *ToastIcon(NSDictionary *control) {
   return NSDragOperationCopy;
 }
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
-  _dragging = NO;
-  if (preview == self && op != NSDragOperationNone) CloseToast();
-  else { SHAnimate(self,SHDragged,SHRest); [self expireLater]; }
+  ShatterCallback(^{
+    self->_dragging = NO;
+    if (preview == self && op != NSDragOperationNone) CloseToast();
+    else { SHAnimate(self,SHDragged,SHRest); [self expireLater]; }
+  });
 }
 - (void)mouseUp:(NSEvent *)e {
   if (_dragging) return;
@@ -420,7 +423,7 @@ void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
   toast = panel;
   panel.ignoresMouseEvents = YES;
   SHFly(image,source,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC), ^{
     if (toast == panel && [session isEqual:incoming]) InterruptToast();
   });
 }
@@ -483,7 +486,7 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
 
 void ShatterOpenDesk(void) {
   [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
-    ShatterEmit(@"desk.ready",@{});
+    ShatterCallback(^{ ShatterEmit(@"desk.ready",@{}); });
   }];
   ShatterRegisterMain(@"keys.check", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return SetKeys(input[@"keys"],NO,error);

@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", features = ["tooling"] }
 serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [profile.dev]
 debug = 0

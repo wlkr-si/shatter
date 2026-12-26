@@ -10,7 +10,7 @@ pub fn home() -> PathBuf {
 
 pub fn ask(request: Value) -> Reply<Value> {
     let mut socket =
-        UnixStream::connect(home().join("run/shatter.sock")).map_err(|_| "Shatter is offline. Start the resident and refresh.".to_owned())?;
+        UnixStream::connect(home().join("run/shatter.sock")).map_err(|_| "Shatter is offline. Start the resident and try again.".to_owned())?;
     let timeout = Some(Duration::from_secs(12));
     let failed = |_: std::io::Error| "Shatter did not answer.".to_owned();
     socket.set_read_timeout(timeout).map_err(failed)?;
@@ -42,4 +42,9 @@ pub fn field<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 pub fn rows(v: &Value, key: &str) -> Vec<Value> {
     v[key].as_array().or_else(|| v.as_array()).cloned().unwrap_or_default()
+}
+
+pub fn temporary(ext: &str) -> PathBuf {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    home().join(format!("run/window-{}-{stamp}.{ext}", std::process::id()))
 }

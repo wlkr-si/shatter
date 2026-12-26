@@ -133,5 +133,5 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             );
         }
     }
-    page(width, k, "Uploaders", glyph(k, "refresh", "Refresh", &icons::ROTATECW, |s, _| s.uploaders()), list)
+    page(width, k, "Uploaders", rune::el(), list)
 }

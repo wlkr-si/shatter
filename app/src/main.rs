@@ -37,6 +37,9 @@ struct Window {
 impl Window {
     fn new(handle: AppHandle<Self>) -> Self {
         let editor_watch = (!rune::is_headless()).then(|| editor::watch(handle.clone()));
+        if !rune::is_headless() {
+            library::watch(handle.clone())
+        }
         let worker = if rune::is_headless() {
             None
         } else {
@@ -116,6 +119,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('f') if s.page == "Library" => tx.focus("search", true),
         Key::Command('r') => s.go(s.page),
         Key::Escape if !s.notice.is_empty() => s.notice.clear(),
+        _ if s.page == "Library" => return library::key(s, e, tx),
         _ if s.page == "Editor" => return editor::key(s, e, tx),
         _ => return false,
     }

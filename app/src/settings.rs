@@ -155,5 +155,5 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     if compact {
         list = row().w_full().gap(36.).child(list).child(shortcuts)
     }
-    page(width, k, "Settings", glyph(k, "refresh", "Refresh", &icons::ROTATECW, |s, _| s.settings()), list)
+    page(width, k, "Settings", rune::el(), list)
 }

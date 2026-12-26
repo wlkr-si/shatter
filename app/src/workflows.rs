@@ -200,17 +200,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if let Some(d) = &w.draft {
         return edit(d, k, width);
     }
-    let header = row().gap(8.).child(glyph(k, "refresh", "Refresh", &icons::ROTATECW, |s, _| s.workflows())).child(button(
-        k,
-        "new-workflow",
-        "New workflow",
-        true,
-        |s, tx| {
-            s.workflows.confirm = None;
-            s.workflows.draft = Some(Draft::from(json!({"workflow":{"steps":[]}})));
-            tx.focus("workflow-name", true)
-        },
-    ));
+    let header = row().gap(8.).child(button(k, "new-workflow", "New workflow", true, |s, tx| {
+        s.workflows.confirm = None;
+        s.workflows.draft = Some(Draft::from(json!({"workflow":{"steps":[]}})));
+        tx.focus("workflow-name", true)
+    }));
     let mut list = col().gap(8.).w_full();
     if w.list.is_empty() {
         list = list.child(label("No workflows", k.soft, 14., 400.))

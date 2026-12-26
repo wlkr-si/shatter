@@ -1,94 +1,239 @@
+mod actions;
 use super::*;
+use chrono::{DateTime, Local};
 use line::{ask, field, rows};
-use rune::{DragItem, Image, SurfaceFit, TextStyle, el, icon, text_input};
+use rune::{DragItem, Image, Mods, SurfaceFit, TextStyle, Transition, el, icon, text_input};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeSet, VecDeque},
+    path::PathBuf,
+    rc::Rc,
+    time::Duration,
+};
 use ui::{glyph, scroll};
 
+struct Item {
+    meta: Value,
+    path: PathBuf,
+    edited: bool,
+    day: String,
+    time: String,
+    duration: String,
+}
+impl Item {
+    fn id(&self) -> &str {
+        field(&self.meta, "id")
+    }
+    fn values(&self, i: usize) -> Vec<&str> {
+        match i {
+            0 => vec![field(&self.meta, "app")],
+            1 => vec![if self.meta["kind"] == "video" { "Video" } else { "Image" }],
+            2 => self.meta["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect(),
+            _ => vec![&self.day],
+        }
+    }
+    fn date(&mut self, now: DateTime<Local>) {
+        let Ok(at) = DateTime::parse_from_rfc3339(field(&self.meta, "at")) else { return };
+        let at = at.with_timezone(&Local);
+        let mins = (now - at).num_minutes();
+        let days = (now.date_naive() - at.date_naive()).num_days();
+        self.day = match days {
+            0 => "Today".into(),
+            1 => "Yesterday".into(),
+            _ => at.format("%a, %b %-d, %Y").to_string(),
+        };
+        self.time = match days {
+            0 if mins < 1 => "Now".into(),
+            0 if mins < 60 => format!("{mins} min"),
+            1 => at.format("Yesterday %H:%M").to_string(),
+            _ => at.format("%H:%M").to_string(),
+        };
+    }
+}
 pub struct Library {
     query: TextEdit,
-    entries: Vec<(Value, Option<Image>)>,
+    items: Vec<Item>,
     pub selected: Option<Value>,
-    limit: usize,
+    pub undo: Vec<String>,
+    picks: BTreeSet<String>,
+    anchor: String,
+    details: bool,
+    large: bool,
+    tag: Option<TextEdit>,
+    filters: [String; 4],
+    choices: [Vec<String>; 4],
+    menu: Option<usize>,
+    visible: Vec<usize>,
+    columns: Cell<usize>,
+    images: RefCell<VecDeque<(PathBuf, Image)>>,
+    latest: String,
+    generation: u64,
 }
-
 impl Library {
     pub fn picture(&self) -> Option<&Value> {
-        self.selected.as_ref().filter(|v| v["kind"] != "video").or_else(|| self.entries.iter().map(|(v, _)| v).find(|v| v["kind"] != "video"))
+        self.selected.as_ref().or_else(|| self.visible.first().map(|&i| &self.items[i].meta))
     }
     pub fn new() -> Self {
-        Self { query: TextEdit::new(""), entries: vec![], selected: None, limit: 60 }
+        Self {
+            query: TextEdit::new(""),
+            items: vec![],
+            selected: None,
+            undo: vec![],
+            picks: BTreeSet::new(),
+            anchor: String::new(),
+            details: false,
+            large: false,
+            tag: None,
+            filters: Default::default(),
+            choices: Default::default(),
+            menu: None,
+            visible: vec![],
+            columns: Cell::new(1),
+            images: RefCell::default(),
+            latest: String::new(),
+            generation: 0,
+        }
     }
+    fn filter(&mut self) {
+        self.visible = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| self.filters.iter().enumerate().all(|(i, f)| f.is_empty() || item.values(i).contains(&f.as_str())))
+            .map(|(i, _)| i)
+            .collect();
+        let ids: BTreeSet<_> = self.visible.iter().map(|&i| self.items[i].id()).collect();
+        self.picks.retain(|id| ids.contains(id.as_str()));
+        if let Some(v) = &self.selected {
+            self.selected = self.visible.iter().find(|&&i| self.items[i].meta["id"] == v["id"]).map(|&i| self.items[i].meta.clone());
+        }
+        if self.selected.is_none() {
+            self.details = false;
+            self.large = false
+        }
+        if self.picks.is_empty() {
+            self.tag = None;
+        }
+    }
+    fn update(&mut self, entries: Vec<Item>) {
+        self.latest = entries
+            .first()
+            .filter(|e| !self.items.is_empty() && self.items.first().is_some_and(|old| e.id() > old.id()))
+            .map_or(String::new(), |v| v.id().into());
+        self.items = entries;
+        self.images.borrow_mut().clear();
+        self.dates();
+    }
+    fn dates(&mut self) {
+        let now = Local::now();
+        for item in &mut self.items {
+            item.date(now)
+        }
+        for (i, choices) in self.choices.iter_mut().enumerate() {
+            let mut seen = BTreeSet::new();
+            *choices = self.items.iter().flat_map(|it| it.values(i)).filter(|s| !s.is_empty() && seen.insert(*s)).map(str::to_owned).collect();
+            if i != 3 {
+                choices.sort()
+            }
+        }
+        self.filter()
+    }
+    fn pick(&mut self, i: usize, extend: bool, toggle: bool) {
+        let Some(item) = self.items.get(i) else { return };
+        let id = item.id().to_owned();
+        self.selected = Some(item.meta.clone());
+        if !toggle {
+            self.picks.clear()
+        }
+        if extend
+            && let Some(start) = self.visible.iter().position(|&j| self.items[j].id() == self.anchor)
+            && let Some(end) = self.visible.iter().position(|&j| i == j)
+        {
+            for &j in &self.visible[start.min(end)..=start.max(end)] {
+                self.picks.insert(self.items[j].id().into());
+            }
+        } else {
+            self.anchor = id.clone();
+            if !self.picks.insert(id.clone()) {
+                self.picks.remove(&id);
+            }
+        }
+        if self.picks.is_empty() {
+            self.tag = None;
+            self.selected = None;
+            self.details = false
+        }
+    }
+}
+
+pub fn watch(handle: AppHandle<Window>) {
+    std::thread::spawn(move || {
+        let dir = line::home().join("captures");
+        let modified = || dir.metadata().and_then(|m| m.modified()).ok();
+        let mut last = modified();
+        let mut minute = Local::now().timestamp() / 60;
+        loop {
+            std::thread::sleep(Duration::from_millis(550));
+            let next = modified();
+            let now = Local::now().timestamp() / 60;
+            if next != last || minute != now {
+                let changed = next != last;
+                last = next;
+                minute = now;
+                handle.update(move |s, _| {
+                    if s.page == "Library" {
+                        if changed { s.search() } else { s.library.dates() }
+                    }
+                });
+            }
+        }
+    });
 }
 
 impl Window {
     pub fn search(&mut self) {
         let query = self.library.query.text.clone();
-        let limit = self.library.limit;
-        let request = if query.trim().is_empty() {
-            json!({"ask":"history.list","limit":(limit+1).min(1000)})
-        } else {
-            json!({"ask":"history.search","query":query,"limit":(limit+1).min(1000)})
-        };
+        self.library.generation += 1;
+        let generation = self.library.generation;
+        let request = json!({"ask":if query.trim().is_empty(){"history.list"}else{"history.search"},"query":query.trim(),"limit":1000});
         self.run(
             move || {
                 let answer = ask(request)?;
                 let root = line::home().join("captures");
                 Ok(rows(&answer, "captures")
                     .into_iter()
-                    .map(|entry| {
-                        let dir = root.join(field(&entry, "id"));
+                    .map(|meta| {
+                        let dir = root.join(field(&meta, "id"));
                         let render = dir.join("render.png");
-                        let path = field(&entry, "thumb");
-                        let file = if render.is_file() {
-                            render
-                        } else if path.is_empty() {
-                            dir.join("thumb.jpg")
+                        let edited = render.is_file();
+                        let path = if edited { render } else { dir.join("thumb.jpg") };
+                        let duration = if meta["kind"] == "video" {
+                            let seconds = ask(json!({"ask":"video.info","path":meta["original"]}))
+                                .ok()
+                                .and_then(|v| v["duration"].as_f64())
+                                .unwrap_or_default()
+                                .round() as u64;
+                            format!("▶ {}:{:02}", seconds / 60, seconds % 60)
                         } else {
-                            path.into()
+                            String::new()
                         };
-                        (entry, file)
+                        Item { meta, edited, path, day: String::new(), time: String::new(), duration }
                     })
-                    .collect::<Vec<_>>())
+                    .collect())
             },
-            move |s, entries| {
-                if s.library.query.text != query || s.library.limit != limit {
-                    return;
+            move |s, items| {
+                if generation == s.library.generation {
+                    s.library.update(items)
                 }
-                s.library.entries.clear();
-                s.library.entries = entries
-                    .into_iter()
-                    .map(|(entry, file)| {
-                        let image = s.cache.as_ref().map(|cache| cache.file_scaled(file, 320., 2.));
-                        (entry, image)
-                    })
-                    .collect();
             },
         );
     }
-
-    fn open_capture(&mut self, entry: Value) {
-        if entry["kind"] == "video" {
-            self.details(entry)
-        } else {
-            self.library.selected = Some(entry);
-            self.go("Editor")
-        }
-    }
-
-    fn details(&mut self, entry: Value) {
-        let id = field(&entry, "id").to_owned();
-        self.library.selected = Some(entry);
-        self.run(
-            move || ask(json!({"ask":"history.show","id":id})),
-            |s, reply| {
-                let entry = reply.get("capture").unwrap_or(&reply);
-                if s.library.selected.as_ref().map(|v| &v["id"]) == Some(&entry["id"]) {
-                    s.library.selected = Some(entry.clone());
-                }
-            },
-        )
+    fn open_capture(&mut self, i: usize) {
+        self.library.pick(i, false, false);
+        self.library.large = false;
+        if self.library.selected.as_ref().is_some_and(|v| v["kind"] == "video") { self.library.details = true } else { self.go("Editor") }
     }
 }
-
 fn name(v: &Value) -> &str {
     ["name", "title", "app", "id"].iter().map(|key| field(v, key)).find(|x| !x.is_empty()).unwrap_or("Capture")
 }
@@ -106,7 +251,7 @@ fn details(k: Look, v: &Value) -> El {
             "close-details",
             "Close details",
             &icons::X,
-            |s, _| s.library.selected = None,
+            |s, _| s.library.details = false,
         )))
         .child(label(name(v), k.ink, 16., 500.).wrap());
     for (title, item) in [
@@ -133,54 +278,176 @@ fn details(k: Look, v: &Value) -> El {
     }
 }
 
-fn tile(s: &Window, k: Look, v: &Value, img: &Option<Image>, w: f32) -> El {
-    let id = field(v, "id").to_owned();
-    let selected = s.library.selected.as_ref().is_some_and(|p| p["id"] == v["id"]);
-    let (entry, info) = (v.clone(), v.clone());
-    let mut picture = el().size(w - 6., (w - 6.) * 0.63).fill(k.mat).border(1., k.line).radius(4.);
-    if let Some(image) = img {
-        picture = picture.pixels_fit(image.pixels(), SurfaceFit::Fit)
+fn image(s: &Window, k: Look, item: &Item, large: bool) -> El {
+    let mut panel = el().fill(k.mat).radius(5.).border(1., k.line);
+    let Some(cache) = &s.cache else { return panel };
+    if large {
+        let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
+        let img = cache.file_scaled(path, 1280., 2.);
+        return panel.pixels_fit(img.pixels(), SurfaceFit::Fit);
     }
+    let mut images = s.library.images.borrow_mut();
+    if let Some(i) = images.iter().position(|(p, _)| *p == item.path) {
+        let found = images.remove(i).unwrap();
+        images.push_front(found);
+    } else {
+        images.push_front((item.path.clone(), cache.file_scaled(&item.path, 260., 2.)));
+        images.truncate(64);
+    }
+    panel = panel.pixels_fit(images[0].1.pixels(), SurfaceFit::Fit);
+    panel
+}
+fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
+    let item = &s.library.items[i];
+    let v = &item.meta;
+    let id = item.id();
+    let selected = s.library.picks.contains(id);
     let title = name(v);
-    let drag_id = id.clone();
+    let app = field(v, "app");
+    let drag_id = id.to_owned();
     let video = v["kind"] == "video";
     let ext = if video { field(v, "original").rsplit('.').next().unwrap_or("mp4") } else { "png" };
     let filename = format!("{id}.{ext}");
-    let preview = col()
+    let mut tile = col()
         .key(format!("capture-{id}"))
         .label(title.to_owned())
+        .help(title.to_owned())
         .role("button")
-        .focusable(true)
+        .a11y_selected(selected)
         .w(w)
         .padding(3.)
-        .radius(6.)
+        .radius(7.)
         .border(2., if selected { k.focus } else { rune::Color::TRANSPARENT })
         .hover(k.ink.alpha(0.055))
-        .on_press(move |s: &mut Window| s.open_capture(entry.clone()))
+        .on_press(move |s: &mut Window| s.open_capture(i))
+        .on_press_with(Mods::CMD, move |s: &mut Window| s.library.pick(i, false, true))
+        .on_press_with(Mods::SHIFT, move |s: &mut Window| s.library.pick(i, true, false))
+        .on_secondary_press(move |s: &mut Window, p, tx| actions::menu(s, i, p, tx))
         .drag_out(move |_: &Window| {
             let capture = drag_id.clone();
             Some(DragItem::new().promise(&filename, move |destination| {
                 let op = if video { "history.show" } else { "render" };
                 let reply = ask(json!({"ask":op,"id":capture})).map_err(std::io::Error::other)?;
-                let source = field(&reply, if video { "original" } else { "path" });
-                std::fs::copy(source, destination).map(|_| ())
+                std::fs::copy(field(&reply, if video { "original" } else { "path" }), destination).map(|_| ())
             }))
         })
-        .child(picture);
-    col().w(w).child(preview).child(
-        row().w_full().pl(4.).center_y().justify_between().child(label(title, k.ink, 13., 500.).min_w(0.).truncate()).child(glyph(
-            k,
-            &format!("details-{id}"),
-            &format!("Details for {title}"),
-            &icons::INFO,
-            move |s, _| s.details(info.clone()),
-        )),
+        .child(image(s, k, item, false).size(w - 6., (w - 6.) * 0.59));
+    if id == s.library.latest {
+        tile = tile.transition(Transition::offset(0., -9.).combined(Transition::opacity()))
+    }
+    let mut caption =
+        row().center_y().gap(5.).grow(1.).min_w(0.).child(label(if app.is_empty() { title } else { app }, k.ink, 13., 500.).truncate().min_w(0.));
+    if item.edited {
+        caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))
+    }
+    if !field(v, "shared").is_empty() {
+        caption = caption.child(icon(&icons::ARROWUPRIGHT, 13.).color(k.soft).label("Shared"))
+    }
+    if video {
+        caption = caption.child(label(&item.duration, k.soft, 12., 500.))
+    }
+    let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick(i, false, true))
+        .w(23.)
+        .a11y_selected(selected)
+        .child(if selected { icon(&icons::CHECK, 15.).color(k.focus) } else { icon(&icons::CIRCLE, 12.).color(k.soft) });
+    col().w(w).child(tile).child(
+        row().w_full().center_y().gap(4.).child(select).child(caption).child(label(&item.time, k.soft, 12., 400.)).child(
+            glyph(k, &format!("details-{id}"), &format!("Details for {title}"), &icons::INFO, move |s, _| {
+                s.library.pick(i, false, false);
+                s.library.details = true
+            })
+            .w(22.),
+        ),
     )
 }
-
+fn grid(s: &Window, k: Look, free: f32) -> El {
+    let l = &s.library;
+    let cols = ((free + 14.) / 218.).floor().max(1.) as usize;
+    l.columns.set(cols);
+    let w = ((free + 14.) / cols as f32 - 14.).floor();
+    let h = (w - 6.) * 0.59 + 48.;
+    let mut plan = vec![];
+    let mut pos = 0;
+    while pos < l.visible.len() {
+        let day = &l.items[l.visible[pos]].day;
+        let count = l.visible[pos..].iter().take_while(|&&i| l.items[i].day == *day).count();
+        for start in (0..count).step_by(cols) {
+            plan.push((pos + start, pos + (start + cols).min(count), start == 0));
+        }
+        pos += count;
+    }
+    let plan = Rc::new(plan);
+    let (key, heights) = (plan.clone(), plan.clone());
+    let strips = col()
+        .key("capture-rows")
+        .growth(rune::GrowthSpec::default())
+        .w_full()
+        .px(24.)
+        .pb(18.)
+        .virtual_rows(
+            plan.len(),
+            h,
+            move |s: &Window, i| std::borrow::Cow::Borrowed(s.library.items[s.library.visible[key[i].0]].id()),
+            move |s: &Window, i| {
+                let (start, end, first) = plan[i];
+                let ids = &s.library.visible[start..end];
+                let mut r = row().gap(14.).h(h);
+                for &j in ids {
+                    r = r.child(tile(s, k, j, w))
+                }
+                let mut strip = col();
+                if first {
+                    strip = strip.child(row().h(34.).center_y().child(label(&s.library.items[ids[0]].day, k.ink, 14., 600.).role("heading")))
+                }
+                strip.child(r)
+            },
+        )
+        .virtual_row_heights(move |_: &Window, i| h + if heights[i].2 { 34. } else { 0. })
+        .virtual_overscan(0.6, 0.15);
+    scroll("captures").max_w(free + 48.).min_w(free + 48.).child(strips)
+}
+fn filters(l: &Library, k: Look, width: f32) -> El {
+    let mut bar = row().center_y().gap(6.).min_w(0.);
+    for (i, title) in ["App", "Kind", "Tag", "Date"].into_iter().enumerate() {
+        let value = &l.filters[i];
+        if (l.choices[i].len() < 2 && !(i == 2 && !l.choices[i].is_empty())) && value.is_empty() {
+            continue;
+        }
+        let active = !value.is_empty();
+        bar = bar.child(
+            ui::control(k, &format!("filter-{}", title.to_lowercase()), title, move |s, _| {
+                s.library.menu = if s.library.menu == Some(i) { None } else { Some(i) };
+            })
+            .px(8.)
+            .gap(4.)
+            .max_w((width / 7.).min(160.))
+            .fill(if active { k.focus.alpha(0.1) } else { k.mat })
+            .child(label(if active { value } else { title }, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate())
+            .child(icon(&icons::CHEVRONDOWN, 12.).color(k.soft)),
+        );
+    }
+    bar
+}
 pub fn view(s: &Window, k: Look, width: f32) -> El {
-    let lib = &s.library;
-    let input = text_input(&lib.query, TextStyle::new(13., 400.))
+    let l = &s.library;
+    if l.large
+        && let Some(it) = l.items.iter().find(|it| l.selected.as_ref().is_some_and(|v| it.meta["id"] == v["id"]))
+    {
+        return col()
+            .w_full()
+            .grow(1.)
+            .px(24.)
+            .pb(20.)
+            .child(row().w_full().justify_between().center_y().child(label(name(&it.meta), k.ink, 14., 500.).min_w(0.).truncate()).child(glyph(
+                k,
+                "close-preview",
+                "Close preview",
+                &icons::X,
+                |s, _| s.library.large = false,
+            )))
+            .child(image(s, k, it, true).w_full().min_h(0.).grow(1.));
+    }
+    let input = text_input(&l.query, TextStyle::new(13., 400.))
         .key("search")
         .label("Search captures")
         .single_line()
@@ -190,61 +457,82 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .spellcheck(false)
         .placeholder("Search", k.soft)
         .on_edit(|s: &mut Window| &mut s.library.query)
-        .on_input_change(|s: &mut Window, _| {
-            s.library.limit = 60;
+        .on_input_change(|s: &mut Window, tx| {
+            tx.scroll_to_y("captures", 0.);
             s.search()
         })
-        .on_submit(|s: &mut Window, _| {
-            if let Some((first, _)) = s.library.entries.first() {
-                s.open_capture(first.clone())
+        .on_submit(|s: &mut Window, tx| {
+            tx.blur();
+            if let Some(&i) = s.library.visible.first() {
+                s.open_capture(i)
             }
         });
-    let mut search =
-        row().center_y().gap(8.).pl(10.).pr(6.).h(32.).w(240.).fill(k.mat).radius(6.).child(icon(&icons::SEARCH, 15.).color(k.soft)).child(input);
-    if !lib.query.text.is_empty() {
+    let mut search = row()
+        .center_y()
+        .gap(8.)
+        .pl(10.)
+        .pr(6.)
+        .h(32.)
+        .w(if width < 870. { 158. } else { 224. })
+        .fill(k.mat)
+        .radius(6.)
+        .child(icon(&icons::SEARCH, 15.).color(k.soft))
+        .child(input);
+    if !l.query.text.is_empty() {
         search = search.child(glyph(k, "clear-search", "Clear search", &icons::X, |s, _| {
             s.library.query = TextEdit::new("");
             s.search()
         }))
     }
-    let more = lib.entries.len() > lib.limit;
-    let count = lib.entries.len().min(lib.limit);
     let bar = row()
         .w_full()
         .px(24.)
-        .h(52.)
+        .h(50.)
         .center_y()
         .justify_between()
-        .child(row().gap(10.).center_y().child(label("Captures", k.ink, 22., 600.).role("heading")).child(label(
-            &format!("{count}{}", if more { "+" } else { "" }),
+        .child(row().gap(10.).center_y().child(label("Captures", k.ink, 21., 600.).role("heading")).child(label(
+            &l.visible.len().to_string(),
             k.soft,
             14.,
             400.,
         )))
-        .child(row().gap(8.).center_y().child(search).child(glyph(k, "refresh", "Refresh", &icons::ROTATECW, |s, _| s.search())));
-    let free = width - 48. - if lib.selected.is_some() { 212. } else { 0. };
-    let cols = ((free + 14.) / 228.).floor().max(1.) as usize;
-    let w = ((free + 14.) / cols as f32 - 14.).floor();
-    let mut list = scroll("captures").min_w(free + 48.).max_w(free + 48.).px(24.).pt(12.).pb(24.).gap(14.);
-    for chunk in lib.entries[..count].chunks(cols) {
-        let mut strip = row().gap(14.);
-        for (v, img) in chunk {
-            strip = strip.child(tile(s, k, v, img, w))
+        .child(row().gap(12.).center_y().child(filters(l, k, width)).child(search));
+    let mut page = col().grow(1.).min_h(0.).w_full().child(bar);
+    if let Some(i) = l.menu {
+        let mut choices = scroll("choices").max_h(150.).px(24.).gap(2.);
+        for (j, option) in std::iter::once(String::new()).chain(l.choices[i].iter().cloned()).enumerate() {
+            let text = if j == 0 { "All" } else { &option.clone() };
+            choices = choices.child(button(k, &format!("choice-{j}"), text, l.filters[i] == option, move |s, tx| {
+                s.library.filters[i] = option.clone();
+                s.library.menu = None;
+                s.library.filter();
+                tx.scroll_to_y("captures", 0.);
+            }));
         }
-        list = list.child(strip);
+        page = page.child(choices)
     }
-    if more {
-        list = list.child(button(k, "more", "Show more", false, |s, _| {
-            s.library.limit = (s.library.limit + 60).min(1000);
-            s.search()
-        }))
+    if !l.picks.is_empty() || !l.undo.is_empty() {
+        page = page.child(actions::bar(l, k))
     }
-    if count == 0 && s.pending == 0 {
-        list = list.center().child(label(if lib.query.text.is_empty() { "No captures" } else { "No matches" }, k.soft, 16., 500.));
+    let free = width - 48. - if l.details { 212. } else { 0. };
+    let mut body = row().grow(1.).min_h(0.).w_full();
+    if l.visible.is_empty() {
+        if s.pending == 0 {
+            body = body.center().child(label(
+                if l.query.text.is_empty() && l.items.is_empty() { "No captures" } else { "No matches" },
+                k.soft,
+                16.,
+                500.,
+            ))
+        }
+    } else {
+        body = body.child(grid(s, k, free))
     }
-    let mut body = row().grow(1.).min_h(0.).w_full().child(list);
-    if let Some(v) = &lib.selected {
+    if l.details
+        && let Some(v) = &l.selected
+    {
         body = body.child(details(k, v))
     }
-    col().grow(1.).min_h(0.).w_full().child(bar).child(body)
+    page.child(body)
 }
+pub use actions::key;

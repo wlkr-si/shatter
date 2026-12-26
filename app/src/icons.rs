@@ -4,11 +4,6 @@ pub static SEARCH: Icon = Icon {
     view: 24.,
     body: r#"<circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="m21 21-4.3-4.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
-pub static ROTATECW: Icon = Icon {
-    name: "shatter-RotateCw",
-    view: 24.,
-    body: r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M21 3v5h-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
 pub static INFO: Icon = Icon {
     name: "shatter-Info",
     view: 24.,

@@ -1,0 +1,233 @@
+use super::*;
+use rune::{PointerPress, PopupItem, PopupMenu};
+
+fn join(ids: &[String]) -> Reply<Value> {
+    let paths = ids.iter().map(|id| ask(json!({"ask":"render","id":id})).map(|v| v["path"].clone())).collect::<Reply<Vec<_>>>()?;
+    let out = line::temporary("png");
+    ask(json!({"ask":"image.combine","paths":paths,"out":out}))?;
+    let reply = ask(json!({"ask":"import","path":out,"name":"Joined.png"}));
+    let _ = std::fs::remove_file(out);
+    reply
+}
+impl Window {
+    fn library_action(&mut self, action: &str, tx: &mut Tx) {
+        let l = &mut self.library;
+        let ids = if action == "restore" {
+            l.undo.clone()
+        } else {
+            l.visible.iter().map(|&i| l.items[i].id()).filter(|id| l.picks.contains(*id)).map(str::to_owned).collect()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        match action {
+            "open" => {
+                if let Some(&i) = l.visible.iter().find(|&&i| l.items[i].id() == ids[0]) {
+                    self.open_capture(i)
+                }
+            }
+            "preview" => l.large = !l.large,
+            "copy" => {
+                let id = ids[0].clone();
+                self.run(
+                    move || {
+                        let v = ask(json!({"ask":"history.show","id":id}))?;
+                        if v["kind"] == "video" {
+                            return ask(json!({"ask":"clipboard.write","text":v["original"]}));
+                        }
+                        let render = ask(json!({"ask":"render","id":id}))?;
+                        ask(json!({"ask":"clipboard.write","path":render["path"]}))
+                    },
+                    |s, _| s.notice = "Copied".into(),
+                )
+            }
+            "tag" => {
+                l.tag = Some(TextEdit::new(""));
+                tx.focus_when_shown("tag-name", true)
+            }
+            "join" => self.run(
+                move || join(&ids),
+                |s, _| {
+                    s.library.picks.clear();
+                    s.search();
+                    s.notice = "Joined".into()
+                },
+            ),
+            "history.remove" | "restore" | "save" | "history.tag" => {
+                let tag = l.tag.as_ref().map(|t| t.text.trim().to_owned()).unwrap_or_default();
+                if action == "history.tag" && tag.is_empty() {
+                    return;
+                }
+                let op = action.to_string();
+                let verb = op.clone();
+                l.tag = None;
+                tx.blur();
+                self.run(
+                    move || {
+                        let mut done = vec![];
+                        let mut error = None;
+                        for id in ids {
+                            let reply = if op == "save" { line::file_command(&["save", &id]) } else { ask(json!({"ask":op,"id":id,"tag":tag})) };
+                            match reply {
+                                Ok(v) => {
+                                    if v["changed"] != false {
+                                        done.push(id)
+                                    }
+                                }
+                                Err(why) => {
+                                    error = Some(why);
+                                    break;
+                                }
+                            }
+                        }
+                        Ok((done, error))
+                    },
+                    move |s, (done, err)| {
+                        let n = done.len();
+                        let what = match verb.as_str() {
+                            "history.remove" => {
+                                if n > 0 {
+                                    s.library.undo = done;
+                                }
+                                "Moved to trash"
+                            }
+                            "restore" => {
+                                s.library.undo.retain(|id| !done.contains(id));
+                                "Restored"
+                            }
+                            "save" => "Exported",
+                            _ => "Tagged",
+                        };
+                        s.search();
+                        if let Some(why) = err {
+                            s.fail(format!("{what} {n}. {why}"))
+                        } else if verb != "history.remove" {
+                            s.notice = format!("{what} {n}")
+                        }
+                    },
+                )
+            }
+            _ => {}
+        }
+    }
+}
+const ACTIONS: [(&str, &str); 7] =
+    [("open", "Open"), ("preview", "Preview"), ("copy", "Copy"), ("tag", "Tag"), ("save", "Export"), ("join", "Join"), ("history.remove", "Trash")];
+fn applicable(l: &Library, id: &str) -> bool {
+    match id {
+        "join" => l.picks.len() > 1 && !l.items.iter().any(|it| l.picks.contains(it.id()) && it.meta["kind"] == "video"),
+        "open" | "copy" | "preview" => l.picks.len() == 1,
+        _ => true,
+    }
+}
+pub(super) fn menu(s: &mut Window, i: usize, p: PointerPress, tx: &mut Tx) {
+    if !s.library.picks.contains(s.library.items[i].id()) {
+        s.library.pick(i, false, false)
+    }
+    let mut menu = PopupMenu::new();
+    for (id, title) in ACTIONS {
+        if applicable(&s.library, id) {
+            menu = menu.item(PopupItem::new(id, title))
+        }
+    }
+    tx.popup_menu(menu, p, |s: &mut Window, picked, tx| {
+        if let Some(id) = picked {
+            s.library_action(id, tx)
+        }
+    })
+}
+pub(super) fn bar(l: &Library, k: Look) -> El {
+    let mut bar = row().w_full().px(24.).h(40.).center_y().gap(6.);
+    if let Some(tag) = &l.tag {
+        return bar
+            .child(
+                text_input(tag, TextStyle::new(14., 400.))
+                    .color(k.ink)
+                    .w(200.)
+                    .key("tag-name")
+                    .label("Tag name")
+                    .single_line()
+                    .placeholder("Tag name", k.soft)
+                    .on_edit(|s: &mut Window| s.library.tag.as_mut().unwrap())
+                    .on_submit(|s: &mut Window, tx| s.library_action("history.tag", tx)),
+            )
+            .child(button(k, "apply-tag", "Apply", true, |s, tx| s.library_action("history.tag", tx)))
+            .child(button(k, "cancel-tag", "Cancel", false, |s, _| s.library.tag = None));
+    }
+    if !l.picks.is_empty() {
+        bar = bar.child(label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.));
+        for (id, title) in ACTIONS {
+            if applicable(l, id) && id != "open" {
+                bar = bar.child(button(k, id, title, false, move |s, tx| s.library_action(id, tx)).px(8.))
+            }
+        }
+        bar = bar.child(glyph(k, "deselect", "Deselect", &icons::X, |s, _| {
+            s.library.picks.clear();
+            s.library.details = false;
+            s.library.selected = None
+        }))
+    }
+    if !l.undo.is_empty() {
+        bar = bar.child(button(k, "undo-trash", &format!("Undo trash ({})", l.undo.len()), false, |s, tx| s.library_action("restore", tx)))
+    }
+    bar
+}
+pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let l = &mut s.library;
+    if e.key == Key::Escape {
+        tx.blur();
+        if l.large {
+            l.large = false
+        } else if l.tag.is_some() {
+            l.tag = None
+        } else if l.menu.is_some() {
+            l.menu = None
+        } else {
+            l.picks.clear();
+            l.selected = None;
+            l.details = false
+        }
+        return true;
+    }
+    if matches!(tx.focused(), Some("search" | "tag-name")) {
+        return false;
+    }
+    if e.key == Key::Command('z') && !l.undo.is_empty() {
+        s.library_action("restore", tx);
+        return true;
+    }
+    if l.visible.is_empty() {
+        return false;
+    }
+    let pos = l.visible.iter().position(|&i| l.selected.as_ref().is_some_and(|v| v["id"] == l.items[i].meta["id"]));
+    let cols = l.columns.get() as isize;
+    match &e.key {
+        Key::Left | Key::Right | Key::Up | Key::Down => {
+            let delta = match e.key {
+                Key::Left => -1,
+                Key::Right => 1,
+                Key::Up => -cols,
+                _ => cols,
+            };
+            let to = pos.map_or(0, |pos| pos.saturating_add_signed(delta).min(l.visible.len() - 1));
+            let i = l.visible[to];
+            l.pick(i, e.mods.shift, false);
+            tx.scroll_into_view(format!("capture-{}", l.items[i].id()));
+        }
+        Key::Enter => {
+            let index = l.visible[pos.unwrap_or_default()];
+            s.open_capture(index)
+        }
+        Key::Text(t) if t == " " => {
+            if pos.is_none() {
+                l.pick(l.visible[0], false, false)
+            }
+            l.large = !l.large
+        }
+        Key::Command('a') => l.picks = l.visible.iter().map(|&i| l.items[i].id().into()).collect(),
+        Key::Command('c') if l.picks.len() == 1 => s.library_action("copy", tx),
+        Key::Delete | Key::Backspace if !l.picks.is_empty() => s.library_action("history.remove", tx),
+        _ => return false,
+    }
+    true
+}

@@ -91,6 +91,9 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         i += 2
     }
+    if args[0] == "export" && shatter.text(request, "out").is_empty() {
+        return usage("Use shatter export ID --out NEW_FILE.")
+    }
     ask(request)
 }
 

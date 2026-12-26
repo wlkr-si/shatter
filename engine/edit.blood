@@ -64,7 +64,7 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     if external && (shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?)) {
         return shatter.refuse("refused", "Use shatter export to save in this folder.")
     }
-    if !external && shatter.text(request, "ask") == "export" { return shatter.refuse("usage", "Give export a new output path.") }
+    if !external && shatter.text(request, "ask") == "export" { return shatter.refuse("usage", "Use shatter export ID --out NEW_FILE.") }
     let format = std.text.lower(shatter.text(request, "format"))
     if format.is_empty() && external {
         let names = out.split("/")

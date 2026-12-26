@@ -48,7 +48,7 @@ Every mark has `id` and `kind`, and may have `color` (`#RRGGBB` or `#RRGGBBAA`, 
 
 `redact`, `pixelate`, `blur`, `spotlight`, `magnify` and `erase` act on the picture and every mark below them.
 
-Instead of numbers, commands may place a mark on words: `{"kind":"redact","on":{"text":"sk-live"}}` covers every match found by reading the picture, and `{"on":{"pattern":"email"}}` covers a known kind: `email`, `phone`, `card`, `key`, `ip`, `url`. The engine turns these into plain marks before saving.
+Instead of numbers, commands may place a mark on words: `{"kind":"redact","on":{"text":"sk-live"}}` covers every match found by reading the picture, and `{"on":{"pattern":"email"}}` covers a known kind: `email`, `phone`, `card`, `key`, `ip`, `url`. The engine turns these into plain marks before saving. An arrow or line ends at the matched words. Omit both start coordinates to start beside the words, or set both to choose where it starts.
 
 
 Edit replies include the capture's `revision`, which increases whenever an edit is saved, including undo and redo. Requests that change edits can pass `if_revision` to refuse a stale change. `edit.show` with `if_revision` returns `unchanged: true` and skips the document when the revision still matches. Undo and redo remember up to 50 changes each and trim older entries to keep the history bounded.

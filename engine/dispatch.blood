@@ -30,7 +30,7 @@ pub fn answer(request: str) -> str needs { World } {
         "share" => uploader_request(request),
         _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request),
         _ if name == "shot" || name.starts_with("window.") => window_request(request),
-        "describe" => shatter.describe(),
+        "describe" => shatter.describe_topic(shatter.text(request, "topic")),
         _ if name == "effect.add" || name.starts_with("effects.") => effects(name, request),
         "edit" | "render" | "export" => edit(request),
         _ if name.starts_with("edit.") => edit(request),

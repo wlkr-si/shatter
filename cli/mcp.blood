@@ -3,7 +3,7 @@ namespace shatter.cli
 priv const MCP_TOOLS: str = """
 {"tools":[
 {"name":"shatter_status","description":"Read resident state, permissions, active work, settings and recent errors.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
-{"name":"shatter_describe","description":"List Shatter commands, request names, side effects and refusal codes.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
+{"name":"shatter_describe","description":"Describe commands and request names. Pass topic to look up a command or ask.","inputSchema":{"type":"object","properties":{"topic":{"type":"string"}},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
 {"name":"shatter_ask","description":"Send one public Shatter request. Use absolute paths. Set dry to true to preview changes. Ask before screen or audio capture, clipboard changes and sharing.","inputSchema":{"type":"object","properties":{"ask":{"type":"string"},"dry":{"type":"boolean"}},"required":["ask"],"additionalProperties":true}}
 ]}
 """
@@ -21,7 +21,7 @@ priv fn mcp_call(id: str, params: std.json.Value) -> str needs { World } {
     let args = params.get("arguments") ?? .Null
     let reply = match name {
         "shatter_status" => ask("{\"ask\":\"status\"}"),
-        "shatter_describe" => shatter.describe(),
+        "shatter_describe" => shatter.describe_topic((args.get("topic") ?? .Null).as_str() ?? ""),
         "shatter_ask" => {
             let op = (args.get("ask") ?? .Null).as_str() ?? ""
             if op.is_empty() || !shatter.commands().any({ entry => entry.ask == op }) {

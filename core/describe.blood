@@ -50,7 +50,7 @@ pub fn commands() -> Vec<Command> {
         entry("render ID [--edit JSON|FILE] [--out PATH] [--format png|bgra]", "render", "Render fresh pixels or preview a document without saving it", true),
         entry("export ID --out PATH [--format png|jpeg|tiff|heic|bgra] [--quality NUMBER]", "export", "Write a flattened picture without original metadata", true),
         entry("history list [--limit N]", "history.list", "List captures newest first", false),
-        entry("history search QUERY [--limit N]", "history.search", "Find captures by name, source, tag, ID or title", false),
+        entry("history search QUERY [--limit N]", "history.search", "Find captures by name, source, tag, ID, title or indexed text", false),
         entry("history show ID", "history.show", "Read one capture record", false),
         entry("history tag ID TAG [--remove]", "history.tag", "Add or remove a tag", true),
         entry("history remove ID", "history.remove", "Move a capture to the trash", true),
@@ -62,8 +62,8 @@ pub fn commands() -> Vec<Command> {
         entry("scroll stop [--out FILE.png]", "scroll.stop", "Join the frames and keep the page in history", true),
         entry("stitch FILES [--step PIXELS] [--out FILE.png]", "stitch", "Join overlapping pictures in scroll order and keep the page in history", true),
         entry("capture screen [--display ID|--all] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Capture the main display, one display or the full desktop", true),
-        entry("capture window [--id ID|--app APP|--title TEXT] [--shadow] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Capture the first matching window even when covered", true),
-        entry("capture region X Y W H [--from FILE] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Capture global points across displays or pixels in a file", true),
+        entry("capture window [--id ID|--app APP|--title TEXT] [--shadow] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture the first matching window even when covered", true),
+        entry("capture region X Y W H [--from FILE] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture global points across displays or pixels in a file", true),
         entry("capture KIND [OPTIONS] --every SECONDS --limit COUNT [--skip-unchanged]", "capture", "Repeat in the resident and count attempts, including skipped pictures", true),
         entry("capture status", "capture.status", "Read the timed capture state, counts and latest ID", false),
         entry("capture stop", "capture.stop", "Stop timed capture after any current frame", true),
@@ -182,14 +182,22 @@ pub fn commands() -> Vec<Command> {
         entry("window scroll POINTS", "window.scroll", "Scroll down by positive points", true),
         entry("window wait TEXT", "window.wait", "Wait up to twenty seconds for text", false),
         entry("ask JSON", "", "Send a single request to the resident", true),
-        entry("describe", "describe", "List commands and refusal codes", false),
+        entry("describe [COMMAND|ASK]", "describe", "List commands and refusal codes, optionally by command or request", false),
     ]
 }
 
-pub fn describe() -> str {
+priv fn matches_command(item: Command, topic: str) -> bool {
+    topic.is_empty() || item.ask == topic || item.command == topic || item.command.starts_with("$topic ")
+}
+
+pub fn describe() -> str { describe_topic("") }
+
+pub fn describe_topic(topic: str) -> str {
+    let items = commands().filter { item => matches_command(item, topic) }
+    if items.is_empty() { return refuse("not-found", "No command or request matches. Run shatter --help or shatter describe.") }
     let codes: Map<str, u8> = Map.new()
     for code in ["failed", "usage", "not-found", "permission", "busy", "conflict", "refused", "not-running", "timeout"] {
         codes.insert(code.clone(), exit_code(code))
     }
-    "{\"version\":\"$VERSION\",\"commands\":${std.json.encode(commands())},\"codes\":${std.json.encode(codes)}}"
+    "{\"version\":\"$VERSION\",\"commands\":${std.json.encode(items)},\"codes\":${std.json.encode(codes)}}"
 }

@@ -24,6 +24,23 @@ pub fn ask(request: str) -> str needs { World } {
     reply
 }
 
+priv const QUICK_HELP: str = """
+Usage: shatter COMMAND [OPTIONS]
+
+  capture window --app APP     Capture a window by app name
+  capture region X Y W H       Capture an area in screen points
+  text PATH|ID                Read the words in a picture
+  edit ID add KIND            Mark up or redact a picture
+  export ID --out FILE        Write a flattened picture
+  status                      Check the running app and permissions
+  skill                       Read the quick guide
+  describe COMMAND            Look up usage and request names
+  describe                    List every command
+  mcp                         Serve tools over standard input and output
+
+Use --json for machine output or --dry-run to preview changes.
+"""
+
 priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
     let name = args.get(0) ?? ""
     match name {
@@ -75,7 +92,8 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "record" => record_command(args, dry),
         "video" => video_command(args, dry),
-        "--help" | "help" | "describe" => shatter.describe(),
+        "--help" | "help" if args.len() == 1 => "{\"help\":${shatter.quote(QUICK_HELP)}}",
+        "--help" | "help" | "describe" => shatter.describe_topic(std.text.join(args.slice(1, args.len()), " ")),
         "--version" => "{\"version\":\"${shatter.VERSION}\"}",
         _ => usage("Run shatter --help for commands."),
     }
@@ -90,6 +108,10 @@ priv fn print_reply(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
     }
     if !json && !shatter.text(reply, "skill").is_empty() {
         std.sys.Stdio.write_out(shatter.text(reply, "skill")) ?? ()
+        return 0
+    }
+    if !json && !shatter.text(reply, "help").is_empty() {
+        std.sys.Stdio.write_out("${shatter.text(reply, "help")}\n") ?? ()
         return 0
     }
     let output = if json { reply.clone() } else { std.json.format_pretty(reply) ?? reply.clone() }

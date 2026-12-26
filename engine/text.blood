@@ -6,6 +6,7 @@ pub fn picture_request(request: str) -> str needs { World } {
     if id.is_empty() && path != "latest" && !shatter.capture_id(path) {
         if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path or capture ID.") }
         if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this file through the Shatter command.") }
+        if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "No picture at that path. Choose an existing picture file or a capture ID.") }
         return request.clone()
     }
     let meta = capture(if id.is_empty() { path.clone() } else { id.clone() })

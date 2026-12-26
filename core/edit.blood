@@ -90,7 +90,11 @@ priv fn check_fields(m: Map<str, std.json.Value>, kind: str, fields: str, requir
         if !valid { fail EditError { message: "Invalid $kind field $key." } }
     }
     for key in required.split(" ") {
-        if !key.is_empty() && !m.contains(key) { fail EditError { message: "Give $kind a $key." } }
+        if key.is_empty() || m.contains(key) { continue }
+        if kind == "arrow" || kind == "line" {
+            fail EditError { message: "Give $kind x, y, x2 and y2, or use --on-text WORDS for the endpoint. Give both x and y to set its start." }
+        }
+        fail EditError { message: "Give $kind the $key field." }
     }
 }
 

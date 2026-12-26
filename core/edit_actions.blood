@@ -158,6 +158,13 @@ pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
             } else if kind == "line" || kind == "arrow" {
                 copy.insert("x2", std.json.Value.from_i64(b.x + b.w / 2))
                 copy.insert("y2", std.json.Value.from_i64(b.y + b.h / 2))
+                if !copy.contains("x") && !copy.contains("y") {
+                    let span = std.num.max<i64>(32, b.h * 2)
+                    let right = std.num.max<i64>(0, (field(reading, "w").as_i64() ?? 0) - 1)
+                    let start = if b.x >= span { b.x - span } else { std.num.min(right, b.x + b.w + span) }
+                    copy.insert("x", std.json.Value.from_i64(start))
+                    copy.insert("y", std.json.Value.from_i64(b.y + b.h / 2))
+                }
             } else {
                 copy.insert("x", std.json.Value.from_i64(b.x - pad))
                 copy.insert("y", std.json.Value.from_i64(b.y - pad))

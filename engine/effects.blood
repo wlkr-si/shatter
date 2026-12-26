@@ -304,6 +304,7 @@ priv fn preset_package(request: str, import: bool) -> str needs { World } fails 
         let path = shatter.text(request, "path")
         let problem = effect_file(path)?
         if !problem.is_empty() { return problem }
+        if std.sys.Fs.lstat(std.sys.Fs.resolve(path)?)?.len > 17_039_360 { return shatter.refuse("usage", "The package is larger than Shatter imports.") }
         let data = std.sys.Fs.read_regular_bounded(path, 17_039_360)?
         let .Ok(pack) = try std.json.decode<EffectPackage>(data.to_str() ?? "") else {
             return shatter.refuse("usage", "Choose a version 1 Shatter effect package.")

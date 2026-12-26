@@ -4,6 +4,9 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <sys/stat.h>
+#import <sys/mman.h>
+#import <fcntl.h>
+#import <unistd.h>
 
 static NSArray *Kinds(void) {
   return @[@"rect", @"ellipse", @"line", @"arrow", @"pen", @"marker", @"text", @"callout", @"step",
@@ -538,6 +541,8 @@ static NSData *Snapshot(CGContextRef c) {
   return [NSData dataWithBytes:CGBitmapContextGetData(c) length:CGBitmapContextGetBytesPerRow(c) * CGBitmapContextGetHeight(c)];
 }
 
+static CGContextRef spare;
+
 static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **error) {
   static NSString *key;
   static NSData *base, *prefix;
@@ -594,7 +599,13 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **erro
   if (base.length > 96 * 1024 * 1024) target = 0;
   BOOL reuse = prefix && common >= depth && target >= depth;
   NSUInteger start = reuse ? depth : 0;
-  CGContextRef c = Canvas(w, h);
+  CGContextRef c = spare;
+  spare = NULL;
+  if (c && (CGBitmapContextGetWidth(c) != w || CGBitmapContextGetHeight(c) != h)) {
+    CGContextRelease(c);
+    c = NULL;
+  }
+  if (!c) c = Canvas(w, h);
   if (!c) return NULL;
   memcpy(CGBitmapContextGetData(c), (reuse ? prefix : base).bytes, base.length);
   CGFloat unit = MAX(2, round(MIN(w, h) / 200.0));
@@ -622,6 +633,43 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **erro
     [NSGraphicsContext restoreGraphicsState];
     CGContextRelease(c);
   }
+}
+
+static BOOL WriteFrame(NSString *out, NSData *bytes) {
+  static NSString *stamp, *published;
+  NSString *stage = [out stringByAppendingString:@".next"];
+  if (![published isEqual:Stamp(out)] || ![stamp isEqual:Stamp(stage)]) {
+    BOOL swap = [published isEqual:Stamp(out)];
+    if (![bytes writeToFile:swap ? stage : out options:NSDataWritingAtomic error:nil]) return NO;
+    if (swap && renamex_np(stage.fileSystemRepresentation, out.fileSystemRepresentation, RENAME_SWAP)) return NO;
+    stamp = swap ? Stamp(stage) : nil;
+    published = Stamp(out);
+    return YES;
+  }
+  const char *next = stage.fileSystemRepresentation;
+  const char *target = out.fileSystemRepresentation;
+  int fd = open(next, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return NO;
+  struct stat s;
+  BOOL ok = fstat(fd, &s) == 0 && S_ISREG(s.st_mode) && s.st_nlink == 1 && s.st_uid == geteuid();
+  if (ok && s.st_size != bytes.length) ok = ftruncate(fd, bytes.length) == 0;
+  if (ok) {
+    uint8_t *mapped = mmap(NULL, bytes.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    ok = mapped != MAP_FAILED;
+    if (ok) {
+      const uint8_t *pixels = bytes.bytes;
+      for (size_t at = 0; at < bytes.length; at += 16384) {
+        size_t count = MIN(16384, bytes.length - at);
+        if (memcmp(mapped + at, pixels + at, count)) memcpy(mapped + at, pixels + at, count);
+      }
+      munmap(mapped, bytes.length);
+    }
+  }
+  close(fd);
+  if (!ok || renamex_np(next, target, RENAME_SWAP)) return NO;
+  stamp = Stamp(stage);
+  published = Stamp(out);
+  return YES;
 }
 
 static NSDictionary *Render(NSDictionary *input, NSError **error) {
@@ -677,7 +725,17 @@ static NSDictionary *Render(NSDictionary *input, NSError **error) {
     CGImageRelease(image);
   }
   NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
-  BOOL ok = [bytes writeToFile:out options:mode error:error];
+  BOOL ok;
+  if (raw && [input[@"frame"] boolValue] && ![input[@"exclusive"] boolValue] &&
+      [@[@"preview.bgra", @"render.bgra"] containsObject:out.lastPathComponent] &&
+      [path.lastPathComponent hasPrefix:@"original."] && [path.stringByDeletingLastPathComponent isEqual:out.stringByDeletingLastPathComponent]) {
+    @synchronized (lock) {
+      ok = WriteFrame(out, bytes);
+      if (!spare && !edit[@"crop"] && !edit[@"backdrop"] && bytes.length <= 96 * 1024 * 1024) spare = CGContextRetain(c);
+    }
+  } else {
+    ok = [bytes writeToFile:out options:mode error:error];
+  }
   CGContextRelease(c);
   if (!ok) {
     if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");

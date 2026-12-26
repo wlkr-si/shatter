@@ -5,7 +5,7 @@ priv fn optional_document(path: str) -> str needs { std.sys.Fs } fails { std.sys
 }
 
 priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool) -> str needs { World } {
-    let options = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive"
+    let options = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"frame\":${!exclusive && format == "bgra"}"
     if doc.effects.is_empty() {
         return shatter.native.call("render", "{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(doc)},$options}")
     }

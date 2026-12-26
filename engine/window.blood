@@ -457,18 +457,13 @@ priv fn gone_from(door: str) needs { World } {
 priv fn window_lock() -> std.os.Fd needs { World } fails { std.sys.IoError, WindowError } {
     let lock = std.sys.Fs.open("${home()}/run/window.lock", .ReadWriteCreateNoFollow)?
     errdefer { std.sys.Fs.close(move lock) ?? () }
-    let until = std.sys.Clock.now() + 12_000_000_000
-    loop {
-        try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
-            std.sys.IoError { kind, path } => {
-                if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path } }
-                if std.sys.Clock.now() >= until { fail WindowError { code: "timeout", why: "Shatter is still opening or closing its window." } }
-                std.time.sleep(std.time.millis(25))
-                continue
-            }
+    try { wait_exclusive(lock, 12, 25)? } catch {
+        std.sys.IoError { kind, path } => {
+            if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path } }
+            fail WindowError { code: "timeout", why: "Shatter is still opening or closing its window." }
         }
-        return lock
     }
+    lock
 }
 
 priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World } fails { WindowError, std.sys.IoError } {

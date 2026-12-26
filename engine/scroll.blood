@@ -216,17 +216,8 @@ priv fn scroll_view(run: ScrollRun) -> str {
 priv fn scroll_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
     let lock = std.sys.Fs.open("${home()}/run/scroll.lock", .ReadWriteCreateNoFollow)?
     errdefer { std.sys.Fs.close(move lock) ?? () }
-    let until = std.sys.Clock.now() + 11_000_000_000
-    loop {
-        try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
-            std.sys.IoError { kind, path } => {
-                if !(kind is .WouldBlock) || std.sys.Clock.now() >= until { fail std.sys.IoError { kind, path } }
-                std.time.sleep(std.time.millis(10))
-                continue
-            }
-        }
-        return lock
-    }
+    wait_exclusive(lock, 11, 10)?
+    lock
 }
 
 priv fn scroll_value(request: str, key: str, fallback: u64) -> u64 {

@@ -10,21 +10,26 @@ pub fn file_error(kind: std.sys.IoKind) -> str {
     }
 }
 
-pub fn state_lock() -> std.os.Fd needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
-    let lock = std.sys.Fs.open("${home()}/run/state.lock", .ReadWriteCreateNoFollow)?
-    errdefer { std.sys.Fs.close(move lock) ?? () }
-    let until = std.sys.Clock.now() + 1_000_000_000
+priv fn wait_exclusive(lock: std.os.Fd, seconds: u64, retry_ms: i64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
     loop {
         try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
             std.sys.IoError { kind, path } => {
                 if !(kind is .WouldBlock) || std.sys.Clock.now() >= until { fail std.sys.IoError { kind, path } }
-                std.time.sleep(std.time.millis(2))
+                std.time.sleep(std.time.millis(retry_ms))
                 continue
             }
         }
-        if std.sys.Fs.exists(restore_journal())? { fail std.sys.IoError { kind: .WouldBlock, path: restore_journal() } }
-        return lock
+        return
     }
+}
+
+pub fn state_lock() -> std.os.Fd needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open("${home()}/run/state.lock", .ReadWriteCreateNoFollow)?
+    errdefer { std.sys.Fs.close(move lock) ?? () }
+    wait_exclusive(lock, 1, 2)?
+    if std.sys.Fs.exists(restore_journal())? { fail std.sys.IoError { kind: .WouldBlock, path: restore_journal() } }
+    lock
 }
 
 priv fn stage_folder(target: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {

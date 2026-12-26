@@ -18,7 +18,11 @@ pub struct EditHistory {
     pub redo: Vec<str> = []
 }
 
-pub struct EditError { pub code: str = "usage", pub message: str }
+pub struct EditError { pub code: str = "usage", pub message: str, pub wanted: str = "", pub counts: str = "" }
+
+pub fn edit_redacted(doc: EditDocument) -> bool {
+    doc.marks.any { mark => mark_text(mark, "kind") == "redact" && !((mark.get("hidden") ?? .Null).as_bool() ?? false) }
+}
 
 pub fn mark_text(m: Map<str, std.json.Value>, key: str) -> str {
     if m.get_view(key) is .Some(v) { return v.as_str() ?? "" }

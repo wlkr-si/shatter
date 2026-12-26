@@ -60,16 +60,16 @@ Cuts use the original pixel coordinates of the strip, even after other cuts. Ove
 
 `redact`, `pixelate`, `blur`, `spotlight`, `magnify` and `erase` act on the picture and every mark below them.
 
-Instead of numbers, commands may place a mark on words: `{"kind":"redact","on":{"text":"sk-live"}}` covers every match found by reading the picture, and `{"on":{"pattern":"email"}}` covers a known kind: `email`, `phone`, `card`, `key`, `ip`, `url`. The engine turns these into plain marks before saving. An arrow or line points toward the matched words from nearby when its start coordinates are omitted. Set both start coordinates to choose where it starts and have it end at the center of the matched words.
+Instead of numbers, commands may place a mark on words: `{"kind":"redact","on":{"text":"sk-live"}}` covers every match found by reading the picture, and `{"on":{"pattern":"email"}}` covers a known kind: `email`, `phone`, `card`, `key`, `ip`, `url`. Use a comma-separated list such as `email,phone` or `private` for all six kinds. The reply gives a count for each requested kind, including zero. The engine turns matches into plain marks before saving. An arrow or line points toward the matched words from nearby when its start coordinates are omitted. Set both start coordinates to choose where it starts and have it end at the center of the matched words.
 
 
 Edit replies include the capture's `revision`, which increases whenever an edit is saved, including undo and redo. Requests that change edits can pass `if_revision` to refuse a stale change. `edit.show` with `if_revision` returns `unchanged: true` and skips the document when the revision still matches. Undo and redo remember up to 50 changes each and trim older entries to keep the history bounded.
 
 ## Which version leaves the library
 
-An ID requests the saved edit. Text, codes and look use its visible pixels and report `edited:true` for an edited picture. Coordinates refer to the rendered image. History search can still match a private reading indexed before the edit. History hides the source paths and labels for edited captures. Use `history show ID --original` only when the original is wanted.
+An ID requests the saved edit. Text, codes and look use its visible pixels and report `edited:true` for an edited picture. Text also reports `redacted:true` when a solid cover is present. Coordinates refer to the rendered image. History search can still match a private reading indexed before the edit. History hides the source paths and labels for edited captures. Use `history show ID --original` only when the original is wanted.
 
-A replacement preview over a saved edit requires `render ID --edit DOCUMENT --original`. This lets the editor position marks before geometry effects. Export always uses the saved edit. Effects previews append effects to that edit. Updating it replaces the thumbnail, refreshes pins and dismisses the previous toast. A workflow marks earlier results as superseded after editing, so a reading made before a cover cannot appear in the final reply.
+A replacement preview over a saved edit requires `render ID --edit DOCUMENT --original`. This lets the editor position marks before geometry effects. Export always uses the saved edit. Effects previews append effects to that edit. Updating it replaces the thumbnail, refreshes pins and dismisses the previous toast. A workflow checks earlier text against the visible edit. It keeps the reading when the words and requested match boxes agree and supersedes a reading that could reveal covered words.
 
 The path of an original, render, preview or thumbnail in the library means the same as the capture ID once it has an edit. This also holds for links to it and for image marks. Files left in the trash are refused.
 

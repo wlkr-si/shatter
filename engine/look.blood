@@ -138,6 +138,11 @@ pub fn look(request: str) -> str needs { World } {
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
     let result = if !find.is_empty() { shatter.put(shatter.look_boxes(reading, "{\"text\":${shatter.quote(find)}}"), "ocr", "\"estimate\"") }
         else { look_answer(path, frame, reading, size, shatter.flag(request, "text_only")) }
+    if !find.is_empty() && shatter.field(result, "boxes").len() == 0 && shatter.text(result, "error").is_empty() {
+        let miss = shatter.text_miss(reading, find)
+        if shatter.flag(input, "edited") { return shatter.put(miss, "edited", "true") }
+        return miss
+    }
     if shatter.flag(input, "edited") { return shatter.put(result, "edited", "true") }
     result
 }

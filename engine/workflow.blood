@@ -296,12 +296,27 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
     std.json.encode(obj.finish())
 }
 
+priv fn refresh_workflow_read(previous: str, request: str, edited: str) -> str needs { World } {
+    let source = shatter.text(previous, "id")
+    if source.is_empty() || edited.is_empty() { return "" }
+    if source != edited { return previous.clone() }
+    let reread = shatter.put(shatter.put_text(request, "id", source), "dry", "true")
+    let visible = read_text(reread)
+    if !shatter.text(visible, "error").is_empty() || shatter.text(previous, "text") != shatter.text(visible, "text") { return "" }
+    for key in ["w", "h", "boxes", "counts"] {
+        if shatter.field(previous, key).encode() != shatter.field(visible, key).encode() { return "" }
+    }
+    let refreshed = shatter.put_text(visible, "ask", "text.read")
+    shatter.put(refreshed, "changed", "${shatter.flag(previous, "changed")}")
+}
+
 priv fn after_ingest(name: str, doc: str, initial: str) -> str needs { World } {
     let meta = initial.clone()
     let id = shatter.text(meta, "id")
     workflow_use(id, 1)
     defer { workflow_use(id, -1) }
     let results: Vec<str> = []
+    let requests: Vec<str> = []
     let url = ""
     let changed = shatter.flag(initial, "changed")
     let saved_here = ""
@@ -311,14 +326,14 @@ priv fn after_ingest(name: str, doc: str, initial: str) -> str needs { World } {
         let op = shatter.text(item, "ask")
         if !shatter.workflow_match(item, meta, url) {
             results.push("{\"ask\":${shatter.quote(op)},\"skipped\":true}")
+            requests.push("")
             continue
         }
+        let request = if op == "program" { "" } else { workflow_request(item, meta, url) }
         let reply = if start.elapsed_ns() > 50_000_000_000 { shatter.refuse("timeout", "The workflow ran out of time.") }
-        else if op == "program" { run_program(item, meta) }
-        else {
-            let request = workflow_request(item, meta, url)
-            if !shatter.text(request, "error").is_empty() { request } else { answer(request) }
-        }
+            else if op == "program" { run_program(item, meta) }
+            else if !shatter.text(request, "error").is_empty() { request.clone() }
+            else { answer(request) }
         if !shatter.text(reply, "error").is_empty() {
             let failure = shatter.put(shatter.put(reply, "id", shatter.quote(id)), "step", "${results.len()+1}")
             return shatter.put(shatter.put(failure, "changed", "${changed || shatter.flag(reply, "changed")}"), "results", "[${std.text.join(results, ",")}]")
@@ -330,14 +345,23 @@ priv fn after_ingest(name: str, doc: str, initial: str) -> str needs { World } {
         }
         if (op == "edit" || op.starts_with("edit.") || op == "effect.add") && shatter.flag(reply, "changed") {
             saved_here = ""
-            for previous in mut results {
-                if shatter.flag(previous, "skipped") { continue }
-                let verb = shatter.field(previous, "ask").encode()
-                previous = "{\"ask\":$verb,\"changed\":${shatter.flag(previous, "changed")},\"superseded\":true}"
+            let edited = shatter.text(reply, "id")
+            for i in 0..results.len() {
+                let previous = results[i]
+                if shatter.flag(previous, "skipped") || shatter.flag(previous, "superseded") { continue }
+                let verb = shatter.text(previous, "ask")
+                let refreshed = if verb == "text.read" && start.elapsed_ns() < 50_000_000_000 {
+                    refresh_workflow_read(previous, requests[i], edited)
+                } else { "" }
+                let value = if !refreshed.is_empty() { refreshed } else {
+                    "{\"ask\":${shatter.quote(verb)},\"changed\":${shatter.flag(previous, "changed")},\"superseded\":true}"
+                }
+                let _ = results.replace(i, value) ?? ""
             }
         }
         if op == "history.tag" { meta = capture(id) }
         changed = changed || shatter.flag(reply, "changed")
+        requests.push(request.clone())
         results.push(shatter.put(reply, "ask", shatter.quote(op)))
     }
     let final = shatter.put(shatter.put(initial, "workflow_name", shatter.quote(name)), "changed", "$changed")

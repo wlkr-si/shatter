@@ -13,11 +13,11 @@ priv fn prepare_issue(request: str) -> str {
             "rect" => value.is_object(),
             "path" | "out" => text.starts_with("/"),
             "app" | "arrow" | "step" => !text.trim().is_empty(),
-            "redact" => shatter.text_pattern(text),
+            "redact" => !shatter.text_patterns(text).is_empty(),
             _ => return "Unknown prepare field $key.",
         }
         if !valid {
-            if key == "redact" { return "Choose email, phone, card, key, ip or url for --redact." }
+            if key == "redact" { return "Choose private or comma-separated email, phone, card, key, ip and url for --redact." }
             return "Invalid prepare field $key. See shatter describe prepare."
         }
         if key == "path" || key == "app" || key == "rect" { sources += 1 }
@@ -39,7 +39,7 @@ priv fn prepare_source(request: str, dry: bool) -> str needs { World } {
     capture_still(shatter.put(shatter.put(capture, "kind", r#""region""#), "rect", shatter.field(request, "rect").encode()))
 }
 
-priv fn prepare_marks(request: str, reading: str) -> shatter.EditDocument fails { shatter.EditError } {
+priv fn prepare_marks(request: str, reading: str) -> (shatter.EditDocument, str) fails { shatter.EditError } {
     let doc = shatter.EditDocument {}
     for kind in ["arrow", "step", "redact"] {
         let value = shatter.field(request, kind)
@@ -51,8 +51,8 @@ priv fn prepare_marks(request: str, reading: str) -> shatter.EditDocument fails 
         mark.insert("on", on.finish())
         doc.marks.push(mark)
     }
-    shatter.edit_place(mut doc, reading)?
-    doc
+    let counts = shatter.edit_place(mut doc, reading)?
+    (doc, counts)
 }
 
 priv fn prepare_failure(reply: str, id: str, stage: str) -> str {
@@ -75,8 +75,12 @@ pub fn prepare(request: str) -> str needs { World } {
     let encoded_id = shatter.quote(id)
     let reading = read_text("{\"ask\":\"text.read\",\"id\":$encoded_id,\"accurate\":true}")
     if !shatter.text(reading, "error").is_empty() { return prepare_failure(reading, id, "read") }
-    let doc = try { prepare_marks(request, reading)? } catch {
-        shatter.EditError { code, message } => return prepare_failure(shatter.refuse(code, message), id, "mark"),
+    let (doc, counts) = try { prepare_marks(request, reading)? } catch {
+        shatter.EditError { code, message, wanted, counts } => {
+            let reply = if wanted.is_empty() { shatter.refuse(code, message) } else { shatter.text_miss(reading, wanted) }
+            if counts != "null" && !counts.is_empty() { reply = shatter.put(reply, "counts", counts) }
+            return prepare_failure(reply, id, "mark")
+        },
     }
     let revision = 0
     if !doc.marks.is_empty() {
@@ -88,6 +92,7 @@ pub fn prepare(request: str) -> str needs { World } {
     if !shatter.text(output, "error").is_empty() { return prepare_failure(output, id, "export") }
     let redactions = doc.marks.filter { mark => shatter.mark_text(mark, "kind") == "redact" }.len()
     let facts = shatter.put(shatter.put(output, "marks", "${doc.marks.len()}"), "redactions", "$redactions")
+    if !counts.is_empty() { facts = shatter.put(facts, "counts", counts) }
     let visible = if doc.marks.is_empty() { reading.clone() } else { read_text("{\"ask\":\"text.read\",\"path\":$path,\"accurate\":true}") }
     if !shatter.text(visible, "error").is_empty() {
         return shatter.put(facts, "text_error", visible)

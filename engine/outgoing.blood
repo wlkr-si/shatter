@@ -47,7 +47,8 @@ pub fn picture_request(request: str) -> str needs { World } {
     let source = shatter.text(file, "path")
     if shatter.video_path(source) { return shatter.refuse("usage", "Choose a picture or export a video frame.") }
     let input = shatter.put(shatter.put(request, "path", shatter.quote(source)), "id", shatter.field(file, "id").encode())
-    shatter.put(input, "edited", shatter.field(file, "edited").encode())
+    input = shatter.put(input, "edited", shatter.field(file, "edited").encode())
+    shatter.put(input, "redacted", "${shatter.flag(file, "redacted")}")
 }
 
 priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {

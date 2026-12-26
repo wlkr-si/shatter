@@ -13,7 +13,8 @@ priv fn outside_ask(name: str) -> bool {
 }
 
 pub fn mark_outside(name: str, reply: str) -> str {
-    if !outside_ask(name) || !reply.starts_with("{\"") { return reply.clone() }
-    if !name.starts_with("share") && !name.starts_with("uploader") && !reply_text(reply, "error").is_empty() { return reply.clone() }
+    let suggestion = !field(reply, "closest").is_null()
+    if !(outside_ask(name) || suggestion) || !reply.starts_with("{\"") { return reply.clone() }
+    if !suggestion && !name.starts_with("share") && !name.starts_with("uploader") && !reply_text(reply, "error").is_empty() { return reply.clone() }
     "{\"outside\":${quote(OUTSIDE)},${reply[1..reply.len()]}"
 }

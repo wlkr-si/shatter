@@ -135,7 +135,8 @@ priv fn trim_stack(mut stack: Vec<str>) {
     if start > 0 { stack = stack.slice(start, stack.len()) }
 }
 
-pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
+pub fn edit_place(mut doc: EditDocument, reading: str) -> str fails { EditError } {
+    let counts: Map<str, u64> = Map.new()
     let placed: Vec<Map<str, std.json.Value>> = []
     let picture = std.json.Value.parse(reading) ?? .Null
     let right = std.num.max<i64>(0, ((picture.get("w") ?? .Null).as_i64() ?? 0) - 1)
@@ -150,7 +151,16 @@ pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
         if !text(matches, "error").is_empty() { fail EditError { message: text(matches, "error") } }
         let boxes = std.json.decode<Vec<PickBox>>(std.json.encode(field(matches, "boxes"))) ?? []
         let kind = mark_text(m, "kind")
-        if boxes.is_empty() { fail EditError { code: "not-found", message: "No words matched the $kind mark. Check the picture with shatter text --accurate." } }
+        let tally = field(matches, "counts")
+        if tally is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let key = keys[i]
+                counts.insert(key.clone(), (counts.get(key) ?? 0) + (values[i].as_u64() ?? 0))
+            }
+        }
+        if boxes.is_empty() && tally.len() < 2 {
+            fail EditError { code: "not-found", message: "No matches for the $kind mark.", wanted: text(on.encode(), "text"), counts: tally.encode() }
+        }
         for i in 0..boxes.len() {
             let copy = m.clone()
             let _ = copy.remove("on")
@@ -185,4 +195,5 @@ pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
         }
     }
     doc.marks = placed
+    if counts.is_empty() { "" } else { std.json.encode(counts) }
 }

@@ -51,15 +51,32 @@ static uint64_t Keep(NSData *data) {
 
 void ShatterRegister(NSString *name, ShatterOp op) { ops[name] = op; }
 
+static NSError *NativeFailure(void) {
+  return ShatterRefusal(@"failed", @"The native operation could not finish.");
+}
+
+static BOOL Perform(dispatch_block_t work) {
+  @try {
+    work();
+    return YES;
+  } @catch (NSException *exception) {
+    return NO;
+  }
+}
+
+BOOL ShatterMain(dispatch_block_t work) {
+  if (NSThread.isMainThread) return Perform(work);
+  __block BOOL ok;
+  dispatch_sync(dispatch_get_main_queue(), ^{ ok = Perform(work); });
+  return ok;
+}
+
 void ShatterRegisterMain(NSString *name, ShatterOp op) {
   ops[name] = ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    if (NSThread.isMainThread) return op(input, error);
     __block NSDictionary *answer = nil;
     __block NSError *refusal = nil;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      answer = op(input, &refusal);
-    });
-    if (error) *error = refusal;
+    if (!ShatterMain(^{ answer = op(input, &refusal); })) refusal = NativeFailure();
+    *error = refusal;
     return answer;
   };
 }
@@ -92,7 +109,7 @@ uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, 
     @try {
       answer = run(input, &error);
     } @catch (NSException *trouble) {
-      error = ShatterRefusal(@"failed", trouble.reason ?: trouble.name);
+      error = NativeFailure();
       answer = nil;
     }
     if (answer) return Keep(Encode(answer));

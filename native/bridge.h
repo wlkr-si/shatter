@@ -7,6 +7,7 @@ typedef NSDictionary *_Nullable (^ShatterOp)(NSDictionary *input, ShatterError e
 
 void ShatterRegister(NSString *name, ShatterOp op);
 void ShatterRegisterMain(NSString *name, ShatterOp op);
+BOOL ShatterMain(dispatch_block_t work);
 void ShatterEmit(NSString *event, NSDictionary *detail);
 NSError *ShatterRefusal(NSString *code, NSString *message);
 

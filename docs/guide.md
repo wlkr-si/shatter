@@ -45,7 +45,7 @@ Choose Text from the capture menu to read words in an area. If a word is missed,
 
 Choose Record from the capture menu or use the recording shortcut after setting one. Select a display, window or area. Recording is saved in the Library when you stop it. The command can also make a GIF or a sample movie from generated frames. System audio and microphone recording are optional. The video render command can add edits and write a finished MP4.
 
-The video page is still being built.
+Open a recording in the Library to finish it: trim or cut, speed up a part, add zooms that follow clicks, cover an area for a stretch of time, and put a backdrop behind it. The Demo and Pull request buttons do the usual set at once. The original stays unchanged.
 
 ## Scrolling pages
 
@@ -81,4 +81,4 @@ Make a backup with `shatter backup make FILE --captures --originals` to keep cap
 
 ## macOS dialogs
 
-The first capture may show “Shatter needs Screen Recording access to capture.” Press **Open System Settings**, turn on Shatter under Screen Recording, then return to Shatter. macOS 27.3 can also show a second dialog asking to bypass the private window picker and access the screen and audio directly. It can appear once for each separate app copy. The project has no recorded safe button choice for that dialog. Stop there and decide before pressing either button. Development copies should use sample files and generated frames. See [the picker dialog note](../wiki/macos-picker-dialog.md).
+The first capture may show “Shatter needs Screen Recording access to capture.” Press **Open System Settings**, turn on Shatter under Screen Recording, then return to Shatter. macOS 27.3 can also show a second dialog asking to bypass the private window picker and access the screen and audio directly. Press **Allow** if you want Shatter to capture the screen; it is asking for what you already turned on. macOS asks once for the installed app and again now and then. An older dialog titled "Screen Recording" with a **Deny** button may still be open from before you turned Shatter on: do not press Deny there. See [the picker dialog note](../wiki/macos-picker-dialog.md).

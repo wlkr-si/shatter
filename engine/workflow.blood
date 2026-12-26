@@ -46,8 +46,13 @@ pub fn file_action(request: str) -> str needs { World } {
     try { save_file(request, meta)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
-priv fn process_file(program: str, move args: Vec<str>, seconds: u64) -> str needs { std.sys.Process } {
-    let command = std.sys.Command { program: program.clone(), args, cwd: "/", env: .Some(["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]), stdout: .Null, stderr: .Null, timeout_ns: seconds * 1_000_000_000 }
+priv fn process_file(program: str, move args: Vec<str>, seconds: u64) -> str needs { std.sys.Process, std.sys.Env } {
+    let env: Vec<str> = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
+    for key in ["HOME", "USER", "LANG", "TMPDIR"] {
+        if std.sys.Env.var_non_empty(key) is .Some(value) { env.push("$key=$value") }
+        else if key == "LANG" { env.push("LANG=en_US.UTF-8") }
+    }
+    let command = std.sys.Command { program: program.clone(), args, cwd: "/", env: .Some(env), stdout: .Null, stderr: .Null, timeout_ns: seconds * 1_000_000_000 }
     let result = std.sys.Process.run_status(command) catch {
         std.sys.IoError { kind: .TimedOut, .. } => return shatter.refuse("timeout", "The program exceeded its time limit."),
         std.sys.IoError { .. } => return shatter.refuse("failed", "Check the program path and executable permission."),
@@ -116,8 +121,13 @@ priv fn workflow_read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoE
     std.sys.Fs.read_regular_bounded_nofollow(path, 262144)?.to_str() ?? ""
 }
 
+priv fn permission_refusal(doc: str) -> str {
+    let result = shatter.refuse("refused", "Review workflow show and approve this version with workflow allow NAME --yes. ${shatter.PROGRAM_NOTICE}")
+    shatter.put(result, "requires_approval", std.json.encode(shatter.workflow_approvals(doc)))
+}
+
 priv fn permitted(name: str, doc: str) -> bool needs { World } {
-    !shatter.workflow_program(doc) || (workflow_read("${home()}/.program-$name") ?? "") == doc
+    shatter.workflow_approvals(doc).is_empty() || (workflow_read("${home()}/.approved-$name") ?? "") == doc
 }
 
 priv fn workflow_names() -> Vec<str> needs { World } fails { std.sys.IoError } {
@@ -174,7 +184,7 @@ priv fn workflow_update(request: str, name: str, op: str) -> str needs { World }
         let issue = shatter.workflow_issue(doc)
         if !issue.is_empty() { return shatter.refuse("usage", issue) }
     }
-    if allow && !shatter.flag(request, "yes") { return shatter.refuse("refused", "Review workflow show, then approve this version with --yes.") }
+    if allow && !shatter.flag(request, "yes") { return permission_refusal(doc) }
     let changed = if allow { !permitted(name, doc) } else if remove { exists } else { set && doc != old }
     if (changed || check) && !allow {
         let base = base_keys(stored_settings()?)
@@ -188,15 +198,17 @@ priv fn workflow_update(request: str, name: str, op: str) -> str needs { World }
                 if !shatter.text(applied, "error").is_empty() { return applied }
             }
             errdefer { if before != keys { let _ = apply_keys(before, false) } }
-            let permit = "${home()}/.program-$name"
+            let permit = "${home()}/.approved-$name"
             if std.sys.Fs.exists(permit)? { std.sys.Fs.remove(permit)? }
             if remove { std.sys.Fs.rename(path, "${home()}/trash/workflow-${std.sys.Clock.now()}-$name.json")? }
             else { std.sys.Fs.write_atomic(path, doc)? }
         }
     }
-    if allow && changed && !dry { std.sys.Fs.write_atomic("${home()}/.program-$name", doc)? }
+    if allow && changed && !dry { std.sys.Fs.write_atomic("${home()}/.approved-$name", doc)? }
     let reply = "{\"name\":${shatter.quote(name)},\"changed\":${changed && !dry},\"dry\":$dry}"
     if remove { return reply }
+    reply = shatter.put(reply, "requires_approval", std.json.encode(shatter.workflow_approvals(doc)))
+    if allow { reply = shatter.put(reply, "notice", shatter.quote(shatter.PROGRAM_NOTICE)) }
     shatter.put(shatter.put(shatter.put(reply, "workflow", doc), "valid", "true"), "allowed", "${permitted(name, doc)}")
 }
 
@@ -303,7 +315,7 @@ priv fn workflow_do(request: str) -> str needs { World } fails { std.sys.IoError
         let doc = workflow_read(workflow_path(name))?
         let issue = shatter.workflow_issue(doc)
         if !issue.is_empty() { return shatter.refuse("usage", issue) }
-        if !permitted(name, doc) { return shatter.refuse("refused", "Review the program in workflow show and use workflow allow NAME --yes first.") }
+        if !permitted(name, doc) { return permission_refusal(doc) }
         let initial = workflow_source(request, doc)
         if !shatter.text(initial, "error").is_empty() { return initial }
         if shatter.flag(request, "dry") {

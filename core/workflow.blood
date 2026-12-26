@@ -12,9 +12,25 @@ pub fn workflow_steps(doc: str) -> Vec<std.json.Value> {
     std.json.decode<Vec<std.json.Value>>(std.json.encode(field(doc, "steps"))) ?? []
 }
 
-pub fn workflow_program(doc: str) -> bool {
-    for step in workflow_steps(doc) { if (step.get("ask") ?? .Null).as_str() == .Some("program") { return true } }
-    false
+pub const PROGRAM_NOTICE: str = "Programs run by Shatter can use Shatter’s screen recording permission."
+
+pub fn workflow_approvals(doc: str) -> Vec<str> {
+    let reasons: Vec<str> = []
+    let steps = workflow_steps(doc)
+    for i in 0..steps.len() {
+        let step = steps[i]
+        let op = (step.get("ask") ?? .Null).as_str() ?? ""
+        let local = match op {
+            "edit" | "edit.add" | "edit.apply" | "edit.show" | "edit.kinds" | "edit.move" | "edit.set" | "edit.remove" | "edit.order" | "edit.crop" | "edit.undo" | "edit.redo" | "edit.reset" => true,
+            "effects.list" | "effects.apply" | "effect.add" | "effect.list" | "render" | "save" | "export" | "image.convert" | "image.thumb" => true,
+            "copy.path" | "copy.folder" | "clipboard.write" | "pin.open" | "history.tag" | "reveal" => true,
+            "history.show" | "history.list" | "history.search" | "text.read" | "codes.read" | "image.info" | "video.info" | "name.preview" | "status" | "describe" => true,
+            "open" => (step.get("path") ?? .Null).is_null() && (step.get("id") ?? .Null).is_null(),
+            _ => false,
+        }
+        if !local { reasons.push("${i+1}. $op") }
+    }
+    reasons
 }
 
 priv fn program_issue(step: str) -> str {
@@ -56,6 +72,7 @@ pub fn workflow_issue(doc: str) -> str {
             if !unique.insert(key.clone()) { return "Give each step field once." }
             if key == "workflow" || key == "dry" { return "Leave $key out of steps." }
         }
+        if op == "trash.empty" || op == "down" || op == "up" || op == "restart" || op == "serve" || op.starts_with("install") || op.starts_with("uninstall") { return "Workflows cannot manage the app or empty trash." }
         if op.is_empty() || op.starts_with("workflow.") || op.starts_with("watch.") || op == "keys.press" || op == "tray.press" || op == "native" {
             return "Give each step a non-recursive engine request."
         }

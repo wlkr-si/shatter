@@ -45,6 +45,25 @@ priv fn watch_active(w: WatchFolder) -> bool needs { World } {
     info.kind is .Dir && watch_key(info) == w.identity
 }
 
+priv fn watch_failure(info: std.sys.Stat) -> str needs { World } {
+    let path = "${watch_marker(watch_key(info))}.failed"
+    let data = read_json(path) ?? ""
+    if (shatter.field(data, "size").as_u64() ?? 0) != info.len || (shatter.field(data, "mtime").as_i64() ?? 0) != info.modified.ns { return "" }
+    data
+}
+
+priv fn watch_failures(w: WatchFolder) -> str needs { World } {
+    let rows: Vec<str> = []
+    if watch_active(w) {
+        for file in watch_files(w.folder) ?? [] {
+            let .Ok(info) = try std.sys.Fs.lstat(file) else { continue }
+            let data = watch_failure(info)
+            if !data.is_empty() { rows.push(data) }
+        }
+    }
+    "[${std.text.join(rows, ",")}]"
+}
+
 priv fn watch_update(request: str) -> str needs { World } fails { std.sys.IoError } {
     let op = shatter.text(request, "ask")
     let dry = shatter.flag(request, "dry")
@@ -54,7 +73,7 @@ priv fn watch_update(request: str) -> str needs { World } fails { std.sys.IoErro
         let rows: Vec<str> = []
         for w in watch_config()? {
             let last = read_json("${home()}/run/watch-${w.identity}.json") ?? "{}"
-            rows.push("{\"folder\":${shatter.quote(w.folder)},\"workflow\":${shatter.quote(w.workflow)},\"active\":${watch_active(w)},\"last\":$last}")
+            rows.push("{\"folder\":${shatter.quote(w.folder)},\"workflow\":${shatter.quote(w.workflow)},\"active\":${watch_active(w)},\"failed\":${watch_failures(w)},\"last\":$last}")
         }
         return "{\"items\":[${std.text.join(rows, ",")}]}"
     }
@@ -75,7 +94,7 @@ priv fn watch_update(request: str) -> str needs { World } fails { std.sys.IoErro
         let doc = workflow_read(workflow_path(name))?
         let issue = shatter.workflow_issue(doc)
         if !issue.is_empty() { return shatter.refuse("usage", issue) }
-        if !permitted(name, doc) { return shatter.refuse("refused", "Review and allow the workflow before watching a folder.") }
+        if !permitted(name, doc) { return permission_refusal(doc) }
         let info = std.sys.Fs.lstat(path)?
         if !(info.kind is .Dir) { return shatter.refuse("usage", "Choose a folder.") }
         identity = watch_key(info)
@@ -121,7 +140,7 @@ priv fn watch_once(w: WatchFolder, previous: Map<str, std.sys.Stat>, mut next: M
         if skipped.contains(key) || std.sys.Fs.exists(watch_marker(key))? { continue }
         next.insert(file.clone(), info)
         let .Some(prior) = previous.lookup(file) else { continue }
-        if info != prior || !watch_active(w) { continue }
+        if info != prior || !watch_failure(info).is_empty() || !watch_active(w) { continue }
         let still = for entry in watch_config()? { if entry.identity == w.identity && entry.workflow == w.workflow { break true } } else { false }
         if !still { return }
         let input = "{\"source\":\"watch\",\"workflow\":${shatter.quote(w.workflow)},\"watch_key\":${shatter.quote(key)},\"watch_time\":${info.modified.ns},\"watch_size\":${info.len}}"
@@ -138,7 +157,13 @@ priv fn watch_once(w: WatchFolder, previous: Map<str, std.sys.Stat>, mut next: M
                 }
             }
         }
-        let receipt = "{\"id\":${shatter.quote(id)},\"code\":${shatter.quote(code)},\"name\":${shatter.quote(shatter.text(result, "name"))}}"
+        let parts = file.split("/")
+        let label = shatter.quote(parts[parts.len() - 1])
+        let failure = "${watch_marker(key)}.failed"
+        if !code.is_empty() {
+            std.sys.Fs.write_atomic(failure, "{\"code\":${shatter.quote(code)},\"name\":$label,\"size\":${info.len},\"mtime\":${info.modified.ns}}")?
+        } else if std.sys.Fs.exists(failure)? { std.sys.Fs.remove(failure)? }
+        let receipt = "{\"id\":${shatter.quote(id)},\"code\":${shatter.quote(code)},\"name\":$label}"
         if (read_json(status) ?? "") != receipt {
             std.sys.Fs.write_atomic(status, receipt)?
             note("watch", if code.is_empty() { "ok" } else { code.clone() })

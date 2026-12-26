@@ -5,3 +5,4 @@
 - 2026-12-25 21:33 T3 gives workers a checkout only for this thread's project, so Shatter was added to the HQ project's tracked folders for the night. Set it back to none at the end.
 - 2026-12-25 21:45 Shane allowed Screen Recording for si.wlkr.shatter. ScreenCaptureKit lists one display and twelve windows from the signed app. This replaces the 21:30 note.
 - 2026-12-25 22:30 The first agent trial proved capture through MCP and local sharing. Added targeted help, one-command preparation and a compact OCR option. See first-trial.md for counts and gaps.
+- 2026-12-25 — #21 routes capture output through outgoing, reads the visible words and keeps original search data private. Replacement previews and original source details require an explicit request.

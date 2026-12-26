@@ -88,20 +88,20 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
         out = "$dir/$name.$format"
     } else if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
     if shatter.flag(request, "dry") { return "{\"dry\":true,\"changed\":false,\"path\":${shatter.quote(out)}}" }
-    let committed = !external && format == "png" && shatter.field(request, "edit").is_null()
-    let stage = if committed { "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.png" } else { out.clone() }
-    defer { if committed { std.sys.Fs.remove(stage) ?? () } }
-    let result = edit_render(item.original, doc, stage, format, quality, external)
+    let stage = "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.$format"
+    defer { std.sys.Fs.remove(stage) ?? () }
+    let result = edit_render(item.original, doc, stage, format, quality, true)
     if !shatter.text(result, "error").is_empty() { return result }
-    if committed {
+    {
         let lock = state_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
         if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document("$dir/edit.json")? != saved {
             return shatter.refuse("conflict", "The edit changed while rendering. Read it again.")
         }
-        std.sys.Fs.rename(stage, out)?
-        result = shatter.put(shatter.put(result, "path", shatter.quote(out)), "out", shatter.quote(out))
+        if !external { std.sys.Fs.rename(stage, out)? }
     }
+    if external { let _ = std.sys.Fs.copy_file_with(stage, out, std.sys.CopyOptions { overwrite: .FailIfExists })? }
+    result = shatter.put(shatter.put(result, "path", shatter.quote(out)), "out", shatter.quote(out))
     shatter.put(shatter.put(result, "id", shatter.quote(item.id)), "changed", "true")
 }
 
@@ -142,6 +142,13 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
                 return shatter.refuse("refused", "Render the saved edit or use render --edit with --original to replace it in a preview.")
             }
             doc = shatter.edit_decode(std.json.encode(shatter.field(request, "edit")))?
+        }
+        if !shatter.field(request, "append_effects").is_null() {
+            if shatter.text(request, "out").is_empty() { return shatter.refuse("usage", "Give a new path for the effects preview.") }
+            let .Ok(effects) = try std.json.decode<Vec<Map<str, std.json.Value>>>(shatter.field(request, "append_effects").encode()) else {
+                return shatter.refuse("usage", "Give an array of effects.")
+            }
+            doc.effects.append_move(move effects)
         }
         prepare_edit(mut doc, mut history, item)?
         let problem = edit_assets(mut doc, dir, .Render)?
@@ -194,7 +201,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         std.sys.Fs.rename(stage, "$dir/render.png")?
         errdefer { std.sys.Fs.remove("$dir/render.png") ?? () }
         std.sys.Fs.rename(thumb, "$dir/thumb.jpg")?
-        for format in ["png", "jpeg", "heic", "bgra", "tiff"] {
+        for format in ["png", "jpeg", "heic", "bgra", "bgra.next", "tiff"] {
             std.sys.Fs.remove("$dir/preview.$format") ?? ()
             if format != "png" { std.sys.Fs.remove("$dir/render.$format") ?? () }
         }

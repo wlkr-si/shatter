@@ -56,3 +56,11 @@ Instead of numbers, commands may place a mark on words: `{"kind":"redact","on":{
 
 
 Edit replies include the capture's `revision`, which increases whenever an edit is saved, including undo and redo. Requests that change edits can pass `if_revision` to refuse a stale change. `edit.show` with `if_revision` returns `unchanged: true` and skips the document when the revision still matches. Undo and redo remember up to 50 changes each and trim older entries to keep the history bounded.
+
+## Which version leaves the library
+
+An ID requests the saved edit. Text, codes and look use its visible pixels and report `edited:true` for an edited picture. Coordinates refer to the rendered image. History search can still match a private reading indexed before the edit. History hides the source paths and labels for edited captures. Use `history show ID --original` only when the original is wanted.
+
+A replacement preview over a saved edit requires `render ID --edit DOCUMENT --original`. This lets the editor position marks before geometry effects. Export always uses the saved edit. Effects previews append effects to that edit. Updating it replaces the thumbnail, refreshes pins and dismisses the previous toast. A workflow marks earlier results as superseded after editing, so a reading made before a cover cannot appear in the final reply.
+
+Copies already sent or saved before an edit remain separate files. Request the capture by ID for the latest version.

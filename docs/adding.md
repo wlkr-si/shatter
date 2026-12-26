@@ -22,3 +22,11 @@ Read a setting with `setting_value("save_folder").as_str() ?? ""` in the engine.
 Send file arguments through `ask(request)` in `cli/main.blood`. It calls `staged_ask(request, patience_ns)` in `cli/stage.blood`. Give inputs absolute paths in `path`, `from`, `file`, `input_path`, `value_path`, `paths`, `files`, `images`, `inputs`, `left`, `right` or `background`, and give one destination as `out`. The helper also visits image paths in mark, marks, edit, layers and effects. Extend `input_key` in `core/paths.blood` for new file fields. Leave IDs and latest alone.
 
 For a guarded folder the command clones the selected input to a private directory in run/inbox, retaining the basename. Write outputs to the supplied out and return only when done. The command publishes from run/outbox without overwriting an existing file, and replaces temporary names in the reply. Persistent assets must be copied into the capture folder before replying. The next launch sweeps abandoned transfers and unfinished imports.
+
+## Sending a capture out
+
+Call `outgoing(id, options)` in the engine. Give it a JSON object such as `{}` for a current render or `{"out":"/absolute/new.png"}` for a file. Check the refusal before using `path`. The same call takes `dry`, `if_revision`, `format` and `quality` for pictures. Movies without edits export to MP4. Shatter refuses movies with edits until it can apply them to every frame.
+
+Use `picture_request(request)` for commands accepting a single picture ID, latest or a caller-selected file. Keep the ID through the last step, including in a drag promise. An absolute path means that exact file. Never substitute an original, a saved copy, a cached thumbnail or the private search index for a failed render. Use a neutral filename and leave the source title and metadata out of outgoing files.
+
+Use `run/outbox/transfer-...` for temporary output. Remove the file on return. The next resident start also sweeps that prefix after an interruption.

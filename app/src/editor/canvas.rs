@@ -309,7 +309,14 @@ fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
     let b = f.bounds(m);
     let rotation = Rotation::new(m, b);
     let map = |p| f.map(rotation.apply(p));
-    let color = rune::hex(field(m, "color")).unwrap_or(k.focus);
+    let color = rune::hex(field(m, "color")).unwrap_or_else(|| {
+        rune::hex(match kind(m) {
+            "marker" => "#FFE600",
+            "redact" | "cursor" => "#000000",
+            _ => "#FF3B30",
+        })
+        .unwrap()
+    });
     let width = (n(m, "width") * f.scale).max(1.5);
     let [x, y, w, h] = b.rect();
     if m["points"].is_array() {

@@ -29,6 +29,9 @@ pub struct Movie {
     removed: bool,
     updating: bool,
     player: Player,
+    volume: f32,
+    unmuted: f32,
+    full: bool,
     strip: Thumbnails,
     frames: usize,
     length: f64,
@@ -46,6 +49,14 @@ impl Movie {
     }
     pub fn has_form(&self) -> bool {
         self.export.is_some() || self.label.is_some()
+    }
+    fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0., 1.);
+        if self.volume > 0. {
+            self.unmuted = self.volume
+        }
+        self.player.set_volume(self.volume);
+        self.player.set_muted(self.volume == 0. || rune::is_headless())
     }
     fn toggle(&mut self) {
         if self.player.is_playing() {
@@ -176,7 +187,12 @@ impl Window {
                 s.library.selected = Some(meta.clone());
                 let source = MediaSource::File(path.clone().into());
                 let player = Player::new(source.clone());
-                player.set_muted(true);
+                let prior = s.movie.as_ref().filter(|v| v.state["id"] == state["id"]);
+                let volume = prior.map_or(0., |v| v.volume);
+                let unmuted = prior.map_or(0.5, |v| v.unmuted);
+                let full = prior.is_some_and(|v| v.full);
+                player.set_volume(volume);
+                player.set_muted(volume == 0. || rune::is_headless());
                 if at > 0. {
                     player.seek(at)
                 }
@@ -188,6 +204,9 @@ impl Window {
                 s.movie = Some(Movie {
                     path,
                     player,
+                    volume,
+                    unmuted,
+                    full,
                     strip: request.start(),
                     frames: 0,
                     length,
@@ -299,6 +318,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == " " => v.toggle(),
         Key::Left => v.seek(v.at - v.step),
         Key::Right => v.seek(v.at + v.step),
+        Key::Escape if v.full => v.full = false,
         Key::Escape if v.tool.is_empty() && v.label.is_none() && v.drawing.is_none() && v.selected.is_empty() && v.export.is_none() => {
             tx.unclipped_flights();
             s.library.restore_scroll(tx);

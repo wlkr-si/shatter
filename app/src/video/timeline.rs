@@ -381,7 +381,7 @@ fn stage(v: &Movie, k: Look, id: &str) -> El {
         };
         stage = stage.child(canvas(shape).absolute(0., 0.).w_full().h_full().a11y_hidden())
     }
-    stage.on_drag(draw)
+    if v.full { stage } else { stage.on_drag(draw) }
 }
 
 fn lanes(v: &Movie, k: Look, w: f32) -> El {
@@ -443,17 +443,60 @@ fn add_label(s: &mut Window, tx: &mut Tx) {
     s.movie_request(json!({"action":"add","mark":mark}))
 }
 
+fn volume(v: &Movie, k: Look) -> El {
+    let value = v.volume;
+    let caption = if value == 0. { "Muted".to_owned() } else { format!("{:.0}%", value * 100.) };
+    let sound = control(k, "player-sound", if value == 0. { "Unmute playback" } else { "Mute playback" }, |s, _| {
+        if let Some(v) = &mut s.movie {
+            v.set_volume(if v.volume == 0. { v.unmuted } else { 0. })
+        }
+    })
+    .w(54. * k.scale)
+    .child(k.label(&caption, k.ink, 13., 500.));
+    let slider = el()
+        .key("player-volume")
+        .label(format!("Playback volume {:.0}%", value * 100.))
+        .role("slider")
+        .focusable(true)
+        .range_value((value * 100.) as f64, 0., 100.)
+        .range_step(5.)
+        .size(84., 26.)
+        .radius(4.)
+        .focus_ring(2., 1., k.focus)
+        .child(el().absolute(6., 11.).size(72., 4.).radius(2.).fill(k.line))
+        .child(el().absolute(6., 11.).size(value * 72., 4.).radius(2.).fill(k.ink))
+        .child(el().absolute(value * 72., 7.).size(12., 12.).radius(6.).fill(k.ink))
+        .on_step(|s: &mut Window, n, _| {
+            if let Some(v) = &mut s.movie {
+                v.set_volume(v.volume + n as f32 * 0.05)
+            }
+        })
+        .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
+            tx.instant();
+            if let Some(v) = &mut s.movie {
+                if d.phase == Phase::Down {
+                    d.data = value;
+                }
+                v.set_volume(if d.cancelled() { d.data } else { (d.x - 6.) / 72. });
+            }
+        });
+    row().center_y().gap(4.).child(sound).child(slider)
+}
+
 pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
     let small = width < 900. * k.scale;
     let side = (if small { 176. } else { 196. }) * k.scale.min(1.55);
     let w = width - 40.;
-    let mut body = row().w_full().min_h(0.).grow(1.).gap(14.).child(tools(v, k)).child(stage(
-        v,
-        k,
-        s.library.selected.as_ref().map_or("movie", |m| field(m, "id")),
-    ));
-    body = body.child(inspector(v, k, side));
-    let mut page = col().w_full().grow(1.).min_h(0.).px(20.).pb(14.).gap(7.).child(title_bar(s, v, k, small)).child(body);
+    let frame = stage(v, k, s.library.selected.as_ref().map_or("movie", |m| field(m, "id")));
+    let mut body = row().w_full().min_h(0.).grow(1.).gap(14.);
+    let mut page = col().w_full().grow(1.).min_h(0.).px(20.).pb(14.).gap(7.);
+    if v.full {
+        body = body.child(frame);
+    } else {
+        page = page.child(title_bar(s, v, k, small));
+        body = body.child(tools(v, k)).child(frame).child(inspector(v, k, side));
+    }
+    page = page.child(body);
     if let Some((_, input)) = &v.label {
         page = page.child(
             row()
@@ -483,7 +526,7 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
             }
         }))
         .child(k.label(&format!("{:.2} / {:.2} s", v.at, v.length), k.ink, 13., 500.).key("movie-time"));
-    if !v.tool.is_empty() {
+    if !v.full && !small && !v.tool.is_empty() {
         let name = TOOLS.iter().find(|t| t.0 == v.tool).map_or("Move zoom", |t| t.1);
         actions = actions.child(k.label(name, k.focus, 13., 500.))
     }
@@ -498,7 +541,23 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
         }),
     );
     if !v.updating {
-        page = page.child(col().w_full().gap(3.).child(lanes(v, k, w)).child(track(v, k, w)))
+        if !v.full {
+            page = page.child(lanes(v, k, w))
+        }
+        page = page.child(track(v, k, w))
     }
-    page.child(row().w_full().center_y().justify_between().child(actions).child(range))
+    let mut right = row().gap(12.).center_y();
+    if !v.full || v.from > 0. || v.to < v.length {
+        right = right.child(range);
+    }
+    if !v.has_form() {
+        right = right.child(button(k, "movie-full-size", if v.full { "Exit full size" } else { "Full size" }, false, |s, tx| {
+            tx.blur();
+            if let Some(v) = &mut s.movie {
+                v.full = !v.full;
+                v.drawing = None
+            }
+        }));
+    }
+    page.child(row().w_full().center_y().justify_between().child(actions).child(volume(v, k)).child(right))
 }

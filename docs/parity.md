@@ -652,8 +652,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Play | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play"` changed Play to Pause on a silent sample. |
 | Pause | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play" --do "wait Pause" --do "press Pause"` returned to Play. Three play and pause cycles worked in one shot, as did Space. |
 | Seek | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "click 560 680"` moved to 0.29 of 0.57 seconds at the default size. |
-| Playback volume | Gap | The editor is a muted preview. |
-| Full-screen player | Gap | The editor is a muted preview. |
+| Playback volume | Pending | `shot --page Editor --do 'wait Playhead' --do 'press player-sound'` moved the preview from muted to 50%. A slider drag set 80%. Offscreen output stays silent. Check the sound on the installed app. |
+| Full-screen player | Ran | `shot --page Editor --do 'wait Playhead' --do 'press movie-full-size'` hid editing tools and enlarged the video inside the same window. Escape restored them. |
 | Frame-step keys | Ran | With a generated video, `shot FILE --page Editor --tree --do "wait Playhead" --do "key right"` gave 0.03 s, a second Right 0.07 and Left 0.03. Steps use nominal frame rate. |
 | Frame by time | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
 | Frame width | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |

@@ -404,6 +404,13 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
     Some(menu)
 }
 
+fn group_title(group: &[&str]) -> String {
+    if group == ["rect", "ellipse", "triangle", "polygon", "star", "freeform"] {
+        return "Shapes".to_owned();
+    }
+    group.iter().filter_map(|id| TOOLS.iter().find(|t| t.0 == *id).map(|t| t.1)).collect::<Vec<_>>().join(", ")
+}
+
 fn rail(e: &Editor, k: Look, w: f32, h: f32, columns: usize, side: f32, area: Point) -> El {
     let p = &e.palette;
     let vertical = matches!(p.edge(), "left" | "right");
@@ -444,16 +451,10 @@ fn rail(e: &Editor, k: Look, w: f32, h: f32, columns: usize, side: f32, area: Po
     for (i, group) in p.groups.iter().enumerate() {
         let on = group.contains(&e.tool);
         let id = if on { e.tool } else { group[0] };
-        let Some(&(_, title, icon)) = TOOLS.iter().find(|t| t.0 == id) else { continue };
+        let Some(&(_, _, icon)) = TOOLS.iter().find(|t| t.0 == id) else { continue };
         let menu = group.len() > 1;
         let key = if menu { format!("group-{i}") } else { format!("tool-{id}") };
-        let title = if group == &["rect", "ellipse", "triangle", "polygon", "star", "freeform"] {
-            "Shapes".to_owned()
-        } else if menu {
-            group.iter().filter_map(|id| TOOLS.iter().find(|t| t.0 == *id).map(|t| t.1)).collect::<Vec<_>>().join(", ")
-        } else {
-            title.to_owned()
-        };
+        let title = group_title(group);
         let mut item = control(k, &key, &title, move |s, tx| if menu { s.show_menu(Panel::Group(i), tx) } else { s.choose(id, tx) })
             .size(side, side)
             .a11y_selected(on)
@@ -675,7 +676,7 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
             s.configure(json!({"editor_edge":d["editor_edge"],"editor_compact":d["editor_compact"],"editor_groups":d["editor_groups"]}))
         }));
         for (i, group) in p.groups.iter().enumerate() {
-            let name = group.iter().filter_map(|t| TOOLS.iter().find(|item| item.0 == *t).map(|item| item.1)).collect::<Vec<_>>().join(", ");
+            let name = group_title(group);
             let mut line = row().w_full().center_y().child(k.label(&name, k.ink, 13., 400.).help(name).min_w(0.).grow(1.).truncate());
             for (id, title, icon, show) in [
                 ("up", "Move earlier", &CHEVRONUP, i > 0),

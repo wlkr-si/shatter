@@ -18,6 +18,15 @@ priv struct PickState {
     snap: shatter.PickBox = shatter.PickBox {}
 }
 
+priv fn repeat_pick(request: str, state: str) -> bool needs { World } {
+    if shatter.text(request, "event") != "key" { return false }
+    let visible = shatter.flag(request, "front") && shatter.flag(state, "front")
+    let measured = dev() && shatter.field(request, "event_time").is_number() && shatter.field(state, "draw_ms").is_number()
+    if !visible && !measured { return false }
+    let pick = std.json.decode<PickState>(state) ?? return false
+    pick.selection.areas.is_empty() && pick.selection.strokes.is_empty() && pick.selection.draft.kind.is_empty() && pick.selection.tool == "select"
+}
+
 priv fn start_pick(request: str) -> str needs { World } {
     let previous = read_json("${home()}/run/overlay-last.json") ?? "{}"
     let last = std.json.encode(std.json.decode<shatter.PickBox>(previous) ?? shatter.PickBox {})
@@ -36,6 +45,12 @@ priv fn start_pick(request: str) -> str needs { World } {
     }
     let state = shatter.native.call("overlay.state", "{}")
     if !shatter.text(state, "error").is_empty() { return state }
+    if shatter.flag(state, "open") && repeat_pick(request, state) {
+        let closed = shatter.native.call("overlay.close", state)
+        if !shatter.text(closed, "error").is_empty() { return closed }
+        state = shatter.native.call("overlay.state", "{}")
+        if !shatter.text(state, "error").is_empty() { return state }
+    }
     if shatter.flag(state, "open") {
         return shatter.refuse("busy", "Finish the current selection or close the overlay first.")
     }

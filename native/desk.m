@@ -528,6 +528,7 @@ void ShatterOpenDesk(void) {
       *error = ShatterRefusal(@"usage",@"Choose a key, menu item or toast.");
       return nil;
     }
+    if ([event isEqual:@"key"] && [input[@"front"] isEqual:@YES]) InterruptToast();
     if ([event isEqual:@"key"] && [input[@"measure"] isEqual:@YES] && ![input[@"front"] boolValue]) {
       NSMutableDictionary *timed = [input mutableCopy];
       timed[@"event_time"] = @(NSProcessInfo.processInfo.systemUptime);

@@ -12,6 +12,7 @@
 - [Requests and timers](requests.md) covers client and resident behavior, lock waits and native callbacks.
 - [Library](library.md) explains capture publication, undo, visibility, saved files and cached sizes.
 - [Transfers](transfers.md) explains recovery after a restore or an interrupted share.
+- [Copying words](words.md) measures paragraphs, code and spreadsheet cells against exact text at two scales.
 - [Private words](private-words.md) measures how much of each invented value a cover hides and which other words it touches.
 - [Rough use](rough.md) records the file workload and how to repeat it.
 - [Comparing pictures](compare.md) measures which changes were found in 60 generated pairs and explains the exact check.

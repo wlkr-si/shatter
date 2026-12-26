@@ -1,0 +1,107 @@
+# Copying words from pictures
+
+**31 of 40 new pictures copied exactly (77.5%), up from 6 (15%).** Character accuracy including whitespace rose from 86.9% to 99.6%. The median time for `tools/dev text view FILE --json` went from 165.2 to 177.2 ms, up 7.3%. The means were 178.1 and 176.5 ms. These pictures were made after the formatter at `e6d5933` was frozen for [#84](https://github.com/wlkr-si/shatter/issues/84). The comparison build was `211d962`.
+
+All six new programming pictures still needed edits. Vision missed or confused punctuation including parentheses, a closing brace and an arrow. It also missed a single-letter shelf entry at both scales and inserted a space in a terminal filename at 2×. Check code against the picture before using it. A **Check** mark catches some uncertain readings, and Vision can be confidently wrong or leave a word out entirely.
+
+## What gets copied
+
+[Words](../docs/edit.md#reading-words) offers Text, Code or Table. Run `text view FILE --json` and read `copy.text` for the same suggestion. On a capture, use `text copy ID --reading TOKEN --shape auto` or specify a shape. `text FILE --shape table --plain --out rows.txt` produces UTF-8 with tabs between cells. A shape requests accurate recognition. Without a shape, `text FILE` and `text copy ID` keep their previous behavior.
+
+The result is built from the visible reading. Neither the raw text nor any line or word box differed between builds on these 160 pictures. The saved reading, search and redaction use the original line numbers. The separate copy uses gaps between columns and rows, the widths of recognized characters for code and repeated cell positions for tables. It can join split addresses and words or adjust an O or l inside a number. The copy flags low Vision confidence, substituted glyphs, possible line-end hyphens and unmatched opening braces for review. A saved correction keeps the exact replacement.
+
+Changing the shape preserved a selected field when the transcript changed order. On an edited form an old copy token returned `conflict`. The freshly read transcript, presentation and named pasteboard omitted the covered word. Covering part of the first row shifted its box far enough for this form to default to Text. Choose Table explicitly if the suggested arrangement is wrong.
+
+## Scores on the 40 new pictures
+
+Each row has two pictures of a new scene at 1× and 2×. There are 20 scenes. These are generated pages with known targets, not a sample of people's screens. Percentages are averages across pictures. An arrow runs from before to after. One number means both rounded scores agreed, and a dash means that measure did not apply.
+
+- **Exact** counts whole copies that matched after Unicode NFC normalization.
+- **Characters** subtracts Levenshtein edits, including punctuation and whitespace, from the target length and divides by that length, with a floor of zero. **Nonspace** removes whitespace from both sides first. Both scores include reading order.
+- **Order** compares matching blocks of whitespace-separated words in sequence, using twice the number matched divided by both word counts together. Spelling mistakes also reduce it.
+- **Breaks** compares the position and length of newline runs after aligning nonspace characters. It divides matched runs by the union of runs. A single newline differs from a paragraph break. Two copies without a break agree.
+- **Indent** uses the same edit score on the sequence of leading space counts for nonblank lines of code and terminal output.
+- **Cells** counts exact values at corresponding row and column coordinates divided by the union of cell positions, including empty cells. Forms and invoices count as tables.
+
+| Picture | Exact | Characters | Nonspace | Order | Breaks | Indent | Cells |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| All | 15.0 → 77.5 | 86.9 → 99.6 | 89.4 → 99.6 | 86.1 → 98.1 | 41.9 → 96.2 | 56.7 → 95.0 | 46.9 → 98.8 |
+| chat | 100.0 | 100.0 | 100.0 | 100.0 | 100.0 | – | – |
+| email | 0.0 → 100.0 | 98.0 → 100.0 | 100.0 | 66.7 → 100.0 | 0.0 → 100.0 | – | – |
+| faint | 0.0 → 100.0 | 96.7 → 100.0 | 100.0 | 100.0 | 0.0 → 100.0 | – | – |
+| form | 0.0 → 100.0 | 38.9 → 100.0 | 44.3 → 100.0 | 64.7 → 100.0 | 33.3 → 100.0 | – | 31.6 → 100.0 |
+| hyphen | 0.0 → 100.0 | 94.4 → 100.0 | 96.7 → 100.0 | 76.9 → 100.0 | 0.0 → 100.0 | – | – |
+| invoice | 0.0 → 100.0 | 99.2 → 100.0 | 100.0 | 100.0 | 100.0 | – | 86.7 → 100.0 |
+| javascript | 0.0 | 98.0 → 99.0 | 98.7 | 95.7 | 100.0 | 80.0 → 100.0 | – |
+| link | 0.0 → 100.0 | 98.3 → 100.0 | 100.0 | 40.0 → 100.0 | 0.0 → 100.0 | – | – |
+| list | 100.0 | 100.0 | 100.0 | 100.0 | 100.0 | – | – |
+| mixed | 100.0 | 100.0 | 100.0 | 100.0 | 100.0 | – | – |
+| plain | 0.0 | 41.5 → 98.8 | 44.4 → 98.4 | 70.3 → 97.3 | 0.0 → 50.0 | – | 21.9 → 95.0 |
+| prose | 0.0 → 100.0 | 96.7 → 100.0 | 100.0 | 100.0 | 0.0 → 100.0 | – | – |
+| python | 0.0 | 94.3 → 98.4 | 97.9 | 87.5 | 60.0 → 100.0 | 40.0 → 100.0 | – |
+| rtl | 0.0 → 100.0 | 96.8 → 100.0 | 100.0 | 100.0 | 0.0 → 100.0 | – | – |
+| ruled | 0.0 → 100.0 | 49.5 → 100.0 | 52.9 → 100.0 | 73.3 → 100.0 | 44.4 → 100.0 | – | 47.6 → 100.0 |
+| swift | 0.0 | 93.8 → 96.7 | 97.6 | 77.0 → 85.8 | 75.0 | 40.0 → 80.0 | – |
+| terminal | 0.0 → 50.0 | 95.4 → 99.5 | 100.0 | 95.7 | 100.0 | 66.7 → 100.0 | – |
+| three | 0.0 → 100.0 | 55.1 → 100.0 | 55.3 → 100.0 | 75.0 → 100.0 | 11.8 → 100.0 | – | – |
+| tiny | 0.0 → 100.0 | 96.7 → 100.0 | 100.0 | 100.0 | 0.0 → 100.0 | – | – |
+| two | 0.0 → 100.0 | 95.6 → 100.0 | 100.0 | 100.0 | 14.3 → 100.0 | – | – |
+
+## Scores on the 120 tuning pictures
+
+**103 of 120 exact (85.8%), up from 19 (15.8%).** Each row has three examples at two scales. Median time went from 169.7 to 168.6 ms and mean time from 175.9 to 167.3 ms. Across all 160 files the median went from 167.8 to 169.3 ms, up 0.9%.
+
+| Picture | Exact | Characters | Nonspace | Order | Breaks | Indent | Cells |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| All | 15.8 → 85.8 | 88.0 → 99.5 | 90.2 → 99.6 | 83.2 → 99.0 | 40.6 → 97.7 | 67.1 → 90.4 | 37.7 → 99.8 |
+| chat | 100.0 | 100.0 | 100.0 | 100.0 | 100.0 | – | – |
+| email | 0.0 → 100.0 | 95.9 → 100.0 | 100.0 | 0.0 → 100.0 | 0.0 → 100.0 | – | – |
+| faint | 0.0 → 100.0 | 97.7 → 100.0 | 100.0 | 100.0 | 0.0 → 100.0 | – | – |
+| form | 0.0 → 100.0 | 39.1 → 100.0 | 42.6 → 100.0 | 63.6 → 100.0 | 44.4 → 100.0 | – | 31.2 → 100.0 |
+| hyphen | 0.0 → 100.0 | 96.1 → 100.0 | 98.5 → 100.0 | 88.0 → 100.0 | 0.0 → 100.0 | – | – |
+| invoice | 0.0 → 83.3 | 98.2 → 99.9 | 99.8 | 99.2 | 100.0 | – | 84.2 → 99.2 |
+| javascript | 0.0 → 16.7 | 95.8 → 98.0 | 98.3 | 93.6 → 95.0 | 64.2 → 83.3 | 60.0 → 86.7 | – |
+| link | 0.0 → 100.0 | 97.9 → 100.0 | 100.0 | 0.0 → 100.0 | 0.0 → 100.0 | – | – |
+| list | 100.0 | 100.0 | 100.0 | 100.0 | 100.0 | – | – |
+| mixed | 83.3 | 99.8 | 99.8 | 99.0 | 100.0 | – | – |
+| plain | 0.0 → 100.0 | 54.1 → 100.0 | 55.7 → 100.0 | 79.6 → 100.0 | 7.4 → 100.0 | – | 21.3 → 100.0 |
+| prose | 0.0 → 100.0 | 97.7 → 100.0 | 100.0 | 100.0 | 0.0 → 100.0 | – | – |
+| python | 33.3 → 66.7 | 98.8 → 99.5 | 99.1 → 99.3 | 96.9 → 97.9 | 100.0 | 86.1 → 100.0 | – |
+| rtl | 0.0 → 100.0 | 96.5 → 100.0 | 100.0 | 100.0 | 0.0 → 100.0 | – | – |
+| ruled | 0.0 → 100.0 | 54.1 → 100.0 | 55.7 → 100.0 | 79.6 → 100.0 | 0.0 → 100.0 | – | 14.0 → 100.0 |
+| swift | 0.0 | 90.4 → 93.3 | 96.0 → 96.5 | 90.9 → 91.8 | 70.0 | 38.9 → 75.0 | – |
+| terminal | 0.0 → 100.0 | 98.0 → 100.0 | 100.0 | 100.0 | 100.0 | 83.3 → 100.0 | – |
+| three | 0.0 → 100.0 | 58.1 → 100.0 | 59.6 → 100.0 | 75.0 → 100.0 | 12.5 → 100.0 | – | – |
+| tiny | 0.0 → 66.7 | 97.0 → 99.4 | 99.2 | 97.7 | 0.0 → 100.0 | – | – |
+| two | 0.0 → 100.0 | 95.5 → 100.0 | 100.0 | 100.0 | 14.3 → 100.0 | – | – |
+
+## Repeat on a Mac
+
+The [drawing program](words.swift) writes PNGs and their intended text to a fresh folder. The [measurement program](words.py) reads files one at a time through the signed development app. It times complete commands after one warmup per folder, then scores the old `text` and new `copy.text`. This run used automatic language detection at 100% scale, macOS 27.3, M1 Max and Blood 0.0.21. Other work ran on the Mac, so timings vary.
+
+From a checkout containing these scripts, set `before` and `after` to the absolute paths of isolated Shatter checkouts at `211d962` and `e6d5933`. Use a short scratch path for the resident socket. Each run uses a new development home. Nothing needs screen access.
+
+```sh
+set -e
+work=$(mktemp -d /private/tmp/shatter-words.XXXXXX)
+cp wiki/words.py "$work/"
+tools/slot swiftc wiki/words.swift -o "$work/draw"
+for group in new tuning; do
+    nice -n 15 "$work/draw" "$work/$group.noindex" "$group"
+done
+measure_words() (
+    cd "$1"
+    export SHATTER_DEV_HOME="$work/$2.noindex" SHATTER_WINDOW=0
+    trap 'tools/dev down' EXIT
+    tools/dev up --no-keys
+    tools/dev settings apply '{"index_text":false,"toast":false,"copy_after_capture":false,"save_after_capture":false}' --json
+    for group in new tuning; do
+        nice -n 15 python3 "$work/words.py" read "$work/$group.noindex" "$work/$group-$2.jsonl"
+    done
+)
+measure_words "$after" after
+measure_words "$before" before
+for group in new tuning; do
+    python3 "$work/words.py" report "$work/$group-before.jsonl" "$work/$group-after.jsonl"
+done
+```

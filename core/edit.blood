@@ -1,0 +1,209 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct EditDocument {
+    pub version: u64 = 1
+    pub marks: Vec<Map<str, std.json.Value>> = []
+    @std.Json(omit_empty: true) pub crop: Option<Map<str, std.json.Value>> = .None
+    @std.Json(omit_empty: true) pub effects: Vec<Map<str, std.json.Value>> = []
+    @std.Json(omit_empty: true) pub backdrop: Option<Map<str, std.json.Value>> = .None
+}
+
+@derive(std.Json)
+pub struct EditHistory {
+    pub next: u64 = 1
+    pub undo: Vec<str> = []
+    pub redo: Vec<str> = []
+}
+
+pub struct EditError { pub code: str = "usage", pub message: str }
+
+pub fn mark_text(m: Map<str, std.json.Value>, key: str) -> str {
+    if m.get_view(key) is .Some(v) { return v.as_str() ?? "" }
+    ""
+}
+
+priv fn coordinate(v: std.json.Value) -> bool {
+    let n = v.as_f64() ?? 1_000_001.0
+    n >= -1_000_000.0 && n <= 1_000_000.0
+}
+
+priv fn edit_color(s: str) -> bool {
+    if (s.len() != 7 && s.len() != 9) || !s.starts_with("#") { return false }
+    for i in 1..s.len() {
+        let b = s.byte(i)
+        if !(b >= '0' && b <= '9' || b >= 'A' && b <= 'F' || b >= 'a' && b <= 'f') { return false }
+    }
+    true
+}
+
+priv fn edit_field(key: str, v: std.json.Value) -> bool {
+    let s = v.as_str() ?? ""
+    let n = v.as_f64() ?? -1.0
+    match key {
+        "x" | "y" | "x2" | "y2" | "rotate" => coordinate(v),
+        "w" | "h" => n > 0.0 && n <= 131072.0,
+        "width" | "pad" | "radius" => n >= 0.0 && n <= 32768.0,
+        "size" => n > 0.0 && n <= 8192.0,
+        "n" => (v.as_u64() ?? 0) > 0 && n <= 999999.0,
+        "zoom" => n > 0.0 && n <= 100.0,
+        "opacity" | "dim" => n >= 0.0 && n <= 1.0,
+        "locked" | "hidden" | "bold" | "italic" | "shadow" => v.is_bool(),
+        "id" | "text" | "font" | "path" | "kind" => !s.trim().is_empty(),
+        "fill" | "color" => edit_color(s),
+        "outline" => v.is_bool() || edit_color(s),
+        "heads" => s == "start" || s == "end" || s == "both",
+        "shape" => s == "rect" || s == "ellipse",
+        "align" => s == "left" || s == "center" || s == "right",
+        "bend" | "tip" | "to" => v.len() == 2 && coordinate(v.get("x") ?? .Null) && coordinate(v.get("y") ?? .Null),
+        "points" => {
+            let .List { items } = v else { return false }
+            if items.len() < 2 { return false }
+            for i in 0..items.len() {
+                let p = items[i]
+                if p.len() != 2 || !coordinate(p.at(0) ?? .Null) || !coordinate(p.at(1) ?? .Null) { return false }
+            }
+            true
+        }
+        "dash" | "colors" => {
+            if key == "dash" && v.is_bool() { return true }
+            let .List { items } = v else { return false }
+            if items.len() == 0 || items.len() > 32 { return false }
+            for i in 0..items.len() {
+                if key == "colors" {
+                    if !edit_color(items[i].as_str() ?? "") { return false }
+                } else if (items[i].as_f64() ?? 0.0) <= 0.0 || !coordinate(items[i]) { return false }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+priv fn check_fields(m: Map<str, std.json.Value>, kind: str, fields: str, required: str) fails { EditError } {
+    let allowed = fields.split(" ")
+    for key in m.keys_view() {
+        if !allowed.contains(key) { fail EditError { message: "Unknown $kind field $key." } }
+        let v = m.get(key) ?? std.json.Value.Null
+        let valid = if kind == "backdrop" && key == "shadow" { edit_field("dim", v) } else { edit_field(key, v) }
+        if !valid { fail EditError { message: "Invalid $kind field $key." } }
+    }
+    for key in required.split(" ") {
+        if !key.is_empty() && !m.contains(key) { fail EditError { message: "Give $kind a $key." } }
+    }
+}
+
+priv fn mark_fields(kind: str, points: bool) -> str fails { EditError } {
+    match kind {
+        "rect" => "x y w h width fill radius dash",
+        "ellipse" => "x y w h width fill dash",
+        "line" => "x y x2 y2 width dash bend",
+        "arrow" => "x y x2 y2 width dash bend heads",
+        "pen" => "points width",
+        "marker" => if points { "points width" } else { "x y w h width" },
+        "text" => "x y w text size font bold italic align fill outline",
+        "callout" => "x y w h text size font bold italic align fill outline tip",
+        "step" => "x y n size",
+        "redact" | "erase" => "x y w h",
+        "pixelate" | "blur" => "x y w h size",
+        "spotlight" => "x y w h radius shape dim",
+        "magnify" => "x y w h to zoom",
+        "image" => "x y w h path",
+        "cursor" => "x y size",
+        _ => fail EditError { message: "Unknown mark kind '$kind'." },
+    }
+}
+
+priv fn mark_number(id: str) -> u64 fails { EditError } {
+    if id.starts_with("m") && id.len() > 1 {
+        let n = std.num.parse_u64(id[1..id.len()]) ?? 0
+        if n > 0 && n < 1_000_000_000 && id == "m$n" { return n }
+    }
+    fail EditError { message: "Use a mark id such as m1." }
+}
+
+pub fn edit_decode(json: str) -> EditDocument fails { EditError } {
+    let obj = std.json.Value.parse(json) ?? std.json.Value.Null
+    if obj is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let k = keys[i]
+            if k != "version" && k != "marks" && k != "crop" && k != "backdrop" && k != "effects" {
+                fail EditError { message: "Unknown document field $k." }
+            }
+        }
+    }
+    let doc = std.json.decode<EditDocument>(json) catch { std.json.Bad { .. } => fail EditError { message: "Give a JSON edit document with a marks array." } }
+    if doc.version != 1 { fail EditError { message: "Use edit version 1." } }
+    doc
+}
+
+priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, step: u64) {
+    if !m.contains("color") {
+        let color = match kind { "marker" => "#FFE600", "redact" | "cursor" => "#000000", _ => "#FF3B30" }
+        m.insert("color", .Str { value: color })
+    }
+    if !m.contains("width") && (kind == "rect" || kind == "ellipse" || kind == "line" || kind == "arrow" || kind == "pen" || kind == "marker") {
+        m.insert("width", std.json.Value.from_u64(if kind == "marker" { unit * 4 } else { unit }))
+    }
+    if !m.contains("size") {
+        let factor: u64 = match kind { "text" | "callout" => 7, "step" => 11, "cursor" => 9, "pixelate" | "blur" => 4, _ => 0 }
+        if factor > 0 { m.insert("size", std.json.Value.from_u64(unit * factor)) }
+    }
+    if kind == "step" && !m.contains("n") { m.insert("n", std.json.Value.from_u64(step)) }
+    if kind == "redact" {
+        m.insert("opacity", std.json.Value.from_u64(1))
+        let color = mark_text(m, "color")
+        if color.len() == 9 { m.insert("color", .Str { value: color[0..7].clone() }) }
+    }
+}
+
+pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h: u64) fails { EditError } {
+    let unit = std.num.max<u64>(2, (std.num.min(w, h) + 100) / 200)
+    if doc.crop is .Some(crop) {
+        check_fields(crop, "crop", "x y w h", "x y w h")?
+        let x = (crop.get("x") ?? std.json.Value.Null).as_f64() ?? -1.0
+        let y = (crop.get("y") ?? std.json.Value.Null).as_f64() ?? -1.0
+        let width = (crop.get("w") ?? std.json.Value.Null).as_f64() ?? 0.0
+        let height = (crop.get("h") ?? std.json.Value.Null).as_f64() ?? 0.0
+        if x < 0.0 || y < 0.0 || x + width > w.to_f64() || y + height > h.to_f64() {
+            fail EditError { message: "Keep the crop inside the original picture." }
+        }
+    }
+    if doc.backdrop is .Some(back) {
+        check_fields(back, "backdrop", "kind color colors pad radius shadow", "kind")?
+        let kind = mark_text(back, "kind")
+        if kind != "gradient" && kind != "solid" { fail EditError { message: "Unknown backdrop kind '$kind'." } }
+    }
+    let seen: Set<str> = Set.new()
+    for m in doc.marks {
+        if m.contains("id") {
+            let id = mark_text(m, "id")
+            let n = mark_number(id)?
+            if !seen.insert(id.clone()) { fail EditError { message: "Duplicate mark id $id." } }
+            history.next = std.num.max(history.next, n + 1)
+        }
+    }
+    let step: u64 = 0
+    for m in mut doc.marks {
+        let kind = mark_text(m, "kind")
+        let fields = mark_fields(kind, m.contains("points"))?
+        let required = match kind {
+            "line" | "arrow" => "x y x2 y2",
+            "text" => "x y text",
+            "callout" => "x y text tip",
+            "pen" => "points",
+            "marker" if m.contains("points") => "points",
+            "step" | "cursor" => "x y",
+            "image" => "x y w h path",
+            "magnify" => "x y w h to",
+            _ => "x y w h",
+        }
+        check_fields(m, kind, "id kind color opacity rotate shadow locked hidden $fields", required)?
+        if !m.contains("id") {
+            m.insert("id", .Str { value: "m${history.next}" })
+            history.next += 1
+        }
+        if kind == "step" { step = (m.get("n") ?? std.json.Value.Null).as_u64() ?? (step + 1) }
+        mark_defaults(mut m, kind, unit, step)
+    }
+}

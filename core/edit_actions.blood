@@ -1,0 +1,170 @@
+namespace shatter
+
+priv fn shift_value(v: std.json.Value, delta: f64) -> std.json.Value {
+    std.json.Value.from_f64((v.as_f64() ?? 0.0) + delta)
+}
+
+priv fn shift_mark(mut m: Map<str, std.json.Value>, dx: f64, dy: f64) {
+    for key in ["x", "x2", "y", "y2"] {
+        if m.lookup(key) is .Some(v) {
+            m.insert(key.clone(), shift_value(v, if key.starts_with("x") { dx } else { dy }))
+        }
+    }
+    for key in ["bend", "tip", "to"] {
+        if m.lookup(key) is .Some(v) {
+            let p = std.json.object()
+            p.push("x", shift_value(v.get("x") ?? .Null, dx))
+            p.push("y", shift_value(v.get("y") ?? .Null, dy))
+            m.insert(key.clone(), p.finish())
+        }
+    }
+    if m.lookup("points") is .Some(v) {
+        let points: Vec<Vec<std.json.Value>> = []
+        for i in 0..v.len() {
+            let p = v.at(i) ?? std.json.Value.Null
+            points.push([shift_value(p.at(0) ?? .Null, dx), shift_value(p.at(1) ?? .Null, dy)])
+        }
+        m.insert("points", std.json.Value.parse(std.json.encode(points)) ?? .Null)
+    }
+}
+
+priv fn fields_from(v: std.json.Value, field_name: str) -> Map<str, std.json.Value> fails { EditError } {
+    std.json.decode<Map<str, std.json.Value>>(std.json.encode(v)) catch {
+        std.json.Bad { .. } => fail EditError { message: "Give $field_name a JSON object." }
+    }
+}
+
+priv fn mark_index(doc: EditDocument, id: str) -> u64 fails { EditError } {
+    for i in 0..doc.marks.len() {
+        if mark_text(doc.marks[i], "id") == id { return i }
+    }
+    fail EditError { code: "not-found", message: "No mark with id '$id'." }
+}
+
+priv fn change_one(mut doc: EditDocument, action: str, request: str) fails { EditError } {
+    let id = text(request, "mark_id")
+    let index = mark_index(doc, id)?
+    let m = doc.marks.remove(index) ?? Map.new()
+    let destination = index
+    let locked = (m.get("locked") ?? std.json.Value.Null).as_bool() ?? false
+    let patch = field(request, "mark")
+    if locked && !(action == "set" && patch.len() == 1 && (patch.get("locked") ?? std.json.Value.Null).as_bool() == .Some(false)) {
+        fail EditError { code: "refused", message: "Unlock $id before changing it." }
+    }
+    match action {
+        "remove" => return,
+        "set" => {
+            let fields = fields_from(patch, "set")?
+            if fields.contains("id") || fields.contains("kind") { fail EditError { message: "A mark keeps its id and kind." } }
+            for key in fields.keys_view() {
+                let v = fields.get(key) ?? std.json.Value.Null
+                m.insert(key.clone(), v)
+            }
+        }
+        "move" => {
+            let dx = field(request, "dx")
+            let dy = field(request, "dy")
+            if !dx.is_number() || !dy.is_number() { fail EditError { message: "Give move a numeric dx and dy." } }
+            shift_mark(mut m, dx.as_f64() ?? 0.0, dy.as_f64() ?? 0.0)
+        }
+        "order" => {
+            let to = field(request, "index")
+            let last = doc.marks.len()
+            destination = match to.as_str() ?? "" {
+                "front" | "top" => last,
+                "back" | "bottom" => 0,
+                "up" => std.num.min(last, index + 1),
+                "down" => if index == 0 { 0 } else { index - 1 },
+                _ => to.as_u64() ?? (last + 1),
+            }
+            if destination > last { fail EditError { message: "Use a layer index from 0 to $last, front, back, up or down." } }
+        }
+        _ => fail EditError { message: "Unknown edit action $action." },
+    }
+    doc.marks.insert(destination, m) catch { NotFound {} => fail EditError { message: "Invalid layer index." } }
+}
+
+pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str, request: str) fails { EditError } {
+    match action {
+        "add" => {
+            let m = fields_from(field(request, "mark"), "add")?
+            if m.contains("id") { fail EditError { message: "Leave id out when adding a mark." } }
+            doc.marks.push(m)
+        }
+        "apply" => {
+            let edit = field(request, "edit")
+            if !(edit.get("marks") ?? std.json.Value.Null).is_array() { fail EditError { message: "Give apply an edit document with marks." } }
+            doc = edit_decode(std.json.encode(edit))?
+        }
+        "reset" => { doc = EditDocument {} }
+        "undo" | "redo" => {
+            let old = if action == "undo" { history.undo.pop() ?? "" } else { history.redo.pop() ?? "" }
+            if old.is_empty() { fail EditError { code: "conflict", message: "Nothing to $action." } }
+            doc = edit_decode(old)?
+        }
+        "crop" => {
+            let v = field(request, "crop")
+            doc.crop = if v.is_null() { .None } else { .Some(fields_from(v, "crop")?) }
+        }
+        "move" | "set" | "remove" | "order" => change_one(mut doc, action, request)?,
+        _ => fail EditError { message: "Unknown edit action $action." },
+    }
+}
+
+pub fn edit_remember(mut history: EditHistory, action: str, before: str) {
+    if action == "undo" { history.redo.push(before.clone()) }
+    else {
+        if action != "redo" { history.redo.clear() }
+        history.undo.push(before.clone())
+    }
+    trim_stack(mut history.undo)
+    trim_stack(mut history.redo)
+}
+
+priv fn trim_stack(mut stack: Vec<str>) {
+    let start = stack.len()
+    let used: u64 = 0
+    while start > 0 && stack.len() - start < 50 {
+        used += std.json.encode(stack[start - 1]).len() + 1
+        if used > 4_000_000 && start < stack.len() { break }
+        start -= 1
+    }
+    if start > 0 { stack = stack.slice(start, stack.len()) }
+}
+
+pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
+    let placed: Vec<Map<str, std.json.Value>> = []
+    for m in doc.marks {
+        let .Some(on) = m.lookup("on") else {
+            placed.push(m.clone())
+            continue
+        }
+        if on.len() != 1 { fail EditError { message: "Choose one text or pattern for on." } }
+        let matches = text_boxes(reading, std.json.encode(on))
+        if !text(matches, "error").is_empty() { fail EditError { message: text(matches, "error") } }
+        let boxes = std.json.decode<Vec<PickBox>>(std.json.encode(field(matches, "boxes"))) ?? []
+        if boxes.is_empty() { fail EditError { code: "not-found", message: "No matching words found. Check the picture with shatter text." } }
+        let kind = mark_text(m, "kind")
+        for i in 0..boxes.len() {
+            let copy = m.clone()
+            let _ = copy.remove("on")
+            if i > 0 { let _ = copy.remove("id") }
+            let b = boxes[i]
+            let pad = std.num.max<i64>(2, b.h / 6)
+            if kind == "step" || kind == "cursor" || kind == "text" || kind == "callout" {
+                copy.insert("x", std.json.Value.from_i64(b.x))
+                copy.insert("y", std.json.Value.from_i64(b.y))
+            } else if kind == "line" || kind == "arrow" {
+                copy.insert("x2", std.json.Value.from_i64(b.x + b.w / 2))
+                copy.insert("y2", std.json.Value.from_i64(b.y + b.h / 2))
+            } else {
+                copy.insert("x", std.json.Value.from_i64(b.x - pad))
+                copy.insert("y", std.json.Value.from_i64(b.y - pad))
+                copy.insert("w", std.json.Value.from_i64(b.w + 2 * pad))
+                copy.insert("h", std.json.Value.from_i64(b.h + 2 * pad))
+            }
+            placed.push(copy)
+        }
+    }
+    doc.marks = placed
+}

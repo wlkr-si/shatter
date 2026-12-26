@@ -31,7 +31,7 @@ When paused, drag the fixed-size area or use `record move X Y` on the same displ
 
 For MP4 and GIF, Blood gives the writer an ordered list of video encoders. Before writing frames it tries the requested codec first, then the next compatible choice. Check `requested_codec`, `encoder` and `fallback`. Once writing starts, a failure ends the take.
 
-`record start --audio-only` records system sound, or one microphone with `--microphone`. The M4A writer accepts only audio and creates no movie frames or pointer trace. Stop saves the AAC file in `save_folder` and reports `path`. The CLI can also copy it to `--out FILE.m4a`. With `--sample`, all selected sound inputs use generated samples, without opening a device.
+`record start --audio-only` records system sound, or one microphone with `--microphone`. Live M4A uses a system audio tap or the selected microphone through AVFoundation. It creates no screen stream, movie frames or pointer trace. Stop saves the AAC file in `save_folder` and reports `path`. The CLI can also copy it to `--out FILE.m4a`. With `--sample`, all selected sound inputs use generated samples, without opening a device. After an interrupted write or failed save, `record status` lists staged files under `unfinished_files`. A recording interrupted before its first fragment may be unreadable.
 
 For video and GIF, Pause exposes Restart and Move to Trash. Both finish the current writer and publish that take directly to Trash under the library lock. A restart reserves the recorder through publication. Only a start carrying the prior session ID can replace it while saving. The new take gets a fresh ID, its own files and the same capture options. A failed save prevents a restart. Read `discarded` for the recoverable ID.
 

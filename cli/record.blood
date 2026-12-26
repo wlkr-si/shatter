@@ -167,7 +167,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let status = ask(r#"{"ask":"record.status"}"#)
             if !shatter.text(status, "code").is_empty() { return status }
             if !shatter.flag(status, "active") { return shatter.refuse("not-running", "Start a recording first.") }
-            if !shatter.text(status, "path").ends_with(".$format") { return usage("Match the output extension to the recording format.") }
+            if shatter.text(status, "state") != "setup" && !shatter.text(status, "path").ends_with(".$format") { return usage("Match the output extension to the recording format.") }
             request = shatter.put_text(request, "recording", shatter.text(status, "recording"))
         }
     }
@@ -198,7 +198,7 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
         if reported != session { return shatter.refuse("conflict", "The recording is no longer active. Find the finished capture in history.") }
         if shatter.text(status, "state") == "idle" {
             let reply = shatter.put(status, "changed", "true")
-            if out.is_empty() { return reply }
+            if out.is_empty() || shatter.flag(status, "cancelled") { return reply }
             if shatter.text(status, "format") == "m4a" {
                 let path = shatter.text(status, "path")
                 if !path.ends_with(".m4a") { return shatter.refuse("not-running", "No audio was saved.") }

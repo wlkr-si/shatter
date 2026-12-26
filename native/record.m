@@ -2,6 +2,9 @@
 #import "motion.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreText/CoreText.h>
+#import <CoreAudio/CoreAudio.h>
+#import <CoreAudio/CATapDescription.h>
+#import <CoreAudio/AudioHardwareTapping.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <errno.h>
@@ -655,10 +658,14 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
     NSError *cause = nil;
     _file = [AVAssetWriter assetWriterWithURL:out fileType:audio ? AVFileTypeAppleM4A : AVFileTypeMPEG4 error:&cause];
     if (!_file) { *error = cause; return NO; }
+    if (live) {
+      _file.movieFragmentInterval = CMTimeMake(1, 1);
+      _file.initialMovieFragmentInterval = CMTimeMake(1, 4);
+    }
     if (!audio) {
       AVVideoCodecType codec = @{@"hevc":AVVideoCodecTypeHEVC,@"h264":AVVideoCodecTypeH264,@"av1":@"av01"}[name];
       if (!codec) continue;
-      NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps), AVVideoMaxKeyFrameIntervalKey:@(fps),
+      NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps), AVVideoMaxKeyFrameIntervalKey:@(live ? MAX(1, fps / 2) : fps),
         AVVideoAllowFrameReorderingKey:@NO} mutableCopy];
       if (options[@"bitrate"]) compression[AVVideoAverageBitRateKey] = options[@"bitrate"];
       NSDictionary *settings = @{AVVideoCodecKey:codec,
@@ -674,7 +681,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
         CFRelease(test);
         if (prepared) continue;
       }
-      _file.movieFragmentInterval = CMTimeMake(1, 1);
+      if (!live) _file.movieFragmentInterval = CMTimeMake(1, 1);
       _video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
       _video.expectsMediaDataInRealTime = live;
       if (![_file canAddInput:_video]) continue;
@@ -687,7 +694,13 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
     if ([options[@"microphone"] boolValue] && !(_microphone = [self audioTrack:1 error:error])) return NO;
     if (![_file startWriting]) {
       *error = _file.error;
-      if (audio || ![_file.error.domain isEqual:AVFoundationErrorDomain] || _file.error.code == AVErrorDiskFull) return NO;
+      if (audio || ![_file.error.domain isEqual:AVFoundationErrorDomain] ||
+          (_file.error.code != AVErrorEncoderNotFound && _file.error.code != AVErrorEncoderTemporarilyUnavailable &&
+           _file.error.code != AVErrorOperationNotSupportedForAsset)) return NO;
+      if ([NSFileManager.defaultManager fileExistsAtPath:out.path]) {
+        NSError *removeError = nil;
+        if (![NSFileManager.defaultManager removeItemAtURL:out error:&removeError]) return NO;
+      }
       continue;
     }
     _encoder = name;
@@ -1625,7 +1638,93 @@ static uint32_t MouseDowns(void) {
 
 static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock()); }
 
-@interface ShatterRecording : NSObject <SCStreamDelegate, SCStreamOutput> {
+@interface ShatterAudioTap : NSObject
+- (BOOL)start:(void (^)(CMSampleBufferRef, CMTime))receive error:(ShatterError)error;
+- (void)stop;
+@end
+
+@implementation ShatterAudioTap {
+  AudioObjectID _tap;
+  AudioObjectID _device;
+  AudioDeviceIOProcID _callback;
+  BOOL _running;
+}
+
+- (void)stop {
+  if (_running) {
+    AudioDeviceStop(_device, _callback);
+    _running = NO;
+  }
+}
+
+- (void)dealloc {
+  [self stop];
+  if (_callback) AudioDeviceDestroyIOProcID(_device, _callback);
+  if (_device) AudioHardwareDestroyAggregateDevice(_device);
+  if (_tap) AudioHardwareDestroyProcessTap(_tap);
+}
+
+- (BOOL)start:(void (^)(CMSampleBufferRef, CMTime))receive error:(ShatterError)error {
+  if ((*error = ShatterLiveRestriction())) return NO;
+  AudioObjectID process = kAudioObjectUnknown;
+  pid_t pid = getpid();
+  UInt32 size = sizeof(process);
+  AudioObjectPropertyAddress property = {kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+  AudioObjectGetPropertyData(kAudioObjectSystemObject, &property, sizeof(pid), &pid, &size, &process);
+  CATapDescription *tap = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:process ? @[@(process)] : @[]];
+  tap.name = @"Shatter system audio";
+  tap.privateTap = YES;
+  if (AudioHardwareCreateProcessTap(tap, &_tap))
+    return ShatterFail(error, @"failed", @"Could not create the system audio tap.");
+  NSDictionary *config = @{@kAudioAggregateDeviceNameKey:@"Shatter system audio", @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString,
+      @kAudioAggregateDeviceIsPrivateKey:@YES, @kAudioAggregateDeviceTapListKey:@[@{@kAudioSubTapUIDKey:tap.UUID.UUIDString}]};
+  if (AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)config, &_device))
+    return ShatterFail(error, @"failed", @"Could not connect the system audio tap.");
+  AudioStreamBasicDescription pcm;
+  size = sizeof(pcm);
+  property.mSelector = kAudioTapPropertyFormat;
+  CMAudioFormatDescriptionRef format = NULL;
+  if (AudioObjectGetPropertyData(_tap, &property, 0, NULL, &size, &pcm) || !pcm.mBytesPerFrame ||
+      CMAudioFormatDescriptionCreate(NULL, &pcm, 0, NULL, 0, NULL, NULL, &format))
+    return ShatterFail(error, @"failed", @"Could not read the system audio format.");
+  id formatOwner = CFBridgingRelease(format);
+  UInt32 stride = pcm.mBytesPerFrame;
+  dispatch_queue_t audioQueue = dispatch_queue_create("si.wlkr.shatter.audio", DISPATCH_QUEUE_SERIAL);
+  dispatch_semaphore_t pending = dispatch_semaphore_create(8);
+  OSStatus made = AudioDeviceCreateIOProcIDWithBlock(&_callback, _device, audioQueue,
+      ^(const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *time,
+        AudioBufferList *output, const AudioTimeStamp *outputTime) {
+    if (!input->mNumberBuffers || !(time->mFlags & kAudioTimeStampHostTimeValid) ||
+        dispatch_semaphore_wait(pending, DISPATCH_TIME_NOW)) return;
+    CMTime stamp = CMClockMakeHostTimeFromSystemUnits(time->mHostTime);
+    CMItemCount frames = input->mBuffers[0].mDataByteSize / stride;
+    CMSampleBufferRef sample = NULL;
+    if (frames && !CMAudioSampleBufferCreateWithPacketDescriptions(NULL, NULL, false, NULL, NULL,
+          (__bridge CMAudioFormatDescriptionRef)formatOwner, frames, stamp, NULL, &sample) &&
+        !CMSampleBufferSetDataBufferFromAudioBufferList(sample, NULL, NULL, 0, input) &&
+        !CMSampleBufferSetDataReady(sample)) {
+      dispatch_async(recorderQueue, ^{
+        @try {
+          receive(sample, stamp);
+        } @finally {
+          CFRelease(sample);
+          dispatch_semaphore_signal(pending);
+        }
+      });
+      return;
+    }
+    if (sample) CFRelease(sample);
+    dispatch_semaphore_signal(pending);
+  });
+  if (made) return ShatterFail(error, @"failed", @"Could not connect the system audio input.");
+  if (AudioDeviceStart(_device, _callback))
+    return ShatterFail(error, @"permission", @"Allow Shatter in System Settings > Privacy & Security > Screen & System Audio Recording.");
+  _running = YES;
+  return YES;
+}
+@end
+
+@interface ShatterRecording : NSObject <SCStreamDelegate, SCStreamOutput, AVCaptureAudioDataOutputSampleBufferDelegate> {
   CVPixelBufferRef _latest;
   CMTime _origin;
   CMTime _pauseTime;
@@ -1638,6 +1737,12 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   int64_t _frames;
   int64_t _samples;
   BOOL _audioOnly;
+  BOOL _sample;
+  BOOL _muted;
+  BOOL _firstMovedFrame;
+  ShatterAudioTap *_audioTap;
+  AVCaptureSession *_voice;
+  AVCaptureAudioDataOutput *_voiceOutput;
   BOOL _paused;
   BOOL _finishing;
   BOOL _starting;
@@ -1842,7 +1947,7 @@ static ShatterRecording *current;
   _config = config;
   _stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
   NSError *cause = nil;
-  if (!_audioOnly && ![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:recorderQueue error:&cause]) { *error = cause; return nil; }
+  if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:recorderQueue error:&cause]) { *error = cause; return nil; }
   if (config.capturesAudio && ![_stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:recorderQueue error:&cause]) { *error = cause; return nil; }
   if (microphone && ![_stream addStreamOutput:self type:SCStreamOutputTypeMicrophone sampleHandlerQueue:recorderQueue error:&cause]) { *error = cause; return nil; }
   return config;
@@ -1912,7 +2017,8 @@ static ShatterRecording *current;
 
 - (double)elapsed {
   if (!CMTIME_IS_VALID(_origin)) return 0;
-  double elapsed = CMTimeGetSeconds(CMTimeSubtract(_paused ? _pauseTime : HostTime(), _origin));
+  BOOL waitingForMove = CMTIME_IS_VALID(_movedAt) && !_latest;
+  double elapsed = CMTimeGetSeconds(CMTimeSubtract(_paused || waitingForMove ? _pauseTime : HostTime(), _origin));
   return MAX(0, _limit > 0 ? MIN(_limit, elapsed) : elapsed);
 }
 
@@ -1928,7 +2034,7 @@ static ShatterRecording *current;
       @"fallback":@((BOOL)![requested isEqual:used]), @"active":@YES, @"state":_finishing ? @"finishing" : _paused ? @"paused" : @"recording", @"changed":@(changed),
       @"restart_pending":@(_restart), @"discard":@(_discard), @"discarded":_options[@"discarded"] ?: @"",
       @"controls":@(_canShow), @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path,
-      @"source":_stream ? @"screen" : @"sample", @"duration":@([self elapsed]), @"limit":@(_limit),
+      @"source":_sample ? @"sample" : _audioOnly ? @"audio" : @"screen", @"duration":@([self elapsed]), @"limit":@(_limit),
       @"target":_options[@"target"] ?: @{},
       @"highlight":_options[@"highlight"] ?: @NO, @"hide_desktop_icons":_options[@"hide_desktop_icons"] ?: @NO,
       @"fps":@(_audioOnly ? 0 : _fps), @"frames":@(_frames), @"system_audio":@((BOOL)(_writer.sound != nil)), @"microphone":@((BOOL)(_writer.microphone != nil))};
@@ -1953,13 +2059,16 @@ static ShatterRecording *current;
 
 - (NSDictionary *)pause:(BOOL)pause {
   if (_finishing || _paused == pause) return [self state:NO];
-  if (pause) _pauseTime = HostTime();
-  else {
+  if (pause) {
+    if (!CMTIME_IS_VALID(_movedAt) || _latest) _pauseTime = HostTime();
+  } else {
     _resumeTime = HostTime();
-    if (CMTIME_IS_VALID(_origin)) _origin = CMTimeAdd(_origin, CMTimeSubtract(_resumeTime, _pauseTime));
+    if (CMTIME_IS_VALID(_origin) && (!CMTIME_IS_VALID(_movedAt) || _latest)) {
+      _origin = CMTimeAdd(_origin, CMTimeSubtract(_resumeTime, _pauseTime));
+      _movedAt = kCMTimeInvalid;
+    }
     _started = NSProcessInfo.processInfo.systemUptime;
     if (_stream && !_audioOnly) _downs = MouseDowns();
-    _movedAt = kCMTimeInvalid;
   }
   _paused = pause;
   _shownSecond = -1;
@@ -1976,6 +2085,11 @@ static ShatterRecording *current;
   if ([input[@"dry"] boolValue]) return @{@"dry":@YES,@"changed":@NO,@"recording":_identifier};
   if (CGRectEqualToRect(next,_bounds)) return [self state:NO];
   if (_stream) {
+    CGDirectDisplayID display = [_location[@"display"] unsignedIntValue];
+    if (!CGDisplayIsActive(display) || !CGRectEqualToRect(CGDisplayBounds(display), _displayFrame) ||
+        CGDisplayPixelsWide(display) != _displayPixelsWide || CGDisplayPixelsHigh(display) != _displayPixelsHigh) {
+      return ShatterFail(error, @"refused", @"The recording display changed. Stop to keep the take.");
+    }
     CGRect previous = _config.sourceRect;
     _config.sourceRect = CGRectOffset(next,-_displayFrame.origin.x,-_displayFrame.origin.y);
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -1999,6 +2113,7 @@ static ShatterRecording *current;
     _latest = NULL;
     _movedAt = HostTime();
   }
+  _firstMovedFrame = YES;
   _bounds = next;
   NSMutableDictionary *options = [_options mutableCopy];
   for (NSString *key in @[@"target",@"start_request"]) {
@@ -2056,25 +2171,43 @@ static ShatterRecording *current;
 }
 
 - (void)stopStream {
-  if (![_options[@"system_audio"] boolValue] && ![_options[@"microphone"] boolValue]) {
-    [_stream stopCaptureWithCompletionHandler:nil];
-    return;
+  AVCaptureSession *voice = _voice;
+  [_voiceOutput setSampleBufferDelegate:nil queue:nil];
+  _voiceOutput = nil;
+  _voice = nil;
+  ShatterAudioTap *tap = _audioTap;
+  _audioTap = nil;
+  if (tap || voice) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [voice stopRunning];
+    [tap stop];
+  });
+  if (_latest) {
+    CVPixelBufferRelease(_latest);
+    _latest = NULL;
   }
-  void (^unmute)(NSError *) = ^(NSError *failure) {
-    ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterMuteCues(NO); });
-  };
-  if (_stream) [_stream stopCaptureWithCompletionHandler:unmute];
-  else unmute(nil);
+  SCStream *stream = _stream;
+  BOOL muted = _muted;
+  _muted = NO;
+  BOOL system = [_options[@"system_audio"] boolValue], mic = [_options[@"microphone"] boolValue];
+  if (stream) {
+    [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
+      [stream removeStreamOutput:self type:SCStreamOutputTypeScreen error:nil];
+      if (system) [stream removeStreamOutput:self type:SCStreamOutputTypeAudio error:nil];
+      if (mic) [stream removeStreamOutput:self type:SCStreamOutputTypeMicrophone error:nil];
+      if (muted) ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterMuteCues(NO); });
+    }];
+  } else if (muted) ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterMuteCues(NO); });
 }
 
 - (void)end:(NSError *)reason {
   if (_finishing) return;
   _finishing = YES;
-  if (!_paused) _pauseTime = HostTime();
+  if (!_paused && (!CMTIME_IS_VALID(_movedAt) || _latest)) _pauseTime = HostTime();
   _paused = YES;
   _canShow = NO;
   CloseBar();
   double duration = [self elapsed];
+  _movedAt = kCMTimeInvalid;
   if (_timer) {
     dispatch_source_cancel(_timer);
     _timer = nil;
@@ -2084,28 +2217,39 @@ static ShatterRecording *current;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSError *issue = nil;
     NSDictionary *result = nil;
-    if (self.writer.file.status == AVAssetWriterStatusFailed) {
-      issue = self.writer.file.error;
-    } else if (self->_audioOnly ? !self->_samples : !self->_frames) {
-      [self.writer.file cancelWriting];
-      issue = reason ?: ShatterRefusal(@"failed", self->_audioOnly ? @"No audio arrived." : @"No video frames arrived.");
-    } else if (self.writer.file.status != AVAssetWriterStatusWriting) {
-      issue = self.writer.file.error;
-    } else if ([self.writer finish:Seconds(MAX(duration, 1. / self->_fps)) error:&issue]) {
-      result = self->_audioOnly ? WrittenAudio(self.url, &issue) : Written(self.url, &issue);
-      if (result && self.options[@"gif_out"] && !reason) {
-        NSMutableDictionary *gif = [self.options mutableCopy];
-        gif[@"path"] = self.url.path;
-        gif[@"out"] = self.options[@"gif_out"];
-        gif[@"fps"] = self.options[@"gif_fps"] ?: @(MIN(15, self->_fps));
-        NSDictionary *animation = GIF(gif, &issue);
-        if (animation) result = animation;
-        else if (!issue) issue = ShatterRefusal(@"failed", @"Could not finish the GIF.");
+    @try {
+      if (self.writer.file.status == AVAssetWriterStatusFailed) {
+        issue = self.writer.file.error;
+      } else if (self->_audioOnly ? !self->_samples : !self->_frames) {
+        [self.writer.file cancelWriting];
+        issue = reason ?: ShatterRefusal(@"failed", self->_audioOnly ? @"No audio arrived." : @"No video frames arrived.");
+      } else if (self.writer.file.status != AVAssetWriterStatusWriting) {
+        issue = self.writer.file.error;
+      } else if ([self.writer finish:Seconds(MAX(duration, 1. / self->_fps)) error:&issue]) {
+        result = self->_audioOnly ? WrittenAudio(self.url, &issue) : Written(self.url, &issue);
+        if (result && self.options[@"gif_out"] && !reason) {
+          NSMutableDictionary *gif = [self.options mutableCopy];
+          gif[@"path"] = self.url.path;
+          gif[@"out"] = self.options[@"gif_out"];
+          gif[@"fps"] = self.options[@"gif_fps"] ?: @(MIN(15, self->_fps));
+          NSDictionary *animation = GIF(gif, &issue);
+          if (animation) result = animation;
+          else if (!issue) issue = ShatterRefusal(@"failed", @"Could not finish the GIF.");
+        }
       }
+    } @catch (NSException *exception) {
+      issue = ShatterRefusal(@"failed", @"Could not finish writing the recording.");
+    }
+    if (!result && (self->_audioOnly ? self->_samples > 0 : self->_frames > 0)) {
+      NSError *unreadable = nil;
+      result = self->_audioOnly ? WrittenAudio(self.url, &unreadable) : Written(self.url, &unreadable);
+      if (result && !issue && !reason) issue = ShatterRefusal(@"failed", @"Only the written fragments of this take could be kept.");
     }
     NSMutableDictionary *report = [state mutableCopy];
     [report addEntriesFromDictionary:self.location ?: @{}];
     if (result) [report addEntriesFromDictionary:result];
+    else report[@"path"] = self.url.path;
+    if (self.options[@"gif_out"] && [report[@"path"] isEqual:self.url.path]) report[@"format"] = @"mp4";
     report[@"state"] = result ? @"saving" : @"failed";
     report[@"temporary"] = self.options[@"temporary"] ?: @NO;
     report[@"preview"] = self.options[@"front"] ?: @NO;
@@ -2177,10 +2321,10 @@ static ShatterRecording *current;
       return;
     }
     [self refreshDesktopIcons];
-    if (_writer.microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
-      [self end:MicrophonePermission()];
-      return;
-    }
+  }
+  if (!_sample && _writer.microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
+    [self end:MicrophonePermission()];
+    return;
   }
   if (_writer.file.status == AVAssetWriterStatusFailed) {
     [self end:_writer.file.error];
@@ -2193,7 +2337,7 @@ static ShatterRecording *current;
     return;
   }
   double elapsed = [self elapsed];
-  if (!_stream && (_writer.sound || _writer.microphone)) {
+  if (_sample && (_writer.sound || _writer.microphone)) {
     int64_t end = llround(elapsed*48000);
     while (_samples < end && (!_writer.sound || _writer.sound.readyForMoreMediaData) &&
         (!_writer.microphone || _writer.microphone.readyForMoreMediaData)) {
@@ -2210,7 +2354,7 @@ static ShatterRecording *current;
       return;
     }
   }
-  if (_limit > 0 && elapsed >= _limit && (_audioOnly ? _samples : _frames)) {
+  if (_limit > 0 && elapsed >= _limit && (_audioOnly ? _samples > 0 : _next >= ceil(_limit * _fps))) {
     [self end:nil];
     return;
   }
@@ -2221,13 +2365,14 @@ static ShatterRecording *current;
   }
   [self samplePointer:elapsed];
   int64_t tick = floor(elapsed * _fps);
+  if (_limit > 0) tick = MIN(tick, (int64_t)ceil(_limit * _fps) - 1);
   if (!_writer.video.readyForMoreMediaData) {
     if (elapsed - (double)_next / _fps > 8 || (!_frames && NSProcessInfo.processInfo.systemUptime - _started > 8))
       [self end:ShatterRefusal(@"timeout", @"The video encoder stopped accepting frames.")];
     return;
   }
   if (tick < _next) return;
-  int64_t index = _frames ? tick : 0;
+  int64_t index = _sample || _firstMovedFrame || !_frames ? _next : tick;
   CVPixelBufferRef image = [self copyFrame:(double)index / _fps];
   NSError *failure = nil;
   BOOL ok = image && [_writer append:image time:CMTimeMake(index, _fps) error:&failure];
@@ -2237,11 +2382,17 @@ static ShatterRecording *current;
     return;
   }
   _frames++;
+  _firstMovedFrame = NO;
   _next = index + 1;
 }
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
-  if (_stopRequested || _finishing || current != self || !CMSampleBufferDataIsReady(sample)) return;
+  if (_stopRequested || _finishing || current != self || stream != _stream || !CMSampleBufferDataIsReady(sample)) return;
+  if (!ShatterCallback(^{ [self receiveStreamSample:sample type:type]; }))
+    [self end:ShatterRefusal(@"failed", @"Could not process the capture sample.")];
+}
+
+- (void)receiveStreamSample:(CMSampleBufferRef)sample type:(SCStreamOutputType)type {
   if (_paused && (type != SCStreamOutputTypeScreen || !CMTIME_IS_VALID(_movedAt))) return;
   CMTime stamp = CMSampleBufferGetPresentationTimeStamp(sample);
   if (!CMTIME_IS_NUMERIC(stamp) || (CMTIME_IS_VALID(_resumeTime) && CMTimeCompare(stamp, _resumeTime) < 0)) return;
@@ -2251,20 +2402,40 @@ static ShatterRecording *current;
     NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
     if (!status || status.integerValue != SCFrameStatusComplete) return;
     CVPixelBufferRef frame = CMSampleBufferGetImageBuffer(sample);
-    if (!frame) return;
+    if (!frame || CVPixelBufferGetWidth(frame) != (size_t)_pixels.width ||
+        CVPixelBufferGetHeight(frame) != (size_t)_pixels.height) return;
     if (_latest) CVPixelBufferRelease(_latest);
     _latest = CVPixelBufferRetain(frame);
     if (_paused) return;
+    if (CMTIME_IS_VALID(_movedAt)) {
+      _resumeTime = stamp;
+      if (CMTIME_IS_VALID(_origin)) _origin = CMTimeAdd(_origin, CMTimeSubtract(_resumeTime, _pauseTime));
+      _movedAt = kCMTimeInvalid;
+    }
     if (!CMTIME_IS_VALID(_origin)) {
       _origin = stamp;
       if (!_starting) [self tick];
     }
     return;
   }
-  if (_starting) return;
+  [self appendAudio:sample stamp:stamp track:type == SCStreamOutputTypeAudio ? _writer.sound : _writer.microphone];
+}
+
+- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample fromConnection:(AVCaptureConnection *)connection {
+  if (current != self || output != _voiceOutput) return;
+  CMClockRef clock = _voice.synchronizationClock;
+  CMTime time = CMSampleBufferGetPresentationTimeStamp(sample);
+  if (clock) time = CMSyncConvertTime(time, clock, CMClockGetHostTimeClock());
+  CMTime stamp = time;
+  if (!ShatterCallback(^{ [self appendAudio:sample stamp:stamp track:self.writer.microphone]; }))
+    [self end:ShatterRefusal(@"failed", @"Could not process the microphone sample.")];
+}
+
+- (void)appendAudio:(CMSampleBufferRef)sample stamp:(CMTime)stamp track:(AVAssetWriterInput *)track {
+  if (_stopRequested || _starting || _finishing || _paused || CMTIME_IS_VALID(_movedAt) || !CMTIME_IS_NUMERIC(stamp) ||
+      (CMTIME_IS_VALID(_resumeTime) && CMTimeCompare(stamp, _resumeTime) < 0)) return;
   if (_audioOnly && !CMTIME_IS_VALID(_origin)) _origin = stamp;
   if (!CMTIME_IS_VALID(_origin) || CMTimeCompare(stamp, _origin) < 0) return;
-  AVAssetWriterInput *track = type == SCStreamOutputTypeAudio ? _writer.sound : _writer.microphone;
   if (!track.readyForMoreMediaData) return;
   CMSampleTimingInfo timing;
   if (CMSampleBufferGetSampleTimingInfo(sample, 0, &timing) != noErr) return;
@@ -2272,15 +2443,16 @@ static ShatterRecording *current;
   timing.decodeTimeStamp = kCMTimeInvalid;
   CMSampleBufferRef audio = NULL;
   if (CMSampleBufferCreateCopyWithNewTiming(NULL, sample, 1, &timing, &audio) != noErr) return;
-  BOOL ok = [track appendSampleBuffer:audio];
-  CFRelease(audio);
+  BOOL ok = NO;
+  @try { ok = [track appendSampleBuffer:audio]; }
+  @finally { CFRelease(audio); }
   if (ok) _samples += CMSampleBufferGetNumSamples(sample);
   else [self end:_writer.file.error ?: ShatterRefusal(@"failed", @"Could not record the audio track.")];
 }
 
 - (void)streamDidBecomeInactive:(SCStream *)stream {
   dispatch_async(recorderQueue, ^{
-    if (current != self || !self.options[@"window"]) return;
+    if (current != self || stream != self.stream || !self.options[@"window"]) return;
     NSError *missing = ShatterRefusal(@"not-found", @"The window closed before recording began.");
     if (self->_starting) self->_startupFailure = missing;
     else [self end:self->_frames ? nil : missing];
@@ -2289,7 +2461,7 @@ static ShatterRecording *current;
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
   dispatch_async(recorderQueue, ^{
-    if (current != self) return;
+    if (current != self || stream != self.stream || self->_finishing) return;
     NSError *reason = error;
     if (!CGPreflightScreenCaptureAccess()) reason = ScreenPermission();
     else if ([error.domain isEqual:SCStreamErrorDomain]) {
@@ -2320,6 +2492,7 @@ static ShatterRecording *current;
 - (NSDictionary *)start:(NSDictionary *)options error:(ShatterError)error {
   _options = options;
   _audioOnly = [options[@"format"] isEqual:@"m4a"];
+  _sample = [options[@"source"] isEqual:@"sample"];
   _identifier = NSUUID.UUID.UUIDString;
   _fps = [options[@"fps"] ?: @30 intValue];
   _limit = [options[@"duration"] doubleValue];
@@ -2385,23 +2558,32 @@ static ShatterRecording *current;
 }
 
 - (NSDictionary *)begin:(NSDictionary *)options error:(ShatterError)error {
+  __block BOOL cancelled;
+  dispatch_sync(recorderQueue, ^{ cancelled = self->_stopRequested; });
   BOOL ready = NO;
   __block NSDictionary *reply;
   @try {
-    BOOL audio = [options[@"system_audio"] boolValue] || [options[@"microphone"] boolValue];
-    if (audio && !ShatterMain(^{ ShatterMuteCues(YES); }))
-      *error = ShatterRefusal(@"failed", @"Could not silence recording cues.");
-    else ready = [self prepare:options error:error];
+    BOOL audio = !_sample && ([options[@"system_audio"] boolValue] || [options[@"microphone"] boolValue]);
+    if (!cancelled) {
+      if (audio) _muted = ShatterMain(^{ ShatterMuteCues(YES); });
+      if (audio && !_muted) *error = ShatterRefusal(@"failed", @"Could not silence recording cues.");
+      else ready = [self prepare:options error:error];
+    }
+  } @catch (NSException *exception) {
+    *error = ShatterRefusal(@"failed", @"Could not prepare the recording.");
   } @finally {
     dispatch_sync(recorderQueue, ^{
+      cancelled = self->_stopRequested;
       if (ready && !self->_stopRequested && !self->_startupFailure) {
         self->_starting = NO;
-        reply = [self activate];
+        if (!ShatterCallback(^{ reply = [self activate]; }))
+          self->_startupFailure = ShatterRefusal(@"failed", @"Could not activate the recording.");
       }
       if (!reply) {
         [self stopStream];
         self.stream = nil;
         if (self.writer.file.status == AVAssetWriterStatusWriting) [self.writer.file cancelWriting];
+        if (self.writer.encoder) [NSFileManager.defaultManager removeItemAtURL:self.url error:nil];
         CloseBar();
         if (self->_stopRequested) lastRecording = @{@"state":@"idle", @"recording":self.identifier, @"cancelled":@YES};
         else if ([options[@"countdown"] intValue]) {
@@ -2413,7 +2595,7 @@ static ShatterRecording *current;
       }
     });
   }
-  if (!reply && _stopRequested) return ShatterFail(error, @"refused", @"The recording was stopped before it started.");
+  if (!reply && cancelled) return ShatterFail(error, @"refused", @"The recording was stopped before it started.");
   if (!reply) *error = RecordProblem(*error ?: _startupFailure);
   return reply;
 }
@@ -2421,12 +2603,12 @@ static ShatterRecording *current;
 - (BOOL)prepare:(NSDictionary *)options error:(ShatterError)error {
   BOOL sample = [options[@"source"] isEqual:@"sample"];
   int w = [options[@"sample_width"] ?: @640 intValue], h = w * 9 / 16;
-  if (!sample) {
+  if (!sample && !_audioOnly) {
     SCStreamConfiguration *config = [self configure:error];
     if (!config) return NO;
     w = (int)config.width;
     h = (int)config.height;
-  } else {
+  } else if (sample) {
     _displayFrame = CGRectMake(0,0,640,360);
     _bounds = options[@"w"] ? ShatterRect(options) : _displayFrame;
     if (options[@"w"]) {
@@ -2445,6 +2627,7 @@ static ShatterRecording *current;
   }
   _writer = [ShatterWriter new];
   if (![_writer open:_url width:w height:h fps:_fps options:options live:YES error:error]) return NO;
+  if (_audioOnly && !sample) return [self startAudio:error];
   if (_stream) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block NSError *failure;
@@ -2466,8 +2649,47 @@ static ShatterRecording *current;
   return YES;
 }
 
+- (BOOL)startAudio:(ShatterError)error {
+  if ((*error = ShatterLiveRestriction())) return NO;
+  if (!shatter_resident() || !NSApp) return ShatterFail(error, @"refused", @"Start recording through the resident request socket.");
+  if ([_options[@"controls"] ?: @YES boolValue]) _canShow = StartBar(_identifier, YES, _options) != 0;
+  if (_writer.sound) {
+    _audioTap = [ShatterAudioTap new];
+    __weak ShatterRecording *recording = self;
+    return [_audioTap start:^(CMSampleBufferRef sample, CMTime stamp) {
+      ShatterRecording *take = recording;
+      if (!take || current != take) return;
+      if (!ShatterCallback(^{ [take appendAudio:sample stamp:stamp track:take.writer.sound]; }))
+        [take end:ShatterRefusal(@"failed", @"Could not process the system audio sample.")];
+    } error:error];
+  }
+  if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
+    *error = MicrophonePermission();
+    return NO;
+  }
+  NSString *identifier = _options[@"microphone_id"];
+  AVCaptureDevice *device = identifier ? [AVCaptureDevice deviceWithUniqueID:identifier] : [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
+  if (!device.connected) return ShatterFail(error, @"not-found", @"Choose a connected microphone.");
+  NSError *failure = nil;
+  AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device error:&failure];
+  if (!input) {
+    *error = failure;
+    return NO;
+  }
+  _voice = [AVCaptureSession new];
+  _voiceOutput = [AVCaptureAudioDataOutput new];
+  if (![_voice canAddInput:input] || ![_voice canAddOutput:_voiceOutput])
+    return ShatterFail(error, @"failed", @"Could not connect the microphone.");
+  [_voice addInput:input];
+  [_voice addOutput:_voiceOutput];
+  [_voiceOutput setSampleBufferDelegate:self queue:recorderQueue];
+  [_voice startRunning];
+  if (!_voice.running) return ShatterFail(error, @"failed", @"Could not start the microphone.");
+  return YES;
+}
+
 - (NSDictionary *)activate {
-  if (!_stream) _origin = HostTime();
+  if (_sample) _origin = HostTime();
   else if (!_audioOnly) _downs = MouseDowns();
   _started = NSProcessInfo.processInfo.systemUptime;
   BOOL controls = [_options[@"controls"] ?: @YES boolValue];

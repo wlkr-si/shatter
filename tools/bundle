@@ -52,7 +52,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 <dict><key>NSMenuItem</key><dict><key>default</key><string>Upload with Shatter</string></dict><key>NSMessage</key><string>shatterService</string><key>NSRestricted</key><true/><key>NSPortName</key><string>$id</string><key>NSUserData</key><string>upload</string><key>NSSendTypes</key><array><string>public.file-url</string></array></dict>
 <dict><key>NSMenuItem</key><dict><key>default</key><string>Pin with Shatter</string></dict><key>NSMessage</key><string>shatterService</string><key>NSRestricted</key><true/><key>NSPortName</key><string>$id</string><key>NSUserData</key><string>pin</string><key>NSSendTypes</key><array><string>public.png</string><string>public.tiff</string><string>public.file-url</string></array></dict>
 </array>
-<key>NSMicrophoneUsageDescription</key><string>Shatter records microphone audio during screen recordings.</string>
+<key>NSMicrophoneUsageDescription</key><string>Shatter records audio from the microphone you choose.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Shatter records system sound when you choose audio-only recording.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Shatter captures screens, windows and areas on your Mac.</string>
 </dict></plist>
 EOF

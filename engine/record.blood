@@ -310,13 +310,15 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
     let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S-%N")
     let stage = "${home()}/run/record-$stamp"
     let path = "$stage.$ext"
-    let kind = if sample { "sample" } else if window { "window" } else if coords > 0 { "region" } else { "display" }
+    let kind = if sample { "sample" } else if audio_only { "audio" } else if window { "window" } else if coords > 0 { "region" } else { "display" }
     let target = "{\"kind\":${shatter.quote(kind)}}"
-    for key in ["window", "display", "x", "y", "w", "h"] {
-        let value = shatter.field(request, key)
-        if !value.is_null() { target = shatter.put(target, key, value.encode()) }
+    if !audio_only {
+        for key in ["window", "display", "x", "y", "w", "h"] {
+            let value = shatter.field(request, key)
+            if !value.is_null() { target = shatter.put(target, key, value.encode()) }
+        }
     }
-    if !sample && !device.is_empty() {
+    if !sample && !dev() && !device.is_empty() && !shatter.flag(request, "dry") {
         let checked = shatter.native.call("record.inputs", shatter.put_text("{}", "microphone_id", device))
         if !shatter.text(checked, "code").is_empty() { return checked }
     }
@@ -462,7 +464,20 @@ pub fn record(request: str) -> str needs { World } {
         return shatter.put(shot, "highlight_on_login", setting_value("highlight_on_login").encode())
     }
     if op == "record.inputs" { return shatter.native.call("record.inputs", "{}") }
-    if op == "record.status" { return shatter.native.call("record.state", "{}") }
+    if op == "record.status" {
+        let state = shatter.native.call("record.state", "{}")
+        if shatter.flag(state, "active") { return state }
+        let paths: Vec<str> = []
+        let root = "${home()}/run"
+        for item in std.sys.Fs.list(root) ?? [] {
+            let name = item.name
+            if !(item.kind is .File) || !name.starts_with("record-") || name.len() <= 11 { continue }
+            if !name.ends_with(".mp4") && !name.ends_with(".gif") && !name.ends_with(".m4a") { continue }
+            if shatter.capture_id(name[7..name.len() - 4]) { paths.push("$root/$name") }
+        }
+        if paths.is_empty() { return state }
+        return shatter.put(state, "unfinished_files", std.json.encode(paths))
+    }
     if op == "record.move" {
         if shatter.field(request, "x").as_i64().is_none() || shatter.field(request, "y").as_i64().is_none() || !shatter.field(request, "w").is_null() || !shatter.field(request, "h").is_null() {
             return shatter.refuse("usage", "Move with x and y in whole points. The size stays fixed.")
@@ -524,7 +539,7 @@ pub fn recorded(event: str) needs { World } {
         if issue.is_empty() {
             result = shatter.put_text(result, "path", shatter.text(saved, "path"))
             issue = shatter.text(event, "completion_error")
-        }
+        } else { issue = "$issue The take remains at the reported path." }
         result = shatter.put_text(result, "state", if issue.is_empty() { "idle" } else { "failed" })
         if !issue.is_empty() {
             result = shatter.put_text(result, "code", shatter.field(saved, "code").as_str() ?? shatter.text(event, "completion_code"))
@@ -542,7 +557,8 @@ pub fn recorded(event: str) needs { World } {
     if shatter.text(capture, "id").is_empty() {
         result = shatter.put(result, "state", shatter.quote("failed"))
         result = shatter.put(result, "code", shatter.quote(shatter.text(capture, "code")))
-        result = shatter.put(result, "error", shatter.quote(shatter.text(capture, "error")))
+        let issue = shatter.text(capture, "error")
+        result = shatter.put_text(result, "error", "$issue The take remains at the reported path.")
     } else {
         let issue = shatter.text(event, "completion_error")
         if issue.is_empty() { result = shatter.put(result, "state", shatter.quote("idle")) }

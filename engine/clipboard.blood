@@ -2,11 +2,11 @@ namespace shatter.engine
 
 priv fn clipboard_log() -> str needs { std.sys.Env } { "${home()}/run/clipboard.json" }
 
-priv fn remember_clipboard(board: str, ids: Vec<str>, change: str) needs { World } {
+priv fn remember_clipboard(board: str, ids: Vec<str>, covers: Vec<Vec<str>>, change: str) needs { World } {
     let held = read_json(clipboard_log()) ?? "{}"
     let key = if board.is_empty() { "general" } else { "named-$board" }
     if ids.is_empty() && shatter.field(held, key).is_null() { return }
-    let entry = if ids.is_empty() { "null" } else { "{\"board\":${shatter.quote(board)},\"ids\":${std.json.encode(ids)},\"change\":$change}" }
+    let entry = if ids.is_empty() { "null" } else { "{\"board\":${shatter.quote(board)},\"ids\":${std.json.encode(ids)},\"covers\":${std.json.encode(covers)},\"change\":$change}" }
     std.sys.Fs.write_atomic(clipboard_log(), shatter.put(held, key, entry)) ?? ()
 }
 
@@ -17,11 +17,24 @@ pub fn refresh_clipboard(id: str) needs { World } {
         let ids = std.json.decode<Vec<str>>(shatter.field(entry, "ids").encode()) ?? []
         if !ids.contains(id) { continue }
         let args = "{\"paths\":${std.json.encode(ids)},\"if_change\":${shatter.field(entry, "change").encode()}}"
-        let result = write_clipboard(shatter.put(args, "pasteboard", shatter.field(entry, "board").encode()), -1, id)
+        let request = shatter.put(args, "pasteboard", shatter.field(entry, "board").encode())
+        let covers = std.json.decode<Vec<Vec<str>>>(shatter.field(entry, "covers").encode()) ?? []
+        let result = write_clipboard(request, -1, id, covers)
+        if shatter.text(result, "code") == "conflict" { result = write_clipboard(request, -1, id, covers) }
         if !shatter.text(result, "code").is_empty() {
             let _ = shatter.native.call("clipboard.retract", shatter.put_text(shatter.copy_fields("{}", entry, ["change"]), "pasteboard", shatter.text(entry, "board")))
         }
     }
+}
+
+priv fn clipboard_covers(id: str) -> Option<Vec<str>> needs { std.sys.Env, std.sys.Fs } {
+    if id.is_empty() { return .Some([]) }
+    let dir = "${home()}/captures/$id"
+    if !has_edit(dir) { return .Some([]) }
+    let .Ok(doc) = try shatter.edit_decode(read_json("$dir/edit.json") ?? "") else { return .None }
+    .Some(doc.marks.filter { mark => visible_cover(mark) }.map { mark =>
+        std.enc.hex_32(std.hash.blake3(std.bytes.of_str(std.json.encode(mark))))
+    })
 }
 
 priv fn clipboard_source(source: str, revision: SourceRevision, folder: str, name: str, client: i32, dry: bool) -> str needs { World } {
@@ -66,7 +79,7 @@ priv fn clipboard_problem(index: u64, problem: str) -> str {
     shatter.put_text(shatter.put(problem, "item", "$index"), "error", "Item $index. $reason")
 }
 
-priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "") -> str needs { World } {
+priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "", prior_covers: Vec<Vec<str>> = []) -> str needs { World } {
     let board = shatter.text(request, "pasteboard")
     let drag = shatter.text(request, "ask") == "clipboard.drag"
     let dry = shatter.flag(request, "dry")
@@ -112,12 +125,22 @@ priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "") ->
     let files: Vec<str> = []
     let ids: Vec<str> = []
     let sources: Vec<SourceRevision> = []
+    let covers: Vec<Vec<str>> = []
     let when = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y-%m-%d at %H.%M.%S")
     for i in 0..paths.len() {
         let suffix = if paths.len() > 1 { " (${i+1})" } else { "" }
         let name = "$when$suffix"
-        let reuse = !refreshing.is_empty() && paths[i] != refreshing
         let revision = source_revision(paths[i])
+        let .Some(current) = clipboard_covers(revision.id) else { return clipboard_problem(i+1, shatter.refuse("refused", "The edit is unreadable.")) }
+        let reuse = !refreshing.is_empty() && paths[i] != refreshing
+        if reuse {
+            let .Ok(previous) = try prior_covers.get(i) else { return shatter.refuse("conflict", "Copy the selection again.") }
+            reuse = current.all { cover => previous.contains(cover) }
+            if !reuse && !previous.all({ cover => current.contains(cover) }) {
+                return shatter.refuse("conflict", "The covers changed. Copy the selection again.")
+            }
+        }
+        covers.push(if reuse { prior_covers[i].clone() } else { current })
         let item = if reuse {
             let prior = shatter.put_text(shatter.put(input, "index", "$i"), "folder", folder)
             shatter.native.call("clipboard.reuse", prior)
@@ -154,7 +177,7 @@ priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "") ->
     keep = shatter.flag(reply, "changed") || shatter.flag(reply, "unconfirmed")
     if shatter.flag(reply, "changed") {
         let change = shatter.field(reply, "change").encode()
-        remember_clipboard(board, if sources.is_empty() { [] } else { ids }, change)
+        remember_clipboard(board, if sources.is_empty() { [] } else { ids }, covers, change)
         let conflict = check_sources(sources)
         if !conflict.is_empty() {
             let cleared = shatter.native.call("clipboard.retract", shatter.put(shatter.copy_fields("{}", input, ["pasteboard"]), "change", change))

@@ -316,12 +316,37 @@ impl Window {
     }
 }
 fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
-    k.input(edit, 13.).key(key.to_owned()).label(title.to_owned()).w_full().placeholder(title.to_owned(), k.soft).spellcheck(false)
+    k.input(edit, 13.)
+        .key(key.to_owned())
+        .label(title.to_owned())
+        .w_full()
+        .placeholder(title.to_owned(), k.soft)
+        .spellcheck(false)
+        .on_input_change(|s: &mut Window, _| s.notice.clear())
+}
+fn add_step(s: &mut Window, tx: &mut Tx, op: &str) {
+    s.notice.clear();
+    let Some(d) = &mut s.workflows.draft else { return };
+    let spec = match op {
+        "save" => json!({"ask":op,"pattern":"Shatter-%id"}),
+        "edit.add" => json!({"ask":op,"mark":{"kind":"redact","on":{"pattern":"email"}}}),
+        "program" => json!({"ask":op,"args":[]}),
+        _ => json!({"ask":op}),
+    };
+    for step in &mut d.steps {
+        step.expanded = false
+    }
+    d.steps.push(Step::new(spec, &s.workflows.catalog, true));
+    d.choosing = false;
+    d.search = TextEdit::new("");
+    tx.blur();
+    tx.scroll_into_view(format!("step-{}", d.steps.len() - 1))
 }
 fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
     let search = input(&d.search, k, "step-search", "Search steps").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.search));
     let mut list = ui::scroll("step-options").grow(0.).w_full().gap(2.);
     let mut shown = 0;
+    let mut submit = None;
     let q = d.search.text.trim().to_lowercase();
     for cmd in commands {
         let op = field(cmd, "ask").to_string();
@@ -330,32 +355,29 @@ fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
         if !format!("{title} {op} {purpose} {}", field(cmd, "command")).to_lowercase().contains(&q) {
             continue;
         }
+        if shown == 0 || title.eq_ignore_ascii_case(&q) || op == q {
+            submit = Some(op.clone());
+        }
         shown += 1;
         list = list.child(
-            control(k, &format!("add-{op}"), &title, move |s, tx| {
-                let Some(d) = &mut s.workflows.draft else { return };
-                let spec = match op.as_str() {
-                    "save" => json!({"ask":op,"pattern":"Shatter-%id"}),
-                    "edit.add" => json!({"ask":op,"mark":{"kind":"redact","on":{"pattern":"email"}}}),
-                    "program" => json!({"ask":op,"args":[]}),
-                    _ => json!({"ask":op}),
-                };
-                for step in &mut d.steps {
-                    step.expanded = false
-                }
-                d.steps.push(Step::new(spec, &s.workflows.catalog, true));
-                d.choosing = false;
-                d.search = TextEdit::new("");
-                tx.blur();
-                tx.scroll_into_view(format!("step-{}", d.steps.len() - 1))
-            })
-            .px(8.)
-            .gap(12.)
-            .w_full()
-            .justify_start()
-            .child(k.label(&title, k.ink, 13., 500.).w(175.).min_w(175.).truncate())
-            .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate()),
+            control(k, &format!("add-{op}"), &title, move |s, tx| add_step(s, tx, &op))
+                .px(8.)
+                .gap(12.)
+                .w_full()
+                .justify_start()
+                .child(k.label(&title, k.ink, 13., 500.).w(175.).min_w(175.).truncate())
+                .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate()),
         )
+    }
+    let search = search.on_submit(move |s, tx| {
+        if !q.is_empty()
+            && let Some(op) = submit.as_deref()
+        {
+            add_step(s, tx, op)
+        }
+    });
+    if shown == 0 {
+        return col().w_full().gap(6.).child(field_box(k, w, search)).child(k.label("No matches", k.soft, 13., 400.));
     }
     col().w_full().gap(6.).child(field_box(k, w, search)).child(list.min_h((shown as f32 * (30_f32.max(17. * k.scale + 6.) + 2.)).min(202.)))
 }
@@ -375,6 +397,7 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                 },
                 false,
                 move |s, _| {
+                    s.notice.clear();
                     if let Some(item) = s.workflows.draft.as_mut().and_then(|d| d.steps.get_mut(i)) {
                         item.conditional = !item.conditional
                     }
@@ -386,7 +409,11 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
         }
         let edits = if is_condition { &step.conditions } else { &step.fields };
         for (key, value) in edits {
-            let control_key = if is_condition { format!("when-{key}-{i}") } else { format!("{key}-{i}") };
+            let control_key = match (is_condition, key.as_str()) {
+                (true, _) => format!("when-{key}-{i}"),
+                (_, "remove") => format!("remove-tag-{i}"),
+                _ => format!("{key}-{i}"),
+            };
             let field = key.clone();
             let mut title = key.replace('_', " ");
             if let Some(first) = title.get_mut(0..1) {
@@ -432,6 +459,7 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                     state,
                     false,
                     move |s, _| {
+                        s.notice.clear();
                         let Some(item) = s.workflows.draft.as_mut().and_then(|d| d.steps.get_mut(i)) else { return };
                         let values = if is_condition { &mut item.conditions } else { &mut item.fields };
                         if let Some(edit) = values.get_mut(&field) {
@@ -490,6 +518,7 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
     }
     if d.removed.is_some() {
         body = body.child(ui::undo(k, "undo-remove-step", |s, tx| {
+            s.notice.clear();
             if let Some(d) = &mut s.workflows.draft
                 && let Some((i, step)) = d.removed.take()
             {
@@ -526,6 +555,7 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
             if let Some(target) = target {
                 header = header.child(glyph(k, &format!("{key}-{i}"), label, art, move |s, tx| {
                     tx.blur();
+                    s.notice.clear();
                     if let Some(d) = &mut s.workflows.draft {
                         if target == i {
                             d.removed = Some((i, d.steps.remove(i)));

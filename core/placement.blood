@@ -335,23 +335,23 @@ priv fn connector_cost(place: Placement, words: Vec<MarkBox>, ink: Vec<MarkBox>,
     let a = choice.start
     let b = choice.tip
     let dist = length(a, b)
-    let t = head / dist
-    let behind_tip = blend(b, a, t)
-    let ahead_of_start = blend(a, b, t)
-    let head_width = width + head * 0.44
+    let at_start = head > 0.0 && (heads == "start" || heads == "both")
+    let at_end = head > 0.0 && heads != "start"
+    let start_head = margin(head_bounds(a, b, head), width)
+    let end_head = margin(head_bounds(b, a, head), width)
+    let clearance = width + head * 0.44
     let cost = overflow(place.frame, choice.bounds) * 100.0
     for block in ink {
         if crossing(a, b, margin(block, width)) > 0.0 ||
-           (heads != "start" && crossing(b, behind_tip, margin(block, head_width)) > 0.0) ||
-           ((heads == "start" || heads == "both") && crossing(a, ahead_of_start, margin(block, head_width)) > 0.0) { return 1.0e12 }
-        cost += crossing(a, b, margin(block, std.num.max(head_width, width * 4.0))) * dist * 2.0
+           (at_start && intersects(start_head, block)) || (at_end && intersects(end_head, block)) { return 1.0e12 }
+        cost += crossing(a, b, margin(block, std.num.max(clearance, width * 4.0))) * dist * 2.0
     }
     for word in words {
-        let touched = crossing(a, b, margin(word, width)) +
-            (if heads == "start" { 0.0 } else { crossing(b, behind_tip, margin(word, head_width)) }) +
-            (if heads == "start" || heads == "both" { crossing(a, ahead_of_start, margin(word, head_width)) } else { 0.0 })
-        if touched > 0.0 { cost += 100000.0 + touched * dist * 100.0 }
-        cost += crossing(a, b, margin(word, head_width * 2.0 + 4.0)) * dist
+        let touched = crossing(a, b, margin(word, width))
+        if touched > 0.0 || (at_start && intersects(start_head, word)) || (at_end && intersects(end_head, word)) {
+            cost += 100000.0 + touched * dist * 100.0
+        }
+        cost += crossing(a, b, margin(word, clearance * 2.0 + 4.0)) * dist
     }
     cost
 }

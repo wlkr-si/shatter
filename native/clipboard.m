@@ -151,12 +151,33 @@ static NSDictionary *RetractPrediction(NSDictionary *input, ShatterError error) 
   return @{@"changed": @YES};
 }
 
+static BOOL SetClipboardText(NSPasteboardItem *item, NSString *text) {
+  if (![item setString:text forType:NSPasteboardTypeString]) return NO;
+  if ([text containsString:@"\t"])
+    return [item setString:text forType:@"public.utf8-tab-separated-values-text"];
+  if ([text hasPrefix:@"https://"] || [text hasPrefix:@"http://"]) {
+    NSURL *link = [NSURL URLWithString:text encodingInvalidCharacters:NO];
+    if (link.host.length && !link.user && !link.password)
+      return [item setString:text forType:NSPasteboardTypeURL];
+  }
+  if (text.length == 7 && [text hasPrefix:@"#"]) {
+    NSScanner *scanner = [NSScanner scannerWithString:[text substringFromIndex:1]];
+    scanner.charactersToBeSkipped = nil;
+    unsigned rgb;
+    if ([scanner scanHexInt:&rgb] && scanner.isAtEnd && ![text.lowercaseString hasPrefix:@"#0x"]) {
+      NSColor *color = [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+      return [item setData:[color pasteboardPropertyListForType:NSPasteboardTypeColor] forType:NSPasteboardTypeColor];
+    }
+  }
+  return YES;
+}
+
 static NSDictionary *PublishClipboard(NSDictionary *plan, NSNumber *initial, ShatterError error) {
   NSPasteboard *board = NamedBoard(plan[@"pasteboard"]);
   BOOL clear = [plan[@"clear"] boolValue];
   NSPasteboardItem *item = [NSPasteboardItem new];
   NSData *png = plan[@"png"];
-  BOOL ready = clear || (png ? [item setData:png forType:NSPasteboardTypePNG] : [item setString:plan[@"text"] forType:NSPasteboardTypeString]);
+  BOOL ready = clear || (png ? [item setData:png forType:NSPasteboardTypePNG] : SetClipboardText(item, plan[@"text"]));
   if (!ready || (plan[@"url"] && ![item setString:plan[@"url"] forType:NSPasteboardTypeFileURL]))
     return ShatterFail(error, @"failed", @"Could not prepare the clipboard item.");
   NSInteger current = board.changeCount;

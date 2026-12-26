@@ -1,6 +1,8 @@
 #import "support.h"
 #import <AVFoundation/AVFoundation.h>
 
+static const uint64_t ShatterMovieByteLimit = 32ULL * 1024 * 1024 * 1024;
+
 enum { ShatterFrameLimit = 10000000, ShatterMovieSeconds = 86400, ShatterTrackLimit = 32 };
 
 AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error);

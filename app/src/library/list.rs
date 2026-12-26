@@ -11,6 +11,7 @@ const COLUMNS: [&str; 8] = ["name", "title", "size", "app", "tags", "time", "sou
 
 impl Window {
     pub(super) fn library_setting(&mut self, key: &'static str, value: Value) {
+        self.library.prefs_generation = self.library.prefs_generation.wrapping_add(1);
         self.library.prefs[key] = value.clone();
         self.run(move || ask(json!({"ask":"settings.set","key":key,"value":value})), |_, _| {});
     }

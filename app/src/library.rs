@@ -120,6 +120,7 @@ impl Preview {
 type Grid = Rc<Vec<(usize, usize, bool)>>;
 pub struct Library {
     prefs: Value,
+    prefs_generation: u64,
     compare: Option<compare::Compare>,
     choose_columns: bool,
     bar: [f32; 3],
@@ -166,6 +167,7 @@ impl Library {
     pub fn new() -> Self {
         Self {
             prefs: json!({}),
+            prefs_generation: 0,
             compare: None,
             choose_columns: false,
             bar: [0.; 3],
@@ -534,9 +536,13 @@ pub fn watch(handle: AppHandle<Window>) {
 
 impl Window {
     fn library_preferences(&mut self) {
+        let generation = self.library.prefs_generation;
         self.run_quietly(
             || ask(json!({"ask":"settings.list"})),
-            |s, reply| {
+            move |s, reply| {
+                if s.library.prefs_generation != generation {
+                    return;
+                }
                 let mut prefs = json!({});
                 for item in rows(&reply, "settings") {
                     prefs[field(&item, "key")] = item["value"].clone();

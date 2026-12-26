@@ -36,6 +36,8 @@ pub fn dimensions_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 4. Add `"dimensions" => dimensions_command(args, dry),` to `command` in `cli/main.blood`. In `commands` in `core/describe.blood`, add `entry("dimensions PATH|ID", "dimensions", "Read the picture size in pixels", false),`. The final flag says whether the command changes anything. Include the command in `skills/shatter/SKILL.md`.
 
+If the reply can carry words from a screen, file or server, add its name to `core/outside.blood`. Read pictures through `ShatterReadImage` or `ShatterPictureFits` and movies through `ShatterReadMovie`. They refuse hostile sizes and movies that point at other files.
+
 5. Prove the command, direct request and refusal on the signed development resident. The sample should give `{"w":1200,"h":800}` by both routes. Omitting the path should return `usage` and exit 2.
 
 ```sh

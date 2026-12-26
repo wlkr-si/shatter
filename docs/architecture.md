@@ -29,6 +29,8 @@ While a recording starts, status reports `starting`. Stop cancels that start and
 
 The command sends one line of JSON with `ask` and receives one line of JSON. `answer` in `engine/dispatch.blood` checks library paths with `visible_request` before dispatch. `core/protocol.blood` owns JSON field access and refusal codes. `cli/arguments.blood` owns command arguments, including file paths and areas. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
 
+Replies that can carry words from a screen, file or server begin with `outside`, added by `core/outside.blood` as the reply leaves the socket. The command prints control and bidirectional characters as `\u` escapes through `visible`.
+
 Agent connections use the calling command's home and run in process. Shatter adds one entry to the agent's user settings, keeps earlier bytes in its private trash, and removes entries it can identify as its own. Run the installed command to connect a real agent. These requests are available through the local CLI.
 
 MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling a wait closes its request socket so the resident stops waiting. A cancelled call sends no MCP reply.

@@ -12,6 +12,7 @@ priv struct ShareContext {
     pub deletion: bool = false
     pub stamp: u64 = 0
     pub private: Vec<str> = []
+    pub credentials: Vec<str> = []
 }
 
 priv fn expand_dates(raw: str, stamp: u64) -> str {
@@ -380,6 +381,12 @@ priv fn same_reach(request: str, link: str) -> bool {
     !std.text.lower(link).starts_with("http:") || std.text.lower(request).starts_with("http:")
 }
 
+priv fn without_answers(text: str, answers: Vec<str>) -> str {
+    let clean = text.clone()
+    for answer in answers { clean = clean.replace(answer, "[redacted]") }
+    clean
+}
+
 priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, transfer: str, request: str) -> str needs { World } fails { shatter.SxcuError } {
     let url = share_template(spec.request_url, spec, context)?
     let headers = request_fields(spec.headers, spec, context)?
@@ -396,10 +403,15 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     }
     let secrets: Vec<str> = []
     let answers = context.answers.clone()
-    for name in context.private {
+    for name in context.credentials {
         let given = shatter.field(context.answers, name).as_str() ?? context.prompt
         if !given.is_empty() { secrets.push(given.clone()) }
         answers = shatter.put_text(answers, name, "[redacted]")
+    }
+    let unclear: Vec<str> = []
+    for name in context.private {
+        let given = shatter.field(context.answers, name).as_str() ?? context.prompt
+        if given.len() >= 4 { unclear.push(given.clone()) }
     }
     let args = "{\"private\":${std.json.encode(secrets)},\"url\":${shatter.quote(url)},\"method\":${shatter.quote(spec.method)},\"timeout\":$timeout,\"id\":${shatter.quote(transfer)},\"headers\":$headers,\"parameters\":$query,\"fields\":$fields,\"body\":${shatter.quote(spec.body)},\"fileField\":${shatter.quote(spec.file_field)},\"filename\":${shatter.quote(context.filename)},\"file\":${shatter.quote(file)},\"data\":${shatter.quote(data)}}"
     let result = shatter.native.call("net.send", args)
@@ -411,7 +423,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     }
     if status < 200 || status >= 300 {
         let reason = if spec.error.is_empty() { "" } else { share_template(spec.error, spec, response) ?? "" }
-        reason = shatter.brief(reason, 300)
+        reason = shatter.brief(without_answers(reason, unclear), 300)
         let why = if reason.is_empty() { "The server returned HTTP $status." } else { "HTTP $status: $reason" }
         let failure = shatter.put(shatter.refuse("failed", why), "status", "$status")
         if shatter.flag(result, "redirected") || status < 400 || status >= 500 || status == 408 {
@@ -460,7 +472,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
         warnings.push("The host returned a deletion link to this Mac.")
         deletion = ""
     }
-    "{\"status\":$status,\"url\":${shatter.quote(url)},\"thumbnail\":${shatter.quote(thumbnail)},\"deletion\":${shatter.quote(deletion)},\"warning\":${shatter.quote(std.text.join(warnings, " "))},\"output\":${shatter.quote(if outputbox { reported.clone() } else { "" })}}"
+    "{\"status\":$status,\"url\":${shatter.quote(url)},\"thumbnail\":${shatter.quote(thumbnail)},\"deletion\":${shatter.quote(deletion)},\"warning\":${shatter.quote(std.text.join(warnings, " "))},\"output\":${shatter.quote(if outputbox { without_answers(reported, unclear) } else { "" })}}"
 
 }
 
@@ -554,7 +566,8 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         let value = shatter.field(context.answers,input.name)
         if input.choices.is_empty() {
             if !value.is_null() && !value.is_str() { return shatter.refuse("usage","Give a text answer.") }
-            if input.private { context.private.push(input.name.clone()) }
+            if input.credential { context.credentials.push(input.name.clone()) }
+            else if input.private { context.private.push(input.name.clone()) }
             if value.is_null() && !input.optional && context.prompt.is_empty() {
                 return shatter.refuse("usage","Supply the named input ${shatter.quote(input.name)} with --answers-stdin.")
             }

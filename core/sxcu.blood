@@ -303,6 +303,7 @@ pub struct UploadInput {
     pub choices: Vec<str>
     pub initial: str
     pub private: bool
+    pub credential: bool = false
     pub optional: bool
 }
 
@@ -325,7 +326,7 @@ priv fn input_caption(parts: Vec<SxcuPart>) -> str {
     brief(parts[0].text,100)
 }
 
-priv fn collect_inputs(parts: Vec<SxcuPart>, guarded: bool, plain: Vec<str>, mut names: Map<str,str>, mut inputs: Vec<UploadInput>) fails { SxcuError } {
+priv fn collect_inputs(parts: Vec<SxcuPart>, guarded: bool, sensitive: bool, plain: Vec<str>, mut names: Map<str,str>, mut inputs: Vec<UploadInput>) fails { SxcuError } {
     for part in parts {
         if part.name == "select" || part.name == "inputbox" {
             if part.args.len() > 64 { fail SxcuError { field:"prompt count" } }
@@ -333,6 +334,7 @@ priv fn collect_inputs(parts: Vec<SxcuPart>, guarded: bool, plain: Vec<str>, mut
             let label = ""
             let initial = ""
             let private = false
+            let credential = false
             if part.name == "select" {
                 for i in 0..part.args.len() {
                     let title = input_caption(part.args[i])
@@ -342,7 +344,8 @@ priv fn collect_inputs(parts: Vec<SxcuPart>, guarded: bool, plain: Vec<str>, mut
             } else {
                 if !part.args.is_empty() { label = input_caption(part.args[0]) }
                 if part.args.len() > 1 { initial = input_caption(part.args[1]) }
-                private = guarded || label.is_empty() || credential_name(label) || !plain.contains(label)
+                credential = sensitive || credential_name(label)
+                private = guarded || credential || label.is_empty() || !plain.contains(label)
                 if private { initial = "" }
             }
             let name = names.get(part.text) ?? if label.is_empty() { "${part.name}${inputs.len()+1}" } else { label.clone() }
@@ -355,15 +358,16 @@ priv fn collect_inputs(parts: Vec<SxcuPart>, guarded: bool, plain: Vec<str>, mut
                     inputs[i].private = true
                     inputs[i].initial = ""
                 }
+                if credential { inputs[i].credential = true }
                 if part.args.len() <= 1 { inputs[i].optional = false }
                 break true
             } else { false }
             if !found {
                 if inputs.len() >= 32 { fail SxcuError { field:"prompt count" } }
-                inputs.push(UploadInput { name, label, choices, initial, private, optional: part.args.len() > 1 })
+                inputs.push(UploadInput { name, label, choices, initial, private, credential, optional: part.args.len() > 1 })
             }
         }
-        for arg in part.args { collect_inputs(arg,guarded || part.name == "base64",plain,mut names,mut inputs)? }
+        for arg in part.args { collect_inputs(arg,guarded || part.name == "base64",sensitive || part.name == "base64",plain,mut names,mut inputs)? }
     }
 }
 
@@ -385,7 +389,7 @@ pub fn uploader_inputs(spec: Sxcu, mut names: Map<str,str>) -> Vec<UploadInput> 
         if value.contains("select") || value.contains("inputbox") || value.contains("prompt") {
             let lower = std.text.lower(value.trim())
             let auth = lower.contains("{shatter-keychain:") || lower.starts_with("basic ") || lower.starts_with("bearer ") || lower.starts_with("token ")
-            collect_inputs(sxcu_template(value)?,guarded[i] || auth,spec.plain_inputs,mut names,mut inputs)?
+            collect_inputs(sxcu_template(value)?,guarded[i] || auth,auth || if i < 6 { credential_name(value) } else { guarded[i] },spec.plain_inputs,mut names,mut inputs)?
         }
     }
     inputs

@@ -142,6 +142,19 @@ static int Sidebar(Frame first, int limit, int top, int bottom, BOOL right) {
   return detail >= 12 && limit >= first.w/10 ? limit : 0;
 }
 
+static int FixedWidth(Frame frame, int top, int bottom, int x, int count, NSArray *pairs) {
+  if (!count) return 0;
+  for (NSArray *pair in pairs) {
+    int step = abs([pair.firstObject[@"dy"] intValue]);
+    if (!step) continue;
+    for (int y = top; y < frame.h-bottom-step; y++) {
+      const uint32_t *row = frame.pixels + y*frame.w + x;
+      if (memcmp(row, row + step*frame.w, count*sizeof(uint32_t))) return count;
+    }
+  }
+  return 0;
+}
+
 static void DrawSidebar(Frame frame, int top, int height, uint32_t *output, int width, int rows, int x, int count) {
   if (!count) return;
   const uint32_t *fill = NULL;
@@ -361,8 +374,10 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
       previous = current;
     }
   }
+  leading = FixedWidth(first, top, bottom, 0, leading, pairs);
+  trailing = FixedWidth(first, top, bottom, w-trailing, MAX(0, trailing-right), pairs);
   return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"ignored": @(ignored),
-           @"left_sidebar": @(leading), @"right_sidebar": @(MAX(0, trailing-right)), @"pairs": pairs};
+           @"left_sidebar": @(leading), @"right_sidebar": @(trailing), @"pairs": pairs};
 }
 
 static NSDictionary *Join(NSDictionary *input, ShatterError error) {

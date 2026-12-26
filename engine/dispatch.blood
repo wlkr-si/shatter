@@ -42,7 +42,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "wait" => wait_picture_client(request, disconnected),
         "since" => since_picture(request),
         "capture" => capture_still(request),
-        "prepare" => prepare(request),
+        "prepare" => prepare(request, disconnected),
         "capture.status" | "capture.stop" => timed_control(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "monitor" | "highlight" => tool_request(request),

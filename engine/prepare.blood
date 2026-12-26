@@ -2,6 +2,7 @@ namespace shatter.engine
 
 priv fn prepare_issue(request: str) -> str {
     let .Object { keys, values } = std.json.Value.parse(request) ?? .Null else { return "Give a prepare request object." }
+    let batch = !shatter.field(request, "paths").is_null()
     let sources: u64 = 0
     for i in 0..keys.len() {
         let key = keys[i]
@@ -10,9 +11,12 @@ priv fn prepare_issue(request: str) -> str {
         let valid = match key {
             "ask" => true,
             "dry" => value.is_bool(),
-            "rect" => value.is_object(),
-            "path" | "out" => text.starts_with("/"),
-            "app" | "arrow" | "step" => !text.trim().is_empty(),
+            "paths" if batch => value is .List { .. },
+            "folder" if batch => text.starts_with("/"),
+            "rect" if !batch => value.is_object(),
+            "path" | "out" if !batch => text.starts_with("/"),
+            "app" if !batch => !text.trim().is_empty(),
+            "arrow" | "step" | "redact_text" => !text.trim().is_empty(),
             "match" => shatter.edit_match_selector(value),
             "redact" => !shatter.text_patterns(text).is_empty(),
             _ => return "Unknown prepare field $key.",
@@ -25,6 +29,13 @@ priv fn prepare_issue(request: str) -> str {
     }
     if !shatter.field(request, "match").is_null() && shatter.field(request, "arrow").is_null() && shatter.field(request, "step").is_null() {
         return "Use --match with --arrow or --step."
+    }
+    if batch {
+        if shatter.text(request, "folder").is_empty() { return "Choose a new output folder with --folder." }
+        if shatter.text(request, "arrow").is_empty() && shatter.text(request, "step").is_empty() && shatter.text(request, "redact").is_empty() && shatter.text(request, "redact_text").is_empty() {
+            return "Choose --arrow, --step, --redact or --redact-text for the batch."
+        }
+        return ""
     }
     if sources != 1 { return "Choose one of --file FILE, --app APP or --area X Y W H." }
     ""
@@ -45,11 +56,12 @@ priv fn prepare_source(request: str, dry: bool) -> str needs { World } {
 
 priv fn prepare_marks(request: str, reading: str) -> (shatter.EditDocument, shatter.EditPlacement) fails { shatter.EditError } {
     let doc = shatter.EditDocument {}
-    for kind in ["arrow", "step", "redact"] {
-        let value = shatter.field(request, kind)
+    for key in ["arrow", "step", "redact", "redact_text"] {
+        let kind = if key == "redact_text" { "redact" } else { key.clone() }
+        let value = shatter.field(request, key)
         if value.is_null() { continue }
         let on = std.json.object()
-        on.push(if kind == "redact" { "pattern" } else { "text" }, value)
+        on.push(if key == "redact" { "pattern" } else { "text" }, value)
         let selector = shatter.field(request, "match")
         if kind != "redact" && !selector.is_null() { on.push("match", selector) }
         let mark: Map<str, std.json.Value> = Map.new()
@@ -65,9 +77,12 @@ priv fn prepare_failure(reply: str, id: str, stage: str) -> str {
     shatter.put(shatter.put(shatter.put(reply, "id", shatter.quote(id)), "stage", shatter.quote(stage)), "changed", "true")
 }
 
-pub fn prepare(request: str) -> str needs { World } {
+pub fn prepare(request: str, disconnected: || -> bool) -> str needs { World } {
     let issue = prepare_issue(request)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    if !shatter.field(request, "paths").is_null() {
+        return try { prepare_batch(request, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    }
     let out = shatter.text(request, "out")
     if out.is_empty() { return shatter.refuse("usage", "Give prepare a new PNG path with --out FILE.png.") }
     let problem = png_destination(out)
@@ -103,4 +118,82 @@ pub fn prepare(request: str) -> str needs { World } {
         return shatter.put(facts, "text_error", visible)
     }
     shatter.put(facts, "text", shatter.quote(shatter.text(visible, "text")))
+}
+
+priv fn batch_picture(options: str, path: str, out: str, mut totals: shatter.EditPlacement) -> str needs { World } fails { std.sys.IoError } {
+    let issue = check_tool_path(path, true)?
+    if !issue.is_empty() { return issue }
+    let dry = shatter.flag(options, "dry")
+    let copy = "${home()}/run/inbox/transfer-prepare-${std.sys.Clock.now()}"
+    if std.sys.Fs.lstat(path)?.len > 536870912 { return shatter.refuse("refused", "Choose a picture up to 512 MiB.") }
+    if !dry {
+        let _ = std.sys.Fs.copy_file_with(path, copy, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    }
+    defer { if !dry { std.sys.Fs.remove(copy) ?? () } }
+    let source = if dry { path.clone() } else { copy }
+    let reading = shatter.native.call("text.read", text_preferences(shatter.put_text(r#"{"accurate":true}"#, "path", source)))
+    if !shatter.reply_text(reading, "error").is_empty() { return reading }
+    let doc = try {
+        let (edit, report) = prepare_marks(options, reading)?
+        if !shatter.text(options, "redact").is_empty() && !report.counts.keys_view().any({ key => (report.counts.get(key) ?? 0) > 0 }) {
+            return shatter.refuse("not-found", "No private text matched in this picture. Check it before exporting.")
+        }
+        let history = shatter.EditHistory {}
+        shatter.edit_validate(mut edit, mut history, option_count(reading, "w", 0), option_count(reading, "h", 0))?
+        for key in report.counts.keys_view() {
+            totals.counts.insert(key.clone(), (totals.counts.get(key) ?? 0) + (report.counts.get(key) ?? 0))
+        }
+        for key in report.matches.keys_view() {
+            totals.matches.insert(key.clone(), (totals.matches.get(key) ?? 0) + (report.matches.get(key) ?? 0))
+        }
+        edit
+    } catch { shatter.EditError { code, message, .. } => return shatter.refuse(code, message) }
+    if !dry {
+        let rendered = edit_render(source, doc, out, "png", 1.0, true)
+        if !shatter.reply_text(rendered, "error").is_empty() { return rendered }
+    }
+    "{\"marks\":${doc.marks.len()}}"
+}
+
+priv fn prepare_batch(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+    let paths = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []
+    if paths.is_empty() || paths.len() > 32 { return shatter.refuse("usage", "Give one folder or 1 to 32 picture paths.") }
+    let folder = shatter.text(request, "folder")
+    let problem = check_tool_path(folder, false)?
+    if !problem.is_empty() { return problem }
+    if std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new folder.") }
+    let target = std.sys.Fs.resolve(folder)?
+    let parent = std.path.parent(target) ?? "/"
+    let library = std.sys.Fs.resolve(home())?
+    if parent == library || parent.starts_with("$library/") { return shatter.refuse("refused", "Choose an output folder outside the library.") }
+    if !(std.sys.Fs.lstat(parent)?.kind is .Dir) { return shatter.refuse("usage", "Choose an existing parent folder.") }
+    if paths.len() == 1 {
+        let problem = check_tool_path(paths[0], false)?
+        if !problem.is_empty() { return problem }
+        if std.sys.Fs.lstat(paths[0])?.kind is .Dir {
+            let list = effect_folder(paths[0])?
+            if !shatter.text(list, "error").is_empty() { return list }
+            let assets = std.json.decode<Vec<EffectAsset>>(shatter.field(list, "assets").encode()) ?? []
+            if assets.is_empty() { return shatter.refuse("not-found", "No pictures in this folder.") }
+            paths = assets.map { asset => asset.path.clone() }
+        }
+    }
+    let dry = shatter.flag(request, "dry")
+    let stage = std.path.join(parent, ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
+    if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
+    defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
+    let totals = shatter.EditPlacement {}
+    let marks: Vec<u64> = []
+    for i in 0..paths.len() {
+        if disconnected() { return shatter.refuse("refused", "The batch was canceled.") }
+        let result = try { batch_picture(request, paths[i], "$stage/${i+1}.png", mut totals)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        if !shatter.text(result, "error").is_empty() { return shatter.put(result, "index", "${i+1}") }
+        marks.push(option_count(result, "marks", 0))
+    }
+    if !dry {
+        if disconnected() { return shatter.refuse("refused", "The batch was canceled.") }
+        let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")
+        if !shatter.text(moved, "error").is_empty() { return moved }
+    }
+    shatter.placement_reply("{\"changed\":${!dry},\"dry\":$dry,\"folder\":${shatter.quote(folder)},\"count\":${paths.len()},\"marks\":${std.json.encode(marks)}}", totals)
 }

@@ -103,7 +103,8 @@ pub fn commands() -> Vec<Command> {
         entry("scroll pan POINTS", "scroll.pan", "Pan the preview down by positive points or up by negative points", true),
         entry("scroll shot FILE.png", "scroll.shot", "Draw the scroll preview offscreen", true),
         entry("stitch FILES [--step PIXELS] [--ignore-bottom PX] [--out FILE.png]", "stitch", "Join overlapping pictures in scroll order and keep the page in history", true),
-        entry("prepare (--file FILE|--app APP|--area X Y W H) --out PNG [--redact KIND[,KIND]|private] [--arrow WORDS] [--step WORDS] [--match N|all]", "prepare", "Capture or import, mark and write a flattened PNG. The arrow and step use the first match by default and report matches per kind. Redaction reports counts per pattern.", true),
+        entry("prepare (--file FILE|--app APP|--area X Y W H) --out PNG [--redact KIND[,KIND]|private] [--redact-text WORDS] [--arrow WORDS] [--step WORDS] [--match N|all]", "prepare", "Capture or import, mark and write a flattened PNG. The arrow and step use the first match by default and report matches per kind. Redaction covers all matches and reports counts per pattern.", true),
+        entry("prepare batch DIR|FILE ... --folder NEW [--redact KIND[,KIND]|private] [--redact-text WORDS] [--arrow WORDS] [--step WORDS] [--match N|all]", "prepare", "Use paths and folder to mark up to 32 pictures in order. Write numbered PNGs together without importing. Dry runs check every match. A miss returns the one-based index.", true),
         entry("since ID [--from FILE] [--skip X Y W H] [--tolerance 0-255] [--view changes|mask|overlay|reveal|side] [--divider 0-100] [--out PNG] [--max PIXELS]", "since", "Repeat a capture, applying saved edits to both pictures. Use --from for files.", true),
         entry("wait SOURCE (--until WORDS | --gone WORDS | --change | --still SECONDS) [--timeout SECONDS] [--max PIXELS] [--text-only] [--languages LIST] [--skip X Y W H]", "wait", "Use a look source. Read words only when the frame changes. Use skip with change or still. Default timeout 10 seconds, maximum 300.", false),
         entry("look window [ID|--app APP|--title TEXT] | region X Y W H [--from FILE] | screen [--display ID|--all] | FILE | ID [--find WORDS] [--max PIXELS] [--text-only] [--languages LIST]", "look", "Read estimated text, codes and private fields with a small preview, or find boxes. Positions use original pixels. MCP window IDs use a numeric window field.", false),
@@ -344,6 +345,7 @@ pub fn describe_topic(topic: str) -> str {
     let result = "{\"version\":\"$VERSION\",\"commands\":${std.json.encode(items)},\"codes\":${std.json.encode(codes)}}"
     let example = match topic {
         "prepare" => r#"{"ask":"prepare","path":"/absolute/sample.png","redact":"email","arrow":"Title","step":"Review","out":"/absolute/finished.png"}"#,
+        "prepare batch" => r#"{"ask":"prepare","paths":["/absolute/samples"],"redact_text":"Review","arrow":"Title","folder":"/absolute/finished"}"#,
         "capture" | "capture region" => r#"{"ask":"capture","kind":"region","x":0,"y":0,"w":400,"h":300,"save":false,"copy":false}"#,
         "capture window" => r#"{"ask":"capture","kind":"window","app":"Finder","save":false,"copy":false}"#,
         "text" | "text.read" => r#"{"ask":"text.read","id":"latest","accurate":true,"plain":true}"#,

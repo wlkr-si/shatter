@@ -26,6 +26,7 @@ pub fn answer(request: str) -> str needs { World } {
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),
         "keys.list" | "keys.set" | "keys.press" | "tray.state" | "tray.shot" | "tray.press" | "toast.show" | "toast.state" | "toast.shot" | "toast.press" | "toast.open" | "sound.play" => desk(name, request),
         _ if name.starts_with("overlay.") => overlay(name, request),
+        "share.folder" | "share.link" => tool_request(request),
         "share" => uploader_request(request),
         _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request),
         _ if name == "shot" || name.starts_with("window.") => window_request(request),

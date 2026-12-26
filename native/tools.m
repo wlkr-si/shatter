@@ -442,6 +442,18 @@ static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, NSError 
 }
 
 void ShatterOpenTools(void) {
+  ShatterRegisterMain(@"link.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSURL *url = [NSURL URLWithString:input[@"url"]];
+    if (!shatter_resident() || !url.host.length || ![@[@"https", @"http"] containsObject:url.scheme.lowercaseString] || url.user || url.password) {
+      *error = ShatterRefusal(@"refused", @"Choose an HTTP link from an upload receipt.");
+      return nil;
+    }
+    if (![NSWorkspace.sharedWorkspace openURL:url]) {
+      *error = ShatterRefusal(@"failed", @"The browser could not open the link.");
+      return nil;
+    }
+    return @{@"changed": @YES};
+  });
   ShatterRegisterMain(@"display.tool", ^NSDictionary *(NSDictionary *input, NSError **error) { return DisplayTool(input, error); });
   for (NSString *op in @[@"image.icon", @"image.cutout", @"image.clone"]) {
     ShatterRegister(op, ^NSDictionary *(NSDictionary *input, NSError **error) {

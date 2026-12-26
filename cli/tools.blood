@@ -5,7 +5,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
     let i = start
     while i < args.len() {
         let key = args[i]
-        if (key == "--front" || key == "--pressed") && allowed.contains(key) {
+        if (key == "--front" || key == "--pressed" || key == "--yes") && allowed.contains(key) {
             request = shatter.put(request, key[2..key.len()], "true")
             i += 1
             continue
@@ -16,7 +16,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
         if key == "--out" || key == "--folder" {
             request = shatter.put(request, field, shatter.quote(absolute(value)))
-        } else if key == "--direction" || key == "--check" || key == "--pasteboard" {
+        } else if key == "--direction" || key == "--check" || key == "--pasteboard" || key == "--uploader" {
             request = shatter.put(request, field, shatter.quote(value))
         } else {
             let parsed: Option<u64> = try std.num.parse_u64(value)
@@ -32,6 +32,21 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args[0]
     let req = "{\"ask\":\"image.$verb\",\"dry\":$dry}"
     match verb {
+        "share" if args.len() >= 3 && args[1] == "folder" => {
+            let input = "{\"ask\":\"share.folder\",\"folder\":${shatter.quote(absolute(args[2]))},\"dry\":$dry}"
+            tool_flags(args, 3, input, ["--uploader","--yes"])
+        }
+        "share" if args.len() >= 4 && args[1] == "link" => {
+            let input = "{\"ask\":\"share.link\",\"id\":${shatter.quote(args[2])},\"action\":${shatter.quote(args[3])},\"dry\":$dry}"
+            let options: Vec<str> = match args[3] {
+                "copy" => ["--pasteboard"],
+                "open" => ["--front"],
+                "qr" => ["--out"],
+                "show" => [],
+                _ => return usage("Use share link ID show, copy, qr or open."),
+            }
+            tool_flags(args, 4, input, options)
+        }
         "monitor" | "highlight" if args.len() >= 2 => {
             let action = args[1]
             let input = "{\"ask\":\"$verb\",\"action\":${shatter.quote(action)},\"dry\":$dry}"

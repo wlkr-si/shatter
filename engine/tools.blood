@@ -177,6 +177,8 @@ priv fn inspect_window(request: str) -> str needs { World } {
 }
 
 priv fn read_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
+    if op == "share.folder" { return share_folder(req)? }
+    if op == "share.link" { return receipt_action(req)? }
     if op == "monitor" || op == "highlight" { return display_tool(op, req)? }
     if op == "ruler" { return measure(req) }
     if op == "window.inspect" { return inspect_window(req) }
@@ -282,4 +284,90 @@ priv fn single_picture(op: str, req: str) -> str needs { World } fails { std.sys
         return shatter.put(result, "changed", "true")
     }
     shatter.native.call(op, req)
+}
+
+priv fn share_folder(req: str) -> str needs { World } fails { std.sys.IoError } {
+    let folder = shatter.text(req, "folder")
+    let dry = shatter.flag(req, "dry")
+    let id = shatter.text(req, "uploader")
+    if !share_id_valid(id) { return shatter.refuse("usage", "Choose an uploader from uploader list.") }
+    if !dry && !shatter.flag(req, "yes") { return shatter.refuse("refused", "Review --dry-run before --yes. This sends the original files unchanged.") }
+    let issue = check_tool_path(folder, false)?
+    if !issue.is_empty() { return issue }
+    let root = std.sys.Fs.resolve(folder)?
+    let private = std.sys.Fs.resolve(home())?
+    if root == private || root.starts_with("$private/") || root == "/" || !(std.sys.Fs.lstat(folder)?.kind is .Dir) {
+        return shatter.refuse("refused", "Choose a folder of finished files outside the Shatter library.")
+    }
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(root)? {
+        if entry.kind is .File && !entry.name.starts_with(".") { names.push(entry.name.clone()) }
+    }
+    if names.len() > 100 || names.is_empty() { return shatter.refuse("usage", "Choose a folder of 1 to 100 visible regular files.") }
+    names.sort()
+    let spec = read_json(profile(id))?
+    let planned: Vec<str> = []
+    let files: Vec<std.sys.Stat> = []
+    for name in names {
+        let path = std.path.join(root, name)
+        let info = std.sys.Fs.lstat(path)?
+        if !(info.kind is .File) { return shatter.refuse("conflict", "The folder changed. Check the files again.") }
+        let input = "{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(path)},\"dry\":true}"
+        let check = uploader_request(input)
+        if share_problem(check) { return check }
+        files.push(info)
+        planned.push(input)
+    }
+    if dry { return "{\"dry\":true,\"changed\":false,\"files\":${std.json.encode(names)},\"uploader\":${shatter.quote(id)}}" }
+    let until = std.sys.Clock.now() + 110_000_000_000
+    let receipts: Vec<str> = []
+    for i in 0..names.len() {
+        let now = std.sys.Clock.now()
+        let path = std.path.join(root, names[i])
+        let result = if now + 1_000_000_000 >= until {
+            shatter.refuse("timeout", "The folder upload reached its time limit.")
+        } else if (std.sys.Fs.resolve(root) ?? "") != root || (try std.sys.Fs.lstat(path)) != .Ok(files[i]) || (read_json(profile(id)) ?? "") != spec {
+            shatter.refuse("conflict", "The file or uploader changed. Check the remaining files.")
+        } else {
+            let seconds = (until - now) / 1_000_000_000
+            uploader_request(shatter.put(shatter.put(planned[i], "dry", "false"), "timeout", "$seconds"))
+        }
+        if share_problem(result) {
+            let failure = shatter.put(result, "stopped_at", shatter.quote(names[i]))
+            return shatter.put(shatter.put(failure, "changed", std.json.encode(i > 0)), "items", "[${std.text.join(receipts, ",")}]")
+        }
+        receipts.push("{\"file\":${shatter.quote(names[i])},\"id\":${shatter.quote(shatter.text(result,"id"))},\"warning\":${shatter.quote(shatter.text(result,"warning"))}}")
+    }
+    "{\"changed\":true,\"count\":${receipts.len()},\"items\":[${std.text.join(receipts, ",")}]}"
+}
+
+priv fn receipt_action(req: str) -> str needs { World } fails { std.sys.IoError } {
+    let id = shatter.text(req, "id")
+    let action = shatter.text(req, "action")
+    if !share_id_valid(id) { return shatter.refuse("usage", "Give a receipt ID from share history.") }
+    let receipt = read_json("${profile_dir()}/share-$id.json")?
+    if shatter.flag(receipt, "deleted") { return shatter.refuse("not-found", "The upload was deleted.") }
+    let item = store_link(receipt)
+    let url = shatter.text(item, "url")
+    if url.is_empty() { return shatter.refuse("not-found", "The receipt has no link.") }
+    let link = "{\"url\":${shatter.quote(url)}}"
+    let checked = shatter.native.call("net.public-link", link)
+    if share_problem(checked) { return checked }
+    let dry = shatter.flag(req, "dry")
+    if action == "show" { return link }
+    if action == "copy" {
+        let copy = "{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(url)},\"dry\":$dry}"
+        if !shatter.field(req,"pasteboard").is_null() { copy = shatter.put(copy,"pasteboard",shatter.field(req,"pasteboard").encode()) }
+        return picture(copy)
+    }
+    if action == "qr" {
+        let out = shatter.text(req, "out")
+        let issue = check_tool_path(out, false)?
+        if !issue.is_empty() { return issue }
+        return codes("{\"ask\":\"codes.make\",\"text\":${shatter.quote(url)},\"out\":${shatter.quote(out)},\"dry\":$dry}")
+    }
+    if action != "open" { return shatter.refuse("usage", "Use share link ID show, copy, qr or open.") }
+    if !shatter.flag(req, "front") { return shatter.refuse("refused", "Use --front to open the link.") }
+    if dry { return r#"{"dry":true,"changed":false}"# }
+    shatter.native.call("link.open", link)
 }

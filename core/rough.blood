@@ -77,7 +77,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "effects.preset.save" | "effects.preset.show" => r#"{"name":"Rough","effects":[{"kind":"border","size":2}]}"#,
         "effects.preview" | "effects.apply" => "{\"path\":$small,\"out\":$out,\"effects\":[{\"kind\":\"border\",\"size\":2}]}",
         "image.info" | "file.metadata" | "file.hash" | "import" | "toast.open" | "overlay.open" => "{\"path\":$file}",
-        "image.convert" | "image.thumb" | "image.beautify" | "image.cutout" | "effects.sheet" |
+        "file.metadata.strip" | "image.convert" | "image.thumb" | "image.beautify" | "image.cutout" | "effects.sheet" |
         "overlay.film" | "toast.film" |
         "toast.show" | "pin.shot" | "prepare" => "{\"path\":$small,\"out\":$out}",
         "image.clone" => "{\"path\":$file,\"x\":1,\"y\":1,\"w\":20,\"h\":30,\"x2\":50,\"y2\":50,\"out\":$out}",
@@ -126,7 +126,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "share.browse" => r#"{"id":"rough"}"#,
         "share.fetch" => "{\"input_path\":${quote("$dir/location.txt")},\"name\":\"sample.png\",\"uploader\":\"rough\"}",
         "share.folder" => "{\"folder\":$watch,\"uploader\":\"rough\"}",
-        "share.link" | "share.cancel" | "share.status" | "share.delete" => r#"{"id":"missing"}"#,
+        "file.hash.status" | "file.hash.cancel" | "share.link" | "share.cancel" | "share.status" | "share.delete" => r#"{"id":"missing"}"#,
         "uploader.import" => "{\"id\":\"second\",\"path\":${quote("$dir/loop.sxcu")}}",
         "uploader.test" => "{\"path\":$file,\"id\":\"rough\"}",
         "uploader.set" | "uploader.show" | "uploader.remove" | "uploader.restore" => r#"{"id":"rough"}"#,

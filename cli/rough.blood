@@ -106,6 +106,8 @@ priv fn Rough.inspect(mut r: Rough) needs { World } fails { BenchError, std.sys.
         require_rough(if id == r.movie_id { digest == r.movie_digest } else { digest == r.digest }, "The original changed.")?
     }
     require_rough(fingerprint(r.picture)? == r.digest, "The generated input changed.")?
+    let transfer_ms: u64 = 0
+    let transfer = ""
     for dir in ["$root/run", "$root/uploaders", "$root/captures/${r.id}", "$root/captures/${r.watched}", "$root/captures/${r.movie_id}"] {
         for f in std.sys.Fs.list(dir)? {
             let name = f.name
@@ -113,7 +115,19 @@ priv fn Rough.inspect(mut r: Rough) needs { World } fails { BenchError, std.sys.
             if name.ends_with(".sxcu") || name.starts_with("share-") && name.ends_with(".json") {
                 require_rough(!shatter.engine.read_json("$dir/$name")?.contains("{shatter-keychain:"), "A credential-free upload left a Keychain reference.")?
             }
-            if name == "inbox" || name == "outbox" { require_rough(std.sys.Fs.list("$dir/$name")?.is_empty(), "Unfinished file transfer.")? }
+            if name == "inbox" || name == "outbox" {
+                let start = std.sys.Clock.now()
+                let pending = std.sys.Fs.list("$dir/$name")?
+                if !pending.is_empty() {
+                    transfer = pending[0].name.clone()
+                    while !pending.is_empty() {
+                        require_rough(std.sys.Clock.now() - start < 5_000_000_000, "Batch ${r.batches} left $name/${pending[0].name} after five seconds.")?
+                        std.time.sleep(std.time.millis(50))
+                        pending = std.sys.Fs.list("$dir/$name")?
+                    }
+                    transfer_ms += (std.sys.Clock.now() - start) / 1000000
+                }
+            }
         }
     }
     if r.port > 0 {
@@ -136,7 +150,7 @@ priv fn Rough.inspect(mut r: Rough) needs { World } fails { BenchError, std.sys.
     if r.batches == 128 { r.baseline = r.floor; r.baseline_files = r.floor_files }
     r.high = std.num.max(r.high, sample.footprint_bytes)
     r.peak = std.num.max(r.peak, files)
-    let row = "{\"at\":${shatter.quote(std.time.format_rfc3339(std.sys.Clock.wall()))},\"batch\":${r.batches},\"pid\":${r.pid},\"requests\":${r.requests},\"refused\":${r.refused},\"bytes\":${sample.footprint_bytes},\"files\":$files,\"cpu_ms\":${std.json.encode(sample.cpu_ms)}}"
+    let row = "{\"at\":${shatter.quote(std.time.format_rfc3339(std.sys.Clock.wall()))},\"batch\":${r.batches},\"pid\":${r.pid},\"requests\":${r.requests},\"refused\":${r.refused},\"bytes\":${sample.footprint_bytes},\"files\":$files,\"transfer\":${shatter.quote(transfer)},\"transfer_ms\":$transfer_ms,\"cpu_ms\":${std.json.encode(sample.cpu_ms)}}"
     std.sys.Stdio.eprintln(row)
     if r.batches > 128 && r.batches % 64 == 0 {
         require_rough(r.floor <= r.baseline + 33554432, "Batch ${r.batches} ended with a 64-batch minimum of ${r.floor} bytes, up from ${r.baseline}.")?

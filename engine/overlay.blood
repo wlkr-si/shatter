@@ -1,11 +1,18 @@
 namespace shatter.engine
 
 @derive(std.Json)
+priv struct PickDisplay {
+    rect: shatter.PickBox
+    scale: i64
+}
+
+@derive(std.Json)
 priv struct PickState {
     selection: shatter.Selection
     session: str
     revision: u64
     selection_scale: i64 = 1
+    displays: Vec<PickDisplay> = []
     purpose: str = ""
     front: bool = false
     snap: shatter.PickBox = shatter.PickBox {}
@@ -159,7 +166,13 @@ priv fn pick_measure(line: shatter.PickStroke, scale: i64) -> str {
 
 priv fn pick_update(mut state: PickState, current: str, request: str, token: str, copy: bool, close: bool) -> str needs { World } {
     let extent = state.selection.extent()
-    let marks = state.selection.marks(extent, state.selection_scale)
+    let scale = if state.displays.is_empty() { state.selection_scale } else { 1 }
+    for display in state.displays {
+        let r = display.rect
+        if extent.valid() && extent.x < r.x + r.w && r.x < extent.x + extent.w &&
+            extent.y < r.y + r.h && r.y < extent.y + extent.h { scale = std.num.max(scale, display.scale) }
+    }
+    let marks = state.selection.marks(extent, scale)
     let update = shatter.put(shatter.put(token, "marks", marks), "pending", "${state.selection.draft.visible()}")
     update = shatter.put(update, "extent", std.json.encode(extent))
     let value = ""
@@ -242,7 +255,8 @@ priv fn act_pick(request: str) -> str needs { World } {
     if !session.is_empty() && session != state.session { return shatter.refuse("conflict", "This selection has ended.") }
     let token = "{\"session\":${shatter.quote(state.session)},\"revision\":${state.revision}}"
     let marking = state.purpose == "" || state.purpose == "region"
-    let key = shatter.pick_key(std.text.ascii_lower_str(shatter.text(request, action)))
+    let raw = shatter.text(request, action)
+    let key = shatter.pick_key(std.text.ascii_lower_str(raw))
     let formats: Vec<str> = ["hex", "rgb", "hsl", "oklch"]
     let area_actions: Vec<str> = ["rectangle", "ellipse", "freehand", "joined", "separate", "add", "remove-area", "more"]
     let sizes: Vec<str> = ["lock", "save-size", "saved", "off"]
@@ -251,6 +265,22 @@ priv fn act_pick(request: str) -> str needs { World } {
     let close = false
     let saved = false
     if action == "key" && (key == "escape" || key == "esc") { return shatter.native.call("overlay.close", token) }
+    if action == "key" && state.selection.draft.kind == "text" && !state.selection.dragging {
+        if key == "return" || key == "enter" {
+            if mods.shift { let _ = state.selection.type_text("\n", false, false) }
+            else { state.selection.commit_stroke() }
+            return pick_update(mut state, current, request, token, false, false)
+        }
+        if key == "backspace" || raw == "space" || std.text.char_count(raw) == 1 {
+            let content = if raw == "space" { " " } else { raw.clone() }
+            if !state.selection.type_text(content, key == "backspace", false) {
+                return shatter.refuse("usage", "Use up to 4096 bytes for a label.")
+            }
+            return pick_update(mut state, current, request, token, false, false)
+        }
+        let text_keys: Vec<str> = ["left", "right", "up", "down", "space-up", "cmd+s", "cmd+c", "cmd+z"]
+        if text_keys.contains(raw) { return shatter.put(current, "changed", "false") }
+    }
     if marking && (action == "mode" || action == "key" && (modes.contains(key) || key == "select" && state.selection.mode != "capture")) {
         let mode = if key == "select" { "capture" } else { key.clone() }
         if !modes.contains(mode) { return shatter.refuse("usage", "Choose capture, ruler or picker.") }
@@ -288,7 +318,7 @@ priv fn act_pick(request: str) -> str needs { World } {
         let problem = state.selection.change_area(op)
         if !problem.is_empty() { return shatter.refuse("usage", problem) }
     } else if action == "type" {
-        if !marking || !state.selection.type_text(shatter.text(request, "text"), false) {
+        if !marking || !state.selection.type_text(shatter.text(request, "text"), false, shatter.flag(request, "replace")) {
             return shatter.refuse("usage", "Click with the text tool first and type up to 4096 bytes.")
         }
     } else if action == "key" || action == "tool" {
@@ -298,9 +328,7 @@ priv fn act_pick(request: str) -> str needs { World } {
             if marking && exits.contains(key) { return finish_pick(state, token, key, request) }
             if key == "last" && !state.selection.last.valid() { return shatter.refuse("not-found", "No previous area fits this picture.") }
         }
-        if key == "backspace" && action == "key" {
-            if !state.selection.type_text("", true) { return shatter.refuse("usage", "Click with the text tool first.") }
-        } else if action == "tool" || !state.selection.press(key, mods.shift) {
+        if action == "tool" || !state.selection.press(key, mods.shift) {
             if !marking { return shatter.refuse("usage", "Choose a selection key for this action.") }
             let problem = state.selection.choose(key)
             if !problem.is_empty() { return shatter.refuse(if key == "undo" { "conflict" } else { "usage" }, problem) }

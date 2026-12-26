@@ -132,6 +132,7 @@ priv fn Selection.trace(mut s: Selection, action: str) {
         s.dragging = true
         s.fixed = false
         s.points.clear()
+        s.strokes.clear()
         s.rect = PickBox { x: s.x, y: s.y }
     }
     if !s.dragging { return }
@@ -248,7 +249,10 @@ priv fn begin_pick(mut s: Selection, snap: PickBox) {
     s.anchor_y = if handle && hy > 0 { r.y } else if handle { r.y + r.h } else { s.y }
     s.start = if handle || s.moving { r } else { PickBox {} }
     s.fixed = handle || s.moving
-    if !s.fixed { s.rect = snap }
+    if !s.fixed {
+        s.rect = snap
+        s.strokes.clear()
+    }
 }
 
 priv fn reshape(s: Selection, square: bool, lock: bool) -> PickBox {
@@ -439,12 +443,15 @@ pub fn Selection.commit_stroke(mut s: Selection) {
     s.draft = PickStroke {}
 }
 
-pub fn Selection.type_text(mut s: Selection, content: str, backspace: bool) -> bool {
+pub fn Selection.type_text(mut s: Selection, content: str, backspace: bool, replace: bool) -> bool {
     if s.draft.kind != "text" { return false }
-    if backspace {
+    if replace {
+        if content.len() > 4096 { return false }
+        s.draft.text = content.clone()
+    } else if backspace {
         let n = s.draft.text.len()
         if n > 0 {
-            let end = s.draft.text.floor_char_boundary(n - 1)
+            let end = std.text.prev_grapheme(s.draft.text, n)
             s.draft.text = s.draft.text[0..end].clone()
         }
     } else {
@@ -457,7 +464,7 @@ pub fn Selection.type_text(mut s: Selection, content: str, backspace: bool) -> b
 pub fn Selection.choose(mut s: Selection, tool: str) -> str {
     if s.dragging { return "Finish dragging first." }
     if tool == "undo" {
-        if s.draft.visible() { s.draft = PickStroke {} }
+        if !s.draft.kind.is_empty() { s.draft = PickStroke {} }
         else if s.strokes.is_empty() { return "There are no marks to undo." }
         else { let _ = s.strokes.pop() ?? PickStroke {} }
         return ""

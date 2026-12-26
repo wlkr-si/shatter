@@ -61,7 +61,7 @@ fn submit(s: &mut Window, tx: &mut Tx) {
         }
         v.input = None;
         v.selected.clear();
-        tx.blur();
+        tx.focus_when_shown(format!("movie-edit-{id}"), true);
         v.message = None;
         return timeline::select(s, &id, tx);
     }

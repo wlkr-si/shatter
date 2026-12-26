@@ -560,12 +560,13 @@ fn lanes(v: &Movie, k: Look, w: f32) -> El {
             continue;
         }
         let x = v.position(v.playback(number(m, "from")), w);
-        let end = v.position(v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration"))), w);
+        let until = v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration")));
+        let end = v.position(until, w);
         if end < 0. || x > w {
             continue;
         }
-        let x = x.clamp(0., w - 20.);
-        let width = (end - x).max(20.).min(w - x);
+        let x = x.clamp(0., w - 24.);
+        let width = (end - x).max(24.).min(w - x);
         let row = ends.iter().position(|&right| right <= x).unwrap_or(ends.len());
         if row == ends.len() {
             ends.push(0.);
@@ -585,25 +586,26 @@ fn lanes(v: &Movie, k: Look, w: f32) -> El {
             el().key(format!("movie-range-{id}"))
                 .role("button")
                 .feedback(k)
-                .label(format!("{kind} {id}"))
+                .label(format!("{} {id}, {:.2} to {:.2} seconds", mark_name(kind), v.playback(number(m, "from")), until))
                 .help(format!("{} {id} · {:.2} s", mark_name(kind), v.playback(number(m, "from"))))
                 .a11y_selected(active)
-                .size(width, 20.)
-                .absolute(x, row as f32 * 22.)
+                .size(width, 24.)
+                .focus_ring(2., -2., k.focus)
+                .absolute(x, row as f32 * 26.)
                 .radius(2.)
                 .center_y()
                 .child(el().w_full().h(if active { 9. } else { 6. }).fill(color).radius(2.))
                 .on_press(move |s: &mut Window, tx: &mut Tx| select(s, &id, tx)),
         )
     }
-    let height = ends.len() as f32 * 22.;
-    col().key("movie-ranges").size(w, height.min(44.)).scroll(rune::ScrollSpec::default()).child(strip.h(height).min_h(height))
+    let height = ends.len() as f32 * 26.;
+    col().key("movie-ranges").size(w, height.min(52.)).scroll(rune::ScrollSpec::default()).child(strip.h(height).min_h(height))
 }
 
 fn add_label(s: &mut Window, tx: &mut Tx) {
     let Some(v) = &mut s.movie else { return };
     let Some((mut mark, input)) = v.label.take() else { return };
-    tx.blur();
+    tx.focus_when_shown("movie-text", true);
     if input.text.trim().is_empty() {
         return;
     }
@@ -622,6 +624,7 @@ fn volume(v: &Movie, k: Look) -> El {
             v.set_volume(if v.volume == 0. { v.unmuted } else { 0. })
         }
     })
+    .label(format!("{caption}, {} playback", if value == 0. { "unmute" } else { "mute" }))
     .w(54. * k.scale)
     .child(k.label(&caption, k.ink, 13., 500.));
     let slider = el()
@@ -737,7 +740,7 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32, height: f32) -> E
         .child(timing::zoom_controls(v, k))
         .child(k.label(&format!("{:.2} s", v.left + v.span), k.soft, 12., 400.).font(k.text(12., 400.).mono()));
     let full_size = button(k, "movie-full-size", if v.full { "Exit full size" } else { "Full size" }, false, |s, tx| {
-        tx.blur();
+        tx.focus_when_shown("movie-full-size", true);
         if let Some(v) = &mut s.movie {
             v.full = !v.full;
             v.drawing = None

@@ -44,7 +44,7 @@ pub fn choices(k: Look, prefs: &Value) -> El {
         .label("Capture")
         .role("menu")
         .focus_return("capture")
-        .on_key(|_: &mut Window, event, tx| key(event, tx))
+        .on_key(key)
         .w(172. * k.scale.min(2.))
         .clip_rounded(8.)
         .anchored("capture", Side::Bottom, Align::End, 6.);
@@ -63,17 +63,17 @@ pub fn choices(k: Look, prefs: &Value) -> El {
     menu
 }
 
-fn key(e: &KeyEvent, tx: &mut Tx) -> bool {
+fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     let focus = tx.focused();
     let at = CHOICES.iter().position(|(id, _)| focus.is_some_and(|key| key.strip_prefix("capture-") == Some(id)));
     let next = match e.key {
         Key::Down => at.map_or(0, |i| (i + 1) % CHOICES.len()),
         Key::Up => at.map_or(CHOICES.len() - 1, |i| (i + CHOICES.len() - 1) % CHOICES.len()),
-        Key::Tab => match (at, e.mods.shift) {
-            (Some(i), true) => (i + CHOICES.len() - 1) % CHOICES.len(),
-            (Some(i), false) => (i + 1) % CHOICES.len(),
-            (None, _) => 0,
-        },
+        Key::Tab => {
+            s.capture_menu = false;
+            tx.focus("capture", true);
+            return true;
+        }
         _ => return false,
     };
     tx.focus(format!("capture-{}", CHOICES[next].0), true);

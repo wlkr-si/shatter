@@ -305,7 +305,10 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
                 tx.focus_when_shown(form.op, true);
             }
         }
-        Key::Escape if v.full => v.full = false,
+        Key::Escape if v.full => {
+            v.full = false;
+            tx.focus_when_shown("movie-full-size", true);
+        }
         Key::Escape if v.tool.is_empty() && v.label.is_none() && v.drawing.is_none() && v.selected.is_empty() && v.export.is_none() => {
             tx.unclipped_flights();
             s.library.restore_scroll(tx);

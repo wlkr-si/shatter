@@ -646,7 +646,22 @@ fn transcript_row(w: &Words, page: &Value, k: Look, i: usize) -> El {
         let display = if text.is_empty() { "Empty line".to_owned() } else { editor::caption(text) };
         let selected = w.picked.binary_search(&i).is_ok();
         let button = control(k, &format!("words-line-{}", i + 1), &display, move |s, _| pick(s, i))
-            .help(display.clone())
+            .help(format!("{display} · Shift and Up or Down extend selection"))
+            .on_key(move |s: &mut Window, event, tx| {
+                let Some(w) = &mut s.words else { return false };
+                if !matches!(event.key, Key::Up | Key::Down) { return false; }
+                let count = w.read().map_or(0, |page| items(page, "lines").len());
+                let to = if event.key == Key::Up { i.saturating_sub(1) } else { (i + 1).min(count.saturating_sub(1)) };
+                if event.mods.shift {
+                    let first = w.picked.first().copied().unwrap_or(i);
+                    let last = w.picked.last().copied().unwrap_or(i);
+                    let anchor = if first == i { last } else if last == i { first } else { i };
+                    w.picked = (anchor.min(to)..=anchor.max(to)).collect();
+                    w.address = None;
+                }
+                tx.focus_when_shown(format!("words-line-{}", to + 1), true);
+                true
+            })
             .grow(1.)
             .min_w(0.)
             .justify_start()

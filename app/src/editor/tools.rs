@@ -278,7 +278,7 @@ impl Window {
             "fit-window" => e.fit_window(tx),
             "hide-tools" => {
                 e.palette.hidden = !e.palette.hidden;
-                tx.blur();
+                tx.focus_when_shown(if e.palette.hidden { "show-tools" } else { "editor-menu" }, true);
             }
             "customize" => self.show_menu(Panel::Layout, tx),
             "shortcuts" => self.show_menu(Panel::Keys, tx),
@@ -488,6 +488,7 @@ fn rail(e: &Editor, k: Look, w: f32, h: f32, columns: usize, side: f32, area: Po
         let mut item = control(k, &key, &title, move |s, tx| if menu { s.show_menu(Panel::Group(i), tx) } else { s.choose(id, tx) })
             .size(side, side)
             .a11y_selected(on)
+            .border(if on { 1.5 } else { 0. }, k.focus)
             .help(p.help(id, &title))
             .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
             .child(rune::icon(icon, if side < 28. { 15. } else { 17. }).color(if on { k.focus } else { k.ink }).a11y_hidden());
@@ -592,7 +593,10 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
     if p.hidden {
         return work
             .child(canvas)
-            .child(glyph(k, "show-tools", "Show tools", &GRIP, |s, _| s.editor.palette.hidden = false).fill(k.page).absolute(10., 10.));
+            .child(glyph(k, "show-tools", "Show tools", &GRIP, |s, tx| {
+                s.editor.palette.hidden = false;
+                tx.focus_when_shown("editor-menu", true);
+            }).fill(k.page).absolute(10., 10.));
     }
     let rail = rail(e, k, if vertical { depth } else { width }, if vertical { h } else { depth }, cols, side, [width, height]);
     let inspector = inspector::view(e, s.cache.as_ref(), k, pane, ch);

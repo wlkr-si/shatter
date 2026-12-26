@@ -585,7 +585,8 @@ fn presets(e: &Editor, k: Look) -> El {
     body.child(field_box(k, input)).child(actions)
 }
 pub(super) fn view(e: &Editor, k: Look) -> El {
-    let mut tabs = row().key("finish-tabs").w_full().gap(2.).padding(2.).radius(6.).fill(k.mat);
+    let stacked = k.scale > 1.55;
+    let mut tabs = (if stacked { col() } else { row() }).key("finish-tabs").w_full().gap(2.).padding(2.).radius(6.).fill(k.mat);
     for title in ["Backdrop", "Effects", "Presets"] {
         let active = e.finish.page == title;
         let tab = control(k, &title.to_lowercase(), title, move |s, tx| {
@@ -598,13 +599,11 @@ pub(super) fn view(e: &Editor, k: Look) -> El {
             }
         })
         .a11y_selected(active)
-        .w(0.)
-        .grow(if title == "Backdrop" { 1.28 } else { 1. })
         .radius(4.)
         .fill(if active { k.page } else { rune::Color::TRANSPARENT })
         .border(1., if active { k.line } else { rune::Color::TRANSPARENT })
         .child(k.label(title, if active { k.ink } else { k.soft }, 12., 500.).a11y_hidden());
-        tabs = tabs.child(tab)
+        tabs = tabs.child(if stacked { tab.w_full() } else { tab.w(0.).grow(if title == "Backdrop" { 1.28 } else { 1. }) })
     }
     col().w_full().gap(8.).child(tabs).child(match e.finish.page {
         "Effects" => effects(e, k),

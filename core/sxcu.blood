@@ -19,6 +19,7 @@ pub struct Sxcu {
     @std.Json(rename: "ThumbnailURL") pub thumbnail: str = ""
     @std.Json(rename: "DeletionURL") pub deletion: str = ""
     @std.Json(rename: "ErrorMessage") pub error: str = ""
+    @std.Json(rename: "PlainInputs") pub plain_inputs: Vec<str> = []
     @std.Json(rename: "RegexList") pub regex_list: Vec<str> = []
 }
 
@@ -51,18 +52,18 @@ priv fn sxcu_fields(v: std.json.Value, name: str) -> Map<str, str> fails { SxcuE
     fail SxcuError { field: name.clone() }
 }
 
-priv fn sxcu_regexes(v: std.json.Value) -> Vec<str> fails { SxcuError } {
-    let child = v.get("RegexList") ?? std.json.Value.Null
+priv fn sxcu_strings(v: std.json.Value, name: str) -> Vec<str> fails { SxcuError } {
+    let child = v.get(name) ?? std.json.Value.Null
     let patterns: Vec<str> = []
     if child.is_null() { return patterns }
     if child is .List { items } {
         for index in 0..items.len() {
             if items[index] is .Str { value } { patterns.push(value.clone()) }
-            else { fail SxcuError { field: "RegexList" } }
+            else { fail SxcuError { field: name.clone() } }
         }
         return patterns
     }
-    fail SxcuError { field: "RegexList" }
+    fail SxcuError { field: name.clone() }
 }
 
 pub fn sxcu_read(text: str) -> Sxcu fails { SxcuError } {
@@ -98,7 +99,8 @@ pub fn sxcu_read(text: str) -> Sxcu fails { SxcuError } {
         thumbnail: sxcu_text(raw, "ThumbnailURL", "")?,
         deletion: sxcu_text(raw, "DeletionURL", "")?,
         error: sxcu_text(raw, "ErrorMessage", "")?,
-        regex_list: sxcu_regexes(raw)?,
+        regex_list: sxcu_strings(raw,"RegexList")?,
+        plain_inputs: sxcu_strings(raw,"PlainInputs")?,
     }
 }
 
@@ -311,8 +313,8 @@ pub fn credential_name(name: str) -> bool {
         let byte = lower.byte(at)
         if (byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9') { plain.push(lower[at..at+1]) }
     }
-    if sxcu_one_of(["pass","auth","pin","pwd"],plain) { return true }
-    for hint in ["authorization","apikey","token","secret","password","passwd","passphrase","passcode","credential","cookie","signature","session","webhook","accesskey","privatekey"] {
+    if plain == "pin" { return true }
+    for hint in ["auth","key","token","secret","pass","pwd","credential","cookie","sig","session","webhook"] {
         if plain.contains(hint) { return true }
     }
     false
@@ -323,10 +325,10 @@ priv fn input_caption(parts: Vec<SxcuPart>) -> str {
     brief(parts[0].text,100)
 }
 
-priv fn collect_inputs(parts: Vec<SxcuPart>, guarded: bool, mut names: Map<str,str>, mut inputs: Vec<UploadInput>) fails { SxcuError } {
+priv fn collect_inputs(parts: Vec<SxcuPart>, guarded: bool, plain: Vec<str>, mut names: Map<str,str>, mut inputs: Vec<UploadInput>) fails { SxcuError } {
     for part in parts {
-        if (part.name == "select" || part.name == "inputbox") && !names.contains(part.text) {
-            if inputs.len() >= 32 || part.args.len() > 64 { fail SxcuError { field:"prompt count" } }
+        if part.name == "select" || part.name == "inputbox" {
+            if part.args.len() > 64 { fail SxcuError { field:"prompt count" } }
             let choices: Vec<str> = []
             let label = ""
             let initial = ""
@@ -340,21 +342,34 @@ priv fn collect_inputs(parts: Vec<SxcuPart>, guarded: bool, mut names: Map<str,s
             } else {
                 if !part.args.is_empty() { label = input_caption(part.args[0]) }
                 if part.args.len() > 1 { initial = input_caption(part.args[1]) }
-                private = guarded || credential_name(label)
+                private = guarded || label.is_empty() || credential_name(label) || !plain.contains(label)
                 if private { initial = "" }
             }
-            let name = if label.is_empty() { "${part.name}${inputs.len()+1}" } else { label.clone() }
+            let name = names.get(part.text) ?? if label.is_empty() { "${part.name}${inputs.len()+1}" } else { label.clone() }
             if label.is_empty() { label = if choices.is_empty() { "Value" } else { "Choose" } }
             names.insert(part.text.clone(),name.clone())
-            inputs.push(UploadInput { name, label, choices, initial, private, optional: part.args.len() > 1 })
+            let found = for i in 0..inputs.len() {
+                if inputs[i].name != name { continue }
+                if inputs[i].choices.is_empty() != choices.is_empty() { fail SxcuError { field:"prompt name" } }
+                if private {
+                    inputs[i].private = true
+                    inputs[i].initial = ""
+                }
+                if part.args.len() <= 1 { inputs[i].optional = false }
+                break true
+            } else { false }
+            if !found {
+                if inputs.len() >= 32 { fail SxcuError { field:"prompt count" } }
+                inputs.push(UploadInput { name, label, choices, initial, private, optional: part.args.len() > 1 })
+            }
         }
-        for arg in part.args { collect_inputs(arg,guarded,mut names,mut inputs)? }
+        for arg in part.args { collect_inputs(arg,guarded || part.name == "base64",plain,mut names,mut inputs)? }
     }
 }
 
 pub fn uploader_inputs(spec: Sxcu, mut names: Map<str,str>) -> Vec<UploadInput> fails { SxcuError } {
     let inputs: Vec<UploadInput> = []
-    let guarded: Vec<bool> = [false,false,false,false,false,false]
+    let guarded: Vec<bool> = [true,true,true,true,true,true]
     let values: Vec<str> = [spec.request_url.clone(),spec.data.clone(),spec.url.clone(),spec.thumbnail.clone(),spec.deletion.clone(),spec.error.clone()]
     for fields in [spec.arguments.clone(),spec.parameters.clone(),spec.headers.clone()] {
         let keys: Vec<str> = []
@@ -362,13 +377,15 @@ pub fn uploader_inputs(spec: Sxcu, mut names: Map<str,str>) -> Vec<UploadInput> 
         keys.sort()
         for key in keys {
             values.push(fields.get(key) ?? "")
-            guarded.push(credential_name(key))
+            guarded.push(credential_name(key) || key.contains("%"))
         }
     }
     for i in 0..values.len() {
         let value = values[i]
         if value.contains("select") || value.contains("inputbox") || value.contains("prompt") {
-            collect_inputs(sxcu_template(value)?,guarded[i],mut names,mut inputs)?
+            let lower = std.text.lower(value.trim())
+            let auth = lower.contains("{shatter-keychain:") || lower.starts_with("basic ") || lower.starts_with("bearer ") || lower.starts_with("token ")
+            collect_inputs(sxcu_template(value)?,guarded[i] || auth,spec.plain_inputs,mut names,mut inputs)?
         }
     }
     inputs

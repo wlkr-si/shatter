@@ -145,6 +145,7 @@ static NSDictionary *SecretOp(NSDictionary *input, ShatterError error, NSString 
 @interface ShatterSeals : NSObject
 @property(nonatomic) NSMutableDictionary<NSString *, NSData *> *pending;
 @property(nonatomic) NSString *origin;
+@property(nonatomic) NSArray *plainInputs;
 @end
 @implementation ShatterSeals
 @end
@@ -197,11 +198,11 @@ NSString *ShatterSealStore(NSString *scope, NSDictionary *values, NSDictionary *
 static BOOL CredentialKey(NSString *key) {
   NSString *name = [[key.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]
     componentsJoinedByString:@""];
-  for (NSString *hint in @[@"authorization", @"apikey", @"token", @"secret", @"password", @"passwd", @"credential",
-                            @"cookie", @"signature", @"session", @"webhook", @"accesskey", @"privatekey", @"passphrase", @"passcode"]) {
+  for (NSString *hint in @[@"auth", @"key", @"token", @"secret", @"pass", @"pwd", @"credential",
+                            @"cookie", @"sig", @"session", @"webhook"]) {
     if ([name containsString:hint]) return YES;
   }
-  return [@[@"pass", @"auth", @"pin", @"pwd"] containsObject:name];
+  return [name isEqual:@"pin"];
 }
 
 BOOL ShatterCredentialValue(NSString *value) {
@@ -261,7 +262,8 @@ static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar sto
     NSString *syntax = nil;
     if (ch == '{' || ch == '$') {
       while (next < value.length && next - at <= 12 &&
-             [value characterAtIndex:next] >= 'a' && [value characterAtIndex:next] <= 'z') next++;
+             (([value characterAtIndex:next] >= 'a' && [value characterAtIndex:next] <= 'z') ||
+              ([value characterAtIndex:next] >= '0' && [value characterAtIndex:next] <= '9'))) next++;
       if (next < value.length && next > at + 1) {
         NSString *name = [value substringWithRange:NSMakeRange(at + 1, next - at - 1)];
         unichar delimiter = [value characterAtIndex:next];
@@ -277,7 +279,10 @@ static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar sto
             NSUInteger from = next;
             NSString *arg = SealTemplate(value, &next, end, guard && !label, seals, depth + 1, error);
             if (!arg) return nil;
-            if (label && CredentialKey([value substringWithRange:NSMakeRange(from, next - from)])) guard = YES;
+            if (label) {
+              NSString *title = [value substringWithRange:NSMakeRange(from, next - from)];
+              if (!title.length || CredentialKey(title) || ![seals.plainInputs containsObject:title]) guard = YES;
+            }
             label = NO;
             [call appendString:arg];
             if (next == value.length) break;
@@ -356,7 +361,8 @@ static NSString *SealURL(NSString *value, ShatterSeals *seals, ShatterError erro
     NSString *segment = [value substringWithRange:NSMakeRange(start, at - start)];
     BOOL private = ShatterCredentialValue(segment) || CredentialKey(last) || (webhook && webhookPosition++ >= 1);
     NSUInteger position = 0;
-    NSString *safe = private ? SealTemplate(segment, &position, 0, YES, seals, 0, error) : segment;
+    NSString *safe = private || [segment containsString:@"inputbox"] || [segment containsString:@"prompt"]
+      ? SealTemplate(segment, &position, 0, private, seals, 0, error) : segment;
     if (!safe) return nil;
     [result appendFormat:@"/%@", safe];
     if ([segment.lowercaseString isEqual:@"webhooks"]) { webhook = YES; webhookPosition = 0; }
@@ -377,7 +383,8 @@ static NSString *SealURL(NSString *value, ShatterSeals *seals, ShatterError erro
         NSString *text = [pair substringFromIndex:NSMaxRange(equal)];
         BOOL protect = CredentialKey(name.stringByRemovingPercentEncoding ?: name) || ShatterCredentialValue(text);
         NSUInteger index = 0;
-        NSString *safe = protect ? SealTemplate(text, &index, 0, YES, seals, 0, error) : text;
+        NSString *safe = protect || [text containsString:@"inputbox"] || [text containsString:@"prompt"]
+          ? SealTemplate(text, &index, 0, protect, seals, 0, error) : text;
         if (!safe) return nil;
         [result appendFormat:@"%@=%@", name, safe];
       }
@@ -458,6 +465,17 @@ static NSDictionary *ImportUploader(NSDictionary *input, ShatterError error) {
       result[key] = safe;
     } else result[key] = value;
   }
+  NSArray *plain = source[@"PlainInputs"];
+  if (plain) {
+    if (![plain isKindOfClass:NSArray.class] || plain.count > 32)
+      return Reject(error, @"usage", @"PlainInputs must be a list of up to 32 prompt labels.");
+    for (id label in plain) {
+      if (!String(label).length || [label containsString:@"{shatter-"])
+        return Reject(error, @"usage", @"Give a nonempty plain input label.");
+    }
+    result[@"PlainInputs"] = plain;
+  }
+  seals.plainInputs = plain;
   for (NSString *key in @[@"Parameters", @"Headers", @"Arguments"]) {
     id values = source[key];
     if (!values || values == NSNull.null) continue;
@@ -469,13 +487,15 @@ static NSDictionary *ImportUploader(NSDictionary *input, ShatterError error) {
       NSString *value = String(values[name]);
       if (!value || value.length > 16384) return Reject(error, @"usage", @"A request field must contain at most 16 KB of text.");
       NSUInteger at = 0;
-      BOOL protect = CredentialKey(name) || ShatterCredentialValue(value);
+      BOOL protect = CredentialKey(name) || [name containsString:@"%"] ||
+        ShatterCredentialValue([value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
       NSString *reference = SealTemplate(value, &at, 0, protect, seals, 0, error);
       if (!reference) return nil;
       sealed[name] = reference;
     }
     result[key] = sealed;
   }
+  seals.plainInputs = nil;
   id raw = source[@"Data"] ?: source[@"RequestBody"];
   if (raw && raw != NSNull.null) {
     NSString *rawText = String(raw);
@@ -846,7 +866,7 @@ static NSDictionary *Send(NSDictionary *input, ShatterError error) {
   if (!body) return nil;
   for (id entry in input[@"private"]) {
     NSString *answer = String(entry);
-    if (answer.length >= 4) {
+    if (answer.length) {
       [used addObject:answer];
       [used addObject:PercentEncode(answer) ?: answer];
     }

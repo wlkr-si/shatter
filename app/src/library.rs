@@ -689,19 +689,19 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let video = v["kind"] == "video";
     let ext = if video { "mp4" } else { "png" };
     let filename = format!("{id}.{ext}");
-    let mut tile = el()
+    let height = (w - 6.) * 0.59 + 6.;
+    let tile = el()
         .key(format!("capture-{id}"))
         .label(title.to_owned())
         .help(title.to_owned())
         .role("button")
         .a11y_selected(selected)
-        .feedback(k)
-        .matched(id)
-        .matched_motion(motion::FLIGHT)
-        .size(w, (w - 6.) * 0.59 + 6.)
-        .clip_rounded(6.)
-        .fill(k.mat)
-        .border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line })
+        .focusable(true)
+        .press_on_return()
+        .hover_group()
+        .press_group()
+        .size(w, height)
+        .radius(6.)
         .on_press(move |s: &mut Window| {
             if let Some(i) = s.library.index(&open_id) {
                 s.open_capture(i)
@@ -730,9 +730,33 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
                 std::fs::copy(field(&reply, "path"), destination).map(|_| ())
             }))
         });
+    let mut face = el()
+        .key("tile-picture")
+        .matched(id)
+        .matched_motion(motion::FLIGHT)
+        .size(w, height)
+        .clip_rounded(6.)
+        .fill(k.mat)
+        .border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line })
+        .group_press_scale(if k.reduced { 1. } else { 0.97 })
+        .press_motion(motion::PRESS, motion::PRESS)
+        .inert()
+        .a11y_hidden();
     if let Some(cache) = &s.cache {
-        tile = tile.pixels_fit(s.library.thumbnail(cache, item).pixels(), SurfaceFit::Fit);
+        face = face.pixels_fit(s.library.thumbnail(cache, item).pixels(), SurfaceFit::Fit);
     }
+    let tile = tile.child(
+        face.child(
+            el().absolute(0., 0.)
+                .size(w, height)
+                .radius(6.)
+                .group_fill(k.ink.alpha(0.07))
+                .group_motion(motion::EXIT, motion::EXIT)
+                .group_press()
+                .press(k.ink.alpha(0.12))
+                .press_motion(motion::PRESS, motion::PRESS),
+        ),
+    );
     let mut caption = row().w_full().px(3.).min_h(28.).center_y().gap(5.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.).grow(1.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))

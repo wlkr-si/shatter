@@ -33,7 +33,7 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str 
             if op == "workflow.allow" {
                 return rpc_error(id, -32602, "Ask the person to review and allow this workflow in the Shatter window or a terminal. It can run programs or send files.")
             }
-            ask_client(args.encode(), cancelled)
+            ask_client(args.encode(), cancelled, true)
         }
         _ => return rpc_error(id, -32602, "Use a tool from tools/list."),
     }

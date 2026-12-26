@@ -8,13 +8,14 @@ priv struct Transfer {
     target: str = ""
     output: str = ""
     replace: bool
+    stage_output: bool
 }
 
 priv fn stage_path(mut transfer: Transfer, value: str, output: bool) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     if value.is_empty() || value == "latest" || shatter.capture_id(value) { return value.clone() }
     let path = absolute(value)
     let resolved = std.sys.Fs.resolve(path)?
-    if !shatter.guarded_path(path) && !shatter.guarded_path(resolved) { return value.clone() }
+    if !(output && transfer.stage_output) && !shatter.guarded_path(path) && !shatter.guarded_path(resolved) { return value.clone() }
     if !output && !shatter.guarded_path(resolved) { return resolved }
     let parts = path.split("/")
     let base = parts[parts.len() - 1]
@@ -63,14 +64,14 @@ priv fn stage_value(mut transfer: Transfer, key: str, value: std.json.Value) -> 
     value.clone()
 }
 
-priv fn exchange(request: str, patience: u64, cancelled: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn exchange(request: str, patience: u64, cancelled: || -> bool, stage_output: bool) -> str needs { World } fails { std.sys.IoError } {
     let tag = "transfer-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
     let root = "${home()}/run"
     let inbound = "$root/inbox/$tag"
     let outbound = "$root/outbox/$tag"
     let op = shatter.text(request, "ask")
     let replace = (op == "shot" || op == "window.shot") && shatter.flag(request, "replace")
-    let transfer = Transfer { inbox: inbound.clone(), outbox: outbound.clone(), replace }
+    let transfer = Transfer { inbox: inbound.clone(), outbox: outbound.clone(), replace, stage_output }
     defer {
         if std.sys.Fs.exists(inbound) ?? false { std.sys.Fs.remove_tree(inbound) ?? () }
         if std.sys.Fs.exists(outbound) ?? false { std.sys.Fs.remove_tree(outbound) ?? () }
@@ -99,11 +100,11 @@ priv fn exchange(request: str, patience: u64, cancelled: || -> bool) -> str need
 }
 
 pub fn staged_ask(request: str, patience: u64) -> str needs { World } {
-    staged_ask_client(request, patience, { => false })
+    staged_ask_client(request, patience, { => false }, false)
 }
 
-pub fn staged_ask_client(request: str, patience: u64, cancelled: || -> bool) -> str needs { World } {
+pub fn staged_ask_client(request: str, patience: u64, cancelled: || -> bool, stage_output: bool) -> str needs { World } {
     if cancelled() { return shatter.refuse("refused", "The request was cancelled.") }
     if !(std.sys.Fs.exists(door()) ?? false) { return shatter.refuse("not-running", "Start Shatter with shatter up.") }
-    try { exchange(request, patience, cancelled)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
+    try { exchange(request, patience, cancelled, stage_output)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
 }

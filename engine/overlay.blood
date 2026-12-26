@@ -170,7 +170,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
     let areas = s.areas.clone()
     if s.fixed || areas.is_empty() { areas.push(s.area()) }
     let groups: Vec<PickGroup> = []
-    let root = "${home()}/run/outbox/transfer-pick-${state.session}"
+    let root = "${home()}/run/outbox/transfer-pick-${state.session}-${std.sys.Clock.now()}"
     if s.combine == "separate" && areas.len() > 1 {
         for i in 0..areas.len() {
             groups.push(PickGroup { rect: areas[i].rect, areas: [areas[i].clone()], out: "$root-$i.png" })
@@ -230,7 +230,7 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str, human
         return answer(shatter.put_text(rect, "ask", "scroll.start"))
     }
     if state.purpose != "text" { return finish_areas(state, token, exit, request, human) }
-    let file = "${home()}/run/outbox/transfer-pick-${state.session}.png"
+    let file = "${home()}/run/outbox/transfer-pick-${state.session}-${std.sys.Clock.now()}.png"
     defer { std.sys.Fs.remove(file) ?? () }
     let result = shatter.native.call("overlay.act", shatter.put(shatter.put_text(token, "confirm", file), "rect", rect))
     if !shatter.flag(result, "confirmed") {

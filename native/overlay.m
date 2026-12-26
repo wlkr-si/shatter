@@ -1559,6 +1559,10 @@ static NSDictionary *End(BOOL confirmed) {
 
 static BOOL WritePick(NSBitmapImageRep *bitmap, NSString *out, ShatterError error) {
   NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  if (!png) {
+    *error = ShatterRefusal(@"failed", @"Could not encode the selection.");
+    return NO;
+  }
   return ShatterWriteNew(png, out, @"Choose a new output path.", error);
 }
 
@@ -1600,38 +1604,13 @@ static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapIma
     }
     [NSGraphicsContext restoreGraphicsState];
   }
-  if (deferred) *deferred = bitmap;
-  else if (!WritePick(bitmap,out,error)) return nil;
+  *deferred = bitmap;
   NSMutableDictionary *reply = group ? [NSMutableDictionary dictionary] : [[frozen state:@{}] mutableCopy];
   if (group) reply[@"scale"] = @((NSInteger)[frozen scaleFor:Box(group[@"rect"])]);
   reply[@"path"] = out;
   reply[@"w"] = @(bitmap.pixelsWide);
   reply[@"h"] = @(bitmap.pixelsHigh);
   reply[@"changed"] = @YES;
-  return reply;
-}
-
-static NSDictionary *Confirm(NSArray *groups, ShatterError error) {
-  if (![groups isKindOfClass:NSArray.class] || !groups.count || groups.count > 16) {
-    return ShatterFail(error, @"usage",@"Choose one to sixteen areas.");
-  }
-  NSMutableArray *pictures = [NSMutableArray array];
-  for (NSDictionary *group in groups) {
-    NSError *failure = nil;
-    NSDictionary *picture;
-    @autoreleasepool {
-      picture = PickPicture(group[@"out"],group,NULL,&failure);
-    }
-    if (!picture) {
-      for (NSDictionary *written in pictures) [NSFileManager.defaultManager removeItemAtPath:written[@"path"] error:nil];
-      *error = failure;
-      return nil;
-    }
-    [pictures addObject:picture];
-  }
-  NSMutableDictionary *reply = [End(YES) mutableCopy];
-  if (pictures.count == 1) [reply addEntriesFromDictionary:pictures.firstObject];
-  reply[@"pictures"] = pictures;
   return reply;
 }
 
@@ -1647,6 +1626,43 @@ static BOOL Current(NSDictionary *input, ShatterError error) {
     return NO;
   }
   return YES;
+}
+
+static NSDictionary *SavePick(NSDictionary *input, NSDictionary *group, ShatterError error) {
+  NSString *out = group ? group[@"out"] : input[@"out"] ?: input[@"path"];
+  __block NSBitmapImageRep *bitmap;
+  __block NSDictionary *picture;
+  __block NSError *failure;
+  if (!ShatterMain(^{
+    if (!Current(input,&failure)) return;
+    NSDictionary *part = input[@"confirm"] && !input[@"rect"] ? @{@"rect":frozen.selection[@"rect"]} : group;
+    picture = PickPicture(out,part,&bitmap,&failure);
+  })) return ShatterFail(error, @"failed", @"Could not draw the selection.");
+  if (!picture) { *error = failure; return nil; }
+  return WritePick(bitmap,out,error) ? picture : nil;
+}
+
+static NSDictionary *Confirm(NSDictionary *input, NSArray *groups, ShatterError error) {
+  if (![groups isKindOfClass:NSArray.class] || !groups.count || groups.count > 16) {
+    return ShatterFail(error, @"usage",@"Choose one to sixteen areas.");
+  }
+  NSMutableArray *pictures = [NSMutableArray array];
+  for (NSDictionary *group in groups) {
+    @autoreleasepool {
+      NSDictionary *picture = SavePick(input,group,error);
+      if (!picture) return nil;
+      [pictures addObject:picture];
+    }
+  }
+  __block NSMutableDictionary *reply;
+  __block NSError *failure;
+  if (!ShatterMain(^{
+    if (Current(input,&failure)) reply = [End(YES) mutableCopy];
+  })) return ShatterFail(error, @"failed", @"Could not finish the selection.");
+  if (!reply) { *error = failure; return nil; }
+  if (pictures.count == 1) [reply addEntriesFromDictionary:pictures.firstObject];
+  reply[@"pictures"] = pictures;
+  return reply;
 }
 
 static void InterruptSelection(BOOL restoreFocus) {
@@ -1725,10 +1741,8 @@ void ShatterOpenOverlay(void) {
     if (!WritePick(bitmap,group[@"out"],error)) return nil;
     return reply;
   });
-  ShatterRegisterMain(@"overlay.act", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+  ShatterOp update = ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (!Current(input,error)) return nil;
-    if (input[@"groups"]) return Confirm(input[@"groups"],error);
-    if (input[@"confirm"]) return Confirm(@[@{@"out":input[@"confirm"],@"rect":input[@"rect"] ?: frozen.selection[@"rect"]}],error);
     NSDictionary *model = [input[@"selection"] isKindOfClass:NSDictionary.class] ? input[@"selection"] : nil;
     NSRect r = Box(model[@"rect"]);
     if (!Coordinate(model[@"x"]) || !Coordinate(model[@"y"]) || !NSEqualRects(frozen.bounds,Box(model[@"bounds"])) ||
@@ -1761,10 +1775,18 @@ void ShatterOpenOverlay(void) {
     NSMutableDictionary *reply = [[frozen state:@{}] mutableCopy];
     reply[@"changed"] = @(changed);
     return reply;
+  };
+  ShatterRegister(@"overlay.act", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (input[@"groups"]) return Confirm(input,input[@"groups"],error);
+    if (input[@"confirm"]) return Confirm(input,@[@{@"out":input[@"confirm"],@"rect":input[@"rect"] ?: @{}}],error);
+    __block NSDictionary *reply;
+    __block NSError *failure;
+    if (!ShatterMain(^{ reply = update(input,&failure); })) return ShatterFail(error, @"failed", @"Could not update the selection.");
+    if (!reply) *error = failure;
+    return reply;
   });
-  ShatterRegisterMain(@"overlay.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    if (!Current(input,error)) return nil;
-    return PickPicture(input[@"out"] ?: input[@"path"],nil,NULL,error);
+  ShatterRegister(@"overlay.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return SavePick(input,nil,error);
   });
   ShatterRegisterMain(@"overlay.close", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (frozen && !Current(input,error)) return nil;

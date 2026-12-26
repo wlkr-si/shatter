@@ -159,7 +159,7 @@ priv fn trim_stack(mut stack: Vec<str>) {
 }
 
 priv fn cover_box(box: PickBox, page: Reading) -> PickBox {
-    let pad = std.num.max<i64>(2, box.h / 6)
+    let pad = std.num.max<i64>(2, (std.num.min(box.w, box.h) + 4) / 5)
     let right = box.x + box.w
     let bottom = box.y + box.h
     let x = std.num.max<i64>(0, box.x - pad)
@@ -172,6 +172,9 @@ priv fn cover_box(box: PickBox, page: Reading) -> PickBox {
             let word_bottom = word.y + word.h
             if word.y < end_y && word_bottom > y {
                 if word_right <= box.x { x = std.num.max(x, box.x - (box.x - word_right) / 2) }
+                else if word.x < box.x && word_right < right && word.text.ends_with(":") && word_bottom > box.y && word.y < bottom {
+                    x = box.x
+                }
                 if word.x >= right { end_x = std.num.min(end_x, right + (word.x - right) / 2) }
             }
             if word.x < end_x && word_right > x {

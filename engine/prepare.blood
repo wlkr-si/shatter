@@ -22,7 +22,7 @@ priv fn prepare_issue(request: str) -> str {
             _ => return "Unknown prepare field $key.",
         }
         if !valid {
-            if key == "redact" { return "Choose private or comma-separated email, phone, card, key, ip and url for --redact." }
+            if key == "redact" { return shatter.pattern_choices() }
             return "Invalid prepare field $key. See shatter describe prepare."
         }
         if key == "path" || key == "app" || key == "rect" { sources += 1 }
@@ -73,6 +73,11 @@ priv fn prepare_marks(request: str, reading: str) -> (shatter.EditDocument, shat
     (doc, report)
 }
 
+priv fn prepare_miss(report: shatter.EditPlacement) -> str {
+    if report.counts.is_empty() || report.counts.keys_view().any({ key => (report.counts.get(key) ?? 0) > 0 }) { return "" }
+    shatter.placement_reply(shatter.refuse("not-found", "No private text matched in this picture. Check it before exporting."), report)
+}
+
 priv fn prepare_failure(reply: str, id: str, stage: str) -> str {
     shatter.put(shatter.put_text(shatter.put_text(reply, "id", id), "stage", stage), "changed", "true")
 }
@@ -94,7 +99,9 @@ pub fn prepare(request: str, client: i32, disconnected: || -> bool) -> str needs
     if dry { return "{\"path\":$path,\"changed\":false,\"dry\":true}" }
     let id = shatter.text(source, "id")
     let encoded_id = shatter.quote(id)
-    let reading = read_text("{\"ask\":\"text.read\",\"id\":$encoded_id,\"accurate\":true}")
+    let query = "{\"ask\":\"text.read\",\"id\":$encoded_id,\"accurate\":true}"
+    let redact = !shatter.text(request, "redact").is_empty() || !shatter.text(request, "redact_text").is_empty()
+    let reading = read_text(if redact { redaction_preferences(query) } else { query })
     if !shatter.text(reading, "error").is_empty() { return prepare_failure(reading, id, "read") }
     let (doc, report) = try { prepare_marks(request, reading)? } catch {
         shatter.EditError { code, message, wanted, counts } => {
@@ -103,6 +110,8 @@ pub fn prepare(request: str, client: i32, disconnected: || -> bool) -> str needs
             return prepare_failure(reply, id, "mark")
         },
     }
+    let miss = prepare_miss(report)
+    if !miss.is_empty() { return prepare_failure(miss, id, "mark") }
     let revision = 0
     if !doc.marks.is_empty() {
         let applied = edit("{\"ask\":\"edit.apply\",\"id\":$encoded_id,\"if_revision\":0,\"edit\":${std.json.encode(doc)}}")
@@ -132,17 +141,16 @@ priv fn batch_picture(options: str, path: str, before: std.sys.Stat, out: str, c
     }
     if !picture_unchanged(path, before) { return shatter.refuse("conflict", "The picture changed during the batch. Try again.") }
     let source = if dry { path.clone() } else { copy }
-    let query = text_preferences(shatter.put_text(r#"{"accurate":true}"#, "path", source))
+    let input = shatter.put_text(r#"{"accurate":true}"#, "path", source)
     let redact = !shatter.text(options, "redact").is_empty() || !shatter.text(options, "redact_text").is_empty()
-    if redact && option_count(query, "scale", 100) < 100 { query = shatter.put(query, "scale", "100") }
+    let query = if redact { redaction_preferences(input) } else { text_preferences(input) }
     if client >= 0 { query = shatter.put(query, "client", "$client") }
     let reading = shatter.native.call(if client >= 0 { "text.read-bounded" } else { "text.read" }, query)
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
     let doc = try {
         let (edit, report) = prepare_marks(options, reading)?
-        if !shatter.text(options, "redact").is_empty() && !report.counts.keys_view().any({ key => (report.counts.get(key) ?? 0) > 0 }) {
-            return shatter.refuse("not-found", "No private text matched in this picture. Check it before exporting.")
-        }
+        let miss = prepare_miss(report)
+        if !miss.is_empty() { return miss }
         let history = shatter.EditHistory {}
         shatter.edit_validate(mut edit, mut history, option_count(reading, "w", 0), option_count(reading, "h", 0))?
         for area in report.review {

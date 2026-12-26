@@ -38,6 +38,8 @@ Open a capture in the editor and choose a tool. Hover to see its shortcut. **Sha
 
 Use **Redact** to cover private details before sharing. **Export** makes a separate file with the marks applied. Open the export and check each cover before sending it.
 
+In the editor choose **Redact** and **Redact private words**. One Undo removes the whole group. Check the picture before sharing, especially small type and wrapped lines. The [pattern list](edit.md#private-words) explains which values Shatter can recognize.
+
 In Terminal, use `shatter prepare batch incoming --redact private --folder checked --dry-run` to check a folder. Remove `--dry-run` to write 1.png, 2.png and so on in filename order. The command reads up to 32 visible PNG, JPEG, WebP, HEIC, TIFF and GIF files directly inside the folder. To set the order, list files in place of `incoming`. Use a new folder outside the Library and protected locations. Batch output is flattened. It adds nothing to the Library. Redaction reads at full size or larger. A missing match, unreadable picture or changed input stops the whole batch and reports the picture number.
 
 Use `--redact-text "Project name"` to cover all matches for a phrase. Add `--arrow "Review" --step "Send"` to point to words wherever they move. Choose `--match 2` or `--match all` for the arrow and step. These options also work with `prepare --file INPUT --out OUTPUT.png` to keep one editable capture in the Library.

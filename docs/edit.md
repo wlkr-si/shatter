@@ -112,13 +112,26 @@ Use `edit ID add arrow --on-text WORDS` or `prepare --arrow WORDS --step WORDS` 
 
 A visual mark uses the first match in reading order and prefers whole words when they match. Add `--match N` to use the Nth match (starting at 1) or `--match all` to mark them all. In a request, use `"on":{"text":"WORDS","match":2}` and for `prepare` use a top-level `"match":2`, which applies to both its arrow and step. Replies give the number of hits for each text-targeted mark kind in `matches`. The engine saves resolved marks as coordinates.
 
-Text-targeted redact, pixelate and blur default to every occurrence. A pattern always covers every match. Use `--on-pattern email`, comma-separated kinds such as `email,phone` or `private` for all six kinds (`email`, `phone`, `card`, `key`, `ip`, `url`). The reply gives a `counts` entry for each requested pattern, including zero. Cover padding stops at neighboring words.
-
-In the editor choose Redact, then Redact private words (`redact-private`). This sends `edit.add` with `{"kind":"redact","on":{"pattern":"private"}}` and the chosen color. Undo removes the group in one step. When words are unclear the notice gives the number of places to check before sharing. Look for `warning` and `review` in pattern replies. Review boxes use the same pixel coordinates as matches. A batch box includes the one-based picture `index`. Always inspect the result. Recognition can miss words without a warning.
-
 Use `edit ID duplicate MARK` (`edit.duplicate` with `mark_id`) to put a copy on top with a new ID, 12 pixels down and right. A cut copies in place. Use `edit ID clear` (`edit.clear`) to remove all marks together, keeping the crop, canvas margins, effects and backdrop. Unlock the affected marks first. Each command takes one undo.
 
 Edit replies include the capture's `revision`, which increases whenever an edit is saved, including undo and redo. Requests that change edits can pass `if_revision` to refuse a stale change. `edit.show` with `if_revision` returns `unchanged: true` and skips the document when the revision still matches. Undo and redo remember up to 50 changes each and trim older entries to keep the history bounded.
+
+## Private words
+
+Text-targeted redact, pixelate and blur default to every occurrence. A pattern always covers every match. Use `--on-pattern email`, comma-separated kinds such as `email,phone` or `private` for all kinds. The reply gives a `counts` entry for each requested pattern, including zero. A wrapped value counts once and can have several boxes. Each row gets a separate cover. Neighboring words limit the extra padding.
+
+| Pattern | What to look for |
+| --- | --- |
+| `email`, `phone`, `address` | Email, local and international numbers, and numbered streets with an English street suffix |
+| `card`, `iban` | Card numbers with a Luhn check and international bank numbers with a modulo 97 check |
+| `ssn`, `id` | US Social Security numbers, British National Insurance numbers and labeled identifiers such as passports |
+| `ip`, `mac` | IPv4, IPv6 and six pairs of hexadecimal digits separated by colons or hyphens |
+| `key`, `token`, `password` | Recognizable service prefixes, bearer tokens, token fields and passwords beside labels |
+| `pem`, `cookie`, `url` | Private key blocks, cookie fields and web addresses including the query |
+
+A labeled card or IBAN that fails its check may be a misread number. Shatter covers it and asks for review. An unlabeled number with a failed check can be flagged without a cover. A missing match stops `prepare` before export. Pattern edits use the original picture, including words under older marks. Inspect any text or pictures added as marks separately.
+
+In the editor choose Redact, then Redact private words (`redact-private`). This sends `edit.add` with `{"kind":"redact","on":{"pattern":"private"}}` and the chosen color. Undo removes the group in one step. When words are unclear the notice gives the number of places to check before sharing. Look for `warning` and `review` in pattern replies. Review boxes use the same pixel coordinates as matches. A batch box includes the one-based picture `index`. Always inspect the result. Recognition can miss words without a warning.
 
 ## Which version leaves the library
 

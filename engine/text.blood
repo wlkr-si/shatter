@@ -74,10 +74,10 @@ priv fn recognize_text(request: str) -> str needs { World } {
     let raw = if saved.is_empty() { shatter.native.call("text.read", shatter.put(query, "accurate", "$accurate")) } else { saved.clone() }
     if !shatter.text(raw, "error").is_empty() { return raw }
     let matched = "{}"
-    if on.is_object() {
+    if on.is_object() && !pattern {
         matched = shatter.text_boxes(raw, on.encode())
         if !shatter.text(matched, "error").is_empty() { return matched }
-        if shatter.field(matched, "boxes").len() == 0 && !pattern {
+        if shatter.field(matched, "boxes").len() == 0 {
             if saved.is_empty() && shatter.text(raw, "recognition") == "fast" {
                 raw = shatter.native.call("text.read", shatter.put(query, "accurate", "true"))
                 if !shatter.text(raw, "error").is_empty() { return raw }
@@ -105,6 +105,10 @@ priv fn recognize_text(request: str) -> str needs { World } {
         summary.finish().encode()
     } else { page.clone() }
     if on.is_object() {
+        if pattern {
+            matched = shatter.text_boxes(page, on.encode())
+            if !shatter.text(matched, "error").is_empty() { return matched }
+        }
         result = shatter.put(result, "boxes", shatter.field(matched, "boxes").encode())
         if pattern {
             for key in ["counts", "review", "warning"] {
@@ -181,6 +185,11 @@ pub fn codes(request: str) -> str needs { World } {
     let text = shatter.text(copied, "text")
     if text.is_empty() { return shatter.refuse("not-found", "Copy text before making the code.") }
     shatter.native.call("codes.make", shatter.put_text(request, "text", text))
+}
+
+priv fn redaction_preferences(input: str) -> str needs { World } {
+    let query = text_preferences(input)
+    if option_count(query, "scale", 100) < 100 { shatter.put(query, "scale", "100") } else { query }
 }
 
 priv fn text_preferences(input: str) -> str needs { World } {

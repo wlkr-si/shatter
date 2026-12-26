@@ -44,18 +44,21 @@ pub fn look_rows(page: Reading) -> str {
 }
 
 pub fn look_private(reading: str) -> str {
+    let .Ok(page) = try std.json.decode<Reading>(reading) else { return r#"{"private":{},"truncated":true}"# }
+    let names = text_patterns("private")
+    let found = private_scan(page, names)
     let kinds = std.json.object()
     let omitted = false
-    for kind in ["email", "phone", "card", "key", "ip", "url"] {
-        let result = look_boxes(reading, "{\"pattern\":\"$kind\"}")
-        if flag(result, "truncated") { omitted = true }
-        let matches = field(result, "boxes")
-        if matches is .List { items } {
-            if items.len() > 16 { omitted = true }
-            let kept: Vec<std.json.Value> = []
-            for i in 0u64..std.num.min(16, items.len()) { kept.push(items[i].clone()) }
-            if !kept.is_empty() { kinds.push(kind, std.json.Value.parse(std.json.encode(kept)) ?? .Null) }
+    for name in names {
+        let kept: Vec<PickBox> = []
+        for hit in found.hits {
+            if hit.kind != name { continue }
+            for box in hit.boxes {
+                if kept.len() == 16 { omitted = true; break }
+                kept.push(box)
+            }
         }
+        if !kept.is_empty() { kinds.push(name, parse_json(std.json.encode(kept))) }
     }
     let answer = "{\"private\":${kinds.finish().encode()}}"
     if omitted { put(answer, "truncated", "true") } else { answer }

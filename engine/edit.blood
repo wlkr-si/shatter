@@ -24,7 +24,8 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
     let report = shatter.EditPlacement {}
     if (doc.marks.any { mark => mark.contains("on") }) {
         let input = "{\"path\":${shatter.quote(item.original)},\"accurate\":true}"
-        let raw = shatter.native.call("text.read", input)
+        let pattern = doc.marks.any { mark => !((mark.get("on") ?? .Null).get("pattern") ?? .Null).is_null() }
+        let raw = shatter.native.call("text.read", if pattern { redaction_preferences(input) } else { input })
         if !shatter.text(raw, "error").is_empty() {
             fail shatter.EditError { code: shatter.text(raw, "code"), message: shatter.text(raw, "error") }
         }

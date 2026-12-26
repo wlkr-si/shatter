@@ -933,9 +933,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Right-click mark removal | Gap | `window key delete` removes a selected mark. The editor does not bind mark removal to right-click. |
 | Escape or secondary click to dismiss | Ran | `overlay key escape` ended the offscreen session. A subsequent `overlay close` returned unchanged. |
 | Tab or middle click to toggle tools | Gap | `overlay tool select` switches the tool. Tab changes the release behavior during a quick drag, and there is no middle-click tool toggle. |
-| Space for all displays | Gap | `capture screen --all` ran on the installed app. Space moves the in-progress selection and has no all-displays capture binding. |
-| Number for one display | Gap | `capture screen --display ID` ran on the installed app. The selection overlay does not bind number keys to displays. |
-| Tilde for active display | Gap | `pointer` followed by `capture screen --display ID` ran on the installed app. The selection overlay has no tilde binding for this action. |
+| Space for all displays | Ran | `overlay key space` captured 1200 × 800 across two simulated displays on dashboard.png. |
+| Number for one display | Ran | `overlay key 1` captured 600 × 800 at x 0. Key 3 returned `not-found` on a two-display file. |
+| Tilde for active display | Ran | `overlay move 811 261` then `overlay key tilde` captured 600 × 800 at x 600 on a two-display file. |
 | Return or double click for several areas | Ran | Two offscreen selections joined on virtual Return into one 430 × 180 capture with the alpha mask retained. Physical double-click remains unchecked. |
 | Middle-button pan | Gap | A virtual middle-button drag moved the test marker zero pixels. The Pan tool and a primary drag moved the viewport. |
 | Ctrl-wheel anchored zoom | Ran | A virtual Control-wheel on the installed editor kept the test marker centered at (1517, 848) as it grew from 53 to 67 pixels. No physical wheel input was sent. |
@@ -1189,13 +1189,13 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Preflight device menu | Ran | `tray shot FILE` showed Record Screen with Sound. `tray press record-audio` and `record inputs` found one default input. `record start --microphone-id ID --system-audio --dry-run` selected both. No audio was recorded. Physical menu choice needs a live check. |
 | Hide desktop icons | Pending | `hide_desktop_icons` also applies to display captures and frozen selections. Check icons against the installed app. |
 | Capture crosshair setting | Ran | `overlay key c` extended the guide lines for this overlay. See `overlay shot FILE`. |
-| Restrict cursor to monitor | Gap | No equivalent keys in the settings schema. |
-| Region FPS cap | Gap | No equivalent keys in the settings schema. |
+| Restrict cursor to monitor | Pending | `settings set overlay_restrict_pointer true` clamped `overlay move 34 360` to x 600 on the right file display. Close cleared the limit. Verify physical confinement and release on the installed app. |
+| Region FPS cap | Pending | `settings set overlay_fps 24` read back 24 in `overlay state`, 241 returned `usage`. Measure live redraws on the installed app. |
 | Per-tool magnifier size | Ran | `overlay wheel 1 --option` changed capture cells to 12 points. The picker kept 10. Choices last for this overlay. |
 | Per-tool magnifier pixel count | Ran | `overlay wheel 3`, then `overlay mode picker` and `overlay wheel -2` gave 19 and 9 columns respectively. |
-| Selection animation switch | Gap | No equivalent keys in the settings schema. |
+| Selection animation switch | Pending | `settings set overlay_animation false` read back false in `overlay state`. Verify the opening and capture transitions live. |
 | Region dim strength | Ran | `overlay wheel 3 --shift` changed the surrounding shade from 40 to 55 percent. Increase Contrast sets a 54 percent minimum. |
-| Active monitor toolbar following | Gap | No equivalent keys in the settings schema. |
+| Active monitor toolbar following | Ran | With `overlay_follow_pointer` on, `overlay move 220 225` then `overlay move 811 261` moved the only toolbar from x 198 to 798 in `overlay shot` on a split file. |
 | Scroll to top before start | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
 | Scrolling start delay | Ran | `scroll start --file examples/dashboard.png --height 500 --delay-ms 1100` began with zero frames. Stopping a second run during its delay cancelled it. |
 | Scroll amount | Ran | `--amount 180` took three 500-row samples of the 800-row picture. The joined page matched every pixel. Automatic wheel input still needs access. |

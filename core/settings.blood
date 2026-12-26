@@ -31,6 +31,10 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_record", "string", .Str { value: "" }, "Record an area"),
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
         setting("after_select", "string", .Str { value: "capture" }, "Choose capture or adjust when a selection is released"),
+        setting("overlay_follow_pointer", "boolean", .Bool { value: false }, "Show tools only on the display under the pointer"),
+        setting("overlay_restrict_pointer", "boolean", .Bool { value: false }, "Keep the pointer on the starting display during selection"),
+        setting("overlay_animation", "boolean", .Bool { value: true }, "Animate the opening and capture of a selection"),
+        setting("overlay_fps", "integer", std.json.Value.from_u64(0), "Limit selection redraws per second, or use zero for no limit"),
         setting("toast", "boolean", .Bool { value: true }, "Show a draggable preview after capture"),
         setting("sound", "boolean", .Bool { value: false }, "Play capture, copy, share and refusal sounds"),
         setting("sound_actions", "array", std.json.decode<std.json.Value>(r#"["capture","copy","share","error"]"#) ?? .Null, "Choose which actions play a sound"),
@@ -62,6 +66,7 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         let mode = value.as_str() ?? ""
         if mode != "capture" && mode != "adjust" { return "Choose capture or adjust for after_select." }
     }
+    if def.key == "overlay_fps" && (value.as_u64() ?? 241) > 240 { return "Choose overlay_fps from 0 to 240." }
     if def.key == "sound_actions" {
         let actions: Set<str> = Set.new()
         for i in 0..value.len() {

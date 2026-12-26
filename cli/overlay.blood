@@ -47,6 +47,12 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
             "--front" if action == "open" => flags.push(",\"front\":true"),
             "--replace" if action == "type" => flags.push(",\"replace\":true"),
+            "--displays" if action == "open" => {
+                i += 1
+                let list = std.json.decode<Vec<shatter.PickBox>>(args.get(i) ?? "") ?? []
+                if list.is_empty() || list.len() > 9 { return usage("Give --displays one to nine display rectangles.") }
+                flags.push(",\"displays\":${std.json.encode(list)}")
+            }
             "--windows" if action == "open" => {
                 i += 1
                 let list = std.json.decode<std.json.Value>(args.get(i) ?? "") ?? .Null
@@ -73,7 +79,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
     match action {
         "open" if values.len() <= 1 => {
             if values.is_empty() {
-                if windows != "[]" || args.contains("--scale") { return usage("Give a file with --windows or --scale.") }
+                if windows != "[]" || args.contains("--scale") || args.contains("--displays") { return usage("Give a file with --windows, --displays or --scale.") }
                 return ask("{\"ask\":\"overlay.open\",$flags}")
             }
             let file = absolute(values[0])

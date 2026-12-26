@@ -36,6 +36,12 @@ static NSRect DesktopRect(NSRect r) {
 @property NSArray<NSPanel *> *panels;
 @property NSArray<NSScreen *> *screens;
 @property NSArray *displays;
+@property NSDictionary *options;
+@property NSRect restriction;
+@property double nextDraw;
+@property BOOL drawQueued;
+- (void)redraw;
+- (NSPoint)limited:(NSPoint)p;
 @property NSString *token;
 @property NSString *purpose;
 @property NSString *afterSelect;
@@ -63,6 +69,30 @@ static SHFrozen *frozen;
 static NSUInteger displayGeneration;
 
 @implementation SHFrozen
+
+- (void)redraw {
+  if (!_panels.count || _drawQueued) return;
+  NSInteger fps = [_options[@"overlay_fps"] integerValue];
+  double now = NSProcessInfo.processInfo.systemUptime;
+  if (fps && _nextDraw > now) {
+    _drawQueued = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((_nextDraw-now)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+      ShatterCallback(^{
+        self.drawQueued = NO;
+        if (self == frozen) [self redraw];
+      });
+    });
+    return;
+  }
+  if (fps) _nextDraw = now + 1.0/fps;
+  for (NSPanel *panel in _panels) panel.contentView.subviews.lastObject.needsDisplay = YES;
+}
+
+- (NSPoint)limited:(NSPoint)p {
+  if (NSIsEmptyRect(_restriction)) return p;
+  return NSMakePoint(MAX(NSMinX(_restriction),MIN(p.x,NSMaxX(_restriction)-1)),
+                     MAX(NSMinY(_restriction),MIN(p.y,NSMaxY(_restriction)-1)));
+}
 
 - (NSRect)pixelsFor:(NSRect)r {
   return NSMakeRect(round((r.origin.x - _bounds.origin.x) * _scale), round((r.origin.y - _bounds.origin.y) * _scale),
@@ -186,7 +216,11 @@ static NSUInteger displayGeneration;
   reply[@"combine"] = _selection[@"combine"] ?: @"joined";
   reply[@"area_count"] = @([_selection[@"areas"] count] + ([_selection[@"fixed"] boolValue] ? 1 : 0));
   reply[@"tool"] = _selection[@"tool"] ?: @"select";
-  reply[@"buttons"] = Buttons(self,_bounds);
+  reply[@"options"] = _options;
+  if (!NSIsEmptyRect(_restriction)) reply[@"pointer_bounds"] = Coordinates(_restriction);
+  NSMutableArray *buttons = [NSMutableArray array];
+  for (NSDictionary *display in _displays) [buttons addObjectsFromArray:Buttons(self,Box(display[@"rect"]))];
+  reply[@"buttons"] = buttons;
   reply[@"mode"] = _selection[@"mode"] ?: @"capture";
   if ([input[@"fit"] boolValue] && [_selection[@"fixed"] boolValue] && ![_selection[@"dragging"] boolValue])
     reply[@"content"] = Coordinates([self contentIn:Box(_selection[@"rect"])]);
@@ -197,7 +231,9 @@ static NSUInteger displayGeneration;
     reply[@"colors"] = _selection[@"colors"] ?: @[];
   }
   if (Coordinate(input[@"x"]) && Coordinate(input[@"y"])) {
-    p = NSMakePoint([input[@"x"] doubleValue], [input[@"y"] doubleValue]);
+    p = [self limited:NSMakePoint([input[@"x"] doubleValue], [input[@"y"] doubleValue])];
+    reply[@"pointer_x"] = @(p.x);
+    reply[@"pointer_y"] = @(p.y);
     if (![_selection[@"dragging"] boolValue] && [reply[@"mode"] isEqual:@"capture"])
       reply[@"snap"] = Coordinates([self targetAt:p control:[input[@"option"] boolValue]]);
   }
@@ -256,12 +292,15 @@ static void Frame(NSRect r, CGFloat width, NSColor *color) {
 static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   NSDictionary *s = f.selection;
   if (!f || [s[@"dragging"] boolValue]) return @[];
+  BOOL follow = [f.options[@"overlay_follow_pointer"] boolValue];
+  NSPoint pointer = f.livePointer ? f.livePointer.pointValue : NSMakePoint([s[@"x"] doubleValue],[s[@"y"] doubleValue]);
+  if (follow && !NSPointInRect(pointer,screen)) return @[];
   BOOL actionOnly = f.purpose.length && ![f.purpose isEqual:@"region"];
   if (actionOnly && (!f.afterSelect.length || ![s[@"fixed"] boolValue])) return @[];
   BOOL picking = [s[@"mode"] isEqual:@"picker"], measuring = [s[@"mode"] isEqual:@"ruler"];
   BOOL dock = picking || measuring || ![s[@"fixed"] boolValue];
   NSRect r = NSIntersectionRect(Box(s[@"rect"]),screen);
-  if (dock) r = screen;
+  if (dock || (follow && NSIsEmptyRect(r))) r = screen;
   if (NSIsEmptyRect(r)) return @[];
   NSArray *tools = @[
     @[@"select",@"Select",@"cursorarrow",@"V"], @[@"arrow",@"Arrow",@"arrow.up.right",@"A"],
@@ -633,7 +672,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   BOOL measuring = [s[@"mode"] isEqual:@"ruler"], picking = [s[@"mode"] isEqual:@"picker"];
   NSPoint p = f.livePointer ? f.livePointer.pointValue : NSMakePoint([s[@"x"] doubleValue], [s[@"y"] doubleValue]);
   if (measuring) DrawRuler(f,screen,accent);
-  if (picking) DrawSample(f,screen,bar);
+  if (picking && buttons.count) DrawSample(f,screen,bar);
   if (!measuring && !picking) {
     DrawAreas(f,screen,accent,editingText);
     NSDictionary *draft = s[@"draft"];
@@ -946,12 +985,13 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (!_frameSource) return;
   NSPoint raw = NSEvent.mouseLocation;
   NSPoint p = NSMakePoint(floor(raw.x),floor(NSMaxY(NSScreen.screens.firstObject.frame)-raw.y));
+  NSPoint limited = [_frameSource limited:p];
+  if (!NSEqualPoints(p,limited) && _frameSource == frozen && frozen.screens && NSApp.active && self.window.visible)
+    CGWarpMouseCursorPosition(limited);
+  p = limited;
   _frameSource.livePointer = [NSValue valueWithPoint:p];
-  for (NSPanel *panel in _frameSource.panels) {
-    SHPickView *v = (SHPickView *)panel.contentView.subviews.lastObject;
-    v.needsDisplay = YES;
-  }
-  if (_frameSource.picker && (e.type == NSEventTypeMouseMoved || [action isEqual:@"down"])) {
+  [_frameSource redraw];
+  if (_frameSource.picker && Buttons(_frameSource,_desktop).count && (e.type == NSEventTypeMouseMoved || [action isEqual:@"down"])) {
     NSRect plate = SamplePlate(_frameSource,_desktop,BarBounds(Buttons(_frameSource,_desktop)));
     if (NSPointInRect(p,plate)) {
       if ([action isEqual:@"down"]) {
@@ -965,7 +1005,6 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   }
   if (e.type == NSEventTypeMouseMoved && NSPointInRect(p,BarBounds(Buttons(_frameSource,_desktop)))) {
     _frameSource.barPointer = [NSValue valueWithPoint:p];
-    self.needsDisplay = YES;
     return;
   }
   _frameSource.barPointer = nil;
@@ -1043,6 +1082,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (e.isARepeat && (!key || [@[@"return",@"tab"] containsObject:key])) return;
   if (!key) {
     key = e.keyCode == 49 ? @"space" : e.charactersIgnoringModifiers.lowercaseString;
+    if (e.keyCode == 50 && (e.modifierFlags & NSEventModifierFlagShift)) key = @"~";
     if (command) key = [@"cmd+" stringByAppendingString:key ?: @""];
   }
   if ([key length] && (e.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) &&
@@ -1107,7 +1147,7 @@ static void Present(SHFrozen *f) {
     [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingActiveAlways |
       NSTrackingMouseMoved | NSTrackingCursorUpdate | NSTrackingInVisibleRect owner:view userInfo:nil]];
     [base addSubview:view];
-    SHAnimate(view,SHFreeze,SHRest);
+    if ([f.options[@"overlay_animation"] boolValue]) SHAnimate(view,SHFreeze,SHRest);
     if (f.eventTime) {
       NSBitmapImageRep *target = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
       if (target) [view cacheDisplayInRect:view.bounds toBitmapImageRep:target];
@@ -1201,11 +1241,35 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
     *error = ShatterRefusal(@"usage",@"The picture is smaller than one point at that scale.");
     return nil;
   }
-  if (input[@"display_generation"]) {
+  f.options = input[@"options"] ?: @{};
+  if (frame) {
     f.screens = NSScreen.screens;
     NSMutableArray *displays = [NSMutableArray array];
     for (NSScreen *screen in f.screens)
       [displays addObject:@{@"rect":Coordinates(DesktopRect(screen.frame)),@"scale":@(MIN(f.scale,screen.backingScaleFactor))}];
+    f.displays = displays;
+  } else {
+    NSArray *layout = input[@"displays"] ?: @[Coordinates(f.bounds)];
+    if (![layout isKindOfClass:NSArray.class] || !layout.count || layout.count > 9 ||
+        (input[@"displays"] && [input[@"front"] boolValue])) {
+      *error = ShatterRefusal(@"usage",@"Give one to nine simulated displays on an offscreen picture.");
+      return nil;
+    }
+    NSMutableArray *displays = [NSMutableArray array];
+    for (NSDictionary *item in layout) {
+      NSRect r = Box(item);
+      if (NSIsEmptyRect(r) || !NSEqualRects(r,NSIntegralRect(r)) || !NSContainsRect(f.bounds,r)) {
+        *error = ShatterRefusal(@"usage",@"Give whole display rectangles inside the picture.");
+        return nil;
+      }
+      for (NSDictionary *prior in displays) {
+        if (NSIntersectsRect(Box(prior[@"rect"]),r)) {
+          *error = ShatterRefusal(@"usage",@"Simulated displays cannot overlap.");
+          return nil;
+        }
+      }
+      [displays addObject:@{@"rect":Coordinates(r),@"scale":@((NSInteger)f.scale)}];
+    }
     f.displays = displays;
   }
   f.targets = [input[@"windows"] isKindOfClass:NSArray.class] ? input[@"windows"] : @[];
@@ -1230,6 +1294,11 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
                           [input[@"y"] ?: @(floor(NSMidY(f.bounds))) doubleValue]);
   p.x = floor(Fit(p.x,1,NSMinX(f.bounds),NSMaxX(f.bounds)));
   p.y = floor(Fit(p.y,1,NSMinY(f.bounds),NSMaxY(f.bounds)));
+  if ([f.options[@"overlay_restrict_pointer"] boolValue]) {
+    f.restriction = Box(f.displays.firstObject[@"rect"]);
+    for (NSDictionary *d in f.displays) if (NSPointInRect(p,Box(d[@"rect"]))) f.restriction = Box(d[@"rect"]);
+    p = [f limited:p];
+  }
   NSRect last = NSIntersectionRect(f.bounds, Box(input[@"last"]));
   f.selection = @{@"bounds":Coordinates(f.bounds),@"rect":Coordinates([f targetAt:p control:NO]),
                   @"x":@(p.x),@"y":@(p.y),@"last":Coordinates(last)};
@@ -1330,7 +1399,13 @@ static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapIma
     CGContextTranslateCTM(c,-frozen.bounds.origin.x,-frozen.bounds.origin.y);
     NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
     Paint((__bridge CGImageRef)frozen.image, frozen.bounds);
-    DrawSelection(frozen,frozen.bounds,NO);
+    for (NSDictionary *display in frozen.displays) {
+      NSRect screen = Box(display[@"rect"]);
+      [NSGraphicsContext saveGraphicsState];
+      NSRectClip(screen);
+      DrawSelection(frozen,screen,NO);
+      [NSGraphicsContext restoreGraphicsState];
+    }
     [NSGraphicsContext restoreGraphicsState];
   }
   if (deferred) *deferred = bitmap;
@@ -1470,8 +1545,8 @@ void ShatterOpenOverlay(void) {
       for (NSPanel *panel in frozen.panels) {
         SHPickView *view = (SHPickView *)panel.contentView.subviews.lastObject;
         [view updateTextEditor:syncText];
-        view.needsDisplay = YES;
       }
+      [frozen redraw];
     }
     if ([input[@"input_event"] boolValue])
       return @{@"open":@YES,@"changed":@(changed),@"revision":@(frozen.revision)};

@@ -8,6 +8,7 @@ priv struct PickDisplay {
 
 @derive(std.Json)
 priv struct PickState {
+    options: std.json.Value
     selection: shatter.Selection
     session: str
     revision: u64
@@ -26,6 +27,17 @@ priv fn repeat_pick(request: str, state: str) -> bool needs { World } {
     if !visible && !measured { return false }
     let pick = std.json.decode<PickState>(state) ?? return false
     pick.selection.areas.is_empty() && pick.selection.strokes.is_empty() && pick.selection.draft.kind.is_empty() && pick.selection.tool == "select"
+}
+
+priv fn pick_options() -> str needs { World } {
+    let stored = stored_settings() ?? .Null
+    let options = std.json.object()
+    for def in shatter.schema() {
+        if !def.key.starts_with("overlay_") { continue }
+        let value = stored.get(def.key) ?? .Null
+        options.push(def.key, if shatter.check_setting(def, value).is_empty() { value.clone() } else { def.initial.clone() })
+    }
+    std.json.encode(options.finish())
 }
 
 priv fn start_pick(request: str) -> str needs { World } {
@@ -51,7 +63,7 @@ priv fn start_pick(request: str) -> str needs { World } {
         if purpose == "record" || purpose == "scroll" { return shatter.refuse("usage", "Choose a live area for this action.") }
         if !(file.as_str() ?? "").starts_with("/") { return shatter.refuse("usage", "Give the absolute path of a picture.") }
         if !(std.sys.Fs.exists(file.as_str() ?? "") ?? false) { return shatter.refuse("not-found", "The frozen picture was not found.") }
-        return shatter.native.call("overlay.open", input)
+        return shatter.native.call("overlay.open", shatter.put(input, "options", pick_options()))
     }
     let state = shatter.native.call("overlay.state", "{}")
     if !shatter.text(state, "error").is_empty() { return state }
@@ -69,6 +81,7 @@ priv fn start_pick(request: str) -> str needs { World } {
         args = shatter.put(args, "event_time", std.json.encode(shatter.field(request, "event_time")))
     }
     args = shatter.put(args, "display_generation", std.json.encode(shatter.field(state, "display_generation")))
+    args = shatter.put(args, "options", pick_options())
     args = shatter.put(args, "last", last)
     args = shatter.put(args, "purpose", shatter.quote(purpose))
     shatter.native.call("overlay.freeze", shatter.put_text(args, "after_select", after_select))
@@ -151,7 +164,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
     }
     defer { clear_pick_files(groups) }
     let plain = areas.len() == 1 && areas[0].shape == "rectangle" && s.marks(bounds, 1) == "[]"
-    let lift = state.front && exit == "return" && plain && (setting_value("toast").as_bool() ?? true) && (setting_value("default_workflow").as_str() ?? "").is_empty()
+    let lift = state.front && ((state.options.get("overlay_animation") ?? .Null).as_bool() ?? true) && exit == "return" && plain && (setting_value("toast").as_bool() ?? true) && (setting_value("default_workflow").as_str() ?? "").is_empty()
     defer {
         if lift { let _ = shatter.native.call("toast.cancel", shatter.put("{}", "lift", shatter.quote(state.session))) }
     }
@@ -374,6 +387,26 @@ priv fn act_pick(request: str) -> str needs { World } {
     let raw = shatter.text(request, action)
     let shape = action == "key" && (!state.selection.fixed || state.selection.more)
     let key = shatter.pick_key(std.text.ascii_lower_str(raw), if action == "key" { mods } else { shatter.PickModifiers {} }, shape)
+    if marking && action == "key" && state.selection.mode == "capture" && !state.selection.dragging && !state.selection.draft.label() {
+        let number = if raw.len() == 1 { std.num.parse_u64(raw) ?? 0 } else { 0 }
+        if raw == "space" || raw == "~" || raw == "tilde" || number > 0 {
+            if !state.selection.areas.is_empty() { return shatter.refuse("busy", "Finish the joined areas first.") }
+            let rect = state.selection.bounds
+            if number > 0 {
+                if number > state.displays.len() { return shatter.refuse("not-found", "Choose a connected display number.") }
+                rect = state.displays[number - 1].rect
+            } else if raw != "space" {
+                rect = for display in state.displays {
+                    if display.rect.contains(state.selection.x, state.selection.y) { break display.rect }
+                } else { return shatter.refuse("not-found", "Point at a display first.") }
+            }
+            state.selection.fixed = true
+            state.selection.rect = rect
+            state.selection.shape = "rectangle"
+            state.selection.points.clear()
+            return finish_pick(state, token, "return", request)
+        }
+    }
     let formats: Vec<str> = ["hex", "rgb", "hsl", "oklch"]
     let area_actions: Vec<str> = ["rectangle", "ellipse", "freehand", "joined", "separate", "add", "remove-area", "more"]
     let sizes: Vec<str> = ["lock", "save-size", "saved", "off"]
@@ -474,8 +507,8 @@ priv fn act_pick(request: str) -> str needs { World } {
             return shatter.refuse("not-found", "Choose a point on a measured line.")
         }
     } else if pointing {
-        let x = shatter.field(request, "x").as_i64() ?? 0
-        let y = shatter.field(request, "y").as_i64() ?? 0
+        let x = shatter.field(current, "pointer_x").as_i64() ?? { return shatter.refuse("usage", "Give a valid pointer position.") }
+        let y = shatter.field(current, "pointer_y").as_i64() ?? { return shatter.refuse("usage", "Give a valid pointer position.") }
         if action == "pick" && state.selection.mode != "picker" { return shatter.refuse("usage", "Choose picker mode first.") }
         if state.selection.mode == "picker" && !state.selection.bounds.contains(x,y) {
             return shatter.refuse("usage", "Choose a point inside the picture.")

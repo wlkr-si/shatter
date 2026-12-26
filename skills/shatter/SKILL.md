@@ -60,6 +60,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `workflow set NAME JSON`, `workflow check NAME` and `workflow run NAME FILE` save, check and run steps. Use request names from `describe`. Inspect required approvals before running.
 - `window show library`, `window tree` and `window press KEY` drive Shatter in the background. `shot proof.png --page library --tree` draws it offscreen. `overlay open FILE` rehearses a selection from file pixels.
 - `name preview "%y-%mo-%d" --time-zone America/Chicago --subfolder "%y/%mo"` previews a dated save path. Use the same options with `save ID`.
+- Give a file overlay `--displays '[{"x":0,"y":0,"w":600,"h":800},{"x":600,"y":0,"w":600,"h":800}]'` for two displays. `overlay key space`, `1` to `9`, or `tilde` takes all, one, or the pointer display. Inspect `overlay state` for display bounds, buttons and the current settings. Set `overlay_follow_pointer`, `overlay_restrict_pointer`, `overlay_animation` and `overlay_fps` before opening.
 - `backup make FILE --captures --originals` keeps private originals and edits. Use `--flattened` for rendered copies. Check archives with `backup check FILE`. Ask before restoring a backup, enabling retention, emptying Trash or uninstalling.
 
 ## MCP

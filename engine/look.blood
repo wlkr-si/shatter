@@ -49,8 +49,7 @@ priv fn look_frame(input: str, path: str) -> str needs { World } {
 }
 
 priv fn preview_size(request: str) -> u64 {
-    let size = shatter.field(request, "max")
-    if size.is_null() { 640 } else { size.as_u64() ?? 0 }
+    option_count(request, "max", 640)
 }
 
 priv fn look_preview(path: str, size: u64, reply: str) -> str needs { World } {
@@ -64,7 +63,7 @@ priv fn look_preview(path: str, size: u64, reply: str) -> str needs { World } {
     let out = "$folder/transfer-look-$now.jpg"
     let result = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"max\":$size,\"exclusive\":true}")
     if !shatter.text(result, "error").is_empty() { return result }
-    shatter.put(reply, "preview", shatter.quote(out))
+    shatter.put_text(reply, "preview", out)
 }
 
 priv fn look_read(path: str, request: str, codes: bool = false, client: i32 = -1, wait_ms: u64 = 0) -> str needs { World } {
@@ -145,7 +144,7 @@ pub fn look(request: str) -> str needs { World } {
     let identity = if owner.is_empty() { reading_identity(path) } else { "" }
     let reading = look_read(path, request, find.is_empty() && !shatter.flag(request, "text_only"))
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
-    let result = if !find.is_empty() { shatter.put(shatter.look_boxes(reading, "{\"text\":${shatter.quote(find)}}"), "ocr", "\"estimate\"") }
+    let result = if !find.is_empty() { shatter.put_text(shatter.look_boxes(reading, "{\"text\":${shatter.quote(find)}}"), "ocr", "estimate") }
         else { look_answer(path, frame, reading, size, shatter.flag(request, "text_only")) }
     let changed = if owner.is_empty() { identity.is_empty() || identity != reading_identity(path) }
         else { stamp.is_empty() || stamp != words_stamp(dir) || owner != shatter.text(input, "id") ||
@@ -156,9 +155,7 @@ pub fn look(request: str) -> str needs { World } {
         return shatter.refuse("conflict", "The picture changed while Look was reading it. Try again.")
     }
     if !find.is_empty() && shatter.field(result, "boxes").len() == 0 && shatter.text(result, "error").is_empty() {
-        let miss = shatter.text_miss(reading, find)
-        if shatter.flag(input, "edited") { return shatter.put(miss, "edited", "true") }
-        return miss
+        result = shatter.text_miss(reading, find)
     }
     if shatter.flag(input, "edited") { return shatter.put(result, "edited", "true") }
     result
@@ -243,7 +240,7 @@ priv fn compare_pictures(request: str) -> str needs { World } {
     let named = shatter.field(request, "areas")
     if !named.is_null() { job = shatter.put(job, "areas", named.encode()) }
     let draw = !check || !out.is_empty()
-    if draw && mode != "side" { job = shatter.put(job, "out", shatter.quote(path)) }
+    if draw && mode != "side" { job = shatter.put_text(job, "out", path) }
     let result = shatter.native.call("image.compare", job)
     if !shatter.reply_text(result, "error").is_empty() { return result }
     if draw && mode == "side" {
@@ -383,11 +380,11 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
     let elapsed = timer.elapsed_ns()
     let answer = "{\"condition\":\"$mode\",\"frames\":$frames,\"reads\":$reads,\"ms\":${elapsed / 1_000_000},\"boxes\":${shatter.field(matches, "boxes").encode()}}"
     if matched && mode == "change" && !named.is_null() { answer = shatter.put(answer, "areas", shatter.field(matches, "areas").encode()) }
-    if words { answer = shatter.put(answer, "ocr", "\"estimate\"") }
+    if words { answer = shatter.put_text(answer, "ocr", "estimate") }
     if shatter.flag(matches, "truncated") { answer = shatter.put(answer, "truncated", "true") }
     if shatter.flag(input, "edited") { answer = shatter.put(answer, "edited", "true") }
     if !matched || elapsed > limit {
-        return shatter.put(shatter.put(answer, "code", "\"timeout\""), "error", "\"The condition was not met before the timeout.\"")
+        return shatter.put_text(shatter.put_text(answer, "code", "timeout"), "error", "The condition was not met before the timeout.")
     }
     let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
     if !shatter.text(info, "error").is_empty() { return info }
@@ -395,9 +392,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
     if text_only {
         if words {
             let .Ok(page) = try std.json.decode<shatter.Reading>(reading) else { return shatter.refuse("failed", "Could not read the picture.") }
-            let rows = shatter.look_rows(page)
-            answer = shatter.put(answer, "rows", shatter.field(rows, "rows").encode())
-            if shatter.flag(rows, "truncated") { answer = shatter.put(answer, "truncated", "true") }
+            answer = shatter.copy_fields(answer, shatter.look_rows(page), ["rows", "truncated"])
         }
         return answer
     }
@@ -460,8 +455,8 @@ pub fn since_picture(request: str) -> str needs { World } {
     }
     let issue = compare_issue(request)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
-    let job = shatter.put(shatter.put(request, "ask", "\"image.compare\""), "left", shatter.quote(old))
-    let check = tool_request(shatter.put(shatter.put(job, "right", shatter.quote(if from.is_empty() { old.clone() } else { from.clone() })), "dry", "true"))
+    let job = shatter.put_text(shatter.put_text(request, "ask", "image.compare"), "left", old)
+    let check = tool_request(shatter.put(shatter.put_text(job, "right", if from.is_empty() { old.clone() } else { from.clone() }), "dry", "true"))
     if !shatter.text(check, "error").is_empty() || shatter.flag(request, "dry") { return check }
     let saved = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(old)}}")
     if !shatter.reply_text(saved, "error").is_empty() { return saved }
@@ -473,7 +468,7 @@ pub fn since_picture(request: str) -> str needs { World } {
     defer { std.sys.Fs.remove(temp) ?? () }
     let fresh = from.clone()
     if shatter.field(meta, "target").is_object() {
-        if file { input = shatter.put(input, "from", shatter.quote(from)) }
+        if file { input = shatter.put_text(input, "from", from) }
         let frame = take_picture(input, temp)
         if !shatter.text(frame, "error").is_empty() { return frame }
         let layout = shatter.field(input, "display_layout")
@@ -485,7 +480,7 @@ pub fn since_picture(request: str) -> str needs { World } {
         }
         fresh = temp.clone()
     }
-    if !shatter.flag(visible, "edited") { return tool_request(shatter.put(job, "right", shatter.quote(fresh))) }
+    if !shatter.flag(visible, "edited") { return tool_request(shatter.put_text(job, "right", fresh)) }
     let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(fresh)}}")
     if !shatter.text(info, "error").is_empty() { return info }
     for key in ["w", "h"] {
@@ -498,5 +493,5 @@ pub fn since_picture(request: str) -> str needs { World } {
     defer { std.sys.Fs.remove(rendered) ?? () }
     let result = edit_render(fresh, doc, rendered, "png", 1.0, true)
     if !shatter.text(result, "error").is_empty() { return result }
-    shatter.put(tool_request(shatter.put(job, "right", shatter.quote(rendered))), "edited", "true")
+    shatter.put(tool_request(shatter.put_text(job, "right", rendered)), "edited", "true")
 }

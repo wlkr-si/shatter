@@ -59,7 +59,8 @@ priv fn animation_output(meta: str, options: str, format: str) -> str needs { Wo
     if !quality.is_null() && format == "webp" { request = shatter.put(request, "quality", quality.encode()) }
     let result = shatter.native.call("video.$format", shatter.put_text(request, "path", stage))
     if !shatter.text(result, "code").is_empty() { return result }
-    shatter.put_text(shatter.put_text(result, "format", format), "id", shatter.text(meta, "id"))
+    let reply = shatter.put_text(shatter.put_text(result, "format", format), "id", shatter.text(meta, "id"))
+    shatter.put(reply, "revision", shatter.field(rendered, "revision").encode())
 }
 
 priv fn animation_export(meta: str, options: str, format: str) -> str needs { World } {

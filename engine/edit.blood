@@ -143,12 +143,11 @@ priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditH
     if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document("$dir/edit.json")? != saved || optional_document("$dir/edit-history.json")? != old_stack {
         return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
     }
-    let caches: Vec<str> = ["png", "jpeg", "heic", "bgra", "bgra.next", "tiff", "mp4"]
     for entry in std.sys.Fs.list(dir)? {
         let name = entry.name
         if !(entry.kind is .File) { return shatter.refuse("refused", "A capture must contain regular files.") }
         if name == "edit.json" || name == "edit-history.json" || (!thumb.is_empty() && name == "thumb.jpg") { continue }
-        if caches.any({ ext => name == "render.$ext" || name == "preview.$ext" }) { continue }
+        if name.starts_with("render.") || name.starts_with("preview.") { continue }
         std.sys.Fs.link_os(std.path.OsPath.from_str("$dir/$name"), std.path.OsPath.from_str("$stage/$name"))?
     }
     if !thumb.is_empty() { queue_copy(id, history.revision, after, saved)? }

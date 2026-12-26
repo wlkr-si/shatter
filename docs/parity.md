@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **858 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **859 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 323 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 328 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 90 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 380 | A useful behavior or option is missing or incomplete. |
+| Gap | 376 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 36 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -658,10 +658,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Relative names | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
 | File sizes | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
 | JSON | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
-| Depth limit | Gap | No matching index options. |
-| Folders only | Gap | No matching index options. |
-| Include hidden items | Gap | No matching index options. |
-| Aggregate folder sizes | Gap | No matching index options. |
+| Depth limit | Ran | `index DIR --depth 2 --folders` listed five entries totaling seven bytes. Depth zero scanned all levels. |
+| Folders only | Ran | `index DIR --recursive --folders-only` reported 12, 7 and 0 bytes for three folder rows, with 14 bytes across the tree including root files. Totals include only scanned files. |
+| Aggregate folder sizes | Ran | `index DIR --recursive --folders-only` reported 12, 7 and 0 bytes for three folder rows, with 14 bytes across the tree including root files. Totals include only scanned files. |
+| Include hidden files | Ran | `index DIR --recursive --hidden-folders --hidden-files --folders` increased the total from 14 to 21 bytes. A symlink stayed excluded. |
+| Include hidden folders | Ran | `index DIR --recursive --hidden-folders --hidden-files --folders` increased the total from 14 to 21 bytes. A symlink stayed excluded. |
 | Footer | Gap | No matching index options. |
 | Tree indentation | Gap | No matching index options. |
 | Blank lines | Gap | No matching index options. |

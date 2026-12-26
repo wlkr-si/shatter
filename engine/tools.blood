@@ -169,36 +169,62 @@ priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } 
         return shatter.refuse("refused", "Choose a folder path without links.")
     }
     if !(kind is .Dir) { return shatter.refuse("usage", "Choose a folder.") }
+    for key in ["recursive", "folders", "folders_only", "hidden_files", "hidden_folders"] {
+        let value = shatter.field(req, key)
+        if !value.is_null() && !value.is_bool() { return shatter.refuse("usage", "Set $key to true or false.") }
+    }
+    let recursive = shatter.flag(req, "recursive")
+    if recursive && !shatter.field(req, "depth").is_null() { return shatter.refuse("usage", "Choose --recursive or --depth.") }
+    let depth = option_count(req, "depth", if recursive { 0 } else { 1 })
+    if depth > 10000 { return shatter.refuse("usage", "Choose a depth from 0 to 10000.") }
+    let hidden_files = shatter.flag(req, "hidden_files")
+    let hidden_folders = shatter.flag(req, "hidden_folders")
+    let only = shatter.flag(req, "folders_only")
+    let folders = only || shatter.flag(req, "folders")
     let items: Vec<str> = []
-    let pending: Vec<str> = [""]
-    let bytes: u64 = 0
+    let paths: Vec<str> = [""]
+    let parents: Vec<u64> = [0]
+    let totals: Vec<u64> = [0]
     let i: u64 = 0
+    let entries: u64 = 0
     let size: u64 = 0
-    while i < pending.len() {
-        let prefix = pending[i].clone()
+    while i < paths.len() {
+        let current = i
+        let prefix = paths[current].clone()
         i += 1
+        if depth > 0 && prefix.split("/").len() > depth { continue }
         let dir = std.path.join(root, prefix)
         if shatter.guarded_path(dir) || std.sys.Fs.resolve(dir)? != std.path.normalize(dir) { continue }
         for entry in std.sys.Fs.list(dir)? {
-            if entry.name.starts_with(".") { continue }
+            if entry.name == "." || entry.name == ".." { continue }
+            let dot = entry.name.starts_with(".")
             let name = "$prefix${entry.name}"
-            if entry.kind is .Dir && shatter.flag(req, "recursive") {
-                pending.push("$name/")
-            } else if entry.kind is .File {
+            if entry.kind is .Dir && (!dot || hidden_folders) {
+                if shatter.guarded_path(std.path.join(root, name)) { continue }
+                paths.push("$name/")
+                parents.push(current)
+                totals.push(0)
+            } else if entry.kind is .File && (!dot || hidden_files) {
                 let info = std.sys.Fs.lstat(std.path.join(root, name))?
                 if !(info.kind is .File) { continue }
-                bytes += info.len
-                let row = "{\"name\":${shatter.quote(name)},\"bytes\":${info.len}}"
-                size += row.len()
-                items.push(row)
-            }
-            if pending.len() + items.len() > 10001 || size > 4000000 {
+                totals[current] += info.len
+                if !only { items.push("{\"name\":${shatter.quote(name)},\"bytes\":${info.len}}") }
+            } else { continue }
+            entries += 1
+            size += shatter.quote(name).len() + 58
+            if entries > 10000 || size > 4000000 {
                 return shatter.refuse("refused", "Choose a smaller folder with up to 10000 entries.")
             }
         }
     }
+    while i > 1 {
+        i -= 1
+        let bytes = totals[i]
+        totals[parents[i]] += bytes
+        if folders { items.push("{\"name\":${shatter.quote(paths[i])},\"bytes\":$bytes,\"folder\":true}") }
+    }
     items.sort()
-    "{\"count\":${items.len()},\"bytes\":$bytes,\"items\":[${std.text.join(items, ",")}]}"
+    "{\"count\":${items.len()},\"bytes\":${totals[0]},\"items\":[${std.text.join(items, ",")}]}"
 }
 
 priv fn inspect_window(request: str) -> str needs { World } {

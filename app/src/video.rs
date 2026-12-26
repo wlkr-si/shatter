@@ -39,8 +39,6 @@ pub struct Movie {
     export: Option<(&'static str, TextEdit)>,
     bytes: Option<u64>,
     gif: Gif,
-    poster: Option<rune::Image>,
-    still: Option<Thumbnails>,
 }
 impl Movie {
     pub fn path(&self) -> &str {
@@ -56,21 +54,9 @@ impl Movie {
             self.player.play()
         }
     }
-    fn preview(&mut self) {
-        if !rune::is_headless() {
-            return;
-        }
-        let request = Thumbnails::request(MediaSource::File(self.path.clone().into())).at(self.at).max_size(1440).start();
-        let deadline = std::time::Instant::now() + Duration::from_millis(350);
-        while request.completed() == 0 && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(4))
-        }
-        self.still = Some(request)
-    }
     fn seek(&mut self, at: f64) {
         self.player.pause();
         self.at = at.clamp(0., (self.length - self.step).max(0.));
-        self.preview();
         self.player.seek(self.at)
     }
     fn set_end(&mut self, start: bool, at: f64) {
@@ -188,7 +174,6 @@ impl Window {
                     player.set_waker(w.clone());
                     request = request.waker(w.clone())
                 }
-                let poster = s.cache.as_ref().map(|c| c.file_scaled(field(&meta, "thumb"), 1280., 1.));
                 s.movie = Some(Movie {
                     path,
                     player,
@@ -210,13 +195,10 @@ impl Window {
                     export: None,
                     bytes: None,
                     gif: Gif::default(),
-                    poster,
-                    still: None,
                 });
                 if let Some(v) = s.movie.as_mut()
                     && rune::is_headless()
                 {
-                    v.preview();
                     let deadline = std::time::Instant::now() + Duration::from_millis(500);
                     while v.strip.completed() < 12 && std::time::Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(5))

@@ -365,15 +365,7 @@ fn stage(v: &Movie, k: Look, id: &str) -> El {
     if v.updating {
         return stage.center().child(k.label("Rendering…", k.soft, 13., 500.));
     }
-    stage = if let Some(frame) = v.still.as_ref().and_then(|request| request.frame(0)).filter(|frame| frame.is_ready()) {
-        stage.pixels_fit(frame.pixels(), SurfaceFit::Fit)
-    } else if rune::is_headless()
-        && let Some(img) = &v.poster
-    {
-        stage.pixels_fit(img.pixels(), SurfaceFit::Fit)
-    } else {
-        stage.video(&v.player, SurfaceFit::Fit)
-    };
+    stage = stage.video(&v.player, SurfaceFit::Fit);
     if let Some([x, y, u, t]) = v.drawing {
         let rect = [x.min(u), y.min(t), (x - u).abs(), (y - t).abs()];
         let shape = if v.tool == "arrow" {

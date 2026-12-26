@@ -2,7 +2,7 @@
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The [parity tables](parity.md) give examples, fixtures and remaining options. The [release index](parity.md#changelog-index) summarizes each release. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
+Ran **354** · Pending **578** · Gap **523** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -41,7 +41,7 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 28 | Gap | Assign confirmation to a mouse button |
 | 29 | Pending | Confirm hovered window with Return |
 | 30 | Gap | Wheel action choice |
-| 31 | Gap | Toolbar scale |
+| 31 | Ran | Selection toolbar via `overlay toolbar compact` and `overlay toolbar large` on a file |
 | 32 | Gap | Toolbar follows pointer between screens |
 | 33 | Pending | Editor display placement |
 | 34 | Gap | Animated previews throughout the library |
@@ -149,7 +149,7 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 5 | Ran | Local totals via `history stats` |
 | 6 | Note | Annotation icon redesign |
 | 7 | Gap | Searchable typeface chooser |
-| 8 | Pending | Dimming outside the region |
+| 8 | Ran | `overlay wheel 3 --shift` raised the outer shade from 40 to 55 percent |
 | 9 | Pending | Rectangle gesture details |
 | 10 | Pending | Legacy crop gesture |
 
@@ -485,7 +485,7 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 69 | Gap | Fit on open preference |
 | 70 | Gap | Close on task preference |
 | 71 | Gap | Copy on edit preference |
-| 72 | Gap | Crosshair preference |
+| 72 | Ran | `overlay key c` enabled crosshairs for this selection session |
 | 73 | Access | PrivateBin server |
 | 74 | Note | Historic MEGA retirement |
 | 75 | Access | AI model discovery |
@@ -537,7 +537,7 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 17 | Gap | Sticker manipulation controls |
 | 18 | Gap | Per-machine destination profiles |
 | 19 | Ran | Directory-only reports via `index DIR --folders-only` |
-| 20 | Gap | Pin zoom increment |
+| 20 | Ran | `pin open FILE --hidden --zoom-step 10` enlarged by ten percent per step |
 | 21 | Note | Storage dependency |
 
 </details>
@@ -658,7 +658,7 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 21 | Access | Restore third-party frame |
 | 22 | Access | Change active window frame |
 | 23 | Access | Change third-party window stacking |
-| 24 | Gap | Close all pins shortcut |
+| 24 | Ran | `pin close --all` closed two hidden pins. Option-double-click remains untested |
 | 25 | Note | Logo retirement |
 | 26 | Note | Photos retirement |
 | 27 | Note | Shortener retirement |
@@ -677,7 +677,7 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 2 | Gap | Release selector |
 | 3 | Gap | Prerelease selector |
 | 4 | Gap | Development selector |
-| 5 | Gap | Region shade preference |
+| 5 | Ran | `overlay wheel 3 --shift` changed the shade for this overlay |
 | 6 | Note | Scroll group |
 | 7 | Pending | Progress indicator |
 | 8 | Pending | Automatic stop |
@@ -735,10 +735,10 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 19 | Pending | Stitch between snapshots |
 | 20 | Gap | Pan scroll preview |
 | 21 | Note | Scrolling options |
-| 22 | Gap | Start delay |
+| 22 | Ran | `scroll start --file FILE --height 500 --delay-ms 1100` began with zero frames |
 | 23 | Gap | Return to top |
-| 24 | Gap | Inter-scroll delay |
-| 25 | Gap | Scroll distance |
+| 24 | Ran | `scroll start --file FILE --height 500 --interval-ms 400` stepped through three frames |
+| 25 | Ran | `scroll start --file FILE --height 500 --amount 180` reconstructed the input pixel for pixel |
 | 26 | Gap | Automatic scroll destination |
 | 27 | Pending | Active region indicator |
 | 28 | Pending | Toggle scroll hotkey |
@@ -769,21 +769,21 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 53 | Pending | Transparent backdrop |
 | 54 | Note | Pin group |
 | 55 | Note | Pin toolbar |
-| 56 | Pending | Copy from pin |
+| 56 | Ran | `pin copy ID --pasteboard NAME` copied the full picture with current redactions |
 | 57 | Ran | Scale via `pin set ID --zoom` |
 | 58 | Pending | Pin options popover |
 | 59 | Ran | Close via `pin close` |
 | 60 | Gap | Auto-hide toolbar rule |
 | 61 | Note | Pin settings |
 | 62 | Ran | Position via `pin set ID --x --y` |
-| 63 | Gap | Pin offset preference |
+| 63 | Ran | `pin set ID --anchor top-right --inset 64` moved the hidden pin 40 points from inset 24 |
 | 64 | Pending | Pin stacking |
-| 65 | Pending | Zoom origin |
-| 66 | Gap | Pin shadow switch |
-| 67 | Gap | Border switch |
-| 68 | Gap | Pin border thickness |
-| 69 | Gap | Pin outline color |
-| 70 | Gap | Minimized pin size |
+| 65 | Ran | `pin wheel ID 1` preserved the center. `pin set ID --no-center --zoom 0.5` kept the upper left |
+| 66 | Ran | `pin open FILE --hidden --no-shadow` and `pin set ID --shadow` changed the panel option |
+| 67 | Ran | `pin set ID --border 0` removed the pin frame |
+| 68 | Ran | `pin open FILE --hidden --border 4` framed a 152 × 152 picture at 160 × 160 |
+| 69 | Ran | `pin shot ID --out FILE` showed the requested #EE66AA outline |
+| 70 | Ran | `pin open FILE --hidden --collapsed-size 120` and `pin collapse ID` produced a 120 × 80 thumbnail |
 | 71 | Pending | Pin menus and popovers |
 | 72 | Windows | Windows corner policy |
 | 73 | Note | Pin worker implementation |
@@ -792,7 +792,7 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 76 | Windows | NVIDIA encoders unavailable on Apple silicon |
 | 77 | Windows | Intel Quick Sync unavailable on Apple silicon |
 | 78 | Windows | AMF encoders unavailable on Apple silicon |
-| 79 | Gap | Target video bitrate |
+| 79 | Ran | `video render FILE --bitrate 180000 --out OUT.mp4` measured 184691 bits per second |
 | 80 | Gap | Custom encoder argument box |
 | 81 | Gap | Output extension override |
 | 82 | Pending | Silent input handling across animation formats |
@@ -886,17 +886,17 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 17 | Note | Pin keyboard group |
 | 18 | Pending | Drag pin |
 | 19 | Pending | Secondary click or Escape |
-| 20 | Gap | Middle-click reset |
-| 21 | Gap | Double-click minimize |
-| 22 | Pending | Wheel scale |
-| 23 | Pending | Wheel opacity |
+| 20 | Ran | `pin reset ID` restored full zoom and opacity on a hidden pin. No physical click |
+| 21 | Ran | `pin collapse ID` showed the thumbnail. No physical click |
+| 22 | Ran | `pin wheel ID 1` changed a 600 × 400 pin to 660 × 440 with a ten percent step |
+| 23 | Ran | `pin wheel ID -2 --option` lowered opacity to 90 percent with a five percent step |
 | 24 | Pending | Copy shortcut on pin |
 | 25 | Note | Shortcut appearance |
 | 26 | Pending | Change task binding |
 | 27 | Pending | Task overrides |
 | 28 | Pending | Combine selected pictures |
 | 29 | Note | Recording appearance |
-| 30 | Pending | Pause recording |
+| 30 | Ran | `record pause` and `record resume` on generated frames |
 | 31 | Pending | Pause shortcut |
 | 32 | Gap | Move paused region |
 | 33 | Note | Encoder bundling |
@@ -1018,8 +1018,8 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 41 | Note | PortableApps distribution ended |
 | 42 | Gap | Themed update prompt |
 | 43 | Gap | Disable update prompt |
-| 44 | Gap | AVC target bitrate |
-| 45 | Pending | Refresh recording devices |
+| 44 | Ran | `video sample --bitrate 96000 --duration 3 --fps 30 --out FILE.mp4` measured 109499 bits per second |
+| 45 | Ran | `record inputs` and `tray press record-audio` queried connected microphones. No recording |
 | 46 | Note | Uploader group |
 | 47 | Note | Profile syntax rewrite |
 | 48 | Note | Retired regex list |
@@ -1616,7 +1616,7 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 25 | Gap | Gradient type |
 | 26 | Pending | Unsaved confirmation |
 | 27 | Pending | Paste and insert images |
-| 28 | Gap | Hide magnifier by binding |
+| 28 | Ran | `overlay press loupe` hid the picker grid. Slash is the local key |
 | 29 | Pending | Stop idle redraw |
 | 30 | Pending | Return and Escape in dialogs |
 | 31 | Pending | Recent swatches in region picker |
@@ -2168,11 +2168,11 @@ Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **
 | 20 | Ran | Multiple regions via `overlay area add` |
 | 21 | Gap | Tips switch |
 | 22 | Gap | Dimensions switch |
-| 23 | Gap | Magnifier switch |
+| 23 | Ran | `overlay press loupe` hid the picker grid |
 | 24 | Gap | Square magnifier choice |
-| 25 | Gap | Magnified pixel count |
-| 26 | Gap | Magnifier pixel size |
-| 27 | Gap | Crosshair switch |
+| 25 | Ran | `overlay wheel 3` changed the grid from 13 to 19 columns |
+| 26 | Ran | `overlay wheel 1 --option` changed cell size from 10 to 12 points |
+| 27 | Ran | `overlay key c` toggled both guides in a file session |
 | 28 | Ran | Fixed size via `overlay size` |
 | 29 | Gap | Frame rate indicator |
 | 30 | Gap | Disable annotation preference |

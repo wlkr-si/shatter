@@ -646,7 +646,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Target bitrate | Ran | `video sample --bitrate 96000` and `--bitrate 2000000` produced 109499 and 1767981 bps at 640 × 360. `video render --bitrate 180000` gave 184691 bps. `record start --sample --codec hevc --bitrate 260000 --out FILE.mp4` preserved the encoded HEVC stream. Targets are averages. |
 | HDR tone-mapping control | Gap | No matching encoder choice in `describe video`. |
 | FFmpeg arguments | Gap | No matching encoder choice in `describe video`. |
-| Lossless trim selector | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
+| Lossless trim selector | Gap | `video trim --lossless` handles independent GIF ranges only. MP4 cuts still re-encode the selected range. |
 | Keyframe seek | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
 | Twelve-frame scrub preview | Ran | `shot FILE --page Editor --do "wait Playhead"` showed twelve samples across the timeline of a generated video. |
 | Play | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play"` changed Play to Pause on a silent sample. |
@@ -957,11 +957,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | C crop | Ran | `edit ID crop 60 70 400 230`. |
 | X strip removal | Ran | `edit latest add cut --y 270 --h 20 --edge straight`. X is a cover in the Mac editor. |
 | Pin primary drag | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
-| Pin wheel or plus and minus | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
-| Pin Ctrl-wheel fade | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
+| Pin wheel or plus and minus | Ran | `pin wheel ID 1` grew a hidden 600 × 400 pin to 660 × 440 at a ten percent step. Hardware input remains unverified. |
+| Pin Ctrl-wheel fade | Ran | `pin wheel ID -2 --option` faded a hidden pin to 90 percent at a five percent step. Hardware input remains unverified. |
 | Pin Escape or secondary click | Ran | `pin close ID` closed a hidden pin. No physical click. |
 | Pin middle-button reset | Ran | `pin reset ID` restored 100 percent. Hardware input was excluded. |
-| Pin Ctrl+C | Gap | There is no copy shortcut on a non-key pin window. `clipboard write FILE --pasteboard NAME` copies the source picture. |
+| Pin Ctrl+C | Gap | Pins stay non-key. Use the hover Copy control or `pin copy ID --pasteboard NAME` for the full-size picture with current edits. |
 | Pin double-click collapse | Ran | `pin collapse ID` and `pin expand ID` exercised the two thumbnail states without physical input. |
 | R tool, rect | Ran | `edit ID apply examples/marks.json` rendered `m8`. See [mark controls](edit.md). |
 | E tool, ellipse | Ran | `edit ID apply examples/marks.json` rendered `m9`. See [mark controls](edit.md). |
@@ -1301,7 +1301,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 
 | Release | Entries | What carries over |
 | --- | ---: | --- |
-| [ShareX 22.5.0](https://getsharex.com/changelog#v22.5.0) | 52 | OCR paragraph grouping and history search ran. GIF crops re-encode frames. Pixel art, toolbar preferences, animated previews and diagnostics need work. |
+| [ShareX 22.5.0](https://getsharex.com/changelog#v22.5.0) | 52 | OCR paragraph grouping and history search ran. Selection toolbar size ran. GIF crops re-encode frames. Independent GIF ranges support lossless trimming. Pixel art, toolbar order, animated previews and diagnostics need work. |
 | [ShareX 22.4.0](https://getsharex.com/changelog#v22.4.0) | 20 | Ruler and one-shot delay have command routes. Task layout, compact icons, expanding canvas and HDR options are gaps. |
 | [ShareX 22.3.0](https://getsharex.com/changelog#v22.3.0) | 8 | Multiple regions ran on files. Live transparent capture and toolbar placement remain unchecked. |
 | [ShareX 22.2.0](https://getsharex.com/changelog#v22.2.0) | 11 | Lossless WebP ran. Separate photo projects are out of scope. Translations and remembered export choices are gaps. |
@@ -1317,10 +1317,10 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 18.0.1](https://getsharex.com/changelog#v18.0.1) | 1 | Maintenance. |
 | [ShareX 18.0.0](https://getsharex.com/changelog#v18.0.0) | 35 | Tags and history ran. Bulk folder import, favorites, rename, desktop icon hiding and scroll methods need review. |
 | [ShareX 17.1.0](https://getsharex.com/changelog#v17.1.0) | 20 | Metadata, file utilities and hidden pins ran. Pin keyboard nudging and sound notifications remain unverified. |
-| [ShareX 17.0.0](https://getsharex.com/changelog#v17.0.0) | 28 | Stitching ran. Scroll-edge options, pin-all dismissal and action-specific sounds need review. Retired providers are historical. |
+| [ShareX 17.0.0](https://getsharex.com/changelog#v17.0.0) | 28 | File stitching with footer exclusion and `pin close --all` ran. Automatic footer detection remains open. Retired providers are historical. |
 | [ShareX 16.1.0](https://getsharex.com/changelog#v16.1.0) | 20 | Status and update-channel choices differ. Google Drive folder selection requires an account. |
 | [ShareX 16.0.1](https://getsharex.com/changelog#v16.0.1) | 1 | Maintenance. |
-| [ShareX 16.0.0](https://getsharex.com/changelog#v16.0.0) | 143 | QR sizes, framing, file stitching, effects and movie conversion ran. Desktop Duplication is Windows-specific. Encoder tuning remains open. |
+| [ShareX 16.0.0](https://getsharex.com/changelog#v16.0.0) | 143 | QR sizes, framing, file stitching, effects and movie conversion ran. Desktop Duplication is Windows-specific. AVC target bitrate ran. Additional encoders remain open. |
 | [ShareX 15.0.0](https://getsharex.com/changelog#v15.0.0) | 57 | Pin settings, strip cuts and wrap ran. Repositioning a paused region and sawtooth cuts are gaps. Cloud sign-in needs access. |
 | [ShareX 14.1.0](https://getsharex.com/changelog#v14.1.0) | 20 | Single-line text ran. RTL and CJK behavior, service buttons and nested uploader expressions need separate checks. |
 | [ShareX 14.0.1](https://getsharex.com/changelog#v14.0.1) | 1 | Maintenance. |
@@ -1370,7 +1370,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 10.2.5](https://getsharex.com/changelog#v10.2.5) | 5 | Recorder timer controls need live proof. Taskbar attention is Windows-specific. |
 | [ShareX 10.2.0](https://getsharex.com/changelog#v10.2.0) | 23 | Movie sheets ran. Browser text selection, recording prompts, snapping presets and cursor preferences differ. |
 | [ShareX 10.1.0](https://getsharex.com/changelog#v10.1.0) | 14 | Region files and generated QR ran. Portable installer, Win modifier and profile migration differ. |
-| [ShareX 10.0.0](https://getsharex.com/changelog#v10.0.0) | 19 | HEVC and GIF files ran. Web-page capture, audio device choice and thumbnail testing remain open. |
+| [ShareX 10.0.0](https://getsharex.com/changelog#v10.0.0) | 19 | HEVC and GIF files ran. Microphone selection ran in a dry run. Recording from that device needs consent. Web-page capture and thumbnail testing remain open. |
 | [ShareX 9.10.1](https://getsharex.com/changelog#v9.10.1) | 1 | Maintenance. |
 | [ShareX 9.10.0](https://getsharex.com/changelog#v9.10.0) | 15 | Capture position data exists. Physical monitor shortcuts, WebM settings and service credentials were not exercised. |
 | [ShareX 9.9.0](https://getsharex.com/changelog#v9.9.0) | 6 | File transparency is supported. Time-zone naming, clipboard effects and live capture need review. |

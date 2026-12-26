@@ -4,14 +4,16 @@ cd "$(dirname "$0")/.."
 app=${1:-build/Shatter.app}
 helper="$app/Contents/Helpers/Shatter Window.app"
 export PATH="$HOME/.cargo/bin:$PATH"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/app/target}"
+cache="${CARGO_TARGET_DIR:-$PWD/app/target}"
+mkdir -p "$cache"
+export CARGO_BUILD_BUILD_DIR="$cache" CARGO_TARGET_DIR="$PWD/app/target"
 profile=${SHATTER_WINDOW_PROFILE:-dev}
 case "$profile" in
   dev) output=debug ;;
   release) output=release ;;
   *) exit 2 ;;
 esac
-(cd app && ../tools/slot cargo build --profile "$profile" --locked -j 3)
+(cd app && ../tools/slot /usr/bin/lockf -k "$cache/window.lock" /bin/bash -c 'touch src/main.rs && exec cargo build "$@"' _ --profile "$profile" --locked -j 3)
 mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources" "$app/Contents/Resources"
 install -m 755 "$CARGO_TARGET_DIR/$output/ShatterWindow" "$helper/Contents/MacOS/ShatterWindow"
 sed 's/@VERSION@/0.0.1/g' app/Info.plist > "$helper/Contents/Info.plist"

@@ -986,7 +986,7 @@ priv struct NetworkEvent {
     at_ms: u64
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct NetworkOutage {
     from_ms: u64
     through_ms: Option<u64>

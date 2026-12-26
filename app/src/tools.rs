@@ -257,6 +257,10 @@ fn clipboard_read(s: &mut Window) {
                 s.tools.clipboard.reply = reply;
                 s.tools.clipboard.format = Value::Null;
                 s.tools.clipboard.confirming = false;
+                let first = &s.tools.clipboard.reply["items"][0];
+                if let (Some(item), Some(typ)) = (first["item"].as_u64(), first["types"][0].as_str()) {
+                    clipboard_format(s, item, &typ.to_owned());
+                }
             }
         },
     );

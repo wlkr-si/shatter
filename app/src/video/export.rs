@@ -336,12 +336,8 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
     form = form.child(settings);
     let hint = format!("{} path", f.extension().to_uppercase());
     let path = row().grow(1.).min_w(0.).h(k.field_height()).center_y().px(10.).fill(k.mat).radius(6.).child(
-        k.input(&f.input, 13.)
-            .key("video-out")
-            .label(hint.clone())
-            .placeholder(hint, k.soft)
+        k.prompted(&f.input, "video-out", &hint)
             .help(editor::caption(&f.input.text))
-            .w_full()
             .spellcheck(false)
             .on_edit_opt(|s: &mut Window| {
                 let f = s.movie.as_mut()?.export.as_mut()?;

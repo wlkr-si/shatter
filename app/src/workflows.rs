@@ -1,7 +1,8 @@
 use super::*;
 use line::{ask, field, rows};
-use settings::{chord_text, display, field_box, symbols};
+use settings::{chord_text, display, symbols};
 use std::collections::{BTreeMap, BTreeSet};
+use ui::field_box;
 use ui::{control, glyph};
 
 #[derive(Default)]
@@ -555,7 +556,7 @@ fn run_prompt(k: Look, run: &Value, thumbnail: Option<&rune::Image>) -> El {
             if let Some(board) = tools::offscreen_board() { request["pasteboard"] = json!(board); }
             choices = choices.child(button(k, &format!("goal-{goal}"), title, false, move |s, _| s.control_workflow(request.clone())));
         }
-        let panel = uploaders::choice_panel(k, "workflow-prompt", "What is this capture for?", choices, stop);
+        let panel = ui::choice_panel(k, "workflow-prompt", "What is this capture for?", choices, stop);
         let Some(image) = thumbnail else { return panel };
         let preview = rune::el()
             .key("workflow-thumbnail")
@@ -570,21 +571,19 @@ fn run_prompt(k: Look, run: &Value, thumbnail: Option<&rune::Image>) -> El {
     let skip = step_action(run, "skip");
     let secondary = skip.clone();
     let title = format!("Step {} · {}", run["step"], name(field(run, "action")));
-    let actions = actions
-        .child(button(k, "workflow-next", "Continue ↵", true, move |s, _| s.control_workflow(next.clone())))
-        .child(button(k, "workflow-skip", "Skip ␣", false, move |s, _| s.control_workflow(skip.clone())));
-    uploaders::choice_panel(k, "workflow-prompt", &title, actions, stop)
+    let actions = actions.child(button(k, "workflow-next", "Continue ↵", true, move |s, _| s.control_workflow(next.clone()))).child(button(
+        k,
+        "workflow-skip",
+        "Skip ␣",
+        false,
+        move |s, _| s.control_workflow(skip.clone()),
+    ));
+    ui::choice_panel(k, "workflow-prompt", &title, actions, stop)
         .on_secondary_press(move |s: &mut Window, _, _| s.control_workflow(secondary.clone()))
 }
 
 fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
-    k.input(edit, 13.)
-        .key(key.to_owned())
-        .label(title.to_owned())
-        .w_full()
-        .placeholder(title.to_owned(), k.soft)
-        .spellcheck(false)
-        .on_input_change(|s: &mut Window, _| s.notice.clear())
+    k.prompted(edit, key, title).spellcheck(false).on_input_change(|s: &mut Window, _| s.notice.clear())
 }
 fn add_step(s: &mut Window, tx: &mut Tx, op: &str) {
     s.notice.clear();
@@ -864,7 +863,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if let Some(text) = &w.reading {
         let done = button(k, "workflow-read-done", "Done", false, |s, _| s.workflows.reading = None);
         let words = k.label(text, k.ink, 14., 400.).wrap_anywhere();
-        list = list.child(uploaders::choice_panel(k, "workflow-read", "Text in capture", words, done));
+        list = list.child(ui::choice_panel(k, "workflow-read", "Text in capture", words, done));
     }
     for run in w.runs.iter().filter(|run| matches!(field(run, "state"), "running" | "queued")) {
         let stop = step_action(run, "stop");
@@ -881,7 +880,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     }
     let matches = w.matches();
     if w.list.is_empty() {
-        list = list.child(k.label(if s.pending > 0 { "Loading workflows…" } else { "No workflows" }, k.soft, 14., 400.).role("status"))
+        list = list.child(k.status(if s.pending > 0 { "Loading workflows…" } else { "No workflows" }, 14.))
     }
     if w.list.len() > PAGE_SIZE || !w.directory.query.text.is_empty() {
         list = list.child(w.directory.toolbar(k, "workflows", matches.len(), |s| &mut s.workflows.directory, Window::workflow_page));
@@ -950,18 +949,19 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         list = list.child(item);
         if let Some((_, error)) = w.failure.as_ref().filter(|(name, _)| name == title) {
             list = list.child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(8.)
-                    .child(k.label(&library_text(error), k.danger, 13., 500.).role("status").grow(1.).min_w(0.).wrap_anywhere())
-                    .child(button(k, "dismiss-run-error", "Dismiss", false, |s, _| s.workflows.failure = None)),
+                row().w_full().center_y().gap(8.).child(k.failure(&library_text(error)).grow(1.).min_w(0.).wrap_anywhere()).child(button(
+                    k,
+                    "dismiss-run-error",
+                    "Dismiss",
+                    false,
+                    |s, _| s.workflows.failure = None,
+                )),
             );
         } else if let Some(run) = w.runs.iter().rev().find(|r| r["name"] == title)
             && matches!(field(run, "state"), "failed" | "timeout")
         {
             let failure = if run["state"] == "timeout" { "timed out" } else { "failed" };
-            list = list.child(k.label(&format!("Last run {failure} at step {}", run["step"]), k.danger, 13., 500.).role("status"));
+            list = list.child(k.failure(&format!("Last run {failure} at step {}", run["step"])));
         }
         if let Some(grant) = w.allow.as_ref().filter(|grant| grant["name"] == title) {
             let grant = grant.clone();

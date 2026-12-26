@@ -2,7 +2,7 @@ use super::*;
 use line::{ask, field, rows};
 use rune::el;
 use std::collections::BTreeSet;
-use ui::{control, glyph};
+use ui::{control, field_box, glyph};
 
 #[derive(Default)]
 pub struct Settings {
@@ -318,10 +318,6 @@ impl Window {
             },
         )
     }
-}
-
-pub fn field_box(k: Look, w: f32, field: El) -> El {
-    field.w(w).min_w(w).h(k.field_height()).px(10.).radius(6.).fill(k.mat).border(1., k.line)
 }
 
 pub fn symbols(chord: &str) -> String {
@@ -973,11 +969,7 @@ fn upload_types(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             panel = panel.child(field_box(
                 k,
                 w - 12.,
-                k.input(&s.settings.extension, 13.)
-                    .w_full()
-                    .key("upload-extension")
-                    .label("File extension")
-                    .placeholder("File extension", k.soft)
+                k.prompted(&s.settings.extension, "upload-extension", "File extension")
                     .spellcheck(false)
                     .on_edit(|s: &mut Window| &mut s.settings.extension),
             ))
@@ -1082,10 +1074,7 @@ fn sound_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
 fn accent_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let open = s.settings.accent_open;
     let input = k
-        .input(&item.edit, 13.)
-        .w_full()
-        .key("setting-accent")
-        .label("Accent")
+        .entry(&item.edit, "setting-accent", "Accent")
         .placeholder("Default", k.soft)
         .spellcheck(false)
         .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|setting| &mut setting.edit))
@@ -1247,11 +1236,8 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             }))
     } else {
         let field = k
-            .input(&item.edit, 13.)
-            .key(if item.key.contains("folder") { "folder-path".into() } else { key })
-            .label(item.title.clone())
+            .entry(&item.edit, if item.key.contains("folder") { "folder-path".into() } else { key }, &item.title)
             .help(if item.edit.text.is_empty() { item.meaning.clone() } else { library_text(&item.edit.text) })
-            .w_full()
             .spellcheck(false)
             .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))
             .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx))
@@ -1282,7 +1268,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 .py(4.)
                 .gap(8.)
                 .center_y()
-                .child(k.label(&message, k.danger, 13., 500.).role("status").key(format!("clash-{}", item.key)).min_w(0.).grow(1.).wrap_anywhere())
+                .child(k.failure(&message).key(format!("clash-{}", item.key)).min_w(0.).grow(1.).wrap_anywhere())
                 .child(button(k, &format!("revert-{}", item.key), "Revert", false, move |s, _| {
                     if let Some(item) = s.settings.fields.get_mut(i) {
                         item.edit = TextEdit::new(setting_text(&item.key, &item.value));
@@ -1310,11 +1296,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let search = field_box(
         k,
         w,
-        k.input(&s.settings.search, 13.)
-            .w_full()
-            .key("settings-search")
-            .label("Search settings")
-            .placeholder("Search settings", k.soft)
+        k.prompted(&s.settings.search, "settings-search", "Search settings")
             .spellcheck(false)
             .on_edit(|s: &mut Window| &mut s.settings.search)
             .on_input_change(|s: &mut Window, tx| {
@@ -1354,13 +1336,13 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 w,
             )));
             if let Some(why) = s.settings.errors.get(&s.settings.fields.len()) {
-                body = body.child(k.label(&library_text(why), k.danger, 13., 500.).role("status").wrap_anywhere());
+                body = body.child(k.failure(&library_text(why)).wrap_anywhere());
             }
         }
         list = list.child(body)
     }
     if !matches {
-        list = list.child(k.label("No matching settings", k.soft, 14., 400.).role("status"));
+        list = list.child(k.status("No matching settings", 14.));
     }
     page(k, "Settings", header.child(search), list)
 }

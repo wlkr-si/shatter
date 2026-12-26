@@ -2,8 +2,8 @@ mod remote;
 use super::*;
 use line::{ask, field, rows};
 use rune::{Image, SecretInput, SurfaceFit, secret_input};
-use settings::field_box;
 use ui::glyph;
+use ui::{choice_panel, field_box};
 
 #[derive(Default)]
 pub struct Uploaders {
@@ -199,10 +199,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         return storage(profile, k, width);
     }
     let input = k
-        .input(&u.path, 13.)
-        .key("uploader-path")
-        .label("Uploader path")
-        .w_full()
+        .entry(&u.path, "uploader-path", "Uploader path")
         .spellcheck(false)
         .placeholder("Uploader file (.sxcu)", k.soft)
         .on_edit(|s: &mut Window| &mut s.uploaders.path)
@@ -279,10 +276,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             && target == id
         {
             let file = k
-                .input(edit, 13.)
-                .key("test-file")
-                .label("Test file path")
-                .w_full()
+                .entry(edit, "test-file", "Test file path")
                 .placeholder("File to upload", k.soft)
                 .on_edit_opt(|s: &mut Window| s.uploaders.test.as_mut().map(|(_, f)| f));
             list = list.child(prompt_view(k, u)).child(
@@ -317,7 +311,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         }
     }
     if u.profiles.is_empty() {
-        list = list.child(k.label(if s.pending > 0 { "Loading uploaders…" } else { "No uploaders" }, k.soft, 14., 400.).role("status"))
+        list = list.child(k.status(if s.pending > 0 { "Loading uploaders…" } else { "No uploaders" }, 14.))
     }
     if let Some(entry) = &s.library.selected
         && !u.destination(entry).is_empty()
@@ -380,7 +374,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             if item["deleted"] == true {
                 record = record.child(k.label("Deleted", k.soft, 13., 400.))
             } else if item["unconfirmed"] == true {
-                record = record.child(k.label("Unconfirmed", k.danger, 13., 500.).role("status"));
+                record = record.child(k.failure("Unconfirmed"));
             } else if u.deleting.as_ref() == Some(&id) {
                 record = record.child(button(k, "cancel-delete", "Cancel", false, |s, _| s.uploaders.deleting = None)).child(button(
                     k,
@@ -514,11 +508,8 @@ fn storage(p: &Profile, k: Look, width: f32) -> El {
     }
     for (i, (key, title, edit)) in p.fields.iter().enumerate() {
         let input = k
-            .input(edit, 13.)
+            .entry(edit, format!("storage-{key}"), title)
             .spellcheck(false)
-            .w_full()
-            .key(format!("storage-{key}"))
-            .label(*title)
             .on_edit_opt(move |s: &mut Window| s.uploaders.profile.as_mut()?.fields.get_mut(i).map(|f| &mut f.2));
         let picker = *key == "Endpoint" && p.kind == "folder";
         let mut item = row().gap(10.).w_full().center_y().child(label(title)).child(field(input));
@@ -642,10 +633,7 @@ fn prompt_view(k: Look, u: &Uploaders) -> El {
         let mut line = row().w_full().center_y().gap(8.).child(k.label(label, k.ink, 13., 500.).w(136.).truncate());
         if choices.is_empty() {
             let input = k
-                .input(&prompt.edit, 13.)
-                .key(format!("answer-{i}"))
-                .label(label.to_owned())
-                .w_full()
+                .entry(&prompt.edit, format!("answer-{i}"), label)
                 .on_edit_opt(move |s: &mut Window| s.uploaders.prompts.get_mut(i).map(|p| &mut p.edit));
             line = line.child(field_box(k, 0., input).min_w(0.).grow(1.));
         } else {
@@ -669,15 +657,6 @@ fn prompt_view(k: Look, u: &Uploaders) -> El {
         form = form.child(line);
     }
     form
-}
-
-pub(super) fn choice_panel(k: Look, key: &str, title: &str, actions: El, close: El) -> El {
-    col()
-        .w_full()
-        .gap(10.)
-        .key(key.to_owned())
-        .child(row().w_full().center_y().justify_between().child(k.label(title, k.ink, 16., 600.).role("heading")).child(close))
-        .child(actions)
 }
 
 fn chooser(k: Look, id: &str, u: &Uploaders) -> El {
@@ -849,10 +828,7 @@ fn draft_view(k: Look, width: f32, name: &TextEdit, source: &TextEdit) -> El {
             );
         }));
     let name = k
-        .input(name, 13.)
-        .w_full()
-        .key("sxcu-name")
-        .label("Uploader ID")
+        .entry(name, "sxcu-name", "Uploader ID")
         .placeholder("New uploader ID", k.soft)
         .on_edit_opt(|s: &mut Window| s.uploaders.draft.as_mut().map(|d| &mut d.0));
     let code = rune::text_input(&view, k.text(13., 400.))

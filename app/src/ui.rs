@@ -137,6 +137,10 @@ impl Look {
         self.label(name, self.soft, size, 400.).role("status")
     }
 
+    pub fn failure(self, message: &str) -> El {
+        self.label(message, self.danger, 13., 500.).role("status")
+    }
+
     pub fn working(self) -> El {
         self.status("Working…", 12.).key("working")
     }
@@ -200,4 +204,91 @@ pub fn format_name(format: &str) -> String {
 
 pub fn undo(k: Look, key: &str, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
     button(k, key, "Undo removal", false, act).panel(k, 0.5, 0.)
+}
+
+pub fn field_box(k: Look, w: f32, field: El) -> El {
+    k.field(field).w(w).min_w(w).px(10.)
+}
+
+pub(super) fn choice_panel(k: Look, key: &str, title: &str, actions: El, close: El) -> El {
+    col()
+        .w_full()
+        .gap(10.)
+        .key(key.to_owned())
+        .child(row().w_full().center_y().justify_between().child(k.label(title, k.ink, 16., 600.).role("heading")).child(close))
+        .child(actions)
+}
+
+pub const PAGE_SIZE: usize = 25;
+
+#[derive(Default)]
+pub struct Directory {
+    pub query: TextEdit,
+    pub start: usize,
+}
+
+impl Directory {
+    pub fn matches<'a>(&self, names: impl Iterator<Item = &'a str>) -> Vec<usize> {
+        let needle = self.query.text.trim().to_lowercase();
+        names.enumerate().filter_map(|(i, name)| (needle.is_empty() || name.to_lowercase().contains(&needle)).then_some(i)).collect()
+    }
+
+    pub fn toolbar(&self, k: Look, key: &'static str, count: usize, edit: fn(&mut Window) -> &mut Directory, change: fn(&mut Window)) -> El {
+        let input = k
+            .prompted(&self.query, format!("search-{key}"), &format!("Search {key}"))
+            .spellcheck(false)
+            .on_edit(move |s: &mut Window| &mut edit(s).query)
+            .on_input_change(move |s: &mut Window, _| {
+                edit(s).start = 0;
+                change(s);
+            });
+        let start = self.start;
+        let count_label = if count == 0 {
+            "No matches".into()
+        } else if count == 1 {
+            "1 match".into()
+        } else {
+            format!("{}–{} of {count}", start + 1, (start + PAGE_SIZE).min(count))
+        };
+        let mut bar =
+            row().w_full().gap(8.).center_y().child(field_box(k, 0., input).grow(1.)).child(k.label(&count_label, k.soft, 13., 500.).role("status"));
+        for (dir, title, icon, target, disabled) in [
+            ("previous", "Previous", &icons::CHEVRONLEFT, start.saturating_sub(PAGE_SIZE), start == 0),
+            ("next", "Next", &icons::CHEVRONRIGHT, start + PAGE_SIZE, start + PAGE_SIZE >= count),
+        ] {
+            bar = bar.child(
+                glyph(k, &format!("{key}-{dir}"), title, icon, move |s, _| {
+                    edit(s).start = target;
+                    change(s);
+                })
+                .disabled(disabled)
+                .opacity(if disabled { 0.4 } else { 1. }),
+            );
+        }
+        bar
+    }
+}
+
+pub fn page_header(k: Look, title: &str, extra: El) -> El {
+    let title = library_text(title);
+    row()
+        .w_full()
+        .min_h(52.)
+        .gap(12.)
+        .center_y()
+        .justify_between()
+        .child(k.label(&title, k.ink, 21., 600.).role("heading").min_w(0.).truncate_middle().help_when_truncated(title))
+        .child(extra.shrink_by(0.))
+}
+
+pub fn page_body(key: &str, header: El, body: El) -> El {
+    col().key(format!("page-{key}")).w_full().grow(1.).min_h(0.).child(header).child(scroll(key).mx(-6.).px(6.).pt(10.).pb(32.).child(body))
+}
+
+pub fn page(k: Look, title: &str, extra: El, body: El) -> El {
+    page_body(&format!("scroll-{}", title.to_lowercase()), page_header(k, title, extra), body)
+}
+
+pub fn column(width: f32) -> f32 {
+    (width * 0.45).min(360.)
 }

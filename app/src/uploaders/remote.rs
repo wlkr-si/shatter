@@ -155,12 +155,8 @@ fn form(k: Look, edit: &Edit) -> El {
         _ => ("New file name", "Rename"),
     };
     let input = k
-        .input(&edit.input, 13.)
-        .key("remote-value")
-        .label(label)
-        .w_full()
+        .prompted(&edit.input, "remote-value", label)
         .spellcheck(false)
-        .placeholder(label, k.soft)
         .on_edit_opt(|s: &mut Window| Some(&mut s.uploaders.browser.as_mut()?.edit.as_mut()?.input))
         .on_submit(apply);
     let mut panel = col().w_full().gap(8.);
@@ -213,17 +209,11 @@ pub(super) fn menu(k: Look, id: &str) -> El {
     let test = id.to_owned();
     let edit = id.to_owned();
     let target = format!("more-{id}");
-    col()
+    ui::popup(k, col(), 0., |s, _| s.uploaders.more = None)
         .w(150.)
-        .padding(5.)
-        .gap(2.)
-        .fill(k.page)
-        .radius(8.)
-        .border(1., k.line)
         .key("uploader-actions")
         .role("menu")
         .anchored(target.clone(), rune::Side::Bottom, rune::Align::End, 4.)
-        .panel(k, 0., 0.)
         .focus_return(target)
         .on_key(|s: &mut Window, e, _| {
             if e.key == Key::Escape {
@@ -233,13 +223,8 @@ pub(super) fn menu(k: Look, id: &str) -> El {
                 false
             }
         })
-        .on_any_press(|s: &mut Window, _, p, _| {
-            if p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h {
-                s.uploaders.more = None
-            }
-        })
         .child(
-            ui::control(k, &format!("edit-{id}"), "Edit copy", move |s, _| {
+            ui::menu_item(k, &format!("edit-{id}"), "Edit copy", move |s, _| {
                 s.uploaders.more = None;
                 let id = edit.clone();
                 s.run(
@@ -265,22 +250,14 @@ pub(super) fn menu(k: Look, id: &str) -> El {
                     },
                 )
             })
-            .w_full()
-            .justify_start()
-            .px(8.)
-            .role("menuitem")
             .child(k.label("Edit copy", k.ink, 13., 500.)),
         )
         .child(
-            ui::control(k, &format!("test-{id}"), "Test…", move |s, tx| {
+            ui::menu_item(k, &format!("test-{id}"), "Test…", move |s, tx| {
                 s.uploaders.more = None;
                 s.prepare_upload(test.clone(), true);
                 tx.focus_when_shown("test-file", true)
             })
-            .w_full()
-            .justify_start()
-            .px(8.)
-            .role("menuitem")
             .child(k.label("Test…", k.ink, 13., 500.)),
         )
 }
@@ -542,8 +519,7 @@ pub(super) fn view(b: &Browser, k: Look, width: f32) -> El {
         }
     }
     if b.busy {
-        body =
-            col().w_full().gap(12.).child(body.inert()).child(k.label("Waiting for server…", k.soft, 14., 400.).role("status").key("remote-loading"));
+        body = col().w_full().gap(12.).child(body.inert()).child(k.status("Waiting for server…", 14.).key("remote-loading"));
     }
     page_body("remote-scroll", header(b, k), body)
 }

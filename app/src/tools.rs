@@ -565,20 +565,11 @@ fn selected(k: Look, id: &str, label: &str, on: bool, act: impl Fn(&mut Window, 
 }
 
 fn field_box(k: Look, id: &str, label: &str, value: &TextEdit, placeholder: &str, edit: fn(&mut Window) -> &mut TextEdit) -> El {
-    col().min_w(0.).gap(4.).child(k.label(label, k.soft, 12., 500.).a11y_hidden()).child(
-        k.input(value, 13.)
-            .key(id.to_owned())
-            .label(label.to_owned())
-            .grow(0.)
-            .w_full()
-            .h(k.field_height())
-            .px(8.)
-            .fill(k.mat)
-            .border(1., k.line)
-            .spellcheck(false)
-            .placeholder(placeholder.to_owned(), k.soft)
-            .on_edit(edit),
-    )
+    col()
+        .min_w(0.)
+        .gap(4.)
+        .child(k.label(label, k.soft, 12., 500.).a11y_hidden())
+        .child(k.field(k.entry(value, id, label)).grow(0.).radius(4.).spellcheck(false).placeholder(placeholder.to_owned(), k.soft).on_edit(edit))
 }
 
 fn graph(k: Look, width: f32, s: &Value, start: f64, end: f64) -> El {
@@ -790,10 +781,10 @@ fn clipboard_panel(s: &Window, k: Look) -> El {
         pane = pane.key("private-clipboard");
     }
     if c.reply["private"] == true {
-        return pane.child(k.label("Clipboard is private", k.soft, 14., 400.).role("status"));
+        return pane.child(k.status("Clipboard is private", 14.));
     }
     if items.is_empty() && !c.reply.is_null() {
-        pane = pane.child(k.label("Clipboard is empty", k.soft, 14., 400.).role("status"));
+        pane = pane.child(k.status("Clipboard is empty", 14.));
     }
     for v in &items {
         let i = v["item"].as_u64().unwrap_or_default();
@@ -841,7 +832,7 @@ fn clipboard_panel(s: &Window, k: Look) -> El {
         })));
     }
     if c.reply["truncated"] == true {
-        pane = pane.child(k.label("Some formats are omitted", k.soft, 12., 400.).role("status"));
+        pane = pane.child(k.status("Some formats are omitted", 12.));
     }
     if !c.format.is_null() {
         let size = c.format["bytes"].as_u64().unwrap_or_default();
@@ -981,7 +972,7 @@ fn metadata_panel(s: &Window, k: Look) -> El {
     );
     let links = line::rows(&t.metadata, "links");
     if !t.metadata.is_null() && links.is_empty() {
-        body = body.child(k.label("No links in this picture", k.soft, 13., 400.).role("status"));
+        body = body.child(k.status("No links in this picture", 13.));
     }
     for (i, link) in links.iter().filter_map(Value::as_str).enumerate() {
         let picked = t.address == link;
@@ -1040,14 +1031,12 @@ pub fn panel(s: &Window, k: Look, width: f32) -> El {
         _ => false,
     };
     if loading && s.pending > 0 {
-        heading = heading.child(k.label("Loading…", k.soft, 13., 400.).role("status").key("tool-loading"));
+        heading = heading.child(k.status("Loading…", 13.).key("tool-loading"));
     }
     let mut panel = col().w(panel_width).gap(14.).child(heading);
     if !s.tools.failure.is_empty() {
         let mut error =
-            row().w_full().gap(8.).center_y().child(
-                k.label(&library_text(&s.tools.failure), k.danger, 13., 500.).role("status").key("tool-error").wrap_anywhere().min_w(0.).grow(1.),
-            );
+            row().w_full().gap(8.).center_y().child(k.failure(&library_text(&s.tools.failure)).key("tool-error").wrap_anywhere().min_w(0.).grow(1.));
         if loading || s.tools.section <= 1 {
             error = error.child(button(k, "tool-retry", "Try again", false, |s, _| match s.tools.section {
                 0 => network_read(s),
@@ -1089,35 +1078,27 @@ pub fn library_button(s: &Window, k: Look) -> El {
 
 pub fn library_menu(s: &Window, k: Look) -> Option<El> {
     (s.page == "Library" && s.tools.menu && !s.capture_menu).then(|| {
-        col()
-            .key("library-menu")
-            .role("menu")
-            .label("Library menu")
-            .focus_return("library-more")
-            .w(156. * k.scale.min(2.))
-            .padding(5.)
-            .fill(k.page)
-            .panel(k, 1., 0.)
-            .border(1., k.line)
-            .clip_rounded(8.)
-            .anchored("library-more", Side::Bottom, Align::End, 6.)
-            .on_any_press(|s: &mut Window, _, p, _| {
-                if (p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h) && p.window_y >= 52. {
-                    s.tools.menu = false;
-                }
+        ui::popup(k, col(), 1., |s, y| {
+            if y >= 52. {
+                s.tools.menu = false;
+            }
+        })
+        .key("library-menu")
+        .role("menu")
+        .label("Library menu")
+        .focus_return("library-more")
+        .w(156. * k.scale.min(2.))
+        .clip_rounded(8.)
+        .anchored("library-more", Side::Bottom, Align::End, 6.)
+        .child(
+            ui::menu_item(k, "open-tools", "Tools", |s, tx| {
+                s.go("Tools");
+                tx.instant();
+                tx.focus_when_shown("tool-network", true);
             })
-            .child(
-                ui::control(k, "open-tools", "Tools", |s, tx| {
-                    s.go("Tools");
-                    tx.instant();
-                    tx.focus_when_shown("tool-network", true);
-                })
-                .role("menuitem")
-                .w_full()
-                .px(9.)
-                .justify_start()
-                .child(k.label("Tools", k.ink, 13., 500.).a11y_hidden()),
-            )
+            .px(9.)
+            .child(k.label("Tools", k.ink, 13., 500.).a11y_hidden()),
+        )
     })
 }
 

@@ -48,6 +48,20 @@ Tried on 2026-12-25 against a signed development build in its own home, with mad
 - An agent may ignore the `outside` mark. Its own approval rules are the last guard, and an agent that may use Shatter can also share.
 - A person who restores a stranger's backup takes its settings and uploader. The check names the host, and replaced files stay in the trash.
 
+## Uploader response compatibility, 2026-12-26
+
+These checks used the signed development resident with no window or shortcuts, a sample PNG and [the local host](../tools/mock-host). The [guide](../docs/guide.md#read-an-uploader-reply) has the profile and commands. They cover parsing and receipt behavior in #59. They do not establish credential, provider or transport safety.
+
+| Tried | Before or expected | Result |
+| --- | --- | --- |
+| `uploader test last --file sample.png` with `files[(@.length-1)].url` | HTTP 200 with an empty URL and a generic warning. Index 0 worked on the same reply. | The original profile returned `/files/multipart.png` and `/files/thumb.png` without a warning. The QR made from the receipt decoded to the same link. |
+| Three files inside the JSON string returned by `/echo` | Select the last and penultimate links, then the file marked large. | `uploader test three --input-file files.json` selected third and second. The direct request agreed. A root comparison, a slice and a filter with `count`, `length`, `match` and `value` each selected second. |
+| `uploader import unsupported.sxcu --id unsupported --dry-run` with an unsupported computed index | The dry run previously returned success. | Exit 2, `usage`, naming `URL` and `JSONPath computed index`. Unsupported filter functions, bad header and XPath argument counts, invalid patterns and a missing numbered group also returned named refusals. |
+| Nested inputs and groups on `/binary`, `/xml` and `/json` | Read the same address two ways. | A mixed-case Location lookup, XPath, named and numbered groups and a legacy RegexList each returned the expected file. An XML reply with a JSON thumbnail rule kept the main link and warned about `ThumbnailURL`. |
+| Two ordinary uploads together | Keep separate transfers and receipts. | `share history --limit 2` kept `header59` with HTTP 201 and `/files/binary.png`, and `select59` with HTTP 200 and `/files/second.png`. |
+
+Shatter accepts up to 128 response expressions across the four fields. It checks the four-second deadline between expansions and counts up to 2 MiB per expansion and 8 MiB including nested results. Each JSONPath has up to 4,096 bytes, 64 steps, 50,000 traversal and filter operations and a 250 ms deadline. The first match supplies the value. XPath is fixed in the profile, at most 1,024 bytes. The XML input travels through a pipe. The helper has at most three seconds within the shared deadline. A late failure after HTTP success is a receipt warning so callers can check the host before retrying.
+
 ## Not proven live
 
 - The macOS question for a restricted service. Services belong to the installed app's bundle ID, so trying it would have used the real one. The key is in the signed bundle and Apple documents the behaviour.

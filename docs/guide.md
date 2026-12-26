@@ -60,6 +60,53 @@ Under **Uploaders**, choose an existing folder or add a server profile. You can 
 
 ![Browsing a local example server](pictures/server.png)
 
+### Read an uploader reply
+
+An SXCU can fill `URL`, `ThumbnailURL`, `DeletionURL` and `ErrorMessage` from the server’s reply. Leave `URL` empty when the entire reply is the link. Shatter understands the following [ShareX response forms](https://getsharex.com/docs/custom-uploader).
+
+| Read | Example |
+| --- | --- |
+| Reply text or final request address | `{response}` or `{responseurl}` |
+| A response header, ignoring case | `{header:Location}` |
+| The first matching JSON value | `{json:files[0].url}` |
+| The text of an XML node | `{xml:/files/file[1]/url}` |
+| The first regex match | `{regex:https?://[^" ]+}` |
+| A numbered or named capture | `{regex:href="([^"]+)"\|1}` or `{regex:href="(?<link>[^"]+)"\|link}` |
+
+To search part of a reply, put the input first. For example, `{json:{json:body}|files[-1].url}` reads a JSON string stored in `body`. Use `{xml:{response}|//file/url}` for XML or `{regex:{header:Location}|(.+)|1}` for a header. Escape a literal brace, vertical bar or backslash with a backslash. Double each backslash again in the SXCU’s JSON string.
+
+[JSONPath](https://goessner.net/articles/JsonPath/) can start at `$` or directly at a member. Use `['file.name']` for a literal key, `[*]` for every child, `..` for descendants, `[2,0]` for alternatives or `[start:end:step]` for a slice. `[-1]` and `[(@.length-1)]` both choose the last item. Shatter accepts a positive offset after `@.length-` and runs no scripts.
+
+For example, `{json:files[?(@.kind == 'large' && @.url)].url}` takes the first large file with a URL. Filters support comparisons, `!`, `&&`, `||`, parentheses, `length`, `count`, `value`, `match` and `search`. Use `@` for the item and `$` for the whole reply. Regular expressions use the Mac’s ICU syntax. Use a fixed XPath and XML without document types or entity declarations.
+
+A dry run checks static JSON paths, regex patterns and argument counts. XPath runs when the reply arrives. Shatter takes the first match and limits each expansion to 2 MiB. Check `warning` on a successful receipt before sending again. A failed expression can leave a link empty even when the host kept the file.
+
+#### Try a local upload
+
+From a checkout with the development resident running, start `tools/mock-host --port 53860` in a separate terminal. Save this example as `guide.sxcu` in a temporary folder with a copy of `examples/code.png` named `sample.png`.
+
+```json
+{
+  "RequestURL": "http://127.0.0.1:53860/multipart",
+  "Body": "MultipartFormData",
+  "FileFormName": "file",
+  "Arguments": {"title": "{filename}"},
+  "URL": "{json:files[(@.length-1)].url}",
+  "ThumbnailURL": "{json:thumb}",
+  "ErrorMessage": "{json:error}"
+}
+```
+
+From the checkout, set `S` to that folder and run the following commands with a new uploader ID.
+
+```sh
+tools/dev uploader import "$S/guide.sxcu" --id guide59 --dry-run --json
+tools/dev uploader import "$S/guide.sxcu" --id guide59 --json
+tools/dev uploader test guide59 --file "$S/sample.png" --json
+```
+
+Expect `changed:false` on the dry run. The test should return HTTP 200, a URL ending in `/files/multipart.png`, a thumbnail ending in `/files/thumb.png` and an empty warning. Stop the mock host with Control-C.
+
 ## Tools and settings
 
 Open **Tools** for Network watch, Clipboard, Test patterns, Folder report and Metadata links. Search **Settings** to find shortcuts, capture behavior, recording defaults and Library options.

@@ -21,6 +21,28 @@ priv fn picture_unchanged(path: str, before: std.sys.Stat) -> bool needs { std.s
         before.modified.ns == after.modified.ns && before.changed.ns == after.changed.ns
 }
 
+priv fn publish_pictures(sources: Vec<SourceRevision>, stage: str, target: str) -> str needs { World } fails { std.sys.IoError } {
+    if !sources.any({ s => !s.id.is_empty() }) { return move_copy(stage, target) }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let issue = check_sources(sources)
+    if !issue.is_empty() { return issue }
+    move_copy(stage, target)
+}
+
+priv fn write_picture(op: str, request: str, sources: Vec<SourceRevision>) -> str needs { World } fails { std.sys.IoError } {
+    if !sources.any({ s => !s.id.is_empty() }) || shatter.flag(request, "dry") { return shatter.native.call(op, request) }
+    let out = shatter.text(request, "out")
+    let stage = stage_folder(out)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let path = "$stage/output.${output_extension(out)}"
+    let result = shatter.native.call(op, shatter.put_text(request, "out", path))
+    if !shatter.text(result, "error").is_empty() { return result }
+    let moved = publish_pictures(sources, path, out)?
+    if !shatter.text(moved, "error").is_empty() { return moved }
+    result.replace(shatter.quote(path), shatter.quote(out))
+}
+
 priv fn batch_name(request: str, fallback: str, i: u64, label: str, format: str, mut names: Set<str>) -> str {
     let value = shatter.field(request, "pattern")
     if !value.is_null() && value.as_str().is_none() { return shatter.refuse("usage", "Give pattern as text.") }
@@ -72,6 +94,7 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str ne
     if gap > 4096 || tolerance > 255 || max < 1 || max > 32768 || (!vertical && direction != "horizontal") {
         return shatter.refuse("usage", "Use horizontal or vertical, gap 0–4096, tolerance 0–255 and max 1–32768.")
     }
+    let sources: Vec<SourceRevision> = []
     let tiles: Vec<str> = []
     let sizes: Vec<shatter.PictureSize> = []
     let outputs: Vec<str> = []
@@ -89,6 +112,10 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str ne
         }
         let problem = check_tool_path(path, true)?
         if !problem.is_empty() { return problem }
+        if !compare && !dry {
+            let source = source_revision(path)
+            if !source.id.is_empty() { sources.push(source) }
+        }
         let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
         if !shatter.text(info, "error").is_empty() { return info }
         let w = shatter.field(info, "w").as_u64() ?? 0
@@ -124,15 +151,15 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str ne
     if op == "image.combine" {
         let plan = shatter.combine_layout(request, paths, sizes, gap, vertical)
         if dry || !shatter.text(plan, "error").is_empty() { return plan }
-        return shatter.native.call(op, plan)
+        return write_picture(op, plan, sources)?
     }
     if dry && resize { return shatter.put(r#"{"dry":true,"changed":false}"#, "paths", std.json.encode(outputs)) }
     if dry { return r#"{"dry":true,"changed":false}"# }
     if compare { return compare_pictures(shatter.put_text(shatter.put_text(request, "left", paths[0]), "right", paths[1])) }
-    picture_folder(op, request, paths, tiles, disconnected)?
+    picture_folder(op, request, paths, tiles, sources, disconnected)?
 }
 
-priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, sources: Vec<SourceRevision>, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let folder = shatter.text(request, "folder")
     let target = std.sys.Fs.resolve(folder)?
     if shatter.guarded_path(target) { return shatter.refuse("refused", "Choose an output folder outside protected locations.") }
@@ -164,7 +191,7 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, 
         items = tiles.clone()
     }
     if disconnected() { return shatter.refuse("refused", "The picture batch was canceled.") }
-    let moved = move_copy(stage, target)
+    let moved = publish_pictures(sources, stage, target)?
     if !shatter.text(moved, "error").is_empty() { return moved }
     "{\"changed\":true,\"items\":[${std.text.join(items, ",")}]}"
 }

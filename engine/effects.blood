@@ -448,14 +448,15 @@ priv fn effect_encoding(input: str, source: str) -> str needs { std.sys.Fs, std.
     shatter.copy_fields(picture_encoding(input, source), source, ["format", "quality"])
 }
 
-priv fn effect_capture(id: str, added: Vec<Map<str, std.json.Value>>, out: str, dry: bool, sheet: bool, options: str) -> str needs { World } {
+priv fn effect_capture(id: str, added: Vec<Map<str, std.json.Value>>, out: str, dry: bool, sheet: bool, options: str) -> str needs { World } fails { std.sys.IoError } {
     let target = if sheet { "${home()}/run/outbox/transfer-sheet-${std.sys.Clock.now()}.png" } else { out.clone() }
     let render = "{\"append_effects\":${std.json.encode(added)},\"out\":${shatter.quote(target)},\"dry\":$dry}"
-    let result = outgoing(id, if sheet { render } else { effect_encoding(render, options) })
+    let source = if sheet && !dry { source_revision(id) } else { SourceRevision {} }
+    let result = outgoing(if source.id.is_empty() { id } else { source.id }, if sheet { render } else { effect_encoding(render, options) })
     if !sheet || !shatter.text(result, "error").is_empty() { return result }
     if dry { return shatter.put_text(result, "path", out) }
     defer { std.sys.Fs.remove(target) ?? () }
-    let picture = shatter.native.call("effects.sheet", effect_encoding("{\"path\":${shatter.quote(target)},\"out\":${shatter.quote(out)}}", options))
+    let picture = write_picture("effects.sheet", effect_encoding("{\"path\":${shatter.quote(target)},\"out\":${shatter.quote(out)}}", options), [source])?
     if !shatter.text(picture, "code").is_empty() { return picture }
     shatter.copy_fields(picture, result, ["weak_filters", "warning"])
 }
@@ -483,7 +484,7 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     let check = shatter.native.call("image.options", options)
     if !shatter.text(check, "code").is_empty() { return check }
     let dry = shatter.flag(request, "dry")
-    if !id.is_empty() { return effect_capture(id, effects, out, dry, name == "effects.sheet", options) }
+    if !id.is_empty() { return effect_capture(id, effects, out, dry, name == "effects.sheet", options)? }
     let problem = effect_file(path)?
     if !problem.is_empty() { return problem }
     let assets = effect_assets(mut effects, "", if dry { .Check } else { .Render })?
@@ -495,7 +496,7 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     }
     let op = if name == "effects.sheet" { "effects.sheet" } else { "effects.apply" }
     let source_path = std.sys.Fs.resolve(path)?
-    shatter.native.call(op, shatter.put(shatter.put_text(options, "path", source_path), "effects", std.json.encode(effects)))
+    write_picture(op, shatter.put(shatter.put_text(options, "path", source_path), "effects", std.json.encode(effects)), [source_revision(source_path)])?
 }
 
 priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
@@ -535,6 +536,14 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
     if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
     let stage = if staging { stage_folder(target)? } else { "" }
     defer { if staging { std.sys.Fs.remove_tree(stage) ?? () } }
+    let sources: Vec<SourceRevision> = []
+    if staging {
+        let _ = shatter.map_paths("", shatter.parse_json(sequence), false) { path, _ =>
+            let source = source_revision(path)
+            if !source.id.is_empty() { sources.push(source) }
+            path.clone()
+        }
+    }
     let latest = ""
     let outputs: Vec<str> = []
     let warnings: Vec<str> = []
@@ -560,6 +569,10 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
                 if !shatter.text(info, "error").is_empty() { return info }
             }
         }
+        if staging {
+            let source = source_revision(path)
+            if !source.id.is_empty() { sources.push(source) }
+        }
         let named = batch_name(request, r#"$filename_watermarked"#, i, label, format, mut names)
         if !shatter.text(named, "error").is_empty() { return named }
         let name = shatter.text(named, "name")
@@ -574,7 +587,7 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
     }
     if !dry {
         if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
-        let moved = move_copy(stage, target)
+        let moved = publish_pictures(sources, stage, target)?
         if !shatter.text(moved, "error").is_empty() { return moved }
     }
     let first = outputs[0]

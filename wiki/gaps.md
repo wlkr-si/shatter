@@ -23,6 +23,8 @@ This list follows the closeout comments on [#35](https://github.com/wlkr-si/shat
 
 ## Known limits from the reviews
 
+- 2026-12-26 [#86](https://github.com/wlkr-si/shatter/issues/86). Version `32116a7` exported a new solid redaction but refused to open or export a covered picture with a new arrow (`Unknown arrow field drawing`). The Library kept the covered render. The original, edit, undo history and settings were unchanged and the newer version reopened it. Before going back, keep an originals backup. The older indexer can replace corrections on edited pictures and missing settings enable automatic saving, copying and indexing again.
+
 - [#35](https://github.com/wlkr-si/shatter/issues/35): A lossless cut can end early at a B-frame dependency. Shatter refuses a range without a usable starting keyframe or whole packets for every audio track. Discontinuous or retimed edit lists need a rendered trim.
 - [#36](https://github.com/wlkr-si/shatter/issues/36): Bytes still buffered at interruption can be lost. A take stopped before its first fragment may be unreadable.
 - [#37](https://github.com/wlkr-si/shatter/issues/37): The generated overlay checks did not measure physical confinement or native panel lifetime.

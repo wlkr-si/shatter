@@ -121,23 +121,10 @@ priv fn look_answer(path: str, frame: str, reading: str, size: u64, text_only: b
     look_preview(path, size, answer)
 }
 
-priv struct LookRevision {
-    id: str = ""
-    stamp: str = ""
-    original: str = ""
-    identity: str = ""
-}
-
-priv fn look_revision(request: str) -> LookRevision needs { World } {
-    let from = shatter.text(request, "from")
-    let id = if shatter.text(request, "kind").is_empty() { word_capture(request) }
-        else if from.starts_with("/") { library_owner(std.sys.Fs.resolve(from) ?? from) ?? "" } else { "" }
-    if id.is_empty() { return LookRevision {} }
-    let dir = "${home()}/captures/$id"
-    let stamp = words_stamp(dir)
-    if !from.is_empty() && has_edit(dir) && from != "$dir/render.png" { return LookRevision { id } }
-    let original = shatter.text(capture(id), "original")
-    LookRevision { id, stamp, original, identity: reading_identity(original) }
+priv fn look_revision(request: str) -> SourceRevision needs { World } {
+    if !shatter.text(request, "kind").is_empty() { return source_revision(shatter.text(request, "from")) }
+    let id = shatter.text(request, "id")
+    source_revision(if id.is_empty() { shatter.text(request, "path") } else { id })
 }
 
 priv fn stale_look(reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
@@ -146,11 +133,9 @@ priv fn stale_look(reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
     shatter.refuse("conflict", "The picture changed while reading it. Try again.")
 }
 
-priv fn checked_look(revision: LookRevision, input: str, reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
+priv fn checked_look(revision: SourceRevision, input: str, reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
     if shatter.text(input, "kind").is_empty() && shatter.text(input, "id") != revision.id { return stale_look(reply) }
-    if revision.id.is_empty() { return reply.clone() }
-    if revision.stamp.is_empty() || revision.stamp != words_stamp("${home()}/captures/${revision.id}") ||
-        revision.identity.is_empty() || revision.identity != reading_identity(revision.original) { return stale_look(reply) }
+    if !revision.id.is_empty() && !check_sources([revision.clone()]).is_empty() { return stale_look(reply) }
     reply.clone()
 }
 

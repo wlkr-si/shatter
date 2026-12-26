@@ -188,7 +188,8 @@ priv fn unpack_sprite(request: str, out: str, disconnected: || -> bool) -> str n
         tiles.push("{\"x\":$x,\"y\":$y,\"w\":$tw,\"h\":$th,\"out\":${shatter.quote("$out/$name")}}")
     }
     if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"items\":[${std.text.join(tiles, ",")}]}" }
-    picture_folder("image.split", shatter.put_text(request, "folder", out), [path], tiles, disconnected)?
+    let revision = source_revision(path)
+    picture_folder("image.split", shatter.put_text(request, "folder", out), [path], tiles, [revision], disconnected)?
 }
 
 priv fn sprite_request(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {

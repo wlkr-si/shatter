@@ -145,10 +145,27 @@ priv fn print_reply(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
     0
 }
 
+priv fn index_reader() -> u8 needs { World } fails { std.sys.IoError } {
+    if !shatter.native.Apple.index_guard() { return 1 }
+    loop {
+        let b = std.bytes.Bytes.new()
+        loop {
+            if std.sys.Stdio.read_in(mut b)? == 0 { return 0 }
+            if b.len() > 8192 { return 1 }
+            if b.view_of()[b.len() - 1] == '\n' { break }
+        }
+        let path = std.json.decode<str>(std.text.from_utf8_lossy(b.view_of())) ?? ""
+        if !path.starts_with("/") { return 1 }
+        let page = shatter.native.call("text.index", "{\"path\":${shatter.quote(path)},\"accurate\":true,\"background\":true}")
+        std.sys.Stdio.write_out("$page\n")?
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, shatter.native.Apple, std.tasks.PoolTasks, shatter.engine.ResidentTimer(), shatter.engine.ResidentSearch() } {
         std.sys.Process.ignore_sigpipe()
         let input = std.os.args()
+        if input.len() == 1 && input[0] == "--index-reader" { return index_reader() ?? 1 }
         let args: Vec<str> = []
         let dry = false
         let json = false

@@ -39,6 +39,9 @@ I used generated files, a signed development build without the window helper and
 | 221225 | ecd08d9, pilot | 300 | 93 | 1,937 | 72,680,528 B | 18 |
 | 221225 | ecd08d9, outbox check | 1,402 | 433 | 8,856 | 74,925,184 B | 18 |
 | 221225 | c5a63ff, idle recording refusal | 36 | 12 | 294 | 72,352,824 B | 18 |
+| 221225 | 9a13039, complete | 7,200 | 2,224 | 45,265 | 90,359,128 B | 18 |
+| 221226 | b24ae99, complete | 5,400 | 1,668 | 33,962 | 84,460,888 B | 18 |
+| 221227 | 888f3fd, complete | 2,100 | 651 | 13,288 | 74,187,880 B | 18 |
 
 Seed 2201 covered 728 cases across 172 requests. Both launches logged `system.files permission` without a Finder request. I [reported it on #20](https://github.com/wlkr-si/shatter/issues/20#issuecomment-8084835355). It did not recur during the three starts on 9ac1a8e.
 
@@ -58,11 +61,67 @@ On ecd08d9, a separate private resident completed 5,000 rounds of hidden pin ope
 
 The macOS `leaks -quiet -noContent` report was not empty. It flagged 177,024 bytes at round 25, 648,544 at round 1,225 and 773,136 at round 5,000. The heap samples held 31 CGImages throughout. Flat physical memory alone cannot establish that there are no leaks.
 
+I repeated another 2,500 combined rounds without restarting. Metal variants stayed at five, descriptors at 17 and the two film strips matched byte for byte. After settling, the footprint was 33,047,608 bytes. The leak report flagged 808,560 bytes compared with 766,336 after the first 5,000 settled. The five-minute comparison below isolates the effect of the runtime cache.
+
 ### What interrupted later runs
 
 The outbox check stopped at batch 434, immediately after the previous batch edited an image. The folder was empty after shutdown. Background indexing can prepare a file there after the request finishes. The original driver did not log the filename, so the producer is uncertain. I left a generated file in a new private outbox for four seconds after batch one. Batch two waited 918 ms and continued. Holding it for ten seconds in another run failed batch two at the five-second limit.
 
 The new recording restart and discard requests both returned `not-running` while the recorder was idle at batch 13. The resident then answered three cleanup requests. In 9a13039 the driver recognizes the idle recorder reply on those two requests and continues checking the resident PID.
+
+### Later runs
+
+All three runs used independent homes. The two planned restarts finished by batch 24. Each resident then kept the same PID and had 18 descriptors at every checkpoint after batch 128. The columns compare the physical footprint in bytes at the minimum of batches 65–128 and the minimum of the last complete group of 64. The catalog excludes four desktop queries and, starting in b24ae99, microphone discovery. Only the last build lists the benchmark in the general catalog. The driver always used it for measurements.
+
+| Build | Warm minimum | Last minimum | Catalog | Cases | Clients killed | Uploads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9a13039 | 49,661,008 | 82,756,904 | 192 | 17,792 | 172 | 19 |
+| b24ae99 | 50,070,632 | 77,563,224 | 196 | 13,344 | 129 | 14 |
+| 888f3fd | 50,775,144 | 65,127,528 | 197 | 5,208 | 51 | 6 |
+
+The memory floor continued to rise in the mixed workload. On 9a13039 the count of Metal program variants stayed at 13 at batches 859, 1,425 and 1,818. In batch 146 the driver saw an actual indexing PNG in the outbox, waited 4,568 ms for it to disappear and continued. No run reached three hours. The shorter runs cannot be combined to meet that goal.
+
+### What the memory tools showed
+
+On 9a13039, the first and last full comparison windows had their minima at requests 1,370 and 43,133. That is 33,095,896 extra bytes over 41,763 requests, or **792,469 bytes per 1,000 requests**. Counting from the middle window instead gives 552,387 per 1,000. At the first rate 200 mixed requests would add 158,494 bytes. A capture can start background recognition, so that rate cannot predict a day of captures.
+
+I took two samples of the same resident about seven minutes apart with `footprint -f bytes --swapped`, `vmmap -summary` and `leaks --noContent --outputGraph`. The region rows give dirty bytes including any swapped portion from `footprint`, except for the final row, which gives dirty bytes for the QuartzCore allocation zone in `vmmap`.
+
+| Region | First | Second |
+| --- | ---: | ---: |
+| Physical footprint | 82,036,056 | 80,479,576 |
+| Malloc Small | 28,147,712 | 25,214,976 |
+| Owned, unmapped | 17,661,952 | 18,808,832 |
+| IOSurface | 12,337,152 | 12,337,152 |
+| Stack | 2,359,296 | 2,228,224 |
+| CoreGraphics | 32,768 | 32,768 |
+| QuartzCore | 475,136 | 475,136 |
+
+Neither sample listed a separate Core Animation or CG image region. `heap --noContent -z -s --diffFrom=a.memgraph b.memgraph` found 1,946 new default-zone allocations totaling 692,896 bytes, four QuartzCore allocations totaling 128 bytes and 98,369,536 bytes across 18 purgeable allocations. The comparison counts new addresses. It does not subtract allocations that went away. Only 448 KiB in the purgeable zone was dirty at the second sample. The total heap allocation count fell from 112,058 to 111,518.
+
+I repeated seed 221225 with a 550 ms batch pause and an in-process diagnostic on 6b9a8e5. At batch 1,600 the unmapped charge had risen from 917,504 to 14,909,440 bytes. `malloc_zone_pressure_relief(NULL, 0)` reported zero bytes released. All 260 unmapped regions and their 14,909,440 bytes remained. Between batches at batch 2,032, the same call again returned zero. Footprint held at 84,592,032 bytes before and after. This diagnostic ran for 1,860 seconds and 48,172 driver requests. Its extra instrumentation and shorter pauses were local only.
+
+With `MallocStackLogging=1`, 390 pin, film and sample recording rounds in 300.41 seconds took `leaks -quiet -noContent -list -fullStacks` from 33 reports totaling 17,088 bytes to 941 totaling 463,984 bytes. The three largest groups by first Shatter frame were `cli.worker` (192,816), `engine.visible_record` (129,664) and `engine.records` (46,880). The stacks led to Blood buffer allocation. With the same logging and `BLOOD_RT_NOCACHE=1`, all 390 rounds took 296.93 seconds and the tool found zero leaks at both ends. That points to Blood’s per-thread free buffer cache. I left the normal cache enabled.
+
+### Accurate reading after a pause
+
+In a standalone program using Vision on the dashboard example, I separated five accurate reads by 18 seconds each. The first read left no charge in the unmapped row. Each later read added four regions totaling 229,376 bytes. Reusing a `VNRecognizeTextRequest` or a `VNSequenceRequestHandler` made no difference. Fast reading stayed at zero. In Shatter, the same increase occurred on spaced accurate foreground and background reads. Sixty consecutive accurate reads without the long pauses stayed level. Fast reads and barcode reads with the pauses also stayed level.
+
+If every one of 200 reads incurred that charge, the increase would be 45,875,200 bytes. The amount depends on the picture, timing and recognition mode. A run specifying English instead of automatic language detection added 163,840 bytes per gap and found one fewer line. The app keeps automatic language detection.
+
+### Background reader
+
+The resident now hands each prepared image to a low-priority child through pipes and keeps publication under its own library lock. The child exits after 25 pictures or a minute of inactivity. That bounds the lifetime of Vision’s background allocations. An explicit accurate text request still uses Vision in the resident.
+
+A first build read the dashboard 300 times as its edit changed. The footprint at reads 25 and 300 was 21,381,936 and 19,661,616 bytes. Killing the idle reader caused the next picture to get a permanent failure marker. With a retry for a lost reader, I killed it again and the next picture received an accurate reading from a new process in 3.037 seconds.
+
+The new reader retired 59.504 seconds after the first poll that saw the completed page. Turning off indexing during a read stopped the child within 422 ms and left no page. Turning it on again read the backlog. Killing the private resident mid-read left no reader at the next check 55 ms later.
+
+I covered the word “Customers” while the first reading was in flight. A search for it returned zero immediately. After indexing, the counts for “Customers” and the adjacent “Products” were 0 and 1, then 1 and 1 after undo and 0 and 1 after redo. The index file had mode 0600, the private outbox had mode 0700 and the outbox was empty after each read. The image path was absent from the reader’s command line.
+
+The candidate with the retry completed 300 accurate background readings in 640.08 seconds. I imported the example dashboard, covered “Customers” and moved the cover slightly for each later reading. Each published page had a new edit stamp, retained “Products” and omitted the covered word. The run included five 18-second pauses. Twelve different readers handled 25 pages each. The resident measured 20,267,824 bytes at page 25 and 19,104,584 at page 300. Checkpoints from page 25 onward ranged from 18,563,912 to 20,415,304 bytes, with no charge in the owned unmapped row.
+
+I also captured 320 × 180 regions from the dashboard file, changing the origin each time. After 10 warm-up captures, I made another 200 with a 0.9 second pause. The original resident went from 47,432,616 to 70,583,304 bytes. With the reader the resident went from 20,890,344 to 20,923,112 bytes, **32,768 bytes more**. At the first check after the burst 197 of 210 pages had finished. I waited for the backlog and checked all 210 accurate pages and their file modes. These measurements exclude the separate process while it is working.
 
 ### Crash reports from other development instances
 

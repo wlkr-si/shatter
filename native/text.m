@@ -1,6 +1,22 @@
 #import "image.h"
 #import <Vision/Vision.h>
 #import <mach/mach.h>
+#import <libproc.h>
+#import <sys/resource.h>
+
+bool shatter_index_guard(void) {
+  pid_t parent = getppid();
+  char caller[PROC_PIDPATHINFO_MAXSIZE], self[PROC_PIDPATHINFO_MAXSIZE];
+  if (parent <= 1 || proc_pidpath(parent, caller, sizeof(caller)) <= 0 ||
+      proc_pidpath(getpid(), self, sizeof(self)) <= 0 || strcmp(caller, self) != 0) return false;
+  static dispatch_source_t exitWatch;
+  exitWatch = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, parent, DISPATCH_PROC_EXIT, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+  if (!exitWatch) return false;
+  dispatch_source_set_event_handler(exitWatch, ^{ _exit(0); });
+  dispatch_resume(exitWatch);
+  return getppid() == parent && setpriority(PRIO_PROCESS, 0, 15) == 0;
+}
+
 
 static NSMutableDictionary *Reading(NSString *text, CGRect rect, CGSize size, float confidence) {
   CGRect box = CGRectIntegral(VNImageRectForNormalizedRect(rect, size.width, size.height));

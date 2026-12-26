@@ -19,7 +19,7 @@ pub shareable service Search {
     fn schedule(id: str)
     fn report(state: str)
     fn status() -> str
-    fn next(wait: bool) -> str
+    fn next(wait: bool, timeout: u64) -> str
 }
 
 priv fn drain_search(move q: std.sync.Channel<str>) { std.sync.Channel.release(move q) }
@@ -57,7 +57,11 @@ pub layer ResidentSearch(): Search {
     fn generation() -> u64 {
         std.sync.Shared.with_mutex<Changes, u64>(changes, |mut c: Changes| -> u64 { c.generation })
     }
-    fn next(wait: bool) -> str {
+    fn next(wait: bool, timeout: u64) -> str {
+        if wait && timeout > 0 {
+            if queue.recv_timeout(timeout) is .Ok(id) { return id }
+            return ""
+        }
         if wait { return queue.recv() ?? "" }
         if queue.try_recv() is .Ok(id) { return id }
         ""
@@ -195,7 +199,66 @@ priv fn index_space() -> bool needs { World } {
     (shatter.field(disk, "bytes").as_u64() ?? 8_388_608) >= 8_388_608
 }
 
-priv fn index_one(folder: str, id: str, stamp: str) -> str needs { World } fails { std.sys.IoError } {
+priv struct IndexReader {
+    child: Option<std.sys.IoChild>
+    count: u64 = 0
+    expires: u64 = 0
+}
+
+priv fn IndexReader.stop(mut r: IndexReader) needs { std.sys.Process } {
+    let prior = r.child.take()
+    if move prior is .Some(child) {
+        child.close_stdin()
+        let _ = child.wait_within(200_000_000) ?? .None
+        std.sys.IoChild.abort(move child)
+    }
+    r.count = 0
+    r.expires = 0
+}
+
+priv fn start_reader() -> std.sys.IoChild needs { World } fails { std.sys.IoError } {
+    let program = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? ""}", "BLOOD_THREADS=1", "PATH=/usr/bin:/bin"]
+    let command = std.sys.Command { program, args: ["--index-reader"], cwd: "/", env: .Some(move env), stdout: .Capture, stderr: .Null, timeout_ns: 3_600_000_000_000 }
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+priv fn read_page(mut child: std.sys.IoChild, path: str) -> str needs { World } fails { std.sys.IoError } {
+    child.write_all(std.bytes.of_str("${shatter.quote(path)}\n"))?
+    let until = std.sys.Clock.now() + 42_000_000_000
+    let b = std.bytes.Bytes.new()
+    loop {
+        if Search.status() != "reading" { return shatter.refuse("busy", "Background reading was interrupted.") }
+        if std.sys.Clock.now() >= until { return shatter.refuse("timeout", "Background reading timed out.") }
+        let n = try { child.read_stdout_within(mut b, 150_000_000)? } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue,
+            std.sys.IoError { kind, path: file } => fail std.sys.IoError { kind, path: file },
+        }
+        if n == 0 { return "" }
+        if b.len() > 8_380_001 { return shatter.refuse("refused", "The reading is too large.") }
+        if b.view_of()[b.len() - 1] == '\n' { return std.text.from_utf8_lossy(b.view_of()[0..b.len()-1]) }
+    }
+}
+
+priv fn IndexReader.read(mut r: IndexReader, path: str) -> str needs { World } fails { std.sys.IoError } {
+    let prior = r.child.take()
+    let child = match move prior {
+        .Some(existing) => move existing,
+        .None => start_reader()?,
+    }
+    let page = read_page(mut child, path) ?? ""
+    let retry = page.is_empty() && r.count > 0
+    r.count += 1
+    let old = std.mem.replace(mut r.child, .Some(move child))
+    if move old is .Some(other) { std.sys.IoChild.abort(move other) }
+    r.expires = std.sys.Clock.now() + 60_000_000_000
+    if r.count == 25 || page.is_empty() || !shatter.reply_text(page, "code").is_empty() { r.stop() }
+    if retry { return shatter.refuse("busy", "The background reader stopped. Trying again.") }
+    if page.is_empty() { return shatter.refuse("failed", "The background reader stopped.") }
+    page
+}
+
+priv fn index_one(mut reader: IndexReader, folder: str, id: str, stamp: str) -> str needs { World } fails { std.sys.IoError } {
     let dir = "$folder/$id"
     let identity = watch_key(std.sys.Fs.lstat(dir)?)
     if index_stamp(dir)? != stamp { return "conflict" }
@@ -218,7 +281,7 @@ priv fn index_one(folder: str, id: str, stamp: str) -> str needs { World } fails
     }
     let page = ""
     if code.is_empty() && index_enabled() {
-        page = shatter.native.call("text.index", "{\"path\":${shatter.quote(path)},\"accurate\":true,\"background\":true}")
+        page = reader.read(path)?
         code = shatter.reply_text(page, "code")
         if page.len() > 8_380_000 { code = "refused" }
     }
@@ -250,9 +313,15 @@ pub fn index_setting(enabled: bool) needs { World } {
 pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool>) needs { World } {
     let folder = "${home()}/captures"
     let _ = search_records(folder, "", 0)
+    let reader = IndexReader { child: .None }
+    defer {
+        let IndexReader { child, .. } = move reader
+        if move child is .Some(active_reader) { std.sys.IoChild.abort(move active_reader) }
+    }
     let backlog: Vec<str> = []
     let id = "*"
     while true {
+        if id == "*" || (reader.expires > 0 && std.sys.Clock.now() >= reader.expires) { reader.stop() }
         if id == "*" {
             backlog = if index_enabled() { capture_ids(folder) ?? [] } else { [] }
             backlog.reverse()
@@ -260,7 +329,9 @@ pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool
         }
         if id.is_empty() {
             if backlog.is_empty() { Search.report(if index_enabled() { "idle" } else { "off" }) }
-            id = Search.next(backlog.is_empty())
+            let now = std.sys.Clock.now()
+            if reader.expires > 0 && reader.expires <= now { continue }
+            id = Search.next(backlog.is_empty(), if reader.expires > 0 { reader.expires - now } else { 0 })
         }
         if id == "*" { continue }
         let older = id.is_empty()
@@ -277,7 +348,7 @@ pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool
             backlog.push(id.clone())
         } else if index_enabled() {
             Search.report("reading")
-            let code = try { index_one(folder, id, stamp)? } catch {
+            let code = try { index_one(mut reader, folder, id, stamp)? } catch {
                 std.sys.IoError { kind: .WouldBlock, .. } => "busy",
                 std.sys.IoError { kind: .NotFound, .. } => "gone",
                 std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ENOSPC => "disk",

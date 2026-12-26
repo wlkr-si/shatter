@@ -1,5 +1,39 @@
 # Copying words from pictures
 
+**25 of 40 new pictures copied exactly (62.5%), up from 14 (35%).** Characters rose from 97.2% to 98.9% and cells from 85.0% to 91.7%. All 15 remaining wrong copies had a **Check** mark on each affected line or next to a missing line. Raw text, lines and word boxes matched on all 40. Median command time rose from 166.0 to 267.5 ms.
+
+## A second look at small marks
+
+For [#88](https://github.com/wlkr-si/shatter/issues/88), we froze the copy code at `8903044` and then drew 40 new scenes. The comparison was `c2a2943`, which could measure ink but still made copies from one reading. Both signed development builds used automatic language detection and 100% scale on the same M1 Max. Each kind has three 1× pictures and two 2× pictures, with both light and dark backgrounds.
+
+| Picture | Exact | Characters % | Cells % | Unmarked | Median ms | Extra reads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All | 14/40 → 25/40 | 97.2 → 98.9 | 85.0 → 91.7 | 0 | 166.0 → 267.5 | 37 |
+| Form | 1/5 → 2/5 | 96.2 → 96.8 | 83.3 → 86.7 | 0 | 153.2 → 234.1 | 5 |
+| JavaScript | 0/5 → 3/5 | 94.2 → 99.0 | – | 0 | 189.2 → 308.0 | 5 |
+| List | 3/5 | 99.0 | – | 0 | 161.6 → 224.3 | 4 |
+| Note | 4/5 | 99.7 | – | 0 | 161.8 → 275.6 | 3 |
+| Python | 4/5 → 5/5 | 99.8 → 100.0 | – | 0 | 162.0 → 272.0 | 5 |
+| Swift | 0/5 → 2/5 | 94.4 → 98.6 | – | 0 | 181.9 → 294.9 | 5 |
+| Table | 1/5 → 4/5 | 96.7 → 99.4 | 86.7 → 96.7 | 0 | 195.0 → 234.0 | 5 |
+| Terminal | 1/5 → 2/5 | 97.3 → 98.7 | – | 0 | 160.5 → 227.7 | 5 |
+
+An arrow runs from before to after. A single score applies to both. Characters include whitespace and punctuation. Cells compare values at the same row and column, including blanks. Both are averages over applicable pictures. **Unmarked** counts pictures with an edit on an unmarked copy line. We aligned the target and output with Python’s `SequenceMatcher`, counting a prefix with its line and a missing final line with its neighbor. Both builds marked code and tables liberally. Of the 25 exact copies, 22 still carried a mark.
+
+**Extra reads** counts additional accurate Vision requests on the new build. Thirty-seven copies used one sheet of enlarged crops each and three used none. No copy reached a limit. A failed Vision request can still retry on the CPU. The new copies recovered three sparse tables and the terminal’s lone zero. Vision still confused `O011` with `0011`, lost the dash in Swift arrows and missed a final JavaScript brace. The brace left an unread box at x 26, y 154, 8 by 15 pixels. Check the picture before using code or identifiers.
+
+We ran `tools/dev text view FILE --shape auto --json` serially after warming each resident. Three runs per build in alternating order gave identical copies within each build. We took the median for each picture, then the median across pictures. The largest increase for any picture was 148.2 ms (1.92×). Eight of 120 individual pairs exceeded 2×, with at most 200.7 ms added. The 900 ms budget covers the extra look. It cannot bound scheduling delays or the first read.
+
+The fixtures, intended text and logs are in `work/88/second`. The drawing program is `draw.py` and the SHA-256 of `fresh.json` is `103aeb71b918d2538284da006e7ca9b81eecf15de5b253b3ff8821c71efdaf36`. Run `python3 wiki/words.py read DIR OUTPUT` with `fresh.noindex` on each build. Use `python3 wiki/words.py report BEFORE AFTER` for a single pair and `python3 work/88/second/score.py` with the six saved runs for the table above, using the full scratch path.
+
+### Earlier checks for #88
+
+The first freeze at `5ed34b1` also went from 14 to 25 exact on a different 40 pictures in `work/88/fresh.noindex` (97.3% → 98.7% characters and 86.2% → 94.5% cells). One Python header read `det` for `def` without a mark. The final build recognizes the punctuation of a function header alongside another code line. It preserved the indentation and marked the header, leaving the uncertain spelling alone. That was the only copy changed between freezes on these 40 and the 190 earlier pictures.
+
+Against `9435597` the final build went from 7 to 16 exact on the earlier 30 review pictures, 31 to 38 on the earlier 40 and 103 to 105 on the 120 tuning pictures. It kept every previously exact copy and all raw readings. It used 28, 24 and 84 extra reads respectively. Three isolated tuning runs exceeded the earlier time by over a second, up to 1.67 seconds. We repeated those files five times each with ordinary and shaped reads back to back on the final build. Median times were 169 → 258, 124 → 245 and 196 → 300 ms. The largest added time across those 15 pairs was 150 ms.
+
+## Earlier review of 30 pictures
+
 **7 of 30 fresh review pictures copied exactly (23.3%), up from 6 (20.0%) on `db62027`.** Character accuracy was 96.0% → 96.7%, word order 90.6% → 91.8%, breaks 76.2% → 84.5% and table cells 87.5% on both builds. Raw lines and word boxes matched on all 30 pictures. Median read time was 168.8 → 172.7 ms.
 
 The file-only review fixed unmarked uncertainty. Twenty-one baseline copies had a changed literal or a code or table error, and 16 of those pages had no **Check** mark anywhere. After the fixes, all 20 remaining pages with those errors showed **Check** on the affected line or the adjacent recognized line when a line or cell was missing. The three remaining text mismatches were whitespace. Vision still read `O018` as `0018` and JavaScript `&&` as `&`, dropped a table's `0` and missed closing braces. Code and table readings now flag uncorrected words for review even at full Vision confidence. Text also flags digits and signs. Missing material has no box of its own. Check the source picture before using the copy.
@@ -16,7 +50,7 @@ All six new programming pictures still needed edits. Vision missed or confused p
 
 [Words](../docs/edit.md#reading-words) offers Text, Code or Table. Run `text view FILE --shape auto --json` and read `copy.text` for the same suggestion. On a capture, use `text copy ID --reading TOKEN --shape auto` or specify a shape. `text FILE --shape table --plain --out rows.txt` produces UTF-8 with tabs between cells. A shape requests accurate recognition. Without a shape, `text FILE`, `text view FILE` and `text copy ID` return or copy the original reading.
 
-The result is built from the visible reading. Neither the raw text nor any line or word box differed between builds on these 160 pictures. The saved reading, search and redaction use the original line numbers. The separate copy uses gaps between columns and rows, the widths of recognized characters for code and repeated cell positions for tables. It can join split addresses and words or adjust an O or l inside a number. The copy flags low Vision confidence, substituted glyphs, possible line-end hyphens and unmatched opening braces for review. A saved correction keeps the exact replacement. When a reread cannot place a saved correction, it reports a conflict and retains the saved reading.
+The result is built from the visible reading. Neither the raw text nor any line or word box differed between builds on these 160 pictures. The saved reading, search and redaction use the original line numbers. The separate copy uses gaps between columns and rows, the widths of recognized characters for code and repeated cell positions for tables. It can join split addresses and words. For a requested shape it checks the ink, then submits up to ten doubtful areas on one padded sheet. A letter, digit or operator can change only to a reading Vision supplied. The copy flags disagreements, possible line-end hyphens, code, tables and low-confidence words. The JSON fields `copy.extra_reads`, `copy.unread` and `copy.limited` report the extra request count, remaining ink boxes in picture pixels and whether a limit was reached. A saved correction keeps the exact replacement. When a reread cannot place a saved correction, it reports a conflict and retains the saved reading.
 
 Changing the shape preserved a selected field when the transcript changed order. On an edited form an old copy token returned `conflict`. The freshly read transcript, presentation and named pasteboard omitted the covered word. Covering part of the first row shifted its box far enough for this form to default to Text. Choose Table explicitly if the suggested arrangement is wrong.
 

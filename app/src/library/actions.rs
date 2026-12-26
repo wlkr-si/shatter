@@ -248,6 +248,8 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             l.tag = None
         } else if l.menu.is_some() {
             l.menu = None
+        } else if l.draft.is_some() {
+            l.draft = None
         } else {
             l.picks.clear();
             l.selected = None;

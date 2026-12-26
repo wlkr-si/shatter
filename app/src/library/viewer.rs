@@ -1,5 +1,6 @@
 use super::*;
 use rune::{Drag, Phase, Pixels};
+use std::{net::Shutdown, os::unix::net::UnixStream, time::Duration};
 
 #[derive(Default)]
 pub(super) struct Viewer {
@@ -14,7 +15,16 @@ pub(super) struct Viewer {
     wheel: f32,
     moved: bool,
     importing: Option<(String, u64)>,
+    import_socket: Option<UnixStream>,
     pub(super) progress: String,
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        if let Some(socket) = &self.import_socket {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
 }
 struct FilePicture {
     path: String,
@@ -105,7 +115,9 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
 
 fn start(s: &mut Window, tx: &mut Tx) {
     s.library.viewer_ticket = s.library.viewer_ticket.wrapping_add(1);
-    s.library.viewer = Some(Viewer { zoom: 1., ..Viewer::default() });
+    let mut viewer = Viewer::default();
+    viewer.zoom = 1.;
+    s.library.viewer = Some(viewer);
     tx.focus_when_shown("folder-picture-path", true);
 }
 
@@ -172,15 +184,19 @@ fn import(s: &mut Window, tx: &mut Tx) {
     if path.is_empty() {
         return;
     }
+    let socket = UnixStream::connect(line::home().join("run/shatter.sock")).and_then(|socket| {
+        v.import_socket = Some(socket.try_clone()?);
+        Ok(socket)
+    });
+    let Ok(socket) = socket else {
+        return s.fail("Shatter is not running. Open it and try again.".into());
+    };
     v.loading = true;
     let ticket = s.library.viewer_ticket;
     s.run(
         move || {
-            let mut args = vec!["history", "folder", &path];
-            if dry {
-                args.push("--dry-run")
-            }
-            let result = line::file_command(&args);
+            let request = json!({"ask":"history.folder","folder":path,"dry":dry});
+            let result = line::ask_on(socket, request, Duration::from_secs(1800));
             Ok((path, result))
         },
         move |s, (path, result)| {
@@ -192,6 +208,7 @@ fn import(s: &mut Window, tx: &mut Tx) {
             }
             let Some(v) = &mut s.library.viewer else { return };
             v.loading = false;
+            v.import_socket = None;
             v.progress.clear();
             match result {
                 Ok(data) => {
@@ -199,6 +216,8 @@ fn import(s: &mut Window, tx: &mut Tx) {
                     let skipped = rows(&data, "failed").len();
                     if dry && n > 0 {
                         v.importing = Some((path, n));
+                    } else if dry && data["skipped"].as_u64().unwrap_or_default() > 0 {
+                        s.notice = "These pictures are already imported".into();
                     }
                     if !dry {
                         s.library.viewer = None;
@@ -229,7 +248,7 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
         && !viewer.entering_path
     {
         controls = controls.child(
-            ui::control(k, "folder-edit-path", &picture.name, |s, tx| {
+            ui::control(k, "folder-edit-path", &display_text(&picture.name), |s, tx| {
                 if let Some(viewer) = &mut s.library.viewer {
                     viewer.entering_path = true;
                     tx.focus_when_shown("folder-picture-path", true);
@@ -238,8 +257,8 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
             .grow(1.)
             .min_w(0.)
             .justify_start()
-            .help(picture.path.clone())
-            .child(k.label(&picture.name, k.ink, 14., 500.).truncate().min_w(0.)),
+            .help(display_text(&picture.path))
+            .child(k.label(&display_text(&picture.name), k.ink, 14., 500.).truncate().min_w(0.)),
         );
     } else {
         controls = controls
@@ -323,7 +342,7 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
         canvas = canvas
             .key("folder-picture")
             .role("image")
-            .label(picture.name.clone())
+            .label(display_text(&picture.name))
             .clip_rounded(6.)
             .child(face)
             .on_layout(|s: &mut Window, [_, _, w, h]| {

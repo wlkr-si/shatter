@@ -63,6 +63,10 @@ fn cell(item: &Item, key: &str) -> String {
     }
 }
 
+fn column_value(fields: &[(&str, f32)]) -> Value {
+    json!(fields.iter().map(|(key, width)| format!("{key}:{width}")).collect::<Vec<_>>().join(","))
+}
+
 fn label(key: &str) -> String {
     let mut text = key.to_owned();
     text[..1].make_ascii_uppercase();
@@ -78,15 +82,29 @@ pub(super) fn header(l: &Library, k: Look, w: f32) -> El {
         let after = flexible.is_some_and(|i| i <= index);
         let target = index + usize::from(after);
         let title = label(key);
+        let slider = target < count;
+        let stored = l.fields();
+        let (resize_name, resize_width) = stored.get(target).copied().unwrap_or((key, width));
         line = line.child(
             row().w(width).center_y().pl(8.).child(k.label(&title, k.soft, 12., 500.).grow(1.).min_w(0.).truncate()).child(
                 el().key(format!("width-{key}"))
-                    .label(format!("Resize {title}"))
+                    .label(format!("Resize {}", label(resize_name)))
                     .role("slider")
-                    .size(if target < count { 12. } else { 0. }, 24.)
+                    .focusable(slider)
+                    .range_value(f64::from(resize_width), 64., 480.)
+                    .range_step(1.)
+                    .size(if slider { 12. } else { 0. }, 24.)
                     .center()
                     .hover_group()
                     .child(el().w(1.).h(14.).fill(k.soft).group_opacity(0., 1.))
+                    .on_step(move |s: &mut Window, n, tx| {
+                        let mut fields = s.library.fields();
+                        let Some((_, width)) = fields.get_mut(target) else { return };
+                        *width = (*width + n as f32).round().clamp(64., 480.);
+                        let value = column_value(&fields);
+                        tx.instant();
+                        s.library_setting("library_columns", value);
+                    })
                     .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
                         let mut fields = s.library.fields();
                         let Some((_, w)) = fields.get_mut(target) else { return };
@@ -103,7 +121,7 @@ pub(super) fn header(l: &Library, k: Look, w: f32) -> El {
                             })
                         .round()
                         .clamp(64., 480.);
-                        let value = json!(fields.iter().map(|(key, width)| format!("{key}:{width}")).collect::<Vec<_>>().join(","));
+                        let value = column_value(&fields);
                         tx.instant();
                         if d.phase == Phase::Up && !d.cancelled() {
                             s.library_setting("library_columns", value);
@@ -145,8 +163,7 @@ pub(super) fn menu(l: &Library, k: Look) -> El {
                     cols.push((key, 120.))
                 }
                 if !cols.is_empty() {
-                    let value = cols.iter().map(|(key, width)| format!("{key}:{width}")).collect::<Vec<_>>().join(",");
-                    s.library_setting("library_columns", json!(value));
+                    s.library_setting("library_columns", column_value(&cols));
                 }
             })
             .w_full()
@@ -168,7 +185,7 @@ pub(super) fn row_item(s: &Window, k: Look, item: &Item, w: f32, [tile, face, se
     if item.current() {
         for (key, width) in s.library.sizes(w) {
             cells = cells.child(
-                row().w(width).px(8.).child(k.label(&cell(item, key), if key == "name" { k.ink } else { k.soft }, 13., 500.).min_w(0.).truncate()),
+                row().w(width).px(8.).child(k.label(&display_text(&cell(item, key)), if key == "name" { k.ink } else { k.soft }, 13., 500.).min_w(0.).truncate()),
             );
         }
     }
@@ -189,6 +206,10 @@ pub(super) fn scrollbar(l: &Library, k: Look, free: f32) -> El {
     el().key("library-scrollbar")
         .role("slider")
         .label("Scroll captures")
+        .focusable(true)
+        .range_value(f64::from(offset.clamp(0., max)), 0., f64::from(max))
+        .range_step(50.)
+        .on_step(move |_: &mut Window, n, tx| tx.scroll_to_instant("captures", 0., (offset + n as f32 * 50.).clamp(0., max)))
         .absolute(free + 48. - width - 5., 0.)
         .size(width, height)
         .child(el().absolute(0., top).size(width, h).radius(width / 2.).fill(k.soft.alpha(0.55)).inert())

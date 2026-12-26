@@ -39,6 +39,7 @@ struct Item {
     meta: Value,
     path: PathBuf,
     modified: Option<(u64, std::time::SystemTime)>,
+    directory: Option<u64>,
     edited: bool,
     animated: bool,
     day: String,
@@ -67,8 +68,9 @@ impl Item {
     }
     fn current(&self) -> bool {
         let identity = field(&self.meta, "match_directory");
-        identity.is_empty()
-            || self.path.parent().and_then(|dir| dir.metadata().ok()).is_some_and(|info| identity == format!("{}-{}", info.dev(), info.ino()))
+        self.path.parent().and_then(|dir| dir.metadata().ok()).is_some_and(|info| {
+            self.directory == Some(info.ino()) && (identity.is_empty() || identity == format!("{}-{}", info.dev(), info.ino()))
+        })
     }
     fn values(&self, i: usize) -> Vec<&str> {
         match i {
@@ -150,7 +152,7 @@ pub struct Library {
     columns: Cell<usize>,
     layout: RefCell<Grid>,
     layout_version: u64,
-    images: RefCell<VecDeque<(PathBuf, Image)>>,
+    images: RefCell<VecDeque<(PathBuf, u16, Image)>>,
     in_grid: bool,
     deferred: bool,
     scroll_y: Rc<Cell<f32>>,
@@ -305,7 +307,7 @@ impl Library {
     }
     pub fn ready(&self) -> bool {
         let loaded = |img: &Image| img.is_ready() || img.error().is_some();
-        self.images.borrow().iter().all(|(_, image)| loaded(image)) && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full))
+        self.images.borrow().iter().all(|(_, _, image)| loaded(image)) && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full))
     }
     pub fn refresh_render(&mut self, cache: &ImageCache, meta: Value, modified: Option<(u64, std::time::SystemTime)>) {
         let Some(i) = self.items.iter().position(|it| it.meta["id"] == meta["id"]) else { return };
@@ -314,13 +316,19 @@ impl Library {
             return;
         }
         let path = PathBuf::from(field(&meta, "thumb"));
-        self.images.get_mut().retain(|(p, img)| {
+        self.images.get_mut().retain(|(p, _, img)| {
             if *p == item.path || *p == path {
                 cache.evict(img.id());
                 return false;
             }
             true
         });
+        if self.preview.get_mut().as_ref().is_some_and(|p| p.path.parent() == path.parent())
+            && let Some(p) = self.preview.take()
+        {
+            cache.evict(p.full.id());
+        }
+        item.directory = path.parent().and_then(|dir| dir.metadata().ok()).map(|m| m.ino());
         item.path = path;
         item.edited = true;
         item.modified = modified;
@@ -342,7 +350,7 @@ impl Library {
             && let Some(offset) = entries.iter().position(|it| it.id() == self.items[0].id())
             && offset > 0
             && entries.len() >= self.items.len()
-            && entries[offset..].iter().zip(&self.items).all(|(a, b)| a.meta == b.meta && a.modified == b.modified)
+            && entries[offset..].iter().zip(&self.items).all(|(a, b)| a.meta == b.meta && a.modified == b.modified && a.directory == b.directory)
         {
             self.deferred = true;
             return;
@@ -353,9 +361,9 @@ impl Library {
                 let Some(id) = path.parent().and_then(Path::file_name).and_then(|v| v.to_str()) else { return true };
                 let old = self.items.iter().find(|it| it.id() == id);
                 let new = entries.iter().find(|it| it.id() == id);
-                !matches!((old, new), (Some(a),Some(b)) if a.path == b.path && a.modified == b.modified)
+                !matches!((old, new), (Some(a),Some(b)) if a.path == b.path && a.modified == b.modified && a.directory == b.directory)
             };
-            self.images.get_mut().retain(|(path, image)| {
+            self.images.get_mut().retain(|(path, _, image)| {
                 if path.ends_with("render.png") && stale(path) {
                     cache.evict(image.id());
                     return false;
@@ -612,8 +620,9 @@ impl Window {
                         }
                         let id: Arc<str> = field(&meta, "id").into();
                         let dir = root.join(id.as_ref());
+                        let directory = dir.metadata().ok().map(|info| info.ino());
                         let render = dir.join("render.png");
-                        let edited = meta["edited"] == true || dir.join("edit.json").is_file();
+                        let edited = meta["edited"] == true || dir.join("edit.json").is_file() || dir.join("edit-history.json").is_file();
                         if edited && !render.is_file() && meta["kind"] != "video" {
                             let _ = ask(json!({"ask":"render","id":meta["id"]}));
                         }
@@ -642,7 +651,7 @@ impl Window {
                         };
                         let modified = if edited { stamp(&path) } else { None };
                         let animated = !edited && meta["kind"] != "video" && moving(Path::new(field(&meta, "original")));
-                        Some(Item { id, meta, edited, animated, modified, path, day: String::new(), time: String::new(), duration })
+                        Some(Item { id, meta, edited, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
                     })
                     .collect())
             },
@@ -679,6 +688,23 @@ impl Window {
         self.go("Editor")
     }
 }
+pub(crate) fn display_text(value: &str) -> String {
+    use std::fmt::Write;
+    let mut shown = String::new();
+    for (i, ch) in value.chars().enumerate() {
+        if i == 256 {
+            shown.push('…');
+            break;
+        }
+        if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            let _ = write!(shown, "\\u{:04x}", ch as u32);
+        } else {
+            shown.push(ch);
+        }
+    }
+    shown
+}
+
 pub fn name(v: &Value) -> &str {
     let filename = field(v, "name");
     let id = field(v, "id");
@@ -745,7 +771,7 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
     } else {
         button(k, "edit", "Edit", true, |s, _| s.go("Editor"))
     };
-    let mut pane = scroll("details").w_full().gap(16.).child(k.label(name(v), k.ink, 16., 500.).wrap());
+    let mut pane = scroll("details").w_full().gap(16.).child(k.label(&display_text(name(v)), k.ink, 16., 500.).wrap());
     pane = details::form(l, v, k, pane);
     if l.draft.is_some() {
         return panel.child(pane);
@@ -765,7 +791,7 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
     ] {
         if !item.is_empty() && !(title == "File name" && item == name(v)) {
-            pane = pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(k.label(&item, k.ink, 13., 400.).wrap()))
+            pane = pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(k.label(&display_text(&item), k.ink, 13., 400.).wrap()))
         }
     }
     panel.child(action.w_full()).child(pane)
@@ -785,15 +811,18 @@ impl Library {
         } else {
             &item.path
         };
+        self.image(cache, item, path, 260)
+    }
+    fn image(&self, cache: &ImageCache, item: &Item, path: &Path, size: u16) -> Image {
         let mut images = self.images.borrow_mut();
-        if let Some(i) = images.iter().position(|(p, _)| p.as_os_str() == path.as_os_str()) {
+        if let Some(i) = images.iter().position(|(p, px, _)| *px == size && p.as_os_str() == path.as_os_str()) {
             let found = images.remove(i).unwrap();
             images.push_front(found);
         } else {
-            images.push_front((path.to_owned(), item.image(cache, path, 260.)));
+            images.push_front((path.to_owned(), size, item.image(cache, path, f32::from(size))));
             images.truncate(64);
         }
-        images[0].1.clone()
+        images[0].2.clone()
     }
     pub fn poster(&self, cache: &ImageCache) -> Option<Image> {
         let id = field(self.picture()?, "id");
@@ -834,16 +863,7 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
         let full = item.image(cache, &path, 1280.);
         full.warm();
         thumb.warm();
-        let shown = if field(&item.meta, "match_directory").is_empty()
-            && !thumb.is_resident()
-            && thumb.error().is_none()
-            && let Some(old) = preview.as_ref()
-        {
-            old.shown.clone()
-        } else {
-            thumb.clone()
-        };
-        *preview = Some(Preview { path, full, shown, thumb })
+        *preview = Some(Preview { path, full, shown: thumb.clone(), thumb })
     }
     let p = preview.as_mut().unwrap();
     p.advance();
@@ -880,7 +900,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let id = item.id();
     let selected = s.library.picks.contains(id);
     let current = item.current();
-    let title = if current { name(v) } else { id };
+    let title = display_text(if current { name(v) } else { id });
     let drag_id = item.id.clone();
     let open_id = item.id.clone();
     let (key_id, toggle_id, range_id, menu_id, select_id, details_id) =
@@ -962,7 +982,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let location = field(&s.library.prefs, "library_title");
     let above = location == "above";
     let offset = if above { 28_f32.max(k.field_height() - 4.) } else { 0. };
-    let mut caption = row().w_full().px(3.).min_h(28.).center_y().gap(5.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.).grow(1.));
+    let mut caption = row().w_full().px(3.).min_h(28.).center_y().gap(5.).child(k.label(&title, k.ink, 13., 500.).truncate().min_w(0.).grow(1.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited").help("Edited"))
     }
@@ -1346,7 +1366,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 "app" => "App",
                 _ => "Name",
             };
-            let text = text.trim_matches('"');
+            let text = display_text(text.trim_matches('"'));
             popup = popup.child(
                 ui::control(k, &format!("complete-{i}"), &format!("{text}, {category}"), move |s, tx| {
                     s.library.query = TextEdit::new(&value);
@@ -1358,7 +1378,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .px(8.)
                 .justify_start()
                 .gap(6.)
-                .child(k.label(text, k.ink, 13., 500.).truncate().min_w(0.).grow(1.))
+                .child(k.label(&text, k.ink, 13., 500.).truncate().min_w(0.).grow(1.))
                 .child(k.label(category, k.soft, 12., 400.)),
             );
         }
@@ -1391,10 +1411,10 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 }
             });
         for (j, option) in std::iter::once(String::new()).chain(l.choices[i].iter().cloned()).enumerate() {
-            let text = if j == 0 { "All" } else { &option.clone() };
+            let text = if j == 0 { "All".into() } else { display_text(&option) };
             let active = l.filters[i] == option;
             choices = choices.child(
-                ui::control(k, &format!("choice-{j}"), text, move |s, tx| {
+                ui::control(k, &format!("choice-{j}"), &text, move |s, tx| {
                     s.library.filters[i] = option.clone();
                     s.library.menu = None;
                     s.library.filter();
@@ -1407,7 +1427,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .focus_fill(k.focus.alpha(0.14))
                 .press_on_return()
                 .a11y_selected(active)
-                .child(k.label(text, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate().a11y_hidden()),
+                .child(k.label(&text, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate().a11y_hidden()),
             );
         }
         page = page.child(choices)

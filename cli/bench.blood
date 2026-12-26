@@ -22,6 +22,7 @@ priv struct Counters {
     interrupt_wakes: u64
     package_wakes: u64
     footprint_bytes: u64
+    open_files: u64 = 0
     load: f64
 }
 

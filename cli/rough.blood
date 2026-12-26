@@ -142,12 +142,8 @@ priv fn Rough.inspect(mut r: Rough) needs { World } fails { BenchError, std.sys.
         require_rough(uploads.len() == r.uploads + 1, "The receipt count disagrees with the mock uploads.")?
     }
     let sample = std.json.decode<Counters>(r.call(r#"{"ask":"bench"}"#)?) ?? { fail BenchError { message: "Missing counters." } }
-    let ls = process_result("/usr/sbin/lsof", ["-nP", "-a", "-p", "${r.pid}", "-Ff"])?
-    let files: u64 = 0
-    for line in ls.stdout.lines() {
-        if line.starts_with("f") && line.len() > 1 && line.byte(1) >= '0' && line.byte(1) <= '9' { files += 1 }
-    }
-    require_rough(ls.status is .Code { code: 0 } && sample.pid == r.pid && files > 0 && sample.footprint_bytes > 0, "Missing resident measurements.")?
+    let files = sample.open_files
+    require_rough(sample.pid == r.pid && files > 0 && sample.footprint_bytes > 0, "Missing resident measurements.")?
     if r.batches == 1 { r.low = sample.footprint_bytes; r.files = files }
     r.last_bytes = sample.footprint_bytes
     r.last_files = files

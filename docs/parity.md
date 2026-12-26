@@ -123,7 +123,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | External executable | Access | `workflow check NAME FILE` recognized the program step and reported `allowed:false`. Running an external executable needs approval for the exact workflow. |
 | Argument list | Access | `workflow check` accepted the argument array for a fixture program. Actual argument delivery needs a run of that approved workflow. |
 | Input path | Access | `workflow check` accepted the `%input` argument. Run the approved program to verify the path to the flattened file it receives. |
-| Output extension | Gap | A program step takes the executable, arguments, input and timeout. Use a separate export step to choose the file extension. |
+| Output extension | Ran | `workflow run NAME FILE` used an approved program with `output_extension: jpg` and `%output`. `workflow runs RUN` showed the derived JPEG and the next steps read 160 × 120 and saved it. |
 | Hide console window | Windows | Win32 process visibility flags apply to Windows executables. |
 | Copy file path | Ran | `copy path FILE --pasteboard NAME` and `copy folder FILE --pasteboard NAME`. Read back both paths with `clipboard read --pasteboard NAME`. |
 | Copy containing folder | Ran | `copy path FILE --pasteboard NAME` and `copy folder FILE --pasteboard NAME`. Read back both paths with `clipboard read --pasteboard NAME`. |
@@ -149,7 +149,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Flattened backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Inspect backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Preview restore | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
-| Goal-based after-capture chooser | Gap | No equivalent per-user choices established. |
+| Goal-based after-capture chooser | Pending | `capture region X Y W H --from FILE` returned a goal run with the setting on. `shot FILE --page workflows --do 'press goal-keep'` saved that capture. Send reached the loopback host and showed the after-send choices. Check chooser presentation and focus on the installed capture shortcut. |
 | Animated thumbnails across all previews | Ran | `settings set library_animation true` and headless shots of a ten-frame GIF at 1.3 and 1.8 s changed the tile. With `--prefer reduce-motion` both shots had identical bytes. |
 | Task display modes | Ran | `shot --do "press show-list"` switched six example pictures to rows. Both views rendered at 720 and 1120 points in both themes. |
 | Preview placement | Gap | No equivalent per-user choices established. |
@@ -943,9 +943,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Ctrl+minus to shrink | Ran | The installed editor accepted `window key cmd+-` and zoomed down. |
 | Ctrl+0 reset | Ran | The installed editor's `window key cmd+0` restored Fit. |
 | Ctrl+Alt+0 fit | Ran | Fit is the installed editor's `cmd+0` action. The accessibility tree read Fit after invoking it. |
-| Enter to continue | Gap | Return confirms an area. Shatter's workflows do not implement the legacy per-step continuation screen. |
-| Space or secondary click to skip | Gap | There is no skip action in a running workflow. A step may declare a condition in its saved workflow. |
-| Escape to stop workflow | Gap | Escape canceled the selection window. Running workflows have no Escape-to-stop action. |
+| Enter to continue | Ran | `workflow next RUN` and `shot FILE --page workflows --do 'key return'` completed the waiting step and reached the next prompt. |
+| Space or secondary click to skip | Ran | `workflow skip RUN` and offscreen `shot --do 'key space'` and `shot --do 'click 555 150 right'` each advanced with the skipped step unchanged. |
+| Escape to stop workflow | Ran | `workflow stop RUN` and offscreen `shot --do 'key escape'` stopped at the waiting step and preserved earlier tags. A command stop also ended the running program and its child. |
 | Ctrl+S write | Ran | `save latest --folder DIR --pattern '%yy-%i{4}'` and `export latest --out FILE.png` wrote new files. |
 | Ctrl+Shift+S choose path | Ran | `save latest --folder DIR --pattern '%yy-%i{4}'` and `export latest --out FILE.png` wrote new files. |
 | Ctrl+C image | Ran | `clipboard write latest --pasteboard NAME` used an isolated board. |

@@ -20,7 +20,7 @@ priv fn agent_plist(label: str, exe: str, root: str, dev: bool) -> str {
 <plist version="1.0"><dict>
 <key>Label</key><string>$label</string>
 <key>ProgramArguments</key><array><string>${xml(exe)}</string><string>serve</string></array>
-<key>EnvironmentVariables</key><dict><key>SHATTER_HOME</key><string>${xml(root)}</string>$dev_env</dict>
+<key>EnvironmentVariables</key><dict><key>BLOOD_THREADS</key><string>14</string><key>SHATTER_HOME</key><string>${xml(root)}</string>$dev_env</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ProcessType</key><string>Interactive</string>

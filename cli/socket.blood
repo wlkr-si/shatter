@@ -62,8 +62,14 @@ priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatte
             std.sys.Net.set_nonblocking(fd, true)?
             let line = receive(fd, 3_000_000_000)?
             if line.is_empty() { continue }
-            let status = shatter.text(line, "ask") == "status"
-            if !status { let _ = active.fetch_add(1, .SeqCst) }
+            let name = shatter.text(line, "ask")
+            let status = name == "status"
+            let quick = name.starts_with("window.") || name == "overlay.act" || name == "record.stop" || name == "record.pause" || name == "scroll.stop" || name == "share.cancel"
+            if !status && active.fetch_add(1, .SeqCst) >= 8 && !quick {
+                let _ = active.fetch_sub(1, .SeqCst)
+                let _ = send(fd, shatter.refuse("busy", "Eight requests are in progress. Try again shortly."))?
+                continue
+            }
             defer { if !status { let _ = active.fetch_sub(1, .SeqCst) } }
             let reply = shatter.engine.answer(line)
             if status {
@@ -103,19 +109,15 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     shatter.engine.note("start", "ok")
     let env = std.sys.Env.snapshot()
     let active = std.sync.Atomic.new<u64>(0)
-    provide { std.sys.Env.Fixed(move env) } { scope {
-        let queue = fork { events() }
-        let first = fork { worker(listener, active) }
-        let second = fork { worker(listener, active) }
-        let third = fork { worker(listener, active) }
-        let fourth = fork { worker(listener, active) }
-        shatter.native.Apple.run()
-        first.join_ok()
-        second.join_ok()
-        third.join_ok()
-        fourth.join_ok()
-        queue.join_ok()
-    }
+    provide { std.sys.Env.Fixed(move env) } {
+        scope {
+            let queue = fork { events() }
+            let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for _ in 0..12u64 { workers.push_linear(fork { worker(listener, active) }) }
+            shatter.native.Apple.run()
+            Vec.drain_with(move workers) { move task => task.join_ok() }
+            queue.join_ok()
+        }
     }
     0
 }

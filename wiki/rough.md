@@ -10,10 +10,10 @@ tools/mock-host
 Leave the host running. In another shell, use its printed port and an existing short local directory with at least 60 GiB free.
 
 ```sh
-BLOOD_THREADS=1 nice -n 15 tools/dev rough --scratch "$scratch" --mock-port "$port" --seed 2201 --seconds 300 --json >"$scratch/result.json" 2>"$scratch/batches.log"
+BLOOD_THREADS=1 nice -n 15 tools/dev rough --files-only --scratch "$scratch" --mock-port "$port" --seed 2201 --seconds 300 --json >"$scratch/result.json" 2>"$scratch/batches.log"
 ```
 
-Use 10800 seconds for three hours. Without a port the driver skips real uploads. It prints the seed and temporary directory to standard error before startup and writes a measurement after each batch. A completed run removes its own directory after shutdown. A failed run keeps it for diagnosis. Stop the mock host when finished.
+With `--files-only` the driver skips four desktop metadata queries (`windows`, `window.inspect`, `pointer` and `displays`). The final counts distinguish those omissions. Neither mode captures the live screen. Use 10800 seconds for three hours. Without a port the driver skips real uploads. It prints the seed and temporary directory to standard error before startup and writes a measurement after each batch. A completed run removes its own directory after shutdown. A failed run keeps it for diagnosis. Stop the mock host when finished.
 
 ## What the numbers cover
 

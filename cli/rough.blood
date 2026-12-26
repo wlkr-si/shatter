@@ -9,6 +9,7 @@ priv struct Rough {
     seed: u64
     seconds: u64
     port: u64
+    files_only: bool
     pid: u64 = 0
     batches: u64 = 0
     requests: u64 = 0
@@ -162,6 +163,13 @@ priv fn Rough.exercise(mut r: Rough, n: u64) needs { World } fails { BenchError 
     let _ = r.call("{\"ask\":\"pin.close\",\"id\":$key}")?
     let _ = r.call("{\"ask\":\"overlay.open\",\"path\":$picture,\"front\":false}")?
     let _ = r.call("{\"ask\":\"overlay.act\",\"action\":\"move\",\"x\":${n%200},\"y\":36}")?
+    if r.batches % 32 == 1 {
+        let invalid = r#"{"ask":"native","op":"overlay.act","input":{"groups":[{}]}}"#
+        let reply = talk("${r.root}/run/shatter.sock", invalid, 3000000000)
+        require_rough(shatter.reply_text(reply, "code") == "usage", "An incomplete overlay group must return usage.")?
+        r.requests += 1
+        r.refused += 1
+    }
     let _ = r.call(r#"{"ask":"overlay.close"}"#)?
     let sock = "${r.root}/run/shatter.sock"
     let req = "{\"ask\":\"image.info\",\"path\":$picture}"
@@ -183,6 +191,10 @@ priv fn Rough.drive(mut r: Rough) -> str needs { World } fails { BenchError, std
     r.start("up")?
     let _ = r.call("{\"ask\":\"settings.apply\",\"values\":{\"toast\":false,\"sound\":false,\"copy_after_capture\":false,\"save_after_capture\":false,\"save_folder\":${shatter.quote(r.dir)}}}")?
     let names = shatter.rough_names(r.call(r#"{"ask":"describe"}"#)?)
+    let total = names.len()
+    if r.files_only {
+        names.retain({ name => name != "windows" && name != "window.inspect" && name != "pointer" && name != "displays" })
+    }
     require_rough(!names.is_empty(), "The command catalog was empty.")?
     let check = shatter.RoughFiles { dir: r.dir.clone(), capture: "", movie: "", movie_id: "" }
     for name in names {
@@ -233,7 +245,7 @@ priv fn Rough.drive(mut r: Rough) -> str needs { World } fails { BenchError, std
         let now = std.sys.Clock.now()
         if now < stop { std.time.sleep(std.time.millis(std.num.min(3000u64, (stop-now)/1000000 + 1).to_i64())) }
     }
-    "{\"seed\":${r.seed},\"seconds\":${(std.sys.Clock.now()-start)/1000000000},\"batches\":${r.batches},\"requests\":${r.requests},\"refused\":${r.refused},\"restarts\":${r.restarts},\"killed\":${r.killed},\"cases\":${r.cases},\"catalog\":${names.len()},\"uploads\":${r.uploads},\"last_bytes\":${r.last_bytes},\"last_files\":${r.last_files},\"first_bytes\":${r.low},\"peak_bytes\":${r.high},\"first_files\":${r.files},\"peak_files\":${r.peak},\"changed\":false}"
+    "{\"seed\":${r.seed},\"seconds\":${(std.sys.Clock.now()-start)/1000000000},\"batches\":${r.batches},\"requests\":${r.requests},\"refused\":${r.refused},\"restarts\":${r.restarts},\"killed\":${r.killed},\"cases\":${r.cases},\"omitted\":${total-names.len()},\"catalog\":${names.len()},\"uploads\":${r.uploads},\"last_bytes\":${r.last_bytes},\"last_files\":${r.last_files},\"first_bytes\":${r.low},\"peak_bytes\":${r.high},\"first_files\":${r.files},\"peak_files\":${r.peak},\"changed\":false}"
 }
 
 priv fn Rough.session(mut r: Rough) -> str needs { World } fails { BenchError } {
@@ -248,8 +260,10 @@ priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { Benc
     let seed = std.sys.Clock.now() % 2147483647
     let scratch = "/tmp"
     let port: u64 = 0
+    let files_only = false
     let i: u64 = 1
     while i < args.len() {
+        if args[i] == "--files-only" { files_only = true; i += 1; continue }
         let value = args.get(i+1) ?? ""
         if value.is_empty() { return usage("Supply a value for ${args[i]}.") }
         match args[i] {
@@ -262,7 +276,7 @@ priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { Benc
         i += 2
     }
     if seconds == 0 || seconds > 86400 || port > 65535 || (port > 0 && port < 1024) { return usage("Choose 1–86400 seconds and an unprivileged mock port.") }
-    if dry { return "{\"seed\":$seed,\"seconds\":$seconds,\"changed\":false,\"dry\":true}" }
+    if dry { return "{\"seed\":$seed,\"seconds\":$seconds,\"files_only\":$files_only,\"changed\":false,\"dry\":true}" }
     let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
     if !shatter.engine.dev() || exe.starts_with("/Applications/") || !exe.ends_with("/build/Shatter.app/Contents/MacOS/Shatter") {
         return shatter.refuse("refused", "Run rough through tools/dev in a signed development build.")
@@ -274,7 +288,7 @@ priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { Benc
     let root = "$dir/home"
     if shatter.guarded_path(base) || root.len() > 83 { return usage("Choose a shorter local scratch path.") }
     let contents = std.path.parent(std.path.parent(exe) ?? "") ?? ""
-    let r = Rough { exe, root, tag, picture: "$dir/sample.png", dir: dir.clone(), seed, seconds, port }
+    let r = Rough { exe, root, tag, picture: "$dir/sample.png", dir: dir.clone(), seed, seconds, port, files_only }
     std.sys.Fs.create_dir_mode(dir, 448)?
     std.sys.Stdio.eprintln("rough seed=$seed seconds=$seconds directory=$dir")
     let _ = std.sys.Fs.copy_file("$contents/Resources/dashboard.png", r.picture)?

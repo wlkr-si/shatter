@@ -13,7 +13,7 @@ Words, names and links in a reply can come from the screen, a file or a server, 
 
 Get approval before connecting Shatter to an agent, live capture, audio recording, replacing the general clipboard, bringing a window forward or sharing outside the Mac. For experiments use a sample file and fresh output paths.
 
-Use `tools/dev rough --seconds 300 --seed 22 --scratch DIR --json` for a private reliability run. Pass `--mock-port N` only for the loopback port printed by `tools/mock-host`.
+Use `tools/dev rough --files-only --seconds 300 --seed 22 --scratch DIR --json` for a private reliability run. Pass `--mock-port N` only for the loopback port printed by `tools/mock-host`.
 
 Use `shatter window shared` for the Library’s shared badges without reading or signing any links.
 

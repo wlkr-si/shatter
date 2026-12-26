@@ -237,7 +237,7 @@ priv fn matches_command(item: Command, topic: str) -> bool {
 pub fn describe_topic(topic: str) -> str {
     let items = commands().filter { item => matches_command(item, topic) }
     if topic == "rough" {
-        items.push(entry("rough [--seconds N] [--seed N] [--scratch DIR] [--mock-port N]", "", "Exercise a fresh development resident on generated files.", true))
+        items.push(entry("rough [--files-only] [--seconds N] [--seed N] [--scratch DIR] [--mock-port N]", "", "Exercise a fresh development resident on generated files.", true))
     }
     if topic == "bench" {
         items.push(entry("bench [--live] [--window] [--library] [--load] [--idle] [--runs N] [--scratch DIR]", "bench", "Time a temporary library. The request reads resident resource counters.", true))

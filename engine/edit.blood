@@ -12,23 +12,7 @@ priv fn edit_snapshot(path: str, stack: str, history: bool) -> (str, str) needs 
 
 priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool) -> str needs { World } {
     let options = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"frame\":${!exclusive && format == "bgra"}"
-    if doc.effects.is_empty() {
-        return shatter.native.call("render", "{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(doc)},$options}")
-    }
-    let file = "${home()}/run/edit-${std.sys.Clock.now()}"
-    let first = "$file-crop.png"
-    let second = "$file-effects.png"
-    defer {
-        std.sys.Fs.remove(first) ?? ()
-        std.sys.Fs.remove(second) ?? ()
-    }
-    let base = shatter.EditDocument { marks: doc.marks.clone(), crop: doc.crop.clone() }
-    let crop = shatter.native.call("render", "{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(base)},\"out\":${shatter.quote(first)}}")
-    if !shatter.text(crop, "error").is_empty() { return crop }
-    let effects = shatter.native.call("effects.apply", "{\"path\":${shatter.quote(first)},\"out\":${shatter.quote(second)},\"effects\":${std.json.encode(doc.effects)}}")
-    if !shatter.text(effects, "error").is_empty() { return effects }
-    let back = shatter.EditDocument { backdrop: doc.backdrop.clone() }
-    shatter.native.call("render", "{\"path\":${shatter.quote(second)},\"edit\":${std.json.encode(back)},$options}")
+    shatter.native.call("render", "{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(doc)},$options}")
 }
 
 priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture) needs { World } fails { shatter.EditError } {
@@ -46,6 +30,8 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
 }
 
 priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, keep: bool) -> str needs { World } fails { std.sys.IoError } {
+    let effects_problem = effect_assets(mut doc.effects, dir, keep)?
+    if !effects_problem.is_empty() { return effects_problem }
     for m in mut doc.marks {
         if shatter.mark_text(m, "kind") != "image" { continue }
         let source = shatter.mark_text(m, "path")
@@ -155,7 +141,14 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     let before = std.json.encode(doc)
     if action != "show" {
-        shatter.edit_action(mut doc, mut history, action, request)?
+        if action == "effects" {
+            let .Ok(added) = try std.json.decode<Vec<Map<str, std.json.Value>>>(std.json.encode(shatter.field(request, "effects"))) else {
+                return shatter.refuse("usage", "Give a JSON array of effects.")
+            }
+            for effect in added { doc.effects.push(effect.clone()) }
+        } else {
+            shatter.edit_action(mut doc, mut history, action, request)?
+        }
         prepare_edit(mut doc, mut history, item)?
         let problem = edit_assets(mut doc, dir, !dry)?
         if !problem.is_empty() { return problem }

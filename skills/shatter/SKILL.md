@@ -89,4 +89,6 @@ Use `import FILE --workflow NAME` to run steps after ingest. Use `watch add DIR 
 
 Use `effects list --json` for effect settings, `effects preview FILE --effects '[{"kind":"border","size":12}]' --out preview.png` to review, and `effects apply FILE --effects FILE.json --out finished.png` to render an ordered sequence. `effects sheet FILE --out sheet.png` shows all effects on one picture. Output paths must be new PNG files.
 
+Save or update a named sequence with `effects preset save Finish --effects FILE.json`, copy it with `effects preset save FinishCopy --preset Finish`, and inspect it with `effects preset list` or `effects preset show Finish`. Pass `--preset Finish` to preview or apply. Use `effects add ID --preset Finish` to append to a capture's edit as one undoable change. The request `{"ask":"effect.add","preset":"Finish"}` works as a workflow step before save or share.
+
 Screenshots save to save_folder and copy by default. Change save_after_capture and copy_after_capture independently with settings set. Select `settings set default_workflow Demo` to replace both actions on ordinary screenshots and hotkeys. Only its steps run on the new picture. Clear it with `settings set default_workflow ''`. Explicit capture output flags override defaults. A workflow shortcut uses its capture configuration or the latest picture when it has none.

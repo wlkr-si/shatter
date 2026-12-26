@@ -16,6 +16,10 @@
 
 All positions are pixels of the original, origin at the top left, so cropping never moves a mark. `marks` draw in order, first at the bottom. Then `crop`, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
 
+Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.
+
+Use `effects add ID --preset NAME` to append a saved sequence in one undoable edit. Inline JSON works with `--effects`. When an effect reads an image through `path`, Shatter copies it into the capture for saved edits and into its effects folder for presets. Previews can use the original asset. Workflows can append effects with a step such as `{"ask":"effect.add","preset":"Finish"}` before saving or sharing.
+
 Sizes left out are chosen from the picture: `unit = max(2, round(min(w, h) / 200))`, line width `unit`, text size `7 * unit`. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels.
 
 Every mark has `id` and `kind`, and may have `color` (`#RRGGBB` or `#RRGGBBAA`, default `#FF3B30`), `opacity` 0 to 1, `rotate` degrees, `shadow` true or false (default true for arrow, line, shapes, text and step), `locked` and `hidden`.

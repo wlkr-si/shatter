@@ -11,12 +11,11 @@ pub fn check_effects(effects: Vec<Map<str, std.json.Value>>) -> str needs { Worl
 }
 
 pub fn effect_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path.") }
-    let resolved = std.sys.Fs.resolve(path)?
-    if shatter.guarded_path(path) || shatter.guarded_path(resolved) {
+    if !path.starts_with("/") || path.contains("\0") { return shatter.refuse("usage", "Give an absolute picture path.") }
+    if shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path)?) {
         return shatter.refuse("refused", "Use the Shatter command to pick files in this folder.")
     }
-    if !(std.sys.Fs.lstat(resolved)?.kind is .File) { return shatter.refuse("refused", "Choose a regular picture file.") }
+    if !(std.sys.Fs.lstat(std.sys.Fs.resolve(path)?)?.kind is .File) { return shatter.refuse("refused", "Choose a regular picture file.") }
     ""
 }
 
@@ -31,6 +30,94 @@ priv fn effect_source(request: str) -> str needs { World } {
     "{\"path\":${shatter.quote(shatter.text(item, "original"))}}"
 }
 
+pub fn effect_assets(mut effects: Vec<Map<str, std.json.Value>>, dir: str, keep: bool) -> str needs { World } fails { std.sys.IoError } {
+    let problem = check_effects(effects)
+    if !problem.is_empty() { return problem }
+    for effect in mut effects {
+        if !effect.contains("path") { continue }
+        let path = (effect.lookup("path") ?? .Null).as_str() ?? ""
+        let problem = effect_file(path)?
+        if !problem.is_empty() { return problem }
+        let source = std.sys.Fs.resolve(path)?
+        if keep && !source.starts_with("$dir/asset-") {
+            let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
+            if !shatter.text(info, "error").is_empty() { return info }
+            let data = std.sys.Fs.read_regular_bounded(source, 67_108_864)?
+            let hash = std.enc.hex_32(std.hash.blake3(data.view_of()))
+            let stored = "$dir/asset-$hash"
+            if !std.sys.Fs.exists(stored)? { std.sys.Fs.write_atomic(stored, data.view_of())? }
+            source = stored
+        }
+        effect.insert("path", .Str { value: source })
+    }
+    ""
+}
+
+priv fn preset_dir() -> str needs { std.sys.Env } { "${home()}/effects" }
+
+priv fn preset_name(name: str) -> bool { shatter.workflow_name(name) }
+
+priv fn preset_show(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if !preset_name(name) { return shatter.refuse("usage", "Use a preset name of up to 80 bytes without path separators.") }
+    let path = "${preset_dir()}/$name.json"
+    if !std.sys.Fs.exists(path)? { return shatter.refuse("not-found", "No effect preset named '$name'. Run shatter effects preset list.") }
+    let doc = read_json(path)?
+    if !shatter.field(doc, "effects").is_array() { return shatter.refuse("failed", "Could not read the preset effects.") }
+    doc
+}
+
+priv fn effect_sequence(request: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let preset = shatter.field(request, "preset")
+    let effects = shatter.field(request, "effects")
+    if !preset.is_null() {
+        if !effects.is_null() { return shatter.refuse("usage", "Choose one of effects or preset.") }
+        return preset_show(preset.as_str() ?? "")?
+    }
+    if !effects.is_array() { return shatter.refuse("usage", "Give an ordered JSON array of effects or a named preset.") }
+    "{\"effects\":${std.json.encode(effects)}}"
+}
+
+priv fn preset_save(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let name = shatter.text(request, "name")
+    if !preset_name(name) { return shatter.refuse("usage", "Use a preset name of up to 80 bytes without path separators.") }
+    let sequence = effect_sequence(request)?
+    if !shatter.text(sequence, "error").is_empty() { return sequence }
+    let .Ok(effects) = try std.json.decode<Vec<Map<str, std.json.Value>>>(std.json.encode(shatter.field(sequence, "effects"))) else {
+        return shatter.refuse("usage", "Give each effect as a JSON object.")
+    }
+    let dry = shatter.flag(request, "dry")
+    let dir = preset_dir()
+    let problem = effect_assets(mut effects, dir, !dry)?
+    if !problem.is_empty() { return problem }
+    let doc = "{\"name\":${shatter.quote(name)},\"effects\":${std.json.encode(effects)}}"
+    if dry { return shatter.put(shatter.put(doc, "changed", "false"), "dry", "true") }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let path = "$dir/$name.json"
+    let old = if std.sys.Fs.exists(path)? { read_json(path)? } else { "" }
+    let changed = old != doc
+    if changed { std.sys.Fs.write_atomic(path, doc)? }
+    shatter.put(doc, "changed", "$changed")
+}
+
+priv fn presets() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(preset_dir())? {
+        if !(entry.kind is .File) || !entry.name.ends_with(".json") { continue }
+        let name = entry.name[0..entry.name.len() - 5].clone()
+        if preset_name(name) { names.push(name.clone()) }
+    }
+    names.sort()
+    "{\"items\":${std.json.encode(names)}}"
+}
+
+priv fn effect_add(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let sequence = effect_sequence(request)?
+    if !shatter.text(sequence, "error").is_empty() { return sequence }
+    let req = shatter.put(request, "effects", std.json.encode(shatter.field(sequence, "effects")))
+    edit(shatter.put(req, "ask", "\"edit.effects\""))
+}
+
 priv fn effects_execute(name: str, request: str) -> str needs { World } fails { std.sys.IoError } {
     let source = effect_source(request)
     if !shatter.text(source, "error").is_empty() { return source }
@@ -38,40 +125,40 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     let problem = effect_file(path)?
     if !problem.is_empty() { return problem }
     let out = shatter.text(request, "out")
-    if !out.starts_with("/") || !std.text.lower(out).ends_with(".png") { return shatter.refuse("usage", "Give an absolute output path ending in .png.") }
-    let resolved = std.sys.Fs.resolve(out)?
-    if shatter.guarded_path(out) || shatter.guarded_path(resolved) {
+    if !out.starts_with("/") || out.contains("\0") || !std.text.lower(out).ends_with(".png") { return shatter.refuse("usage", "Give an absolute output path ending in .png.") }
+    if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) {
         return shatter.refuse("refused", "Use the Shatter command to write to this folder.")
     }
     if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
-    let effect_json = std.json.encode(shatter.field(request, "effects"))
+    let effect_json = "[]"
     if name != "effects.sheet" {
-        let .Ok(effects) = try std.json.decode<Vec<Map<str, std.json.Value>>>(effect_json) else {
-            return shatter.refuse("usage", "Give an ordered JSON array of effects.")
+        let sequence = effect_sequence(request)?
+        if !shatter.text(sequence, "error").is_empty() { return sequence }
+        let .Ok(effects) = try std.json.decode<Vec<Map<str, std.json.Value>>>(std.json.encode(shatter.field(sequence, "effects"))) else {
+            return shatter.refuse("usage", "Give each effect as a JSON object.")
         }
-        let problem = check_effects(effects)
+        let problem = effect_assets(mut effects, "", false)?
         if !problem.is_empty() { return problem }
-        for effect in effects {
-            if effect.contains("path") {
-                let asset = (effect.lookup("path") ?? .Null).as_str() ?? ""
-                let problem = effect_file(asset)?
-                if !problem.is_empty() { return problem }
-            }
-        }
+        effect_json = std.json.encode(effects)
     }
     if shatter.flag(request, "dry") {
         return "{\"path\":${shatter.quote(out)},\"changed\":false,\"dry\":true}"
     }
     let op = if name == "effects.sheet" { "effects.sheet" } else { "effects.apply" }
-    shatter.native.call(op, "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"effects\":$effect_json}")
+    let source_path = std.sys.Fs.resolve(path)?
+    shatter.native.call(op, "{\"path\":${shatter.quote(source_path)},\"out\":${shatter.quote(out)},\"effects\":$effect_json}")
 }
 
 pub fn effects(name: str, request: str) -> str needs { World } {
-    match name {
-        "effects.list" => shatter.native.call(name, "{}"),
-        "effects.preview" | "effects.apply" | "effects.sheet" => try {
-            effects_execute(name, request)?
-        } catch { std.sys.IoError { kind, .. } => file_error(kind) },
-        _ => shatter.refuse("usage", "Run shatter describe for effects commands."),
-    }
+    try {
+        match name {
+            "effects.list" => shatter.native.call(name, "{}"),
+            "effects.preview" | "effects.apply" | "effects.sheet" => effects_execute(name, request)?,
+            "effects.preset.list" => presets()?,
+            "effects.preset.show" => preset_show(shatter.text(request, "name"))?,
+            "effects.preset.save" => preset_save(request)?,
+            "effect.add" => effect_add(request)?,
+            _ => shatter.refuse("usage", "Run shatter describe for effects commands."),
+        }
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }

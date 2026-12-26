@@ -28,31 +28,52 @@ priv fn effect_paths(value: str) -> str needs { std.sys.Env } {
     std.json.encode(next)
 }
 
-pub fn effects_command(args: Vec<str>, dry: bool) -> str needs { World } {
-    let verb = args.get(1) ?? "list"
-    let count = args.len()
-    if verb == "list" && count <= 2 { return ask("{\"ask\":\"effects.list\"}") }
-    if (verb != "apply" && verb != "preview" && verb != "sheet") || count < 3 {
-        return usage("Use effects list, effects sheet FILE --out PNG, or effects apply|preview FILE --effects JSON|FILE|- --out PNG.")
-    }
-    let source = args[2]
-    let key = if source == "latest" || shatter.capture_id(source) { "id" } else { "path" }
-    let value = if key == "id" { source.clone() } else { absolute(source) }
-    let req = "{\"ask\":\"effects.$verb\",\"$key\":${shatter.quote(value)},\"dry\":$dry}"
-    let i: u64 = 3
-    while i < count {
-        if i + 1 >= count { return usage("Give ${args[i]} a value.") }
+priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, allow_effects: bool) -> str needs { World } {
+    let req = base.clone()
+    let i = start
+    while i < args.len() {
+        if i + 1 >= args.len() { return usage("Give ${args[i]} a value.") }
         let value = args[i + 1]
         match args[i] {
-            "--out" => { req = shatter.put(req, "out", shatter.quote(absolute(value))) }
-            "--effects" if verb != "sheet" => {
+            "--out" if allow_out => { req = shatter.put(req, "out", shatter.quote(absolute(value))) }
+            "--effects" if allow_effects => {
                 let effect = effect_paths(effect_input(value))
                 if effect.is_empty() { return usage("Give --effects a JSON array, a readable JSON file or - for standard input.") }
                 req = shatter.put(req, "effects", effect)
             }
-            _ => return usage("Use --out PNG and --effects JSON|FILE|-." ),
+            "--preset" if allow_effects => { req = shatter.put(req, "preset", shatter.quote(value)) }
+            _ => return usage("Check the effect options in shatter describe."),
         }
         i += 2
     }
     ask(req)
+}
+
+priv fn preset_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let verb = args.get(2) ?? "list"
+    if verb == "list" && args.len() <= 3 { return ask("{\"ask\":\"effects.preset.list\"}") }
+    let name = shatter.quote(args.get(3) ?? "")
+    let request = "{\"ask\":\"effects.preset.$verb\",\"name\":$name,\"dry\":$dry}"
+    match verb {
+        "show" if args.len() == 4 => ask(request),
+        "save" if args.len() > 4 => effect_options(args, 4, request, false, true),
+        _ => usage("Use effects preset list, effects preset show NAME, or effects preset save NAME --effects JSON|FILE|-."),
+    }
+}
+
+pub fn effects_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let verb = args.get(1) ?? "list"
+    if verb == "list" && args.len() <= 2 { return ask("{\"ask\":\"effects.list\"}") }
+    if verb == "preset" { return preset_command(args, dry) }
+    let source = args.get(2) ?? ""
+    if source.is_empty() { return usage("Give a picture path or capture ID. Run shatter describe for effect commands.") }
+    if verb == "add" {
+        let request = "{\"ask\":\"effect.add\",\"id\":${shatter.quote(source)},\"dry\":$dry}"
+        return effect_options(args, 3, request, false, true)
+    }
+    if verb != "apply" && verb != "preview" && verb != "sheet" { return usage("Run shatter describe for effect commands.") }
+    let key = if source == "latest" || shatter.capture_id(source) { "id" } else { "path" }
+    let value = if key == "id" { source.clone() } else { absolute(source) }
+    let req = "{\"ask\":\"effects.$verb\",\"$key\":${shatter.quote(value)},\"dry\":$dry}"
+    effect_options(args, 3, req, true, verb != "sheet")
 }

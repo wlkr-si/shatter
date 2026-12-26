@@ -43,7 +43,7 @@ static NSArray *Catalog(void) {
       E("grayscale", "color"),
       E("sepia", "color", N("amount", 0, 1, 0.85)),
       E("invert", "color"),
-      E("replace-color", "color", C("from", "#202840"), C("to", "#A62768"), N("tolerance", 0.01, 1, 0.17)),
+      E("replace-color", "color", C("source-color", "#202840"), C("target-color", "#A62768"), N("tolerance", 0.01, 1, 0.17)),
       E("blur", "filter", N("radius", 0, 100, 7)),
       E("color-depth", "filter", I("levels", 2, 256, 4)),
       E("edge-detection", "filter", N("intensity", 0, 10, 3)),
@@ -388,7 +388,7 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, NSEr
 }
 
 static CIImage *ReplaceColor(CIImage *image, NSDictionary *s) {
-  CIColor *from = Color(s[@"from"]), *to = Color(s[@"to"]);
+  CIColor *from = Color(s[@"source-color"]), *to = Color(s[@"target-color"]);
   CGFloat tolerance = [s[@"tolerance"] doubleValue];
   const NSUInteger side = 32;
   NSMutableData *cube = [NSMutableData dataWithLength:side * side * side * 4 * sizeof(float)];
@@ -607,14 +607,14 @@ static NSDictionary *Sheet(NSDictionary *input, NSError **error) {
   CGRect bounds = CGRectMake(0, 0, columns * (width + gap) + gap, rows * (height + gap) + gap);
   CGContextRef canvas = Canvas(bounds);
   if (!canvas) return nil;
-  CGContextSetRGBFillColor(canvas, 0.08, 0.1, 0.16, 1);
+  CGContextSetRGBFillColor(canvas, 0.004, 0.004, 0.004, 1);
   CGContextFillRect(canvas, bounds);
   for (NSUInteger i = 0; i < count; i++) {
     @autoreleasepool {
       CGFloat x = gap + (i % columns) * (width + gap);
       CGFloat y = bounds.size.height - gap - (i / columns) * (height + gap) - height;
       CGRect tile = CGRectMake(x, y, width, height);
-      CGContextSetRGBFillColor(canvas, 0.13, 0.16, 0.23, 1);
+      CGContextSetRGBFillColor(canvas, 0.039, 0.039, 0.039, 1);
       CGContextFillRect(canvas, tile);
       NSString *kind = i == 0 ? @"Original" : Catalog()[i - 1][@"kind"];
       NSMutableDictionary *effect = [@{@"kind":kind} mutableCopy];
@@ -626,10 +626,12 @@ static NSDictionary *Sheet(NSDictionary *input, NSError **error) {
         effect[@"height"] = @(MAX(1, floor(original.extent.size.height * 0.6)));
       } else if ([kind isEqual:@"background-image"] || [kind isEqual:@"watermark-image"]) {
         effect[@"path"] = input[@"path"];
-      } else if ([kind isEqual:@"auto-crop"] || [kind isEqual:@"background"]) {
-        image = [Shift(original, 35, 35) imageByCompositingOverImage:Flat([CIColor colorWithRed:0 green:0 blue:0 alpha:0],
-            CGRectInset(original.extent, -35, -35))];
-        image = Origin(image);
+      } else if ([kind isEqual:@"watermark-text"]) {
+        effect[@"color"] = @"#A3155F";
+      }
+      if ([@[@"auto-crop", @"background", @"background-image"] containsObject:kind]) {
+        CGRect backdrop = CGRectInset(original.extent, -35, -35);
+        image = Origin([original imageByCompositingOverImage:Flat([CIColor colorWithRed:0 green:0 blue:0 alpha:0], backdrop)]);
       }
       if (i) image = Pipeline(image, @[effect], error);
       CGImageRef pixels = image ? [Renderer() createCGImage:image fromRect:image.extent] : NULL;
@@ -641,6 +643,8 @@ static NSDictionary *Sheet(NSDictionary *input, NSError **error) {
       CGContextDrawImage(canvas, Inside(image.extent, CGRectMake(x + 8, y + 27, width - 16, height - 35), NO), pixels);
       CGImageRelease(pixels);
       Text(canvas, kind, x + 9, y + 8, 13, CIColor.whiteColor, 0);
+      NSString *dimensions = [NSString stringWithFormat:@"%.0f × %.0f", image.extent.size.width, image.extent.size.height];
+      Text(canvas, dimensions, x + 9, y + 8, 11, Color(@"#A0A0A0"), x + width - 9);
     }
   }
   CGImageRef pixels = CGBitmapContextCreateImage(canvas);

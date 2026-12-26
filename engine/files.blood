@@ -36,7 +36,7 @@ priv fn library_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 pub fn library() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    for folder in ["captures", "trash", "workflows", "uploaders"] { library_dir("${home()}/$folder")? }
+    for folder in ["captures", "trash", "workflows", "uploaders", "effects"] { library_dir("${home()}/$folder")? }
 }
 
 pub fn read_json(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {

@@ -39,7 +39,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `image.m` | `image.info` `image.convert` `image.thumb` `image.compare` `image.combine` `image.split` `clipboard.read` `clipboard.write` |
 | `overlay.m` | `overlay.open` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, event `overlay.done` |
 | `render.m` | `render` `render.kinds` |
-| `effects.m` | `effects.apply` `effects.list` |
+| `effects.m` | `effects.apply` `effects.list` `effects.sheet` |
 | `text.m` | `text.read` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.shot` `pin.close`, event `pin.closed` |
 | `record.m` | `record.start` `record.pause` `record.stop` `record.state` `video.info` `video.gif` `video.trim` `video.frame`, event `record.ended` |
@@ -65,7 +65,7 @@ captures/20261225-213012-4f2a/
   render.png     made from original and edit, safe to delete
   text.json      words with boxes, absent until read
   thumb.jpg
-workflows/  uploaders/  trash/
+workflows/  uploaders/  effects/  trash/
 run/shatter.sock  run/window.sock  run/shatter.log
 ```
 

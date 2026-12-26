@@ -493,43 +493,36 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error
   return YES;
 }
 
-static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) {
-  CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
-  CGRect crop = edit[@"crop"] ? CGRectIntegral(Box(edit[@"crop"])) : bounds;
-  NSDictionary *back = edit[@"backdrop"];
-  if (CGRectIsEmpty(crop) || !CGRectContainsRect(bounds, crop)) {
-    *error = ShatterRefusal(@"usage", @"Keep the crop inside the original picture.");
+static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, NSError **error) {
+  CGFloat pad = round(Number(back, @"pad", 64));
+  CGFloat radius = Number(back, @"radius", 12);
+  CGRect outer = CGRectMake(0, 0, CGImageGetWidth(image) + pad * 2, CGImageGetHeight(image) + pad * 2);
+  if (pad < 0 || pad > 32768) {
+    *error = ShatterRefusal(@"usage", @"Choose backdrop padding from 0 to 32768.");
     return NULL;
   }
-  if (!back && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
-  CGFloat pad = round(Number(back, @"pad", back ? 64 : 0));
-  CGFloat radius = Number(back, @"radius", back ? 12 : 0);
-  CGRect outer = CGRectMake(0, 0, crop.size.width + pad * 2, crop.size.height + pad * 2);
-  if (pad < 0 || pad > 32768) return NULL;
   CGContextRef result = Canvas(outer.size.width, outer.size.height);
   if (!result) {
     *error = ShatterRefusal(@"refused", @"The backdrop is too large.");
     return NULL;
   }
-  if (back) {
-    NSArray *colors = back[@"colors"] ?: @[@"#1E1E2E", @"#45475A"];
-    if ([back[@"kind"] isEqual:@"gradient"] && colors.count > 1) {
-      NSMutableArray *ramp = [NSMutableArray array];
-      for (NSString *s in colors) [ramp addObject:(__bridge id)Color(s).CGColor];
-      CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-      CGGradientRef gradient = CGGradientCreateWithColors(rgb, (__bridge CFArrayRef)ramp, NULL);
-      CGContextDrawLinearGradient(result, gradient, CGPointZero, CGPointMake(outer.size.width, outer.size.height), 0);
-      CGGradientRelease(gradient);
-      CGColorSpaceRelease(rgb);
-    } else {
-      CGContextSetFillColorWithColor(result, Color(back[@"color"] ?: colors.firstObject).CGColor);
-      CGContextFillRect(result, outer);
-    }
+  NSArray *colors = back[@"colors"] ?: @[@"#1E1E2E", @"#45475A"];
+  if ([back[@"kind"] isEqual:@"gradient"] && colors.count > 1) {
+    NSMutableArray *ramp = [NSMutableArray array];
+    for (NSString *s in colors) [ramp addObject:(__bridge id)Color(s).CGColor];
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGGradientRef gradient = CGGradientCreateWithColors(rgb, (__bridge CFArrayRef)ramp, NULL);
+    CGContextDrawLinearGradient(result, gradient, CGPointZero, CGPointMake(outer.size.width, outer.size.height), 0);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(rgb);
+  } else {
+    CGContextSetFillColorWithColor(result, Color(back[@"color"] ?: colors.firstObject).CGColor);
+    CGContextFillRect(result, outer);
   }
   CGRect frame = CGRectInset(outer, pad, pad);
   CGFloat rad = MIN(radius, MIN(frame.size.width, frame.size.height) / 2);
   CGPathRef border = CGPathCreateWithRoundedRect(frame, rad, rad, NULL);
-  CGFloat shadow = Number(back, @"shadow", back ? 0.4 : 0);
+  CGFloat shadow = Number(back, @"shadow", 0.4);
   if (shadow > 0 && pad > 0) {
     CGContextSaveGState(result);
     CGContextAddRect(result, outer);
@@ -544,8 +537,49 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) 
   CGContextAddPath(result, border);
   CGContextClip(result);
   CGPathRelease(border);
+  Draw(result, image, frame);
+  return result;
+}
+
+static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) {
+  CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
+  CGRect crop = edit[@"crop"] ? CGRectIntegral(Box(edit[@"crop"])) : bounds;
+  NSArray *effects = edit[@"effects"];
+  NSDictionary *back = edit[@"backdrop"];
+  if (effects && ![effects isKindOfClass:NSArray.class]) {
+    *error = ShatterRefusal(@"usage", @"Give effects as an ordered array.");
+    return NULL;
+  }
+  if (CGRectIsEmpty(crop) || !CGRectContainsRect(bounds, crop)) {
+    *error = ShatterRefusal(@"usage", @"Keep the crop inside the original picture.");
+    return NULL;
+  }
+  if (!back && !effects.count && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
   CGImageRef image = CGBitmapContextCreateImage(c);
-  Draw(result, image, CGRectOffset(bounds, pad - crop.origin.x, pad - crop.origin.y));
+  if (image && !CGRectEqualToRect(crop, bounds)) {
+    CGImageRef cropped = CGImageCreateWithImageInRect(image, crop);
+    CGImageRelease(image);
+    image = cropped;
+  }
+  if (!image) {
+    *error = ShatterRefusal(@"failed", @"Could not read the composite pixels.");
+    return NULL;
+  }
+  if (effects.count) {
+    CGImageRef filtered = ShatterApplyEffects(image, effects, error);
+    CGImageRelease(image);
+    image = filtered;
+    if (!image) return NULL;
+  }
+  CGContextRef result;
+  if (back) {
+    result = Backdrop(image, back, error);
+  } else {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    result = Canvas(width, height);
+    if (result) Draw(result, image, CGRectMake(0, 0, width, height));
+    else *error = ShatterRefusal(@"refused", @"The composite is too large.");
+  }
   CGImageRelease(image);
   return result;
 }
@@ -648,7 +682,7 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **erro
       prefix = next;
       depth = target;
     }
-    return ok ? Finish(c, edit, error) : NULL;
+    return ok ? CGContextRetain(c) : NULL;
   } @finally {
     [NSGraphicsContext restoreGraphicsState];
     CGContextRelease(c);
@@ -775,10 +809,6 @@ static NSDictionary *Render(NSDictionary *input, NSError **error) {
     *error = ShatterRefusal(@"conflict", @"The output must be separate from the original.");
     return nil;
   }
-  if ([edit[@"effects"] count]) {
-    *error = ShatterRefusal(@"refused", @"Apply effects between rendering the crop and adding the backdrop.");
-    return nil;
-  }
   NSString *format = [input[@"format"] ?: out.pathExtension lowercaseString];
   if (!format.length) format = @"png";
   if ([format isEqual:@"jpg"]) format = @"jpeg";
@@ -795,6 +825,10 @@ static NSDictionary *Render(NSDictionary *input, NSError **error) {
   @synchronized (lock) {
     c = Composite(path, edit, error);
   }
+  if (!c) return nil;
+  CGContextRef finished = Finish(c, edit, error);
+  CGContextRelease(c);
+  c = finished;
   if (!c) return nil;
   size_t w = CGBitmapContextGetWidth(c), h = CGBitmapContextGetHeight(c);
   NSData *bytes = nil;
@@ -820,7 +854,7 @@ static NSDictionary *Render(NSDictionary *input, NSError **error) {
       [path.lastPathComponent hasPrefix:@"original."] && [path.stringByDeletingLastPathComponent isEqual:out.stringByDeletingLastPathComponent]) {
     @synchronized (lock) {
       ok = WriteFrame(out, bytes);
-      if (!spare && !edit[@"crop"] && !edit[@"backdrop"] && bytes.length <= 96 * 1024 * 1024) spare = CGContextRetain(c);
+      if (!spare && !edit[@"crop"] && !edit[@"backdrop"] && ![edit[@"effects"] count] && bytes.length <= 96 * 1024 * 1024) spare = CGContextRetain(c);
     }
   } else {
     ok = [bytes writeToFile:out options:mode error:error];

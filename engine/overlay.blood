@@ -150,7 +150,8 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
         groups.push(PickGroup { rect: bounds, areas: areas.clone(), out: "$root.png" })
     }
     defer { clear_pick_files(groups) }
-    let lift = state.front && exit == "return" && groups.len() == 1 && (setting_value("toast").as_bool() ?? true) && (setting_value("default_workflow").as_str() ?? "").is_empty()
+    let plain = areas.len() == 1 && areas[0].shape == "rectangle" && s.marks(bounds, 1) == "[]"
+    let lift = state.front && exit == "return" && plain && (setting_value("toast").as_bool() ?? true) && (setting_value("default_workflow").as_str() ?? "").is_empty()
     defer {
         if lift { let _ = shatter.native.call("toast.cancel", shatter.put("{}", "lift", shatter.quote(state.session))) }
     }
@@ -213,18 +214,12 @@ priv fn pick_failure(reply: str, id: str) -> str {
 priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: str, request: str, lift: str) -> str needs { World } {
     let rect = std.json.encode(group.rect)
     let meta = shatter.put(rect, "scale", "$scale")
-    let receipt = ingest(group.out, shatter.put(shatter.put(meta, "source", "\"overlay\""), "name", "\"Selection.png\""))
+    let input = shatter.put(shatter.put(meta, "source", "\"overlay\""), "name", "\"Selection.png\"")
+    let masked = group.areas.len() > 1 || group.areas[0].shape != "rectangle"
+    let document = if masked { "{\"marks\":$marks,\"preserve_alpha\":true}" } else if marks != "[]" { "{\"marks\":$marks}" } else { "" }
+    let receipt = ingest_selection(group.out, input, document)
     if !shatter.text(receipt, "error").is_empty() { return receipt }
     let id = shatter.text(receipt, "id")
-    let masked = group.areas.len() > 1 || group.areas[0].shape != "rectangle"
-    if marks != "[]" || masked {
-        let document = if masked { "{\"marks\":$marks,\"preserve_alpha\":true}" } else { "{\"marks\":$marks}" }
-        let applied = edit("{\"ask\":\"edit.apply\",\"id\":${shatter.quote(id)},\"if_revision\":0,\"edit\":$document}")
-        if !shatter.text(applied, "error").is_empty() { return pick_failure(applied, id) }
-        receipt = visible_record("${home()}/captures", receipt)
-        receipt = shatter.put(receipt, "edit", std.json.encode(shatter.field(applied, "edit")))
-        receipt = shatter.put(receipt, "render", shatter.quote(shatter.text(applied, "path")))
-    }
     if exit != "return" {
         let action = if exit == "save" || exit == "share" {
             answer("{\"ask\":${shatter.quote(exit)},\"id\":${shatter.quote(id)}}")

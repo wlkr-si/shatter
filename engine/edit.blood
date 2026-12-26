@@ -62,6 +62,36 @@ priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode) ->
     ""
 }
 
+priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatter.Capture, document: str) -> str needs { World } {
+    try {
+        let doc = shatter.edit_decode(document)?
+        let history = shatter.EditHistory {}
+        let _ = prepare_edit(mut doc, mut history, item)?
+        let issue = edit_assets(mut doc, stage, .Save)?
+        if !issue.is_empty() { return issue }
+        let render = "$stage/render.png"
+        let painted = edit_render(original, doc, render, "png", 1.0, true)
+        if !shatter.text(painted, "code").is_empty() { return painted }
+        let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(render)},\"out\":${shatter.quote("$stage/thumb.jpg")},\"max\":400}")
+        if !shatter.text(thumb, "code").is_empty() { return thumb }
+        for mark in mut doc.marks {
+            if shatter.mark_text(mark, "kind") != "image" { continue }
+            let path = shatter.mark_text(mark, "path")
+            let name = std.path.file_name(path) ?? ""
+            mark.insert("path", .Str { value: "$dir/$name" })
+        }
+        shatter.edit_remember(mut history, "apply", std.json.encode(shatter.EditDocument {}))
+        history.revision += 1
+        let saved = std.json.encode(doc)
+        std.sys.Fs.write_atomic("$stage/edit-history.json", std.json.encode(history))?
+        std.sys.Fs.write_atomic("$stage/edit.json", saved)?
+        shatter.put(shatter.put_text("{}", "render", "$dir/render.png"), "edit", saved)
+    } catch {
+        std.sys.IoError { kind, .. } => file_error(kind),
+        shatter.EditError { code, message } => shatter.refuse(code, message),
+    }
+}
+
 priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.EditDocument, saved: str) -> str needs { World } fails { std.sys.IoError } {
     let out = shatter.text(request, "out")
     let external = !out.is_empty()

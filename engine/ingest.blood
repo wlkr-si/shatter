@@ -15,7 +15,7 @@ priv fn media_extension(path: str, info: str, video: bool) -> str {
     }
 }
 
-priv fn store_capture(path: str, request: str, target: str, discarded: bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn store_capture(path: str, request: str, target: str, discarded: bool, selection_edit: str = "") -> str needs { World } fails { std.sys.IoError } {
     if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute path to an image or video.") }
     if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused", "Choose a regular image or video file.") }
     let video = shatter.video_path(path)
@@ -56,8 +56,17 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool) -> 
         let frame = shatter.native.call("video.frame", "{\"path\":${shatter.quote(original)},\"out\":${shatter.quote(picture)},\"width\":400}")
         if !shatter.text(frame, "error").is_empty() { return frame }
     }
-    let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(picture)},\"out\":${shatter.quote("$stage/thumb.jpg")},\"max\":400}")
-    if !shatter.text(thumb, "error").is_empty() { return thumb }
+    let initial = if selection_edit.is_empty() { "{}" } else { initial_selection_edit(stage, dir, original, capture, selection_edit) }
+    let refused = shatter.text(initial, "code")
+    if !refused.is_empty() {
+        for file in ["edit.json", "edit-history.json", "render.png", "thumb.jpg"] {
+            if std.sys.Fs.exists("$stage/$file")? { std.sys.Fs.remove("$stage/$file")? }
+        }
+    }
+    if selection_edit.is_empty() || !refused.is_empty() {
+        let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(picture)},\"out\":${shatter.quote("$stage/thumb.jpg")},\"max\":400}")
+        if refused.is_empty() && !shatter.text(thumb, "error").is_empty() { return thumb }
+    }
     if video { std.sys.Fs.remove(picture)? }
     if video && shatter.text(request, "event") == "record.ended" {
         let trace = shatter.native.call("record.trace", request)
@@ -79,14 +88,27 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool) -> 
         errdefer { std.sys.Fs.remove(marker) ?? () }
         std.sys.Fs.rename(stage, dir)?
         size_change(["watch-seen/$key"])
-    } else if discarded {
+    } else if discarded || !refused.is_empty() {
         std.sys.Fs.rename(stage, "${home()}/trash/${capture.id}")?
         size_change(["trash/${capture.id}"])
+        if !refused.is_empty() {
+            let message = shatter.text(initial, "error")
+            let failure = shatter.refuse(refused, "$message The unedited selection is in Shatter’s Trash. Use shatter restore ${capture.id} to recover it.")
+            return shatter.put_text(shatter.put(failure, "changed", "true"), "id", capture.id)
+        }
         return shatter.put(meta, "changed", "true")
     } else { std.sys.Fs.rename(stage, dir)? }
     size_change(["captures/${capture.id}"])
     Search.schedule(capture.id)
+    if !selection_edit.is_empty() {
+        let receipt = visible_record("${home()}/captures", meta)
+        return shatter.put(shatter.put(shatter.put(receipt, "render", shatter.field(initial, "render").encode()), "edit", shatter.field(initial, "edit").encode()), "changed", "true")
+    }
     shatter.put(meta, "changed", "true")
+}
+
+priv fn ingest_selection(path: str, request: str, document: str) -> str needs { World } {
+    try { store_capture(path, request, "", false, document)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn discard_take(path: str, request: str) -> str needs { World } {

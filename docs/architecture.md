@@ -143,6 +143,8 @@ Backups include settings, workflows, uploader profiles and effect presets with t
 
 Every source (hotkey, command, overlay, import, watch folder, recording, scroll) ends in one function in the engine, which stores the capture and then runs a workflow: a list of steps such as save, copy, edit, read text, pin, upload. The default workflow saves and copies.
 
+Confirming a marked selection prepares its editable marks, rendered picture and thumbnail in the private import stage before publishing the capture. History, indexing, and after-capture actions see the new capture with its covers already applied. If preparing the edit fails, Shatter leaves the unedited selection in its own Trash and returns its ID for explicit recovery.
+
 `prepare` takes a window, region or picture file, keeps the original in the library and reads it for history. It resolves the requested marks together, applies them as one undoable edit and exports a flattened PNG. It bypasses the default after-capture actions. A missing match stops before export and returns the capture ID. Its reply reports the text read from the exported picture.
 
 ## The window

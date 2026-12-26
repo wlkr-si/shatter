@@ -71,7 +71,12 @@ static NSImage *PinImage(NSString *path, ShatterError error) {
   if (CGRectIsEmpty(source.extent) || source.extent.size.width * source.extent.size.height > 134217728) {
     return ShatterFail(error, @"refused", limit);
   }
-  CGImageRef frame = [[CIContext context] createCGImage:source fromRect:source.extent];
+  static CIContext *context;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
+  });
+  CGImageRef frame = [context createCGImage:source fromRect:source.extent];
   if (!frame) return ShatterFail(error, @"failed", @"Could not draw this picture.");
   NSImage *image = [[NSImage alloc] initWithCGImage:frame size:source.extent.size];
   CGImageRelease(frame);

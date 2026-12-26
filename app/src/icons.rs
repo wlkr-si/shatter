@@ -157,7 +157,7 @@ pub static COPY: Icon = Icon {
 pub static RECTANGLEHORIZONTAL: Icon = Icon {
     name: "shatter-RectangleHorizontal",
     view: 24.,
-    body: r#"<rect width="20" height="12" x="2" y="6" rx="2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+    body: r#"<rect width="20" height="12" x="2" y="6" rx="2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="currentColor"/>"#,
 };
 pub static HAND: Icon = Icon {
     name: "shatter-Hand",

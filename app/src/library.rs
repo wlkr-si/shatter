@@ -580,6 +580,13 @@ pub fn name(v: &Value) -> &str {
     })
 }
 
+fn place(path: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    path.strip_prefix(&home)
+        .filter(|rest| !home.is_empty() && rest.starts_with('/'))
+        .map_or_else(|| path.to_owned(), |rest| format!("~{rest}"))
+        .replace('/', "/\u{200b}")
+}
 fn captured(at: &str) -> String {
     DateTime::parse_from_rfc3339(at).map(|at| at.with_timezone(&Local).format("%a, %b %-d, %Y %H:%M").to_string()).unwrap_or_default()
 }
@@ -622,7 +629,7 @@ fn details(k: Look, v: &Value) -> El {
         ("Window", field(v, "title").to_owned()),
         ("Captured", captured(field(v, "at"))),
         ("Source", source(field(v, "source"))),
-        ("Saved", field(v, "saved").to_owned()),
+        ("Saved", place(field(v, "saved"))),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
     ] {
         if !item.is_empty() {

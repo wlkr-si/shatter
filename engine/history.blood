@@ -149,11 +149,26 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
     let folder = if name == "trash" || name == "restore" { trash.clone() } else { captures.clone() }
     if name == "history.stats" {
         for key in ["limit", "before", "original"] {
-            if !shatter.field(request, key).is_null() { return shatter.refuse("usage", "Stats take only an optional search query.") }
+            if !shatter.field(request, key).is_null() { return shatter.refuse("usage", "Use a search query and an optional PNG output.") }
         }
         let query = shatter.field(request, "query")
         if !query.is_null() && query.as_str().is_none() { return shatter.refuse("usage", "Give the search as text.") }
-        return search_records(captures, shatter.text(request, "query"), 1, true)
+        let summary = search_records(captures, shatter.text(request, "query"), 1, true)
+        if shatter.field(request, "out").is_null() || !shatter.text(summary, "error").is_empty() { return summary }
+        let out = shatter.text(request, "out")
+        let problem = png_destination(out)
+        if !problem.is_empty() { return problem }
+        let issue = check_tool_path(out, false)?
+        if !issue.is_empty() { return issue }
+        let report = shatter.put_text(summary, "path", out)
+        if shatter.flag(request, "dry") { return shatter.put(shatter.put(report, "dry", "true"), "changed", "false") }
+        let plan = shatter.put_text("{}", "out", out)
+        for key in ["count", "edited", "unreadable"] {
+            plan = shatter.put(plan, key, shatter.field(summary, key).encode())
+        }
+        let written = shatter.native.call("history.chart", shatter.put(plan, "groups", shatter.history_groups(summary)))
+        if !shatter.text(written, "error").is_empty() { return written }
+        return shatter.put(report, "changed", "true")
     }
     if name == "history.search" && shatter.text(request, "query").trim().is_empty() { return shatter.refuse("usage", "Give a word or tag to search for.") }
     if name == "history.list" || name == "history.search" || name == "history" || name == "trash" { return records(folder, request)? }

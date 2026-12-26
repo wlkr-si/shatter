@@ -28,8 +28,13 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let at: u64 = if name == "history" { 2 } else { 1 }
     match act {
         "stats" => {
-            if args.len() == at + 1 && !args[at].starts_with("--") { request = shatter.put_text(request, "query", args[at]) }
-            else if args.len() != at { return usage("Use history stats [QUERY].") }
+            if at < args.len() && !args[at].starts_with("--") {
+                request = shatter.put_text(request, "query", args[at])
+                at += 1
+            }
+            if at + 2 == args.len() && args[at] == "--out" {
+                request = shatter.put_text(request, "out", absolute(args[at + 1]))
+            } else if args.len() != at { return usage("Use history stats [QUERY] [--out FILE.png].") }
         }
         "list" | "search" | "trash" => {
             if act == "search" {

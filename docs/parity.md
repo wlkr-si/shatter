@@ -1,10 +1,10 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **986 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **987 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 459 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 460 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
 | Gap | 348 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
@@ -132,6 +132,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | History statistics | Ran | `history stats` counted 19 captures, 14 edited, matching `history list --limit 1000`. `history stats app:dem*34` fell from one to zero after redaction hid the fixture app. |
 | Statistics by application | Ran | `history stats` counted 19 captures, 14 edited, matching `history list --limit 1000`. `history stats app:dem*34` fell from one to zero after redaction hid the fixture app. |
 | Filtered totals | Ran | `history stats` counted 19 captures, 14 edited, matching `history list --limit 1000`. `history stats app:dem*34` fell from one to zero after redaction hid the fixture app. |
+| History statistics picture | Ran | `history stats today --out counts.png` wrote a 960 × 988 overview for 21 captures. The PNG shows visible app names and tags, up to eight per group. It omits titles and filenames. Use the JSON for all groups. |
 | History wildcard patterns | Ran | `history search 'name:"Caf? slip ?4.png"'`, `history search 'title:"*receipt 3?"'` and `history stats app:dem*34` matched the test import. All three gave zero after editing. |
 | Filter by filename | Ran | `history search 'name:"Caf? slip ?4.png"'`, `history search 'title:"*receipt 3?"'` and `history stats app:dem*34` matched the test import. All three gave zero after editing. |
 | Filter by title | Ran | `history search 'name:"Caf? slip ?4.png"'`, `history search 'title:"*receipt 3?"'` and `history stats app:dem*34` matched the test import. All three gave zero after editing. |
@@ -1144,7 +1145,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 14.1.0](https://getsharex.com/changelog#v14.1.0) | 20 | Single-line text ran. RTL and CJK behavior, service buttons and nested uploader expressions need separate checks. |
 | [ShareX 14.0.1](https://getsharex.com/changelog#v14.0.1) | 1 | Maintenance. |
 | [ShareX 14.0.0](https://getsharex.com/changelog#v14.0.0) | 57 | Offline OCR and capture search ran. Full-screen image navigation, cursor restrictions and template migration need review. |
-| [ShareX 13.7.0](https://getsharex.com/changelog#v13.7.0) | 36 | Process and title tokens and replacement color ran. Thumbnail click mapping, printer override and process statistics are gaps. |
+| [ShareX 13.7.0](https://getsharex.com/changelog#v13.7.0) | 36 | Process statistics, name tokens and replacement color ran. Thumbnail click mapping and printer override remain open. |
 | [ShareX 13.6.1](https://getsharex.com/changelog#v13.6.1) | 1 | Translation maintenance. |
 | [ShareX 13.6.0](https://getsharex.com/changelog#v13.6.0) | 45 | Glow, combining and search ran. Wildcards, history shortcuts, image search and remembered history layout remain open. |
 | [ShareX 13.5.0](https://getsharex.com/changelog#v13.5.0) | 20 | Copy actions, fill and rotation ran. Clipboard compatibility, action syntax and notification drag behavior differ. |

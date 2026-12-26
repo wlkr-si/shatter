@@ -661,7 +661,91 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
   return reply;
 }
 
+static void ChartText(CGContextRef ctx, NSString *text, CGFloat x, CGFloat y, CGFloat width, CGFloat size, NSString *face, BOOL muted, BOOL right) {
+  CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)face, size, NULL);
+  CGFloat tone = muted ? 0.41 : 0.004;
+  CGColorRef color = CGColorCreateGenericGray(tone, 1);
+  NSDictionary *attributes = @{(__bridge id)kCTFontAttributeName:(__bridge id)font, (__bridge id)kCTForegroundColorAttributeName:(__bridge id)color};
+  NSAttributedString *value = [[NSAttributedString alloc] initWithString:text attributes:attributes];
+  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)value);
+  CGFloat length = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+  if (length > width) {
+    NSAttributedString *ellipsis = [[NSAttributedString alloc] initWithString:@"…" attributes:attributes];
+    CTLineRef token = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)ellipsis);
+    CTLineRef shortLine = CTLineCreateTruncatedLine(line, width, kCTLineTruncationEnd, token);
+    CFRelease(token);
+    CFRelease(line);
+    line = shortLine;
+    length = width;
+  }
+  if (line) {
+    CGContextSetTextPosition(ctx, x + (right ? width - length : 0), y);
+    CTLineDraw(line, ctx);
+    CFRelease(line);
+  }
+  CGColorRelease(color);
+  CFRelease(font);
+}
+
+static NSDictionary *HistoryChart(NSDictionary *input, ShatterError error) {
+  NSArray *groups = input[@"groups"];
+  if (![groups isKindOfClass:NSArray.class] || groups.count > 4)
+    return ShatterFail(error, @"usage", @"Give up to four groups of history counts.");
+  CGFloat height = 176;
+  for (NSDictionary *group in groups) {
+    if (![group isKindOfClass:NSDictionary.class] || ![group[@"title"] isKindOfClass:NSString.class] ||
+        ![group[@"bars"] isKindOfClass:NSArray.class] || [group[@"bars"] count] > 8)
+      return ShatterFail(error, @"usage", @"Give up to eight readings per group.");
+    for (NSDictionary *bar in group[@"bars"]) {
+      if (![bar isKindOfClass:NSDictionary.class] || ![bar[@"label"] isKindOfClass:NSString.class] ||
+          ![bar[@"count"] isKindOfClass:NSNumber.class])
+        return ShatterFail(error, @"usage", @"Give a label and count per reading.");
+    }
+    height += 70 + 38 * [group[@"bars"] count];
+  }
+  for (NSString *key in @[@"count", @"edited", @"unreadable"]) {
+    if (![input[key] isKindOfClass:NSNumber.class]) return ShatterFail(error, @"usage", @"Give numeric history totals.");
+  }
+  CGRect bounds = CGRectMake(0, 0, 960, height);
+  CGContextRef ctx = Canvas(bounds);
+  if (!ctx) return ShatterFail(error, @"failed", @"Could not create the history picture.");
+  CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+  CGContextFillRect(ctx, bounds);
+  CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+  ChartText(ctx, @"Capture history", 44, height-73, 610, 40, @"Geist-Medium", NO, NO);
+  ChartText(ctx, @"Shatter", 714, height-73, 202, 24, @"Geist-Medium", YES, YES);
+  NSString *summary = [NSString stringWithFormat:@"%@ %@    ·    %@ edited", input[@"count"],
+                       [input[@"count"] integerValue] == 1 ? @"capture" : @"captures", input[@"edited"]];
+  if ([input[@"unreadable"] integerValue]) summary = [summary stringByAppendingFormat:@"    ·    %@ unreadable", input[@"unreadable"]];
+  ChartText(ctx, summary, 44, height-112, 872, 22, @"GeistMono-Regular", YES, NO);
+  CGFloat y = height-144;
+  for (NSDictionary *group in groups) {
+    CGContextSetRGBFillColor(ctx, .92, .92, .92, 1);
+    CGContextFillRect(ctx, CGRectMake(44, y, 872, 2));
+    y -= 40;
+    ChartText(ctx, group[@"title"], 44, y, 872, 24, @"Geist-Medium", NO, NO);
+    for (NSDictionary *bar in group[@"bars"]) {
+      y -= 38;
+      ChartText(ctx, bar[@"label"], 44, y, 294, 20, @"Geist-Regular", NO, NO);
+      CGFloat ratio = [bar[@"count"] doubleValue] / MAX(1, [input[@"count"] doubleValue]);
+      CGContextSetRGBFillColor(ctx, .94, .94, .94, 1);
+      CGContextFillRect(ctx, CGRectMake(360, y+2, 430, 12));
+      CGContextSetRGBFillColor(ctx, .004, .004, .004, 1);
+      CGContextFillRect(ctx, CGRectMake(360, y+2, round(430 * MIN(1, MAX(0, ratio))), 12));
+      ChartText(ctx, [bar[@"count"] stringValue], 798, y, 118, 20, @"GeistMono-Regular", NO, YES);
+    }
+    y -= 30;
+  }
+  CGImageRef pixels = CGBitmapContextCreateImage(ctx);
+  CGContextRelease(ctx);
+  if (!pixels) return ShatterFail(error, @"failed", @"Could not draw the history picture.");
+  NSDictionary *reply = Write(pixels, input, error);
+  CGImageRelease(pixels);
+  return reply;
+}
+
 void ShatterOpenEffects(void) {
+  ShatterRegister(@"history.chart", ^NSDictionary *(NSDictionary *input, ShatterError error) { return HistoryChart(input, error); });
   ShatterRegister(@"effects.list", ^NSDictionary *(NSDictionary *input, ShatterError error) { return @{@"items":Catalog()}; });
   ShatterRegister(@"effects.apply", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Apply(input, error); });
   ShatterRegister(@"effects.sheet", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Sheet(input, error); });

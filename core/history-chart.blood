@@ -1,0 +1,38 @@
+namespace shatter
+
+@derive(std.Json)
+priv struct HistoryBar {
+    label: str
+    count: u64
+}
+
+@derive(std.Json)
+priv struct HistoryGroup {
+    title: str
+    bars: Vec<HistoryBar>
+}
+
+pub fn history_groups(summary: str) -> str {
+    let groups: Vec<HistoryGroup> = []
+    for key in ["by_kind", "by_source", "by_app", "by_tag"] {
+        let .Object { keys, values } = field(summary, key) else { continue }
+        let bars: Vec<HistoryBar> = []
+        for i in 0..keys.len() {
+            let label = brief(keys[i].replace("\n", " ").replace("\r", " ").replace("\t", " "), 128)
+            bars.push(HistoryBar { label, count: values[i].as_u64() ?? 0 })
+        }
+        if bars.is_empty() { continue }
+        bars.sort_by { a, b =>
+            if a.count == b.count { std.Ord.cmp(a.label, b.label) } else { std.Ord.cmp(b.count, a.count) }
+        }
+        let title = match key {
+            "by_kind" => "Media", "by_source" => "Source", "by_app" => "Applications", _ => "Tags",
+        }
+        if bars.len() > 8 {
+            title = "$title   ·   Top 8 of ${bars.len()}"
+            bars = bars.slice(0, 8)
+        }
+        groups.push(HistoryGroup { title, bars })
+    }
+    std.json.encode(groups)
+}

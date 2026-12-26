@@ -53,7 +53,7 @@ shatter share delete RECEIPT --yes
 
 Text marks use the first match in reading order. Use `--match N` or `--match all` with `prepare` or `edit add --on-text`. The reply reports `matches` per mark kind. Redaction covers every match by default.
 
-Pass the returned `next_before` ID to `history list --before` to read the next page. `history stats` counts the whole visible library by kind, source, app and tag. Use `history stats yesterday` or any search query to narrow it. Counts exclude trash and missing values. Edited captures contribute no private app names. Tags can overlap.
+Pass the returned `next_before` ID to `history list --before` to read the next page. `history stats` counts the whole visible library by kind, source, app and tag. Use `history stats yesterday` or any search query to narrow it. Counts exclude trash and missing values. Edited captures contribute no private app names. Tags can overlap. `history stats today --out counts.png` saves an image of totals and the top eight entries in each group. The image includes visible app names and tags. It leaves out filenames, titles, search terms and picture data.
 
 Use the returned capture ID so another capture cannot change the target. `latest` picks the newest one. `displays` and `windows` list live targets. Areas use screen points. Add `--from FILE` for an area in picture pixels. Capture normally runs after-capture actions. Both negative flags keep the library original. Use `--app Shatter` for its own window. Development residents require `SHATTER_LIVE=1 tools/dev up` for live capture.
 

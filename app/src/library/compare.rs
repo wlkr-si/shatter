@@ -3,8 +3,35 @@ use rune::Drag;
 
 pub(super) struct Compare {
     pub ids: [String; 2],
+    pub cutout: Option<rune::Pixels>,
     pub split: f32,
     pub size: [f32; 2],
+}
+
+pub(super) fn cutout(s: &mut Window, tx: &mut Tx) {
+    let Some(item) = s.library.position().map(|i| &s.library.items[s.library.visible[i]]) else { return };
+    let id = item.id().to_owned();
+    let capture = id.clone();
+    let modified = item.modified;
+    tx.blur();
+    s.run(
+        move || {
+            let source = ask(json!({"ask":"render","id":capture}))?;
+            let out = line::temporary("png");
+            ask(json!({"ask":"image.cutout","path":source["path"],"out":out}))?;
+            let bytes = std::fs::read(&out);
+            let _ = std::fs::remove_file(&out);
+            let (w, h, pixels) =
+                rune::image::png_rgba_bytes_srgb(&bytes.map_err(|_| "Could not read the cutout.")?).ok_or("Could not decode the cutout.")?;
+            Ok(rune::Pixels::from_rgba(w, h, pixels))
+        },
+        move |s, pixels| {
+            let l = &mut s.library;
+            if s.page == "Library" && l.details && l.picks.contains(&id) && l.index(&id).is_some_and(|i| l.items[i].modified == modified) {
+                l.compare = Some(Compare { ids: [id.clone(), id], cutout: Some(pixels), split: 0.5, size: [0.; 2] });
+            }
+        },
+    )
 }
 
 fn set_split(s: &mut Window, split: f32, tx: &mut Tx) {
@@ -31,14 +58,23 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
         let Some(it) = l.index(id).map(|i| &l.items[i]).filter(|it| it.current()) else {
             return col().w_full().grow(1.).px(24.).child(header).child(k.label("Picture no longer available", k.soft, 14., 500.));
         };
+        let foreground = c.cutout.as_ref().filter(|_| i == 1);
+        let title = if foreground.is_some() { "Cutout" } else { name(&it.meta) };
         let side = row().min_w(0.).grow(1.).w(0.);
         let side = if i == 1 { side.justify_end() } else { side };
-        header = header.child(side.child(k.label(name(&it.meta), k.ink, 14., 500.).truncate().min_w(0.)));
+        header = header.child(side.child(k.label(title, k.ink, 14., 500.).truncate().min_w(0.)));
         if let Some(cache) = &s.cache {
             let (left, width) = if i == 0 { (0., cut) } else { (cut, w - cut) };
             let path = if it.edited { it.path.as_path() } else { Path::new(field(&it.meta, "original")) };
-            let image = it.image(cache, path, 1280.);
-            let face = l.paint(el().absolute(-left, 0.).size(w, h), &image, k);
+            let panel = el().absolute(-left, 0.).size(w, h);
+            let face = if let Some(pixels) = foreground {
+                panel.pixels_fit(pixels, SurfaceFit::Fit)
+            } else if c.cutout.is_some() {
+                let image = cache.file_scaled(path, 1280., 2.);
+                panel.pixels_fit(image.pixels(), SurfaceFit::Fit)
+            } else {
+                l.paint(panel, &it.image(cache, path, 1280.), k)
+            };
             stage = stage.child(el().absolute(left, 0.).size(width, h).clip_rounded(0.).child(face).inert());
         }
     }

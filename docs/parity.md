@@ -407,7 +407,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Force CPU | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
 | Force GPU | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
 | Model refresh | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
-| Live foreground slider | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
+| Live foreground slider | Ran | On a generated ball, `shot --do "press details-ID" --do "press compare-cutout" --do "wait Close comparison" --do "drag 560 420 685 420"` moved the divider to x 685 over the original and its Vision cutout. |
 | DirectML | Windows | A Windows acceleration API. |
 | ICO export | Ran | `icon FILE --out icon.ico`. |
 | Pick ICO resolutions | Ran | `icon FILE --sizes 1,24,48,73,256 --out icon.ico` wrote five PNG frames with exactly those dimensions. The Workflows form exposes Sizes. |

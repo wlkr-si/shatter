@@ -54,7 +54,7 @@ impl Window {
             }
             "compare" if ids.len() == 2 => {
                 tx.blur();
-                l.compare = Some(compare::Compare { ids: [ids[0].clone(), ids[1].clone()], split: 0.5, size: [0.; 2] });
+                l.compare = Some(compare::Compare { cutout: None, ids: [ids[0].clone(), ids[1].clone()], split: 0.5, size: [0.; 2] });
             }
             "links" => {
                 if rune::is_headless() {

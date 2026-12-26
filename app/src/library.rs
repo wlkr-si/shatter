@@ -750,6 +750,9 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
     if l.draft.is_some() {
         return panel.child(pane);
     }
+    if v["kind"] != "video" {
+        pane = pane.child(button(k, "compare-cutout", "Compare cutout", false, compare::cutout));
+    }
     for (title, item) in [
         ("File name", field(v, "name").to_owned()),
         ("Size", format!("{} × {}", v["w"], v["h"])),
@@ -971,10 +974,11 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         caption = caption.child(k.label(&item.duration, k.soft, 12., 500.))
     }
     let opacity = if s.library.picks.is_empty() { 0. } else { 1. };
+    let edge = if s.library.list() { 0. } else { 1. };
     let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick_id(&select_id, false, true))
         .absolute(8., 8.)
         .size(26., 26.)
-        .border(1., k.line)
+        .border(edge, k.line)
         .fill(k.page)
         .a11y_selected(selected)
         .child(if selected { icon(&icons::CHECK, 15.).color(k.focus) } else { icon(&icons::CIRCLE, 12.).color(k.soft) })
@@ -987,7 +991,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     })
     .absolute(w - 34., 8.)
     .size(26., 26.)
-    .border(1., k.line)
+    .border(edge, k.line)
     .fill(k.page)
     .group_opacity(opacity, 1.);
     let favorite = v["tags"].as_array().is_some_and(|tags| tags.iter().any(|t| t == "favorite"));
@@ -997,7 +1001,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         s.run(move || ask(json!({"ask":"history.tag","id":capture.as_ref(),"tag":"favorite","remove":favorite})), |s, _| s.search());
     })
     .size(26., 26.)
-    .border(1., k.line)
+    .border(edge, k.line)
     .fill(k.page)
     .help(if favorite { "Remove favorite" } else { "Favorite" })
     .a11y_selected(favorite)

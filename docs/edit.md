@@ -139,7 +139,7 @@ Text-targeted redact, pixelate and blur default to every occurrence. A pattern a
 
 | Pattern | What to look for |
 | --- | --- |
-| `email`, `phone`, `address` | Email, local and international numbers, and numbered streets with an English street suffix |
+| `email`, `phone`, `address` | Email, local and international numbers, and numbered streets with a recognized street type |
 | `card`, `iban` | Card numbers with a Luhn check and international bank numbers with a modulo 97 check |
 | `ssn`, `id` | US Social Security numbers, British National Insurance numbers and labeled identifiers such as passports |
 | `ip`, `mac` | IPv4, IPv6 and six pairs of hexadecimal digits separated by colons or hyphens |
@@ -148,7 +148,7 @@ Text-targeted redact, pixelate and blur default to every occurrence. A pattern a
 
 A labeled card or IBAN that fails its check may be a misread number. Shatter covers it and asks for review. An unlabeled number with a failed check can be flagged without a cover. A missing match stops `prepare` before export. Pattern edits use the original picture, including words under older marks. Inspect any text or pictures added as marks separately.
 
-In the editor choose Redact, then Redact private words (`redact-private`). This sends `edit.add` with `{"kind":"redact","on":{"pattern":"private"}}` and the chosen color. Undo removes the group in one step. The editor reports the number of values covered and calls out places that need a closer look. Pattern replies include `warning` and `review` for uncertain areas. The `incomplete` flag means the reader returned no usable words or had to leave part of its result out. A failed or timed-out read returns an error. Review boxes use the same pixel coordinates as matches. A batch box includes the one-based picture `index`. Always inspect the result. Recognition can miss words without a warning.
+In the editor choose Redact, then Redact private words (`redact-private`). This sends `edit.add` with `{"kind":"redact","on":{"pattern":"private"}}` and the chosen color. Undo removes the group in one step. The editor reports the number of values covered and calls out places that need a closer look. Pattern replies include `warning` and `review` for uncertain areas, including recognizable private fields without a matching value. Otherwise `advice` reminds you to check the whole picture before sharing. The `incomplete` flag means the reader returned no usable words or had to leave part of its result out. A failed or timed-out read returns an error. Review boxes use the same pixel coordinates as matches. A batch box includes the one-based picture `index`. Always inspect the result. Recognition can miss words without a warning.
 
 ## Which version leaves the library
 

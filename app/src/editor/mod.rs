@@ -600,19 +600,13 @@ impl Window {
                 }
                 if let Some(counts) = reply["counts"].as_object() {
                     let covered: u64 = counts.values().filter_map(Value::as_u64).sum();
-                    let warning = field(&reply, "warning");
-                    s.notice = if covered == 0 {
-                        if warning.is_empty() { "No private words found".into() } else { warning.into() }
+                    s.notice = if reply["incomplete"] == true {
+                        format!("Covered {covered}. Reading incomplete. Check before sharing.")
+                    } else if let Some(review) = reply["review"].as_array() {
+                        let places = if review.len() == 1 { "place" } else { "places" };
+                        format!("Covered {covered}. Check {} {places} before sharing.", review.len())
                     } else {
-                        let values = if covered == 1 { "value" } else { "values" };
-                        let mut notice = format!("Covered {covered} private {values}.");
-                        if reply["incomplete"] == true {
-                            notice.push_str(" Incomplete reading.");
-                        } else if let Some(review) = reply["review"].as_array() {
-                            let places = if review.len() == 1 { "place" } else { "places" };
-                            notice.push_str(&format!(" Check {} {places}.", review.len()));
-                        }
-                        notice
+                        format!("Covered {covered}. Check the whole picture before sharing.")
                     };
                     e.select("")
                 } else if add {

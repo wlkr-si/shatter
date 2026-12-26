@@ -183,13 +183,13 @@ priv fn match_text_boxes(reading: str, on: str, limit: u64, wrap: bool, whole: b
 }
 
 priv fn review_reply(reply: str, review: Vec<std.json.Value>, incomplete: bool = false) -> str {
-    if review.is_empty() { return reply.clone() }
+    if review.is_empty() { return put_text(reply, "advice", "Check the whole picture before sharing. Private words can be missed.") }
     let result = put(reply, "review", std.json.encode(review))
     if incomplete {
         return put_text(put(result, "incomplete", "true"), "warning", "The text reading was incomplete. Check the picture before sharing.")
     }
     let places = if review.len() == 1 { "1 place" } else { "${review.len()} places" }
-    put_text(result, "warning", "Check $places before sharing. Some words were unclear.")
+    put_text(result, "warning", "Check $places and the rest of the picture before sharing. Private words can be missed.")
 }
 
 priv fn scan_text_boxes(page: Reading, literal: str, limit: u64, wrap: bool, mode: u64, whole: bool = false) -> str {

@@ -200,6 +200,7 @@ pub fn placement_reply(reply: str, report: EditPlacement) -> str {
     let result = reply.clone()
     if !report.counts.is_empty() { result = put(result, "counts", std.json.encode(report.counts)) }
     if !report.matches.is_empty() { result = put(result, "matches", std.json.encode(report.matches)) }
+    if report.counts.is_empty() && report.review.is_empty() { return result }
     review_reply(result, report.review, report.incomplete)
 }
 
@@ -263,7 +264,7 @@ pub fn edit_place(mut doc: EditDocument, reading: str) -> EditPlacement fails { 
             report.matches.insert(kind.clone(), (report.matches.get(kind) ?? 0) + boxes.len())
         }
         if boxes.is_empty() && tally.len() < 2 {
-            let warning = text(matched, "warning")
+            let warning = if field(matched, "warning").is_null() { text(matched, "advice") } else { text(matched, "warning") }
             let message = if warning.is_empty() { "No matches for the $kind mark." } else { "No matches for the $kind mark. $warning" }
             fail EditError { code: "not-found", message, wanted, counts: tally.encode() }
         }

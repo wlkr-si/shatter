@@ -56,7 +56,11 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
     if path.is_empty() {
         return;
     }
-    tx.blur();
+    if direction.is_empty() && (viewer.picture.is_none() || viewer.entering_path) {
+        tx.focus("folder-picture-path", true);
+    } else {
+        tx.blur();
+    }
     viewer.loading = true;
     let ticket = s.library.viewer_ticket;
     s.run(
@@ -73,7 +77,12 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
                     viewer.entering_path = false;
                     viewer.picture = Some(picture);
                 }
-                Err(message) => s.fail(message),
+                Err(message) => {
+                    if direction.is_empty() {
+                        viewer.path.set_selection(0, viewer.path.text.len());
+                    }
+                    s.fail(message)
+                }
             }
         },
     )

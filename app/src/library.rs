@@ -617,21 +617,30 @@ fn source(kind: &str) -> String {
 }
 
 fn details(k: Look, v: &Value) -> El {
-    let mut pane = scroll("details")
+    let panel = col()
         .w(212.)
         .min_w(212.)
         .grow(0.)
-        .gap(16.)
+        .gap(12.)
         .px(16.)
-        .pt(12.)
+        .py(12.)
         .child(row().w_full().center_y().justify_between().child(k.label("Details", k.ink, 14., 600.)).child(glyph(
             k,
             "close-details",
             "Close details",
             &icons::X,
             |s, _| s.library.details = false,
-        )))
-        .child(k.label(name(v), k.ink, 16., 500.).wrap());
+        )));
+    let action = if v["kind"] == "video" {
+        let id = field(v, "id").to_owned();
+        button(k, "save-video", "Save", true, move |s, _| {
+            let capture = id.clone();
+            s.run(move || line::file_command(&["save", &capture]), |s, response| s.notice = format!("Saved {}", field(&response, "path")))
+        })
+    } else {
+        button(k, "edit", "Edit", true, |s, _| s.go("Editor"))
+    };
+    let mut pane = scroll("details").w_full().gap(16.).child(k.label(name(v), k.ink, 16., 500.).wrap());
     for (title, item) in [
         ("File name", field(v, "name").to_owned()),
         ("Size", format!("{} × {}", v["w"], v["h"])),
@@ -642,19 +651,11 @@ fn details(k: Look, v: &Value) -> El {
         ("Saved", place(field(v, "saved"))),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
     ] {
-        if !item.is_empty() {
+        if !item.is_empty() && !(title == "File name" && item == name(v)) {
             pane = pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(k.label(&item, k.ink, 13., 400.).wrap()))
         }
     }
-    if v["kind"] == "video" {
-        let id = field(v, "id").to_owned();
-        pane.child(button(k, "save-video", "Save", true, move |s, _| {
-            let capture = id.clone();
-            s.run(move || line::file_command(&["save", &capture]), |s, response| s.notice = format!("Saved {}", field(&response, "path")))
-        }))
-    } else {
-        pane.child(button(k, "edit", "Edit", true, |s, _| s.go("Editor")))
-    }
+    panel.child(action.w_full()).child(pane)
 }
 
 impl Library {

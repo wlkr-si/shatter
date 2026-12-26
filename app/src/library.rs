@@ -169,7 +169,7 @@ pub struct Library {
     anchor: String,
     details: bool,
     draft: Option<details::Draft>,
-    large: bool,
+    pub(super) large: bool,
     tag: Option<TextEdit>,
     filters: [String; 4],
     choices: [Vec<String>; 4],
@@ -248,6 +248,12 @@ impl Library {
         self.large = false;
         self.preview.take();
     }
+    fn close_details(&mut self, tx: &mut Tx) {
+        self.details = false;
+        if let Some(pos) = self.position() {
+            tx.focus_when_shown(format!("details-{}", self.items[self.visible[pos]].id()), tx.by_keys());
+        }
+    }
     fn close_preview(&mut self, tx: &mut Tx) {
         self.end_preview();
         self.restore_scroll(tx);
@@ -266,6 +272,7 @@ impl Library {
     pub fn restore_scroll(&self, tx: &mut Tx) {
         tx.scroll_to_instant("captures", 0., self.scroll_y.get());
         if let Some(pos) = self.position() {
+            tx.focus_when_shown(format!("capture-{}", self.items[self.visible[pos]].id()), tx.by_keys());
             let rows = self.layout(self.columns.get());
             let i = rows.partition_point(|&(_, end, _)| end <= pos);
             tx.scroll_center_unless_visible_in_instant(
@@ -773,7 +780,7 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
             "close-details",
             "Close details",
             &icons::X,
-            |s, _| s.library.details = false,
+            |s, tx| s.library.close_details(tx),
         )),
     );
     let action = if v["kind"] == "video" {
@@ -889,6 +896,7 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
     }
     let thumb = s.library.thumbnail(cache, item);
     let panel = if s.library.large { panel.picture(item.id()) } else { panel };
+    let panel = panel.role("image").label(library_text(name(&item.meta)));
     let panel = if field(&item.meta, "match_directory").is_empty() { panel } else { panel.transition(Transition::none()) };
     let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
     let mut preview = s.library.preview.borrow_mut();
@@ -1060,6 +1068,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
     .border(edge, k.line)
     .fill(fill)
     .help(if favorite { "Remove favorite" } else { "Favorite" })
+    .label(format!("{} {title}", if favorite { "Remove favorite from" } else { "Favorite" }))
     .a11y_selected(favorite)
     .child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.ink }, 17., 500.))
     .group_opacity(if favorite { 1. } else { 0. }, 1.);
@@ -1237,11 +1246,7 @@ fn permission(k: Look, leading: f32) -> El {
             s.run(|| ask(json!({"ask":"window.permission","front":true})), |_, _| {})
         }))
 }
-pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -> El {
-    if contrast {
-        k.line = k.soft;
-        k.soft = k.ink;
-    }
+pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     let l = &s.library;
     if let Some(c) = &l.compare {
         return compare::view(s, k, c);

@@ -276,7 +276,9 @@ impl Window {
         let requested = key.clone();
         let expected = item.value.clone();
         let edit = item.edit.text.clone();
-        tx.blur();
+        if self.settings.folder == Some(index) || tx.focused().is_some_and(|id| id.starts_with("choose-") || id.starts_with("clear-hotkey_")) {
+            tx.focus_when_shown(format!("setting-{key}"), true);
+        }
         self.settings.folder = None;
         self.run(
             move || {
@@ -380,6 +382,34 @@ pub fn chord(e: &KeyEvent) -> Option<String> {
     parts.push(&key);
     Some(parts.join("+"))
 }
+pub(super) fn escape(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if record(s, e, tx) { return true; }
+    let settings = &mut s.settings;
+    let target = if let Some(i) = settings.folder.take() {
+        let item = &mut settings.fields[i];
+        item.edit = TextEdit::new(setting_text(&item.key, &item.value));
+        settings.errors.remove(&i);
+        "edit-folder".to_owned()
+    } else if std::mem::take(&mut settings.accent_open) {
+        "accent-swatches".to_owned()
+    } else if let Some(i) = settings.choices {
+        let key = settings.fields.get(i).map_or("default_uploader", |item| item.key.as_str());
+        if let Some(name) = settings.pointer.take() {
+            let prefix = if key == "overlay_buttons" { "selection-click" } else { "toast-click" };
+            format!("{prefix}-{name}")
+        } else if let Some(ext) = settings.route.take() {
+            if ext.is_empty() { "add-upload-type".into() } else { format!("upload-type-{ext}") }
+        } else {
+            settings.choices = None;
+            format!("setting-{key}")
+        }
+    } else {
+        return false;
+    };
+    tx.focus_when_shown(target, true);
+    true
+}
+
 pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if editor::settings_key(s, e, tx) {
         return true;
@@ -549,15 +579,18 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
             control(k, &format!("choose-{key}-{name}"), title, move |s, tx| {
                 s.settings.choices = None;
                 if profile {
+                    tx.focus_when_shown("setting-default_uploader", true);
                     s.choose_uploader(value.clone(), false)
                 } else {
                     s.settings.fields[i].edit = TextEdit::new(value.clone());
                     s.save_setting(i, tx)
                 }
             })
+            .a11y_selected(name == active)
             .w_full()
             .justify_start()
             .px(9.)
+            .child(k.label(if name == active { "✓" } else { "" }, k.focus, 13., 600.).w(18.).a11y_hidden())
             .child(
                 k.label(&library_text(title), if name == active { k.focus } else { k.ink }, 13., 500.)
                     .min_w(0.)
@@ -603,6 +636,7 @@ fn retention(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                     s.settings.fields[i].edit = TextEdit::new(value.to_string());
                     s.save_setting(i, tx)
                 })
+                .a11y_selected(active == Some(value))
                 .w_full()
                 .justify_start(),
             )
@@ -615,13 +649,14 @@ fn setting_label(k: Look, title: &str) -> El {
     k.label(title, k.ink, 14., 400.).wrap().min_w(0.).self_start().min_h(k.field_height()).align_y(rune::Align::Center)
 }
 
-fn disclosure(k: Look, key: &str, label: &str, open: bool, i: usize, w: f32) -> El {
-    control(k, key, label, move |s, _| {
+fn disclosure(k: Look, item: &Setting, label: &str, open: bool, i: usize, w: f32) -> El {
+    control(k, &format!("setting-{}", item.key), &format!("{}, {label}", item.title), move |s, _| {
         s.settings.choices = if open { None } else { Some(i) };
         s.settings.pointer = None;
         s.settings.selection_key = None;
         s.settings.route = None;
     })
+    .expanded(open)
     .w(w)
     .px(9.)
     .fill(k.mat)
@@ -641,7 +676,7 @@ fn select_many(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let current = item.value.as_array().map(Vec::as_slice).unwrap_or_default();
     let count = items.iter().filter(|(key, _, _)| hidden != current.iter().any(|v| v == *key)).count();
     let label = format!("{count} of {} shown", items.len());
-    let mut list = col().w(w).gap(4.).child(disclosure(k, &format!("setting-{}", item.key), &label, open, i, w));
+    let mut list = col().w(w).gap(4.).child(disclosure(k, item, &label, open, i, w));
     if open {
         let mut panel = col().w_full().gap(3.).panel(k, 0.5, 0.);
         for (key, label, child) in items {
@@ -665,7 +700,7 @@ fn select_many(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 .pl(if child { 24. } else { 9. })
                 .pr(9.)
                 .child(k.label(label, k.ink, 13., 500.).min_w(0.).truncate())
-                .child(k.label(if selected { "✓" } else { "" }, k.focus, 13., 600.)),
+                .child(k.label(if selected { "✓" } else { "" }, k.focus, 13., 600.).a11y_hidden()),
             )
         }
         list = list.child(panel);
@@ -680,9 +715,8 @@ fn change_value(s: &mut Window, i: usize, value: Value, tx: &mut Tx) {
 
 fn pointer_actions(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let selection = item.key == "overlay_buttons";
-    let key = if selection { "overlay_buttons" } else { "toast_clicks" };
     let open = s.settings.choices == Some(i);
-    let mut list = col().w(w).gap(4.).child(disclosure(k, &format!("setting-{key}"), "Configure…", open, i, w));
+    let mut list = col().w(w).gap(4.).child(disclosure(k, item, "Configure…", open, i, w));
     let actions: &[(&str, &str)] = if selection {
         &[
             ("primary", "Select area"),
@@ -714,6 +748,7 @@ fn pointer_actions(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El 
                 .w_full()
                 .px(9.)
                 .justify_between()
+                .expanded(expanded)
                 .child(k.label(title, k.ink, 13., 500.))
                 .child(k.label(label, k.soft, 13., 400.)),
             );
@@ -735,11 +770,14 @@ fn pointer_actions(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El 
                                     values[if name == "left" { "right" } else { "left" }] = json!("primary");
                                 }
                             }
+                            tx.focus_when_shown(format!("{prefix}-{name}"), true);
                             values[name] = json!(action);
                             change_value(s, i, values, tx)
                         })
                         .w_full()
+                        .a11y_selected(value == action)
                         .pl(20.)
+                        .child(k.label(if value == action { "✓" } else { "" }, k.focus, 13., 600.).w(18.).a11y_hidden())
                         .justify_start()
                         .child(k.label(label, if value == action { k.focus } else { k.ink }, 13., 500.)),
                     );
@@ -846,7 +884,7 @@ fn selection_shortcuts(s: &Window, k: Look, i: usize, item: &Setting, w: f32) ->
     let open = s.settings.choices == Some(i);
     let count = item.value.as_object().map_or(0, |map| map.len());
     let label = if count == 0 { "Default shortcuts".to_owned() } else { format!("{count} additional shortcuts") };
-    let mut body = col().w(w).gap(4.).child(disclosure(k, "setting-overlay_shortcuts", &label, open, i, w));
+    let mut body = col().w(w).gap(4.).child(disclosure(k, item, &label, open, i, w));
     if open {
         let mut list = col().w_full().gap(3.).panel(k, 0.5, 0.);
         for &tool in SELECTION_SHORTCUTS.iter().filter(|&&tool| !matches!(tool, "box" | "highlight" | "cover") || item.value[tool].is_string()) {
@@ -874,7 +912,7 @@ fn selection_order(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El 
     let open = s.settings.choices == Some(i);
     let entries = item.value.as_array().map(Vec::as_slice).unwrap_or_default();
     let label = if entries.is_empty() { "Default order".into() } else { format!("{} shown first", entries.len()) };
-    let mut body = col().w(w).gap(4.).child(disclosure(k, "setting-overlay_order", &label, open, i, w));
+    let mut body = col().w(w).gap(4.).child(disclosure(k, item, &label, open, i, w));
     if open {
         let mut list = col().w_full().gap(3.).panel(k, 0.5, 0.);
         for (index, entry) in entries.iter().enumerate() {
@@ -929,7 +967,7 @@ fn upload_types(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let count = item.value.as_object().map_or(0, |map| map.len());
     let label = if count == 0 { "Default uploader".to_owned() } else { format!("{count} file types") };
     let open = s.settings.choices == Some(i);
-    let mut list = col().w(w).gap(4.).child(disclosure(k, "setting-upload_routes", &label, open, i, w));
+    let mut list = col().w(w).gap(4.).child(disclosure(k, item, &label, open, i, w));
     if !open {
         return list;
     }
@@ -1015,7 +1053,7 @@ fn sound_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let label = tones.iter().find(|(tone, _)| tone == current).map_or("Default", |(_, label)| label.as_str());
     let key = &item.key;
     let open = s.settings.choices == Some(i);
-    let mut list = col().w(w).gap(4.).child(disclosure(k, &format!("setting-{key}"), label, open, i, w));
+    let mut list = col().w(w).gap(4.).child(disclosure(k, item, label, open, i, w));
     if open {
         let mut panel = col().w_full().gap(3.).panel(k, 0.5, 0.);
         for (tone, label) in tones {
@@ -1029,6 +1067,8 @@ fn sound_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 .w_full()
                 .px(9.)
                 .justify_start()
+                .a11y_selected(tone == current)
+                .child(k.label(if tone == current { "✓" } else { "" }, k.focus, 13., 600.).w(18.).a11y_hidden())
                 .child(k.label(label, if tone == current { k.focus } else { k.ink }, 13., 500.)),
             )
         }
@@ -1085,6 +1125,7 @@ fn accent_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         });
     let swatch = control(k, "accent-swatches", "Choose accent", move |s, _| s.settings.accent_open = !open)
         .size(24., 24.)
+        .expanded(open)
         .help("Choose accent")
         .child(el().size(12., 12.).radius(3.).fill(k.focus));
     let mut list = col().w(w).gap(4.).child(field_box(k, w, row().w_full().center_y().gap(4.).child(swatch).child(input)));
@@ -1100,12 +1141,14 @@ fn accent_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             palette = palette.child(
                 control(k, &format!("accent-{}", name.to_lowercase()), name, move |s, tx| {
                     s.settings.accent_open = false;
+                    tx.focus_when_shown("accent-swatches", true);
                     s.settings.fields[i].edit = TextEdit::new(value);
                     s.save_setting(i, tx)
                 })
                 .size(30., 28.)
                 .help(name)
                 .a11y_selected(item.value == value)
+                .border(2., if item.value == value { k.ink } else { rune::Color::TRANSPARENT })
                 .child(el().size(16., 16.).radius(3.).fill(rune::hex(color).unwrap())),
             );
         }
@@ -1207,7 +1250,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         let short = path.trim_end_matches('/').rsplit('/').next().unwrap_or(&path);
         tail = tail
             .child(
-                control(k, &key, &format!("{short} Choose…"), move |_, tx| {
+                control(k, &key, &format!("{}, {short} Choose…", item.title), move |_, tx| {
                     tx.open_folder(rune::FileDialogOptions::new(), move |s: &mut Window, choice, tx| {
                         if let Ok(Some(folder)) = choice
                             && let Some(item) = s.settings.fields.get_mut(i)
@@ -1233,6 +1276,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     } else {
         let field = k
             .entry(&item.edit, if item.key.contains("folder") { "folder-path".into() } else { key }, &item.title)
+            .invalid(s.settings.errors.contains_key(&i))
             .help(if item.edit.text.is_empty() { item.meaning.clone() } else { library_text(&item.edit.text) })
             .spellcheck(false)
             .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))

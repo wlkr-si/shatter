@@ -134,15 +134,15 @@ impl Look {
     }
 
     pub fn status(self, name: &str, size: f32) -> El {
-        self.label(name, self.soft, size, 400.).role("status")
+        self.label(name, self.soft, size, 400.).role("status").live_region(rune::LiveRegion::Polite)
     }
 
     pub fn failure(self, message: &str) -> El {
-        self.label(message, self.danger, 13., 500.).role("status")
+        self.label(message, self.danger, 13., 500.).role("alert").live_region(rune::LiveRegion::Assertive)
     }
 
     pub fn working(self) -> El {
-        self.status("Working…", 12.).key("working")
+        self.status("Working…", 12.).key("working").busy(true)
     }
 
     pub fn space(self) -> f32 {
@@ -251,7 +251,7 @@ impl Directory {
             format!("{}–{} of {count}", start + 1, (start + PAGE_SIZE).min(count))
         };
         let mut bar =
-            row().w_full().gap(8.).center_y().child(field_box(k, 0., input).grow(1.)).child(k.label(&count_label, k.soft, 13., 500.).role("status"));
+            row().w_full().gap(8.).center_y().child(field_box(k, 0., input).grow(1.)).child(k.status(&count_label, 13.));
         for (dir, title, icon, target, disabled) in [
             ("previous", "Previous", &icons::CHEVRONLEFT, start.saturating_sub(PAGE_SIZE), start == 0),
             ("next", "Next", &icons::CHEVRONRIGHT, start + PAGE_SIZE, start + PAGE_SIZE >= count),

@@ -31,7 +31,8 @@ impl Window {
                 if l.large {
                     l.close_preview(tx)
                 } else {
-                    l.large = true
+                    l.large = true;
+                    tx.focus_when_shown("close-preview", true);
                 }
             }
             "copy" => {
@@ -101,7 +102,12 @@ impl Window {
                 let op = action.to_string();
                 let verb = op.clone();
                 l.tag = None;
-                tx.blur();
+                match action {
+                    "history.remove" => tx.focus_when_shown("undo-trash", true),
+                    "restore" => tx.focus("search", true),
+                    "history.tag" => tx.focus_when_shown("tag", true),
+                    _ => {}
+                }
                 self.run(
                     move || {
                         let mut done = vec![];
@@ -246,7 +252,6 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let l = &mut s.library;
     if e.key == Key::Escape {
-        tx.blur();
         if l.completing {
             l.completing = false
         } else if l.choose_columns {
@@ -255,12 +260,20 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         } else if l.large {
             l.close_preview(tx)
         } else if l.tag.is_some() {
-            l.tag = None
+            l.tag = None;
+            tx.focus_when_shown("tag", true)
         } else if l.menu.is_some() {
             l.menu = None
         } else if l.draft.is_some() {
-            l.draft = None
+            l.draft = None;
+            tx.focus_when_shown("close-details", true)
+        } else if l.details {
+            l.close_details(tx)
         } else {
+            if tx.text_focused() {
+                tx.blur();
+                return true;
+            }
             l.picks.clear();
             l.selected = None;
             l.details = false
@@ -316,8 +329,8 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             if l.large {
                 l.close_preview(tx)
             } else {
-                tx.blur();
                 l.large = true;
+                tx.focus_when_shown("close-preview", true);
             }
         }
         Key::Command('a') => l.picks = l.visible.iter().map(|&i| l.items[i].id().into()).collect(),

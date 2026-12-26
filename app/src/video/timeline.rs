@@ -445,14 +445,14 @@ fn title_bar(s: &Window, v: &Movie, k: Look, small: bool) -> El {
     bar
 }
 
-fn stage(v: &Movie, k: Look, id: &str) -> El {
-    let mut stage = el().picture(id).grow(1.).min_w(0.).h_full().fill(k.mat).clip_rounded(6.).key("movie").label("Video").role("image");
+fn stage(v: &Movie, k: Look, id: &str, name: String) -> El {
+    let mut stage = el().picture(id).grow(1.).min_w(0.).h_full().fill(k.mat).clip_rounded(6.).key("movie").label(name).role("image");
     if v.updating {
-        return stage.center().child(k.label("Rendering…", k.soft, 13., 500.));
+        return stage.center().child(k.status("Rendering…", 13.));
     }
     if matches!(v.player.state(), rune::PlayerState::Failed(_)) {
         return stage.center().child(
-            col().center().gap(8.).child(k.label("Cannot play this video", k.danger, 13., 500.).role("status")).child(button(
+            col().center().gap(8.).child(k.failure("Cannot play this video")).child(button(
                 k,
                 "retry-video",
                 "Try again",
@@ -586,7 +586,8 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32, height: f32) -> E
     let small = width < 900. * k.scale;
     let side = (if small { 204. } else { 216. }) * k.scale.min(1.55);
     let w = width - 40.;
-    let frame = stage(v, k, s.library.selected.as_ref().map_or("movie", |m| field(m, "id")));
+    let name = editor::caption(s.library.selected.as_ref().map(library::name).unwrap_or("Recording"));
+    let frame = stage(v, k, s.library.selected.as_ref().map_or("movie", |m| field(m, "id")), name);
     let mut body = row().w_full().min_h(0.).grow(1.).gap(14.);
     let mut page = col().w_full().grow(1.).min_h(0.).px(20.).pb(14.).gap(7.);
     if v.full {
@@ -684,7 +685,8 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32, height: f32) -> E
             .child(
                 k.label(text, if *error { k.danger } else { k.ink }, 13., 500.)
                     .key(if *error { "video-error" } else { "video-notice" })
-                    .role("status")
+                    .role(if *error { "alert" } else { "status" })
+                    .live_region(if *error { rune::LiveRegion::Assertive } else { rune::LiveRegion::Polite })
                     .help(text.clone())
                     .truncate()
                     .grow(1.)

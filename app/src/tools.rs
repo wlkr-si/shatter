@@ -96,7 +96,7 @@ impl Default for Pattern {
 
 #[derive(Default)]
 pub struct Tools {
-    menu: bool,
+    pub(super) menu: bool,
     section: usize,
     revision: u64,
     failure: String,
@@ -414,6 +414,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if e.key == Key::Escape && s.tools.clipboard.confirming {
         s.tools.clipboard.confirming = false;
+        tx.focus_when_shown("clipboard-clear", true);
         return true;
     }
     if e.key == Key::Escape && !s.tools.address.is_empty() {
@@ -822,7 +823,10 @@ fn clipboard_panel(s: &Window, k: Look) -> El {
                 .gap(6.)
                 .center_y()
                 .child(k.label("Clear all formats?", k.ink, 13., 500.).grow(1.))
-                .child(button(k, "clipboard-clear-cancel", "Cancel", false, |s, _| s.tools.clipboard.confirming = false))
+                .child(button(k, "clipboard-clear-cancel", "Cancel", false, |s, tx| {
+                    s.tools.clipboard.confirming = false;
+                    tx.focus_when_shown("clipboard-clear", true);
+                }))
                 .child(button(k, "clipboard-clear-confirm", "Clear", true, |s, _| clipboard_clear(s)).disabled(s.pending > 0)),
         );
     } else if !items.is_empty() {
@@ -1086,6 +1090,11 @@ pub fn library_menu(s: &Window, k: Look) -> Option<El> {
         .key("library-menu")
         .role("menu")
         .label("Library menu")
+        .on_key(|s: &mut Window, e, tx| match e.key {
+            Key::Tab | Key::Escape => close_menu(s, tx),
+            Key::Up | Key::Down => true,
+            _ => false,
+        })
         .focus_return("library-more")
         .w(156. * k.scale.min(2.))
         .clip_rounded(8.)

@@ -187,6 +187,32 @@ impl Window {
     }
 }
 
+pub(super) fn escape(s: &mut Window, tx: &mut Tx) -> bool {
+    let u = &mut s.uploaders;
+    let target = if u.browser.is_some() {
+        return remote::escape(u, tx);
+    } else if u.draft.take().is_some() {
+        "new-sxcu".into()
+    } else if let Some(p) = u.profile.take() {
+        format!("storage-{}", if p.kind == "ftp" { "ftps" } else { p.kind })
+    } else if let Some(id) = u.more.take() {
+        format!("more-{id}")
+    } else if let Some(id) = u.deleting.take() {
+        format!("delete-{id}")
+    } else if let Some((id, _)) = u.test.take() {
+        format!("more-{id}")
+    } else if std::mem::take(&mut u.confirm) {
+        "share".into()
+    } else if let Some(id) = u.choose.take() {
+        u.qr = None;
+        format!("actions-{id}")
+    } else {
+        return false;
+    };
+    tx.focus_when_shown(target, true);
+    true
+}
+
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let u = &s.uploaders;
     if let Some(browser) = &u.browser {
@@ -230,7 +256,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         list = list.child(chooser(k, id, u));
     }
     list = list.child(row().w_full().center_y().justify_between().mt(14.).child(k.label("Your uploaders", k.ink, 16., 600.).role("heading")).child(
-        button(k, "new-sxcu", "New SXCU", false, |s, _| {
+        button(k, "new-sxcu", "New SXCU", false, |s, tx| {
+            tx.focus_when_shown("sxcu-name", true);
             s.uploaders.draft = Some((
                 TextEdit::new(""),
                 TextEdit::new("{\n  \"RequestURL\": \"https://\",\n  \"Body\": \"Binary\",\n  \"URL\": \"{response}\"\n}").secure(),
@@ -399,7 +426,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                     record = record.child(glyph(k, &format!("copy-{id}"), "Copy link", &icons::COPY, move |_, tx| tx.copy(copy.clone())))
                 }
                 if !field(item, "storage").is_empty() || !field(item, "deletion").is_empty() {
-                    record = record.child(glyph(k, &format!("delete-{id}"), "Delete from host", &icons::TRASH2, move |s, _| {
+                    record = record.child(glyph(k, &format!("delete-{id}"), "Delete from host", &icons::TRASH2, move |s, tx| {
+                        tx.focus_when_shown("cancel-delete", true);
                         s.uploaders.deleting = Some(id.clone())
                     }))
                 }
@@ -539,7 +567,7 @@ fn storage(p: &Profile, k: Look, width: f32) -> El {
             .on_secret_edit_opt(move |s: &mut Window| s.uploaders.profile.as_mut()?.secrets.get_mut(i).map(|f| &mut f.2));
         form = form.child(row().gap(10.).center_y().w_full().child(label(title)).child(field(input)))
     }
-    let actions = row().gap(8.).child(button(k, "cancel-storage", "Cancel", false, |s, _| s.uploaders.profile = None)).child(button(
+    let actions = row().gap(8.).child(button(k, "cancel-storage", "Cancel", false, |s, tx| { escape(s, tx); })).child(button(
         k,
         "save-storage",
         "Add",
@@ -648,6 +676,9 @@ fn prompt_view(k: Look, u: &Uploaders) -> El {
                     })
                     .w_full()
                     .px(10.)
+                    .role("radio")
+                    .checked(prompt.choice == j)
+                    .border(1., if prompt.choice == j { k.focus } else { rune::Color::TRANSPARENT })
                     .fill(if prompt.choice == j { k.focus.alpha(0.12) } else { k.mat })
                     .child(k.label(&library_text(name), k.ink, 13., 500.).truncate().min_w(0.).help_when_truncated(library_text(name))),
                 );
@@ -788,7 +819,7 @@ fn draft_view(k: Look, width: f32, name: &TextEdit, source: &TextEdit) -> El {
     let actions = row()
         .center_y()
         .gap(8.)
-        .child(button(k, "cancel-sxcu", "Cancel", false, |s, _| s.uploaders.draft = None))
+        .child(button(k, "cancel-sxcu", "Cancel", false, |s, tx| { escape(s, tx); }))
         .child(button(k, key, label, false, |s, _| {
             if let Some((_, source)) = &mut s.uploaders.draft {
                 source.set_secure(true);

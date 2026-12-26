@@ -837,7 +837,12 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Escape => {
             tx.blur();
-            if s.editor.font.take().is_some() || s.editor.input.take().is_some() {
+            if s.editor.font.take().is_some() {
+                tx.focus_when_shown("fonts", true);
+                return true;
+            }
+            if let Some(input) = s.editor.input.take() {
+                tx.focus_when_shown(if input.key == "out" { "export" } else { "editor-menu" }, true);
                 return true;
             }
             if s.editor.drag.is_some() || s.editor.tool != "select" || !s.editor.selected.is_empty() {

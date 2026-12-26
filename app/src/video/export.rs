@@ -4,7 +4,7 @@ use std::time::Instant;
 const PURPOSES: [(&str, &str); 4] = [("Default", ""), ("Sharing", "sharing"), ("Editing", "editing"), ("Archiving", "archiving")];
 
 pub(super) struct Form {
-    op: &'static str,
+    pub(super) op: &'static str,
     input: TextEdit,
     purpose: usize,
     lossless: bool,
@@ -231,7 +231,8 @@ impl Window {
 fn status(k: Look, text: &str, error: bool) -> El {
     k.label(text, if error { k.danger } else { k.soft }, 13., 500.)
         .key(if error { "video-error" } else { "video-plan" })
-        .role("status")
+        .role(if error { "alert" } else { "status" })
+        .live_region(if error { rune::LiveRegion::Assertive } else { rune::LiveRegion::Polite })
         .help(text.to_owned())
         .truncate()
         .min_w(0.)
@@ -355,9 +356,10 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
             .child(button(k, "video-save", "Export", true, Window::save_movie).disabled(!f.ready()).opacity(if f.ready() { 1. } else { 0.5 }))
             .child(button(k, "cancel-video", "Cancel", false, |s, tx| {
                 if let Some(v) = &mut s.movie {
-                    v.export = None;
-                    tx.instant();
-                    tx.blur()
+                    if let Some(form) = v.export.take() {
+                        tx.focus_when_shown(form.op, true);
+                    }
+                    tx.instant()
                 }
             })),
     )

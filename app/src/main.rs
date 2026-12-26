@@ -202,7 +202,11 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     match e.key {
-        Key::Command(n @ '1'..='5') => s.go(PAGES[n as usize - '1' as usize]),
+        Key::Command(n @ '1'..='5') => {
+            let page = PAGES[n as usize - '1' as usize];
+            s.go(page);
+            tx.focus_when_shown(format!("tab-{}", page.to_lowercase()), true);
+        }
         Key::Command('w') => tx.request_user_close(),
         Key::Command('f') if s.page == "Settings" => tx.focus("settings-search", true),
         Key::Command('z') if s.page == "Settings" && !tx.text_focused() => s.undo_setting(tx),
@@ -227,7 +231,11 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
-    let k = Look::new(cx.system_dark(), cx.system_text_scale(), cx.is_reduced_motion());
+    let mut k = Look::new(cx.system_dark(), cx.system_text_scale(), cx.is_reduced_motion());
+    if cx.system_increased_contrast() {
+        k.line = k.soft;
+        k.soft = k.ink;
+    }
     cx.focus_ring(2., 2., k.focus);
     let width = cx.window_width();
     let stacked = width < 474. * k.scale + 214.;
@@ -286,17 +294,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let leading = if stacked { 24. } else { leading };
     let page = match s.page {
         _ if s.words.is_some() => words::view(s, s.words.as_ref().unwrap(), k, width, editor_height),
-        "Library" => library::view(s, k, width, leading, cx.system_increased_contrast()),
+        "Library" => library::view(s, k, width, leading),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width(), editor_height),
         "Editor" if s.movie_error.is_some() => video::unavailable(s, k, width),
         "Editor" => editor::view(s, k, width, editor_height),
         _ => {
             let span = (width - leading - 24.).min(860.);
-            let mut k = k;
-            if cx.system_increased_contrast() {
-                k.line = k.soft;
-                k.soft = k.ink;
-            }
             let content = match s.page {
                 "Tools" => tools::panel(s, k, span),
                 "Settings" => settings::view(s, k, span),
@@ -332,7 +335,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     k.label(&s.notice, if s.error { k.danger } else { k.ink }, 13., 500.)
                         .truncate()
                         .min_w(0.)
-                        .role("status")
+                        .role(if s.error { "alert" } else { "status" })
+                        .live_region(if s.error { rune::LiveRegion::Assertive } else { rune::LiveRegion::Polite })
                         .help(s.notice.clone())
                         .key(if s.error { "error" } else { "notice" }),
                 )
@@ -397,8 +401,19 @@ fn main() {
     })
     .args(args)
     .on_key_capture(|s, event, tx| {
+        if event.key == Key::Escape {
+            if s.capture_menu || s.tools.menu {
+                return keys(s, event, tx);
+            }
+            match s.page {
+                "Settings" => return settings::escape(s, event, tx),
+                "Uploaders" => return uploaders::escape(s, tx),
+                "Tools" => return tools::key(s, event, tx),
+                "Editor" | "Library" if tx.text_focused() => return keys(s, event, tx),
+                _ => {}
+            }
+        }
         workflows::key(s, event, tx)
-            || (event.key == Key::Escape && tx.text_focused() && matches!(s.page, "Editor" | "Library") && keys(s, event, tx))
     })
     .titlebar(Titlebar::new(52.))
     .settle_ready(std::time::Duration::from_secs(2), Window::ready)

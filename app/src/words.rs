@@ -91,7 +91,7 @@ impl Words {
 }
 
 pub fn open(s: &mut Window, tx: &mut Tx, name: String, source: Source) {
-    tx.blur();
+    tx.focus_when_shown("words-close", true);
     s.words = Some(Words {
         ticket: 0,
         name,
@@ -178,7 +178,7 @@ fn read(s: &mut Window) {
 }
 
 fn close(s: &mut Window, tx: &mut Tx) {
-    tx.blur();
+    tx.focus_when_shown(if s.page == "Editor" { "editor-menu" } else if s.library.large { "preview-words" } else { "tab-library" }, true);
     s.words = None;
     s.notice.clear();
 }
@@ -187,10 +187,15 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(w) = &mut s.words else { return false };
     match event.key {
         Key::Escape | Key::Enter if tx.key_repeat() => {}
-        Key::Escape if w.qr.take().is_some() => tx.blur(),
-        Key::Escape if w.address.take().is_some() => tx.blur(),
-        Key::Escape if w.correction.take().is_some() => tx.blur(),
-        Key::Escape => close(s, tx),
+        Key::Escape if w.qr.take().is_some() => tx.focus_when_shown("words-qr", true),
+        Key::Escape if w.address.take().is_some() => tx.focus_when_shown("words-close", true),
+        Key::Escape => {
+            if let Some(c) = w.correction.take() {
+                tx.focus_when_shown(format!("words-edit-{}", c.line + 1), true);
+            } else {
+                close(s, tx);
+            }
+        }
         Key::Command('c') if !tx.text_focused() => copy(s),
         _ => return false,
     }
@@ -518,7 +523,7 @@ fn picture(w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
     let fit = geometry(page, width, height);
     let mut canvas = el()
         .key("words-picture")
-        .label("Picture with recognized lines")
+        .label(format!("{} with recognized lines", w.name))
         .size(width, height)
         .fill(k.mat)
         .radius(6.)

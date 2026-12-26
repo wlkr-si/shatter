@@ -10,7 +10,7 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
     };
     let multiline = input.key == "text" && !emoji;
     let text_input = if multiline {
-        rune::text_input(&input.edit, k.text(13., 400.)).color(k.ink).wrap_anywhere().min_h(46.).no_focus_ring()
+        rune::text_input(&input.edit, k.text(13., 400.)).color(k.ink).wrap_anywhere().min_h(46.).focus_ring(2., 2., k.focus)
     } else {
         k.input(&input.edit, 13.)
     };

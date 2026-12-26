@@ -529,7 +529,24 @@ pub(super) fn poll(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
 
 pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.page != "Workflows" { return false }
+    if s.capture_menu { return false; }
+    if waiting(&s.workflows).is_none() && e.key == Key::Escape {
+        let w = &mut s.workflows;
+        if let Some(d) = &mut w.draft {
+            if !d.choosing { return false; }
+            d.choosing = false;
+            tx.focus_when_shown("add-step", true);
+        } else if let Some(name) = w.confirm.take() {
+            tx.focus_when_shown(format!("run-{name}"), true);
+        } else if let Some(entry) = w.allow.take() {
+            tx.focus_when_shown(format!("allow-{}", field(&entry, "name")), true);
+        } else {
+            return false;
+        }
+        return true;
+    }
     let Some(run) = waiting(&s.workflows) else { return false };
+    if e.key != Key::Escape && tx.focused().is_some() { return false; }
     let goal = run["goals"].is_array();
     let action = match &e.key {
         Key::Escape => "stop",
@@ -600,8 +617,7 @@ fn add_step(s: &mut Window, tx: &mut Tx, op: &str) {
     d.steps.push(Step::new(spec, &s.workflows.catalog, true));
     d.choosing = false;
     d.search = TextEdit::new("");
-    tx.blur();
-    tx.scroll_into_view(format!("step-{}", d.steps.len() - 1))
+    tx.focus_when_shown(format!("step-{}", d.steps.len() - 1), true)
 }
 fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
     let search = input(&d.search, k, "step-search", "Search steps").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.search));
@@ -627,7 +643,8 @@ fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
                 .w_full()
                 .justify_start()
                 .child(k.label(&title, k.ink, 13., 500.).w(175.).min_w(175.).truncate().help_when_truncated(title.clone()))
-                .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate().help_when_truncated(purpose.to_owned())),
+                .description(purpose)
+                .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate().help_when_truncated(purpose.to_owned()).a11y_hidden()),
         )
     }
     let search = search.on_submit(move |s, tx| {
@@ -786,19 +803,19 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
                 && let Some((i, step)) = d.removed.take()
             {
                 d.steps.insert(i.min(d.steps.len()), step);
-                tx.scroll_into_view(format!("step-{i}"))
+                tx.focus_when_shown(format!("step-{i}"), true)
             }
         }));
     }
     for (i, step) in d.steps.iter().enumerate() {
         let title = name(field(&step.spec, "ask"));
         let mut header = row().w_full().gap(4.).center_y().child(
-            control(k, &format!("step-{i}"), &title, move |s, tx| {
-                tx.blur();
+            control(k, &format!("step-{i}"), &format!("{} {title}", i + 1), move |s, _| {
                 if let Some(d) = &mut s.workflows.draft {
                     d.steps[i].expanded = !d.steps[i].expanded
                 }
             })
+            .expanded(step.expanded)
             .grow(1.)
             .min_w(0.)
             .gap(12.)
@@ -817,16 +834,17 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
         ] {
             if let Some(target) = target {
                 header = header.child(glyph(k, &format!("{key}-{i}"), label, art, move |s, tx| {
-                    tx.blur();
                     s.notice.clear();
                     if let Some(d) = &mut s.workflows.draft {
                         if target == i {
                             d.removed = Some((i, d.steps.remove(i)));
+                            tx.focus_when_shown("undo-remove-step", true);
                         } else {
-                            d.steps.swap(i, target)
+                            d.steps.swap(i, target);
+                            tx.focus_when_shown(format!("step-{target}"), true)
                         }
                     }
-                }))
+                }).label(format!("{label}, {} {title}", i + 1)))
             }
         }
         body = body.child(header);
@@ -837,7 +855,7 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
     let actions = row()
         .gap(8.)
         .child(button(k, "workflow-cancel", "Cancel", false, |s, tx| {
-            tx.blur();
+            tx.focus_when_shown("new-workflow", true);
             s.workflows.draft = None;
             s.notice.clear()
         }))
@@ -940,10 +958,16 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 }
             }));
             if allowed {
-                item = item.child(button(k, &format!("run-{title}"), "Run…", false, move |s, _| s.workflows.confirm = Some(run.clone())))
+                item = item.child(button(k, &format!("run-{title}"), "Run…", false, move |s, tx| {
+                    s.workflows.confirm = Some(run.clone());
+                    tx.focus_when_shown("cancel-run", true);
+                }).label(format!("Run… {title}")))
             } else {
                 let grant = entry.clone();
-                item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, _| s.workflows.allow = Some(grant.clone())))
+                item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, tx| {
+                    s.workflows.allow = Some(grant.clone());
+                    tx.focus_when_shown("cancel-allow", true);
+                }).label(format!("Allow… {title}")))
             }
         }
         list = list.child(item);

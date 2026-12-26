@@ -31,6 +31,19 @@ impl Browser {
     }
 }
 
+pub(super) fn escape(u: &mut Uploaders, tx: &mut Tx) -> bool {
+    let Some(b) = &mut u.browser else { return false };
+    if b.busy { return false; }
+    if b.edit.take().is_some() || b.preview.take().is_some() {
+        b.failure.clear();
+        tx.focus_when_shown("remote-search", true);
+    } else {
+        tx.focus_when_shown(format!("browse-{}", b.id), true);
+        u.browser = None;
+    }
+    true
+}
+
 pub(super) fn browse(k: Look, id: &str, stores: &Value) -> El {
     let Some(kind) = stores[id].as_str() else { return rune::el() };
     let id = id.to_owned();
@@ -38,6 +51,7 @@ pub(super) fn browse(k: Look, id: &str, stores: &Value) -> El {
     button(k, &format!("browse-{id}"), "Browse", false, move |s, tx| {
         tx.instant();
         s.uploaders.more = None;
+        tx.focus_when_shown("remote-back", true);
         s.uploaders.browser = Some(Browser { id: id.clone(), kind: kind.clone(), sort: "kind", ..Browser::default() });
         load(s, 0)
     })
@@ -193,7 +207,7 @@ static WARNING: rune::Icon = rune::Icon {
 pub(super) fn more(k: Look, id: &str, u: &Uploaders) -> El {
     let open = u.more.as_deref() == Some(id);
     let name = id.to_owned();
-    ui::control(k, &format!("more-{id}"), "More actions", move |s, tx| {
+    ui::control(k, &format!("more-{id}"), &format!("More actions for {id}"), move |s, tx| {
         s.uploaders.more = (!open).then(|| name.clone());
         if !open {
             tx.focus_when_shown(format!("edit-{name}"), true)
@@ -213,15 +227,17 @@ pub(super) fn menu(k: Look, id: &str) -> El {
         .w(150.)
         .key("uploader-actions")
         .role("menu")
+        .label(format!("Actions for {id}"))
         .anchored(target.clone(), rune::Side::Bottom, rune::Align::End, 4.)
         .focus_return(target)
-        .on_key(|s: &mut Window, e, _| {
-            if e.key == Key::Escape {
-                s.uploaders.more = None;
-                true
-            } else {
-                false
+        .on_key(|s: &mut Window, e, tx| {
+            match e.key {
+                Key::Escape | Key::Tab => return super::escape(s, tx),
+                Key::Up => tx.focus_previous_in("uploader-actions", true),
+                Key::Down => tx.focus_next_in("uploader-actions", true),
+                _ => return false,
             }
+            true
         })
         .child(
             ui::menu_item(k, &format!("edit-{id}"), "Edit copy", move |s, _| {

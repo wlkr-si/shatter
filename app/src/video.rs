@@ -296,6 +296,11 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if t == " " => v.toggle(),
         Key::Left => v.seek(v.at - v.step),
         Key::Right => v.seek(v.at + v.step),
+        Key::Escape if v.export.is_some() => {
+            if let Some(form) = v.export.take() {
+                tx.focus_when_shown(form.op, true);
+            }
+        }
         Key::Escape if v.full => v.full = false,
         Key::Escape if v.tool.is_empty() && v.label.is_none() && v.drawing.is_none() && v.selected.is_empty() && v.export.is_none() => {
             tx.unclipped_flights();
@@ -332,7 +337,7 @@ pub fn unavailable(s: &Window, k: Look, width: f32) -> El {
     col().grow(1.).min_h(0.).w_full().center().child(
         col().key("video-unavailable").w((width - 48.).min(420. * k.scale)).center().gap(10.)
             .child(k.label(&name, k.ink, 16., 600.).w_full().align(rune::Align::Center).truncate_middle().help_when_truncated(name))
-            .child(k.label(&reason, k.danger, 13., 500.).key("error").role("status").align(rune::Align::Center).wrap_anywhere().help(reason))
+            .child(k.failure(&reason).key("error").align(rune::Align::Center).wrap_anywhere().help(reason))
             .child(button(k, "back", "Library", false, |s, tx| {
                 tx.unclipped_flights();
                 s.library.restore_scroll(tx);

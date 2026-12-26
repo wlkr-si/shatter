@@ -69,11 +69,11 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
         let title = if foreground.is_some() { "Cutout".into() } else { library_text(name(&it.meta)) };
         let side = row().min_w(0.).grow(1.).w(0.);
         let side = if i == 1 { side.justify_end() } else { side };
-        header = header.child(side.child(k.label(&title, k.ink, 14., 500.).truncate_middle().help_when_truncated(title)));
+        header = header.child(side.child(k.label(&title, k.ink, 14., 500.).truncate_middle().help_when_truncated(title.clone())));
         if let Some(cache) = &s.cache {
             let (left, width) = if i == 0 { (0., cut) } else { (cut, w - cut) };
             let path = if it.edited { it.path.as_path() } else { Path::new(field(&it.meta, "original")) };
-            let panel = el().absolute(-left, 0.).size(w, h);
+            let panel = el().absolute(-left, 0.).size(w, h).role("image").label(title);
             let face = if let Some((pixels, _)) = foreground {
                 panel.pixels_fit(pixels, SurfaceFit::Fit)
             } else {

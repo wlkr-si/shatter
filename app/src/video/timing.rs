@@ -74,7 +74,7 @@ fn submit(s: &mut Window, tx: &mut Tx) {
     }
     v.input = None;
     v.message = None;
-    tx.blur();
+    tx.focus_when_shown(key.key(), true);
     match key {
         Time::Head => v.seek(t),
         Time::Start | Time::End => v.set_end(key == Time::Start, t),
@@ -178,9 +178,10 @@ impl Movie {
 pub(super) fn key(v: &mut Movie, e: &KeyEvent, tx: &mut Tx) -> bool {
     match &e.key {
         Key::Escape if v.input.is_some() => {
-            v.input = None;
-            v.message = None;
-            tx.blur()
+            if let Some((key, _)) = v.input.take() {
+                tx.focus_when_shown(key.key(), true);
+            }
+            v.message = None
         }
         Key::Text(t) if t == "[" || t == "]" => {
             let start = t == "[";

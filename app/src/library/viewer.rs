@@ -291,7 +291,7 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
             .child(button(k, "confirm-import", &format!("Import {count} {}", if *count == 1 { "picture" } else { "pictures" }), true, import));
     } else if viewer.import_socket.is_some() {
         let progress = if viewer.progress.is_empty() { "Reading…" } else { &viewer.progress };
-        controls = controls.child(k.label(progress, k.soft, 13., 500.).role("status").w(104.).truncate());
+        controls = controls.child(k.status(progress, 13.).w(104.).truncate());
     } else {
         controls =
             controls.child(button(k, "import-folder", "Import folder", false, import).disabled(viewer.loading || viewer.path.text.trim().is_empty()));

@@ -149,13 +149,27 @@ pub(super) fn chord(event: &KeyEvent, tx: &Tx) -> Option<String> {
     Some(result)
 }
 
+fn dismiss(s: &mut Window, tx: &mut Tx) {
+    let p = &mut s.editor.palette;
+    let target = match p.panel {
+        Some(Panel::Group(i)) => format!("group-{i}"),
+        Some(Panel::Layout) if s.page == "Settings" => "setting-editor_groups".into(),
+        Some(Panel::Keys) if s.page == "Settings" => "setting-editor_shortcuts".into(),
+        Some(Panel::Layout) => "arrange-tools".into(),
+        _ => "editor-menu".into(),
+    };
+    p.dismiss();
+    tx.focus_when_shown(target, true);
+}
+
 pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     let p = &mut s.editor.palette;
     if event.key == Key::Escape && p.panel.is_some() {
-        if p.recording.take().is_none() {
-            p.dismiss();
+        if let Some((id, slot)) = p.recording.take() {
+            tx.focus_when_shown(format!("key-{id}-{slot}"), true);
+        } else {
+            dismiss(s, tx);
         }
-        tx.blur();
         return true;
     }
     let Some(key) = chord(event, tx) else { return false };
@@ -215,11 +229,14 @@ impl Window {
                 menu_items(e, panel).first().map(|a| format!("menu-{}", a.0))
             };
             if let Some(key) = first {
-                tx.focus_when_shown(key, false);
+                tx.focus_when_shown(key, true);
             }
         }
         if matches!(panel, Panel::Layout | Panel::Keys) {
             e.palette.hidden = false;
+            if e.palette.panel.is_some() {
+                tx.focus_when_shown("tools-done", true);
+            }
         }
     }
     fn editor_action(&mut self, id: &'static str, tx: &mut Tx) {
@@ -341,8 +358,9 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
     let mut items = vec![];
     let width = (246. * k.scale).min(w - 20.);
     let mut menu = ui::popup(k, ui::scroll("editor-choices"), 0.5, |s, _| s.editor.palette.dismiss())
-        .on_key(|_: &mut Window, key, tx| {
+        .on_key(|s: &mut Window, key, tx| {
             match key.key {
+                Key::Tab | Key::Escape => dismiss(s, tx),
                 Key::Up => tx.focus_previous_in("editor-choices", true),
                 Key::Down => tx.focus_next_in("editor-choices", true),
                 _ => return false,
@@ -350,6 +368,8 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
             true
         })
         .role("menu")
+        .label(if matches!(panel, Panel::Group(_)) { "Tools" } else { "Editor actions" })
+        .focus_return(if let Panel::Group(i) = panel { format!("group-{i}") } else { "editor-menu".into() })
         .w(width)
         .gap(0.)
         .clip_rounded(8.)
@@ -404,7 +424,7 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
                 .min_h(line)
                 .justify_between()
                 .child(name)
-                .child(k.label(&p.hint(id), k.soft, 12., 400.)),
+                .child(k.label(&p.hint(id), k.soft, 12., 400.).a11y_hidden()),
         );
     }
     Some(menu)
@@ -622,10 +642,7 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
     body =
         body.child(
             row().w_full().justify_between().center_y().child(k.label(if keys { "Shortcuts" } else { "Arrange tools" }, k.ink, 15., 600.)).child(
-                glyph(k, "tools-done", "Done", &X, |s, tx| {
-                    s.editor.palette.dismiss();
-                    tx.blur()
-                }),
+                glyph(k, "tools-done", "Done", &X, dismiss),
             ),
         );
     if keys {

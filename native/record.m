@@ -1417,8 +1417,8 @@ static ShatterRecording *current;
   CVPixelBufferRef image = [self copyFrame:(double)index / _fps];
   NSError *failure = nil;
   CMTime at = CMTimeMake(index, _fps);
-  BOOL lastAfterGap = index > _next && _limit > 0 && index + 1 == frameLimit && CMTimeCompare(ShatterVideoTime(_limit),at) > 0;
-  BOOL ok = image && (lastAfterGap ? ShatterWriteFrame(_writer.video,image,at,ShatterVideoTime(_limit),&failure) :
+  BOOL lastAtLimit = _limit > 0 && index + 1 == frameLimit && CMTimeCompare(ShatterVideoTime(_limit),at) > 0;
+  BOOL ok = image && (lastAtLimit ? ShatterWriteFrame(_writer.video,image,at,ShatterVideoTime(_limit),&failure) :
       [_writer append:image time:at error:&failure]);
   if (image) CVPixelBufferRelease(image);
   if (!ok) {
@@ -1437,15 +1437,16 @@ static ShatterRecording *current;
 }
 
 - (void)receiveStreamSample:(CMSampleBufferRef)sample type:(SCStreamOutputType)type {
-  if (_paused && (type != SCStreamOutputTypeScreen || !CMTIME_IS_VALID(_movedAt))) return;
   CMTime stamp = CMSampleBufferGetPresentationTimeStamp(sample);
-  if (!CMTIME_IS_NUMERIC(stamp) || (CMTIME_IS_VALID(_resumeTime) && CMTimeCompare(stamp, _resumeTime) < 0)) return;
+  if (!CMTIME_IS_NUMERIC(stamp)) return;
   if (type == SCStreamOutputTypeScreen) {
-    if ((CMTIME_IS_VALID(_movedAt) && CMTimeCompare(stamp,_movedAt) < 0) ||
+    if (_paused && !CMTIME_IS_VALID(_movedAt)) return;
+    if ((CMTIME_IS_VALID(_resumeTime) && CMTimeCompare(stamp,_resumeTime) < 0) ||
+        (CMTIME_IS_VALID(_movedAt) && CMTimeCompare(stamp,_movedAt) < 0) ||
         (CMTIME_IS_VALID(_lastScreen) && CMTimeCompare(stamp,_lastScreen) <= 0)) return;
     NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
-    if (!status || status.integerValue != SCFrameStatusComplete) return;
+    if (!status || (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted)) return;
     CVPixelBufferRef frame = CMSampleBufferGetImageBuffer(sample);
     if (!frame) return;
     if (CVPixelBufferGetWidth(frame) != (size_t)_pixels.width || CVPixelBufferGetHeight(frame) != (size_t)_pixels.height) {
@@ -1483,11 +1484,14 @@ static ShatterRecording *current;
 }
 
 - (void)appendAudio:(CMSampleBufferRef)sample stamp:(CMTime)stamp track:(AVAssetWriterInput *)track {
-  if (_stopRequested || _starting || _finishing || _paused || CMTIME_IS_VALID(_movedAt) || !CMTIME_IS_NUMERIC(stamp) ||
-      (CMTIME_IS_VALID(_resumeTime) && CMTimeCompare(stamp, _resumeTime) < 0)) return;
-  if (_audioOnly && !CMTIME_IS_VALID(_origin)) _origin = stamp;
-  if (!CMTIME_IS_VALID(_origin) || CMTimeCompare(stamp, _origin) < 0) return;
-  if (!track || !track.readyForMoreMediaData) return;
+  if (_stopRequested || _starting || _finishing || !CMTIME_IS_NUMERIC(stamp) || !track) return;
+  if (_paused ? CMTimeCompare(stamp,_pauseTime) >= 0 : CMTIME_IS_VALID(_movedAt)) return;
+  if (_audioOnly && !_paused && !CMTIME_IS_VALID(_origin))
+    _origin = CMTIME_IS_VALID(_resumeTime) ? CMTimeMaximum(stamp,_resumeTime) : stamp;
+  if (!CMTIME_IS_VALID(_origin)) return;
+  CMTime boundary = CMTIME_IS_VALID(_resumeTime) ? CMTimeMaximum(_origin,_resumeTime) : _origin;
+  CMTime sampleEnd = CMTimeAdd(stamp,CMSampleBufferGetDuration(sample));
+  if (CMTIME_IS_NUMERIC(sampleEnd) && CMTimeCompare(sampleEnd,boundary) <= 0) return;
   RecordingClock *clock = track == _writer.sound ? &_soundClock : &_micClock;
   CMAudioFormatDescriptionRef desc = CMSampleBufferGetFormatDescription(sample);
   const AudioStreamBasicDescription *pcm = desc ? CMAudioFormatDescriptionGetStreamBasicDescription(desc) : NULL;
@@ -1505,15 +1509,18 @@ static ShatterRecording *current;
     clock->rate = (int32_t)llround(pcm->mSampleRate);
   }
   int64_t start = CMTimeConvertScale(CMTimeSubtract(stamp,_origin),clock->rate,kCMTimeRoundingMethod_Default).value;
+  int64_t first = MAX(start,CMTimeConvertScale(CMTimeSubtract(boundary,_origin),clock->rate,kCMTimeRoundingMethod_Default).value);
   int64_t end = start + CMSampleBufferGetNumSamples(sample);
+  if (_paused) end = MIN(end,CMTimeConvertScale(CMTimeSubtract(_pauseTime,_origin),clock->rate,kCMTimeRoundingMethod_Default).value);
   if (_limit > 0) end = MIN(end,llround(_limit * clock->rate));
-  if (end <= clock->next || start >= end) return;
-  int64_t earliest = start - MIN(clock->rate/2,32768);
+  if (end <= clock->next || first >= end) return;
+  int64_t earliest = first - MIN(clock->rate/2,32768);
   BOOL ok = FillAudio(track,clock,earliest);
+  int64_t keep = MAX(first,clock->next);
+  int count = (int)(end-keep);
   if (ok && clock->next >= earliest && track.readyForMoreMediaData) {
-    int count = (int)(end-MAX(start,clock->next));
-    int lead = (int)MAX(0,start-clock->next);
-    int offset = (int)MAX(0,clock->next-start);
+    int lead = (int)MAX(0,first-clock->next);
+    int offset = (int)(keep-start);
     ok = WritePCM(track,clock,sample,offset,count,lead);
     if (ok) _samples += count;
   }

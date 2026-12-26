@@ -26,6 +26,7 @@ priv fn repeat_pick(request: str, state: str) -> bool needs { World } {
     let measured = dev() && shatter.field(request, "event_time").is_number() && shatter.field(state, "draw_ms").is_number()
     if !visible && !measured { return false }
     let pick = std.json.decode<PickState>(state) ?? return false
+    if pick.selection.dragging || pick.selection.mode != "capture" { return false }
     pick.selection.areas.is_empty() && pick.selection.strokes.is_empty() && pick.selection.draft.kind.is_empty() && pick.selection.tool == "select"
 }
 
@@ -65,6 +66,18 @@ priv fn start_pick(request: str) -> str needs { World } {
         if !(std.sys.Fs.exists(file.as_str() ?? "") ?? false) { return shatter.refuse("not-found", "The frozen picture was not found.") }
         return shatter.native.call("overlay.open", shatter.put(input, "options", pick_options()))
     }
+    let recording = shatter.text(request, "recording")
+    if purpose == "record" {
+        let recorder = shatter.native.call("record.state", "{}")
+        if !shatter.text(recorder, "error").is_empty() { return recorder }
+        if !recording.is_empty() {
+            if shatter.text(recorder, "state") != "setup" || shatter.text(recorder, "recording") != recording {
+                return shatter.refuse("conflict", "Those controls have closed.")
+            }
+        } else if shatter.flag(recorder, "active") {
+            return shatter.refuse("busy", "Finish the current recording or setup first.")
+        }
+    }
     let state = shatter.native.call("overlay.state", "{}")
     if !shatter.text(state, "error").is_empty() { return state }
     if shatter.flag(state, "open") && repeat_pick(request, state) {
@@ -82,7 +95,6 @@ priv fn start_pick(request: str) -> str needs { World } {
     }
     args = shatter.put(args, "display_generation", std.json.encode(shatter.field(state, "display_generation")))
     let options = pick_options()
-    let recording = shatter.text(request, "recording")
     if purpose == "record" && !recording.is_empty() { options = shatter.put_text(options, "recording", recording) }
     args = shatter.put(args, "options", options)
     args = shatter.put(args, "last", last)
@@ -178,7 +190,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
         shatter.native.call("overlay.act", shatter.put(token, "groups", std.json.encode(groups)))
     }
     if !shatter.flag(result, "confirmed") {
-        if (state.options.get("overlay_restrict_pointer") ?? .Null).as_bool() ?? false { let _ = close_pick(token) }
+        if state.front || ((state.options.get("overlay_restrict_pointer") ?? .Null).as_bool() ?? false) { let _ = close_pick(token) }
         return result
     }
     defer { clear_pick_assets(state.session) }
@@ -222,7 +234,7 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str, human
     defer { std.sys.Fs.remove(file) ?? () }
     let result = shatter.native.call("overlay.act", shatter.put(shatter.put_text(token, "confirm", file), "rect", rect))
     if !shatter.flag(result, "confirmed") {
-        if (state.options.get("overlay_restrict_pointer") ?? .Null).as_bool() ?? false { let _ = close_pick(token) }
+        if state.front || ((state.options.get("overlay_restrict_pointer") ?? .Null).as_bool() ?? false) { let _ = close_pick(token) }
         return result
     }
     let page = read_text("{\"path\":${shatter.quote(file)}}")

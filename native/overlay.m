@@ -1549,7 +1549,7 @@ static NSDictionary *End(BOOL confirmed) {
     else [panel close];
   }
   [key close];
-  if (ending.panels.count) {
+  if (ending.panels.count && NSApp.active) {
     [NSCursor.arrowCursor set];
     if (ending.previousApp && !ending.previousApp.terminated) [ending.previousApp activateWithOptions:0];
   }
@@ -1649,13 +1649,34 @@ static BOOL Current(NSDictionary *input, ShatterError error) {
   return YES;
 }
 
+static void InterruptSelection(BOOL restoreFocus) {
+  ShatterCallback(^{
+    displayGeneration++;
+    if (frozen.screens || frozen.panels.count) {
+      if (!restoreFocus) frozen.previousApp = nil;
+      End(NO);
+    }
+  });
+}
+
 void ShatterOpenOverlay(void) {
-  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
+  NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+  [center addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
     queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-      ShatterCallback(^{
-        displayGeneration++;
-        if (frozen.screens || frozen.panels.count) End(NO);
-      });
+      InterruptSelection(YES);
+    }];
+  [center addObserverForName:NSApplicationDidResignActiveNotification object:nil
+    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+      if (frozen.panels.count) InterruptSelection(NO);
+    }];
+  [center addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil
+    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+      NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+      for (NSNotificationName name in @[NSWorkspaceWillSleepNotification, NSWorkspaceScreensDidSleepNotification,
+                                         NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceActiveSpaceDidChangeNotification]) {
+        [workspace addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+          usingBlock:^(NSNotification *event) { InterruptSelection(NO); }];
+      }
     }];
   ShatterRegisterMain(@"overlay.open", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Start(input,nil,error);

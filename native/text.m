@@ -172,6 +172,7 @@ static NSDictionary *InkBands(NSData *raster, size_t w, size_t h, NSProgress *wo
   const uint8_t *pixels = raster.bytes;
   uint16_t cols[16384] = {};
   for (size_t y = 0; y < h; y++) {
+    if (work.cancelled) return @{@"bands":@[], @"limited":@YES};
     for (size_t x = 0; x < w; x++) if (pixels[y*w+x] < 212) cols[x]++;
   }
   NSMutableArray *bands = [NSMutableArray array];
@@ -187,7 +188,7 @@ static NSDictionary *InkBands(NSData *raster, size_t w, size_t h, NSProgress *wo
     }
     if (top == h || (y < h && y < bottom + 1)) continue;
     size_t high = bottom - top;
-    if (high >= 3 && high <= 192) {
+    if (high <= 192) {
       size_t left = w, right = 0, start = w;
       NSMutableArray *spans = [NSMutableArray array];
       for (size_t x = 0; x <= w; x++) {
@@ -198,16 +199,19 @@ static NSDictionary *InkBands(NSData *raster, size_t w, size_t h, NSProgress *wo
           }
         }
         if (ink) {
-          left = MIN(left, x);
           start = MIN(start, x);
-          right = x + 1;
         } else if (start < w) {
-          if (++runs > 4096) return @{@"bands":bands, @"limited":@YES};
-          [spans addObject:@(start)];
-          [spans addObject:@(right)];
+          size_t wide = x - start;
+          if (high >= 3 || (wide >= 3 && wide <= high * 12)) {
+            if (++runs > 4096) return @{@"bands":bands, @"limited":@YES};
+            left = MIN(left, start);
+            right = x;
+            [spans addObject:@(start)];
+            [spans addObject:@(right)];
+          }
           start = w;
         }
-        if (left == w || (x < w && x < right + high * 3 / 2)) continue;
+        if (start < w || left == w || (x < w && x < right + high * 3 / 2)) continue;
         if (bands.count >= 512) return @{@"bands":bands, @"limited":@YES};
         [bands addObject:@{@"x":@(left), @"y":@(top), @"w":@(right-left), @"h":@(high), @"spans":spans}];
         spans = [NSMutableArray array];
@@ -216,7 +220,7 @@ static NSDictionary *InkBands(NSData *raster, size_t w, size_t h, NSProgress *wo
     }
     top = h;
   }
-  return @{@"bands":bands};
+  return @{@"bands":bands, @"limited":@(work.cancelled)};
 }
 
 static CGSize InkSize(CGRect rect, BOOL broad) {

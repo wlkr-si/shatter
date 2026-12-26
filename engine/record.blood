@@ -306,6 +306,8 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
     let fps = shatter.field(request, "fps").as_u64() ?? 30
     let maximum = if gif { 3600u64 } else if audio_only { 86400u64 } else { std.num.min(86400u64, 10000000u64 / fps) }
     let duration = shatter.field(request, "duration").as_f64() ?? maximum.to_f64()
+    if gif && duration < 0.02 { return shatter.refuse("usage", "Give the GIF at least 0.02 seconds for one frame.") }
+    if duration < 0.001 { return shatter.refuse("usage", "Record for at least 0.001 seconds.") }
     if duration > maximum.to_f64() {
         return shatter.refuse("usage", "Choose a recording of up to $maximum seconds at this frame rate and format.")
     }
@@ -350,6 +352,9 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
     let hide = setting_value("hide_desktop_icons").as_bool() ?? false
     if shatter.flag(request, "dry") {
         let rate = if audio_only { 0 } else { shatter.field(request, if gif { "gif_fps" } else { "fps" }).as_u64() ?? 30 }
+        if gif && !shatter.field(request, "duration").is_null() {
+            while rate > 1 && duration * rate.to_f64() > 18000.0 { rate -= 1 }
+        }
         let audio = "\"microphone\":${!device.is_empty() || shatter.flag(request, "microphone")},\"system_audio\":$system,\"selected_input\":${!device.is_empty()}"
         return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,\"hide_desktop_icons\":$hide,\"highlight\":$highlight,\"fps\":$rate,\"limit\":$duration,\"timer\":${shatter.flag(request, "timer")},\"labels\":${shatter.flag(request, "labels")},\"format\":\"$ext\",\"encoders\":${std.json.encode(encoders)},$audio}"
     }

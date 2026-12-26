@@ -194,6 +194,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document(path)? != saved || optional_document(stack)? != old_stack {
             return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
         }
+        if std.sys.Fs.exists("$dir/render.png")? { std.sys.Fs.remove("$dir/render.png")? }
         std.sys.Fs.write_atomic(stack, records)?
         errdefer { if old_stack.is_empty() { std.sys.Fs.remove(stack) ?? () } else { std.sys.Fs.write_atomic(stack, old_stack) ?? () } }
         std.sys.Fs.write_atomic(path, after)?
@@ -220,6 +221,9 @@ pub fn edit(request: str) -> str needs { World } {
         let path = shatter.quote("${home()}/captures/$id/render.png")
         let _ = shatter.native.call("toast.invalidate", "{\"id\":${shatter.quote(id)}}")
         let _ = shatter.native.call("pin.refresh", "{\"source_id\":${shatter.quote(id)},\"path\":$path}")
+        if op != "edit.undo" && op != "edit.remove" && op != "edit.reset" { refresh_clipboard(id) }
+        let saved = shatter.text(capture(id), "saved")
+        if !saved.is_empty() { result = shatter.put(result, "earlier_copy", shatter.quote(saved)) }
     }
     result
 }

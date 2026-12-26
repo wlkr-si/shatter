@@ -12,6 +12,13 @@ pub fn guarded_path(path: str) -> bool {
     }
 }
 
+pub fn input_group(key: str) -> bool {
+    match key {
+        "mark" | "marks" | "edit" | "effects" | "append_effects" | "layers" => true,
+        _ => false,
+    }
+}
+
 pub fn input_key(key: str) -> bool {
     match key {
         "path" | "from" | "file" | "input_path" | "value_path" | "paths" | "files" | "images" | "inputs" | "left" | "right" | "background" => true,

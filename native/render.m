@@ -667,9 +667,15 @@ static CGImageRef CutStrips(CGImageRef source, NSArray *cuts, NSInteger offset, 
   return result;
 }
 
+static CGRect Inside(CGRect r) {
+  CGFloat x = ceil(CGRectGetMinX(r)), y = ceil(CGRectGetMinY(r));
+  CGRect whole = CGRectMake(x, y, floor(CGRectGetMaxX(r)) - x, floor(CGRectGetMaxY(r)) - y);
+  return whole.size.width > 0 && whole.size.height > 0 ? whole : CGRectNull;
+}
+
 static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) {
   CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
-  CGRect crop = edit[@"crop"] ? CGRectIntegral(Box(edit[@"crop"])) : bounds;
+  CGRect crop = edit[@"crop"] ? Inside(Box(edit[@"crop"])) : bounds;
   NSArray *effects = edit[@"effects"];
   NSDictionary *back = edit[@"backdrop"];
   if (effects && ![effects isKindOfClass:NSArray.class]) {
@@ -677,7 +683,7 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) 
     return NULL;
   }
   if (CGRectIsEmpty(crop) || !CGRectContainsRect(bounds, crop)) {
-    *error = ShatterRefusal(@"usage", @"Keep the crop inside the original picture.");
+    *error = ShatterRefusal(@"usage", @"Keep at least one whole pixel inside the original picture.");
     return NULL;
   }
   NSMutableArray *cuts = [NSMutableArray array];

@@ -179,6 +179,7 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
   NSURL *folder = root.length ? ClipboardFolder(root, board) : nil;
   NSFileManager *files = NSFileManager.defaultManager;
   @synchronized (NSPasteboard.class) {
+    if (input[@"if_change"] && board.changeCount != [input[@"if_change"] integerValue]) return @{@"changed": @NO};
     NSURL *file = nil;
     if (folder && png) {
       if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:error])
@@ -208,6 +209,7 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
 }
 
 static NSDictionary *Copy(NSDictionary *input, NSError **error) {
+  if (input[@"if_change"] && Board(input).changeCount != [input[@"if_change"] integerValue]) return @{@"changed": @NO};
   NSPasteboardItem *item = [NSPasteboardItem new];
   NSString *text = input[@"text"];
   NSString *path = InputPath(input);

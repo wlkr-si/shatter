@@ -8,7 +8,8 @@ pub fn home() -> str needs { std.sys.Env } {
 
 pub fn dev() -> bool needs { std.sys.Env } { (std.sys.Env.var("SHATTER_DEV") ?? "") == "1" }
 
-pub fn answer(request: str) -> str needs { World } {
+pub fn answer(input: str) -> str needs { World } {
+    let request = visible_request(input) catch { HeldBack { reply } => return reply }
     let name = shatter.text(request, "ask")
     match name {
         "pin.open" | "pin.list" | "pin.set" | "pin.shot" | "pin.close" => pin(request),

@@ -3,7 +3,8 @@ namespace shatter.engine
 pub fn picture(input: str) -> str needs { World } {
     let request = input.clone()
     let source = shatter.text(input, "path")
-    if !shatter.text(input, "id").is_empty() || source == "latest" || shatter.capture_id(source) {
+    let owned = shatter.text(input, "ask") == "clipboard.write" && source.starts_with("/") && !(library_owner(std.sys.Fs.resolve(source) ?? source) ?? "").is_empty()
+    if owned || !shatter.text(input, "id").is_empty() || source == "latest" || shatter.capture_id(source) {
         if !shatter.field(input, "text").is_null() { return shatter.refuse("usage", "Copy either text or a picture.") }
         request = picture_request(input)
         if !shatter.text(request, "error").is_empty() { return request }
@@ -41,7 +42,31 @@ priv fn write_clipboard(request: str) -> str needs { World } {
         let check = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(source)},\"if_revision\":$revision}")
         if !shatter.flag(check, "unchanged") { return shatter.refuse("conflict", "The picture changed. Select its words again.") }
     }
-    shatter.native.call("clipboard.write", shatter.put(request, "file_cache", shatter.quote("${home()}/run/clipboard")))
+    let reply = shatter.native.call("clipboard.write", shatter.put(request, "file_cache", shatter.quote("${home()}/run/clipboard")))
+    let id = if shatter.field(request, "text").is_null() { shatter.text(request, "id") } else { "" }
+    if shatter.flag(reply, "changed") { remember_clipboard(shatter.text(request, "pasteboard"), id, shatter.field(reply, "change").encode()) }
+    reply
+}
+
+priv fn clipboard_log() -> str needs { std.sys.Env } { "${home()}/run/clipboard.json" }
+
+priv fn remember_clipboard(board: str, id: str, change: str) needs { World } {
+    let held = read_json(clipboard_log()) ?? "{}"
+    let key = if board.is_empty() { "general" } else { board.clone() }
+    if id.is_empty() && shatter.field(held, key).is_null() { return }
+    let entry = if id.is_empty() { "null" } else { "{\"board\":${shatter.quote(board)},\"id\":${shatter.quote(id)},\"change\":$change}" }
+    std.sys.Fs.write_atomic(clipboard_log(), shatter.put(held, key, entry)) ?? ()
+}
+
+pub fn refresh_clipboard(id: str) needs { World } {
+    let .Object { values, .. } = std.json.Value.parse(read_json(clipboard_log()) ?? "") ?? .Null else { return }
+    for i in 0..values.len() {
+        let entry = values[i].encode()
+        if shatter.text(entry, "id") != id { continue }
+        let path = shatter.quote("${home()}/captures/$id/render.png")
+        let args = "{\"path\":$path,\"id\":${shatter.quote(id)},\"if_change\":${shatter.field(entry, "change").encode()}}"
+        let _ = write_clipboard(shatter.put(args, "pasteboard", shatter.field(entry, "board").encode()))
+    }
 }
 
 pub fn screen_query(request: str) -> str needs { World } {
@@ -231,7 +256,7 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
     }
     if copy {
         let board = shatter.quote(shatter.text(request, "pasteboard"))
-        let receipt = write_clipboard("{\"path\":$visible,\"pasteboard\":$board}")
+        let receipt = write_clipboard("{\"path\":$visible,\"id\":${shatter.quote(id)},\"pasteboard\":$board}")
         if !shatter.text(receipt, "error").is_empty() { return receipt }
     }
     shatter.put(result, "copied", "$copy")
@@ -414,7 +439,7 @@ priv fn timed_step(event: str) needs { World } fails { std.sys.IoError } {
         t
     }
     let previous = if shatter.flag(input, "skip_unchanged") { before.last_id.clone() } else { "" }
-    let result = capture_frame(input, previous)
+    let result = try { capture_frame(visible_request(input)?, previous) } catch { HeldBack { reply } => reply }
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let t = timed_state()

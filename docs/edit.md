@@ -14,7 +14,7 @@
 }
 ```
 
-All positions are pixels of the original, origin at the top left, so cropping never moves a mark. `marks` draw in order, first at the bottom. Then `crop`, then visible `cut` strips, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
+All positions are pixels of the original, origin at the top left, so cropping never moves a mark. A crop between pixels keeps only the whole pixels inside it. `marks` draw in order, first at the bottom. Then `crop`, then visible `cut` strips, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
 
 Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering, even if its image is missing. Saving a preset or edit still requires the image so it can be copied. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.
 
@@ -63,4 +63,8 @@ An ID requests the saved edit. Text, codes and look use its visible pixels and r
 
 A replacement preview over a saved edit requires `render ID --edit DOCUMENT --original`. This lets the editor position marks before geometry effects. Export always uses the saved edit. Effects previews append effects to that edit. Updating it replaces the thumbnail, refreshes pins and dismisses the previous toast. A workflow marks earlier results as superseded after editing, so a reading made before a cover cannot appear in the final reply.
 
-Copies already sent or saved before an edit remain separate files. Request the capture by ID for the latest version.
+The path of an original, render, preview or thumbnail in the library means the same as the capture ID once it has an edit. This also holds for links to it and for image marks. Files left in the trash are refused.
+
+If the clipboard still holds the picture Shatter copied from this capture, an edit replaces it with the new render. Undo, remove and reset leave the clipboard alone, so they cannot put a covered part back on it.
+
+Copies already sent or saved before an edit remain separate files. When there is a saved copy, the edit reply gives its path as `earlier_copy`. Request the capture by ID for the latest version.

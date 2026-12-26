@@ -41,6 +41,9 @@ pub fn outgoing(id: str, options: str) -> str needs { World } {
 pub fn picture_request(request: str) -> str needs { World } {
     let path = shatter.text(request, "path")
     let id = shatter.text(request, "id")
+    if id.is_empty() && path.starts_with("/") {
+        id = library_owner(std.sys.Fs.resolve(path) ?? path) ?? ""
+    }
     if id.is_empty() && path != "latest" && !shatter.capture_id(path) {
         if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path or capture ID.") }
         if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this file through the Shatter command.") }
@@ -77,4 +80,69 @@ priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
     }
     result.push("edited", .Bool { value: true })
     result.finish().encode()
+}
+
+pub struct HeldBack { reply: str }
+
+priv fn library_picture(name: str) -> bool {
+    name.starts_with("original.") || name.starts_with("render.") || name.starts_with("preview.") || name == "thumb.jpg"
+}
+
+priv fn library_owner(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let parts = path.split("/")
+    if parts.len() < 3 || !library_picture(std.text.lower(parts[parts.len() - 1])) { return "" }
+    let id = std.text.lower(parts[parts.len() - 2])
+    let folder = "${home()}/captures/$id"
+    if !shatter.capture_id(id) || !std.sys.Fs.exists(folder)? { return "" }
+    if watch_key(std.sys.Fs.lstat(folder)?) == watch_key(std.sys.Fs.lstat(std.path.parent(path) ?? "/")?) { id } else { "" }
+}
+
+priv fn visible_path(path: str, dry: bool) -> str needs { World } fails { HeldBack } {
+    if !path.starts_with("/") || path.contains("\0") { return path.clone() }
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        let parts = real.split("/")
+        let name = parts[parts.len() - 1]
+        if parts.len() < 3 || !shatter.capture_id(std.text.lower(parts[parts.len() - 2])) || name.starts_with("asset-") { return path.clone() }
+        let folder = std.path.parent(real) ?? "/"
+        if !std.sys.Fs.exists("$folder/edit.json")? && !std.sys.Fs.exists("$folder/edit-history.json")? { return path.clone() }
+        let id = library_owner(real)?
+        if id.is_empty() { fail HeldBack { reply: shatter.refuse("refused", "This file keeps what an edit covers. Use the capture ID. Restore it first if it is in the trash.") } }
+        let shown = outgoing(id, "{\"dry\":$dry}")
+        if !shatter.text(shown, "error").is_empty() { fail HeldBack { reply: shown } }
+        shatter.text(shown, "path")
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => path.clone(),
+        std.sys.IoError { kind, .. } => {
+            if shatter.guarded_path(path) { return path.clone() }
+            fail HeldBack { reply: file_error(kind) }
+        }
+        HeldBack { reply } => fail HeldBack { reply },
+    }
+}
+
+priv fn visible_value(key: str, value: std.json.Value, dry: bool) -> std.json.Value needs { World } fails { HeldBack } {
+    match value {
+        .Str { value: path } if shatter.input_key(key) => .Str { value: visible_path(path, dry)? },
+        .Object { keys, values } => {
+            let next = std.json.object()
+            for i in 0..keys.len() {
+                let name = keys[i]
+                next.push(name, if shatter.input_key(name) || shatter.input_group(name) { visible_value(name, values[i], dry)? } else { values[i].clone() })
+            }
+            next.finish()
+        }
+        .List { items } => {
+            let list: Vec<std.json.Value> = []
+            for i in 0..items.len() { list.push(visible_value(key, items[i], dry)?) }
+            std.json.Value.parse(std.json.encode(list)) ?? .Null
+        }
+        _ => value.clone(),
+    }
+}
+
+pub fn visible_request(request: str) -> str needs { World } fails { HeldBack } {
+    let parsed = std.json.Value.parse(request) ?? .Null
+    if !parsed.is_object() { return request.clone() }
+    visible_value("", parsed, shatter.flag(request, "dry"))?.encode()
 }

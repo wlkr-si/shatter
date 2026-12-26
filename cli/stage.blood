@@ -15,6 +15,7 @@ priv fn stage_path(mut transfer: Transfer, value: str, output: bool) -> str need
     let path = absolute(value)
     let resolved = std.sys.Fs.resolve(path)?
     if !shatter.guarded_path(path) && !shatter.guarded_path(resolved) { return value.clone() }
+    if !output && !shatter.guarded_path(resolved) { return resolved }
     let parts = path.split("/")
     let base = parts[parts.len() - 1]
     if base.is_empty() || base == "." || base == ".." { fail std.sys.IoError { kind: .Invalid, path } }
@@ -48,7 +49,7 @@ priv fn stage_value(mut transfer: Transfer, key: str, value: std.json.Value) -> 
         let next = std.json.object()
         for i in 0..keys.len() {
             let k = keys[i]
-            if k == "out" || shatter.input_key(k) || k == "mark" || k == "marks" || k == "edit" || k == "effects" || k == "layers" {
+            if k == "out" || shatter.input_key(k) || shatter.input_group(k) {
                 next.push(k, stage_value(mut transfer, k, values[i])?)
             } else { next.push(k, values[i]) }
         }

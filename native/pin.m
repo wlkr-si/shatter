@@ -34,7 +34,39 @@ void SHDrawPin(NSImage *image, NSRect bounds) {
   }
 }
 
+static NSArray *PinActions(NSSize size, BOOL collapsed) {
+  if (size.height < 42 || size.width < 72) return @[];
+  NSArray *actions = @[@[@"copy",@"Copy",@"doc.on.doc"],
+    collapsed ? @[@"expand",@"Expand",@"arrow.up.left.and.arrow.down.right"] : @[@"collapse",@"Collapse",@"arrow.down.right.and.arrow.up.left"],
+    @[@"close",@"Close",@"xmark"]];
+  return size.width < 100 ? @[actions[0],actions[2]] : actions;
+}
+
+static NSRect PinPlate(NSSize size, NSUInteger count) {
+  return NSMakeRect(size.width-10-28*count,size.height-36,4+28*count,30);
+}
+
+static void DrawPinActions(NSSize size, NSArray *actions) {
+  if (!actions.count) return;
+  NSRect plate = PinPlate(size,actions.count);
+  [[NSColor colorWithWhite:.08 alpha:.92] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:plate xRadius:7 yRadius:7] fill];
+  [NSColor.whiteColor setFill];
+  for (NSUInteger i=0; i<actions.count; i++) {
+    NSArray *item = actions[i];
+    NSImage *symbol = [NSImage imageWithSystemSymbolName:item[2] accessibilityDescription:item[1]];
+    NSImage *icon = [symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+    if (!icon || NSIsEmptyRect((NSRect){NSZeroPoint,icon.size})) continue;
+    CGFloat scale = 16 / MAX(icon.size.width,icon.size.height);
+    NSSize fit = NSMakeSize(icon.size.width*scale,icon.size.height*scale);
+    NSRect rect = NSMakeRect(NSMinX(plate)+16+28*i-fit.width/2,NSMidY(plate)-fit.height/2,fit.width,fit.height);
+    [icon drawInRect:rect];
+  }
+}
+
 @interface ShatterPinView : NSView
+@property NSTrackingArea *tracking;
+@property BOOL hovering;
 @property CGFloat wheel;
 @end
 
@@ -44,7 +76,39 @@ void SHDrawPin(NSImage *image, NSRect bounds) {
   ShatterPin *pin = (ShatterPin *)self.window;
   NSGraphicsContext.currentContext.imageInterpolation = pin.smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
   SHDrawPin(pin.picture,self.bounds);
+  if (_hovering) DrawPinActions(self.bounds.size,PinActions(self.bounds.size,pin.collapsed));
 }
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_tracking) [self removeTrackingArea:_tracking];
+  _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect|NSTrackingActiveAlways|NSTrackingMouseEnteredAndExited owner:self userInfo:nil];
+  [self addTrackingArea:_tracking];
+}
+- (void)press:(NSButton *)sender {
+  ShatterPin *pin = (ShatterPin *)self.window;
+  ShatterEmit(@"pin.input", @{@"id":pin.identifierKey, @"action":sender.identifier});
+}
+- (void)showTools:(BOOL)show {
+  ShatterPin *pin = (ShatterPin *)self.window;
+  _hovering = show && !pin.ignoresMouseEvents;
+  for (NSView *old in self.subviews.copy) [old removeFromSuperview];
+  NSArray *actions = _hovering ? PinActions(self.bounds.size,pin.collapsed) : @[];
+  NSRect plate = PinPlate(self.bounds.size,actions.count);
+  for (NSUInteger i=0; i<actions.count; i++) {
+    NSArray *item = actions[i];
+    NSButton *button = [NSButton buttonWithTitle:item[1] target:self action:@selector(press:)];
+    button.identifier = item[0];
+    button.accessibilityIdentifier = item[0];
+    button.accessibilityLabel = item[1];
+    button.toolTip = item[1];
+    button.transparent = YES;
+    button.frame = NSMakeRect(NSMinX(plate)+2+28*i,NSMinY(plate),28,30);
+    [self addSubview:button];
+  }
+  self.needsDisplay = YES;
+}
+- (void)mouseEntered:(NSEvent *)event { [self showTools:YES]; }
+- (void)mouseExited:(NSEvent *)event { [self showTools:NO]; }
 - (void)settle {
   if (!self.window.visible) return;
   if (!(NSEvent.pressedMouseButtons & 1)) {
@@ -201,7 +265,8 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
   pin.contentView.alphaValue = opacity;
   pin.ignoresMouseEvents = through;
   [pin setFrame:frame display:YES];
-  [pin.contentView.subviews.firstObject setNeedsDisplay:YES];
+  ShatterPinView *view = (ShatterPinView *)pin.contentView.subviews.firstObject;
+  [view showTools:!hidden && view.hovering];
   if (hidden) [pin orderOut:nil];
   else if (!pin.visible) {
     SHAnimate(pin.contentView.subviews.firstObject,SHEnter,SHRest);
@@ -224,10 +289,15 @@ static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
   BOOL collapsed = pin ? pin.collapsed : [input[@"collapsed"] boolValue];
   BOOL smooth = pin ? pin.smooth : [input[@"smooth"] ?: @YES boolValue];
   NSInteger limit = pin ? pin.collapsedSize : [input[@"collapsed_size"] ?: @96 integerValue];
+  if ([input[@"content_only"] boolValue]) {
+    zoom = opacity = 1;
+    collapsed = NO;
+  }
   NSSize size = PinSize(image, zoom, collapsed, limit);
   if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
     return ShatterFail(error, @"refused", @"Choose a lower zoom for this picture.");
   }
+  NSArray *actions = [input[@"hover"] boolValue] ? PinActions(size,collapsed) : @[];
   NSString *out = input[@"out"];
   if (!out.length) return ShatterFail(error, @"usage", @"Give a new PNG output path.");
   if ([input[@"dry"] boolValue]) return @{@"dry": @YES, @"changed": @NO, @"w": @(size.width), @"h": @(size.height)};
@@ -239,12 +309,15 @@ static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
     NSGraphicsContext.currentContext = context;
     context.imageInterpolation = smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
     [image drawInRect:NSMakeRect(0, 0, size.width, size.height) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:opacity];
+    DrawPinActions(size,actions);
   } @finally {
     [NSGraphicsContext restoreGraphicsState];
   }
   NSData *data = [png representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
   if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
-  return @{@"path": out, @"w": @(size.width), @"h": @(size.height), @"opacity": @(opacity), @"zoom": @(zoom), @"changed": @YES};
+  NSMutableArray *keys = [NSMutableArray array];
+  for (NSArray *item in actions) [keys addObject:item[0]];
+  return @{@"path": out, @"w": @(size.width), @"h": @(size.height), @"opacity": @(opacity), @"zoom": @(zoom), @"controls":keys, @"changed": @YES};
 }
 
 void ShatterOpenPin(void) {

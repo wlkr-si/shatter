@@ -3,6 +3,11 @@ namespace shatter.cli
 pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let action = args.get(1) ?? "list"
     if action == "list" && args.len() <= 2 { return ask("{\"ask\":\"pin.list\"}") }
+    if action == "copy" && (args.len() == 3 || args.len() == 5 && args[3] == "--pasteboard") {
+        let request = "{\"ask\":\"pin.copy\",\"id\":${shatter.quote(args[2])},\"dry\":$dry}"
+        if args.len() == 5 { request = shatter.put_text(request, "pasteboard", args[4]) }
+        return ask(request)
+    }
     if action == "close" && args.len() == 3 && args[2] == "--all" {
         return ask("{\"ask\":\"pin.close\",\"all\":true,\"dry\":$dry}")
     }
@@ -31,6 +36,11 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
     } else { return usage("Use pin open PATH, list, set ID, shot ID or close ID.") }
     while i < args.len() {
         let option = args[i]
+        if action == "shot" && option == "--hover" {
+            req = shatter.put(req, "hover", "true")
+            i += 1
+            continue
+        }
         if action == "shot" && option != "--out" {
             if args[2] != "--file" || (option != "--zoom" && option != "--opacity") {
                 return usage("Set the live pin before picturing it. Only --file takes --zoom and --opacity.")

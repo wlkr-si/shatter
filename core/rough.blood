@@ -94,7 +94,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "copy.path" | "copy.folder" | "open" | "print" | "reveal" => "{\"path\":$file,\"pasteboard\":\"rough\"}",
         "clipboard.read" | "clipboard.view" | "clipboard.write" => r#"{"pasteboard":"si.wlkr.shatter.rough","text":"rough"}"#,
         "pin.open" => "{\"path\":$small,\"hidden\":true}",
-        "pin.close" | "pin.set" => r#"{"id":"missing","hidden":true}"#,
+        "pin.close" | "pin.copy" | "pin.set" => r#"{"id":"missing","hidden":true}"#,
         "overlay.act" => r#"{"action":"move","x":1,"y":1}"#,
         "shot" | "record.shot" | "overlay.shot" | "toast.shot" | "tray.shot" | "window.shot" => "{\"out\":$out}",
         "name.preview" | "save" => "{\"pattern\":\"rough\",\"id\":$id,\"folder\":$watch}",

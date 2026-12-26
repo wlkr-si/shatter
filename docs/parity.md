@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 626 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 629 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 252 | A useful behavior or option is missing or incomplete. |
+| Gap | 249 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -567,10 +567,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Picture a pin without showing it | Ran | `pin shot --file FILE --out pin.png`. |
 | On-screen dragging | Pending | `pin set ID --x X --y Y` moved the visible pin while `key:false` stayed unchanged. Mouse dragging still needs a hand. |
 | Double-click collapse | Ran | On a visible pin, `pin collapse ID` showed a 96 × 64 thumbnail and `pin expand ID` restored 648 × 432. Both reported `key:false`. The hardware gesture remains unchecked. |
-| Hover controls | Gap | The pin is a picture panel. It supports movement and scaling without a separate hover toolbar. |
+| Hover controls | Ran | `pin shot ID --hover --out FILE` showed Copy, Collapse and Close at 384 × 256. The 96 × 64 version kept Copy and Close. Actual hover remains unverified. |
 | Mouse wheel zoom | Ran | `pin wheel ID 1` on a visible 600 × 400 pin raised zoom from 0.50 to 0.54 and returned 648 × 432. The hardware gesture remains unchecked. |
 | Reset | Ran | `pin reset ID` returned zoom and opacity to 1 on a hidden pin. |
-| Copy | Gap | Use `clipboard write FILE --pasteboard NAME` for the pin's source image. There is no Copy action on the pin itself. |
+| Copy | Ran | `pin copy ID --pasteboard NAME` restored the full 1200 × 800 image from a collapsed, faded file pin. After adding a redact to a library pin the clipboard image matched the saved edit pixel for pixel. |
 | Zoom step | Ran | `pin open FILE --hidden --zoom-step 10` and `pin wheel ID 1` raised the width by ten percent. |
 | Opacity step | Ran | `pin open FILE --hidden --opacity-step 5` and `pin wheel ID -2 --option` faded to 90 percent. |
 | Smoothing choice | Ran | `pin open FILE --hidden --no-smooth`, then `pin shot ID --out FILE` drew the thumbnail. `pin set ID --smooth` restored filtering. |

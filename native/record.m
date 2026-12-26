@@ -463,8 +463,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
   BOOL dry = [input[@"dry"] boolValue];
   ShatterWriter *writer = [ShatterWriter new];
   if (!dry && ![writer open:out width:w height:h fps:30 options:@{} live:NO error:error]) return nil;
-  CIContext *context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
-  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceITUR_709);
+  CIContext *context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO,kCIContextWorkingColorSpace:NSNull.null}];
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
   double at = 0;
   @try {
@@ -541,7 +540,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
           image = [image imageByCompositingOverImage:[CIImage imageWithColor:CIColor.blackColor]];
           if (CVPixelBufferPoolCreatePixelBuffer(NULL,writer.pixels.pixelBufferPool,&buffer) != kCVReturnSuccess)
             return ShatterFail(error, @"failed", @"Try a smaller output.");
-          [context render:image toCVPixelBuffer:buffer bounds:CGRectMake(0,0,w,h) colorSpace:space];
+          [context render:image toCVPixelBuffer:buffer bounds:CGRectMake(0,0,w,h) colorSpace:NULL];
           if (previous && !ShatterWriteFrame(writer.video,(__bridge CVPixelBufferRef)previous,last,stamp,error)) {
             if (!*error) *error = writer.file.error ?: ShatterRefusal(@"failed", @"Cannot write the frame.");
             return nil;
@@ -566,7 +565,6 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
     return Written(out, error);
   } @finally {
     if (writer.file.status == AVAssetWriterStatusWriting) [writer.file cancelWriting];
-    CGColorSpaceRelease(space);
   }
 }
 

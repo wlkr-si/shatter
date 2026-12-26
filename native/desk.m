@@ -510,6 +510,9 @@ void ShatterOpenDesk(void) {
   ShatterRegisterMain(@"toast.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return ToastState();
   });
+  ShatterRegisterMain(@"toast.invalidate", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return @{@"changed": @([preview.captureID isEqual:input[@"id"]] && CloseToast())};
+  });
   ShatterRegisterMain(@"toast.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!preview) {
       *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");

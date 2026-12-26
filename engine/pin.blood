@@ -34,16 +34,24 @@ pub fn pin(request: str) -> str needs { World } {
         if !shatter.text(input, "error").is_empty() { return input }
         let capture_id = shatter.text(input, "id")
         if capture_id.is_empty() { return shatter.native.call(op, input) }
-        let shown = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(capture_id)}}")
-        if !shatter.text(shown, "error").is_empty() { return shown }
-        let path = shatter.text(shown, "path")
-        if !(std.sys.Fs.exists(path) ?? false) && !shatter.flag(request, "dry") {
-            let rendered = edit("{\"ask\":\"render\",\"id\":${shatter.quote(capture_id)}}")
-            if !shatter.text(rendered, "error").is_empty() { return rendered }
-            path = shatter.text(rendered, "path")
-        }
-        let args = shatter.put(request, "path", shatter.quote(path))
+        let args = shatter.put(request, "path", shatter.field(input, "path").encode())
         return shatter.native.call(op, shatter.put(args, "source_id", shatter.quote(capture_id)))
+    }
+    if op == "pin.shot" {
+        let list = shatter.native.call("pin.list", "{}")
+        let pins = std.json.decode<Vec<std.json.Value>>(shatter.field(list, "pins").encode()) ?? []
+        for item in pins {
+            if (item.get("id") ?? .Null).as_str() != .Some(id.clone()) { continue }
+            let source = (item.get("source_id") ?? .Null).as_str() ?? ""
+            if !shatter.capture_id(source) { break }
+            let output = shatter.field(request, "out").encode()
+            let zoom = (item.get("zoom") ?? .Null).encode()
+            let opacity = (item.get("opacity") ?? .Null).encode()
+            let dry = shatter.flag(request, "dry")
+            let file = picture_request("{\"id\":${shatter.quote(source)},\"dry\":$dry}")
+            if !shatter.text(file, "error").is_empty() { return file }
+            return shatter.native.call(op, "{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,\"zoom\":$zoom,\"opacity\":$opacity,\"dry\":$dry}")
+        }
     }
     shatter.native.call(op, request)
 }

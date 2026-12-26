@@ -72,7 +72,7 @@ static CGFloat ScreenTop(void) {
 
 static NSDictionary *PinState(ShatterPin *pin) {
   NSRect frame = pin.frame;
-  return @{@"id": pin.identifierKey, @"path": pin.sourcePath,
+  return @{@"id": pin.identifierKey, @"path": pin.sourcePath, @"source_id": pin.sourceKey,
            @"x": @(NSMinX(frame)), @"y": @(ScreenTop() - NSMaxY(frame)),
            @"w": @(NSWidth(frame)), @"h": @(NSHeight(frame)),
            @"zoom": @(pin.zoom), @"opacity": @(pin.alphaValue), @"click_through": @(pin.ignoresMouseEvents),
@@ -204,6 +204,20 @@ void ShatterOpenPin(void) {
     NSMutableArray *items = [NSMutableArray array];
     for (ShatterPin *pin in pins.allValues) [items addObject:PinState(pin)];
     return @{@"pins": items};
+  });
+  ShatterRegisterMain(@"pin.refresh", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    for (ShatterPin *pin in pins.allValues) {
+      if (![pin.sourceKey isEqual:input[@"source_id"]]) continue;
+      pin.modified = nil;
+      NSDictionary *updated = PlacePin(input, YES, error);
+      if (!updated) {
+        [pins removeObjectForKey:pin.identifierKey];
+        [pin close];
+        ShatterEmit(@"pin.closed", @{@"id": pin.identifierKey});
+      }
+      return updated;
+    }
+    return @{@"changed": @NO};
   });
   ShatterRegisterMain(@"pin.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return PinShot(input, error);

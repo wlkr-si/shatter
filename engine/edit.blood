@@ -169,10 +169,12 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused", "Use a smaller edit document.") }
         let stage = "${home()}/run/render-${std.sys.Clock.now()}.png"
         defer { std.sys.Fs.remove(stage) ?? () }
-        if !empty {
-            let result = edit_render(item.original, doc, stage, "png", 1.0, false)
-            if !shatter.text(result, "error").is_empty() { return result }
-        }
+        let thumb = "$stage.jpg"
+        defer { std.sys.Fs.remove(thumb) ?? () }
+        let result = edit_render(item.original, doc, stage, "png", 1.0, false)
+        if !shatter.text(result, "error").is_empty() { return result }
+        let preview = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(stage)},\"out\":${shatter.quote(thumb)},\"max\":400}")
+        if !shatter.text(preview, "error").is_empty() { return preview }
         let lock = state_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
         if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document(path)? != saved || optional_document(stack)? != old_stack {
@@ -182,8 +184,13 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         errdefer { std.sys.Fs.write_atomic(stack, old_stack) ?? () }
         std.sys.Fs.write_atomic(path, after)?
         errdefer { std.sys.Fs.write_atomic(path, saved) ?? () }
-        if !empty { std.sys.Fs.rename(stage, target)? }
-        else { std.sys.Fs.remove("$dir/render.png") ?? () }
+        std.sys.Fs.rename(stage, "$dir/render.png")?
+        errdefer { std.sys.Fs.remove("$dir/render.png") ?? () }
+        std.sys.Fs.rename(thumb, "$dir/thumb.jpg")?
+        for format in ["png", "jpeg", "heic", "bgra", "tiff"] {
+            std.sys.Fs.remove("$dir/preview.$format") ?? ()
+            if format != "png" { std.sys.Fs.remove("$dir/render.$format") ?? () }
+        }
     }
     "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edited\":${!empty},\"edit\":$after,\"next\":${history.next},\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
 }
@@ -191,7 +198,14 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
 pub fn edit(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
     if op == "render" || op == "export" { return outgoing(shatter.text(request, "id"), request) }
-    edit_result(request)
+    let result = edit_result(request)
+    if shatter.flag(result, "changed") {
+        let id = shatter.text(result, "id")
+        let path = shatter.quote("${home()}/captures/$id/render.png")
+        let _ = shatter.native.call("toast.invalidate", "{\"id\":${shatter.quote(id)}}")
+        let _ = shatter.native.call("pin.refresh", "{\"source_id\":${shatter.quote(id)},\"path\":$path}")
+    }
+    result
 }
 
 priv fn edit_result(request: str) -> str needs { World } {

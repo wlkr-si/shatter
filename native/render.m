@@ -9,7 +9,7 @@
 #import <unistd.h>
 
 static NSArray *Kinds(void) {
-  return @[@"rect", @"ellipse", @"line", @"arrow", @"pen", @"marker", @"text", @"callout", @"step",
+  return @[@"rect", @"ellipse", @"triangle", @"polygon", @"star", @"freeform", @"line", @"arrow", @"pen", @"marker", @"text", @"callout", @"step",
            @"redact", @"pixelate", @"blur", @"spotlight", @"magnify", @"erase", @"image", @"cursor", @"emoji", @"cut"];
 }
 
@@ -98,6 +98,46 @@ static NSBezierPath *Ink(NSArray *points) {
   return p;
 }
 
+static NSBezierPath *Shape(NSDictionary *m, CGRect r) {
+  NSString *kind = m[@"kind"];
+  if ([kind isEqual:@"rect"]) return Rounded(r, [m[@"radius"] doubleValue]);
+  if ([kind isEqual:@"ellipse"]) return [NSBezierPath bezierPathWithOvalInRect:r];
+  NSBezierPath *path = NSBezierPath.bezierPath;
+  NSArray *points = m[@"points"];
+  if (points.count) {
+    if ([kind isEqual:@"freeform"]) {
+      CGPoint start = Mix(Pair(points.lastObject), Pair(points.firstObject), 0.5);
+      [path moveToPoint:start];
+      for (NSUInteger i = 0; i < points.count; i++) {
+        CGPoint point = Pair(points[i]), end = Mix(point, Pair(points[(i+1)%points.count]), 0.5);
+        [path curveToPoint:end controlPoint1:Mix(start,point,2.0/3) controlPoint2:Mix(end,point,2.0/3)];
+        start = end;
+      }
+    } else {
+      [path moveToPoint:Pair(points.firstObject)];
+      for (NSUInteger i = 1; i < points.count; i++) [path lineToPoint:Pair(points[i])];
+    }
+  } else {
+    BOOL star = [kind isEqual:@"star"];
+    NSInteger sides = [kind isEqual:@"triangle"] ? 3 : Number(m,@"sides",star ? 5 : 6);
+    NSInteger count = star ? sides * 2 : sides;
+    for (NSInteger i = 0; i < count; i++) {
+      CGFloat angle = 2 * M_PI * i / count;
+      CGFloat radius = star && (i % 2) ? 0.46 : 1;
+      CGPoint point = CGPointMake(radius * sin(angle), -radius * cos(angle));
+      if (i) [path lineToPoint:point]; else [path moveToPoint:point];
+    }
+    CGRect b = path.bounds;
+    NSAffineTransform *fit = [NSAffineTransform transform];
+    [fit translateXBy:r.origin.x yBy:r.origin.y];
+    [fit scaleXBy:r.size.width / b.size.width yBy:r.size.height / b.size.height];
+    [fit translateXBy:-b.origin.x yBy:-b.origin.y];
+    [path transformUsingAffineTransform:fit];
+  }
+  [path closePath];
+  return path;
+}
+
 static NSBezierPath *Head(CGPoint tip, CGPoint base, CGFloat half, CGFloat radius) {
   NSBezierPath *p = NSBezierPath.bezierPath;
   CGPoint left = Offset(base, base, tip, half), right = Offset(base, base, tip, -half);
@@ -171,6 +211,30 @@ static CGFloat Neck(CGPoint tip, CGPoint control, CGPoint end, CGFloat length) {
   return hi;
 }
 
+static void ArrowEnd(NSBezierPath *path, NSDictionary *mark, CGPoint tip, CGPoint base, CGFloat half, CGFloat width) {
+  NSString *head = mark[@"head"];
+  CGPoint middle = Mix(tip, base, 0.5);
+  if ([head isEqual:@"open"]) {
+    NSBezierPath *v = NSBezierPath.bezierPath;
+    [v moveToPoint:Offset(base, base, tip, half)];
+    [v lineToPoint:tip];
+    [v lineToPoint:Offset(base, base, tip, -half)];
+    Stroke(v, width, nil);
+  } else if ([head isEqual:@"circle"]) {
+    [[NSBezierPath bezierPathWithOvalInRect:CGRectMake(middle.x-half, middle.y-half, 2*half, 2*half)] fill];
+  } else if ([head isEqual:@"diamond"]) {
+    NSBezierPath *diamond = NSBezierPath.bezierPath;
+    [diamond moveToPoint:tip];
+    [diamond lineToPoint:Offset(middle, base, tip, half)];
+    [diamond lineToPoint:base];
+    [diamond lineToPoint:Offset(middle, base, tip, -half)];
+    [diamond closePath];
+    [diamond fill];
+  } else {
+    [path appendBezierPath:Head(tip, base, half, [mark[@"radius"] doubleValue])];
+  }
+}
+
 static void Connector(NSDictionary *m, CGFloat width) {
   CGPoint a = ReadPoint(m), b = CGPointMake([m[@"x2"] doubleValue], [m[@"y2"] doubleValue]);
   CGPoint mid = Mix(a, b, 0.5);
@@ -193,9 +257,12 @@ static void Connector(NSDictionary *m, CGFloat width) {
   CGFloat v = end ? 1 - Neck(b, control, a, head * 0.68) : 1;
   CGPoint from = Curve(a, control, b, u, u), to = Curve(a, control, b, v, v);
   CGPoint first = Mix(a, from, 1 / 0.68), last = Mix(b, to, 1 / 0.68);
-  control = Curve(a, control, b, u, v);
+  if ([m[@"head"] isEqual:@"open"]) {
+    from = a;
+    to = b;
+  } else control = Curve(a, control, b, u, v);
   NSBezierPath *p = NSBezierPath.bezierPath;
-  if ([m[@"dash"] isKindOfClass:NSArray.class] || [m[@"dash"] boolValue]) {
+  if ([m[@"style"] isEqual:@"classic"] || [m[@"dash"] isKindOfClass:NSArray.class] || [m[@"dash"] boolValue]) {
     [p moveToPoint:from];
     [p curveToPoint:to controlPoint1:Mix(from, control, 2.0 / 3) controlPoint2:Mix(to, control, 2.0 / 3)];
     Stroke(p, width, m[@"dash"]);
@@ -212,8 +279,8 @@ static void Connector(NSDictionary *m, CGFloat width) {
     }
     [p closePath];
   }
-  if (start) [p appendBezierPath:Head(a, first, head * 0.44, [m[@"radius"] doubleValue])];
-  if (end) [p appendBezierPath:Head(b, last, head * 0.44, [m[@"radius"] doubleValue])];
+  if (start) ArrowEnd(p, m, a, first, head * 0.44, width);
+  if (end) ArrowEnd(p, m, b, last, head * 0.44, width);
   [p fill];
 }
 
@@ -227,6 +294,16 @@ static void Disc(CGContextRef c, CGPoint center, CGFloat size, NSDictionary *m, 
   CGFloat radius = size / 2;
   NSFont *font = [NSFont systemFontOfSize:size * (s.length == 1 ? 0.60 : MIN(0.49, 1.18 / s.length)) weight:[m[@"bold"] isEqual:@NO] ? NSFontWeightRegular : NSFontWeightBold];
   NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:CGRectMake(center.x - radius, center.y - radius, size, size)];
+  if (m[@"tip"] && ![m[@"tail"] isEqual:@NO]) {
+    CGPoint tip = ReadPoint(m[@"tip"]);
+    if (Distance(tip, center) > radius) {
+      CGFloat angle = atan2(tip.y-center.y, tip.x-center.x) * 180 / M_PI;
+      circle = NSBezierPath.bezierPath;
+      [circle moveToPoint:tip];
+      [circle appendBezierPathWithArcWithCenter:center radius:radius startAngle:angle+24 endAngle:angle+336];
+      [circle closePath];
+    }
+  }
   [ink setFill];
   [circle fill];
   [NSColor.whiteColor setStroke];
@@ -242,6 +319,16 @@ static void Disc(CGContextRef c, CGPoint center, CGFloat size, NSDictionary *m, 
   CTLineDraw(line, c);
   CGContextRestoreGState(c);
   CFRelease(line);
+}
+
+static void Gradient(CGContextRef c, NSArray *colors, CGPoint start, CGPoint end) {
+  NSMutableArray *ramp = [NSMutableArray array];
+  for (NSString *s in colors) [ramp addObject:(__bridge id)Color(s).CGColor];
+  CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGGradientRef gradient = CGGradientCreateWithColors(rgb, (__bridge CFArrayRef)ramp, NULL);
+  CGContextDrawLinearGradient(c, gradient, start, end, 0);
+  CGGradientRelease(gradient);
+  CGColorSpaceRelease(rgb);
 }
 
 static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
@@ -265,7 +352,18 @@ static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
     attributes[NSStrokeWidthAttributeName] = @(-3);
     attributes[NSStrokeColorAttributeName] = [m[@"outline"] isKindOfClass:NSString.class] ? Color(m[@"outline"]) : NSColor.whiteColor;
   }
-  NSAttributedString *text = [[NSAttributedString alloc] initWithString:m[@"text"] attributes:attributes];
+  NSString *string = m[@"text"];
+  BOOL vertical = [m[@"vertical"] boolValue];
+  if (vertical) {
+    NSMutableArray *letters = [NSMutableArray array];
+    [string enumerateSubstringsInRange:NSMakeRange(0,string.length) options:NSStringEnumerationByComposedCharacterSequences
+      usingBlock:^(NSString *part, NSRange range, NSRange enclosing, BOOL *stop) {
+        [letters addObject:part];
+      }];
+    string = [letters componentsJoinedByString:@"\n"];
+    if (!m[@"align"]) style.alignment = NSTextAlignmentCenter;
+  }
+  NSAttributedString *text = [[NSAttributedString alloc] initWithString:string attributes:attributes];
   CGRect r = Box(m);
   CGFloat max = r.size.width ? MAX(1, r.size.width - 2 * pad) : 100000;
   NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
@@ -300,7 +398,18 @@ static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
   CGRect content = CGRectInset(r, pad, 0);
   content.origin.y = round(CGRectGetMidY(r) - ceil(fit.size.height) / 2);
   content.size.height = ceil(fit.size.height) + 1;
+  if (m[@"colors"]) CGContextBeginTransparencyLayerWithRect(c, CGRectInset(content,-size,-size), NULL);
   [text drawWithRect:content options:options];
+  if (m[@"colors"]) {
+    CGContextSetBlendMode(c, kCGBlendModeSourceIn);
+    CGFloat x = content.origin.x;
+    if (style.alignment == NSTextAlignmentCenter) x += (content.size.width - fit.size.width) / 2;
+    if (style.alignment == NSTextAlignmentRight) x += content.size.width - fit.size.width;
+    CGPoint start = CGPointMake(x, content.origin.y);
+    CGPoint end = vertical ? CGPointMake(x, CGRectGetMaxY(content)) : CGPointMake(x + fit.size.width, content.origin.y);
+    Gradient(c, m[@"colors"], start, end);
+    CGContextEndTransparencyLayer(c);
+  }
   if (plate) CGContextEndTransparencyLayer(c);
 }
 
@@ -487,12 +596,14 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   BOOL connector = [kind isEqual:@"arrow"] || [kind isEqual:@"line"];
   BOOL marker = [kind isEqual:@"marker"];
   BOOL cover = [kind isEqual:@"redact"];
-  BOOL shape = [kind isEqual:@"rect"] || [kind isEqual:@"ellipse"];
+  BOOL shape = [@[@"rect", @"ellipse", @"triangle", @"star", @"polygon", @"freeform"] containsObject:kind];
+  NSBezierPath *outline = shape ? Shape(m, r) : nil;
   BOOL label = [kind isEqual:@"text"] || [kind isEqual:@"callout"];
   BOOL step = [kind isEqual:@"step"];
   BOOL cursor = [kind isEqual:@"cursor"];
   BOOL emoji = [kind isEqual:@"emoji"];
-  BOOL shadow = m[@"shadow"] ? [m[@"shadow"] boolValue] : connector || shape || step || label || cursor;
+  BOOL customShadow = m[@"shadow-x"] || m[@"shadow-y"] || m[@"shadow-blur"] || m[@"shadow-color"];
+  BOOL shadow = m[@"shadow"] ? [m[@"shadow"] boolValue] : customShadow || connector || shape || step || label || cursor;
   CGFloat width = Number(m, @"width", unit * (marker ? 4 : 1));
   CGFloat defaultSize = [kind isEqual:@"pixelate"] ? MAX(8, ceil(r.size.height / 3)) :
                         unit * (emoji ? 14 : step ? 11 : cursor ? 9 : label ? 7 : 4);
@@ -517,22 +628,27 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   CGFloat opacity = Number(m, @"opacity", marker ? 0.58 : 1);
   CGContextSetAlpha(c, opacity);
   if (marker) CGContextSetBlendMode(c, kCGBlendModeMultiply);
-  if (shadow) Shadow(c, MAX(1.5, unit * 0.85), 0.32);
+  CGFloat shade = MAX(1.5, unit * 0.85);
+  if (shadow && customShadow) {
+    NSColor *color = m[@"shadow-color"] ? Color(m[@"shadow-color"]) : [NSColor colorWithWhite:0 alpha:0.32];
+    CGSize offset = CGSizeMake(Number(m,@"shadow-x",0), -Number(m,@"shadow-y",shade * 0.6));
+    CGContextSetShadowWithColor(c, offset, Number(m,@"shadow-blur",shade * 1.35), color.CGColor);
+  } else if (shadow) Shadow(c, shade, 0.32);
   BOOL group = (shadow || opacity != 1) && ((shape && m[@"fill"]) || step || cursor);
   if (group) {
     CGRect area = r;
     if (step || cursor) {
       area = CGRectInset(r, -size, -size);
+      if (step && m[@"tip"]) area = CGRectUnion(area, CGRectInset((CGRect){ReadPoint(m[@"tip"]),{1,1}}, -size/10, -size/10));
     } else {
-      area = CGRectInset(area, -width, -width);
+      area = CGRectInset(m[@"points"] ? outline.bounds : area, -width, -width);
     }
     CGContextBeginTransparencyLayerWithRect(c, CGRectInset(area, -2, -2), NULL);
   }
   [ink set];
   if (shape) {
-    NSBezierPath *p = [kind isEqual:@"ellipse"] ? [NSBezierPath bezierPathWithOvalInRect:r] : Rounded(r, [m[@"radius"] doubleValue]);
-    if (m[@"fill"]) { [Color(m[@"fill"]) setFill]; [p fill]; }
-    Stroke(p, width, m[@"dash"]);
+    if (m[@"fill"]) { [Color(m[@"fill"]) setFill]; [outline fill]; }
+    Stroke(outline, width, m[@"dash"]);
   } else if (connector) {
     Connector(m, width);
   } else if ([kind isEqual:@"pen"] || marker) {
@@ -672,13 +788,7 @@ static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, ShatterError 
   }
   NSArray *colors = back[@"colors"] ?: @[@"#1E1E2E", @"#45475A"];
   if ([back[@"kind"] isEqual:@"gradient"] && colors.count > 1) {
-    NSMutableArray *ramp = [NSMutableArray array];
-    for (NSString *s in colors) [ramp addObject:(__bridge id)Color(s).CGColor];
-    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGGradientRef gradient = CGGradientCreateWithColors(rgb, (__bridge CFArrayRef)ramp, NULL);
-    CGContextDrawLinearGradient(result, gradient, CGPointZero, CGPointMake(outer.size.width, outer.size.height), 0);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(rgb);
+    Gradient(result, colors, CGPointZero, CGPointMake(outer.size.width, outer.size.height));
   } else {
     CGContextSetFillColorWithColor(result, Color(back[@"color"] ?: colors.firstObject).CGColor);
     CGContextFillRect(result, outer);
@@ -708,11 +818,13 @@ static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, ShatterError 
 static void JoinEdge(CGContextRef c, CGFloat at, CGFloat length, BOOL vertical, NSString *style) {
   if (!style || [style isEqual:@"straight"]) return;
   BOOL wave = [style isEqual:@"waved"];
+  BOOL teeth = [style isEqual:@"sawtooth"];
   CGMutablePathRef path = CGPathCreateMutable();
   uint32_t seed = 73;
   for (NSInteger i = 0; i <= length + 3; i += wave ? 1 : 3) {
     seed = 1664525u * seed + 1013904223u;
     CGFloat shift = wave ? 4 * sin(i * M_PI / 20) : (seed >> 24) / 32.0 - 4;
+    if (teeth) shift = abs((int)(i % 24) - 12) - 6;
     CGFloat x = vertical ? at + shift : i, y = vertical ? i : at + shift;
     if (!i) CGPathMoveToPoint(path,NULL,x,y);
     else CGPathAddLineToPoint(path,NULL,x,y);
@@ -1033,6 +1145,10 @@ static NSString *BadGeometry(NSDictionary *shape, BOOL backdrop) {
     id point = shape[key];
     if (point && (![point isKindOfClass:NSDictionary.class] || !PointNumber(point[@"x"]) || !PointNumber(point[@"y"]))) return key;
   }
+  if (shape[@"sides"] && !InRange(shape[@"sides"],3,128)) return @"sides";
+  for (NSString *key in @[@"shadow-x",@"shadow-y"])
+    if (shape[key] && !InRange(shape[key],-8192,8192)) return key;
+  if (shape[@"shadow-blur"] && !InRange(shape[@"shadow-blur"],0,1024)) return @"shadow-blur";
   id points = shape[@"points"];
   if (points) {
     if (![points isKindOfClass:NSArray.class] || [points count] < 2) return @"points";
@@ -1065,7 +1181,7 @@ static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
       BOOL vertical = mark[@"x"] != nil;
       if (vertical ? (!mark[@"w"] || mark[@"y"] || mark[@"h"]) : (!mark[@"y"] || !mark[@"h"] || mark[@"w"]))
         return @"Give cut either x and w or y and h.";
-      if (mark[@"edge"] && ![@[@"straight",@"torn",@"waved"] containsObject:mark[@"edge"]]) return @"Invalid cut edge.";
+      if (mark[@"edge"] && ![@[@"straight",@"torn",@"waved",@"sawtooth"] containsObject:mark[@"edge"]]) return @"Invalid cut edge.";
     }
   }
   for (NSString *key in @[@"crop",@"backdrop"]) {

@@ -366,10 +366,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Bézier handles | Out of scope | Shatter is a capture app. |
 | Curvature pen | Out of scope | Shatter is a capture app. |
 | Path selection | Out of scope | Shatter is a capture app. |
-| Vertical text | Gap | No equivalent editable paths or type masks. |
+| Vertical text | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m4 stacked seven upright letters. |
 | Type masks | Out of scope | Shatter is a capture app. |
-| Triangle | Gap | No equivalent editable paths or type masks. |
-| Custom shapes | Gap | No equivalent editable paths or type masks. |
+| Triangle | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m5 drew an outlined, filled triangle. |
+| Custom shapes | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m6–m8 drew a six-sided polygon, star and closed freeform path. |
 | Rotate view | Gap | No equivalent editable paths or type masks. |
 | Levels | Ran | `effects apply FILE --effects '[{"kind":"levels","black-point":0.25,"white-point":0.75,"gamma":2}]' --out OUT.png`. The offscreen editor added Levels and exposed all three values. |
 | Curves | Gap | See the effect samples above for supported adjustments. |
@@ -1206,12 +1206,12 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Insert picture below | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Insert picture to the right | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Font search | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Step tail | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Gradient lettering | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Sawtooth cut | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Step tail | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m10 pointed from (127,629) to (228,547). |
+| Gradient lettering | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m3 used three colors across the title and m4 shaded down the column. |
+| Sawtooth cut | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m9 removed 30 rows and drew a zigzag seam, leaving 1200 × 770. |
 | Favorite effects | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Classic arrow selector | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Shadow per-mark offsets | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Classic arrow selector | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m11 and m14 drew classic shafts with open and filled heads next to tapered arrows. |
+| Shadow per-mark offsets | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m5 cast a blue shadow 12 px right and 14 px down with blur 2. |
 | Sticker browser | Ran | `stickers add NAME FILE` and `stickers list` share a folder with the editor’s Picture tool. Saving and selecting a sticker offscreen produced an editable picture mark. |
 | Individual gradient stop positions | Gap | None is a dedicated parameter in the effect catalog. |
 | Reverse stops | Gap | None is a dedicated parameter in the effect catalog. |

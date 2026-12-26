@@ -23,6 +23,8 @@ shatter text ID --plain
 shatter edit ID add redact --on-pattern email,phone
 shatter edit ID add arrow --on-text 'some words' --note 'Review this'
 shatter edit ID add step --on-text 'other words'
+shatter edit ID add star --x 60 --y 50 --w 80 --h 80 --fill "#FFD188"
+shatter edit ID add text --x 30 --y 40 --text Note --vertical --colors '["#153D6F","#C3326A"]'
 shatter edit ID duplicate m1
 shatter edit ID clear
 shatter edit ID undo

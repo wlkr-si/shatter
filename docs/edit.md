@@ -44,13 +44,15 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 | --- | --- | --- |
 | `rect` | `x y w h`, `width`, `fill`, `radius`, `dash` | A box, outlined, filled or both |
 | `ellipse` | `x y w h`, `width`, `fill`, `dash` | An ellipse inside the box |
+| `triangle`, `star`, `polygon` | `x y w h`, `width`, `fill`, `dash`. Star and polygon take `sides` (3–128) | An upright triangle, five-point star or hexagon by default |
+| `polygon`, `freeform` | `points` as at least three `[x,y]` pairs, `width`, `fill`, `dash` | A closed outline joining vertices or a smooth closed stroke |
 | `line` | `x y x2 y2`, `width`, `dash`, `bend` | A line. `bend` is `{x, y}`, a point it curves through |
-| `arrow` | as `line`, `heads`: `end`, `start`, `both`, `radius` to round the head | An arrow, tapered, head sized to the width |
+| `arrow` | as `line`, `heads`: `end`, `start`, `both`, `radius` to round the head | Choose `style` tapered (default) or classic for a uniform shaft. Choose `head` filled (default), open, circle or diamond. Move its midpoint with `edit ID set MARK --bend '{"x":150,"y":80}'` |
 | `pen` | `points` as `[[x, y], ...]`, `width`, `dash`, optional `heads` and `radius` as for arrow | A smoothed freehand stroke |
 | `marker` | `points` or `x y w h`, `width` | A highlighter that multiplies, default `#FFE600` |
-| `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `underline`, `align`, `fill`, `outline` | Text, wrapped at `w` when given, on a plate when `fill` is given |
+| `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `underline`, `align`, `fill`, `outline`, `vertical`, `colors` | Text, wrapped at `w` when given, on a plate when `fill` is given |
 | `callout` | as `text` with optional `h`, `radius`, `tail` and a required `tip` as `{x, y}`. Set `tail:false` to hide the pointer | A speech bubble pointing at `tip` |
-| `step` | `x y`, `n`, `size`, `style`, `bold` | A disc counting from the last step when `n` is omitted. Use `decimal` (default, zero allowed), `letters`, `lower-letters`, `roman` or `lower-roman`. Letters start at 1 and continue past Z. Roman numerals take 1–3999 |
+| `step` | `x y`, `n`, `size`, `style`, `bold`, optional `tip` as `{x,y}` for a pointer (`tail:false` hides it) | A disc counting from the last step when `n` is omitted. Use `decimal` (default, zero allowed), `letters`, `lower-letters`, `roman` or `lower-roman`. Letters start at 1 and continue past Z. Roman numerals take 1–3999 |
 | `redact` | `x y w h`, `color` default `#000000` | A solid cover. The way to hide something for certain |
 | `pixelate` | `x y w h`, `size` | Coarse blocks, each a single average, with slight noise |
 | `blur` | `x y w h`, `size` | A blur. For looks, not for secrets |
@@ -59,14 +61,18 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 | `erase` | `x y w h` | Fills the area from the colors around its edge |
 | `image` | `x y w h`, `path` | Another picture. The engine copies it in beside the original |
 | `emoji` | `x y text`, `size` | Color emoji at the top left of a square, default size `14 * unit` |
-| `cut` | `y h` or `x w`, `edge` | Remove whole rows or columns and join the sides. Use `straight` (default), `torn` or `waved` |
+| `cut` | `y h` or `x w`, `edge` | Remove whole rows or columns and join the sides. Use `straight` (default), `torn`, `sawtooth` or `waved` |
 | `cursor` | `x y`, `size` | An arrow pointer |
+
+For text or callouts, `--vertical` stacks upright characters. `--colors '["#153D6F","#C3326A"]'` fills lettering with a gradient along the text direction, with 2 to 32 colors.
+
+Set a mark’s shadow with `--shadow-x 8 --shadow-y 12 --shadow-color "#153D6F60" --shadow-blur 4`. Positive offsets go right and down, up to 8192 pixels in either direction. Blur runs from 0 to 1024 pixels. Explicit `--shadow false` switches it off. Covers stay opaque.
 
 Use `stickers add NAME PATH|ID` to keep an image up to 512 pixels per side in the sticker folder. `stickers list` returns its folder and paths. The editor’s Picture tool shows these stickers after you drag a rectangle. Enter a picture path and use Save sticker to keep it for reuse. A placed sticker becomes an ordinary image mark with its asset copied into the capture.
 
 Arrow, line, rectangle and ellipse accept a string `note`, up to 240 bytes. Notes appear below the image in mark order, with a swatch from the mark, so no note covers the picture. Run `shatter describe edit.add` for the fields accepted by each mark.
 
-Cuts use the original pixel coordinates of the strip, even after other cuts. Overlapping strips are removed once. Cuts apply across all layers and must leave some of the crop visible. Torn and waved cuts draw a seam over the remaining pixels.
+Cuts use the original pixel coordinates of the strip, even after other cuts. Overlapping strips are removed once. Cuts apply across all layers and must leave some of the crop visible. Torn, sawtooth and waved cuts draw a seam over the remaining pixels.
 
 `redact`, `pixelate`, `blur`, `spotlight`, `magnify` and `erase` act on the picture and every mark below them.
 

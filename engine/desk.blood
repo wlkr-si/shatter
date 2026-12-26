@@ -133,7 +133,9 @@ priv fn toast_action(action: str, source: str, request: str) -> str needs { Worl
     let path = if id.is_empty() { file.clone() } else { id.clone() }
     let args = "{\"ask\":\"clipboard.write\",\"path\":${shatter.quote(path)}}"
     let cue = shatter.text(request, "event") == "toast" || shatter.flag(request, "sound")
-    answer(shatter.put(shatter.put(args, "sound", "$cue"), "pasteboard", std.json.encode(shatter.field(request, "pasteboard"))))
+    let board = shatter.field(request, "pasteboard")
+    if !board.is_null() { args = shatter.put(args, "pasteboard", board.encode()) }
+    answer(shatter.put(args, "sound", "$cue"))
 }
 
 priv fn show_toast(input: str) -> str needs { World } {

@@ -97,6 +97,7 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
         return shatter.refuse("busy", reason)
     }
     if !down {
+        if !shatter.native.Apple.load() { return shatter.native.unavailable() }
         for dir in [root.clone(), "$root/run", folder.clone()] {
             if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
             if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { return shatter.refuse("permission", "Use real directories for Shatter.") }

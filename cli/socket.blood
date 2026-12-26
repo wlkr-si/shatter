@@ -254,7 +254,7 @@ priv fn events(processing: std.sync.Atomic<bool>) needs { shatter.engine.World }
 }
 
 priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
-    if !shatter.native.Apple.resident() { return print_reply(shatter.refuse("refused", "Start the signed application through launchd with shatter up."), false) }
+    if !shatter.native.Apple.launched() || !shatter.native.Apple.resident() { return print_reply(shatter.refuse("refused", "Start the signed application through launchd with shatter up."), false) }
     let root = home()
     for dir in [root.clone(), "$root/run"] {
         if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }

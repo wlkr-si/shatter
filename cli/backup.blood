@@ -93,6 +93,7 @@ priv fn uninstall_result(keep_data: bool, dry: bool) -> str needs { World } fail
         let preview = uninstall_reply(plan, moved, true)
         return shatter.put(shatter.put(preview, "credentials", shatter.quote(credentials)), "credential_references", "${accounts.len()}")
     }
+    if !shatter.native.Apple.load() { return shatter.native.unavailable() }
     let stopped = lifecycle("uninstall", false)
     if !shatter.text(stopped, "error").is_empty() { return stopped }
     for path in plan {

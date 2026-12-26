@@ -53,8 +53,10 @@ priv fn clipboard_source(source: str, revision: SourceRevision, folder: str, nam
             path = shatter.text(rendered, "path")
         }
         let scale = shatter.field(meta, "scale").as_f64() ?? 0.0
+        if scale == 1.0 && shatter.text(meta, "source") == "import" { scale = 0.0 }
+        let resolution = if scale == 0.0 && path != file { file.clone() } else { "" }
         let out = shatter.quote("$folder/Screenshot $name")
-        shatter.native.call("clipboard.picture", "{\"path\":${shatter.quote(path)},\"out\":$out,\"scale\":$scale,\"client\":$client}")
+        shatter.native.call("clipboard.picture", "{\"path\":${shatter.quote(path)},\"out\":$out,\"scale\":$scale,\"resolution\":${shatter.quote(resolution)},\"client\":$client}")
     }
     result
 }

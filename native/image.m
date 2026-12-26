@@ -1273,10 +1273,19 @@ static NSDictionary *ClipboardPicture(NSDictionary *input, ShatterError error) {
     data = ClipboardGIF(original);
     if (!data) ShatterFail(error, @"refused", @"Choose a complete GIF.");
   } else {
-    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
     double scale = [input[@"scale"] doubleValue];
-    if (!scale && [info[@"DPIWidth"] doubleValue] == [info[@"DPIHeight"] doubleValue])
-      scale = round([info[@"DPIWidth"] doubleValue] / 72);
+    if (!scale) {
+      CGImageSourceRef resolution = [input[@"resolution"] length] ? ShatterOpenPicture(input[@"resolution"], NULL, error) : source;
+      if (!resolution) {
+        CFRelease(source);
+        return nil;
+      }
+      NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(resolution, 0, NULL));
+      if (resolution != source) CFRelease(resolution);
+      double dpi = [info[@"DPIWidth"] doubleValue];
+      if (dpi == [info[@"DPIHeight"] doubleValue] && fabs(dpi - round(dpi / 72) * 72) < 0.5)
+        scale = round(dpi / 72);
+    }
     NSNumber *dpi = @(72 * (scale >= 1 && scale <= 4 ? scale : 1));
     CGImageRef pixels = Decode(source, 0, error);
     if (pixels) {

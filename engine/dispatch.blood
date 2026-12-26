@@ -24,6 +24,7 @@ pub fn answer(request: str) -> str needs { World } {
         "skill" => skill(),
         "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),
         "status" => resident_status(),
+        _ if name.starts_with("record.") => record(request),
         _ if name.starts_with("video.") => video(request),
         "native" => {
             if !dev() { return shatter.refuse("refused", "Use tools/dev for native operations.") }
@@ -38,6 +39,7 @@ pub fn answer(request: str) -> str needs { World } {
 
 pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
+        "record.ended" => recorded(json),
         "overlay.input" => { let _ = overlay("overlay.act", json) }
         _ => {}
     }

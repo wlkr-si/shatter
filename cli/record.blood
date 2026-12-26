@@ -3,7 +3,7 @@ namespace shatter.cli
 pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(1) ?? ""
     let op = "video.$verb"
-    let request = "{\"ask\":\"$op\",\"dry\":$dry}"
+    let request = "{\"ask\":${shatter.quote(op)},\"dry\":$dry}"
     let i: u64 = 2
     if verb != "sample" {
         if i >= args.len() || args[i].starts_with("--") { return usage("Give the video file first.") }
@@ -26,6 +26,50 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         request = shatter.put(request, key, encoded)
         i += 2
+    }
+    ask(request)
+}
+
+pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let verb = args.get(1) ?? ""
+    let request = "{\"ask\":${shatter.quote("record.$verb")},\"dry\":$dry}"
+    if verb != "start" {
+        if args.len() != 2 { return usage("Use record start, pause, resume, stop or status.") }
+        return ask(request)
+    }
+    let i: u64 = 2
+    while i < args.len() {
+        let option = args[i].clone()
+        i += 1
+        match option {
+            "--sample" => { request = shatter.put(request, "source", shatter.quote("sample")) }
+            "--no-pointer" => { request = shatter.put(request, "pointer", "false") }
+            "--clicks" => { request = shatter.put(request, "clicks", "true") }
+            "--system-audio" => { request = shatter.put(request, "system_audio", "true") }
+            "--microphone" => { request = shatter.put(request, "microphone", "true") }
+            "--no-controls" => { request = shatter.put(request, "controls", "false") }
+            "--gif" => { request = shatter.put(request, "format", shatter.quote("gif")) }
+            "--area" => {
+                for key in ["x", "y", "w", "h"] {
+                    if i >= args.len() { return usage("Use --area X Y W H in display points.") }
+                    request = shatter.put(request, key, args[i])
+                    i += 1
+                }
+            }
+            "--out" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
+                if i >= args.len() { return usage("Give a value after $option.") }
+                let value = args[i].clone()
+                let key = option[2..].clone().replace("-", "_")
+                let encoded = match key {
+                    "out" => shatter.quote(absolute(value)),
+                    "codec" => shatter.quote(value),
+                    _ => value.clone(),
+                }
+                request = shatter.put(request, key, encoded)
+                i += 1
+            }
+            _ => return usage("Unknown recording option $option."),
+        }
     }
     ask(request)
 }

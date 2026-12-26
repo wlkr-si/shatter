@@ -13,6 +13,8 @@ Use `shatter settings list --json` for keys, kinds and defaults. Read the old va
 
 Keep a file in the library with `shatter import FILE --name NAME --tag TAG --json`. The result includes id, original and thumb.
 
+Use `record start --sample --duration 10` to exercise the recorder without screen or sound. For approved capture choose `--display ID`, `--window ID`, or `--area X Y W H` inside one display. Audio is opt-in with `--system-audio` and `--microphone`. Add `--gif` for silent animation and `--out FILE` for an extra copy. Use `record pause`, `record resume` and `record stop`. Check `record status --json` until idle or failed. A completed recording includes a capture ID. After an interruption, check the movie path for playable fragments.
+
 Use `video sample --out /path/sample.mp4` for ten seconds of motion without screen access. Inspect with `video info PATH`, extract a PNG with `video frame PATH --at 1.5 --out PNG`, or make a contact sheet with `video sheet PATH --out PNG`. Save a clip with `video trim PATH --from 1 --to 4 --out MP4`. Use `video gif PATH --fps 15 --width 640 --max-bytes 2000000 --out GIF` for a looping GIF. Fitting may reduce width or frame rate. Always give a new output path.
 
 Read a picture with `shatter text /absolute/path.png --json`. Each line and each of its words has text, confidence and x, y, w, h in pixels from the top left. Use `text languages` to choose a list for `--languages en-US,fr-FR`. Give a capture ID or latest to index the words in history. Add `--on-text "some words"` or `--on-pattern email|phone|card|key|ip|url` for matching boxes. Check the picture before sharing. Recognition can miss sensitive text.

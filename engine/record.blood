@@ -9,6 +9,11 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
             let value = values[i].clone()
             let valid = match key {
                 "path" | "out" => (value.as_str() ?? "").starts_with("/"),
+                "source" => (value.as_str() ?? "") == "sample" || (value.as_str() ?? "") == "screen",
+                "format" => (value.as_str() ?? "") == "gif" || (value.as_str() ?? "") == "mp4",
+                "pointer" | "clicks" | "controls" | "system_audio" | "microphone" => value.is_bool(),
+                "x" | "y" => value.as_i64().is_some(),
+                "display" | "window" => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 4294967295,
                 "codec" => (value.as_str() ?? "") == "h264" || (value.as_str() ?? "") == "hevc",
                 "at" | "from" | "to" => (value.as_f64() ?? -1.0) >= 0.0,
                 "duration" => (value.as_f64() ?? 0.0) > 0.0,
@@ -47,4 +52,84 @@ pub fn video(request: str) -> str needs { World } {
         }
     }
     shatter.native.call(op, request)
+}
+
+priv fn begin_recording(request: str) -> str needs { World } {
+    let issue = media_options(request, ["out", "source", "display", "window", "x", "y", "w", "h", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "width", "gif_fps", "max_bytes"])
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    let sample = shatter.text(request, "source") == "sample"
+    let sound = shatter.flag(request, "system_audio") || shatter.flag(request, "microphone")
+    let display = !shatter.field(request, "display").is_null()
+    let window = !shatter.field(request, "window").is_null()
+    let coords: u64 = 0
+    for key in ["x", "y", "w", "h"] {
+        if !shatter.field(request, key).is_null() { coords += 1 }
+    }
+    if coords != 0 && coords != 4 { return shatter.refuse("usage", "Give x, y, w and h for an area.") }
+    if (window && (display || coords > 0)) || (sample && (sound || window || display || coords > 0)) {
+        return shatter.refuse("usage", "Choose a display, window, area or silent sample.")
+    }
+    let out = shatter.text(request, "out")
+    let format = shatter.text(request, "format")
+    let gif = format == "gif" || (format.is_empty() && std.text.lower(out).ends_with(".gif"))
+    if gif && sound { return shatter.refuse("usage", "Record an MP4 for audio.") }
+    if !gif && (!shatter.field(request, "max_bytes").is_null() || !shatter.field(request, "gif_fps").is_null() || !shatter.field(request, "width").is_null()) {
+        return shatter.refuse("usage", "Use --gif with --width, --gif-fps or --max-bytes.")
+    }
+    if (shatter.field(request, "fps").as_u64() ?? 30) > 120 || (shatter.field(request, "gif_fps").as_u64() ?? 15) > 50 || (shatter.field(request, "width").as_u64() ?? 960) > 4096 {
+        return shatter.refuse("usage", "Use up to 120 fps, 50 GIF fps and a GIF width up to 4096.")
+    }
+    let ext = if gif { "gif" } else { "mp4" }
+    if !out.is_empty() && !std.text.lower(out).ends_with(".$ext") { return shatter.refuse("usage", "Choose a .$ext file for this recording.") }
+    if !out.is_empty() && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
+    let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S-%N")
+    let stage = "${home()}/run/record-$stamp"
+    let path = if out.is_empty() { "$stage.$ext" } else { out.clone() }
+    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)}}" }
+    let options = shatter.put(request, "temporary", std.json.encode(out.is_empty()))
+    if gif { options = shatter.put(options, "gif_out", shatter.quote(path)) }
+    options = shatter.put(options, "out", shatter.quote(if gif { "$stage.mp4" } else { path }))
+    shatter.native.call("record.start", options)
+}
+
+pub fn record(request: str) -> str needs { World } {
+    let op = shatter.text(request, "ask")
+    if op == "record.start" { return begin_recording(request) }
+    if op == "record.status" { return shatter.native.call("record.state", "{}") }
+    if op != "record.stop" && op != "record.pause" && op != "record.resume" {
+        return shatter.refuse("usage", "Choose record start, pause, resume, stop or status.")
+    }
+    if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
+    if op == "record.stop" { return shatter.native.call(op, "{}") }
+    shatter.native.call("record.pause", "{\"paused\":${op == "record.pause"}}")
+}
+
+priv fn clear_stage(path: str) needs { World } {
+    let prefix = "${home()}/run/record-"
+    if !path.starts_with(prefix) || path.len() <= prefix.len() + 4 { return }
+    if !path.ends_with(".mp4") && !path.ends_with(".gif") { return }
+    if shatter.capture_id(path[prefix.len()..path.len() - 4]) { std.sys.Fs.remove(path) ?? () }
+}
+
+pub fn recorded(event: str) needs { World } {
+    if shatter.text(event, "state") != "saving" { return }
+    let path = shatter.text(event, "path")
+    let movie = shatter.text(event, "movie")
+    let source = if shatter.text(event, "source") == "sample" { "sample" } else { "record" }
+    let capture = ingest(path, shatter.put(event, "source", shatter.quote(source)))
+    let result = shatter.put(event, "changed", "false")
+    if shatter.text(capture, "id").is_empty() {
+        result = shatter.put(result, "state", shatter.quote("failed"))
+        result = shatter.put(result, "code", shatter.quote(shatter.text(capture, "code")))
+        result = shatter.put(result, "error", shatter.quote(shatter.text(capture, "error")))
+    } else {
+        result = shatter.put(result, "state", shatter.quote("idle"))
+        result = shatter.put(result, "capture", capture)
+        if shatter.flag(event, "temporary") {
+            result = shatter.put(result, "path", shatter.quote(shatter.text(capture, "original")))
+            clear_stage(path)
+        }
+        if movie != path { clear_stage(movie) }
+    }
+    let _ = shatter.native.call("record.saved", result)
 }

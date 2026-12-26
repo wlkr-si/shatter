@@ -1,5 +1,78 @@
 # Private words
 
+**First run on new pictures at `4c71b0f` — 255/320 fully covered (79.7%).** Shatter missed 60 values entirely and covered only part of five. **55 of those 65 had no warning**, including every partial cover. Five of 130 look-alikes lost ink. Two of 130 pictures without private values triggered a warning. This is the third set, measured before changing the matcher. The result applies only to this generated sample.
+
+**Look at the whole export before sharing.** Check both ends of each cover and read the words that remain. The reader can skip a whole line, and a missing label leaves nothing to warn about. A zero count or no warning cannot establish that the picture is safe.
+
+## Third set
+
+I drew one invented target per picture at 2×, 11 to 18 points, with nearby headings and ordinary text. The 320 positives included 82 code editor views, 74 chat messages, 60 dashboards, 56 terminals and 48 emails. The mix is a judgment about common sharing situations. It includes international phone and bank formats, several street conventions, code assignments, misspelled labels, incorrect check digits, wide gaps and line wraps. The 130 controls included 20 each of releases, dates, orders, hashes and prices plus 30 ordinary phrases about accounts. I used neither earlier generator.
+
+The comparison uses the same shuffled files, original ink masks and settings on both builds. Found means at least one target pixel became solid black in the flattened PNG. Full means every pixel did, including faint edges. Miss means zero. Extra counts pictures with other covered ink at least 85 gray levels away from the background, including separators and authorization schemes. Silent counts misses and partial covers with no `warning`. A general reminder in `advice` does not count as a warning.
+
+### Why the first run failed
+
+I checked the original words and masks against Vision's word boxes and the exported pixels. Each failure is counted once by the first cause that prevented full coverage. A character substitution still counts as a reading if Vision supplied a box.
+
+| Cause | Failed | Without warning |
+| --- | ---: | ---: |
+| Vision returned no text for the value | 0 | 0 |
+| The pattern missed a reading or label | 44 | 38 |
+| The join missed a fragment or field association | 21 | 17 |
+| The cover was too small for a complete match | 0 | 0 |
+
+Of the 65 failures, 58 stopped the one-picture batch with `not-found`. Seven produced a file, including two where only the label was covered. Six of those seven had no warning. A refusal stops that export, but the same miss beside a successful match can go through. In a separate picture with one email and empty password, IBAN and access token fields, the original reply found the email and gave no warning.
+
+### Tuned result on those same pictures
+
+**320/320 fully covered after tuning.** No missed or partial values remained on this set, so it cannot estimate how often a future miss will trigger a warning. Warnings on pictures with private values rose from 31 to 57. The two warnings on 130 controls (1.5%) were unchanged, on a hash page and a password policy page. No control lost ink after tuning. Separate dry runs on the earlier 100 and 88 look-alikes proposed no covers and returned zero and one warnings respectively. Every earlier set has also been used to improve the matcher. The first set reached 450/450, then the first run on the second set covered just 174/238 (73.1%).
+
+| Kind | Values | Found before | Miss | Full | Extra | Silent | Found tuned | Miss | Full | Extra | Silent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Address | 24 | 15 | 9 | 15 | 0 | 9 | 24 | 0 | 24 | 0 | 0 |
+| Card | 12 | 11 | 1 | 10 | 1 | 1 | 12 | 0 | 12 | 0 | 0 |
+| Cookie | 12 | 11 | 1 | 11 | 0 | 1 | 12 | 0 | 12 | 0 | 0 |
+| Email | 48 | 46 | 2 | 46 | 1 | 0 | 48 | 0 | 48 | 1 | 0 |
+| IBAN | 12 | 11 | 1 | 11 | 0 | 0 | 12 | 0 | 12 | 0 | 0 |
+| ID and SSN | 14 | 8 | 6 | 8 | 0 | 6 | 14 | 0 | 14 | 0 | 0 |
+| IP | 20 | 20 | 0 | 20 | 0 | 0 | 20 | 0 | 20 | 0 | 0 |
+| Key | 24 | 21 | 3 | 20 | 5 | 4 | 24 | 0 | 24 | 2 | 0 |
+| MAC | 8 | 7 | 1 | 7 | 0 | 1 | 8 | 0 | 8 | 0 | 0 |
+| Password | 36 | 19 | 17 | 19 | 0 | 14 | 36 | 0 | 36 | 0 | 0 |
+| PEM | 6 | 6 | 0 | 6 | 0 | 0 | 6 | 0 | 6 | 0 | 0 |
+| Phone | 40 | 40 | 0 | 39 | 0 | 1 | 40 | 0 | 40 | 1 | 0 |
+| Token | 36 | 21 | 15 | 20 | 5 | 14 | 36 | 0 | 36 | 3 | 0 |
+| URL | 28 | 24 | 4 | 23 | 0 | 4 | 28 | 0 | 28 | 4 | 0 |
+| All | 320 | 260 | 60 | 255 | 12 | 55 | 320 | 0 | 320 | 11 | 0 |
+
+Five tracking numbers were mistaken for phone numbers before. Version, date, hash, price and ordinary phrase controls had zero wrong covers in both scored runs. The extra ink in 11 tuned pictures was two Bearer prefixes, two key labels, six equals signs and a word merged into an email address by Vision. Cutting a merged box short risks leaving part of the private value visible.
+
+The matcher now recognizes compound field names, assignment signs joined to values, transposed letters in strong labels and more international address and ID forms. It follows plausible continuations back to the left edge of the same line of text. Review boxes flag private labels with no nearby match. A reminder to check the picture appears even when there is no specific warning.
+
+The empty-field picture now produced three review boxes, all assigned to the right picture in a two-file batch. The offscreen editor showed three covers and one review for the mixed picture. Undo removed the three together and Redo restored them. A fourth editor shot returned `not-running` under load and worked on retry. A separate token split after a dot across a wider gap initially had only the first half covered with a warning. The final export covered both halves, reported one token and two review boxes, and kept the following sentence visible. Large gaps, unrelated columns and dropped labels still need inspection.
+
+On the M1 Max with other work running, median chat command time went from 302.16 to 307.55 ms (+1.8%). Median one-file batch time across the full shuffled set went from 186.16 to 193.90 ms (+4.2%). These are end-to-end times including startup, Vision and file access.
+
+### Repeat this review
+
+The private scratch folder for this wave is `work/72/review/third`. The frozen `pages.json` has SHA-256 `ab28b56a394a8fa27c820886b3b8386d07504dc5bf5a885ac8ca29626e683044`. Each row includes the SHA-256 of its source PNG. Keep `pages.noindex` and its masks for both runs. The independent drawing program is `draw.py` in that folder. To regenerate in a separate folder, copy the program there first. It uses Pillow 13.0.0 and the standard Mac fonts. No screen, clipboard or upload is involved.
+
+From the checkout at each revision, set `S` to that scratch folder and use a fresh run name. The recorded runs are `before` and `final`. The scorer uses the development resident, one picture at a time. It times `tools/dev text examples/chat.png --on-pattern private --json` twice to warm up and 21 more times, then calls `tools/dev prepare batch FILE --redact private --folder NEW --json` per picture. For failures, nearby ink and flagged controls it also reads the source with `text --on-pattern private`. `causes.py` records the manual split based on those readings.
+
+```sh
+export SHATTER_DEV_HOME="$S/home.noindex" SHATTER_WINDOW=0
+uv venv --allow-existing "$S/env"
+uv pip install --python "$S/env/bin/python" pillow==13.0.0
+tools/dev up --no-keys
+tools/dev settings apply '{"text_language":"en-US","text_scale":100,"index_text":false,"copy_after_capture":false,"save_after_capture":false,"toast":false}' --json
+nice -n 12 "$S/env/bin/python" "$S/score.py" RUN
+tools/dev down
+python3 "$S/report.py" RUN
+python3 "$S/paired.py" before RUN
+```
+
+## First set
+
 On 2026-12-26 the signed development app covered every ink pixel of 240 out of 240 ordinary values, up from 107. It also covered all 210 harder values, up from 69. Of 100 similar-looking values that should stay, 60 got covered before and none after. One label lost part of its colon in both runs. See [#72](https://github.com/wlkr-si/shatter/issues/72) and the [pattern names and review fields](../docs/edit.md#private-words).
 
 The [independent review](#independent-review) used a separate set and compared its exported pixels before and after the review fixes.

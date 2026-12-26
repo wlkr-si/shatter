@@ -431,8 +431,13 @@ pub fn text_template(value: str) -> bool {
     if value.len() > 2048 || !(value.starts_with("https://") || value.starts_with("http://")) { return false }
     let parts = value.split("{query}")
     if parts.len() != 2 { return false }
-    let host = parts[0][(if value.starts_with("https://") { 8 } else { 7 })..]
-    !host.is_empty() && (host.contains("/") || host.contains("?") || host.contains("#")) &&
+    let start: u64 = if value.starts_with("https://") { 8 } else { 7 }
+    let target = parts[0][start..]
+    let end = std.num.min(target.find("/") ?? target.len(), std.num.min(target.find("?") ?? target.len(), target.find("#") ?? target.len()))
+    for c in value.chars() {
+        if c <= 32 || c == 127 || c == 92 { return false }
+    }
+    end > 0 && end < target.len() && !target[..end].contains("@") &&
         !parts[0].contains("{") && !parts[0].contains("}") && !parts[1].contains("{") && !parts[1].contains("}")
 }
 

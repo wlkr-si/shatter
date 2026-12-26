@@ -40,7 +40,7 @@ const TOOLS: [(&str, &str, &Icon); 27] = [
     ("crop", "Crop", &CROP),
     ("emoji", "Emoji", &SMILE),
     ("cut", "Cut", &CUT),
-    ("words", "Words", &SCANTEXT),
+    ("words", "Select words", &SCANTEXT),
 ];
 
 struct Field {

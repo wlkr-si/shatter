@@ -11,6 +11,7 @@ mod tools;
 mod ui;
 mod uploaders;
 mod video;
+mod words;
 mod workflows;
 
 use motion::Motion;
@@ -42,6 +43,7 @@ struct Window {
     tools: tools::Tools,
     uploaders: uploaders::Uploaders,
     workflows: workflows::Workflows,
+    words: Option<words::Words>,
     cache: Option<ImageCache>,
     worker: Option<(AppHandle<Window>, mpsc::Sender<Job>)>,
     editor_watch: Option<mpsc::Sender<Option<editor::Watch>>>,
@@ -82,6 +84,7 @@ impl Window {
             tools: tools::Tools::default(),
             uploaders: uploaders::Uploaders::new(),
             workflows: workflows::Workflows::default(),
+            words: None,
             cache: None,
             worker,
             editor_watch,
@@ -158,6 +161,7 @@ impl Window {
         self.tools = tools::Tools::default();
         self.library.leave_grid();
         self.movie = None;
+        self.words = None;
         self.editor = editor::Editor::default();
         self.editor_generation.fetch_add(1, Ordering::Relaxed);
         if self.page == "Uploaders" && page != self.page {
@@ -182,6 +186,9 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.page == "Settings" && settings::record(s, e, tx) {
         return true;
     }
+    if s.words.is_some() && words::key(s, e, tx) {
+        return true;
+    }
     match e.key {
         Key::Command(n @ '1'..='5') => s.go(PAGES[n as usize - '1' as usize]),
         Key::Command('w') => tx.request_user_close(),
@@ -194,6 +201,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape if tools::close_menu(s, tx) => {},
         Key::Escape if !s.notice.is_empty() && !(s.page == "Editor" && s.editor.loading()) => s.notice.clear(),
         _ if tx.text_focused() && e.key != Key::Escape => return false,
+        _ if s.words.is_some() => return false,
         _ if s.page == "Library" => return library::key(s, e, tx),
         _ if s.movie.is_some() => return video::key(s, e, tx),
         _ if s.page == "Editor" => return editor::key(s, e, tx),
@@ -248,6 +256,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         }
     });
     let page = match s.page {
+        _ if s.words.is_some() => words::view(s, s.words.as_ref().unwrap(), k, width, editor_height),
         "Library" => library::view(s, k, cx.window_width()),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
         "Editor" => editor::view(s, k, width, editor_height),

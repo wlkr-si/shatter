@@ -1167,19 +1167,28 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     {
         let it = &l.items[l.visible[pos]];
         let title = if it.current() { name(&it.meta) } else { it.id() };
+        let mut actions = row().center_y().gap(8.);
+        if it.current() && it.meta["kind"] != "video" {
+            let (id, name) = (it.id().to_owned(), title.to_owned());
+            actions = actions.child(button(k, "preview-words", "Words", false, move |s, tx| {
+                words::open(s, tx, name.clone(), words::Source::Capture(id.clone()));
+            }));
+        }
         return col()
             .key("large-preview")
             .w_full()
             .grow(1.)
             .px(24.)
             .pb(20.)
-            .child(row().w_full().justify_between().center_y().child(k.label(title, k.ink, 14., 500.).min_w(0.).truncate()).child(glyph(
-                k,
-                "close-preview",
-                "Close preview",
-                &icons::X,
-                |s, tx| s.library.close_preview(tx),
-            )))
+            .child(
+                row().w_full().justify_between().center_y().child(k.label(title, k.ink, 14., 500.).min_w(0.).truncate()).child(actions.child(glyph(
+                    k,
+                    "close-preview",
+                    "Close preview",
+                    &icons::X,
+                    |s, tx| s.library.close_preview(tx),
+                ))),
+            )
             .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
     }
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {

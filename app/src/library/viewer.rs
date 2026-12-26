@@ -282,6 +282,15 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
     let mut canvas = el().grow(1.).min_h(0.).w_full().fill(k.mat).radius(6.).border(1., k.line);
     if let Some(picture) = &viewer.picture {
         if viewer.importing.is_none() && !viewer.entering_path {
+            controls = controls.child(
+                button(k, "folder-words", "Words", false, |s, tx| {
+                    if let Some(picture) = s.library.viewer.as_ref().and_then(|v| v.picture.as_ref()) {
+                        let source = words::Source::File(picture.path.clone(), picture.pixels.clone());
+                        words::open(s, tx, picture.name.clone(), source);
+                    }
+                })
+                .disabled(viewer.loading),
+            );
             controls = controls
                 .child(glyph(k, "zoom-out", "Zoom out", &icons::MINUS, |s, tx| zoom(s, 0.8, tx)).disabled(viewer.zoom <= 1.))
                 .child(button(k, "zoom-fit", &format!("{:.0}%", viewer.zoom * 100.), false, |s, tx| zoom(s, 0., tx)).help("Fit picture").w(64.))

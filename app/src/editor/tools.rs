@@ -36,6 +36,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ("undo", "Undo"),
     ("redo", "Redo"),
     ("copy-words", "Copy words"),
+    ("read-words", "Read and correct words"),
     ("export", "Export"),
     ("zoom-in", "Zoom in"),
     ("zoom-out", "Zoom out"),
@@ -233,6 +234,10 @@ impl Window {
             "redo" if e.redo => self.edit(json!({"ask":"edit.redo"})),
             "export" => self.export_field(tx),
             "copy-words" if !e.picked.is_empty() => self.copy_words(),
+            "read-words" => {
+                let (name, id) = (e.name.clone(), e.id.clone());
+                words::open(self, tx, name, words::Source::Capture(id));
+            }
             "zoom-in" => e.zoom_at_pointer(1.25, tx),
             "zoom-out" => e.zoom_at_pointer(0.8, tx),
             "fit" => e.zoom(0.),
@@ -283,6 +288,7 @@ fn applicable(e: &Editor, id: &str) -> bool {
         "lower" | "back" => unlocked && m != e.marks().first(),
         "clear" => !e.marks().is_empty() && e.marks().iter().all(|m| m["locked"] != true),
         "copy-words" => !e.picked.is_empty(),
+        "read-words" => !e.id.is_empty(),
         "undo" => e.undo,
         "redo" => e.redo,
         _ => true,
@@ -295,7 +301,7 @@ fn menu_items(e: &Editor, panel: Panel) -> Vec<(&'static str, &'static str, bool
         Panel::Context(_) => &[&["undo", "clear", "copy-words"], &["zoom-in", "zoom-out", "fit", "rotate-view", "hide-tools"], &["export"]],
         _ => &[
             &["change-text", "duplicate", "front", "raise", "lower", "back", "lock", "remove"],
-            &["undo", "redo", "clear", "copy-words", "export"],
+            &["undo", "redo", "clear", "copy-words", "read-words", "export"],
             &["zoom-in", "zoom-out", "fit", "rotate-view", "hide-tools"],
             &["fit-window", "customize", "shortcuts"],
         ],

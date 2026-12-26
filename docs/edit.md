@@ -190,3 +190,16 @@ shatter settings set editor_shortcuts '{}'
 ```
 
 Each inner array in `editor_groups` shares a button. Unlisted tools follow individually. `editor_locked`, `editor_auto_fit` and `editor_right_delete` default to false. Use `window press arrange-tools` and `window press reset-tools` with the toolbar unlocked to restore the default layout.
+
+## Reading words
+
+Choose Words in a Library preview, or Read and correct words in the editor menu. Click a box or drag through several boxes to copy their recognized lines. The transcript shows the selected lines and has a correction button beside each one. Saving a correction updates Library search. Editing the picture clears its reading and corrections. Open Words again to read the visible edit.
+
+Search and Translate appear when their address templates are set in Settings under Words. Press the action to preview the full address and press Open to confirm it. Codes offer the same preview for HTTP and HTTPS addresses. Make QR code fits the generated picture to the preview. Copy QR copies that size.
+
+```sh
+shatter text view latest --json
+shatter text correct latest 1 'Corrected words'
+shatter text copy latest --lines 1,3 --pasteboard proof
+shatter text link search 'Corrected words' --json
+```

@@ -93,12 +93,21 @@ priv fn words_command(args: Vec<str>, dry: bool) -> str needs { World } {
         match args[i] {
             "--reading" => { req = shatter.put_text(req, "reading", value) }
             "--pasteboard" if action == "copy" => { req = shatter.put_text(req, "pasteboard", value) }
+            "--lines" if action == "copy" => {
+                let lines: Vec<u64> = []
+                for item in value.split(",") {
+                    let line = std.num.parse_u64(item) ?? 0
+                    if line == 0 { return usage("Give positive line numbers separated by commas.") }
+                    lines.push(line)
+                }
+                req = shatter.put(req, "lines", std.json.encode(lines))
+            }
             "--first" | "--last" if action == "copy" => {
                 let line = std.num.parse_u64(value) ?? 0
                 if line == 0 { return usage("Give a positive line number.") }
                 req = shatter.put(req, args[i][2..], "$line")
             }
-            _ => return usage("Use --reading, or --first, --last and --pasteboard with text copy."),
+            _ => return usage("Use --reading, or --first, --last, --lines and --pasteboard with text copy."),
         }
         i += 2
     }

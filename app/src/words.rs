@@ -1,0 +1,656 @@
+use super::*;
+use line::{ask, field};
+use rune::{Drag, Phase, Pixels, SurfaceFit, el};
+use std::{os::unix::fs::MetadataExt, path::Path};
+use ui::{control, glyph, scroll};
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+const OFFSCREEN_BOARD: &str = "shatter-words-offscreen";
+
+#[derive(Clone)]
+pub enum Source {
+    Capture(String),
+    File(String, Pixels),
+}
+
+struct Correction {
+    line: usize,
+    input: TextEdit,
+}
+
+struct Address {
+    action: &'static str,
+    value: String,
+    url: String,
+}
+
+#[derive(Default)]
+struct Qr {
+    edit: TextEdit,
+    value: String,
+    side: u32,
+    pixels: Option<Pixels>,
+    serial: u64,
+}
+
+pub struct Words {
+    ticket: u64,
+    name: String,
+    source: Source,
+    page: Option<Value>,
+    picked: Vec<usize>,
+    correction: Option<Correction>,
+    address: Option<Address>,
+    qr: Option<Qr>,
+    pending: bool,
+}
+
+impl Words {
+    fn read(&self) -> Option<&Value> {
+        self.page.as_ref()
+    }
+
+    fn current(&self) -> bool {
+        let Some(page) = self.read() else { return false };
+        let directory = field(page, "directory");
+        if directory.is_empty() {
+            return true;
+        }
+        let Some(dir) = Path::new(field(page, "path")).parent() else { return false };
+        let matches = |path: &Path, identity: &str| path.metadata().is_ok_and(|info| identity == format!("{}-{}", info.dev(), info.ino()));
+        matches(dir, directory) && matches(&dir.join("text.json"), field(page, "reading"))
+    }
+
+    fn selection(&self) -> String {
+        let Some(page) = self.read() else { return String::new() };
+        if self.picked.is_empty() {
+            return field(page, "text").into();
+        }
+        self.picked.iter().filter_map(|&i| page["lines"].get(i)).map(|line| field(line, "text")).collect::<Vec<_>>().join("\n")
+    }
+}
+
+pub fn open(s: &mut Window, tx: &mut Tx, name: String, source: Source) {
+    tx.blur();
+    s.words = Some(Words {
+        ticket: NEXT.fetch_add(1, Ordering::Relaxed),
+        name,
+        source,
+        page: None,
+        picked: Vec::new(),
+        correction: None,
+        address: None,
+        qr: None,
+        pending: false,
+    });
+    read(s);
+}
+
+fn read(s: &mut Window) {
+    let Some(w) = &mut s.words else { return };
+    let query = match &w.source {
+        Source::Capture(id) => Ok(id.clone()),
+        Source::File(path, _) => Err(path.clone()),
+    };
+    let ticket = w.ticket;
+    w.pending = true;
+    w.page = None;
+    w.picked.clear();
+    s.run(
+        move || {
+            Ok(match query {
+                Ok(id) => ask(json!({"ask":"text.view","id":id})),
+                Err(path) => line::file_command(&["text", "view", &path]),
+            })
+        },
+        move |s, answer| {
+            let Some(w) = &mut s.words else { return };
+            if ticket != w.ticket {
+                return;
+            }
+            w.pending = false;
+            match answer {
+                Ok(page) => {
+                    let auto = page["auto_copy"] == true && !field(&page, "text").is_empty();
+                    w.page = Some(page);
+                    if auto {
+                        copy(s);
+                    }
+                }
+                Err(why) => s.fail(why),
+            }
+        },
+    );
+}
+
+fn close(s: &mut Window, tx: &mut Tx) {
+    tx.blur();
+    s.words = None;
+    s.notice.clear();
+}
+
+pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(w) = &mut s.words else { return false };
+    match event.key {
+        Key::Escape if w.address.take().is_some() => tx.blur(),
+        Key::Escape if w.correction.take().is_some() => tx.blur(),
+        Key::Escape if w.qr.take().is_some() => tx.blur(),
+        Key::Escape => close(s, tx),
+        Key::Command('c') if !tx.text_focused() => copy(s),
+        _ => return false,
+    }
+    true
+}
+
+fn private_board(request: &mut Value) {
+    if rune::is_headless() {
+        request["pasteboard"] = json!(OFFSCREEN_BOARD);
+    } else if std::env::var("SHATTER_DEV").as_deref() == Ok("1") {
+        request["pasteboard"] = json!("shatter-words-dev");
+    }
+}
+
+fn copy(s: &mut Window) {
+    let Some(w) = &s.words else { return };
+    let Some(page) = w.read().filter(|_| w.current() && !w.pending) else { return };
+    let selection = w.selection();
+    if selection.trim().is_empty() {
+        return;
+    }
+    let id = field(page, "id");
+    let mut ask_copy = if id.is_empty() {
+        json!({"ask":"clipboard.write","text":selection})
+    } else {
+        let mut req = json!({"ask":"text.copy","id":id,"reading":page["reading"]});
+        if !w.picked.is_empty() {
+            req["lines"] = json!(w.picked.iter().map(|i| i + 1).collect::<Vec<_>>());
+        }
+        req
+    };
+    private_board(&mut ask_copy);
+    let ticket = w.ticket;
+    s.run(
+        move || ask(ask_copy),
+        move |s, _| {
+            if s.words.as_ref().is_some_and(|w| w.ticket == ticket) {
+                s.notice = "Copied".into();
+            }
+        },
+    );
+}
+
+fn pick(s: &mut Window, index: usize) {
+    if let Some(w) = &mut s.words {
+        w.picked = vec![index];
+        w.address = None;
+    }
+    copy(s);
+}
+
+fn geometry(p: &Value, width: f32, height: f32) -> (f32, f32, f32) {
+    let w = p["w"].as_f64().unwrap_or(1.).max(1.) as f32;
+    let h = p["h"].as_f64().unwrap_or(1.).max(1.) as f32;
+    let scale = (width / w).min(height / h);
+    ((width - w * scale) / 2., (height - h * scale) / 2., scale)
+}
+
+fn bounds(line: &Value, (left, top, scale): (f32, f32, f32)) -> [f32; 4] {
+    let [x, y, w, h] = ["x", "y", "w", "h"].map(|key| line[key].as_f64().unwrap_or_default() as f32 * scale);
+    [left + x, top + y, w, h]
+}
+
+fn drag(s: &mut Window, d: &Drag, tx: &mut Tx) {
+    let Some(w) = &mut s.words else { return };
+    let Some(page) = w.read().filter(|_| w.current() && !w.pending) else { return };
+    if d.cancelled {
+        w.picked.clear();
+        return;
+    }
+    let span = geometry(page, d.w, d.h);
+    let [left, right] = [d.start_x.min(d.x), d.start_x.max(d.x)];
+    let [top, bottom] = [d.start_y.min(d.y), d.start_y.max(d.y)];
+    let Some(lines) = page["lines"].as_array() else { return };
+    w.picked = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let [x, y, w, h] = bounds(line, span);
+            (left <= x + w + 3. && right >= x - 3. && top <= y + h + 3. && bottom >= y - 3.).then_some(i)
+        })
+        .collect();
+    w.address = None;
+    tx.instant();
+    if d.phase == Phase::Up && !w.picked.is_empty() {
+        copy(s);
+    }
+}
+
+fn edit(s: &mut Window, tx: &mut Tx, index: usize) {
+    let Some(w) = &mut s.words else { return };
+    let Some(page) = w.read().filter(|page| w.current() && !w.pending && !field(page, "id").is_empty()) else { return };
+    let Some(line) = page["lines"].get(index) else { return };
+    let mut input = TextEdit::new(field(line, "text"));
+    input.set_selection(0, input.text.len());
+    w.correction = Some(Correction { line: index, input });
+    w.picked = vec![index];
+    w.address = None;
+    tx.focus_when_shown("words-correction", true);
+}
+
+fn correct(s: &mut Window, tx: &mut Tx) {
+    let Some(w) = &mut s.words else { return };
+    let Some(change) = &w.correction else { return };
+    let Some(page) = w.read().filter(|_| w.current() && !w.pending) else { return };
+    let request = json!({"ask":"text.correct","id":page["id"],"reading":page["reading"],"line":change.line + 1,"text":change.input.text});
+    let ticket = w.ticket;
+    w.pending = true;
+    tx.blur();
+    s.run(
+        move || Ok(ask(request)),
+        move |s, result| {
+            let Some(w) = s.words.as_mut().filter(|w| w.ticket == ticket) else { return };
+            w.pending = false;
+            match result {
+                Ok(reply) => {
+                    if reply["changed"] == true
+                        && let Some(page) = &mut w.page
+                    {
+                        for key in ["reading", "lines", "text"] {
+                            page[key] = reply[key].clone();
+                        }
+                    }
+                    w.correction = None;
+                    s.notice = if reply["changed"] == true { "Correction saved".into() } else { String::new() };
+                }
+                Err(why) => s.fail(why),
+            }
+        },
+    );
+}
+
+fn address(s: &mut Window, action: &'static str, code: Option<&str>) {
+    let Some(w) = &s.words else { return };
+    if !w.current() || w.pending {
+        return;
+    }
+    let value = code.map(str::to_owned).unwrap_or_else(|| w.selection());
+    if value.trim().is_empty() {
+        return;
+    }
+    let ticket = w.ticket;
+    s.run(
+        move || {
+            let reply = ask(json!({"ask":"text.link","action":action,"text":value}))?;
+            Ok(Address { action, value, url: field(&reply, "url").into() })
+        },
+        move |s, data| {
+            if let Some(w) = s.words.as_mut().filter(|w| w.ticket == ticket) {
+                w.address = Some(data);
+            }
+        },
+    );
+}
+
+fn open_address(s: &mut Window, _: &mut Tx) {
+    let Some(w) = s.words.as_ref().filter(|w| w.current()) else { return };
+    let (Some(address), Some(page)) = (&w.address, w.read()) else { return };
+    if rune::is_headless() || !s.focused {
+        return s.fail("Open the address from the Shatter window.".into());
+    }
+    let request = json!({
+        "ask":"text.link","action":address.action,"text":address.value,"url":address.url,"front":true,
+        "id":page["id"],"reading":page["reading"]
+    });
+    let ticket = w.ticket;
+    s.run(
+        move || ask(request),
+        move |s, result| {
+            if let Some(w) = s.words.as_mut().filter(|w| w.ticket == ticket) {
+                if result["close"] == true {
+                    s.words = None;
+                } else {
+                    w.address = None;
+                }
+            }
+        },
+    );
+}
+
+fn make_qr(value: &str, side: u32, copy: bool) -> Reply<Option<Pixels>> {
+    let path = line::temporary("png");
+    let result = (|| {
+        ask(json!({"ask":"codes.make","text":value,"out":path,"size":side}))?;
+        if copy {
+            let mut request = json!({"ask":"clipboard.write","path":path});
+            private_board(&mut request);
+            ask(request)?;
+            Ok(None)
+        } else {
+            let bytes = std::fs::read(&path).map_err(|_| "Could not read the QR code.")?;
+            let (w, h, rgba) = rune::image::png_rgba_bytes_srgb(&bytes).ok_or("Could not read the QR code.")?;
+            Ok(Some(Pixels::from_rgba(w, h, rgba)))
+        }
+    })();
+    let _ = std::fs::remove_file(path);
+    result
+}
+
+fn qr_preview(s: &mut Window, side: u32) {
+    let Some(w) = &mut s.words else { return };
+    let Some(q) = &mut w.qr else { return };
+    if side > 0 {
+        if side == q.side {
+            return;
+        }
+        q.side = side;
+    } else {
+        q.value = q.edit.text.clone();
+        q.pixels = None;
+    }
+    if q.value.trim().is_empty() || q.side == 0 {
+        return;
+    }
+    let (value, side, ticket) = (q.value.clone(), q.side, w.ticket);
+    q.serial = q.serial.wrapping_add(1);
+    let serial = q.serial;
+    s.run(
+        move || Ok(make_qr(&value, side, false)),
+        move |s, result| {
+            if let Some(q) = s.words.as_mut().filter(|w| w.ticket == ticket).and_then(|w| w.qr.as_mut()).filter(|q| q.serial == serial) {
+                match result {
+                    Ok(pixels) => q.pixels = pixels,
+                    Err(why) => {
+                        q.pixels = None;
+                        s.fail(why);
+                    }
+                }
+            }
+        },
+    );
+}
+
+fn qr_copy(s: &mut Window) {
+    let Some(q) = s.words.as_ref().and_then(|w| w.qr.as_ref()).filter(|q| q.pixels.is_some()) else { return };
+    let (value, side) = (q.value.clone(), q.side);
+    s.run(move || make_qr(&value, side, true), |s, _| s.notice = "Copied".into());
+}
+
+fn qr_view(q: &Qr, k: Look) -> El {
+    let input = k
+        .input(&q.edit, 14.)
+        .key("words-qr-text")
+        .label("QR code text")
+        .placeholder("QR code text", k.soft)
+        .w_full()
+        .spellcheck(false)
+        .on_edit_opt(|s: &mut Window| s.words.as_mut()?.qr.as_mut().map(|q| &mut q.edit))
+        .on_submit(|s, tx| {
+            tx.blur();
+            qr_preview(s, 0);
+        });
+    let mut preview = el()
+        .key("words-qr-preview")
+        .label(if q.pixels.is_some() { format!("QR code, {} × {}", q.side, q.side) } else { "QR preview".into() })
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .center()
+        .fill(k.mat)
+        .border(1., k.line)
+        .radius(6.)
+        .on_layout(|s: &mut Window, [_, _, w, h]| qr_preview(s, (w.min(h) - 24.).floor().clamp(64., 2048.) as u32));
+    if let Some(pixels) = &q.pixels {
+        let side = q.side as f32;
+        preview = preview.child(el().size(side, side).pixels_fit(pixels, SurfaceFit::Fit).a11y_hidden());
+    }
+    col()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .gap(10.)
+        .child(
+            row()
+                .gap(8.)
+                .w_full()
+                .center_y()
+                .child(row().grow(1.).min_w(0.).h(k.field_height()).px(8.).center_y().fill(k.mat).radius(6.).border(1., k.line).child(input))
+                .child(button(k, "words-qr-make", "Make code", true, |s, _| qr_preview(s, 0)).disabled(q.edit.text.trim().is_empty()))
+                .child(button(k, "words-qr-copy", "Copy QR", false, |s, _| qr_copy(s)).disabled(q.pixels.is_none())),
+        )
+        .child(preview)
+}
+
+fn picture(s: &Window, w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
+    let fit = geometry(page, width, height);
+    let mut canvas = el()
+        .key("words-picture")
+        .label("Picture with recognized lines")
+        .size(width, height)
+        .fill(k.mat)
+        .radius(6.)
+        .border(1., k.line)
+        .clip_rounded(6.)
+        .on_drag(|s: &mut Window, d, tx| {
+            if tx.button() == rune::PointerButton::Primary {
+                drag(s, d, tx);
+            }
+        });
+    let face = el().absolute(0., 0.).size(width, height).inert().a11y_hidden();
+    if let Source::File(_, pixels) = &w.source
+        && field(page, "id").is_empty()
+    {
+        canvas = canvas.child(face.pixels_fit(pixels, SurfaceFit::Fit));
+    } else if let Some(cache) = &s.cache {
+        let image = cache.file_scaled(field(page, "path"), width.max(height), 2.);
+        canvas = canvas.child(face.pixels_fit(image.pixels(), SurfaceFit::Fit));
+    }
+    for (i, line) in items(page, "lines").iter().enumerate() {
+        let [x, y, width, height] = bounds(line, fit);
+        let picked = w.picked.binary_search(&i).is_ok();
+        canvas = canvas.child(
+            el().key(format!("words-box-{}", i + 1))
+                .absolute(x - 1., y - 1.)
+                .size(width + 2., height + 2.)
+                .radius(3.)
+                .fill(k.focus.alpha(if picked { 0.26 } else { 0.07 }))
+                .border(if picked { 2. } else { 1. }, k.focus.alpha(if picked { 1. } else { 0.52 }))
+                .inert()
+                .a11y_hidden(),
+        );
+    }
+    canvas
+}
+
+fn items<'a>(page: &'a Value, field: &str) -> &'a [Value] {
+    page[field].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn lines(w: &Words, page: &Value, k: Look) -> El {
+    let mut list = scroll("words-lines").w_full().gap(1.).px(8.).pb(6.);
+    let readings = items(page, "lines");
+    let codes = items(page, "codes");
+    if readings.is_empty() && codes.is_empty() {
+        list = list.child(k.label("No words or codes found", k.soft, 13., 400.).py(10.).role("status"));
+    }
+    for (i, line) in readings.iter().enumerate() {
+        let text = field(line, "text");
+        let selected = w.picked.binary_search(&i).is_ok();
+        let button = control(k, &format!("words-line-{}", i + 1), if text.is_empty() { "Empty line" } else { text }, move |s, _| pick(s, i))
+            .grow(1.)
+            .min_w(0.)
+            .justify_start()
+            .px(8.)
+            .fill(k.focus.alpha(if selected { 0.12 } else { 0. }))
+            .a11y_selected(selected)
+            .child(k.label(if text.is_empty() { "Empty line" } else { text }, if text.is_empty() { k.soft } else { k.ink }, 13., 400.).truncate());
+        let mut line = row().gap(2.).w_full().center_y().child(button);
+        if !field(page, "id").is_empty() {
+            line = line
+                .child(glyph(k, &format!("words-edit-{}", i + 1), &format!("Correct line {}", i + 1), &icons::PENLINE, move |s, tx| edit(s, tx, i)));
+        }
+        list = list.child(line);
+    }
+    if !codes.is_empty() {
+        list = list.child(k.label("Codes", k.soft, 12., 600.).role("heading").px(8.).pt(6.));
+    }
+    for (i, code) in codes.iter().enumerate() {
+        let url = field(code, "url").to_owned();
+        let text = if url.is_empty() { field(code, "text") } else { &url };
+        if url.is_empty() {
+            list = list.child(k.label(text, k.ink, 13., 400.).wrap().px(8.).py(4.));
+        } else {
+            list = list.child(
+                control(k, &format!("words-code-{}", i + 1), text, {
+                    let url = url.clone();
+                    move |s, _| address(s, "code", Some(&url))
+                })
+                .w_full()
+                .min_h(k.field_height())
+                .justify_start()
+                .px(8.)
+                .child(k.label(text, k.focus, 13., 500.).truncate()),
+            );
+        }
+    }
+    list
+}
+
+fn correction_view(change: &Correction, pending: bool, k: Look) -> El {
+    let input = k
+        .input(&change.input, 14.)
+        .key("words-correction")
+        .label("Correct line")
+        .spellcheck(false)
+        .w_full()
+        .on_edit_opt(|s: &mut Window| s.words.as_mut()?.correction.as_mut().map(|c| &mut c.input))
+        .on_submit(correct);
+    row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .child(row().grow(1.).min_w(0.).h(k.field_height()).px(8.).center_y().fill(k.mat).radius(6.).border(1., k.line).child(input))
+        .child(button(k, "words-save", "Save correction", true, correct).disabled(pending))
+        .child(button(k, "words-cancel", "Cancel", false, |s, tx| {
+            tx.blur();
+            if let Some(w) = &mut s.words {
+                w.correction = None;
+            }
+        }))
+}
+
+fn address_view(address: &Address, k: Look) -> El {
+    let action = match address.action {
+        "search" => "Open search",
+        "translate" => "Open translation",
+        _ => "Open link",
+    };
+    let url = k.label(&address.url, k.ink, 13., 400.).wrap().min_w(0.).key("words-address").label(address.url.clone());
+    col().w_full().max_h(136.).gap(8.).px(10.).py(8.).fill(k.mat).radius(6.).child(scroll("words-address-scroll").min_h(24.).child(url)).child(
+        row().gap(8.).child(button(k, "words-open-link", action, true, open_address)).child(button(
+            k,
+            "words-cancel-link",
+            "Cancel",
+            false,
+            |s, _| {
+                if let Some(w) = &mut s.words {
+                    w.address = None;
+                }
+            },
+        )),
+    )
+}
+
+pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
+    let mut actions = row().center_y().gap(6.);
+    if w.qr.is_none() {
+        if let Some(page) = w.read().filter(|_| w.current()) {
+            let empty = w.selection().trim().is_empty();
+            actions = actions.child(
+                button(k, "words-copy", if !w.picked.is_empty() { "Copy selection" } else { "Copy all" }, false, |s, _| copy(s)).disabled(empty),
+            );
+            for (key, action, label) in [("can_search", "search", "Search"), ("can_translate", "translate", "Translate")] {
+                if page[key] == true {
+                    actions =
+                        actions.child(button(k, &format!("words-{action}"), label, false, move |s, _| address(s, action, None)).disabled(empty));
+                }
+            }
+        }
+        actions = actions.child(button(k, "words-qr", "Make QR code", false, |s, tx| {
+            if let Some(w) = &mut s.words {
+                let value = w.selection();
+                w.qr = Some(Qr { edit: TextEdit::new(value), ..Qr::default() });
+                tx.focus_when_shown("words-qr-text", true);
+            }
+        }));
+    } else {
+        actions = actions.child(button(k, "words-back", "Back to words", false, |s, tx| {
+            tx.blur();
+            if let Some(w) = &mut s.words {
+                w.qr = None;
+            }
+        }));
+    }
+    let heading = if w.qr.is_some() { "QR code" } else { "Words" };
+    let title = row()
+        .grow(1.)
+        .min_w(0.)
+        .center_y()
+        .gap(10.)
+        .child(glyph(k, "words-close", "Close Words", &icons::X, close))
+        .child(k.label(heading, k.ink, 17., 600.).role("heading"))
+        .child(k.label(&w.name, k.soft, 13., 400.).truncate().min_w(0.));
+    let mut panel = col()
+        .key("words")
+        .w_full()
+        .min_h(0.)
+        .grow(1.)
+        .px(24.)
+        .pb(20.)
+        .gap(10.)
+        .child(row().key("words-toolbar").w_full().center_y().gap(8.).child(title).child(actions));
+    if let Some(q) = &w.qr {
+        return panel.child(qr_view(q, k));
+    }
+    let Some(page) = w.read().filter(|_| w.current()) else {
+        let status = if w.pending {
+            "Reading picture…"
+        } else if w.page.is_some() {
+            "The picture or reading changed"
+        } else {
+            "Could not read the picture"
+        };
+        let mut waiting = col().grow(1.).w_full().center().gap(12.).child(k.label(status, k.soft, 14., 400.).role("status"));
+        if !w.pending {
+            waiting = waiting.child(button(k, "words-reload", "Read again", false, |s, _| read(s)));
+        }
+        return panel.child(waiting);
+    };
+    if let Some(change) = &w.correction {
+        panel = panel.child(correction_view(change, w.pending, k));
+    }
+    if let Some(address) = &w.address {
+        panel = panel.child(address_view(address, k));
+    }
+    let stacked = width < 900. || k.scale > 1.35;
+    let usable_width = (width - 48.).max(200.);
+    let side = (usable_width * 0.37).clamp(300., 440.);
+    let height =
+        (height - 117. - if w.correction.is_some() { k.field_height() + 10. } else { 0. } - if w.address.is_some() { 146. } else { 0. }).max(150.);
+    let mut list = col()
+        .key("words-transcript")
+        .fill(k.page)
+        .border(1., k.line)
+        .radius(6.)
+        .min_h(0.)
+        .child(k.label("Recognized text", k.soft, 12., 600.).role("heading").px(16.).pt(10.).pb(4.))
+        .child(lines(w, page, k));
+    if stacked {
+        let picture_height = (height * 0.55).max(100.);
+        panel.child(
+            col().w_full().grow(1.).min_h(0.).gap(10.).child(picture(s, w, page, k, usable_width, picture_height)).child(list.w_full().grow(1.)),
+        )
+    } else {
+        list = list.w(side).h(height);
+        panel.child(row().w_full().min_h(0.).gap(12.).child(picture(s, w, page, k, usable_width - side - 12., height)).child(list))
+    }
+}

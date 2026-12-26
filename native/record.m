@@ -142,6 +142,10 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
   _time.font = [NSFont fontWithName:@"GeistMono-Medium" size:14] ?: [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightMedium];
   _time.frame = NSMakeRect(31, 12, 86, 20);
   _time.accessibilityIdentifier = @"record.elapsed";
+  _time.accessibilityLabel = @"Recording time";
+  self.accessibilityElement = YES;
+  self.accessibilityRole = NSAccessibilityGroupRole;
+  self.accessibilityLabel = @"Recording controls";
   [self addSubview:_time];
   _pauseButton = [self button:@"record.pause" label:@"Pause" symbol:@"pause.fill" x:122];
   _pauseButton.enabled = NO;
@@ -227,8 +231,13 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
     if ([key isEqual:@"start"]) button.contentTintColor = ControlTint(0xa11d13,0xffafa7);
     else if ([@[@"system_audio",@"microphone",@"highlight"] containsObject:key]) {
       button.contentTintColor = [item[4] boolValue] ? ControlTint(0x076d36,0x33f282) : ControlTint(0x535353,0xc4c4c4);
+      button.accessibilityRole = NSAccessibilityCheckBoxRole;
       button.accessibilityValue = item[4];
       button.toolTip = [NSString stringWithFormat:@"%@ · %@",item[1],[item[4] boolValue] ? @"On" : @"Off"];
+    }
+    else if (title.length && ![key isEqual:@"start"]) {
+      button.accessibilityValue = title;
+      button.toolTip = [NSString stringWithFormat:@"%@ · %@",item[1],title];
     }
     CGFloat width = title.length ? ceil(button.intrinsicContentSize.width)+12 : 32;
     button.frame = NSMakeRect(x,6,width,32);
@@ -359,6 +368,33 @@ static NSPanel *movePanel;
 static NSPanel *recordPanel;
 static ShatterRecordBar *bar;
 
+static NSArray *BarButtons(void) {
+  return [bar.subviews sortedArrayUsingComparator:^NSComparisonResult(NSView *a, NSView *b) {
+    return [@(NSMinX(a.frame)) compare:@(NSMinX(b.frame))];
+  }];
+}
+
+void ShatterRecordingMenu(NSMutableArray *items, BOOL includeHidden) {
+  if (!bar || bar.stopped || (!recordPanel.visible && !includeHidden)) return;
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSButton *button in BarButtons()) {
+    if (button.hidden || ![button isKindOfClass:NSButton.class] || !button.enabled) continue;
+    [rows addObject:@{@"name":button.identifier,@"title":button.toolTip,@"panel":@"record",@"recording":bar.session}];
+  }
+  if (rows.count) [items addObject:@{@"name":@"record-controls",@"title":bar.setup ? @"Recording Setup" : @"Recording Controls",
+                                   @"panel":@"record",@"children":rows}];
+}
+
+void ShatterPressRecording(NSDictionary *item) {
+  if (!recordPanel.visible || ![bar.session isEqual:item[@"recording"]]) return;
+  for (NSButton *button in bar.subviews) {
+    if ([button isKindOfClass:NSButton.class] && [button.identifier isEqual:item[@"name"]]) {
+      [bar press:button];
+      return;
+    }
+  }
+}
+
 static void ShowMoveArea(NSString *session, CGRect bounds, CGRect display) {
   [movePanel orderOut:nil];
   movePanel = nil;
@@ -453,9 +489,7 @@ static NSDictionary *BarShot(NSDictionary *input, ShatterError error) {
   NSMutableArray *keys = [NSMutableArray array];
   NSMutableArray *disabled = [NSMutableArray array];
   NSMutableDictionary *titles = [NSMutableDictionary dictionary];
-  for (NSView *view in [bar.subviews sortedArrayUsingComparator:^NSComparisonResult(NSView *a, NSView *b) {
-    return [@(NSMinX(a.frame)) compare:@(NSMinX(b.frame))];
-  }]) {
+  for (NSView *view in BarButtons()) {
     if (view.hidden || ![view isKindOfClass:NSButton.class]) continue;
     [keys addObject:view.identifier];
     if (![(NSButton *)view isEnabled]) [disabled addObject:view.identifier];

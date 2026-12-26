@@ -50,7 +50,11 @@ NSString *ShatterElapsed(NSUInteger seconds) {
   return [NSString stringWithFormat:@"%lu:%02lu:%02lu",seconds / 3600,seconds / 60 % 60,seconds % 60];
 }
 
-static NSArray *TrayItems(void) {
+static void PreviewMenu(NSMutableArray *items, BOOL includeHidden);
+static void PressPreview(NSDictionary *item);
+static void HoldPreview(BOOL hold);
+
+static NSArray *TrayItems(BOOL includeHidden) {
   NSMutableArray *items = [NSMutableArray array];
   BOOL haveStop = NO;
   NSArray *hidden = deskOptions[@"tray_hidden"];
@@ -85,6 +89,16 @@ static NSArray *TrayItems(void) {
     [items addObject:item];
   }
   if (items.lastObject && ![items.lastObject[@"name"] length]) [items removeLastObject];
+  NSMutableArray *panels = [NSMutableArray array];
+  ShatterRecordingMenu(panels,includeHidden);
+  PreviewMenu(panels,includeHidden);
+  ShatterPinMenus(panels,includeHidden);
+  if (panels.count) {
+    NSUInteger at = 0;
+    while (at < items.count && (items[at][@"elapsed"] || !items[at][@"name"])) at++;
+    [panels addObject:@{}];
+    [items insertObjects:panels atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at,panels.count)]];
+  }
   return items;
 }
 static NSPanel *toast;
@@ -307,11 +321,12 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
     }
     return;
   }
-  FillMenu(menu,TrayItems(),self);
+  FillMenu(menu,TrayItems(NO),self);
 }
 - (void)menuWillOpen:(NSMenu *)menu {
   if (menu.supermenu) return;
   [_clock invalidate];
+  HoldPreview(YES);
   __weak NSMenu *tracked = menu;
   __weak SHMenuTarget *target = self;
   _clock = [NSTimer timerWithTimeInterval:.25 repeats:YES block:^(NSTimer *timer) {
@@ -319,7 +334,7 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
       NSMenu *current = tracked;
       SHMenuTarget *owner = target;
       if (!current || !owner) { [timer invalidate]; return; }
-      NSArray *latest = TrayItems();
+      NSArray *latest = TrayItems(NO);
       NSArray *rows = current.itemArray;
       if (rows.count == latest.count) {
         BOOL same = YES;
@@ -354,10 +369,18 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
   if (menu.supermenu) return;
   [_clock invalidate];
   _clock = nil;
+  HoldPreview(NO);
 }
 - (void)choose:(NSMenuItem *)sender {
   if ([sender.identifier isEqual:@"quit"]) { [NSApp terminate:sender]; return; }
-  NSMutableDictionary *event = [sender.representedObject mutableCopy];
+  NSDictionary *item = sender.representedObject;
+  if ([item[@"panel"] isEqual:@"record"]) { ShatterPressRecording(item); return; }
+  if ([item[@"panel"] isEqual:@"preview"]) { PressPreview(item); return; }
+  if ([item[@"panel"] isEqual:@"pin"] && item[@"action"]) {
+    ShatterEmit(@"pin.input",@{@"id":item[@"id"],@"action":item[@"action"],@"steps":item[@"steps"]});
+    return;
+  }
+  NSMutableDictionary *event = [item mutableCopy];
   event[@"front"] = @YES;
   event[@"after_select"] = @"setting";
   ShatterEmit(@"tray",event);
@@ -373,10 +396,10 @@ static NSMenu *BuildMenu(void) {
 }
 
 static NSDictionary *TrayState(void) {
-  NSArray *items = TrayItems();
+  NSArray *items = TrayItems(NO);
   NSMutableArray *actions = [NSMutableArray array];
   for (NSDictionary *item in items) {
-    if (!item[@"name"]) continue;
+    if (!item[@"name"] || item[@"panel"]) continue;
     [actions addObject:item];
     if (item[@"children"]) [actions addObjectsFromArray:item[@"children"]];
   }
@@ -404,7 +427,7 @@ static NSAppearance *DeskAppearance(void) {
 static NSDictionary *TrayShot(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
   NSString *name = [input[@"menu"] isKindOfClass:NSString.class] ? input[@"menu"] : @"";
-  NSArray *items = TrayItems();
+  NSArray *items = TrayItems(name.length > 0);
   if (name.length) {
     NSArray *children = nil;
     NSString *menuKey = [name isEqual:@"tools"] ? @"tools-menu" : name;
@@ -532,6 +555,7 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 
 static SHToastView *preview;
 static NSTimer *expiry;
+static BOOL menuTracking;
 
 static void CancelExpiry(void) {
   [expiry invalidate];
@@ -681,7 +705,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   CancelExpiry();
   NSUInteger seconds = [_options[@"toast_seconds"] unsignedIntegerValue];
   if (!_options[@"toast_seconds"]) seconds = 4;
-  if (!seconds || self.hovered || self.dragging || self.retrying) return;
+  if (menuTracking || !seconds || self.hovered || self.dragging || self.retrying) return;
   expiry = [NSTimer scheduledTimerWithTimeInterval:(_failure && seconds == 4 ? 8 : seconds) repeats:NO block:^(NSTimer *timer) {
     ShatterCallback(^{ if (timer == expiry) CloseToast(); });
   }];
@@ -819,6 +843,34 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 }
 @end
 
+static void HoldPreview(BOOL hold) {
+  menuTracking = hold;
+  if (!toast.visible || !preview) return;
+  if (hold) CancelExpiry();
+  else [preview expireLater];
+}
+
+static void PreviewMenu(NSMutableArray *items, BOOL includeHidden) {
+  if (!preview || (!toast.visible && !includeHidden)) return;
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSButton *button in preview.buttons) {
+    if (!button.enabled) continue;
+    [rows addObject:@{@"name":[@"preview-" stringByAppendingString:button.identifier],@"title":button.accessibilityLabel,
+                      @"action":button.identifier,@"panel":@"preview",@"session":preview.token}];
+  }
+  if (rows.count) [items addObject:@{@"name":@"preview-controls",@"title":@"Capture Preview",@"panel":@"preview",@"children":rows}];
+}
+
+static void PressPreview(NSDictionary *item) {
+  if (!toast.visible || ![preview.token isEqual:item[@"session"]]) return;
+  for (NSButton *button in preview.buttons) {
+    if (button.enabled && [button.identifier isEqual:item[@"action"]]) {
+      [preview performAction:button.identifier];
+      return;
+    }
+  }
+}
+
 static NSDictionary *ToastState(void) {
   NSMutableDictionary *state = [[preview details:preview.hovered] mutableCopy] ?: [@{@"id":@"",@"file":@"",@"session":@"",@"buttons":ToastButtons()} mutableCopy];
   [state addEntriesFromDictionary:@{@"open":(preview ? @YES : @NO),@"visible":@(toast.visible),@"hover":@(preview.hovered)}];
@@ -915,6 +967,13 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
     [path.stringByDeletingLastPathComponent isEqual:[home stringByAppendingPathComponent:@"run/inbox"]] &&
     [path.lastPathComponent hasPrefix:@"transfer-toast-"];
   view.token = NSUUID.UUID.UUIDString;
+  view.accessibilityElement = YES;
+  view.accessibilityRole = NSAccessibilityGroupRole;
+  NSString *title = view.captureID.length ? view.captureID : path.lastPathComponent;
+  if ([title hasPrefix:@"transfer-"]) title = @"";
+  NSString *kind = failure ? (failedCopy ? (view.unconfirmed ? @"Copy unconfirmed" : @"Not copied") : @"Couldn’t save capture") :
+    (view.duration ? @"Video preview" : @"Capture preview");
+  view.accessibilityLabel = title.length ? [NSString stringWithFormat:@"%@ · %@",kind,title] : kind;
   [view loadButtons];
   BOOL visible = [input[@"front"] isEqual:@YES];
   NSDictionary *from = [input[@"from"] isKindOfClass:NSDictionary.class] ? input[@"from"] : nil;
@@ -957,6 +1016,11 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
     }
   }
   NSMutableDictionary *result = [[view details:out.length && [input[@"hover"] boolValue]] mutableCopy];
+  result[@"label"] = view.accessibilityLabel;
+  if (visible && preview == view) {
+    NSAccessibilityPostNotificationWithUserInfo(NSApp,NSAccessibilityAnnouncementRequestedNotification,
+      @{NSAccessibilityAnnouncementKey:view.accessibilityLabel,NSAccessibilityPriorityKey:@(failure ? NSAccessibilityPriorityHigh : NSAccessibilityPriorityMedium)});
+  }
   [result addEntriesFromDictionary:@{@"changed":@YES,@"open":(preview == view ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),@"path":out ?: @""}];
   return result;
 }

@@ -57,6 +57,8 @@ static NSRect DesktopRect(NSRect r) {
 @property BOOL pending;
 @property NSValue *barPointer;
 @property NSString *pressedTool;
+@property NSString *focusedTool;
+@property NSRect focusDisplay;
 @property NSValue *livePointer;
 @property NSRunningApplication *previousApp;
 @property id preview;
@@ -446,6 +448,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
       [[other stringByReplacingOccurrencesOfString:@"shift+" withString:@"⇧"] uppercaseString]];
     [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":shortcut,
       @"bounds":Coordinates(rect),@"active":@(selected),@"enabled":@(enabled),
+      @"focused":@(enabled && [key isEqual:f.focusedTool] && NSEqualRects(screen,f.focusDisplay)),
       @"pressed":@(enabled && [key isEqual:f.pressedTool] && NSPointInRect(f.barPointer ? f.barPointer.pointValue : pointer,rect))}];
   }
   return buttons;
@@ -485,7 +488,8 @@ static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent, NSRect screen,
     NSRect r = Box(b[@"bounds"]);
     BOOL active = [b[@"active"] boolValue], enabled = [b[@"enabled"] boolValue];
     BOOL hover = NSPointInRect(p,r), pressed = [b[@"pressed"] boolValue];
-    if (hover) named = b;
+    BOOL focused = [b[@"focused"] boolValue];
+    if (focused || (hover && ![named[@"focused"] boolValue])) named = b;
     NSColor *color = [NSColor colorWithWhite:enabled ? .97 : .52 alpha:1];
     if (enabled && (active || hover)) {
       CGFloat inset = pressed && !SHReduceMotion() ? 1.5 : 1;
@@ -499,6 +503,12 @@ static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent, NSRect screen,
         [NSColor.whiteColor setStroke];
         [face stroke];
       }
+    }
+    if (focused) {
+      NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,1,1) xRadius:4 yRadius:4];
+      ring.lineWidth = 2;
+      [(active ? NSColor.blackColor : NSColor.whiteColor) setStroke];
+      [ring stroke];
     }
     if (![b[@"symbol"] length]) {
       NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold],
@@ -986,6 +996,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 }
 - (NSArray *)accessibilityChildren {
   NSMutableArray *children = [NSMutableArray array];
+  if (_textEditor) [children addObject:_textEditor];
   for (NSDictionary *b in Buttons(_frameSource,_desktop)) {
     NSRect frame = DesktopRect(Box(b[@"bounds"]));
     SHPickButton *item = [SHPickButton new];
@@ -996,6 +1007,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     item.accessibilityIdentifier = b[@"key"];
     item.accessibilityHelp = b[@"shortcut"];
     item.accessibilityEnabled = [b[@"enabled"] boolValue];
+    item.accessibilitySelected = [b[@"active"] boolValue];
+    item.accessibilityFocused = [b[@"focused"] boolValue];
     item.session = _frameSource.token;
     [children addObject:item];
   }
@@ -1043,6 +1056,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     CGFloat unit = MAX(2,round(MIN(area.size.width,area.size.height)*scale/200));
     _textEditor = [[SHTextDraft alloc] initWithFrame:(NSRect){at,{1,1}}];
     _textEditor.owner = self;
+    _textEditor.accessibilityLabel = @"Selection text";
     _textEditor.delegate = self;
     _textEditor.drawsBackground = NO;
     _textEditor.richText = NO;
@@ -1126,6 +1140,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSPoint p = live;
   BOOL mouse = e.type != NSEventTypeMouseMoved && e.type != NSEventTypeFlagsChanged;
   if (mouse) {
+    frame.focusedTool = nil;
     NSPoint at = e.window ? [e.window convertPointToScreen:e.locationInWindow] : e.locationInWindow;
     p = [frame limited:NSMakePoint(floor(at.x),floor(top-at.y))];
   }
@@ -1245,8 +1260,41 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   }
   return [super performKeyEquivalent:e];
 }
+- (BOOL)toolbarKey:(NSEvent *)event {
+  SHFrozen *frame = _frameSource;
+  BOOL tab = event.keyCode == 48;
+  if (!frame.focusedTool && !(tab && (event.modifierFlags & NSEventModifierFlagControl))) return NO;
+  NSArray *buttons = [Buttons(frame,_desktop) filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *b, NSDictionary *bindings) {
+    return [b[@"enabled"] boolValue];
+  }]];
+  NSInteger count = buttons.count;
+  NSUInteger at = [[buttons valueForKey:@"key"] indexOfObject:frame.focusedTool ?: @""];
+  NSString *target = frame.focusedTool;
+  frame.focusedTool = nil;
+  self.needsDisplay = YES;
+  if (event.keyCode == 53) return YES;
+  if (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49) {
+    if (!event.isARepeat && at != NSNotFound) [self sendKey:target shift:NO];
+    return YES;
+  }
+  if (!tab && (event.keyCode < 123 || event.keyCode > 126)) return NO;
+  if (!count) return YES;
+  BOOL previous = tab ? (event.modifierFlags & NSEventModifierFlagShift) != 0 : event.keyCode == 123 || event.keyCode == 126;
+  NSInteger next = at == NSNotFound ? (previous ? count-1 : 0) : ((NSInteger)at+count+(previous ? -1 : 1))%count;
+  frame.focusedTool = buttons[next][@"key"];
+  frame.focusDisplay = _desktop;
+  [frame redraw];
+  for (NSAccessibilityElement *item in self.accessibilityChildren) {
+    if ([item.accessibilityIdentifier isEqual:frame.focusedTool]) {
+      NSAccessibilityPostNotification(item,NSAccessibilityFocusedUIElementChangedNotification);
+      break;
+    }
+  }
+  return YES;
+}
 - (void)keyDown:(NSEvent *)e {
-  if (!_frameSource) return;
+  if (!_frameSource || (e.isARepeat && (e.keyCode == 36 || e.keyCode == 76 || e.keyCode == 49 || e.keyCode == 53))) return;
+  if ([self toolbarKey:e]) return;
   NSString *key = @{@53:@"escape",@36:@"return",@76:@"return",@123:@"left",@124:@"right",
                     @125:@"down",@126:@"up",@51:@"backspace",@117:@"delete",@48:@"tab"}[@(e.keyCode)];
   BOOL command = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
@@ -1314,6 +1362,7 @@ static void Present(SHFrozen *f) {
     view.accessibilityElement = YES;
     view.accessibilityRole = NSAccessibilityGroupRole;
     view.accessibilityLabel = @"Frozen picture";
+    view.accessibilityHelp = @"Control-Tab moves to the selection tools.";
     view.frameSource = f;
     view.wantsLayer = YES;
     [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingActiveAlways |

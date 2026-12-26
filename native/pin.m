@@ -299,6 +299,21 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
 
 static NSMutableDictionary<NSString *, ShatterPin *> *pins;
 
+void ShatterPinMenus(NSMutableArray *items, BOOL includeHidden) {
+  for (NSString *key in [pins.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    ShatterPin *pin = pins[key];
+    if (!pin.visible && !includeHidden) continue;
+    NSString *name = [@"pin-" stringByAppendingString:key];
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSArray *pair in @[@[@"copy",@"Copy"],pin.collapsed ? @[@"expand",@"Expand"] : @[@"collapse",@"Collapse"],
+                             @[@"wheel",@"Zoom In",@1],@[@"wheel",@"Zoom Out",@(-1)],@[@"reset",@"Actual Size"],@[@"close",@"Close"]]) {
+      [rows addObject:@{@"name":[NSString stringWithFormat:@"%@-%lu",name,rows.count],@"title":pair[1],@"panel":@"pin",
+                        @"id":key,@"action":pair[0],@"steps":pair.count > 2 ? pair[2] : @0}];
+    }
+    [items addObject:@{@"name":name,@"title":pin.title,@"panel":@"pin",@"children":rows}];
+  }
+}
+
 static NSImage *PinImage(NSString *path, ShatterError error) {
   NSString *limit = @"Choose a readable picture of at most 128 megapixels.";
   CIImage *source = ShatterReadImage(path, @"refused", limit, error);
@@ -327,7 +342,7 @@ static NSDictionary *PinState(ShatterPin *pin) {
            @"collapsed": @(pin.collapsed), @"collapsed_size": @(pin.collapsedSize), @"center": @(pin.centered),
            @"smooth": @(pin.smooth), @"shadow": @(pin.hasShadow), @"zoom_step": @(pin.zoomStep), @"opacity_step": @(pin.opacityStep),
            @"hidden": pin.visible ? @NO : @YES, @"key": @(pin.keyWindow),
-           @"keyboard_eligible": @(pin.keyboardEligible)};
+           @"keyboard_eligible": @(pin.keyboardEligible), @"label":pin.title};
 }
 
 static NSSize PinSize(NSImage *image, CGFloat zoom, BOOL collapsed, NSInteger limit, NSInteger border) {
@@ -436,6 +451,13 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
   pin.ignoresMouseEvents = through;
   [pin setFrame:frame display:YES];
   ShatterPinView *view = (ShatterPinView *)pin.contentView.subviews.firstObject;
+  NSString *title = pin.sourceKey.lastPathComponent;
+  if (!title.length || [title hasPrefix:@"transfer-"]) title = [pin.identifierKey substringToIndex:8];
+  pin.title = [@"Pin · " stringByAppendingString:title];
+  view.accessibilityElement = YES;
+  view.accessibilityRole = NSAccessibilityGroupRole;
+  view.accessibilityLabel = pin.title;
+  view.accessibilityValue = [NSString stringWithFormat:@"%@%.0f%% zoom, %.0f%% opacity",collapsed ? @"Collapsed, " : @"",100*zoom,100*opacity];
   [view showTools:!hidden && view.hovering];
   if (hidden) [pin orderOut:nil];
   else if (!pin.visible) {

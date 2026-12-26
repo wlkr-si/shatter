@@ -50,7 +50,7 @@ fn moving(path: &Path) -> bool {
     use std::io::Read;
     match path.extension().and_then(|s| s.to_str()) {
         Some("gif") => true,
-        Some("webp" | "png") => {
+        Some("webp" | "png") if path.symlink_metadata().is_ok_and(|info| info.is_file()) => {
             let mut header = [0; 4096];
             let Ok(n) = std::fs::File::open(path).and_then(|mut f| f.read(&mut header)) else { return false };
             header[..n].windows(4).any(|chunk| chunk == b"acTL" || chunk == b"ANIM")
@@ -77,6 +77,46 @@ fn current_render(dir: &Path) -> bool {
 }
 
 impl Item {
+    fn load(root: &Path, meta: Value) -> Option<Self> {
+        let id: Arc<str> = field(&meta, "id").into();
+        let dir = root.join(id.as_ref());
+        let info = dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?;
+        let directory = Some(info.ino());
+        let render = dir.join("render.png");
+        let edited = meta["edited"] == true;
+        if edited != has_edit(&dir) {
+            return None;
+        }
+        if edited && !current_render(&dir) && meta["kind"] != "video" {
+            let _ = ask(json!({"ask":"render","id":meta["id"]}));
+        }
+        let path = if edited { render } else { dir.join("thumb.jpg") };
+        let duration = if meta["kind"] == "video" {
+            let path = field(&meta, "original");
+            if edited {
+                ask(json!({"ask":"video.edit","id":meta["id"],"action":"show"}))
+                    .ok()
+                    .and_then(|v| v["plan"]["duration"].as_f64())
+                    .map(|seconds| {
+                        let n = seconds.round() as u64;
+                        format!("▶ {}:{:02}", n / 60, n % 60)
+                    })
+                    .unwrap_or_else(|| "Unavailable".into())
+            } else if !Path::new(path).is_file() {
+                "Missing video".into()
+            } else if let Some(seconds) = ask(json!({"ask":"video.info","path":path})).ok().and_then(|v| v["duration"].as_f64()) {
+                let seconds = seconds.round() as u64;
+                format!("▶ {}:{:02}", seconds / 60, seconds % 60)
+            } else {
+                "Video".into()
+            }
+        } else {
+            String::new()
+        };
+        let modified = preview_stamp(&path);
+        let animated = OnceCell::new();
+        Some(Item { id, meta, edited, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
+    }
     fn animated(&self) -> bool {
         !self.edited && self.meta["kind"] != "video" && *self.animated.get_or_init(|| moving(Path::new(field(&self.meta, "original"))))
     }
@@ -619,68 +659,33 @@ impl Window {
         let mut request = json!({"ask":if listing {"history.list"} else {"history.search"},"query":query.trim(),"limit":1000});
         self.run_quietly(
             move || {
+                if generation != current.load(Ordering::Relaxed) {
+                    return Ok(Vec::new());
+                }
+                let root = line::home().join("captures");
                 let mut entries = Vec::new();
-                loop {
+                let mut answer = ask(request.clone())?;
+                std::thread::scope(|scope| loop {
                     if generation != current.load(Ordering::Relaxed) {
                         return Ok(Vec::new());
                     }
-                    let mut answer = ask(request.clone())?;
-                    let Value::Array(page) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
-                    entries.extend(page);
+                    let Value::Array(batch) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
                     let before = field(&answer, "next_before");
-                    if !listing || before.is_empty() {
-                        break;
-                    }
-                    if request["before"].as_str().is_some_and(|last| last <= before) {
-                        return Err("Cannot continue the capture list.".into());
-                    }
-                    request["before"] = json!(before);
-                }
-                let root = line::home().join("captures");
-                Ok(entries
-                    .into_iter()
-                    .take_while(|_| generation == current.load(Ordering::Relaxed))
-                    .filter_map(|meta| {
-                        let id: Arc<str> = field(&meta, "id").into();
-                        let dir = root.join(id.as_ref());
-                        let info = dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?;
-                        let directory = Some(info.ino());
-                        let render = dir.join("render.png");
-                        let edited = meta["edited"] == true;
-                        if edited != has_edit(&dir) {
-                            return None;
+                    let next = if listing && !before.is_empty() {
+                        if request["before"].as_str().is_some_and(|last| last <= before) {
+                            return Err("Cannot continue the capture list.".into());
                         }
-                        if edited && !current_render(&dir) && meta["kind"] != "video" {
-                            let _ = ask(json!({"ask":"render","id":meta["id"]}));
-                        }
-                        let path = if edited { render } else { dir.join("thumb.jpg") };
-                        let duration = if meta["kind"] == "video" {
-                            let path = field(&meta, "original");
-                            if edited {
-                                ask(json!({"ask":"video.edit","id":meta["id"],"action":"show"}))
-                                    .ok()
-                                    .and_then(|v| v["plan"]["duration"].as_f64())
-                                    .map(|seconds| {
-                                        let n = seconds.round() as u64;
-                                        format!("▶ {}:{:02}", n / 60, n % 60)
-                                    })
-                                    .unwrap_or_else(|| "Unavailable".into())
-                            } else if !Path::new(path).is_file() {
-                                "Missing video".into()
-                            } else if let Some(seconds) = ask(json!({"ask":"video.info","path":path})).ok().and_then(|v| v["duration"].as_f64()) {
-                                let seconds = seconds.round() as u64;
-                                format!("▶ {}:{:02}", seconds / 60, seconds % 60)
-                            } else {
-                                "Video".into()
-                            }
-                        } else {
-                            String::new()
-                        };
-                        let modified = preview_stamp(&path);
-                        let animated = OnceCell::new();
-                        Some(Item { id, meta, edited, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
-                    })
-                    .collect())
+                        request["before"] = json!(before);
+                        let more = request.clone();
+                        Some(scope.spawn(move || ask(more)))
+                    } else {
+                        None
+                    };
+                    drop(answer);
+                    entries.extend(batch.into_iter().take_while(|_| generation == current.load(Ordering::Relaxed)).filter_map(|meta| Item::load(&root, meta)));
+                    let Some(next) = next else { return Ok(entries) };
+                    answer = next.join().map_err(|_| "Cannot continue the capture list.")??;
+                })
             },
             move |s, items| {
                 if generation == s.library.generation.load(Ordering::Relaxed) && s.page == page {
@@ -688,6 +693,14 @@ impl Window {
                     s.library.displayed_query = query;
                     if page == "Editor" {
                         return s.open_editor();
+                    }
+                    if s.opening && let Some(cache) = &s.cache {
+                        for &i in s.library.visible.iter().take(16) {
+                            let item = &s.library.items[i];
+                            if item.current() {
+                                s.library.thumbnail(cache, item).warm();
+                            }
+                        }
                     }
                     if s.library.submit_query.take().as_ref() == Some(&s.library.displayed_query)
                         && let Some(&i) = s.library.visible.first()

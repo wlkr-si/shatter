@@ -337,6 +337,13 @@ priv fn national_id(words: Vec<PrivateWord>, start: u64, limit: u64, label: str)
         let part = words[i].value
         if part.is_empty() || part == "=" || part == "number" || s.len() + part.len() > 16 { break }
         if i > start && !decimal(part) && part.len() > 2 { break }
+        if label == "member_id" || label == "bsn" {
+            if part.starts_with("$") || date_shape(part.replace("/", "-")) { break }
+            if best.end > start {
+                if !decimal(part) && part.len() > 1 { break }
+                if decimal(part) && (street_end(words, i, limit) > i || numeric_match(words, i, limit, "").end > i) { break }
+            }
+        }
         s.push(part)
         if s.len() == 9 && latin(s.byte(0)) && latin(s.byte(1)) && s.is_char_boundary(8) &&
             decimal(s[2..8]) && s.byte(8) >= 'a' && s.byte(8) <= 'd' {

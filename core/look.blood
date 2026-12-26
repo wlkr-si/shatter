@@ -139,3 +139,55 @@ pub fn wait_kind(request: str) -> str {
     }
     mode
 }
+
+pub fn around_box(reading: str, words: str) -> str {
+    let result = text_boxes(reading, "{\"text\":${quote(words)}}")
+    if !text(result, "error").is_empty() { return result }
+    let matches = std.json.decode<Vec<PickBox>>(field(result, "boxes").encode()) ?? []
+    let .Some(hit) = matches.get_view(0) else { return refuse("not-found", "The words were not found. Try a shorter phrase.") }
+    let .Ok(page) = try std.json.decode<Reading>(reading) else { return refuse("failed", "Could not read the picture.") }
+    let row = hit.clone()
+    for line in page.lines {
+        let next = line_box(line)
+        if same_row(hit, next) && line.confidence >= 0.5 { row = union_box(row, next) }
+    }
+    let block = row
+    let gap = hit.h * 3 / 2
+    let margin = std.num.max(page.w / 8, gap)
+    for line in page.lines {
+        let next = line_box(line)
+        let within_row = next.y < row.y + row.h + gap && row.y < next.y + next.h + gap
+        if line.confidence >= 0.5 && within_row && boxes_touch(row, next, margin) { block = union_box(block, next) }
+    }
+    let pad = std.num.max<i64>(16, hit.h * 2)
+    let x = std.num.max<i64>(0, block.x - pad)
+    let y = std.num.max<i64>(0, block.y - pad)
+    let w = std.num.min(page.w, block.x + block.w + pad) - x
+    let h = std.num.min(page.h, block.y + block.h + pad) - y
+    std.json.encode(PickBox { x, y, w, h })
+}
+
+pub fn crop_origin(frame: str, crop: str) -> str {
+    let scale = field(frame, "scale").as_f64() ?? 1.0
+    let answer = frame.clone()
+    for key in ["x", "y"] {
+        let start = field(frame, key).as_f64() ?? 0.0
+        let offset = field(crop, key).as_f64() ?? 0.0
+        answer = put(answer, key, std.json.encode(start + offset / scale))
+    }
+    answer
+}
+
+pub fn repeat_target(input: str, frame: str) -> str {
+    let kind = text(input, "kind")
+    let target = "{\"kind\":${quote(kind)},\"pointer\":${flag(frame, "pointer")}}"
+    if kind == "window" {
+        for key in ["window", "pid", "shadow"] { target = put(target, key, field(frame, key).encode()) }
+    } else if kind == "region" {
+        target = put(target, "rect", field(input, "rect").encode())
+        if !text(input, "from").is_empty() { target = put(target, "file", "true") }
+    } else if flag(input, "all") || text(input, "display") == "all" {
+        target = put(target, "all", "true")
+    } else { target = put(target, "display", field(frame, "display").encode()) }
+    target
+}

@@ -185,14 +185,18 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64) 
     let quiet: u64 = 0
     let matched = false
     let boxes = "[]"
+    let timer = std.time.Timer.start()
     let source = if shatter.text(input, "kind") == "window" { selected_window(input) } else { input.clone() }
     if !shatter.text(source, "error").is_empty() { return source }
     let file = shatter.text(source, "path")
-    let timer = std.time.Timer.start()
     while timer.elapsed_ns() < limit {
         if frames > 0 { std.sys.Fs.remove(path)? }
         if file.is_empty() {
             let frame = take_picture(source, path)
+            if shatter.text(frame, "code") == "failed" && shatter.text(source, "from").is_empty() && timer.elapsed_ns() + 150_000_000 < limit {
+                std.time.sleep(std.time.millis(150))
+                frame = take_picture(source, path)
+            }
             if !shatter.text(frame, "error").is_empty() { return frame }
         } else {
             let _ = std.sys.Fs.copy_file_with(file, path, std.sys.CopyOptions { overwrite: .FailIfExists })?
@@ -216,7 +220,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64) 
         } else if mode == "still" { matched = timer.elapsed_ns() - quiet >= still }
         if matched || timer.elapsed_ns() >= limit { break }
         let pause = std.num.min(limit - std.num.min(timer.elapsed_ns(), limit), 250_000_000)
-        std.time.sleep(std.time.millis((pause / 1_000_000).to_i64()))
+        std.time.sleep(std.time.millis(((pause + 999_999) / 1_000_000).to_i64()))
     }
     let elapsed = timer.elapsed_ns()
     let answer = "{\"condition\":\"$mode\",\"frames\":$frames,\"reads\":$reads,\"ms\":${elapsed / 1_000_000},\"boxes\":$boxes}"
@@ -237,4 +241,74 @@ pub fn wait_picture(request: str) -> str needs { World } {
     if !shatter.text(input, "error").is_empty() { return input }
     if shatter.flag(request, "dry") { return r#"{"dry":true,"changed":false}"# }
     try { wait_frames(request, input, mode, size, limit)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn crop_frame(path: str, crop: str) -> str needs { World } {
+    let out = "$path-crop.png"
+    defer { std.sys.Fs.remove(out) ?? () }
+    let image = shatter.native.call("render", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"edit\":{\"crop\":$crop}}")
+    if !shatter.text(image, "error").is_empty() { return image }
+    try { std.sys.Fs.rename(out, path)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+    crop.clone()
+}
+
+priv fn around_picture(path: str, words: str) -> str needs { World } {
+    let reading = look_read(path)
+    if !shatter.reply_text(reading, "error").is_empty() { return reading }
+    let crop = shatter.around_box(reading, words)
+    if !shatter.text(crop, "error").is_empty() { return crop }
+    crop_frame(path, crop)
+}
+
+pub fn since_picture(request: str) -> str needs { World } {
+    let meta = capture(shatter.text(request, "id"))
+    if !shatter.text(meta, "error").is_empty() { return meta }
+    let old = shatter.text(meta, "id")
+    let input = shatter.field(meta, "target").encode()
+    let from = shatter.text(request, "from")
+    let file = shatter.flag(input, "file")
+    if !shatter.field(meta, "target").is_object() {
+        if from.is_empty() { return shatter.refuse("refused", "This capture has no repeatable target. Give --from FILE or capture a window, region or screen first.") }
+    } else if file != !from.is_empty() {
+        return shatter.refuse("usage", if file { "Repeat a file region with --from FILE." } else { "Use compare ID FILE for a live capture and a file." })
+    }
+    let issue = compare_issue(request)
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    let job = shatter.put(shatter.put(request, "ask", "\"image.compare\""), "left", shatter.quote(old))
+    let check = tool_request(shatter.put(shatter.put(job, "right", shatter.quote(if from.is_empty() { old.clone() } else { from.clone() })), "dry", "true"))
+    if !shatter.text(check, "error").is_empty() || shatter.flag(request, "dry") { return check }
+    let saved = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(old)}}")
+    if !shatter.reply_text(saved, "error").is_empty() { return saved }
+    let revision = shatter.field(saved, "revision").encode()
+    let visible = outgoing(old, "{\"if_revision\":$revision}")
+    if !shatter.text(visible, "error").is_empty() { return visible }
+    job = shatter.put(job, "left", shatter.field(visible, "path").encode())
+    let temp = "${home()}/run/outbox/transfer-since-${std.sys.Clock.now()}.png"
+    defer { std.sys.Fs.remove(temp) ?? () }
+    let fresh = from.clone()
+    if shatter.field(meta, "target").is_object() {
+        if file { input = shatter.put(input, "from", shatter.quote(from)) }
+        let frame = take_picture(input, temp)
+        if !shatter.text(frame, "error").is_empty() { return frame }
+        let crop = shatter.field(input, "crop")
+        if crop.is_object() {
+            let result = crop_frame(temp, crop.encode())
+            if !shatter.text(result, "error").is_empty() { return result }
+        }
+        fresh = temp.clone()
+    }
+    if !shatter.flag(visible, "edited") { return tool_request(shatter.put(job, "right", shatter.quote(fresh))) }
+    let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(fresh)}}")
+    if !shatter.text(info, "error").is_empty() { return info }
+    for key in ["w", "h"] {
+        if shatter.field(info, key).as_u64() != shatter.field(meta, key).as_u64() {
+            return shatter.refuse("refused", "The target changed size. Capture it again before applying the saved edit.")
+        }
+    }
+    let .Ok(doc) = try shatter.edit_decode(shatter.field(saved, "edit").encode()) else { return shatter.refuse("failed", "Could not read the saved edit.") }
+    let rendered = "$temp-edited.png"
+    defer { std.sys.Fs.remove(rendered) ?? () }
+    let result = edit_render(fresh, doc, rendered, "png", 1.0, true)
+    if !shatter.text(result, "error").is_empty() { return result }
+    shatter.put(tool_request(shatter.put(job, "right", shatter.quote(rendered))), "edited", "true")
 }

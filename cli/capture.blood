@@ -116,7 +116,7 @@ priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
         i += 1
         match key {
             "out" | "from" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
-            "pasteboard" | "title" | "app" => { request = shatter.put(request, key, shatter.quote(value)) }
+            "pasteboard" | "title" | "app" | "around" => { request = shatter.put(request, key, shatter.quote(value)) }
             "limit" => { request = shatter.put(request, key, "${std.num.parse_u64(value) ?? 0}") }
             "delay" | "every" => { request = shatter.put(request, key, std.json.encode(std.num.parse_f64(value) ?? -1.0)) }
             "display" if value == "all" => { request = shatter.put(request, "all", "true") }

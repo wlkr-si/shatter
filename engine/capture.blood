@@ -75,6 +75,7 @@ pub fn capture_issue(request: str, kind: str) -> str {
                 "x" | "y" | "w" | "h" => kind == "region" && v.as_i64().is_some(),
                 "rect" => kind == "region" && v.is_object(),
                 "delay" => (v.as_f64() ?? -1.0) >= 0.0 && (v.as_f64() ?? -1.0) <= 30.0,
+                "around" => !(v.as_str() ?? "").trim().is_empty(),
                 "pasteboard" => !(v.as_str() ?? "").is_empty(),
                 "out" => (v.as_str() ?? "").starts_with("/"),
                 "from" => (kind == "region" || kind == "last") && (v.as_str() ?? "").starts_with("/"),
@@ -268,12 +269,20 @@ priv fn capture_frame(input: str, previous: str) -> str needs { World } {
     let frame = take_picture(input, path)
     if !shatter.text(frame, "error").is_empty() { return frame }
     defer { std.sys.Fs.remove(path) ?? () }
+    let target = shatter.repeat_target(input, frame)
+    let around = shatter.text(input, "around")
+    if !around.is_empty() {
+        let crop = around_picture(path, around)
+        if !shatter.text(crop, "error").is_empty() { return crop }
+        target = shatter.put(target, "crop", crop)
+        frame = shatter.crop_origin(frame, crop)
+    }
     if shatter.capture_id(previous) && (same_picture(path, "${home()}/captures/$previous/original.png") ?? false) {
         return r#"{"changed":false,"skipped":true}"#
     }
     let source = if !from.is_empty() { "file-region" } else if is_area { "region" } else { kind.clone() }
     let meta = shatter.put(shatter.put(frame, "source", shatter.quote(source)), "name", shatter.quote("$source.png"))
-    let record = ingest(path, meta)
+    let record = ingest_target(path, meta, target)
     if !shatter.text(record, "error").is_empty() { return record }
     if is_area {
         let rect = std.json.encode(shatter.field(input, "rect"))

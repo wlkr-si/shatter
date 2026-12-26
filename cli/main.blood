@@ -15,7 +15,7 @@ pub fn ask(request: str) -> str needs { World } {
     if name == "wait" { patience = shatter.wait_limit(request) + 1_000_000_000 }
     let reply = if name == "capture" { ask_still(request, patience) } else { staged_ask(request, patience) }
     if shatter.reply_text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() {
-        if name == "look" || name == "wait" || name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
+        if name == "look" || name == "wait" || name == "since" || name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
             let ready = lifecycle("up", false)
             if !shatter.flag(ready, "running") { return ready }
             if name == "capture" { return ask_still(request, patience) }
@@ -71,6 +71,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "scroll" => scroll_command(args, dry),
         "stitch" => stitch_command(args, dry),
         "look" | "wait" => look_command(args, dry),
+        "since" => since_command(args, dry),
         "capture" => capture_command(args, dry),
         "prepare" => prepare_command(args, dry),
         "color" if args.len() > 1 && (args[1] == "convert" || args[1] == "pick" || args[1] == "copy") => tools_command(args, dry),

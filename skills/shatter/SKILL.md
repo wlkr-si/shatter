@@ -69,4 +69,6 @@ Use `look window --app APP --find 'Save changes'` for just the matching boxes. R
 
 `wait window ID --until 'Ready' --timeout 15` checks a small picture first and reads only new frames. Use any look source and one of `--until WORDS`, `--gone WORDS`, `--change` or `--still SECONDS`. It returns the last preview, matching boxes and counts of frames and reads. Timeout exits 9. MCP example `{"ask":"wait","kind":"window","window":123,"until":"Ready","timeout":15}`.
 
+`capture window ID --around 'Save changes' --no-save --no-copy` keeps a padded crop around the first matching row and nearby lines. `since ID` repeats the same live target and crop, applying the saved edits to both pictures. A changed size requires a fresh capture if edited. For a region captured from a file, use `since ID --from NEW_FILE`. It accepts the same options as compare. MCP uses `around` on `capture` or `{"ask":"since","id":"latest"}`.
+
 Use `system open FILE [import|edit|text|pin|upload]` for Finder actions, `system link URL` for supported `shatter://` links and `system share ID [--front]` for the macOS sharing options.

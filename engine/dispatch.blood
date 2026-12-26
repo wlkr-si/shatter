@@ -18,6 +18,7 @@ pub fn answer(request: str) -> str needs { World } {
         "stitch" => stitch(request),
         "look" => look(request),
         "wait" => wait_picture(request),
+        "since" => since_picture(request),
         "capture" => capture_still(request),
         "prepare" => prepare(request),
         "capture.status" | "capture.stop" => timed_control(request),

@@ -40,9 +40,15 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 priv fn look_image(args: std.json.Value, reply: str) -> str needs { World } {
     let op = (args.get("ask") ?? .Null).as_str() ?? ""
-    if op != "look" && op != "wait" && op != "image.compare" { return "" }
     let path = shatter.text(reply, "preview")
-    if !path.starts_with("${home()}/run/outbox/transfer-look-") { return "" }
+    if op == "capture" && args.get_view("around").is_some() {
+        let id = shatter.text(reply, "id")
+        if !shatter.capture_id(id) { return "" }
+        path = "${home()}/captures/$id/thumb.jpg"
+    } else {
+        if op != "look" && op != "wait" && op != "image.compare" && op != "since" { return "" }
+        if !path.starts_with("${home()}/run/outbox/transfer-look-") { return "" }
+    }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4_194_304) ?? { return "" }
     let data = std.enc.base64_str(bytes.view_of(), .Standard)
     ",{\"type\":\"image\",\"mimeType\":\"image/jpeg\",\"data\":\"$data\"}"
@@ -78,6 +84,7 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
                 skip.push(shatter.PickBox { x: std.num.parse_i64(parts[0]) ?? -1, y: std.num.parse_i64(parts[1]) ?? -1,
                     w: std.num.parse_i64(parts[2]) ?? 0, h: std.num.parse_i64(parts[3]) ?? 0 })
             }
+            "--from" if args[0] == "since" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
             "--out" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
             "--view" => { request = shatter.put(request, key, shatter.quote(value)) }
             "--max" | "--tolerance" => {
@@ -90,4 +97,9 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
         i += 1
     }
     ask(shatter.put(request, "skip", std.json.encode(skip)))
+}
+
+priv fn since_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() < 2 || (args[1] != "latest" && !shatter.capture_id(args[1])) { return usage("Use shatter since ID [--out DIFF.png].") }
+    compare_options(args, 2, "{\"ask\":\"since\",\"dry\":$dry,\"id\":${shatter.quote(args[1])}}")
 }

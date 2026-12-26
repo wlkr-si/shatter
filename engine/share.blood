@@ -7,7 +7,9 @@ priv struct ShareContext {
     pub answers: str = "{}"
     pub choice: u64 = 0
     pub prompt: str = ""
-    pub reply: str = ""
+    pub body: str = ""
+    pub url: str = ""
+    pub headers: std.json.Value = .Null
     pub response: bool = false
     pub deletion: bool = false
     pub stamp: u64 = 0
@@ -25,10 +27,12 @@ priv fn expand_dates(raw: str, stamp: u64) -> str {
         .replace("%s", std.time.format_civil(date, "%S"))
 }
 
-priv struct ShareExtraction {
-    pub text: str
-    pub pattern: str
-    pub group: str = "0"
+priv const RESPONSE_BYTES: u64 = 2_097_152
+
+@derive(Copy)
+priv struct ResponseBudget {
+    pub until: u64 = 0
+    pub remaining: u64 = 8_388_608
 }
 
 priv fn check_response_parts(parts: Vec<shatter.SxcuPart>, patterns: Vec<str>, mut left: u64, mut limit: QueryLimit) needs { World } fails { shatter.SxcuError } {
@@ -42,6 +46,16 @@ priv fn check_response_parts(parts: Vec<shatter.SxcuPart>, patterns: Vec<str>, m
             if part.name == "regex" || part.name == "legacy-regex" {
                 let reply = shatter.native.call("net.regex", shatter.put_text("{\"check\":true}", "pattern", pattern))
                 if share_problem(reply) { fail shatter.SxcuError { field:"regular expression" } }
+                if part.args.len() > 1 {
+                    let group = part.args[part.args.len()-1]
+                    if group.is_empty() { fail shatter.SxcuError { field:"regular expression group" } }
+                    if group.len() == 1 && group[0].name.is_empty() {
+                        let index = std.num.parse_u64(group[0].text) ?? 0
+                        if index > (shatter.field(reply,"groups").as_u64() ?? 0) {
+                            fail shatter.SxcuError { field:"regular expression group" }
+                        }
+                    }
+                }
             }
         }
         for arg in part.args { check_response_parts(arg,patterns,mut left,mut limit)? }
@@ -63,23 +77,26 @@ priv fn check_response(spec: shatter.Sxcu) -> str needs { World } {
     ""
 }
 
-priv fn response_extract(mode: str, extract: ShareExtraction) -> str needs { World } fails { shatter.SxcuError } {
-    let arg = extract.text
-    let pattern = extract.pattern
-    let group = extract.group
+priv fn regex_extract(arg: str, pattern: str, group: str) -> str needs { World } fails { shatter.SxcuError } {
     if arg.is_empty() { return "" }
-    if mode == "xml" { return xml_extract(arg, pattern)? }
-    let result = shatter.native.call("net.$mode", "{\"text\":${shatter.quote(arg)},\"pattern\":${shatter.quote(pattern)},\"group\":${shatter.quote(group)}}")
-    if !shatter.text(result, "error").is_empty() { fail shatter.SxcuError { field: "response expression" } }
+    let result = shatter.native.call("net.regex", "{\"text\":${shatter.quote(arg)},\"pattern\":${shatter.quote(pattern)},\"group\":${shatter.quote(group)}}")
+    if !shatter.text(result, "error").is_empty() { fail shatter.SxcuError { field: "regular expression" } }
     shatter.text(result, "value")
 }
 
-priv fn xml_extract(text: str, pattern: str) -> str needs { World } fails { shatter.SxcuError } {
-    if text.contains("<!ENTITY") || pattern.len() > 1024 { fail shatter.SxcuError { field: "response expression" } }
+priv fn xml_extract(text: str, pattern: str, until: u64) -> str needs { World } fails { shatter.SxcuError } {
+    if text.is_empty() { return "" }
+    if text.contains("<!DOCTYPE") || text.contains("<!ENTITY") { fail shatter.SxcuError { field:"XML declaration of a document type or entity" } }
+    if pattern.len() > 1024 { fail shatter.SxcuError { field:"XPath length" } }
+    let now = std.sys.Clock.now()
+    if now >= until { fail shatter.SxcuError { field:"response time limit" } }
+    let timeout = std.num.min(until-now,3_000_000_000)
     let args: Vec<str> = ["--nonet", "--nocatalogs", "--xpath", "string($pattern)", "-"]
-    let command = std.sys.Command { program: "/usr/bin/xmllint", args, cwd: "/", stdout: .Capture, stderr: .Null, timeout_ns: 3_000_000_000 }
+    let command = std.sys.Command { program: "/usr/bin/xmllint", args, cwd: "/", stdout: .Capture, stderr: .Null, timeout_ns: timeout }
     try {
-        let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+        let options = std.sys.SpawnOptions.piped()
+        options.stderr = .Null
+        let child = std.sys.spawn_io(command, options)?
         child.write_all(std.bytes.of_str(text)) catch {
             std.sys.IoError { kind, path } => {
                 std.sys.IoChild.abort(move child)
@@ -87,21 +104,25 @@ priv fn xml_extract(text: str, pattern: str) -> str needs { World } fails { shat
             },
         }
         child.close_stdin()
-        let exit = child.wait_within(3_000_000_000) catch {
-            std.sys.IoError { kind, path } => {
+        let output = std.bytes.Bytes.new()
+        loop {
+            let size = child.read_stdout_within(mut output,timeout) catch {
+                std.sys.IoError { kind, path } => {
+                    std.sys.IoChild.abort(move child)
+                    fail std.sys.IoError { kind, path }
+                },
+            }
+            if size == 0 { break }
+            if output.len() > RESPONSE_BYTES + 1 {
                 std.sys.IoChild.abort(move child)
-                fail std.sys.IoError { kind, path }
-            },
+                fail shatter.SxcuError { field:"XPath output limit" }
+            }
         }
-        if exit.is_none() {
-            std.sys.IoChild.abort(move child)
-            fail shatter.SxcuError { field: "response expression" }
-        }
-        let result = std.sys.IoChild.close(move child)?
-        if !(result.status is .Code { code: 0 }) { fail shatter.SxcuError { field: "response expression" } }
-        result.stdout.trim()
+        let status = std.sys.IoChild.close_exit(move child)?
+        if !(status is .Code { code: 0 }) { fail shatter.SxcuError { field:"XML or XPath" } }
+        (output.to_str() ?? "").trim()
     } catch {
-        std.sys.IoError { .. } => fail shatter.SxcuError { field: "response expression" },
+        std.sys.IoError { kind, .. } => fail shatter.SxcuError { field: if kind is .TimedOut { "XPath time limit" } else { "XML or XPath" } },
         shatter.SxcuError { field } => fail shatter.SxcuError { field },
     }
 }
@@ -113,7 +134,7 @@ priv fn share_literal(text: str, context: ShareContext) -> str needs { World } {
     "{shatter-literal:${shatter.text(encoded, "value")}}"
 }
 
-priv fn share_expr(part: shatter.SxcuPart, spec: shatter.Sxcu, context: ShareContext) -> str needs { World } fails { shatter.SxcuError } {
+priv fn share_expr(part: shatter.SxcuPart, spec: shatter.Sxcu, context: ShareContext, mut budget: ResponseBudget) -> str needs { World } fails { shatter.SxcuError } {
     let op = part.name
     if op.is_empty() { return share_literal(expand_dates(part.text, context.stamp), context) }
     if op == "shatter-keychain" { return part.text.clone() }
@@ -126,17 +147,16 @@ priv fn share_expr(part: shatter.SxcuPart, spec: shatter.Sxcu, context: ShareCon
         let rng = std.rand.seeded(context.stamp)
         let choice = if op == "random" { rng.below(part.args.len()) } else if !answer.is_null() { answer.as_u64() ?? std.u64.MAX } else { context.choice }
         if choice >= part.args.len() { fail shatter.SxcuError { field: "uploader choice index" } }
-        return share_expand(part.args[choice], spec, context)?
+        return share_expand(part.args[choice], spec, context, mut budget)?
     }
     if op == "inputbox" {
         if answer is .Str { value } { return share_literal(value,context) }
         if !context.prompt.is_empty() { return share_literal(context.prompt, context) }
-        if part.args.len() > 1 { return share_expand(part.args[1], spec, context)? }
+        if part.args.len() > 1 { return share_expand(part.args[1], spec, context, mut budget)? }
         fail shatter.SxcuError { field: "missing template value file" }
     }
     let args: Vec<str> = []
-    for entry in part.args { let rendered = share_expand(entry, spec, context)?; args.push(move rendered) }
-    let response = shatter.text(context.reply, "body")
+    for entry in part.args { let rendered = share_expand(entry, spec, context, mut budget)?; args.push(move rendered) }
     let arg0 = args.get(0) ?? ""
     let arg1 = args.get(1) ?? ""
     let arg2 = args.get(2) ?? ""
@@ -147,22 +167,22 @@ priv fn share_expr(part: shatter.SxcuPart, spec: shatter.Sxcu, context: ShareCon
     }
     if !context.response { fail shatter.SxcuError { field: "request template expression" } }
     let result = match op {
-        "response" => response,
-        "responseurl" => shatter.text(context.reply, "url"),
-        "header" => shatter.text(std.json.encode(shatter.field(context.reply, "headers")), std.text.lower(arg0)),
-        "json" if args.len() == 1 => response_path(response, arg0)?,
+        "response" => context.body.clone(),
+        "responseurl" => context.url.clone(),
+        "header" => (context.headers.get(std.text.lower(arg0)) ?? .Null).as_str() ?? "",
+        "json" if args.len() == 1 => response_path(context.body, arg0)?,
         "json" if args.len() == 2 => response_path(arg0, arg1)?,
-        "xml" if args.len() == 1 => response_extract(op, ShareExtraction { text: response, pattern: arg0 })?,
-        "xml" if args.len() == 2 => response_extract(op, ShareExtraction { text: arg0, pattern: arg1 })?,
-        "regex" if args.len() == 1 => response_extract(op, ShareExtraction { text: response, pattern: arg0 })?,
-        "regex" if args.len() == 2 => response_extract(op, ShareExtraction { text: response, pattern: arg0, group: arg1 })?,
-        "regex" if args.len() == 3 => response_extract(op, ShareExtraction { text: arg0, pattern: arg1, group: arg2 })?,
+        "xml" if args.len() == 1 => xml_extract(context.body, arg0, budget.until)?,
+        "xml" if args.len() == 2 => xml_extract(arg0, arg1, budget.until)?,
+        "regex" if args.len() == 1 => regex_extract(context.body,arg0,"0")?,
+        "regex" if args.len() == 2 => regex_extract(context.body,arg0,arg1)?,
+        "regex" if args.len() == 3 => regex_extract(arg0,arg1,arg2)?,
         "legacy-regex" => {
             let fields = arg0.split(",")
             let number = std.num.parse_u64(fields[0]) ?? 0
             if number == 0 || number > spec.regex_list.len() { fail shatter.SxcuError { field: "legacy RegexList index" } }
             let group = if fields.len() > 1 { fields[1].clone() } else if arg1.is_empty() { "0" } else { arg1.clone() }
-            response_extract("regex", ShareExtraction { text: response, pattern: spec.regex_list[number - 1].clone(), group })?
+            regex_extract(context.body,spec.regex_list[number - 1],group)?
         }
         "outputbox" if args.len() == 1 || args.len() == 2 => args[args.len() - 1].clone(),
         _ => fail shatter.SxcuError { field: "response template expression" },
@@ -170,14 +190,36 @@ priv fn share_expr(part: shatter.SxcuPart, spec: shatter.Sxcu, context: ShareCon
     share_literal(result, context)
 }
 
-priv fn share_expand(parts: Vec<shatter.SxcuPart>, spec: shatter.Sxcu, context: ShareContext) -> str needs { World } fails { shatter.SxcuError } {
+priv fn share_expand(parts: Vec<shatter.SxcuPart>, spec: shatter.Sxcu, context: ShareContext, mut budget: ResponseBudget) -> str needs { World } fails { shatter.SxcuError } {
     let out = ""
-    for part in parts { out.push(share_expr(part, spec, context)?) }
+    for part in parts {
+        if context.response && std.sys.Clock.now() >= budget.until { fail shatter.SxcuError { field:"response time limit" } }
+        let value = share_expr(part, spec, context, mut budget)?
+        if context.response {
+            if std.sys.Clock.now() >= budget.until { fail shatter.SxcuError { field:"response time limit" } }
+            if value.len() > budget.remaining || out.len() + value.len() > RESPONSE_BYTES {
+                fail shatter.SxcuError { field:"response output limit" }
+            }
+            budget.remaining -= value.len()
+        }
+        out.push(value)
+    }
     out
 }
 
 priv fn share_template(text: str, spec: shatter.Sxcu, context: ShareContext) -> str needs { World } fails { shatter.SxcuError } {
-    share_expand(shatter.sxcu_template(text)?, spec, context)?
+    let budget = ResponseBudget {}
+    share_expand(shatter.sxcu_template(text)?, spec, context, mut budget)?
+}
+
+priv fn response_field(name: str, text: str, spec: shatter.Sxcu, context: ShareContext, mut budget: ResponseBudget, mut warnings: Vec<str>) -> str needs { World } {
+    if text.is_empty() { return "" }
+    try {
+        let parts = shatter.sxcu_template(text)?
+        share_expand(parts, spec, context, mut budget)?
+    } catch {
+        shatter.SxcuError { field } => { warnings.push("Check $name in the uploader ($field)."); "" },
+    }
 }
 
 priv fn request_fields(fields: Map<str, str>, spec: shatter.Sxcu, context: ShareContext) -> str needs { World } fails { shatter.SxcuError } {
@@ -454,31 +496,30 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     let result = shatter.native.call("net.send", args)
     if share_problem(result) { return result }
     let status = shatter.field(result, "status").as_u64() ?? 0
+    let warnings: Vec<str> = []
+    let budget = ResponseBudget { until:std.sys.Clock.now()+4_000_000_000 }
     let response = ShareContext {
         input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
-        names: context.names.clone(), answers: answers.clone(), prompt: context.prompt.clone(), reply: result.clone(), response: true, stamp: context.stamp,
+        names: context.names.clone(), answers, prompt: context.prompt.clone(), response: true, stamp: context.stamp,
+        body: shatter.text(result,"body"), url: shatter.text(result,"url"), headers: shatter.field(result,"headers"),
     }
     if status < 200 || status >= 300 {
-        let reason = if spec.error.is_empty() { "" } else { share_template(spec.error, spec, response) ?? "" }
+        let reason = response_field("ErrorMessage", spec.error, spec, response, mut budget, mut warnings)
         reason = shatter.brief(without_answers(reason, unclear), 300)
         let why = if reason.is_empty() { "The server returned HTTP $status." } else { "HTTP $status: $reason" }
         let failure = shatter.put(shatter.refuse("failed", why), "status", "$status")
+        if !warnings.is_empty() { failure = shatter.put_text(failure,"warning",warnings[0]) }
         if shatter.flag(result, "redirected") || status < 400 || status >= 500 || status == 408 {
             return shatter.put(failure, "unconfirmed", "true")
         }
         return shatter.put(failure, "rejected", "true")
     }
-    let warnings: Vec<str> = []
-    let reported = if spec.url.is_empty() { shatter.text(result, "body").trim() }
-        else { share_template(spec.url, spec, response) catch {
-            shatter.SxcuError { .. } => { warnings.push("The upload link expression failed."); "" },
-        } }
+    let reported = if spec.url.is_empty() { response.body.trim() }
+        else { response_field("URL", spec.url, spec, response, mut budget, mut warnings) }
     let outputbox = spec.url.starts_with("{outputbox:") || spec.url.starts_with(r"$outputbox:")
     let url = if outputbox { "" } else { reported.clone() }
-    let thumbnail = share_template(spec.thumbnail, spec, response) catch {
-        shatter.SxcuError { .. } => { warnings.push("The thumbnail link expression failed."); "" },
-    }
     if url.is_empty() && !outputbox && warnings.is_empty() { warnings.push("The server did not return an upload link.") }
+    let thumbnail = response_field("ThumbnailURL", spec.thumbnail, spec, response, mut budget, mut warnings)
     for link in [url.clone(), thumbnail.clone()] {
         if !link.is_empty() {
             let checked = shatter.native.call("net.public-link", "{\"url\":${shatter.quote(link)}}")
@@ -498,13 +539,8 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
             warnings.push("The link rewrite did not produce a valid HTTP link. Kept the original link.")
         } else { url = candidate.clone() }
     }
-    let private_response = ShareContext {
-        input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
-        names: context.names.clone(), answers: answers.clone(), prompt: context.prompt.clone(), reply: result.clone(), response: true, deletion: true, stamp: context.stamp,
-    }
-    let deletion = share_template(spec.deletion, spec, private_response) catch {
-        shatter.SxcuError { .. } => { warnings.push("The deletion link expression failed."); "" },
-    }
+    response.deletion = true
+    let deletion = response_field("DeletionURL", spec.deletion, spec, response, mut budget, mut warnings)
     if !same_reach(spec.request_url, deletion) {
         warnings.push("The host returned a deletion link to this Mac.")
         deletion = ""
@@ -628,7 +664,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         for part in parts {
             if !part.name.is_empty() && part.name != "filename" { valid = false }
         }
-        if valid { prediction = share_expand(parts, spec, context) ?? "" }
+        if valid { prediction = share_template(spec.url, spec, context) ?? "" }
         if prediction.is_empty() || !same_reach(spec.request_url,prediction) || share_problem(shatter.native.call("net.public-link",shatter.put_text("{}","url",prediction))) {
             return shatter.refuse("usage", "Pre-copy needs a public URL made from text, dates and the filename.")
         }
@@ -1158,6 +1194,7 @@ priv fn query_walk(root: std.json.Value, node: std.json.Value, steps: Vec<shatte
     }
     let step = steps[at]
     for key in step.keys {
+        if step.keys.len() > 1 { query_tick(mut limit,depth)? }
         if key.starts_with("=") {
             if node.get_view(key[1..key.len()]) is .Some(child) {
                 query_walk(root,child,steps,at+1,depth+1,mut limit,mut found)?
@@ -1254,11 +1291,10 @@ priv fn query_filter(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mut
         if comma == args.len() { fail shatter.SxcuError { field:"JSONPath regex" } }
         let value = query_operand(root,node,args[0..comma].trim(),depth+1,mut limit)?
         let pattern = query_operand(root,node,args[comma+1..args.len()].trim(),depth+1,mut limit)?
-        if limit.checking { return false }
-        if !value.first.is_str() || !pattern.first.is_str() { return false }
+        if !pattern.first.is_str() || (!limit.checking && !value.first.is_str()) { return false }
         let raw = pattern.first.as_str() ?? ""
         let regex = if s.starts_with("match(") { "\\A(?:$raw)\\z" } else { "(?:$raw)" }
-        let result = shatter.native.call("net.regex","{\"pattern\":${shatter.quote(regex)},\"text\":${value.first.encode()}}")
+        let result = shatter.native.call("net.regex","{\"pattern\":${shatter.quote(regex)},\"text\":${value.first.encode()},\"check\":${limit.checking}}")
         if share_problem(result) { fail shatter.SxcuError { field:"JSONPath regex" } }
         return shatter.flag(result,"matched")
     }
@@ -1296,7 +1332,7 @@ priv fn query_filter(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mut
 priv fn response_path(input:str,pattern:str) -> str needs { World } fails { shatter.SxcuError } {
     let limit = QueryLimit { until:std.sys.Clock.now()+250_000_000 }
     let steps = shatter.path_steps(pattern)?
-    let root = std.json.Value.parse(input) ?? { return "" }
+    let root = std.json.Value.parse(input) catch { std.json.Bad { .. } => fail shatter.SxcuError { field:"JSON response" } }
     let found = QueryMatch {}
     query_walk(root,root,steps,0,0,mut limit,mut found)?
     query_tick(mut limit,0)?

@@ -1023,7 +1023,7 @@ static NSDictionary *Extract(NSDictionary *input, ShatterError error) {
   }
   NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
   if (!regex) return Reject(error, @"usage", @"The response regular expression is invalid.");
-  if ([input[@"check"] isEqual:@YES]) return @{};
+  if ([input[@"check"] isEqual:@YES]) return @{@"groups":@(regex.numberOfCaptureGroups)};
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:0.25];
   __block NSTextCheckingResult *found = nil;
   __block BOOL expired = NO;

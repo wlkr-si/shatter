@@ -177,8 +177,9 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     let marks = state.selection.marks(extent, scale)
     let update = shatter.put(shatter.put(token, "marks", marks), "pending", "${state.selection.draft.visible()}")
     update = shatter.put(update, "extent", std.json.encode(extent))
-    if shatter.text(request, "action") == "type" && shatter.text(request, "event") == "overlay.input" {
-        update = shatter.put(update, "native_text", "true")
+    if shatter.text(request, "event") == "overlay.input" {
+        update = shatter.put(update, "input_event", "true")
+        if shatter.text(request, "action") == "type" { update = shatter.put(update, "native_text", "true") }
     }
     let value = ""
     if state.selection.mode == "ruler" && !state.selection.ruler.kind.is_empty() {

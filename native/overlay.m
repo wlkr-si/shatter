@@ -623,6 +623,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 
 @implementation SHTextDraft
 - (void)keyDown:(NSEvent *)event {
+  if (event.isARepeat && (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 53)) return;
   if (event.keyCode == 53) {
     [self.owner sendKey:@"escape" shift:NO];
     return;
@@ -735,7 +736,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     _textEditor.textColor = [NSColor colorWithSRGBRed:1 green:0.231 blue:0.188 alpha:1];
     _textEditor.insertionPointColor = [NSColor colorWithSRGBRed:0.2 green:0.95 blue:0.51 alpha:1];
     _textEditor.string = text;
-    _sentText = text;
+    _sentText = [text copy];
     [self addSubview:_textEditor];
     [self.window makeFirstResponder:_textEditor];
     [_textEditor setSelectedRange:NSMakeRange(text.length,0)];
@@ -743,7 +744,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   } else if (syncText && ![_textEditor.string isEqual:text]) {
     [_textEditor.inputContext discardMarkedText];
     _textEditor.string = text;
-    _sentText = text;
+    [_textUndo removeAllActions];
+    _sentText = [text copy];
     [_textEditor setSelectedRange:NSMakeRange(text.length,0)];
     [self sizeTextEditor];
   }
@@ -752,7 +754,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (!_frameSource || !_textEditor || _textEditor.hasMarkedText) return;
   NSString *text = _textEditor.string;
   if ([_sentText isEqual:text]) return;
-  _sentText = text;
+  _sentText = [text copy];
   ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"type",@"text":text,@"replace":@YES});
 }
 - (NSUndoManager *)undoManagerForTextView:(NSTextView *)view { return _textUndo; }
@@ -1191,6 +1193,8 @@ void ShatterOpenOverlay(void) {
         view.needsDisplay = YES;
       }
     }
+    if ([input[@"input_event"] boolValue])
+      return @{@"open":@YES,@"changed":@(changed),@"revision":@(frozen.revision)};
     NSMutableDictionary *reply = [[frozen state:@{}] mutableCopy];
     reply[@"changed"] = @(changed);
     return reply;

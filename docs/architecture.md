@@ -51,7 +51,9 @@ Video frames, contact sheets and GIF exports check the requesting socket before 
 
 `hash FILE --job ID` keeps progress in the resident until the request finishes. Status reports the current file number, bytes read and total bytes. Cancel or close the caller socket to end the read at the next checkpoint.
 
-An effects or resize batch stops between pictures when the caller disconnects. A split finishes the current native call. These requests discard the staging folder if the caller has gone before publication. A folder report stops scanning when its caller disconnects and checks again before writing the result.
+An effects or resize batch stops between pictures when the caller disconnects. A split finishes the current native call. These requests discard the staging folder if the caller has gone before publication. A folder report stops scanning when its caller disconnects and checks again before writing the result. An HTML report can inline a local UTF-8 stylesheet up to 64 KiB and uses a content policy that blocks resource loads.
+
+Clipboard format lists carry a change number and leave payloads unread. Read one item and format for a bounded preview. Clipboard clear can require that same change number. Shatter logs the operation name and result code only.
 
 A sprite sheet and its JSON map publish together in a new folder. Splitting a sheet validates the map dimensions, frame names and pixel rectangles before publishing a new folder. Generic archives stage regular files and directories without following links, then run the system ZIP writer or an installed 7z executable. A request is limited to 128 top-level inputs, 4096 entries, 32 folder levels and 2 GiB of input data. Symbolic links inside a folder are skipped. The output path must be new.
 
@@ -68,7 +70,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `bench.m` | `bench.sample` |
 | `capture.m` | `screen.desktop` `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.formats` `image.options` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.write` `name.offset` `name.folder` `archive.stage` |
-| `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
+| `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `clipboard.clear` `file.metadata.links` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` `render.measure` |
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |

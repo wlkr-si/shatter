@@ -706,7 +706,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Compact index | Ran | `index DIR --recursive --folders --format compact --out pairs.json` returned six pairs of names and byte counts. |
 | Save structured JSON | Ran | `index DIR --recursive --folders --out table.json` wrote 6 entries totaling 14 bytes. |
 | Absolute path display | Ran | `index DIR --recursive --folders --absolute --format html` displayed full paths and escaped markup. Relative names remain the default. |
-| Custom CSS | Gap | HTML uses a fixed stylesheet. |
+| Custom CSS | Ran | `index DIR --css theme.css --out report.html` wrote one row and an inline stylesheet. Parsed both style blocks and the offline content policy. |
 | Metadata report | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
 | Freshly encoded PNG | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
 | Filter by group | Ran | `metadata examples/receipt.png --find ExiF` returned the two image dimensions. |
@@ -716,15 +716,15 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Extended movie tags | Ran | `metadata rotated.mov --find title` and the MP4 equivalent returned Cut example. |
 | AVI and ASF tags | Ran | `metadata tag.avi --find title` and `metadata tag.asf --find title` returned the matching Studio sample title. |
 | Matroska tags | Ran | `metadata tag.mkv --find title` found Studio sample mkv. |
-| Open metadata links | Gap | Tag values are data. Shatter does not launch embedded addresses. |
+| Open metadata links | Pending | `metadata links tagged.jpg` returned the full HTTPS address. `metadata open tagged.jpg --url ADDRESS --front --dry-run` made no change and refused an unlisted address. Browser handoff needs the installed app. |
 | Lossless tag removal | Ran | `metadata strip FILE --out NEW.png` or `NEW.jpg` removed author, GPS, XMP and comments. PNG chunks and JPEG scans matched byte for byte. A two-frame APNG kept both frames and their timing. |
 | Container-specific video tag removal | Ran | `metadata strip tag.mkv --out clean-tag.mkv` left zero title matches. Also checked MP4, MOV, AVI and ASF copies. The source files retained their titles. |
 | Clipboard formats | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read text | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read image | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Clipboard auto-refresh | Gap | Only explicit inspection and writes. |
-| Format-by-format viewer | Gap | Only explicit inspection and writes. |
-| Clear all clipboard formats | Gap | Only explicit inspection and writes. |
+| Format-by-format viewer | Ran | `clipboard view --pasteboard NAME --item 0 --type public.utf8-plain-text` read the selected format on a named board. |
+| Clear all clipboard formats | Ran | `clipboard clear --pasteboard NAME --dry-run` preserved the named board. Clearing it emptied the items and formats and advanced the change number. |
 | DIB and DIBV5 | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
 | Win32 class and handle | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
 | Window styles | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |

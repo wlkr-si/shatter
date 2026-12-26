@@ -1010,6 +1010,132 @@ static NSDictionary *Download(NSDictionary *input, ShatterError error) {
   return @{@"bytes": @(download.data.length)};
 }
 
+static NSUInteger ClipboardLimit(NSUInteger count) {
+  return MIN(count, 128);
+}
+
+static NSArray *ClipboardTypes(NSArray<NSPasteboardType> *types) {
+  NSMutableArray *out = [NSMutableArray array];
+  for (NSString *type in types) {
+    if (out.count == ClipboardLimit(types.count)) break;
+    if (type.length <= 255) [out addObject:type];
+  }
+  return out;
+}
+
+static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError error) {
+  NSString *name = ShatterPath(input[@"pasteboard"]) ? input[@"pasteboard"] : nil;
+  NSPasteboard *board;
+  if (name.length && ![name isEqual:NSPasteboardNameGeneral]) board = [NSPasteboard pasteboardWithName:name];
+  else if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"])
+    board = [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"si.wlkr.shatter.dev.%d", getpid()]];
+  else board = NSPasteboard.generalPasteboard;
+  NSInteger change = board.changeCount;
+  BOOL matched = [input[@"change"] isEqual:@(change)];
+  if (clear && input[@"change"] && !matched) {
+    ShatterFail(error, @"conflict", @"The clipboard changed. Review it before clearing.");
+    return nil;
+  }
+  NSString *type = ShatterPath(input[@"type"]) ? input[@"type"] : nil;
+  if (!clear && !type && matched) return @{@"change":@(change), @"unchanged":@YES};
+  NSArray *types = ClipboardTypes(board.types ?: @[]);
+  if (clear) {
+    if ([input[@"dry"] boolValue]) return @{@"changed":@NO, @"dry":@YES, @"would_change":(types.count ? @YES : @NO)};
+    if (board.changeCount != change) {
+      ShatterFail(error, @"conflict", @"The clipboard changed. Review it before clearing.");
+      return nil;
+    }
+    return @{@"changed":(types.count ? @YES : @NO), @"change":@(types.count ? [board clearContents] : change)};
+  }
+  NSArray<NSPasteboardItem *> *items = board.pasteboardItems ?: @[];
+  if (type) {
+    NSUInteger at = [input[@"item"] unsignedIntegerValue];
+    if ((input[@"change"] && !matched) || board.changeCount != change) {
+      ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
+      return nil;
+    }
+    if (at >= items.count || ![items[at].types containsObject:type]) {
+      ShatterFail(error, @"not-found", @"Choose a current item and format from clipboard view.");
+      return nil;
+    }
+    NSData *data = [items[at] dataForType:type];
+    if (board.changeCount != change) {
+      ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
+      return nil;
+    }
+    if (!data) {
+      ShatterFail(error, @"failed", @"The clipboard owner could not provide that format.");
+      return nil;
+    }
+    NSUInteger size = MIN(data.length, 4096);
+    BOOL text = [[UTType typeWithIdentifier:type] conformsToType:UTTypeText];
+    NSString *preview = nil;
+    if (text) {
+      NSUInteger floor = size > 3 && size < data.length ? size - 3 : size;
+      for (; size >= floor; size--) {
+        preview = [[NSString alloc] initWithBytes:data.bytes length:size encoding:NSUTF8StringEncoding];
+        if (preview || size == 0) break;
+      }
+    }
+    if (!preview) {
+      size = MIN(data.length, 128);
+      const uint8_t *bytes = data.bytes;
+      NSMutableString *hex = [NSMutableString stringWithCapacity:size * 3];
+      for (NSUInteger i = 0; i < size; i++) [hex appendFormat:i ? @" %02X" : @"%02X", bytes[i]];
+      preview = hex;
+      text = NO;
+    }
+    return @{@"change":@(change), @"item":@(at), @"type":type, @"bytes":@(data.length),
+             @"encoding":text ? @"text" : @"hex", @"preview":preview, @"truncated":(size < data.length ? @YES : @NO)};
+  }
+  NSMutableArray *formats = [NSMutableArray array];
+  for (NSUInteger i = 0; i < ClipboardLimit(items.count); i++) {
+    [formats addObject:@{@"item":@(i), @"types":ClipboardTypes(items[i].types)}];
+  }
+  return @{@"change":@(change), @"items":formats, @"types":types, @"truncated":(formats.count < items.count ? @YES : @NO)};
+}
+
+static BOOL MetadataAddress(NSURL *url) {
+  return url.host.length && [@[@"http", @"https"] containsObject:url.scheme.lowercaseString] && !url.user && !url.password;
+}
+
+static void MetadataLinks(id value, NSDataDetector *detector, NSMutableOrderedSet<NSString *> *links) {
+  if (links.count >= 128) return;
+  if ([value isKindOfClass:NSDictionary.class]) {
+    for (id leaf in [value allValues]) MetadataLinks(leaf, detector, links);
+  } else if ([value isKindOfClass:NSArray.class]) {
+    for (id leaf in value) MetadataLinks(leaf, detector, links);
+  } else if ([value isKindOfClass:NSString.class] && [value length] <= 65536) {
+    [detector enumerateMatchesInString:value options:0 range:NSMakeRange(0,[value length])
+                            usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
+      NSURL *url = match.URL;
+      NSString *address = url.absoluteString;
+      if (MetadataAddress(url) && address.length <= 8192) [links addObject:address];
+      *stop = links.count >= 128;
+    }];
+  }
+}
+
+static NSDictionary *PictureLinks(NSDictionary *input, ShatterError error) {
+  NSString *path = input[@"path"];
+  if (!ShatterPath(path) || !path.isAbsolutePath) return ShatterFail(error, @"usage", @"Give an absolute picture path.");
+  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+  if (!source) {
+    ShatterFail(error, @"failed", @"ImageIO could not read this picture.");
+    return nil;
+  }
+  if (!ShatterPictureFits(source, error)) {
+    CFRelease(source);
+    return nil;
+  }
+  NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+  CFRelease(source);
+  NSDataDetector *detector = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:nil];
+  NSMutableOrderedSet *links = [NSMutableOrderedSet orderedSet];
+  MetadataLinks(properties, detector, links);
+  return @{@"links":[links.array sortedArrayUsingSelector:@selector(compare:)]};
+}
+
 void ShatterOpenTools(void) {
   HashLock = [NSLock new];
   HashJobs = [NSMutableDictionary dictionary];
@@ -1083,15 +1209,9 @@ void ShatterOpenTools(void) {
     return @{@"bytes": @(attrs.fileSize), @"modified": @(attrs.fileModificationDate.timeIntervalSince1970),
              @"created": @(attrs.fileCreationDate.timeIntervalSince1970), @"image": Printable(info ?: @{})};
   });
-  ShatterRegisterMain(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    NSString *name = input[@"pasteboard"];
-    NSPasteboard *board;
-    if (name.length && ![name isEqual:NSPasteboardNameGeneral]) board = [NSPasteboard pasteboardWithName:name];
-    else if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"])
-      board = [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"si.wlkr.shatter.dev.%d", getpid()]];
-    else board = NSPasteboard.generalPasteboard;
-    return @{@"change": @(board.changeCount), @"types": board.types ?: @[]};
-  });
+  ShatterRegister(@"file.metadata.links", ^NSDictionary *(NSDictionary *input, ShatterError error) { return PictureLinks(input, error); });
+  ShatterRegisterMain(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardTool(input, NO, error); });
+  ShatterRegisterMain(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardTool(input, YES, error); });
   ShatterRegister(@"image.combine", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Combine(input, error); });
   ShatterRegister(@"image.split", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Split(input, error); });
   ShatterRegister(@"image.publish-folder", ^NSDictionary *(NSDictionary *input, ShatterError error) {

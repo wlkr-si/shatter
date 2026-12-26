@@ -189,6 +189,21 @@ priv fn measure(req: str) -> str {
     "{\"dx\":$dx,\"dy\":$dy,\"w\":${dx.abs()},\"h\":${dy.abs()},\"area\":${(dx*dy).abs()},\"distance\":$distance,\"degrees\":$angle,\"scale\":$scale}"
 }
 
+priv fn index_css(req: str, format: str) -> str needs { World } fails { std.sys.IoError } {
+    if shatter.field(req, "input_path").is_null() { return "{}" }
+    if format != "html" { return shatter.refuse("usage", "Use a stylesheet with HTML output.") }
+    let path = shatter.text(req, "input_path")
+    let issue = check_tool_path(path, true)?
+    if !issue.is_empty() { return issue }
+    let size = std.sys.Fs.lstat(path)?.len
+    if size > 65536 { return shatter.refuse("usage", "Choose a UTF-8 stylesheet up to 64 KiB.") }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move fd) ?? () }
+    let contents = std.sys.Fs.read_exact_at(fd, 0, size)?
+    let .Ok(css) = try contents.to_str() else { return shatter.refuse("usage", "Choose a UTF-8 stylesheet.") }
+    shatter.put_text("{}", "css", css.replace("<", "\\3c "))
+}
+
 priv fn folder_index(req: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let folder = shatter.text(req, "folder")
     let problem = check_tool_path(folder, false)?
@@ -212,6 +227,8 @@ priv fn folder_index(req: str, disconnected: || -> bool) -> str needs { World } 
         "text" => ".txt", "xml" => ".xml", "html" => ".html", "json" | "compact" => ".json",
         _ => return shatter.refuse("usage", "Choose json, compact, text, html or xml."),
     }
+    let stylesheet = index_css(req, format)?
+    if !shatter.text(stylesheet, "code").is_empty() { return stylesheet }
     let out = shatter.text(req, "out")
     if !shatter.field(req, "out").is_null() {
         let issue = report_problem(out, suffix)
@@ -295,6 +312,12 @@ priv fn folder_index(req: str, disconnected: || -> bool) -> str needs { World } 
     } else {
         source = shatter.index_source(items, format, indent, blank, footer)
         if source.is_empty() && !items.is_empty() { return shatter.refuse("refused", "Choose a smaller folder or a more compact format.") }
+        if !shatter.field(stylesheet, "css").is_null() {
+            let policy = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">"#
+            source = source.replace("<title>Folder index", "${policy}<title>Folder index")
+            let css = shatter.text(stylesheet, "css")
+            source = source.replace("</style>", "</style><style>\n$css\n</style>")
+        }
         if out.is_empty() {
             let preview = shatter.put_text(shatter.put_text(summary, "format", format), "source", source)
             if preview.len() > 8000000 { return shatter.refuse("refused", "Choose a smaller folder or save the output directly.") }
@@ -333,9 +356,20 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
     if op == "ruler" { return measure(req) }
     if op == "window.inspect" { return inspect_window(req) }
     if op == "index" { return folder_index(req, disconnected)? }
-    if op == "network" || op == "clipboard.view" {
-        if !shatter.field(req, "pasteboard").is_null() && shatter.text(req, "pasteboard").trim().is_empty() {
+    if op == "network" { return shatter.native.call(op, req) }
+    if op == "clipboard.view" || op == "clipboard.clear" {
+        let name = shatter.text(req, "pasteboard")
+        if !shatter.field(req, "pasteboard").is_null() && (name.trim().is_empty() || name.len() > 255 || name.contains("\0")) {
             return shatter.refuse("usage", "Choose a named pasteboard or omit it.")
+        }
+        if option_count(req, "change", 0) > 2147483647 || option_count(req, "item", 0) > 4095 {
+            return shatter.refuse("usage", "Use the change and item numbers from clipboard view.")
+        }
+        if !shatter.field(req, "type").is_null() {
+            let kind = shatter.text(req, "type")
+            if kind.is_empty() || kind.len() > 255 || kind.contains("\0") {
+                return shatter.refuse("usage", "Choose a format from clipboard view.")
+            }
         }
         return shatter.native.call(op, req)
     }
@@ -363,6 +397,17 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         if !dest.is_empty() { return dest }
         if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
         return shatter.native.call(op, req)
+    }
+    if op == "file.metadata.links" || op == "file.metadata.open" {
+        let result = shatter.native.call("file.metadata.links", req)
+        if op == "file.metadata.links" || !shatter.text(result, "code").is_empty() { return result }
+        let url = shatter.text(req, "url")
+        let links = std.json.decode<Vec<str>>(shatter.field(result, "links").encode()) ?? []
+        if !links.contains(url) { return shatter.refuse("not-found", "Choose an address from metadata links.") }
+        if !shatter.flag(req, "front") { return shatter.refuse("refused", "Review the full address and use --front to open it.") }
+        if shatter.flag(req, "dry") { return "{\"changed\":false,\"dry\":true}" }
+        if dev() { return shatter.refuse("refused", "Open the link with the installed Shatter app.") }
+        return shatter.native.call("link.open", shatter.put_text("{}", "url", url))
     }
     if op == "file.metadata" {
         let query = std.text.lower(shatter.text(req, "find").trim())

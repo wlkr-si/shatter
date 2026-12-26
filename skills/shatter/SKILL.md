@@ -86,7 +86,9 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `combine A B --direction horizontal --out joined.png` joins pictures. `compare LEFT RIGHT` reports changed pixels, boxes and words. Add `--skip X Y W H` to exclude an area.
 - `settings set hide_desktop_icons true` omits Finder’s desktop icons from display and area captures and recordings. It leaves Finder alone.
 - `video convert PATH|ID --out clip.webm --preset vp9-vorbis --two-pass --job demo` encodes the visible edit. Check `video convert status demo` or stop it with `video convert cancel demo`. Use `--preset hevc` for Apple HEVC, or an audio filename such as `sound.opus` for just sound. Extra formats use local FFmpeg. Set `ffmpeg_path` if needed.
-- `metadata FILE --find title` reads movie tags. `metadata strip FILE --out NEW` makes a new copy in the same container.
+- `metadata FILE --find title` reads movie tags. `metadata strip FILE --out NEW` makes a new copy in the same container. Review a full address from `metadata links FILE` before `metadata open FILE --url ADDRESS --front`.
+- `index DIR --css FILE --out report.html` inlines a local stylesheet in an HTML report.
+- `clipboard view --pasteboard NAME` lists formats without reading their contents. Add `--item N --type FORMAT` to preview one. `clipboard clear --pasteboard NAME --change N` clears the formats for the reviewed change number. Use `--dry-run` first.
 - `shot FILE.png --page Editor --do 'wait Playhead' --do 'press movie-full-size' --tree` expands the player inside the window. Escape restores the editor. Playback starts muted. `player-sound` and `player-volume` affect only the preview.
 - `video sheet PATH|ID --out review.jpg --suffix -sample --keep-separate` writes `review-sample.jpg` and the matching numbered pictures under `review-sample-frames`. A single `video frame` takes the same suffix.
 - `video keyframes PATH|ID` lists cut points. `video trim PATH|ID --lossless --from 2.4 --to 5 --out cut.mov` copies packets starting at or before 2.4. Read `from` and `to` for the kept interval. Saved edits render before cutting.

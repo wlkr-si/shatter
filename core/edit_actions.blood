@@ -135,12 +135,37 @@ priv fn trim_stack(mut stack: Vec<str>) {
     if start > 0 { stack = stack.slice(start, stack.len()) }
 }
 
+priv fn cover_box(box: PickBox, page: Reading) -> PickBox {
+    let pad = std.num.max<i64>(2, box.h / 6)
+    let right = box.x + box.w
+    let bottom = box.y + box.h
+    let x = std.num.max<i64>(0, box.x - pad)
+    let y = std.num.max<i64>(0, box.y - pad)
+    let end_x = std.num.min(page.w, right + pad)
+    let end_y = std.num.min(page.h, bottom + pad)
+    for line in page.lines {
+        for word in line.words {
+            let word_right = word.x + word.w
+            let word_bottom = word.y + word.h
+            if word.y < end_y && word_bottom > y {
+                if word_right <= box.x { x = std.num.max(x, word_right) }
+                if word.x >= right { end_x = std.num.min(end_x, word.x) }
+            }
+            if word.x < end_x && word_right > x {
+                if word_bottom <= box.y { y = std.num.max(y, word_bottom) }
+                if word.y >= bottom { end_y = std.num.min(end_y, word.y) }
+            }
+        }
+    }
+    PickBox { x, y, w: end_x - x, h: end_y - y }
+}
+
 pub fn edit_place(mut doc: EditDocument, reading: str) -> str fails { EditError } {
     let counts: Map<str, u64> = Map.new()
     let placed: Vec<Map<str, std.json.Value>> = []
-    let picture = std.json.Value.parse(reading) ?? .Null
-    let right = std.num.max<i64>(0, ((picture.get("w") ?? .Null).as_i64() ?? 0) - 1)
-    let bottom = std.num.max<i64>(0, ((picture.get("h") ?? .Null).as_i64() ?? 0) - 1)
+    let page = std.json.decode<Reading>(reading) ?? Reading { w: 0, h: 0, text: "", lines: [] }
+    let right = std.num.max<i64>(0, page.w - 1)
+    let bottom = std.num.max<i64>(0, page.h - 1)
     for m in doc.marks {
         let .Some(on) = m.lookup("on") else {
             placed.push(m.clone())
@@ -185,6 +210,12 @@ pub fn edit_place(mut doc: EditDocument, reading: str) -> str fails { EditError 
                 }
                 copy.insert("x2", std.json.Value.from_i64(tip_x))
                 copy.insert("y2", std.json.Value.from_i64(tip_y))
+            } else if kind == "redact" || kind == "pixelate" || kind == "blur" {
+                let cover = cover_box(b, page)
+                copy.insert("x", std.json.Value.from_i64(cover.x))
+                copy.insert("y", std.json.Value.from_i64(cover.y))
+                copy.insert("w", std.json.Value.from_i64(cover.w))
+                copy.insert("h", std.json.Value.from_i64(cover.h))
             } else {
                 copy.insert("x", std.json.Value.from_i64(b.x - pad))
                 copy.insert("y", std.json.Value.from_i64(b.y - pad))

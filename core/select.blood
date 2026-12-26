@@ -172,9 +172,16 @@ priv fn Selection.trace(mut s: Selection, action: str) {
     }
 }
 
-pub fn PickArea.marks(area: PickArea, scale: i64) -> str {
+pub fn area_marks(areas: Vec<PickArea>, index: u64, scale: i64) -> str {
     let marks: Vec<str> = []
-    for m in area.strokes { marks.push(stroke_json(m,area.rect,area.rect,scale)) }
+    let r = areas[index].rect
+    for i in 0..areas.len() {
+        for m in areas[i].strokes {
+            let hides = m.kind == "redact" || m.kind == "pixelate"
+            let meets = std.num.min(m.x, m.x2) < r.x + r.w && std.num.max(m.x, m.x2) > r.x && std.num.min(m.y, m.y2) < r.y + r.h && std.num.max(m.y, m.y2) > r.y
+            if i == index || (hides && meets) { marks.push(stroke_json(m, r, areas[i].rect, scale)) }
+        }
+    }
     "[${std.text.join(marks, ",")}]"
 }
 

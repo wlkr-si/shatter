@@ -19,7 +19,7 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     let index: u64 = 1
     if numbered && std.sys.Fs.exists(sequence)? { index = std.num.parse_u64(read_json(sequence)?) ?? 1 }
     let id = shatter.text(meta, "id")
-    let labels = if shatter.capture_id(id) && std.sys.Fs.exists("${home()}/captures/$id/edit.json")? {
+    let labels = if shatter.capture_id(id) && has_edit("${home()}/captures/$id") {
         shatter.put(shatter.put(meta, "app", shatter.quote("Shatter")), "title", shatter.quote(id))
     } else { meta.clone() }
     let name = shatter.pattern_name(pattern, labels, date, std.sys.Clock.now(), index, words)
@@ -124,7 +124,7 @@ pub fn file_task(request: str) -> str needs { World } {
         let meta = capture(shatter.text(request, "id"))
         if !shatter.text(meta, "error").is_empty() { return meta }
         let id = shatter.text(meta, "id")
-        if op != "copy.folder" && (op == "print" || (std.sys.Fs.exists("${home()}/captures/$id/edit.json") ?? true)) {
+        if op != "copy.folder" && (op == "print" || has_edit("${home()}/captures/$id")) {
             let result = outgoing(id, "{\"dry\":$dry}")
             if !shatter.text(result, "error").is_empty() || dry { return result }
             path = shatter.text(result, "path")
@@ -272,7 +272,7 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
                 obj.push(key, shatter.field(file, "path"))
             } else if value == "%saved" {
                 if shatter.text(meta, "saved").is_empty() { return shatter.refuse("refused", "Save the capture before using %saved.") }
-                if std.sys.Fs.exists("${home()}/captures/$id/edit.json") ?? true {
+                if has_edit("${home()}/captures/$id") {
                     let file = workflow_file(meta)
                     if !shatter.text(file, "error").is_empty() { return file }
                     obj.push(key, shatter.field(file, "path"))

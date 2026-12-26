@@ -72,7 +72,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
             groups.push(PickGroup { rect: areas[i].rect, areas: [areas[i].clone()], out: "$root-$i.png" })
         }
     } else {
-        groups.push(PickGroup { rect: bounds, areas, out: "$root.png" })
+        groups.push(PickGroup { rect: bounds, areas: areas.clone(), out: "$root.png" })
     }
     defer { clear_pick_files(groups) }
     let result = shatter.native.call("overlay.act", shatter.put(token, "groups", std.json.encode(groups)))
@@ -85,7 +85,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
         let group = groups[i]
         let part = parts.at(i) ?? std.json.Value.Null
         let scale = (part.get("scale") ?? .Null).as_i64() ?? 1
-        let marks = if groups.len() == 1 { s.marks(bounds, scale) } else { group.areas[0].marks(scale) }
+        let marks = if groups.len() == 1 { s.marks(bounds, scale) } else { shatter.area_marks(areas, i, scale) }
         let kept = keep_pick(group, scale, marks, state.front, exit, request)
         if !shatter.text(kept, "error").is_empty() { problem = kept.clone() }
         captures.push(kept)

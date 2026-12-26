@@ -3,7 +3,7 @@ namespace shatter.engine
 priv fn outgoing_movie(meta: str, options: str) -> str needs { World } fails { std.sys.IoError } {
     let id = shatter.text(meta, "id")
     let dir = "${home()}/captures/$id"
-    if std.sys.Fs.exists("$dir/edit.json")? {
+    if has_edit(dir) {
         return shatter.refuse("refused", "Shatter cannot flatten a movie edit. Choose a movie without edits.")
     }
     let dry = shatter.flag(options, "dry")
@@ -64,7 +64,7 @@ pub fn picture_request(request: str) -> str needs { World } {
 priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
     let id = shatter.text(meta, "id")
     let dir = "$folder/$id"
-    if !shatter.capture_id(id) || !(std.sys.Fs.exists("$dir/edit.json") ?? true) { return meta.clone() }
+    if !shatter.capture_id(id) || !has_edit(dir) { return meta.clone() }
     let result = std.json.object()
     if (std.json.Value.parse(meta) ?? .Null) is .Object { keys, values } {
         for i in 0..keys.len() {
@@ -80,6 +80,10 @@ priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
     }
     result.push("edited", .Bool { value: true })
     result.finish().encode()
+}
+
+priv fn has_edit(folder: str) -> bool needs { std.sys.Fs } {
+    (std.sys.Fs.exists("$folder/edit.json") ?? true) || (std.sys.Fs.exists("$folder/edit-history.json") ?? true)
 }
 
 pub struct HeldBack { reply: str }
@@ -105,7 +109,7 @@ priv fn visible_path(path: str, dry: bool) -> str needs { World } fails { HeldBa
         let name = parts[parts.len() - 1]
         if parts.len() < 3 || !shatter.capture_id(std.text.lower(parts[parts.len() - 2])) || name.starts_with("asset-") { return path.clone() }
         let folder = std.path.parent(real) ?? "/"
-        if !std.sys.Fs.exists("$folder/edit.json")? && !std.sys.Fs.exists("$folder/edit-history.json")? { return path.clone() }
+        if !has_edit(folder) { return path.clone() }
         let id = library_owner(real)?
         if id.is_empty() { fail HeldBack { reply: shatter.refuse("refused", "This file keeps what an edit covers. Use the capture ID. Restore it first if it is in the trash.") } }
         let shown = outgoing(id, "{\"dry\":$dry}")

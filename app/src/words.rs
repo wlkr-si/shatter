@@ -238,10 +238,18 @@ fn edit(s: &mut Window, tx: &mut Tx, index: usize) {
 }
 
 fn correct(s: &mut Window, tx: &mut Tx) {
+    let Some(change) = s.words.as_ref().and_then(|w| w.correction.as_ref()) else { return };
+    let (line, text) = (change.line, change.input.text.clone());
+    change_line(s, tx, line, Some(text));
+}
+
+fn change_line(s: &mut Window, tx: &mut Tx, line: usize, text: Option<String>) {
     let Some(w) = &mut s.words else { return };
-    let Some(change) = &w.correction else { return };
     let Some(page) = w.read().filter(|_| w.current() && !w.pending) else { return };
-    let request = json!({"ask":"text.correct","id":page["id"],"reading":page["reading"],"line":change.line + 1,"text":change.input.text});
+    let restoring = text.is_none();
+    let request = json!({
+        "ask":"text.correct","id":page["id"],"reading":page["reading"],"line":line + 1,"text":text,"restore":restoring
+    });
     let ticket = w.ticket;
     w.pending = true;
     tx.blur();
@@ -260,7 +268,9 @@ fn correct(s: &mut Window, tx: &mut Tx) {
                         }
                     }
                     w.correction = None;
-                    s.notice = if reply["changed"] == true { "Correction saved".into() } else { String::new() };
+                    if reply["changed"] == true {
+                        s.notice = if restoring { "Reading restored".into() } else { "Correction saved".into() };
+                    }
                 }
                 Err(why) => s.fail(why),
             }
@@ -458,6 +468,15 @@ fn picture(s: &Window, w: &Words, page: &Value, k: Look, width: f32, height: f32
                 .a11y_hidden(),
         );
     }
+    if let Some(address) = &w.address {
+        let panel_height = height.min(119.);
+        canvas = canvas.child(
+            el().key("words-link-panel")
+                .absolute(8., (height - panel_height - 8.).max(0.))
+                .size(width - 16., panel_height)
+                .child(address_view(address, k)),
+        );
+    }
     canvas
 }
 
@@ -473,6 +492,10 @@ fn lines(w: &Words, page: &Value, k: Look) -> El {
         list = list.child(k.label("No words or codes found", k.soft, 13., 400.).py(10.).role("status"));
     }
     for (i, line) in readings.iter().enumerate() {
+        if let Some(change) = w.correction.as_ref().filter(|change| change.line == i) {
+            list = list.child(correction_view(change, w.pending, k));
+            continue;
+        }
         let text = field(line, "text");
         let selected = w.picked.binary_search(&i).is_ok();
         let button = control(k, &format!("words-line-{}", i + 1), if text.is_empty() { "Empty line" } else { text }, move |s, _| pick(s, i))
@@ -483,12 +506,20 @@ fn lines(w: &Words, page: &Value, k: Look) -> El {
             .fill(k.focus.alpha(if selected { 0.12 } else { 0. }))
             .a11y_selected(selected)
             .child(k.label(if text.is_empty() { "Empty line" } else { text }, if text.is_empty() { k.soft } else { k.ink }, 13., 400.).truncate());
-        let mut line = row().gap(2.).w_full().center_y().child(button);
+        let mut entry = row().gap(2.).w_full().center_y().child(button);
+        if line["corrected"] == true {
+            entry = entry.child(k.label("Corrected", k.soft, 11., 500.)).child(
+                glyph(k, &format!("words-restore-{}", i + 1), &format!("Restore recognized line {}", i + 1), &icons::UNDO2, move |s, tx| {
+                    change_line(s, tx, i, None)
+                })
+                .disabled(w.pending),
+            );
+        }
         if !field(page, "id").is_empty() {
-            line = line
+            entry = entry
                 .child(glyph(k, &format!("words-edit-{}", i + 1), &format!("Correct line {}", i + 1), &icons::PENLINE, move |s, tx| edit(s, tx, i)));
         }
-        list = list.child(line);
+        list = list.child(entry);
     }
     if !codes.is_empty() {
         list = list.child(k.label("Codes", k.soft, 12., 600.).role("heading").px(8.).pt(6.));
@@ -520,6 +551,7 @@ fn correction_view(change: &Correction, pending: bool, k: Look) -> El {
         .input(&change.input, 14.)
         .key("words-correction")
         .label("Correct line")
+        .on_key_preview(|s: &mut Window, event, tx| event.key == Key::Escape && key(s, event, tx))
         .spellcheck(false)
         .w_full()
         .on_edit_opt(|s: &mut Window| s.words.as_mut()?.correction.as_mut().map(|c| &mut c.input))
@@ -529,7 +561,7 @@ fn correction_view(change: &Correction, pending: bool, k: Look) -> El {
         .center_y()
         .gap(8.)
         .child(row().grow(1.).min_w(0.).h(k.field_height()).px(8.).center_y().fill(k.mat).radius(6.).border(1., k.line).child(input))
-        .child(button(k, "words-save", "Save correction", true, correct).disabled(pending))
+        .child(button(k, "words-save", "Save", true, correct).disabled(pending))
         .child(button(k, "words-cancel", "Cancel", false, |s, tx| {
             tx.blur();
             if let Some(w) = &mut s.words {
@@ -545,8 +577,17 @@ fn address_view(address: &Address, k: Look) -> El {
         _ => "Open link",
     };
     let url = k.label(&address.url, k.ink, 13., 400.).wrap().min_w(0.).key("words-address").label(address.url.clone());
-    col().w_full().max_h(136.).gap(8.).px(10.).py(8.).fill(k.mat).radius(6.).child(scroll("words-address-scroll").min_h(24.).child(url)).child(
-        row().gap(8.).child(button(k, "words-open-link", action, true, open_address)).child(button(
+    col()
+        .w_full()
+        .h_full()
+        .gap(8.)
+        .px(10.)
+        .py(8.)
+        .fill(k.page)
+        .radius(6.)
+        .border(1., k.line)
+        .child(scroll("words-address-scroll").min_h(24.).child(url))
+        .child(row().gap(8.).child(button(k, "words-open-link", action, true, open_address)).child(button(
             k,
             "words-cancel-link",
             "Cancel",
@@ -556,8 +597,7 @@ fn address_view(address: &Address, k: Look) -> El {
                     w.address = None;
                 }
             },
-        )),
-    )
+        )))
 }
 
 pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
@@ -599,7 +639,7 @@ pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
         .child(glyph(k, "words-close", "Close Words", &icons::X, close))
         .child(k.label(heading, k.ink, 17., 600.).role("heading"))
         .child(k.label(&w.name, k.soft, 13., 400.).truncate().min_w(0.));
-    let mut panel = col()
+    let panel = col()
         .key("words")
         .w_full()
         .min_h(0.)
@@ -625,25 +665,15 @@ pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
         }
         return panel.child(waiting);
     };
-    if let Some(change) = &w.correction {
-        panel = panel.child(correction_view(change, w.pending, k));
-    }
-    if let Some(address) = &w.address {
-        panel = panel.child(address_view(address, k));
-    }
     let stacked = width < 900. || k.scale > 1.35;
     let usable_width = (width - 48.).max(200.);
     let side = (usable_width * 0.37).clamp(300., 440.);
-    let height =
-        (height - 117. - if w.correction.is_some() { k.field_height() + 10. } else { 0. } - if w.address.is_some() { 146. } else { 0. }).max(150.);
-    let mut list = col()
-        .key("words-transcript")
-        .fill(k.page)
-        .border(1., k.line)
-        .radius(6.)
-        .min_h(0.)
-        .child(k.label("Recognized text", k.soft, 12., 600.).role("heading").px(16.).pt(10.).pb(4.))
-        .child(lines(w, page, k));
+    let height = (height - 117.).max(150.);
+    let mut list = col().key("words-transcript").fill(k.page).border(1., k.line).radius(6.).min_h(0.);
+    if !items(page, "lines").is_empty() {
+        list = list.child(k.label("Recognized text", k.soft, 12., 600.).role("heading").px(16.).pt(10.).pb(4.));
+    }
+    list = list.child(lines(w, page, k));
     if stacked {
         let picture_height = (height * 0.55).max(100.);
         panel.child(

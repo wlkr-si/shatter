@@ -268,7 +268,8 @@ pub fn words_view(request: str) -> str needs { World } {
         page = try { keep_word_page(WordRevision { dir: dir.clone(), stamp: stamp.clone() }, page, shatter.put_text(request, "word_options", options))? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
         if !shatter.text(page, "code").is_empty() { return page }
     }
-    let result = shatter.put_text(shatter.put_text(shatter.put_text(page, "id", id), "path", path), "directory", if stamp.is_empty() { "" } else { (stamp.split(":").get(0) ?? "") })
+    let public = shatter.put(page, "original_lines", "null")
+    let result = shatter.put_text(shatter.put_text(shatter.put_text(public, "id", id), "path", path), "directory", if stamp.is_empty() { "" } else { (stamp.split(":").get(0) ?? "") })
     let result = shatter.put(result, "auto_copy", setting_value("text_auto_copy").encode())
     let result = shatter.put(result, "can_search", std.json.encode(!(setting_value("text_search_url").as_str() ?? "").is_empty()))
     shatter.put(result, "can_translate", std.json.encode(!(setting_value("text_translate_url").as_str() ?? "").is_empty()))
@@ -329,20 +330,35 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
         return words_clipboard(request, text)
     }
     let row = shatter.field(request, "line").as_u64() ?? 0
+    let restore = shatter.field(request, "restore")
     let value = shatter.field(request, "text")
     let replacement = (value.as_str() ?? "").trim()
-    if !value.is_str() || replacement.len() > 8192 || replacement.contains("\r") || replacement.contains("\n") || replacement.contains("\0") {
+    if !restore.is_null() && !restore.is_bool() { return shatter.refuse("usage", "Set restore to true or false.") }
+    let undo = restore.as_bool() ?? false
+    if undo && !value.is_null() { return shatter.refuse("usage", "Choose a correction or restore the reading.") }
+    if !undo && (!value.is_str() || replacement.len() > 8192 || replacement.contains("\r") || replacement.contains("\n") || replacement.contains("\0")) {
         return shatter.refuse("usage", "Enter one line of up to 8192 bytes.")
     }
     if row == 0 || row > count { return shatter.refuse("not-found", "Choose a line number from text view.") }
-    let same = words_line(page, row) == replacement
+    let line_key = "$row"
+    let originals = shatter.field(page, "original_lines").encode()
+    let before = shatter.field(originals, line_key)
+    let effective_restore = undo || (before.is_object() && shatter.text(before.encode(), "text") == replacement)
+    let same = if effective_restore { before.is_null() } else { words_line(page, row) == replacement }
     if dry || same { return "{\"dry\":$dry,\"changed\":false,\"line\":$row,\"reading\":${shatter.quote(reading_identity(file))}}" }
-    let corrected = shatter.correct_line(page, row, replacement)
+    let original: Option<shatter.ReadLine> = if effective_restore {
+        let .Ok(prior) = try std.json.decode<shatter.ReadLine>(before.encode()) else { return shatter.refuse("failed", "The original line could not be read.") }
+        .Some(prior)
+    } else { .None }
+    let corrected = shatter.correct_line(page, row, replacement, original)
     if !shatter.text(corrected, "code").is_empty() { return corrected }
     let next = shatter.put_text(shatter.put(corrected, "corrected", "true"), "indexed", stamp)
     let next = shatter.put(next, "codes", shatter.field(page, "codes").encode())
-    if next.len() > 8_380_000 { return shatter.refuse("refused", "Choose a shorter correction.") }
-    std.sys.Fs.write_atomic(file, next)?
+    let prior = if before.is_null() { shatter.field(page, "lines").at(row - 1) ?? .Null } else { before.clone() }
+    let saved = shatter.put(originals, line_key, if effective_restore { "null" } else { prior.encode() })
+    let stored = shatter.put(next, "original_lines", saved)
+    if stored.len() > 8_380_000 { return shatter.refuse("refused", "Choose a shorter correction.") }
+    std.sys.Fs.write_atomic(file, stored)?
     size_change(["captures/$id"])
     shatter.put_text(shatter.put(next, "changed", "true"), "reading", reading_identity(file))
 }

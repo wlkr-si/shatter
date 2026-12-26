@@ -81,10 +81,11 @@ priv fn words_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let req = "{\"ask\":\"text.$action\",\"id\":${shatter.quote(args[2])},\"dry\":$dry}"
     let i: u64 = 3
     if action == "correct" {
-        if args.len() < 5 { return usage("Use text correct ID LINE TEXT.") }
+        if args.len() < 5 { return usage("Use text correct ID LINE TEXT or text correct ID LINE --restore.") }
         let line = std.num.parse_u64(args[3]) ?? 0
         if line == 0 { return usage("Give a positive line number.") }
-        req = shatter.put(shatter.put_text(req, "text", args[4]), "line", "$line")
+        req = shatter.put(req, "line", "$line")
+        req = if args[4] == "--restore" { shatter.put(req, "restore", "true") } else { shatter.put_text(req, "text", args[4]) }
         i = 5
     }
     while i < args.len() {

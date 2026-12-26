@@ -20,6 +20,7 @@ pub struct ReadLine {
     pub text: str
     pub confidence: f64
     pub words: Vec<ReadWord>
+    pub corrected: bool = false
 }
 
 @derive(std.Json)
@@ -457,17 +458,18 @@ pub fn text_address(template: str, value: str) -> str {
     template.replace("{query}", escaped.to_str() ?? "")
 }
 
-pub fn correct_line(raw: str, row: u64, replacement: str) -> str {
+pub fn correct_line(raw: str, row: u64, replacement: str, original: Option<ReadLine>) -> str {
     let .Ok(page) = try std.json.decode<Reading>(raw) else { return refuse("failed", "The reading could not be opened.") }
     if row == 0 || row > page.lines.len() { return refuse("not-found", "Choose a line number from text view.") }
     let lines: Vec<ReadLine> = []
     for i in 0..page.lines.len() {
         let line = page.lines[i]
-        if i + 1 == row && line.text != replacement {
+        if i + 1 == row {
+            if original is .Some(restored) { lines.push(restored.clone()); continue }
             let words: Vec<ReadWord> = if replacement.is_empty() { [] } else {
                 [ReadWord { text: replacement.clone(), x: line.x, y: line.y, w: line.w, h: line.h, confidence: line.confidence }]
             }
-            lines.push(ReadLine { text: replacement.clone(), x: line.x, y: line.y, w: line.w, h: line.h, confidence: line.confidence, words })
+            lines.push(ReadLine { text: replacement.clone(), x: line.x, y: line.y, w: line.w, h: line.h, confidence: line.confidence, words, corrected: true })
         } else { lines.push(line.clone()) }
     }
     reading_order(std.json.encode(Reading { w: page.w, h: page.h, text: "", lines, recognition: page.recognition.clone() }))

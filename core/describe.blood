@@ -73,6 +73,7 @@ pub fn commands() -> Vec<Command> {
         entry("history search QUERY [--limit N]", "history.search", "Rank words in names, apps, titles, tags, IDs, sources, text and codes. Use * or ? in name:, title: and app:. Filter by kind:, tag:, today, yesterday, last week or YYYY-MM-DD", false),
         entry("history stats [QUERY] [--out FILE.png]", "history.stats", "Count visible history by kind, source, app and tag, excluding trash. Optionally save a PNG with the top eight in each group", true),
         entry("history show ID [--original]", "history.show", "Read the capture record. Request --original for private source metadata", false),
+        entry("history complete PREFIX", "history.complete", "Suggest visible tags, apps and names as search filters", false),
         entry("history folder DIR", "history.folder", "Import visible pictures in one local folder. Check with --dry-run first. Failed positions start at one", true),
         entry("history progress", "history.progress", "Read the active folder import count and total", false),
         entry("history edit ID [--title TEXT] [--source TEXT] [--notes TEXT]", "history.edit", "Change library metadata. Original titles stay private after an edit", true),

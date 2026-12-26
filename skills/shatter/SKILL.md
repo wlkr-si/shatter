@@ -22,6 +22,8 @@ shatter import FILE
 shatter history folder DIR --dry-run
 shatter history folder DIR
 shatter history progress
+shatter history complete PREFIX
+shatter settings set library_on_top true
 shatter history edit ID --title TITLE --source SOURCE --notes NOTES
 shatter history rename ID COPY.png
 shatter history links ID ID --pasteboard NAME

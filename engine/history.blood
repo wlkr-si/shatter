@@ -147,6 +147,7 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
     let captures = "${home()}/captures"
     let trash = "${home()}/trash"
     let folder = if name == "trash" || name == "restore" { trash.clone() } else { captures.clone() }
+    if name == "history.complete" { return completions(captures, shatter.text(request, "query")) }
     if name == "history.rename" { return rename_saved(request)? }
     if name == "history.links" { return copy_links(request)? }
     if name == "history.stats" {
@@ -315,4 +316,35 @@ priv fn copy_links(request: str) -> str needs { World } fails { std.sys.IoError 
     if !board.is_null() { copy = shatter.put(copy, "pasteboard", board.encode()) }
     let reply = picture(copy)
     shatter.put(shatter.put(reply, "count", "${lines.len()}"), "skipped", "${ids.len() - links.len()}")
+}
+
+priv fn completions(folder: str, raw: str) -> str needs { World } {
+    let prefix = std.text.lower(raw.trim())
+    let field = ""
+    for key in ["app", "name", "tag"] {
+        if prefix.starts_with("$key:") {
+            field = key.clone()
+            prefix = prefix[key.len()+1..].trim()
+            break
+        }
+    }
+    if prefix.is_empty() || prefix.contains("\"") { return r#"{"items":[]}"# }
+    let found = search_records(folder, prefix, 100)
+    if !shatter.text(found, "code").is_empty() { return found }
+    let suggestions: Vec<str> = []
+    let items = shatter.field(found, "items")
+    for i in 0..items.len() {
+        let item = (items.at(i) ?? .Null).encode()
+        for key in ["tag", "app", "name"] {
+            if !field.is_empty() && key != field { continue }
+            let values: Vec<str> = if key == "tag" { std.json.decode<Vec<str>>(shatter.field(item, "tags").encode()) ?? [] } else { [shatter.text(item, key)] }
+            for value in values {
+                if value.contains("\"") || value.len() > 512 || !std.text.lower(value).starts_with(prefix) { continue }
+                let filter = "$key:\"${value}\""
+                if !suggestions.contains(filter) && suggestions.len() < 6 { suggestions.push(filter) }
+            }
+        }
+        if suggestions.len() == 6 { break }
+    }
+    shatter.mark_outside("history.search", "{\"items\":${std.json.encode(suggestions)}}")
 }

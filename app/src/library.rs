@@ -18,6 +18,19 @@ use std::{
 };
 use ui::{glyph, scroll};
 
+thread_local! {
+    static LEVEL: RefCell<(Option<rune::WindowHandle>, bool)> = const { RefCell::new((None, false)) };
+}
+
+pub fn attach(window: &rune::WindowHandle) {
+    LEVEL.with_borrow_mut(|(handle, top)| {
+        *handle = Some(window.clone());
+        if *top {
+            window.set_always_on_top(true)
+        }
+    });
+}
+
 struct Item {
     id: Arc<str>,
     meta: Value,
@@ -84,6 +97,7 @@ impl Preview {
 }
 type Grid = Rc<Vec<(usize, usize, bool)>>;
 pub struct Library {
+    prefs: Value,
     viewer: Option<viewer::Viewer>,
     viewer_ticket: u64,
     pub denied: bool,
@@ -122,6 +136,7 @@ impl Library {
     }
     pub fn new() -> Self {
         Self {
+            prefs: json!({}),
             viewer: None,
             viewer_ticket: 0,
             denied: false,
@@ -400,7 +415,8 @@ pub fn watch(handle: AppHandle<Window>) {
         if let Some(watcher) = &mut watcher {
             let _ = watcher.watch(&dir, RecursiveMode::Recursive);
         }
-        let modified = || [&dir, &edits, &uploads].map(|path| stamp(path));
+        let settings = root.join("settings.json");
+        let modified = || [&dir, &edits, &uploads, &settings].map(|path| stamp(path));
         let mut last = modified();
         let mut resident = stamp(&socket);
         let clock = || {
@@ -418,11 +434,15 @@ pub fn watch(handle: AppHandle<Window>) {
             let now = clock();
             if rescanned || text_changed || restarted || next != last || time != now {
                 let changed = rescanned || next[..2] != last[..2];
+                let preferences = next[3] != last[3];
                 let shared = next[2] != last[2];
                 last = next;
                 let date_changed = (time.1, time.2) != (now.1, now.2);
                 time = now;
                 handle.update(move |s, _| {
+                    if preferences {
+                        s.library_preferences();
+                    }
                     if s.page == "Library" {
                         if restarted {
                             s.library();
@@ -448,18 +468,31 @@ pub fn watch(handle: AppHandle<Window>) {
 }
 
 impl Window {
-    pub fn library(&mut self) {
+    fn library_preferences(&mut self) {
         self.run_quietly(
-            || {
-                let denied = ask(json!({"ask":"screen.permission"}))?["granted"] == false;
-                let hotkey = ask(json!({"ask":"settings.get","key":"hotkey_region"}))?;
-                Ok((denied, field(&hotkey, "value").to_owned()))
-            },
-            |s, (denied, hotkey)| {
-                s.library.denied = denied;
-                s.library.shortcut = hotkey
+            || ask(json!({"ask":"settings.list"})),
+            |s, reply| {
+                let mut prefs = json!({});
+                for item in rows(&reply, "settings") {
+                    prefs[field(&item, "key")] = item["value"].clone();
+                }
+                LEVEL.with_borrow_mut(|(handle, top)| {
+                    let on = prefs["library_on_top"] == true;
+                    if *top != on
+                        && let Some(window) = handle
+                    {
+                        window.set_always_on_top(on)
+                    }
+                    *top = on;
+                });
+                s.library.shortcut = field(&prefs, "hotkey_region").into();
+                s.library.prefs = prefs;
             },
         );
+    }
+    pub fn library(&mut self) {
+        self.library_preferences();
+        self.run_quietly(|| ask(json!({"ask":"screen.permission"})), |s, reply| s.library.denied = reply["granted"] == false);
         self.search();
         self.shared()
     }
@@ -617,20 +650,15 @@ fn source(kind: &str) -> String {
 }
 
 fn details(k: Look, v: &Value) -> El {
-    let panel = col()
-        .w(212.)
-        .min_w(212.)
-        .grow(0.)
-        .gap(12.)
-        .px(16.)
-        .py(12.)
-        .child(row().w_full().center_y().justify_between().child(k.label("Details", k.ink, 14., 600.)).child(glyph(
+    let panel = col().w(212.).min_w(212.).grow(0.).gap(12.).px(16.).py(12.).child(
+        row().w_full().center_y().justify_between().child(k.label("Details", k.ink, 14., 600.)).child(glyph(
             k,
             "close-details",
             "Close details",
             &icons::X,
             |s, _| s.library.details = false,
-        )));
+        )),
+    );
     let action = if v["kind"] == "video" {
         let id = field(v, "id").to_owned();
         button(k, "save-video", "Save", true, move |s, _| {
@@ -1048,7 +1076,16 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     ));
     let mut page = col().key("library").grow(1.).min_h(0.).w_full();
     if k.scale > 1.35 && width < 1000. {
-        page = page.child(row().w_full().px(24.).h(56.).center_y().justify_between().child(heading).child(row().gap(8.).center_y().child(viewer::button_open(k, true)).child(search)));
+        page = page.child(
+            row()
+                .w_full()
+                .px(24.)
+                .h(56.)
+                .center_y()
+                .justify_between()
+                .child(heading)
+                .child(row().gap(8.).center_y().child(viewer::button_open(k, true)).child(search)),
+        );
         let filter = filters(l, k, width);
         if l.choices.iter().any(|choices| choices.len() > 1) || !l.choices[2].is_empty() {
             page = page.child(row().px(24.).pb(8.).child(filter))

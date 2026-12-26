@@ -318,6 +318,7 @@ fn main() {
     .args(args)
     .titlebar(Titlebar::new(52.))
     .settle_ready(std::time::Duration::from_secs(2), |s| s.pending == 0 && s.library.ready())
+    .on_window(library::attach)
     .open_inactive()
     .on_close_request(|s, _| {
         if let Some((handle, _)) = &s.worker {

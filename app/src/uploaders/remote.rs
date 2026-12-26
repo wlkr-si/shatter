@@ -282,7 +282,7 @@ pub(super) fn menu(k: Look, id: &str) -> El {
 
 pub(super) fn protocol(k: Look, p: &Profile) -> El {
     let mut choice = row().gap(6.).center_y().child(k.label("Connection", k.ink, 14., 400.).w(164. * k.scale.min(1.5)));
-    for (kind, label) in [("ftps", "FTPS"), ("ftp", "FTP is not private")] {
+    for (kind, label) in [("ftps", "FTPS"), ("ftp", "FTP")] {
         choice = choice.child(
             button(k, &format!("protocol-{kind}"), label, kind == p.kind, move |s, _| {
                 if let Some(profile) = &mut s.uploaders.profile {
@@ -292,24 +292,30 @@ pub(super) fn protocol(k: Look, p: &Profile) -> El {
             .a11y_selected(kind == p.kind),
         )
     }
-    let option = "Server prevents replacement on rename";
-    let check = ui::control(k, "storage-no-overwrite", option, |s, _| {
+    if p.kind == "ftp" {
+        choice = choice.child(rune::icon(&WARNING, 15.).color(k.soft).ml(6.)).child(k.label("FTP is not private", k.soft, 13., 500.).role("status"));
+    }
+    let option = "Server refuses to overwrite";
+    let on = p.no_overwrite;
+    let toggle = ui::control(k, "storage-no-overwrite", option, |s, _| {
         if let Some(profile) = &mut s.uploaders.profile {
             profile.no_overwrite ^= true
         }
     })
-    .role("checkbox")
-    .checked(p.no_overwrite)
-    .gap(8.)
+    .role("switch")
+    .checked(on)
+    .w(38.)
     .child(
-        row().size(16., 16.).center().radius(4.).border(1., k.soft).child(rune::icon(&icons::CHECK, 14.).color(k.focus).opacity(if p.no_overwrite {
-            1.
-        } else {
-            0.
-        })),
-    )
-    .child(k.label(option, k.ink, 13., 400.));
-    col().gap(8.).child(choice).child(check)
+        row()
+            .size(34., 20.)
+            .radius(10.)
+            .center_y()
+            .pl(if on { 16. } else { 2. })
+            .fill(if on { k.focus } else { k.soft.alpha(0.5) })
+            .child(rune::el().size(16., 16.).radius(8.).fill(if on { k.page } else { rune::Color::WHITE })),
+    );
+    let setting = row().center_y().gap(10.).child(k.label(option, k.ink, 14., 400.).w(160. * k.scale.min(1.5)).wrap().shrink_by(0.)).child(toggle);
+    col().gap(10.).child(choice).child(setting)
 }
 
 fn header(b: &Browser, k: Look) -> El {

@@ -36,7 +36,8 @@ priv fn receive(fd: std.os.Fd, patience: u64, cancelled: || -> bool) -> str need
             }
         }
         if b.len() > LIMIT { return shatter.refuse("usage", "Keep JSON below 8 MiB.") }
-        if n == 0 || b.view_of()[b.len() - 1] == '\n' { break }
+        if n == 0 { return "" }
+        if b.view_of()[b.len() - 1] == '\n' { break }
     }
     b.to_str() ?? ""
 }
@@ -47,16 +48,16 @@ pub fn talk(path: str, request: str, patience: u64) -> str needs { std.sys.Unix,
 
 pub fn talk_client(path: str, request: str, patience: u64, cancelled: || -> bool) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
     if cancelled() { return shatter.refuse("refused", "The request was cancelled.") }
+    let .Ok(fd) = try std.sys.Unix.connect(path) else { return shatter.refuse("not-running", "Start Shatter with shatter up.") }
+    defer std.sys.Net.close_quiet(move fd)
     try {
-        let fd = std.sys.Unix.connect(path)?
-        defer std.sys.Net.close_quiet(move fd)
         std.sys.Net.set_nonblocking(fd, true)?
         if !send(fd, request)? { return shatter.refuse("timeout", "Shatter did not read the request.") }
         let reply = receive(fd, patience, cancelled)?.trim()
-        if reply.is_empty() { return shatter.refuse("failed", "The resident closed the connection.") }
+        if !shatter.parse_json(reply).is_object() { return shatter.refuse("failed", "Incomplete reply from Shatter. Check status before retrying.") }
         reply
     } catch {
-        std.sys.IoError { .. } => shatter.refuse("not-running", "Start Shatter with shatter up."),
+        std.sys.IoError { .. } => shatter.refuse("failed", "Lost the connection to Shatter. Check status before retrying."),
     }
 }
 

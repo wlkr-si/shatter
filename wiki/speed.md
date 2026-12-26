@@ -375,3 +375,42 @@ The inspector now waits for the window's ready key and idle together. Offscreen 
 | Tools | 668 → 505 | 670 → 522 |
 
 Three more opens each of Library and Editor in each theme with the example dashboard also matched within each group. A changing clock, a playing movie or different library data can still produce different pictures. Visible opening time needs an installed check.
+
+## Opening the window offscreen (#75)
+
+December 26, shared M1 Max. In `sample PID 1 1`, 206 of 223 samples in `__open` were on the Library worker. The final sample found one in the whole helper. The grid was opening every original PNG and WebP to check for animation. Now it checks the header once when needed, keeps the first request through the initial focus event, reads the next page while checking this one and starts the first 16 thumbnails before layout. The last two changes brought a 5,000-item open from 163 to 136 ms and made the pictures after Escape consistent.
+
+### Release medians
+
+20 runs per case, `b2432a5` → the new startup path, with other work landing on main. A cold open starts a fresh helper with normal filesystem caches. A warm return clicks Library from Workflows in that same process.
+
+| Library | Cold ready / key, ms | Cold through PNG, ms | Warm ready / key, ms | Open MiB before PNG |
+| --- | ---: | ---: | ---: | ---: |
+| Empty | 41 / 42 → 35 / 36 | 68 → 62 | 137 / 138 → 137 / 138 | 38.7 → 27.8 |
+| 5,000 | 366 / 370 → 129 / 133 | 457 → 212 | 326 / 330 → 137 / 139 | 85.0 → 94.2 |
+
+Both met 300 ms cold. Clicking a tab missed 100 ms warm even when empty. Command–1 through Command–5 now skip offscreen transitions like clicks. Keyboard returns clocked 4 / 5 ms empty and 90 / 92 ms at 5,000. Live motion stays on.
+
+Use a separate development home with the release resident running. Import the dashboard example once and hard-link copies of the picture and thumbnail into 4,999 more records with different IDs and paths, text indexing off. Start the signed release helper with `--inspect-socket SOCKET --realtime --size 1120x760 --scale 2 --theme light --tool-pasteboard shatter-75`. Time from spawn through `hello`, `wait` for `window-ready` and idle, then the reply to Escape. Read `proc_pid_rusage`, the tree and PNG. Click Editor, Workflows and Library, repeat the key, quit and wait for exit. These times exclude Launch Services and visible presentation.
+
+In three instrumented 5,000-item runs before the changes, launch to Rust main took 14.3 ms, fonts 0.13 and the first settings request 2.5. From setup end to adapter took 28.1, device another 1.8, renderer and shader setup through socket creation another 6.1. Overlapping that work, initial and repeated permission calls took 0.7, history 118.9 and shared IDs 1.9. From the last records to updating took 227.9, dates and filters 6.2 and layout through first tiles 15.7. The view draws compiled-in SVG icons.
+
+### What stayed out
+
+A temporary release build alternated old and new settings in blocks of five, 20 opens each. At 5,000, skipping only the second focus load or only the header reads took 343 or 181 ms respectively (seven extra runs each). Together they took cold opens from 363 to 159 ms.
+
+In those 20 pairs, hide after PNG output, confirm hidden, wait 180 ms, refresh and show without activation. Empty reopen to ready / key took 8.5 / 8.8 → 8.7 / 9.1 ms. At 5,000 it took 324 / 329 → 154 / 159 ms. Hidden cost 63 MiB empty and 112 MiB at 5,000. After the 5K editor it kept 219 MiB even after two seconds (three runs). Closing still exits the helper, releasing its memory. The resident is separate.
+
+### Opening a page directly
+
+Read the theme first and show the requested page once its requests finish. Editor loads the ordered captures for navigation. Other named pages skip Library. At 5,000, `shot FILE --theme light --tree --pasteboard shatter-75` with and without `--page PAGE` gave these median ms including exit (three before with timing marks, 20 after).
+
+| Default | Library | Editor | Settings | Workflows | Uploaders | Tools |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 594 → 268 | 972 → 281 | 734 → 234 | 955 → 240 | 653 → 86 | 640 → 92 | 920 → 104 |
+
+On a single 5120 × 2880 import, the Editor tab took 137 → 125 ms (20 each). Preparing the picture between revision checks accounted for 64 of 79 ms in the original loading view. Direct `shot --page editor` took 296 → 216 ms (six then 20). The helper was ready at 138 ms and answered Left at 141 ms with 267 MiB open (20). In eight alternating pairs, omitting a second Library visit before pressing Details and Editor took 1,367 → 1,186 ms. Opening Workflows directly took 352 → 94 ms. Those mimic navigation to a named capture and a prompt offscreen.
+
+Across 952 `shot` runs, each of 32 groups had one PNG hash and one outline hash. Groups covered both themes and all pages including default at both library sizes, plus Library and Editor on the 5K file. One Library shot with the 5K file took 14.08 s, finishing at the minute refresh after the requests had returned. That stall did not recur in 660 isolated inspector launches. If only images are still pending, the offscreen view now schedules another readiness check in 16 ms. In 160 more shots of that Library, the maximum was 433 ms and each theme had one PNG and one outline. The original trigger remains uncertain.
+
+The signed helper was 37,255,920 bytes with thin LTO, four codegen units, abort on panic and stripping. Kept Rune's tooling for the inspector and headless renderer, including the shared shaders. The trace pointed to file reads, so no feature cuts or alternate compiler profiles. Check visible launch, the first real keystroke, refocusing, named-capture selection, workflow prompts and motion with the installed build.

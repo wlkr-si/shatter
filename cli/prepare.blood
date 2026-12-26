@@ -12,6 +12,7 @@ pub fn prepare_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--redact" => "redact",
             "--arrow" => "arrow",
             "--step" => "step",
+            "--match" => "match",
             "--out" => "out",
             _ => return usage("Unknown prepare option $option. See shatter describe prepare."),
         }
@@ -26,7 +27,13 @@ pub fn prepare_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         if i >= args.len() || args[i].starts_with("--") || args[i].trim().is_empty() { return usage("Give $option a value.") }
         let value = if key == "path" || key == "out" { absolute(args[i]) } else { args[i].clone() }
-        request = shatter.put_text(request, key, value)
+        if key == "match" && value != "all" {
+            let n = std.num.parse_u64(value) ?? 0
+            if n == 0 { return usage("Choose a positive whole match number or all.") }
+            request = shatter.put(request, key, "$n")
+        } else {
+            request = shatter.put_text(request, key, value)
+        }
         i += 1
     }
     ask(request)

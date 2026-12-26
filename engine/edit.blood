@@ -20,29 +20,18 @@ priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: 
     shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${shatter.draw_document(doc)},$fields}", options))
 }
 
-priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture) -> str needs { World } fails { shatter.EditError } {
-    let counts = ""
-    let targeted = doc.marks.any { mark => mark.contains("on") }
-    if targeted {
-        let pattern = doc.marks.any { mark => !((mark.get("on") ?? .Null).get("pattern") ?? .Null).is_null() }
-        let input = "{\"path\":${shatter.quote(item.original)},\"accurate\":$pattern}"
+priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
+    let report = shatter.EditPlacement {}
+    if (doc.marks.any { mark => mark.contains("on") }) {
+        let input = "{\"path\":${shatter.quote(item.original)},\"accurate\":true}"
         let raw = shatter.native.call("text.read", input)
         if !shatter.text(raw, "error").is_empty() {
             fail shatter.EditError { code: shatter.text(raw, "code"), message: shatter.text(raw, "error") }
         }
-        counts = try { shatter.edit_place(mut doc, raw)? } catch {
-            shatter.EditError { code, message, wanted, counts } => {
-                if code != "not-found" || pattern { fail shatter.EditError { code, message, wanted, counts } }
-                let accurate = shatter.native.call("text.read", shatter.put(input, "accurate", "true"))
-                if !shatter.text(accurate, "error").is_empty() {
-                    fail shatter.EditError { code: shatter.text(accurate, "code"), message: shatter.text(accurate, "error") }
-                }
-                shatter.edit_place(mut doc, accurate)?
-            },
-        }
+        report = shatter.edit_place(mut doc, raw)?
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
-    counts
+    report
 }
 
 priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode) -> str needs { World } fails { std.sys.IoError } {
@@ -105,7 +94,7 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     defer { std.sys.Fs.remove(stage) ?? () }
     let from_animation = (format == "webp" || format == "apng") &&
         (item.original.ends_with(".gif") || item.original.ends_with(".webp") || item.original.ends_with(".png")) &&
-        doc.marks.is_empty() && doc.effects.is_empty() && doc.crop.is_none() && doc.backdrop.is_none() && doc.preserve_alpha.is_none()
+        doc.marks.is_empty() && doc.effects.is_empty() && doc.crop.is_none() && doc.backdrop.is_none() && doc.preserve_alpha.is_none() && doc.outset.is_none()
     let result = if from_animation {
         let paths = "\"path\":${shatter.quote(item.original)},\"out\":${shatter.quote(stage)}"
         shatter.native.call("image.convert", picture_encoding("{$paths,\"quality\":$quality,\"exclusive\":true}", request))
@@ -197,7 +186,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     let doc = if saved.is_empty() { shatter.EditDocument {} } else { shatter.edit_decode(saved)? }
     if render {
         if preview {
-            if !shatter.flag(request, "original") && (!doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some()) {
+            if !shatter.flag(request, "original") && (!doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some() || doc.outset.is_some()) {
                 return shatter.refuse("refused", "Render the saved edit or use render --edit with --original to replace it in a preview.")
             }
             doc = shatter.edit_decode(std.json.encode(shatter.field(request, "edit")))?
@@ -213,7 +202,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         let problem = edit_assets(mut doc, dir, .Render)?
         if !problem.is_empty() { return problem }
         let result = edit_output(item, dir, request, doc, saved)?
-        let edited = !doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some()
+        let edited = !doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some() || doc.outset.is_some()
         let answer = shatter.put(result, "edited", "$edited")
         if shatter.edit_redacted(doc) { answer = shatter.put(answer, "redacted", "true") }
         if shatter.text(request, "out").is_empty() { return answer }
@@ -221,7 +210,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     let before = std.json.encode(doc)
-    let counts = ""
+    let report = shatter.EditPlacement {}
     if action != "show" {
         if action == "effects" {
             let .Ok(added) = try std.json.decode<Vec<Map<str, std.json.Value>>>(std.json.encode(shatter.field(request, "effects"))) else {
@@ -231,13 +220,13 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         } else {
             shatter.edit_action(mut doc, mut history, action, request)?
         }
-        counts = prepare_edit(mut doc, mut history, item)?
+        report = prepare_edit(mut doc, mut history, item)?
         let problem = edit_assets(mut doc, dir, if dry { .Check } else { .Save })?
         if !problem.is_empty() { return problem }
     }
     let after = std.json.encode(doc)
     let changed = !dry && before != after
-    let empty = doc.marks.is_empty() && doc.crop.is_none() && doc.effects.is_empty() && doc.backdrop.is_none()
+    let empty = doc.marks.is_empty() && doc.crop.is_none() && doc.effects.is_empty() && doc.backdrop.is_none() && doc.outset.is_none()
     let target = if empty { item.original.clone() } else { "$dir/render.png" }
     if changed {
         shatter.edit_remember(mut history, action, before)
@@ -255,7 +244,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     }
     let reply = "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edited\":${!empty},\"edit\":$after,\"next\":${history.next},\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
     if shatter.edit_redacted(doc) { reply = shatter.put(reply, "redacted", "true") }
-    if counts.is_empty() { reply } else { shatter.put(reply, "counts", counts) }
+    shatter.placement_reply(reply, report)
 }
 
 pub fn edit(request: str) -> str needs { World } {

@@ -566,16 +566,25 @@ static NSData *Snapshot(CGContextRef c) {
   return [NSData dataWithBytes:CGBitmapContextGetData(c) length:CGBitmapContextGetBytesPerRow(c) * CGBitmapContextGetHeight(c)];
 }
 
-static void PreserveAlpha(CGContextRef c, NSData *original) {
+static void PreserveAlphaRegion(CGContextRef c, NSData *original, size_t w, size_t h, size_t left, size_t top) {
   uint8_t *pixels = CGBitmapContextGetData(c);
   const uint8_t *base = original.bytes;
-  for (NSUInteger a = 3; a < original.length; a += 4) {
-    unsigned alpha = pixels[a], limit = base[a];
-    if (alpha <= limit) continue;
-    for (NSUInteger channel = a-3; channel < a; channel++)
-      pixels[channel] = (pixels[channel]*limit+alpha/2)/alpha;
-    pixels[a] = limit;
+  size_t stride = CGBitmapContextGetBytesPerRow(c);
+  for (size_t y = 0; y < h; y++) {
+    uint8_t *row = pixels + (y + top) * stride + left * 4;
+    const uint8_t *source = base + y * w * 4;
+    for (size_t a = 3; a < w * 4; a += 4) {
+      unsigned alpha = row[a], limit = source[a];
+      if (alpha <= limit) continue;
+      for (size_t channel = a - 3; channel < a; channel++)
+        row[channel] = (row[channel] * limit + alpha / 2) / alpha;
+      row[a] = limit;
+    }
   }
+}
+
+static void PreserveAlpha(CGContextRef c, NSData *original) {
+  PreserveAlphaRegion(c, original, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c), 0, 0);
 }
 
 CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha) {
@@ -866,22 +875,38 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
       [layers addObject:layer];
     }
   }
+  NSDictionary *outset = edit[@"outset"];
+  size_t left = [outset[@"left"] unsignedIntegerValue], top = [outset[@"top"] unsignedIntegerValue];
+  size_t width = w + left + [outset[@"right"] unsignedIntegerValue];
+  size_t height = h + top + [outset[@"bottom"] unsignedIntegerValue];
+  BOOL expanded = width != w || height != h;
   NSUInteger common = 0;
   while (common < MIN(layers.count, previous.count) && [previous[common] isEqual:layers[common]]) common++;
   NSUInteger target = layers.count ? MIN(layers.count - 1, common) : 0;
   if (!previous.count) target = layers.count ? layers.count - 1 : 0;
-  if (base.length > 96 * 1024 * 1024) target = 0;
-  BOOL reuse = prefix && common >= depth && target >= depth;
+  if (expanded || base.length > 96 * 1024 * 1024) target = 0;
+  BOOL reuse = !expanded && prefix && common >= depth && target >= depth;
   NSUInteger start = reuse ? depth : 0;
   CGContextRef c = spare;
   spare = NULL;
-  if (c && (CGBitmapContextGetWidth(c) != w || CGBitmapContextGetHeight(c) != h)) {
+  if (c && (CGBitmapContextGetWidth(c) != width || CGBitmapContextGetHeight(c) != height)) {
     CGContextRelease(c);
     c = NULL;
   }
-  if (!c) c = Canvas(w, h);
-  if (!c) return NULL;
-  memcpy(CGBitmapContextGetData(c), (reuse ? prefix : base).bytes, base.length);
+  if (!c) c = Canvas(width, height);
+  if (!c) {
+    *error = ShatterRefusal(@"refused", @"The composite is too large.");
+    return NULL;
+  }
+  if (expanded) {
+    CGContextClearRect(c, CGRectMake(0, 0, width, height));
+    uint8_t *dest = CGBitmapContextGetData(c);
+    const uint8_t *source = base.bytes;
+    for (size_t y = 0; y < h; y++)
+      memcpy(dest + ((y + top) * width + left) * 4, source + y * w * 4, w * 4);
+  } else {
+    memcpy(CGBitmapContextGetData(c), (reuse ? prefix : base).bytes, base.length);
+  }
   CGFloat unit = MAX(2, round(MIN(w, h) / 200.0));
   [NSGraphicsContext saveGraphicsState];
   NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
@@ -898,10 +923,12 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
       if (!ok) break;
     }
     if (ok) {
-      previous = layers;
-      prefix = next;
-      depth = target;
-      if (layers.count && [edit[@"preserve_alpha"] boolValue]) PreserveAlpha(c,base);
+      if (!expanded) {
+        previous = layers;
+        prefix = next;
+        depth = target;
+      }
+      if (layers.count && [edit[@"preserve_alpha"] boolValue]) PreserveAlphaRegion(c, base, w, h, left, top);
     }
     return ok ? CGContextRetain(c) : NULL;
   } @finally {
@@ -1019,6 +1046,13 @@ static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
     NSString *bad = BadGeometry(edit[key],[key isEqual:@"backdrop"]);
     if (bad) return [NSString stringWithFormat:@"Invalid %@ field %@.",key,bad];
   }
+  NSDictionary *outset = edit[@"outset"];
+  if (outset && ![outset isKindOfClass:NSDictionary.class]) return @"Give a canvas margin object.";
+  for (NSString *key in outset) {
+    if (![@[@"left", @"top", @"right", @"bottom"] containsObject:key] ||
+        !InRange(outset[key], 0, 8192) || [outset[key] doubleValue] != floor([outset[key] doubleValue]))
+      return @"Keep each canvas margin within 8192 whole pixels.";
+  }
   if (input[@"quality"] && !InRange(input[@"quality"],0,100)) return @"Choose a quality from 0 to 100.";
   return nil;
 }
@@ -1128,7 +1162,7 @@ static NSDictionary *Render(NSDictionary *input, ShatterError error) {
       [path.lastPathComponent hasPrefix:@"original."] && [path.stringByDeletingLastPathComponent isEqual:out.stringByDeletingLastPathComponent]) {
     @synchronized (lock) {
       ok = WriteFrame(out, bytes);
-      if (!spare && !edit[@"crop"] && !edit[@"backdrop"] && ![edit[@"effects"] count] && bytes.length <= 96 * 1024 * 1024) spare = CGContextRetain(c);
+      if (!spare && !edit[@"crop"] && !edit[@"outset"] && !edit[@"backdrop"] && ![edit[@"effects"] count] && bytes.length <= 96 * 1024 * 1024) spare = CGContextRetain(c);
     }
   } else {
     NSError *cause = nil;

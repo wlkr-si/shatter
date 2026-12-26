@@ -1,0 +1,443 @@
+namespace shatter
+
+@derive(Copy)
+priv struct MarkPoint { x: f64, y: f64 }
+
+@derive(Copy)
+priv struct MarkBox { left: f64, top: f64, right: f64, bottom: f64 }
+
+@derive(Copy)
+priv struct MarkSide { x: f64, y: f64 }
+
+priv struct Placement {
+    frame: MarkBox
+    limit: MarkBox
+    unit: f64
+    span: f64
+    words: Vec<MarkBox>
+    ink: Vec<MarkBox> = []
+}
+
+priv fn placement_word(b: PickBox) -> MarkBox {
+    MarkBox { left: b.x.to_f64(), top: b.y.to_f64(), right: (b.x + b.w).to_f64(), bottom: (b.y + b.h).to_f64() }
+}
+
+priv fn margin(b: MarkBox, amount: f64) -> MarkBox {
+    MarkBox { left: b.left - amount, top: b.top - amount, right: b.right + amount, bottom: b.bottom + amount }
+}
+
+priv fn placement_union(a: MarkBox, b: MarkBox) -> MarkBox {
+    MarkBox {
+        left: std.num.min(a.left, b.left), top: std.num.min(a.top, b.top),
+        right: std.num.max(a.right, b.right), bottom: std.num.max(a.bottom, b.bottom),
+    }
+}
+
+priv fn clipped(a: MarkBox, b: MarkBox) -> MarkBox {
+    MarkBox {
+        left: std.num.max(a.left, b.left), top: std.num.max(a.top, b.top),
+        right: std.num.min(a.right, b.right), bottom: std.num.min(a.bottom, b.bottom),
+    }
+}
+
+priv fn intersects(a: MarkBox, b: MarkBox) -> bool {
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+
+priv fn contains(outer: MarkBox, inner: MarkBox) -> bool {
+    inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom
+}
+
+priv fn overflow(frame: MarkBox, box: MarkBox) -> f64 {
+    std.num.max(0.0, frame.left - box.left) + std.num.max(0.0, frame.top - box.top) +
+        std.num.max(0.0, box.right - frame.right) + std.num.max(0.0, box.bottom - frame.bottom)
+}
+
+priv fn number(mark: Map<str, std.json.Value>, key: str, fallback: f64 = 0.0) -> f64 {
+    if mark.get_view(key) is .Some(value) { return value.as_f64() ?? fallback }
+    fallback
+}
+
+priv fn place_number(mut mark: Map<str, std.json.Value>, key: str, n: f64) {
+    mark.insert(key.clone(), std.json.Value.from_f64(n))
+}
+
+priv fn mark_box(mark: Map<str, std.json.Value>) -> MarkBox {
+    let x = number(mark, "x")
+    let y = number(mark, "y")
+    MarkBox { left: x, top: y, right: x + number(mark, "w"), bottom: y + number(mark, "h") }
+}
+
+priv fn place_box(mut mark: Map<str, std.json.Value>, b: MarkBox) {
+    place_number(mut mark, "x", b.left)
+    place_number(mut mark, "y", b.top)
+    place_number(mut mark, "w", b.right - b.left)
+    place_number(mut mark, "h", b.bottom - b.top)
+}
+
+priv fn segment_box(a: MarkPoint, b: MarkPoint) -> MarkBox {
+    MarkBox { left: std.num.min(a.x, b.x), top: std.num.min(a.y, b.y), right: std.num.max(a.x, b.x), bottom: std.num.max(a.y, b.y) }
+}
+
+priv fn blend(a: MarkPoint, b: MarkPoint, t: f64) -> MarkPoint {
+    MarkPoint { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
+
+priv fn length(a: MarkPoint, b: MarkPoint) -> f64 {
+    let x = b.x - a.x
+    let y = b.y - a.y
+    (x * x + y * y).sqrt()
+}
+
+priv fn crossing(a: MarkPoint, b: MarkPoint, rect: MarkBox) -> f64 {
+    let enter = 0.0
+    let leave = 1.0
+    for axis in 0..2 {
+        let (p, q, low, high) = if axis == 0 { (a.x, b.x, rect.left, rect.right) } else { (a.y, b.y, rect.top, rect.bottom) }
+        if p == q {
+            if p <= low || p >= high { return 0.0 }
+            continue
+        }
+        let near = (low - p) / (q - p)
+        let far = (high - p) / (q - p)
+        enter = std.num.max(enter, std.num.min(near, far))
+        leave = std.num.min(leave, std.num.max(near, far))
+        if enter >= leave { return 0.0 }
+    }
+    leave - enter
+}
+
+priv fn anchor(b: MarkBox, side: MarkSide, fraction: f64, gap: f64) -> MarkPoint {
+    let w = b.right - b.left
+    let h = b.bottom - b.top
+    MarkPoint {
+        x: b.left + w * (if side.x == 0.0 { fraction } else { (side.x + 1.0) / 2.0 }) + side.x * gap,
+        y: b.top + h * (if side.y == 0.0 { fraction } else { (side.y + 1.0) / 2.0 }) + side.y * gap,
+    }
+}
+
+priv fn step_sides() -> Vec<MarkSide> {
+    [MarkSide { x: -1.0, y: 0.0 }, MarkSide { x: 0.0, y: -1.0 }, MarkSide { x: 0.0, y: 1.0 }, MarkSide { x: 1.0, y: 0.0 }]
+}
+
+priv fn shadows(mark: Map<str, std.json.Value>, unit: f64, fallback: bool = false) -> f64 {
+    if (mark.get("shadow") ?? .Null).as_bool() ?? fallback { std.num.max(3.0, unit * 2.5) } else { 0.0 }
+}
+
+priv fn reserve_path(mut place: Placement, a: MarkPoint, mid: MarkPoint, b: MarkPoint, pad: f64) {
+    let prev = a
+    let pieces = std.num.clamp<u64>((length(a, mid) + length(mid, b)).ceil().to_u64() / 8, 1, 48)
+    for i in 1..=pieces {
+        let t = i.to_f64() / pieces.to_f64()
+        let next = blend(blend(a, mid, t), blend(mid, b, t), t)
+        place.ink.push(margin(segment_box(prev, next), pad))
+        prev = next
+    }
+}
+
+priv fn reserve_mark(mut place: Placement, mark: Map<str, std.json.Value>) {
+    if (mark.get("hidden") ?? .Null).as_bool() ?? false { return }
+    let kind = mark_text(mark, "kind")
+    let b = mark_box(mark)
+    let width = number(mark, "width", place.unit)
+    let p = MarkPoint { x: b.left, y: b.top }
+    let basic = kind == "rect" || kind == "ellipse" || kind == "arrow" || kind == "line" || kind == "step" || kind == "callout" || kind == "text" || kind == "cursor"
+    let shade = shadows(mark, place.unit, basic)
+    if kind == "arrow" || kind == "line" {
+        let end = MarkPoint { x: number(mark, "x2"), y: number(mark, "y2") }
+        let center = blend(p, end, 0.5)
+        let bend = mark.get("bend") ?? .Null
+        let control = if bend.is_object() {
+            let x = (bend.get("x") ?? .Null).as_f64() ?? center.x
+            let y = (bend.get("y") ?? .Null).as_f64() ?? center.y
+            MarkPoint { x: 2.0 * x - center.x, y: 2.0 * y - center.y }
+        } else { center }
+        if number(mark, "rotate") != 0.0 {
+            let radius = std.num.max(length(center, p), length(center, control))
+            place.ink.push(margin(segment_box(center, center), radius + width * 2.4 + shade))
+            return
+        }
+        reserve_path(mut place, p, control, end, width / 2.0 + shade)
+        if kind == "arrow" {
+            let head = std.num.min(width * 5.4, length(p, end) * 0.54)
+            let heads = mark_text(mark, "heads")
+            if heads != "start" { place.ink.push(margin(segment_box(end, end), head + shade)) }
+            if heads == "start" || heads == "both" { place.ink.push(margin(segment_box(p, p), head + shade)) }
+        }
+        return
+    }
+    let points = mark.get("points") ?? .Null
+    if points.is_array() {
+        let previous: Option<MarkPoint> = .None
+        for i in 0..points.len() {
+            let pair = points.at(i) ?? .Null
+            let point = MarkPoint { x: (pair.at(0) ?? .Null).as_f64() ?? 0.0, y: (pair.at(1) ?? .Null).as_f64() ?? 0.0 }
+            if previous is .Some(last) { place.ink.push(margin(segment_box(last, point), width + shade)) }
+            previous = .Some(point)
+        }
+        return
+    }
+    let size = number(mark, "size", place.unit * (if kind == "step" { 11.0 } else { 7.0 }))
+    let box = match kind {
+        "step" => margin(segment_box(p, p), size / 2.0 + shade),
+        "cursor" | "emoji" => MarkBox { left: p.x - shade, top: p.y - shade, right: p.x + size + shade, bottom: p.y + size + shade },
+        "text" | "callout" => {
+            let width = number(mark, "w", size * 0.7 * mark_text(mark, "text").len().to_f64())
+            let height = number(mark, "h", (mark_text(mark, "text").split("\n").len().to_f64() + 1.0) * size)
+            let label = margin(MarkBox { left: p.x, top: p.y, right: p.x + width, bottom: p.y + height }, shade)
+            let tip = mark.get("tip") ?? .Null
+            if !tip.is_object() { label } else {
+                let tx = (tip.get("x") ?? .Null).as_f64() ?? p.x
+                let ty = (tip.get("y") ?? .Null).as_f64() ?? p.y
+                MarkBox { left: std.num.min(label.left, tx), top: std.num.min(label.top, ty), right: std.num.max(label.right, tx), bottom: std.num.max(label.bottom, ty) }
+            }
+        }
+        "magnify" => {
+            let to = mark.get("to") ?? .Null
+            let x = (to.get("x") ?? .Null).as_f64() ?? p.x
+            let y = (to.get("y") ?? .Null).as_f64() ?? p.y
+            let zoom = number(mark, "zoom", 2.0)
+            let w = (b.right - b.left) * zoom / 2.0
+            let h = (b.bottom - b.top) * zoom / 2.0
+            MarkBox { left: x - w, top: y - h, right: x + w, bottom: y + h }
+        }
+        "spotlight" | "cut" => return,
+        _ => margin(b, shade + if kind == "rect" || kind == "ellipse" { width / 2.0 } else { 0.0 }),
+    }
+    if number(mark, "rotate") != 0.0 {
+        let center = MarkPoint { x: (box.left + box.right) / 2.0, y: (box.top + box.bottom) / 2.0 }
+        let corner = MarkPoint { x: box.left, y: box.top }
+        box = margin(segment_box(center, center), length(center, corner))
+    }
+    place.ink.push(box)
+}
+
+priv fn placement(page: Reading, doc: EditDocument) -> Placement {
+    let frame = MarkBox { left: 0.0, top: 0.0, right: page.w.to_f64(), bottom: page.h.to_f64() }
+    let short = std.num.min(page.w, page.h).to_f64()
+    let span = short / 8.0
+    let limit = margin(frame, std.num.clamp(span * 1.5, 96.0, 8192.0))
+    if doc.crop is .Some(crop) {
+        frame = clipped(frame, mark_box(crop))
+        limit = frame
+    } else if doc.outset is .Some(outset) {
+        frame = MarkBox {
+            left: -outset.left.to_f64(), top: -outset.top.to_f64(),
+            right: frame.right + outset.right.to_f64(), bottom: frame.bottom + outset.bottom.to_f64(),
+        }
+        limit = MarkBox {
+            left: std.num.min(limit.left, frame.left), top: std.num.min(limit.top, frame.top),
+            right: std.num.max(limit.right, frame.right), bottom: std.num.max(limit.bottom, frame.bottom),
+        }
+    }
+    let words: Vec<MarkBox> = []
+    for line in page.lines {
+        for word in line.words { words.push(placement_word(PickBox { x: word.x, y: word.y, w: word.w, h: word.h })) }
+    }
+    Placement { frame, limit, unit: std.num.max(2.0, (short / 200.0).round()), span, words }
+}
+
+priv fn outset(frame: MarkBox, page: Reading) -> Option<EditOutset> {
+    let left = std.num.max(0.0, -frame.left).ceil().to_u64()
+    let top = std.num.max(0.0, -frame.top).ceil().to_u64()
+    let right = std.num.max(0.0, frame.right - page.w.to_f64()).ceil().to_u64()
+    let bottom = std.num.max(0.0, frame.bottom - page.h.to_f64()).ceil().to_u64()
+    if left + top + right + bottom == 0 { .None } else { .Some(EditOutset { left, top, right, bottom }) }
+}
+
+priv fn grow(mut place: Placement, box: MarkBox) {
+    place.frame = placement_union(place.frame, MarkBox {
+        left: box.left.floor(), top: box.top.floor(), right: box.right.ceil(), bottom: box.bottom.ceil(),
+    })
+}
+
+priv fn placement_failure(kind: str) -> EditError {
+    EditError { code: "conflict", message: "There is no clear room for the $kind at those words. Choose different words or position the mark by pixels." }
+}
+
+priv fn place_step(mut place: Placement, mut mark: Map<str, std.json.Value>, word: MarkBox) fails { EditError } {
+    let height = word.bottom - word.top
+    let size = number(mark, "size", std.num.clamp(height * 1.14, 12.0, 8192.0).round())
+    let gap = std.num.max(3.0, height * 0.18)
+    let radius = size / 2.0 + shadows(mark, place.unit) + 1.0
+    let best: Option<MarkPoint> = .None
+    let best_score = 1.0e12
+    let sides = step_sides()
+    for i in 0..sides.len() {
+        let side = sides[i]
+        for fraction in [0.5f64, 0.2, 0.8, 0.0, 1.0] {
+            let center = anchor(word, side, fraction, gap + radius)
+            let box = margin(segment_box(center, center), radius)
+            if !contains(place.limit, box) || (place.words.any { b => intersects(b, box) }) || (place.ink.any { b => intersects(b, box) }) { continue }
+            let score = overflow(place.frame, box) * 100.0 + i.to_f64() + (0.5 - fraction).abs()
+            if score < best_score {
+                best_score = score
+                best = .Some(center)
+            }
+        }
+    }
+    let .Some(center) = best else { fail placement_failure("step") }
+    grow(mut place, margin(segment_box(center, center), radius))
+    place_number(mut mark, "x", center.x)
+    place_number(mut mark, "y", center.y)
+    place_number(mut mark, "size", size)
+}
+
+priv fn place_shape(mut place: Placement, mut mark: Map<str, std.json.Value>, word: MarkBox) fails { EditError } {
+    let kind = mark_text(mark, "kind")
+    let marker = kind == "marker"
+    let height = word.bottom - word.top
+    let width = number(mark, "width", if marker { 0.0 } else { std.num.max(1.0, place.unit * 0.75) })
+    let shadow = shadows(mark, place.unit)
+    let best: Option<MarkBox> = .None
+    let picked_width = width
+    let best_score = 1.0e12
+    let desired = std.num.max(2.0, height * 0.23)
+    let vertical = if kind == "ellipse" { desired * 2.4 } else { desired }
+    for across in [1.0f64, 0.75, 0.5, 0.25, 0.0] {
+        for down in [1.0f64, 0.75, 0.5, 0.25, 0.0] {
+            let scale = std.num.min(across, down)
+            let stroke = if marker { 0.0 } else { width / 2.0 * (if mark.contains("width") { 1.0 } else { 0.35 + 0.65 * scale }) }
+            let x = desired * across
+            let y = vertical * down
+            let box = MarkBox { left: word.left - x, top: word.top - y, right: word.right + x, bottom: word.bottom + y }
+            let ink = margin(box, stroke + shadow)
+            if !contains(place.limit, ink) || (place.ink.any { b => intersects(b, ink) }) ||
+               (place.words.any { b => !contains(word, b) && intersects(b, ink) }) { continue }
+            let score = overflow(place.frame, ink) * 10.0 + 2.0 - across - down + (across - down).abs() * 0.25
+            if score < best_score {
+                best_score = score
+                best = .Some(box)
+                picked_width = stroke * 2.0
+            }
+        }
+    }
+    let .Some(box) = best else { fail placement_failure(kind) }
+    if !marker && !mark.contains("width") { place_number(mut mark, "width", picked_width) }
+    grow(mut place, margin(box, picked_width / 2.0 + shadow))
+    place_box(mut mark, box)
+}
+
+@derive(Copy)
+priv struct ConnectorChoice { start: MarkPoint, tip: MarkPoint, bounds: MarkBox }
+
+priv fn head_bounds(tip: MarkPoint, from: MarkPoint, head: f64) -> MarkBox {
+    let distance = length(tip, from)
+    let base = blend(tip, from, head / distance)
+    let dx = (from.y - tip.y) / distance * head * 0.44
+    let dy = (from.x - tip.x) / distance * head * 0.44
+    let a = MarkPoint { x: base.x - dx, y: base.y + dy }
+    let b = MarkPoint { x: base.x + dx, y: base.y - dy }
+    placement_union(segment_box(a, b), segment_box(tip, tip))
+}
+
+priv fn connector_cost(place: Placement, words: Vec<MarkBox>, ink: Vec<MarkBox>, choice: ConnectorChoice, width: f64, head: f64, heads: str) -> f64 {
+    let a = choice.start
+    let b = choice.tip
+    let dist = length(a, b)
+    let t = head / dist
+    let behind_tip = blend(b, a, t)
+    let ahead_of_start = blend(a, b, t)
+    let head_width = width + head * 0.44
+    for block in ink {
+        if crossing(a, b, margin(block, width)) > 0.0 ||
+           (heads != "start" && crossing(b, behind_tip, margin(block, head_width)) > 0.0) ||
+           ((heads == "start" || heads == "both") && crossing(a, ahead_of_start, margin(block, head_width)) > 0.0) { return 1.0e12 }
+    }
+    let cost = overflow(place.frame, choice.bounds) * 100.0
+    for word in words {
+        let touched = crossing(a, b, margin(word, width)) +
+            (if heads == "start" { 0.0 } else { crossing(b, behind_tip, margin(word, head_width)) }) +
+            (if heads == "start" || heads == "both" { crossing(a, ahead_of_start, margin(word, head_width)) } else { 0.0 })
+        if touched > 0.0 { cost += 100000.0 + touched * dist * 100.0 }
+        cost += crossing(a, b, margin(word, head_width * 2.0 + 4.0)) * dist
+    }
+    cost
+}
+
+priv fn place_connector(mut place: Placement, mut mark: Map<str, std.json.Value>, word: MarkBox) fails { EditError } {
+    let kind = mark_text(mark, "kind")
+    let width = number(mark, "width", place.unit)
+    if width <= 0.0 { fail EditError { message: "Give the $kind a positive width." } }
+    let height = word.bottom - word.top
+    let gap = std.num.max(3.0, std.num.max(width, height * 0.20))
+    let head = if kind == "arrow" { width * 5.4 } else { 0.0 }
+    let span = std.num.max(place.span, std.num.max(20.0, head * 4.0))
+    let heads = if kind == "line" { "end" } else { mark_text(mark, "heads") }
+    let shade = shadows(mark, place.unit)
+    let pad = width / 2.0 + shade + 1.0
+    let sides = step_sides()
+    let manual = mark.contains("x") || mark.contains("y")
+    if manual && !(mark.contains("x") && mark.contains("y")) {
+        fail EditError { message: "Give both x and y to set the $kind start." }
+    }
+    if manual {
+        let start = MarkPoint { x: number(mark, "x"), y: number(mark, "y") }
+        let center = anchor(word, MarkSide { x: 0.0, y: 0.0 }, 0.5, 0.0)
+        let dx = start.x - center.x
+        let dy = start.y - center.y
+        let to_edge = std.num.max(dx.abs() / ((word.right - word.left) / 2.0 + gap),
+                                  dy.abs() / (height / 2.0 + gap))
+        if to_edge <= 1.0 { fail EditError { message: "Start the $kind outside the matched words." } }
+        let tip = blend(center, start, 1.0 / to_edge)
+        place_number(mut mark, "x2", tip.x)
+        place_number(mut mark, "y2", tip.y)
+        return
+    }
+    if mark.contains("bend") || number(mark, "rotate") != 0.0 {
+        fail EditError { message: "Set a start to bend or rotate a targeted $kind." }
+    }
+    let reach = margin(word, span * 1.4 + gap + head + shade)
+    let words = place.words.filter { b => intersects(b, reach) && !contains(word, b) }
+    let ink = place.ink.filter { b => intersects(b, reach) }
+    let best: Option<ConnectorChoice> = .None
+    let best_score = 1.0e12
+    for side in sides {
+        for fraction in [0.5f64, 0.28, 0.72] {
+            let tip = anchor(word, side, fraction, gap)
+            for slope in [-0.45f64, 0.45, 0.0, -0.8, 0.8] {
+                let ray = MarkPoint { x: side.x + side.y * slope, y: side.y - side.x * slope }
+                let stretch = span / (1.0 + slope * slope).sqrt()
+                let start = MarkPoint { x: tip.x + ray.x * stretch, y: tip.y + ray.y * stretch }
+                let bounds = segment_box(start, tip)
+                if head > 0.0 {
+                    if heads != "start" { bounds = placement_union(bounds, head_bounds(tip, start, head)) }
+                    if heads == "start" || heads == "both" { bounds = placement_union(bounds, head_bounds(start, tip, head)) }
+                }
+                bounds = margin(bounds, pad)
+                if !contains(place.limit, bounds) { continue }
+                let choice = ConnectorChoice { start, tip, bounds }
+                let penalty = (fraction - 0.5).abs() + (slope.abs() - 0.45).abs() * 0.2
+                let score = connector_cost(place, words, ink, choice, pad, head, heads) + penalty
+                if score < best_score {
+                    best_score = score
+                    best = .Some(choice)
+                }
+            }
+        }
+    }
+    let .Some(choice) = best else { fail placement_failure(kind) }
+    grow(mut place, choice.bounds)
+    place_number(mut mark, "x", choice.start.x)
+    place_number(mut mark, "y", choice.start.y)
+    place_number(mut mark, "x2", choice.tip.x)
+    place_number(mut mark, "y2", choice.tip.y)
+}
+
+priv fn place_visual(mut place: Placement, mut mark: Map<str, std.json.Value>, box: PickBox) fails { EditError } {
+    let kind = mark_text(mark, "kind")
+    let word = placement_word(box)
+    if kind == "step" || kind == "rect" || kind == "ellipse" || kind == "arrow" || kind == "line" {
+        if !mark.contains("shadow") { mark.insert("shadow", .Bool { value: false }) }
+    }
+    match kind {
+        "step" => place_step(mut place, mut mark, word)?,
+        "rect" | "ellipse" | "marker" => place_shape(mut place, mut mark, word)?,
+        "arrow" | "line" => place_connector(mut place, mut mark, word)?,
+        "emoji" | "cursor" | "text" | "callout" => {
+            place_number(mut mark, "x", word.left)
+            place_number(mut mark, "y", word.top)
+        }
+        _ => place_box(mut mark, clipped(margin(word, std.num.max(2.0, (word.bottom - word.top) / 6.0)), place.frame)),
+    }
+}

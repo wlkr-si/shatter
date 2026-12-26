@@ -160,71 +160,93 @@ priv fn cover_box(box: PickBox, page: Reading) -> PickBox {
     PickBox { x, y, w: end_x - x, h: end_y - y }
 }
 
-pub fn edit_place(mut doc: EditDocument, reading: str) -> str fails { EditError } {
-    let counts: Map<str, u64> = Map.new()
-    let placed: Vec<Map<str, std.json.Value>> = []
-    let page = std.json.decode<Reading>(reading) ?? Reading { w: 0, h: 0, text: "", lines: [] }
-    let right = std.num.max<i64>(0, page.w - 1)
-    let bottom = std.num.max<i64>(0, page.h - 1)
-    for m in doc.marks {
-        let .Some(on) = m.lookup("on") else {
-            placed.push(m.clone())
+pub struct EditPlacement {
+    pub counts: Map<str, u64> = Map.new()
+    pub matches: Map<str, u64> = Map.new()
+}
+
+pub fn placement_reply(reply: str, report: EditPlacement) -> str {
+    let result = reply.clone()
+    if !report.counts.is_empty() { result = put(result, "counts", std.json.encode(report.counts)) }
+    if !report.matches.is_empty() { result = put(result, "matches", std.json.encode(report.matches)) }
+    result
+}
+
+pub fn edit_match_selector(value: std.json.Value) -> bool {
+    value.as_str() == .Some("all") || (value.as_u64() ?? 0) > 0
+}
+
+priv struct TargetMark {
+    mark: Map<str, std.json.Value>
+    box: Option<PickBox> = .None
+}
+
+pub fn edit_place(mut doc: EditDocument, reading: str) -> EditPlacement fails { EditError } {
+    let sorted = reading_order(reading)
+    let .Ok(page) = try std.json.decode<Reading>(sorted) else {
+        fail EditError { code: "failed", message: "Could not read the word boxes." }
+    }
+    let place = placement(page, doc)
+    let report = EditPlacement {}
+    let targets: Vec<TargetMark> = []
+    for mark in doc.marks {
+        let .Some(on) = mark.lookup("on") else {
+            reserve_mark(mut place, mark)
+            targets.push(TargetMark { mark: mark.clone() })
             continue
         }
-        if on.len() != 1 { fail EditError { message: "Choose one text or pattern for on." } }
-        let matches = text_boxes(reading, std.json.encode(on))
-        if !text(matches, "error").is_empty() { fail EditError { message: text(matches, "error") } }
-        let boxes = std.json.decode<Vec<PickBox>>(std.json.encode(field(matches, "boxes"))) ?? []
-        let kind = mark_text(m, "kind")
-        let tally = field(matches, "counts")
+        let selector = on.get("match") ?? .Null
+        let wanted = text(on.encode(), "text")
+        let valid = on.is_object() && (on.len() == 1 || (on.len() == 2 && !selector.is_null() && !wanted.is_empty()))
+        if !valid { fail EditError { message: "Choose one text or pattern for on, with match only for text." } }
+        if !selector.is_null() && !edit_match_selector(selector) {
+            fail EditError { message: "Choose a positive whole match number or all." }
+        }
+        let kind = mark_text(mark, "kind")
+        let cover = kind == "redact" || kind == "pixelate" || kind == "blur"
+        let matched = placement_boxes(sorted, on.encode(), !cover)
+        if !text(matched, "error").is_empty() { fail EditError { message: text(matched, "error") } }
+        let boxes = std.json.decode<Vec<PickBox>>(field(matched, "boxes").encode()) ?? []
+        let tally = field(matched, "counts")
         if tally is .Object { keys, values } {
             for i in 0..keys.len() {
                 let key = keys[i]
-                counts.insert(key.clone(), (counts.get(key) ?? 0) + (values[i].as_u64() ?? 0))
+                report.counts.insert(key.clone(), (report.counts.get(key) ?? 0) + (values[i].as_u64() ?? 0))
             }
+        } else {
+            report.matches.insert(kind.clone(), (report.matches.get(kind) ?? 0) + boxes.len())
         }
         if boxes.is_empty() && tally.len() < 2 {
-            fail EditError { code: "not-found", message: "No matches for the $kind mark.", wanted: text(on.encode(), "text"), counts: tally.encode() }
+            fail EditError { code: "not-found", message: "No matches for the $kind mark.", wanted, counts: tally.encode() }
         }
-        for i in 0..boxes.len() {
-            let copy = m.clone()
+        let all = selector.as_str() == .Some("all") || (selector.is_null() && (wanted.is_empty() || cover))
+        let first = if all { 0 } else { (selector.as_u64() ?? 1) - 1 }
+        if !all && first >= boxes.len() {
+            fail EditError { code: "not-found", message: "Match ${first + 1} is out of range for the $kind mark. Found ${boxes.len()}." }
+        }
+        for i in first..(if all { boxes.len() } else { first + 1 }) {
+            let copy = mark.clone()
             let _ = copy.remove("on")
-            if i > 0 { let _ = copy.remove("id") }
-            let b = boxes[i]
-            let pad = std.num.max<i64>(2, b.h / 6)
-            if kind == "emoji" || kind == "step" || kind == "cursor" || kind == "text" || kind == "callout" {
-                copy.insert("x", std.json.Value.from_i64(b.x))
-                copy.insert("y", std.json.Value.from_i64(b.y))
-            } else if kind == "line" || kind == "arrow" {
-                let tip_x = b.x + b.w / 2
-                let tip_y = b.y + b.h / 2
-                if !copy.contains("x") && !copy.contains("y") {
-                    let span = std.num.max<i64>(24, b.h)
-                    let below = bottom - b.y - b.h
-                    let above = b.y >= span + pad || b.y >= below
-                    tip_y = std.num.clamp(if above { b.y - pad } else { b.y + b.h + pad }, 0, bottom)
-                    let start_x = if tip_x + span / 2 <= right { tip_x + span / 2 } else { std.num.max<i64>(0, tip_x - span / 2) }
-                    let start_y = std.num.clamp(if above { tip_y - span } else { tip_y + span }, 0, bottom)
-                    copy.insert("x", std.json.Value.from_i64(start_x))
-                    copy.insert("y", std.json.Value.from_i64(start_y))
-                }
-                copy.insert("x2", std.json.Value.from_i64(tip_x))
-                copy.insert("y2", std.json.Value.from_i64(tip_y))
-            } else if kind == "redact" || kind == "pixelate" || kind == "blur" {
-                let cover = cover_box(b, page)
-                copy.insert("x", std.json.Value.from_i64(cover.x))
-                copy.insert("y", std.json.Value.from_i64(cover.y))
-                copy.insert("w", std.json.Value.from_i64(cover.w))
-                copy.insert("h", std.json.Value.from_i64(cover.h))
+            if i > first { let _ = copy.remove("id") }
+            if cover {
+                place_box(mut copy, placement_word(cover_box(boxes[i], page)))
+                reserve_mark(mut place, copy)
+                targets.push(TargetMark { mark: copy })
             } else {
-                copy.insert("x", std.json.Value.from_i64(b.x - pad))
-                copy.insert("y", std.json.Value.from_i64(b.y - pad))
-                copy.insert("w", std.json.Value.from_i64(b.w + 2 * pad))
-                copy.insert("h", std.json.Value.from_i64(b.h + 2 * pad))
+                targets.push(TargetMark { mark: copy, box: .Some(boxes[i]) })
             }
-            placed.push(copy)
         }
     }
+    let placed: Vec<Map<str, std.json.Value>> = []
+    for target in targets {
+        let mark = target.mark.clone()
+        if target.box is .Some(box) {
+            place_visual(mut place, mut mark, box)?
+            reserve_mark(mut place, mark)
+        }
+        placed.push(mark)
+    }
+    if doc.crop.is_none() { doc.outset = outset(place.frame, page) }
     doc.marks = placed
-    if counts.is_empty() { "" } else { std.json.encode(counts) }
+    report
 }

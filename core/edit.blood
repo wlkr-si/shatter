@@ -1,10 +1,19 @@
 namespace shatter
 
+@derive(Copy, std.Json)
+pub struct EditOutset {
+    pub left: u64 = 0
+    pub top: u64 = 0
+    pub right: u64 = 0
+    pub bottom: u64 = 0
+}
+
 @derive(std.Json)
 pub struct EditDocument {
     pub version: u64 = 1
     pub marks: Vec<Map<str, std.json.Value>> = []
     @std.Json(omit_empty: true) pub preserve_alpha: Option<bool> = .None
+    @std.Json(omit_empty: true) pub outset: Option<EditOutset> = .None
     @std.Json(omit_empty: true) pub crop: Option<Map<str, std.json.Value>> = .None
     @std.Json(omit_empty: true) pub effects: Vec<Map<str, std.json.Value>> = []
     @std.Json(omit_empty: true) pub backdrop: Option<Map<str, std.json.Value>> = .None
@@ -164,7 +173,7 @@ pub fn edit_decode(json: str) -> EditDocument fails { EditError } {
     if obj is .Object { keys, .. } {
         for i in 0..keys.len() {
             let k = keys[i]
-            if k != "version" && k != "marks" && k != "crop" && k != "backdrop" && k != "effects" && k != "preserve_alpha" {
+            if k != "version" && k != "marks" && k != "crop" && k != "outset" && k != "backdrop" && k != "effects" && k != "preserve_alpha" {
                 fail EditError { message: "Unknown document field $k." }
             }
         }
@@ -200,13 +209,25 @@ priv fn step_label(number: u64, style: str) -> str {
 }
 
 pub fn draw_document(doc: EditDocument) -> str {
-    if !(doc.marks.any { m => mark_text(m, "kind") == "step" && m.contains("style") }) { return std.json.encode(doc) }
+    let margin = doc.outset ?? EditOutset {}
+    let dx = margin.left.to_f64()
+    let dy = margin.top.to_f64()
+    let shift = dx != 0.0 || dy != 0.0
+    let styled = doc.marks.any { m => mark_text(m, "kind") == "step" && m.contains("style") }
+    if !shift && !styled { return std.json.encode(doc) }
     let drawing = doc.clone()
     for mark in mut drawing.marks {
-        if mark_text(mark, "kind") != "step" { continue }
-        let n = (mark.get("n") ?? .Null).as_u64() ?? 1
-        let label = step_label(n, mark_text(mark, "style"))
-        mark.insert("label", .Str { value: label })
+        if shift { shift_mark(mut mark, dx, dy) }
+        if mark_text(mark, "kind") == "step" {
+            let n = (mark.get("n") ?? .Null).as_u64() ?? 1
+            let label = step_label(n, mark_text(mark, "style"))
+            mark.insert("label", .Str { value: label })
+        }
+    }
+    if shift && (drawing.crop is .Some(crop)) {
+        let moved = crop.clone()
+        shift_mark(mut moved, dx, dy)
+        drawing.crop = .Some(moved)
     }
     std.json.encode(drawing)
 }
@@ -233,6 +254,16 @@ priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, ste
 
 pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h: u64) fails { EditError } {
     let unit = std.num.max<u64>(2, (std.num.min(w, h) + 100) / 200)
+    if doc.outset is .Some(outset) {
+        if outset.left > 8192 || outset.top > 8192 || outset.right > 8192 || outset.bottom > 8192 {
+            fail EditError { message: "Keep each canvas margin within 8192 pixels." }
+        }
+        let width = w + outset.left + outset.right
+        let height = h + outset.top + outset.bottom
+        if height == 0 || width > 134217728 / height {
+            fail EditError { code: "refused", message: "The expanded picture is too large." }
+        }
+    }
     if doc.crop is .Some(crop) {
         check_fields(crop, "crop", "x y w h", "x y w h")?
         let x = (crop.get("x") ?? std.json.Value.Null).as_f64() ?? -1.0

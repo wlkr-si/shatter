@@ -14,6 +14,7 @@ priv fn edit_paths(json: str) -> str needs { std.sys.Env } {
 priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
     let mark = initial.clone()
     let i = at
+    let selector: std.json.Value = .Null
     while i < args.len() {
         let flag = args[i]
         if !flag.starts_with("--") || flag.len() <= 2 { return usage("Give mark fields as --field VALUE or a JSON object.") }
@@ -26,7 +27,13 @@ priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
         }
         if i == args.len() { return usage("Give $flag a value.") }
         let value = args[i]
-        if key == "on-text" || key == "on-pattern" {
+        if key == "match" {
+            if !selector.is_null() { return usage("Give --match once.") }
+            selector = if value == "all" { .Str { value: value.clone() } } else {
+                std.json.Value.from_u64(std.num.parse_u64(value) ?? 0)
+            }
+            if !shatter.edit_match_selector(selector) { return usage("Choose a positive whole match number or all.") }
+        } else if key == "on-text" || key == "on-pattern" {
             if !shatter.field(mark, "on").is_null() { return usage("Choose one of --on-text or --on-pattern.") }
             let on = shatter.put_text("{}", key[3..key.len()], value)
             mark = shatter.put(mark, "on", on)
@@ -36,6 +43,12 @@ priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
             mark = shatter.put(mark, key, data)
         }
         i += 1
+    }
+    if !selector.is_null() {
+        let on = shatter.field(mark, "on")
+        if !(on.get("text") ?? .Null).is_str() { return usage("Use --match with --on-text.") }
+        if !(on.get("match") ?? .Null).is_null() { return usage("Give --match once.") }
+        mark = shatter.put(mark, "on", shatter.put(on.encode(), "match", selector.encode()))
     }
     mark
 }

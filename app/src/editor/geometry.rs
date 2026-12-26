@@ -259,7 +259,13 @@ impl Frame {
         let crop = &e.doc["crop"];
         let pad = if e.doc["backdrop"].is_object() { e.doc["backdrop"]["pad"].as_f64().unwrap_or(64.) as f32 } else { 0. };
         let size = [e.size()[0] * scale, e.size()[1] * scale];
-        let crop = Bounds([n(crop, "x"), n(crop, "y")], [n(crop, "x") + e.size()[0] - pad * 2., n(crop, "y") + e.size()[1] - pad * 2.]);
+        let start = if crop.is_object() {
+            [n(crop, "x"), n(crop, "y")]
+        } else {
+            let outset = &e.doc["outset"];
+            [-n(outset, "left"), -n(outset, "top")]
+        };
+        let crop = Bounds(start, [start[0] + e.size()[0] - pad * 2., start[1] + e.size()[1] - pad * 2.]);
         let mut frame = Self { scale, size, offset: [0.; 2], viewport: [w, h], crop, origin: [crop.0[0] - pad, crop.0[1] - pad] };
         let pan = frame.clamp_pan(e.pan);
         frame.offset = std::array::from_fn(|i| (frame.viewport[i] - size[i]) / 2. + pan[i]);

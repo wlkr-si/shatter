@@ -34,7 +34,7 @@ shatter import FILE
 shatter text ID --accurate
 shatter edit ID add redact --on-pattern email,phone
 shatter edit ID add arrow --on-text 'some words' --note 'Review this'
-shatter edit ID add step --on-text 'other words'
+shatter edit ID add step --on-text 'other words' --match 2
 shatter edit ID add emoji --x 40 --y 30 --text "👋" --size 64
 shatter edit ID add cut --y 150 --h 70 --edge waved
 shatter edit ID undo
@@ -45,6 +45,8 @@ shatter history list --limit 1000
 shatter share ID --to FOLDER
 shatter share delete RECEIPT --yes
 ```
+
+Text marks use the first match in reading order. Use `--match N` or `--match all` with `prepare` or `edit add --on-text`. The reply reports `matches` per mark kind. Redaction covers every match by default.
 
 Pass the returned `next_before` ID to `history list --before` to read the next page.
 

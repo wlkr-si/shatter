@@ -124,6 +124,29 @@ static NSUInteger displayGeneration;
   return control ? NSIntersectionRect(_bounds, [self controlAt:p]) : NSZeroRect;
 }
 
+- (NSDictionary *)runAt:(NSPoint)point {
+  NSPoint pixel = [self pixelsFor:NSMakeRect(point.x,point.y,1,1)].origin;
+  BOOL vertical = [_selection[@"axis"] isEqual:@"vertical"];
+  NSInteger length = vertical ? _pixels.pixelsHigh : _pixels.pixelsWide;
+  NSInteger start = vertical ? pixel.y : pixel.x, cross = vertical ? pixel.x : pixel.y;
+  if (start < 0 || start >= length) return nil;
+  int maxDelta = (int)floor(255 * [_selection[@"tolerance"] doubleValue] / 100);
+  const uint8_t *sample = [self sampleX:pixel.x y:pixel.y];
+  NSInteger first = start, end = start + 1;
+  for (int delta = -1; delta <= 1; delta += 2) {
+    for (NSInteger i = start + delta; i >= 0 && i < length; i += delta) {
+      const uint8_t *value = vertical ? [self sampleX:cross y:i] : [self sampleX:i y:cross];
+      int difference = 0;
+      for (int k = 0; k < 4; k++) difference = MAX(difference, abs(value[k] - sample[k]));
+      if (difference > maxDelta) break;
+      if (delta < 0) first = i; else end = i + 1;
+    }
+  }
+  CGFloat origin = vertical ? _bounds.origin.y : _bounds.origin.x;
+  return @{@"first":@(origin + floor(first / _scale)), @"end":@(origin + ceil(end / _scale)),
+           @"pixels":@(end - first), @"scale":@(_scale)};
+}
+
 - (NSDictionary *)state:(NSDictionary *)input {
   NSPoint p = NSMakePoint([_selection[@"x"] doubleValue], [_selection[@"y"] doubleValue]);
   NSPoint pixel = [self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
@@ -154,6 +177,8 @@ static NSUInteger displayGeneration;
   reply[@"sample"] = [self colorAt:[self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin];
   NSDictionary *line = _selection[@"ruler"];
   NSPoint a = NSMakePoint([line[@"x"] doubleValue],[line[@"y"] doubleValue]);
+  if ([reply[@"mode"] isEqual:@"ruler"] && [input[@"action"] isEqual:@"up"] && [_selection[@"dragging"] boolValue] &&
+      NSEqualPoints(a,p) && NSPointInRect(p,_bounds)) reply[@"run"] = [self runAt:p];
   if (![_selection[@"dragging"] boolValue] && ![input[@"action"] isEqual:@"down"])
     p = NSMakePoint([line[@"x2"] doubleValue],[line[@"y2"] doubleValue]);
   if ([input[@"action"] isEqual:@"down"]) a = p;
@@ -452,6 +477,19 @@ static void DrawAreas(SHFrozen *f, NSRect screen, NSColor *accent, BOOL editingT
 static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
   NSDictionary *line = f.selection[@"ruler"], *pt = f.ruler[@"points"], *px = f.ruler[@"pixels"];
   if (!pt || !px) return;
+  for (NSDictionary *previous in f.selection[@"rulers"]) {
+    NSPoint start = NSMakePoint([previous[@"x"] doubleValue], [previous[@"y"] doubleValue]);
+    NSPoint end = NSMakePoint([previous[@"x2"] doubleValue], [previous[@"y2"] doubleValue]);
+    NSBezierPath *saved = NSBezierPath.bezierPath;
+    [saved moveToPoint:start];
+    [saved lineToPoint:end];
+    [[NSColor colorWithWhite:0 alpha:.65] setStroke];
+    saved.lineWidth = 4;
+    [saved stroke];
+    [[accent colorWithAlphaComponent:.8] setStroke];
+    saved.lineWidth = 2;
+    [saved stroke];
+  }
   NSPoint a = NSMakePoint([line[@"x"] doubleValue],[line[@"y"] doubleValue]);
   NSPoint b = NSMakePoint([line[@"x2"] doubleValue],[line[@"y2"] doubleValue]);
   NSBezierPath *path = NSBezierPath.bezierPath;
@@ -472,7 +510,7 @@ static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
     [dot fill];
   }
   if (!NSPointInRect(b,NSInsetRect(screen,-1,-1))) return;
-  NSString *points = [NSString stringWithFormat:@"%.2f pt    %.0f × %.0f pt    %.2f°",
+  NSString *points = [NSString stringWithFormat:@"%.2f pt    %.2f × %.2f pt    %.2f°",
     [pt[@"distance"] doubleValue],[pt[@"w"] doubleValue],[pt[@"h"] doubleValue],[pt[@"degrees"] doubleValue]];
   NSString *pixels = [NSString stringWithFormat:@"%.2f px    %.0f × %.0f px",
     [px[@"distance"] doubleValue],[px[@"w"] doubleValue],[px[@"h"] doubleValue]];
@@ -875,7 +913,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 - (void)keyDown:(NSEvent *)e {
   if (!_frameSource) return;
   NSString *key = @{@53:@"escape",@36:@"return",@76:@"return",@123:@"left",@124:@"right",
-                    @125:@"down",@126:@"up",@51:@"backspace",@48:@"tab"}[@(e.keyCode)];
+                    @125:@"down",@126:@"up",@51:@"backspace",@117:@"delete",@48:@"tab"}[@(e.keyCode)];
   BOOL command = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
   if (e.isARepeat && (!key || [@[@"return",@"tab"] containsObject:key])) return;
   if (!key) {

@@ -26,6 +26,8 @@ pub struct PickStroke {
     pub text: str = ""
     pub points: Vec<PickPoint> = []
     pub n: u64 = 0
+    pub run_pixels: u64 = 0
+    pub run_scale: u64 = 1
     pub path: str = ""
 }
 
@@ -201,6 +203,9 @@ pub struct Selection {
     pub format: str = "hex"
     pub colors: Vec<str> = []
     pub ruler: PickStroke = PickStroke {}
+    pub rulers: Vec<PickStroke> = []
+    pub axis: str = "horizontal"
+    pub tolerance: u64 = 0
     pub tool: str = "select"
     pub strokes: Vec<PickStroke> = []
     pub draft: PickStroke = PickStroke {}
@@ -294,6 +299,57 @@ priv fn reshape(s: Selection, square: bool, lock: bool) -> PickBox {
     slide(PickBox { x, y, w, h }, 0, 0, b)
 }
 
+pub fn Selection.set_run(mut s: Selection, run: std.json.Value) {
+    let .Some(start) = (run.get("first") ?? .Null).as_i64() else { return }
+    let .Some(end) = (run.get("end") ?? .Null).as_i64() else { return }
+    if s.axis == "vertical" {
+        s.ruler.y = start
+        s.ruler.y2 = end
+    } else {
+        s.ruler.x = start
+        s.ruler.x2 = end
+    }
+    s.ruler.kind = s.axis.clone()
+    s.ruler.run_pixels = (run.get("pixels") ?? .Null).as_u64() ?? 0
+    s.ruler.run_scale = (run.get("scale") ?? .Null).as_u64() ?? 1
+}
+
+pub fn Selection.ruler_key(mut s: Selection, key: str, shift: bool) -> bool {
+    if key == "space" {
+        s.axis = if s.axis == "horizontal" { "vertical" } else { "horizontal" }
+        return true
+    }
+    if key == "space-up" { return true }
+    if key == "backspace" {
+        s.ruler = s.rulers.pop() ?? PickStroke {}
+        return true
+    }
+    if key == "delete" {
+        s.ruler = PickStroke {}
+        s.rulers.clear()
+        return true
+    }
+    if s.ruler.kind.is_empty() { return false }
+    let step: i64 = if shift { 10 } else { 1 }
+    let dx: i64 = 0
+    let dy: i64 = 0
+    match key {
+        "up" => dy = -step,
+        "down" => dy = step,
+        "left" => dx = -step,
+        "right" => dx = step,
+        _ => return false,
+    }
+    let span_box = PickBox { x: std.num.min(s.ruler.x, s.ruler.x2), y: std.num.min(s.ruler.y, s.ruler.y2),
+        w: span(s.ruler.x,s.ruler.x2), h: span(s.ruler.y,s.ruler.y2) }
+    let moved = slide(span_box, dx, dy, s.bounds)
+    s.ruler.x += moved.x - span_box.x
+    s.ruler.x2 += moved.x - span_box.x
+    s.ruler.y += moved.y - span_box.y
+    s.ruler.y2 += moved.y - span_box.y
+    true
+}
+
 pub fn Selection.release_gesture(s: Selection, after_select: str) -> bool {
     !after_select.is_empty() && s.dragging && s.mode == "capture" && s.tool == "select" &&
         s.shape == "rectangle" && s.areas.is_empty() && !s.size.valid() && !s.start.valid()
@@ -312,6 +368,10 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
     }
     if s.mode == "ruler" {
         if action == "down" {
+            if !s.ruler.kind.is_empty() && !s.dragging {
+                if s.rulers.len() == 31 { s.rulers = s.rulers.slice(1, 31) }
+                s.rulers.push(s.ruler.clone())
+            }
             s.ruler = PickStroke { kind: "ruler", x: s.x, y: s.y, x2: s.x, y2: s.y }
             s.dragging = true
         }

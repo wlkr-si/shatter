@@ -251,12 +251,24 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: s
     shatter.put(receipt, "rect", rect)
 }
 
-priv fn pick_measure(line: shatter.PickStroke, scale: i64) -> str {
+priv fn pick_measure(line: shatter.PickStroke, fallback: i64) -> str {
     let coords = std.json.encode(line)
+    let scale = fallback
+    if line.run_pixels > 0 {
+        scale = line.run_scale.to_i64()
+        let length = line.run_pixels.to_f64() / scale.to_f64()
+        let x = if line.kind == "horizontal" { length } else { 0.0 }
+        let y = if line.kind == "vertical" { length } else { 0.0 }
+        coords = "{\"x\":0,\"y\":0,\"x2\":$x,\"y2\":$y}"
+    }
     let points = measure(coords)
     let pixels = measure(shatter.put(coords, "scale", "$scale"))
     let degrees = std.json.encode(shatter.field(points, "degrees"))
-    "{\"points\":$points,\"pixels\":$pixels,\"degrees\":$degrees,\"scale\":$scale}"
+    let width = std.json.encode(shatter.field(pixels, "w"))
+    let height = std.json.encode(shatter.field(pixels, "h"))
+    let distance = std.json.encode(shatter.field(pixels, "distance"))
+    let text = if line.run_pixels > 0 { "${line.run_pixels} px" } else { "$width × $height px ($distance px)" }
+    "{\"points\":$points,\"pixels\":$pixels,\"degrees\":$degrees,\"scale\":$scale,\"text\":${shatter.quote(text)}}"
 }
 
 priv fn pick_update(mut state: PickState, current: str, request: str, token: str, copy: bool, close: bool) -> str needs { World } {
@@ -277,7 +289,9 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     let value = ""
     if state.selection.mode == "ruler" && !state.selection.ruler.kind.is_empty() {
         let scale = shatter.field(current, "measure_scale").as_i64() ?? 1
-        update = shatter.put(update, "ruler", pick_measure(state.selection.ruler, scale))
+        let reading = pick_measure(state.selection.ruler, scale)
+        update = shatter.put(update, "ruler", reading)
+        if copy { value = shatter.text(reading, "text") }
     }
     if state.selection.mode == "picker" {
         let hex = shatter.text(current, "sample")
@@ -295,7 +309,9 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     let board = std.json.encode(shatter.field(request, "pasteboard"))
     let result = picture("{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(value)},\"pasteboard\":$board}")
     if !shatter.text(result, "error").is_empty() { return result }
-    std.sys.Fs.write_atomic("${home()}/run/overlay-colors.json", std.json.encode(state.selection.colors)) ?? ()
+    if state.selection.mode == "picker" {
+        std.sys.Fs.write_atomic("${home()}/run/overlay-colors.json", std.json.encode(state.selection.colors)) ?? ()
+    }
     if close {
         let ended = close_pick(shatter.put(token, "revision", std.json.encode(shatter.field(reply, "revision"))))
         if !shatter.text(ended, "error").is_empty() { return ended }
@@ -381,7 +397,19 @@ priv fn act_pick(request: str) -> str needs { World } {
         let text_keys: Vec<str> = ["left", "right", "up", "down", "space-up", "cmd+s", "cmd+c", "cmd+z"]
         if text_keys.contains(raw) { return shatter.put(current, "changed", "false") }
     }
-    if marking && (action == "mode" || action == "key" && (modes.contains(key) || key == "select" && state.selection.mode != "capture")) {
+    let axis_key = action == "key" && state.selection.mode == "ruler" && (raw == "h" || mods.shift && raw == "v")
+    if marking && (action == "ruler" || axis_key) {
+        let axis = if !axis_key { raw.clone() } else if raw == "h" { "horizontal" } else { "vertical" }
+        let tolerance = option_count(request, "tolerance", state.selection.tolerance)
+        if (axis != "horizontal" && axis != "vertical") || tolerance > 100 {
+            return shatter.refuse("usage", "Use horizontal or vertical and a tolerance from 0 to 100 percent.")
+        }
+        let problem = state.selection.choose("select")
+        if !problem.is_empty() { return shatter.refuse("busy", problem) }
+        state.selection.mode = "ruler"
+        state.selection.axis = axis
+        state.selection.tolerance = tolerance
+    } else if marking && (action == "mode" || action == "key" && (modes.contains(key) || key == "select" && state.selection.mode != "capture")) {
         let mode = if key == "select" { "capture" } else { key.clone() }
         if !modes.contains(mode) { return shatter.refuse("usage", "Choose capture, ruler or picker.") }
         let problem = state.selection.choose("select")
@@ -407,12 +435,21 @@ priv fn act_pick(request: str) -> str needs { World } {
             }
             return reply
         }
+        if state.selection.mode == "ruler" && action == "up" { state.selection.set_run(shatter.field(current, "run")) }
         copy = state.selection.mode == "picker" && (action == "pick" || action == "up" && state.front)
     } else if action == "key" && key == "tab" && state.selection.release_gesture(state.after_select) {
         state.selection.release_tab = !state.selection.release_tab
     } else if state.selection.mode == "picker" && action == "key" && (key == "copy" || key == "return" || key == "enter") {
         copy = true
         close = key != "copy"
+    } else if state.selection.mode == "ruler" && action == "key" {
+        if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
+        if key == "copy" {
+            if state.selection.ruler.kind.is_empty() { return shatter.refuse("not-found", "Measure a line first.") }
+            copy = true
+        } else if !state.selection.ruler_key(key, mods.shift) {
+            return shatter.refuse("usage", "Click or drag to measure, press Space to switch axis or V to select.")
+        }
     } else if state.selection.mode != "capture" {
         return shatter.refuse("usage", "Switch back to capture mode to edit the area.")
     } else if marking && action == "stamp" {

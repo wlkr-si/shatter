@@ -33,7 +33,7 @@ Ten useful keys:
 7. **Delete** moves selected captures to Trash.
 8. **Escape** closes the large preview or clears the selection.
 9. **Command–Z** undoes an edit; **Shift–Command–Z** redoes it.
-10. In the selection and the editor, **V** selects, **A** chooses Arrow, **R** Rectangle, **T** Text, **M** Highlighter, **I** Pixelate and **X** Redact. In the selection, **⇧A** locks the aspect ratio, **⇧M** opens Ruler and **⇧I** opens Color Picker.
+10. In the selection and the editor, **V** selects, **A** chooses Arrow, **R** Rectangle, **T** Text, **M** Highlighter, **I** Pixelate and **X** Redact. In the selection, **⇧A** locks the aspect ratio, **⇧M** opens Ruler and **⇧I** opens Color Picker. In Ruler, click to measure a band of one color or drag between two points. **Space** switches direction, **H** chooses horizontal and **⇧V** chooses vertical. The arrow keys move the newest measurement by one point or ten with **Shift**. **⌘C** copies it, **Delete** removes it and **Fn Delete** clears all 32 stored measurements.
 
 ![The editor with two sample email addresses covered](pictures/editor.png)
 

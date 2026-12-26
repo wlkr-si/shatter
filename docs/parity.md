@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **963 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **970 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 429 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 437 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 355 | A useful behavior or option is missing or incomplete. |
+| Gap | 354 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -512,12 +512,19 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Area | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
 | Scale | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
 | Measure overlay selection | Ran | `overlay mode ruler`, `overlay drag 20 20 120 70` on the file. |
-| Automatic horizontal run | Gap | Two endpoints must be provided for a measurement. |
-| Automatic vertical run | Gap | Two endpoints must be provided for a measurement. |
-| Edge tolerance | Gap | Two endpoints must be provided for a measurement. |
-| Retain multiple measurements | Gap | Two endpoints must be provided for a measurement. |
-| Nudge retained lines | Gap | Two endpoints must be provided for a measurement. |
-| Copy last measure | Gap | Two endpoints must be provided for a measurement. |
+| Automatic horizontal run | Ran | `overlay open FILE --scale 2`, `overlay ruler horizontal --tolerance 2`, `overlay click 120 80` measured 331 pixels vs 301 at zero. Space switched axis and measured 182 pixels. |
+| Automatic vertical run | Ran | `overlay open FILE --scale 2`, `overlay ruler horizontal --tolerance 2`, `overlay click 120 80` measured 331 pixels vs 301 at zero. Space switched axis and measured 182 pixels. |
+| Edge tolerance | Ran | `overlay open FILE --scale 2`, `overlay ruler horizontal --tolerance 2`, `overlay click 120 80` measured 331 pixels vs 301 at zero. Space switched axis and measured 182 pixels. |
+| Retain multiple measurements | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
+| Nudge retained lines | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
+| Copy last measure | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
+| Remove last reading | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
+| Clear readings | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
+| Preview run on hover | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
+| Middle-click axis | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
+| Mouse wheel tolerance | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
+| Right-click individual line | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
+| Snap dragged area to content | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
 | Pointer highlight preview | Ran | `highlight start --out highlight.png --pressed` wrote a file. |
 | Radius | Gap | No such per-user highlight controls in the current schema. |
 | Per-button colors | Gap | No such per-user highlight controls in the current schema. |

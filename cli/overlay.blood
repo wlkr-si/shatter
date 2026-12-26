@@ -17,6 +17,12 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let i = start
     while i < args.len() {
         match args[i] {
+            "--tolerance" if action == "ruler" => {
+                i += 1
+                let n = std.num.parse_u64(args.get(i) ?? "") ?? 101
+                if n > 100 { return usage("Use a tolerance from 0 to 100 percent.") }
+                flags.push(",\"tolerance\":$n")
+            }
             "--scale" if action == "open" => {
                 i += 1
                 let scale = std.num.parse_u64(args.get(i) ?? "") ?? 0
@@ -94,7 +100,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if w < 1 || h < 1 { return usage("Choose a positive width and height.") }
             ask("{\"ask\":\"overlay.act\",\"action\":\"size\",\"w\":$w,\"h\":$h,$flags}")
         }
-        "size" | "shape" | "area" | "combine" | "mode" | "format" | "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"$action\":${shatter.quote(values[0])},$flags}"),
+        "ruler" | "size" | "shape" | "area" | "combine" | "mode" | "format" | "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"$action\":${shatter.quote(values[0])},$flags}"),
         "type" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"type\",\"text\":${shatter.quote(values[0])},$flags}"),
         "undo" if values.is_empty() => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":\"undo\",$flags}"),
         "key" | "press" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":${shatter.quote(values[0])},$flags}"),

@@ -23,7 +23,6 @@ const PALETTES: [(&str, &str, &str); 6] = [
 
 pub struct Movie {
     path: String,
-    original: String,
     state: Value,
     output: [f64; 2],
     selected: String,
@@ -242,7 +241,6 @@ impl Window {
                 let left = prior.map_or(0., |v| v.left.min(length - span));
                 s.movie = Some(Movie {
                     path,
-                    original: field(&meta, "original").to_owned(),
                     player,
                     volume,
                     unmuted,

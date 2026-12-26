@@ -35,7 +35,7 @@ struct Cut {
 }
 
 struct Clip {
-    original: String,
+    path: String,
     id: String,
     revision: String,
     from: String,
@@ -48,7 +48,7 @@ struct Clip {
 impl Clip {
     fn new(v: &Movie) -> Self {
         Self {
-            original: v.original.clone(),
+            path: v.path.clone(),
             id: field(&v.state, "id").to_owned(),
             revision: v.revision().to_string(),
             from: v.from.to_string(),
@@ -85,7 +85,7 @@ impl Clip {
             let label = if starts.len() == 1 { "Source keyframe" } else { "Source keyframes" };
             return Ok(Cut { label: format!("{label} {times}"), bounds: None });
         }
-        let data = file_command(&["video", "trim", &self.original, "--from", &self.from, "--to", &self.to, "--out", &out, "--lossless", "--dry-run"])?;
+        let data = file_command(&["video", "trim", &self.path, "--from", &self.from, "--to", &self.to, "--out", &out, "--lossless", "--dry-run"])?;
         let (Some(a), Some(b)) = (data["from"].as_f64(), data["to"].as_f64()) else { return Err("Keyframe unavailable".into()) };
         let bounds = (!self.whole).then_some([a, b]);
         self.render(0, &out, true, true, bounds)?;
@@ -138,7 +138,7 @@ impl Window {
                 let out = output.to_string_lossy();
                 let cut = check.then(|| clip.keyframe());
                 let detail = if op == "gif" {
-                    let result = encode(&clip.original, from, to, &out, clip.gif).and_then(|_| {
+                    let result = encode(&clip.path, from, to, &out, clip.gif).and_then(|_| {
                         output.metadata().map(|m| format!("GIF  {:.1} KB", m.len() as f64 / 1000.)).map_err(|_| "Cannot measure GIF.".to_owned())
                     });
                     let _ = std::fs::remove_file(output);
@@ -170,6 +170,7 @@ impl Window {
         let generation = self.editor_generation();
         let Some(v) = &mut self.movie else { return };
         let clip = Clip::new(v);
+        let revision = v.revision().clone();
         let Some(form) = &mut v.export else { return };
         if !form.ready() {
             return;
@@ -181,8 +182,6 @@ impl Window {
         }
         let (op, purpose, lossless) = (form.op, form.purpose, form.lossless);
         let bounds = form.cut.as_ref().and_then(|result| result.as_ref().ok()).and_then(|cut| cut.bounds);
-        let path = v.path.clone();
-        let v_revision = v.state["revision"].clone();
         let (from, to, at) = (v.from, v.to, v.at);
         v.player.pause();
         tx.instant();
@@ -195,11 +194,11 @@ impl Window {
                 let result = (|| -> Reply<Value> {
                     match op {
                         "gif" | "frame" => {
-                            ask(json!({"ask":"video.edit","id":clip.id,"action":"show","if_revision":v_revision}))?;
+                            ask(json!({"ask":"video.edit","id":clip.id,"action":"show","if_revision":revision}))?;
                             if op == "gif" {
-                                encode(&clip.original, from, to, &out, clip.gif)
+                                encode(&clip.path, from, to, &out, clip.gif)
                             } else {
-                                file_command(&["video", "frame", &path, "--at", &at.to_string(), "--out", &out])
+                                file_command(&["video", "frame", &clip.path, "--at", &at.to_string(), "--out", &out])
                             }
                         }
                         _ => clip.render(purpose, &out, lossless, false, if lossless { bounds } else { None }),

@@ -11,7 +11,7 @@ pub fn commands() -> Vec<Command> {
     [
         entry("--help", "", "Read the quick command list", false),
         entry("--version", "", "Read the installed program version", false),
-        entry("rough [--files-only] [--seconds N] [--seed N] [--scratch DIR] [--mock-port N]", "", "Exercise a fresh development resident on generated files", true),
+        entry("rough [--files-only] [--seconds N] [--pause-ms N] [--seed N] [--scratch DIR] [--mock-port N]", "", "Exercise a fresh development resident on generated files", true),
         entry("bench [--live] [--window] [--library] [--load] [--idle] [--runs N] [--scratch DIR]", "bench", "Time picture work and report resident resource counters", true),
         entry("watch list", "watch.list", "Read watched folders and latest result", false),
         entry("watch add DIR WORKFLOW", "watch.add", "Import new pictures and videos after they stop changing", true),

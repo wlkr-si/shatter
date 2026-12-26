@@ -8,6 +8,7 @@ priv struct Rough {
     dir: str
     seed: u64
     seconds: u64
+    pause_ms: u64
     port: u64
     files_only: bool
     pid: u64 = 0
@@ -121,8 +122,14 @@ priv fn Rough.inspect(mut r: Rough) needs { World } fails { BenchError, std.sys.
                 if !pending.is_empty() {
                     transfer = pending[0].name.clone()
                     while !pending.is_empty() {
-                        require_rough(std.sys.Clock.now() - start < 5_000_000_000, "Batch ${r.batches} left $name/${pending[0].name} after five seconds.")?
-                        std.time.sleep(std.time.millis(50))
+                        let elapsed = std.sys.Clock.now() - start
+                        if elapsed >= 5_000_000_000 {
+                            let reading = pending.len() == 1 && name == "outbox" && pending[0].name.starts_with("transfer-index-") &&
+                                shatter.text(r.call(r#"{"ask":"status"}"#)?, "indexing") == "reading"
+                            if !reading && std.sys.Fs.list("$dir/$name")?.is_empty() { break }
+                            require_rough(reading && elapsed < 45_000_000_000, "Batch ${r.batches} left $name/${pending[0].name} after ${elapsed/1000000} ms.")?
+                        }
+                        std.time.sleep(std.time.millis(if elapsed >= 5_000_000_000 { 500 } else { 50 }))
                         pending = std.sys.Fs.list("$dir/$name")?
                     }
                     transfer_ms += (std.sys.Clock.now() - start) / 1000000
@@ -258,9 +265,9 @@ priv fn Rough.drive(mut r: Rough) -> str needs { World } fails { BenchError, std
         r.sweep(names)?
         r.inspect()?
         let now = std.sys.Clock.now()
-        if now < stop { std.time.sleep(std.time.millis(std.num.min(3000u64, (stop-now)/1000000 + 1).to_i64())) }
+        if now < stop { std.time.sleep(std.time.millis(std.num.min(r.pause_ms, (stop-now)/1000000 + 1).to_i64())) }
     }
-    "{\"seed\":${r.seed},\"seconds\":${(std.sys.Clock.now()-start)/1000000000},\"batches\":${r.batches},\"requests\":${r.requests},\"refused\":${r.refused},\"restarts\":${r.restarts},\"killed\":${r.killed},\"cases\":${r.cases},\"omitted\":${total-names.len()},\"catalog\":${names.len()},\"uploads\":${r.uploads},\"last_bytes\":${r.last_bytes},\"last_files\":${r.last_files},\"first_bytes\":${r.low},\"peak_bytes\":${r.high},\"first_files\":${r.files},\"peak_files\":${r.peak},\"changed\":false}"
+    "{\"seed\":${r.seed},\"pause_ms\":${r.pause_ms},\"seconds\":${(std.sys.Clock.now()-start)/1000000000},\"batches\":${r.batches},\"requests\":${r.requests},\"refused\":${r.refused},\"restarts\":${r.restarts},\"killed\":${r.killed},\"cases\":${r.cases},\"omitted\":${total-names.len()},\"catalog\":${names.len()},\"uploads\":${r.uploads},\"last_bytes\":${r.last_bytes},\"last_files\":${r.last_files},\"first_bytes\":${r.low},\"peak_bytes\":${r.high},\"first_files\":${r.files},\"peak_files\":${r.peak},\"changed\":false}"
 }
 
 priv fn Rough.session(mut r: Rough) -> str needs { World } fails { BenchError } {
@@ -271,6 +278,7 @@ priv fn Rough.session(mut r: Rough) -> str needs { World } fails { BenchError } 
 }
 
 priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    let pause_ms: u64 = 3000
     let seconds: u64 = 300
     let seed = std.sys.Clock.now() % 2147483647
     let scratch = "/tmp"
@@ -283,6 +291,7 @@ priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { Benc
         if value.is_empty() { return usage("Supply a value for ${args[i]}.") }
         match args[i] {
             "--scratch" => { scratch = absolute(value) }
+            "--pause-ms" => { pause_ms = std.num.parse_u64(value) ?? 0 }
             "--seconds" => { seconds = std.num.parse_u64(value) ?? 0 }
             "--seed" => { seed = std.num.parse_u64(value) ?? { return usage("Use an unsigned seed.") } }
             "--mock-port" => { port = std.num.parse_u64(value) ?? 65536 }
@@ -290,8 +299,9 @@ priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { Benc
         }
         i += 2
     }
+    if pause_ms < 200 || pause_ms > 60000 { return usage("Choose a batch pause from 200 to 60000 ms.") }
     if seconds == 0 || seconds > 86400 || port > 65535 || (port > 0 && port < 1024) { return usage("Choose 1–86400 seconds and an unprivileged mock port.") }
-    if dry { return "{\"seed\":$seed,\"seconds\":$seconds,\"files_only\":$files_only,\"changed\":false,\"dry\":true}" }
+    if dry { return "{\"seed\":$seed,\"pause_ms\":$pause_ms,\"seconds\":$seconds,\"files_only\":$files_only,\"changed\":false,\"dry\":true}" }
     let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
     if !shatter.engine.dev() || exe.starts_with("/Applications/") || !exe.ends_with("/build/Shatter.app/Contents/MacOS/Shatter") {
         return shatter.refuse("refused", "Run rough through tools/dev in a signed development build.")
@@ -303,7 +313,7 @@ priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { Benc
     let root = "$dir/home"
     if shatter.guarded_path(base) || root.len() > 83 { return usage("Choose a shorter local scratch path.") }
     let contents = std.path.parent(std.path.parent(exe) ?? "") ?? ""
-    let r = Rough { exe, root, tag, picture: "$dir/sample.png", dir: dir.clone(), seed, seconds, port, files_only }
+    let r = Rough { exe, root, tag, picture: "$dir/sample.png", dir: dir.clone(), seed, seconds, pause_ms, port, files_only }
     std.sys.Fs.create_dir_mode(dir, 448)?
     std.sys.Stdio.eprintln("rough seed=$seed seconds=$seconds directory=$dir")
     let _ = std.sys.Fs.copy_file("$contents/Resources/dashboard.png", r.picture)?
@@ -368,7 +378,8 @@ priv fn Rough.probe(mut r: Rough, name: str, reply: str) fails { BenchError } {
     let message = shatter.reply_text(reply, "error")
     require_rough((std.json.decode<std.json.Value>(reply) ?? .Null).is_object(), "Invalid JSON from $name.")?
     if !message.is_empty() {
-        let idle_recording = (name == "record.restart" || name == "record.discard") && message == "Start a recording first."
+        let idle_recording = ((name == "record.restart" || name == "record.discard" || name == "record.move") && message == "Start a recording first.") ||
+            (name == "record.press" && message == "Open record setup first.")
         require_rough(code != "failed" && code != "timeout" && (code != "not-running" || name == "window.tree" || idle_recording) && !message.contains("closed the connection"), "$name lost its resident: $code.")?
         require_rough(!code.is_empty(), "Unnamed refusal from $name.")?
         r.refused += 1

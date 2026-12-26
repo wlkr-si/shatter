@@ -291,19 +291,16 @@ static void TakeFrame(SCContentFilter *filter, SCStreamConfiguration *config, vo
 static BOOL Empty(CGImageRef image) {
   if (!image) return NO;
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  BOOL empty = YES;
-  for (int i = 0; i < 9 && empty; ++i) {
-    uint8_t rgba[4] = {};
-    CGImageRef sample = CGImageCreateWithImageInRect(image, CGRectMake((w - 1) * (i % 3 + 1) / 4, (h - 1) * (i / 3 + 1) / 4, 1, 1));
-    CGContextRef pixel = CGBitmapContextCreate(rgba, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    if (sample && pixel) CGContextDrawImage(pixel, CGRectMake(0, 0, 1, 1), sample);
-    empty = sample && pixel && rgba[3] == 0;
-    CGContextRelease(pixel);
+  uint8_t alpha = 0;
+  CGContextRef pixel = CGBitmapContextCreate(&alpha, 1, 1, 8, 1, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+  if (!pixel) return YES;
+  for (int i = 0; i < 9 && !alpha; ++i) {
+    CGImageRef sample = CGImageCreateWithImageInRect(image, CGRectMake(w * (i % 3 + 1) / 4, h * (i / 3 + 1) / 4, 1, 1));
+    if (sample) CGContextDrawImage(pixel, CGRectMake(0, 0, 1, 1), sample);
     CGImageRelease(sample);
   }
-  CGColorSpaceRelease(space);
-  return empty;
+  CGContextRelease(pixel);
+  return !alpha;
 }
 
 static void Take(ShatterTile *tile, NSUInteger way, BOOL cursor, BOOL shadow, dispatch_group_t group) {

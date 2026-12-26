@@ -39,7 +39,7 @@ pub fn screen_query(request: str) -> str needs { World } {
     shatter.native.call(op, request)
 }
 
-priv fn capture_issue(request: str, kind: str) -> str {
+pub fn capture_issue(request: str, kind: str) -> str {
     let kinds: Vec<str> = ["screen", "window", "region", "last"]
     if !kinds.contains(kind) { return "Choose a capture kind of screen, window, region or last." }
     if (std.json.decode<std.json.Value>(request) ?? .Null) is .Object { keys, values } {
@@ -134,12 +134,29 @@ priv fn take_picture(request: str, path: str) -> str needs { World } {
     shatter.put(rect, "scale", "1")
 }
 
-priv fn capture_destination(id: str) -> str needs { World } fails { std.sys.IoError } {
+pub fn capture_defaults(request: str) -> bool {
+    shatter.field(request, "every").is_null() && shatter.text(request, "out").is_empty() && !shatter.flag(request, "copy") && !shatter.flag(request, "save")
+}
+
+pub fn capture_folder() -> str needs { std.sys.Fs, std.sys.Env } {
     let folder = setting_value("save_folder").as_str() ?? "~/Pictures/Shatter"
     if dev() && folder == "~/Pictures/Shatter" { folder = "${home()}/saved" }
     if folder.starts_with("~/") { folder = "${std.sys.Env.var("HOME") ?? ""}/${folder[2..folder.len()]}" }
+    folder
+}
+
+pub fn capture_destination(folder: str, id: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(folder)?
     std.path.join(folder, "Shatter-$id.png")
+}
+
+priv fn guarded_save(folder: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if folder == "${std.sys.Env.var("HOME") ?? ""}/Pictures/Shatter" { return false }
+    shatter.guarded_path(folder) || shatter.guarded_path(std.sys.Fs.resolve(folder) ?? folder)
+}
+
+priv fn save_refusal() -> str {
+    shatter.refuse("refused", "Save to this protected folder from a single capture command or export the picture from history.")
 }
 
 priv fn record_saved(id: str, out: str) needs { World } fails { std.sys.IoError } {
@@ -164,12 +181,16 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
     let id = shatter.text(record, "id")
     let original = shatter.quote(shatter.text(record, "original"))
     let out = shatter.text(request, "out")
-    let defaults = shatter.field(request, "every").is_null() && out.is_empty() && !shatter.flag(request, "copy") && !shatter.flag(request, "save")
+    let defaults = capture_defaults(request)
     let save = shatter.field(request, "save").as_bool() ?? defaults
     let copy = shatter.field(request, "copy").as_bool() ?? defaults
     let result = record.clone()
     if !out.is_empty() || save {
-        if out.is_empty() { out = capture_destination(id)? }
+        if out.is_empty() {
+            let folder = capture_folder()
+            if guarded_save(folder) { return save_refusal() }
+            out = capture_destination(folder, id)?
+        }
         let export = shatter.native.call("image.convert", "{\"path\":$original,\"out\":${shatter.quote(out)},\"exclusive\":true}")
         if !shatter.text(export, "error").is_empty() { return export }
         if out.starts_with("${home()}/run/outbox/transfer-") {
@@ -201,9 +222,11 @@ pub fn capture_still(request: str) -> str needs { World } {
     }
     if !out.is_empty() && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
     if !from.is_empty() && !(std.sys.Fs.exists(from) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
+    let timed = !shatter.field(input, "every").is_null()
+    if timed && shatter.flag(input, "save") && guarded_save(capture_folder()) { return save_refusal() }
     if shatter.flag(input, "dry") { return shatter.put(input, "changed", "false") }
     let delay = shatter.field(request, "delay").as_f64() ?? 0.0
-    if !shatter.field(input, "every").is_null() {
+    if timed {
         let plan = if kind == "window" { selected_window(input) } else { input.clone() }
         if !shatter.text(plan, "error").is_empty() { return plan }
         if from.is_empty() && !shatter.flag(shatter.native.call("screen.permission", "{}"), "granted") {

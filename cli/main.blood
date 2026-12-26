@@ -12,16 +12,15 @@ pub fn ask(request: str) -> str needs { World } {
     if shatter.text(request, "ask").is_empty() { return usage("Pass an object with an ask string.") }
     let name = shatter.text(request, "ask")
     let patience: u64 = if name == "status" { 3_000_000_000 } else if name.starts_with("video.") { 180_000_000_000 } else if name == "share" || name.starts_with("share.") || name.starts_with("uploader.") { 125_000_000_000 } else { 60_000_000_000 }
-    let reply = staged_ask(request, patience)
+    let reply = if name == "capture" { ask_still(request, patience) } else { staged_ask(request, patience) }
     if shatter.text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() {
         if name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
             let ready = lifecycle("up", false)
             if !shatter.flag(ready, "running") { return ready }
-            if name == "capture" { return shatter.engine.published_still(staged_ask(request, patience)) }
+            if name == "capture" { return ask_still(request, patience) }
             return staged_ask(request, patience)
         }
     }
-    if name == "capture" { return shatter.engine.published_still(reply) }
     reply
 }
 

@@ -37,7 +37,7 @@ Use `capture screen` for the main display, `--display ID` for one or `--all` for
 
 Add `--pointer` to include the cursor or `--delay SECONDS` to wait up to 30 seconds. Capture keeps an original in history. By default it also saves and copies. Choose actions explicitly with `--save`, `--out FILE` or `--copy [--pasteboard NAME]`. Use `--no-save --no-copy` for history alone.
 
-For a bounded series use `capture region 0 0 400 300 --every 5 --limit 12 --skip-unchanged`. The resident takes the first picture after any `--delay`, counts attempts including unchanged pictures, and keeps only changes in history when requested. Timed captures use history alone unless you add `--save` or `--copy`. A window stays bound to its original ID and process. Check `capture status` and end early with `capture stop`.
+For a bounded series use `capture region 0 0 400 300 --every 5 --limit 12 --skip-unchanged`. The resident takes the first picture after any `--delay`, counts attempts including unchanged pictures, and keeps only changes in history when requested. Timed captures use history alone unless you add `--save` or `--copy`. For a custom save folder protected by macOS, keep the series in history and export afterward. A window stays bound to its original ID and process. Check `capture status` and end early with `capture stop`.
 
 Use `image info PATH`, `image convert PATH --out FILE` or `image thumb PATH --out FILE --max 320` with a fresh output path. Export formats are PNG, JPEG, HEIC, TIFF, GIF and WebP where supported. For a private round trip use `clipboard write PATH --pasteboard NAME` and `clipboard read --out FILE --pasteboard NAME`. Development builds use a private pasteboard by default.
 

@@ -132,3 +132,39 @@ pub fn capture_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     ask(request)
 }
+
+priv fn publish_capture(reply: str, folder: str, patience: u64) -> str needs { World } {
+    let id = shatter.text(reply, "id")
+    let original = shatter.quote(shatter.text(reply, "original"))
+    let out = try { shatter.engine.capture_destination(folder, id)? } catch {
+        std.sys.IoError { kind, .. } => return shatter.engine.file_error(kind)
+    }
+    let path = shatter.quote(out)
+    let export = staged_ask("{\"ask\":\"image.convert\",\"path\":$original,\"out\":$path}", patience)
+    if !shatter.text(export, "error").is_empty() { return export }
+    shatter.engine.published_still(shatter.put(reply, "out", path))
+}
+
+priv fn ask_still(request: str, patience: u64) -> str needs { World } {
+    let defaults = shatter.engine.capture_defaults(request)
+    let save = shatter.field(request, "save").as_bool() ?? defaults
+    if !save || shatter.flag(request, "dry") || !shatter.text(request, "out").is_empty() || !shatter.field(request, "every").is_null() {
+        return shatter.engine.published_still(staged_ask(request, patience))
+    }
+    let folder = shatter.engine.capture_folder()
+    if !shatter.guarded_path(folder) && !shatter.guarded_path(std.sys.Fs.resolve(folder) ?? folder) {
+        return staged_ask(request, patience)
+    }
+    let issue = shatter.engine.capture_issue(request, shatter.text(request, "kind"))
+    if !issue.is_empty() { return usage(issue) }
+    let copy = shatter.field(request, "copy").as_bool() ?? defaults
+    let prepared = shatter.put(shatter.put(request, "save", "false"), "copy", "$copy")
+    let reply = staged_ask(prepared, patience)
+    let id = shatter.text(reply, "id")
+    if !shatter.text(reply, "error").is_empty() || !shatter.capture_id(id) { return reply }
+    let result = publish_capture(reply, folder, patience)
+    if !shatter.text(result, "error").is_empty() {
+        return shatter.put(shatter.put(result, "changed", "true"), "id", shatter.quote(id))
+    }
+    result
+}

@@ -79,7 +79,7 @@ The CLI accepts a JSON object for `edit ID apply` and `render ID --edit`, and a 
 
 Marks, backdrops and effects use the same `hex_color` check in `core/edit.blood`. Use `#RRGGBB` or `#RRGGBBAA` in either case. The last pair sets opacity from `00` (transparent) to `FF` (opaque).
 
-Leave out the ID for a new mark. Shatter records `drawing:2` on marks that use the new drawing rules. A saved mark with an ID and no drawing number keeps its earlier appearance, even when other marks are added. Keep that number when round-tripping a document.
+Leave out the ID for a new mark. Shatter records `drawing:2` for the revised drawing rules and `drawing:3` for the stronger highlighter and outlined magnifier. Saved marks with IDs and no drawing number keep their earlier appearance. Keep IDs and drawing numbers when round-tripping a document. To add a copy of an older mark without its original ID, carry over its drawing number or use `drawing:1` if it had none.
 
 The line width is `unit = max(2, round(min(w, h) / 200))`. Text and callouts use the shorter side divided by 30 with a 14 pixel minimum. Step diameters use 5.5% of the shorter side with a 24 pixel minimum. Both round to whole pixels. A new text mark uses white lettering on a dark plate. Set `color` to change the lettering and the plate will contrast with it. Give `fill` to choose the plate yourself or `outline:false` for bare lettering. Steps and callouts default to `#D52C24`. Consecutive highlighter strokes of the same color and opacity share one coat unless they have a shadow.
 

@@ -59,7 +59,7 @@ priv fn edit_field(key: str, v: std.json.Value) -> bool {
         "x" | "y" | "x2" | "y2" | "rotate" => coordinate(v),
         "w" | "h" => n > 0.0 && n <= 131072.0,
         "width" | "pad" | "radius" => n >= 0.0 && n <= 32768.0,
-        "drawing" => v.as_u64() == .Some(2),
+        "drawing" => v.as_u64() is .Some(1) || v.as_u64() is .Some(2) || v.as_u64() is .Some(3),
         "size" => n > 0.0 && n <= 8192.0,
         "n" => v.as_u64().is_some() && n <= 999999.0,
         "shadow-x" | "shadow-y" => n >= -8192.0 && n <= 8192.0 && v.is_number(),
@@ -306,7 +306,13 @@ priv fn new_mark_defaults(mut m: Map<str, std.json.Value>, kind: str, short: u64
         "line" | "rect" | "arrow" | "pen" | "marker" => (),
         _ => return,
     }
-    m.insert("drawing", std.json.Value.from_u64(2))
+    if !m.contains("drawing") {
+        m.insert("drawing", std.json.Value.from_u64(if kind == "marker" || kind == "magnify" { 3 } else { 2 }))
+    }
+}
+
+priv fn stroke_unit(short: u64) -> u64 {
+    std.num.max<u64>(2, (short + 100) / 200)
 }
 
 priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, step: u64) {
@@ -381,7 +387,8 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
     if w == 0 || h == 0 || w > 131072 || h > 131072 || w > 134217728 / h {
         fail EditError { code: "refused", message: "Choose a picture up to 128 megapixels and 131072 pixels per side." }
     }
-    let unit = std.num.max<u64>(2, (std.num.min(w, h) + 100) / 200)
+    let short = std.num.min(w, h)
+    let unit = stroke_unit(short)
     if doc.outset is .Some(outset) {
         if outset.left > 8192 || outset.top > 8192 || outset.right > 8192 || outset.bottom > 8192 {
             fail EditError { message: "Keep each canvas margin within 8192 pixels." }
@@ -467,7 +474,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
         }
         if !m.contains("id") {
             if history.next >= 1_000_000_000 { fail EditError { code: "refused", message: "This edit has used all its mark IDs." } }
-            new_mark_defaults(mut m, kind, std.num.min(w, h), unit)
+            if (m.get("drawing") ?? .Null).as_u64() != .Some(1) { new_mark_defaults(mut m, kind, short, unit) }
             m.insert("id", .Str { value: "m${history.next}" })
             history.next += 1
         }

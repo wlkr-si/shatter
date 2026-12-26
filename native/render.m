@@ -13,7 +13,7 @@ static CGFloat Number(NSDictionary *d, NSString *key, CGFloat fallback) {
 }
 
 static BOOL Revised(NSDictionary *mark) {
-  return [mark[@"drawing"] isEqual:@2];
+  return [mark[@"drawing"] integerValue] >= 2;
 }
 
 static CGFloat Grid(CGFloat point, CGFloat width) {
@@ -641,8 +641,17 @@ static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
     CGContextRestoreGState(c);
     if (Revised(m)) CGContextEndTransparencyLayer(c);
     CGContextRestoreGState(c);
-    [ShatterColor(m[@"color"] ?: @"#FF3B30") setStroke];
-    Stroke(edge, Number(m, @"width", 0), nil);
+    if ([m[@"drawing"] isEqual:@3] && !m[@"width"]) {
+      CGFloat line = MAX(1, round(MIN(bounds.size.width, bounds.size.height) / 800));
+      CGContextSetShadowWithColor(c, CGSizeZero, 0, NULL);
+      [[NSColor colorWithWhite:0.08 alpha:0.9] setStroke];
+      Stroke(edge, line * 3, nil);
+      [[NSColor colorWithWhite:1 alpha:0.95] setStroke];
+      Stroke(edge, line, nil);
+    } else {
+      [ShatterColor(m[@"color"] ?: @"#FF3B30") setStroke];
+      Stroke(edge, Number(m, @"width", 0), nil);
+    }
   } else Draw(c, image, r);
   CGImageRelease(image);
   return YES;
@@ -695,7 +704,8 @@ static CGPoint PathCenter(NSArray *points) {
 }
 
 static CGFloat MarkerOpacity(NSDictionary *mark) {
-  return Number(mark, @"opacity", Revised(mark) ? 0.32 : 0.58);
+  CGFloat opacity = [mark[@"drawing"] isEqual:@3] ? 0.46 : Revised(mark) ? 0.32 : 0.58;
+  return Number(mark, @"opacity", opacity);
 }
 
 static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError error) {
@@ -814,6 +824,76 @@ static void PreserveAlpha(CGContextRef c, NSData *original) {
   PreserveAlphaRegion(c, original, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c), 0, 0);
 }
 
+static NSString *Stamp(NSString *path);
+
+static BOOL GroupMarker(NSDictionary *m) {
+  return Revised(m) && [m[@"kind"] isEqual:@"marker"] && ![m[@"shadow"] boolValue] &&
+         !m[@"shadow-x"] && !m[@"shadow-y"] && !m[@"shadow-color"] && !m[@"shadow-blur"];
+}
+
+static void Markers(CGContextRef c, NSArray *run, CGFloat unit) {
+  NSDictionary *first = run.firstObject;
+  NSColor *color = ShatterColor(first[@"color"] ?: @"#FFE600");
+  CGContextSetAlpha(c, MarkerOpacity(first) * color.alphaComponent);
+  CGContextBeginTransparencyLayer(c, NULL);
+  [[color colorWithAlphaComponent:1] set];
+  for (NSDictionary *m in run) {
+    CGContextSaveGState(c);
+    CGRect bounds = ShatterRect(m);
+    CGPoint center = m[@"points"] ? PathCenter(m[@"points"]) : CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+    Rotate(c, center, [m[@"rotate"] doubleValue]);
+    if (m[@"points"]) Freehand(m, Number(m, @"width", unit * 4));
+    else CGContextFillRect(c, bounds);
+    CGContextRestoreGState(c);
+  }
+  CGContextEndTransparencyLayer(c);
+}
+
+static NSArray *MarkLayers(NSArray *marks, ShatterError error) {
+  NSMutableArray *layers = [NSMutableArray array], *spots = [NSMutableArray array];
+  NSInteger n = 0;
+  for (NSDictionary *m in marks) {
+    NSString *kind = m[@"kind"];
+    if (![Kinds() containsObject:kind]) {
+      *error = ShatterRefusal(@"usage", [NSString stringWithFormat:@"Unknown mark kind %@.", kind]);
+      return NULL;
+    }
+    NSMutableDictionary *layer = [m mutableCopy];
+    if ([kind isEqual:@"step"]) {
+      n = m[@"n"] ? [m[@"n"] integerValue] : n + 1;
+      layer[@"n"] = @(n);
+    }
+    if ([m[@"hidden"] boolValue] || [kind isEqual:@"cut"]) continue;
+    if ([kind isEqual:@"spotlight"]) {
+      if (!spots.count) [layers addObject:@{@"spots":spots}];
+      [spots addObject:m];
+    } else if (GroupMarker(m)) {
+      NSDictionary *last = layers.lastObject;
+      NSMutableArray *run = last[@"markers"];
+      NSDictionary *prior = run ? run.lastObject : last;
+      if (GroupMarker(prior) && [(prior[@"color"] ?: @"#FFE600") isEqual:(m[@"color"] ?: @"#FFE600")] &&
+          MarkerOpacity(prior) == MarkerOpacity(m)) {
+        if (!run) {
+          run = [NSMutableArray arrayWithObject:last];
+          layers[layers.count-1] = @{@"markers":run};
+        }
+        [run addObject:m];
+      } else [layers addObject:m];
+    } else {
+      if ([kind isEqual:@"image"]) layer[@"stamp"] = Stamp(m[@"path"]) ?: @"";
+      [layers addObject:layer];
+    }
+  }
+  return layers;
+}
+
+static BOOL PaintLayer(CGContextRef c, NSDictionary *layer, CGFloat unit, ShatterError error) {
+  if (layer[@"spots"]) Spotlights(c, layer[@"spots"]);
+  else if (layer[@"markers"]) Markers(c, layer[@"markers"], unit);
+  else return Paint(c, layer, unit, error);
+  return YES;
+}
+
 CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha) {
   CGContextRef c = Canvas(w,h);
   if (!c) return NULL;
@@ -824,20 +904,10 @@ CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *ma
   [NSGraphicsContext saveGraphicsState];
   NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
   NSError *error = nil;
-  NSMutableArray *spots = nil;
-  for (NSDictionary *mark in marks) {
-    if ([mark[@"kind"] isEqual:@"spotlight"]) {
-      if (!spots) spots = [NSMutableArray array];
-      [spots addObject:mark];
-    }
-  }
-  for (NSDictionary *mark in marks) {
-    BOOL spotlight = [mark[@"kind"] isEqual:@"spotlight"];
-    if (spotlight && mark != spots.firstObject) continue;
+  NSArray *layers = MarkLayers(marks, &error);
+  for (NSDictionary *layer in layers) {
     CGContextSaveGState(c);
-    BOOL painted = YES;
-    if (spotlight) Spotlights(c, spots);
-    else painted = Paint(c,mark,unit,&error);
+    BOOL painted = PaintLayer(c, layer, unit, &error);
     CGContextRestoreGState(c);
     if (!painted) break;
   }
@@ -1149,29 +1219,6 @@ static NSString *Stamp(NSString *path) {
           s.st_mtimespec.tv_sec, s.st_mtimespec.tv_nsec, s.st_ctimespec.tv_sec, s.st_ctimespec.tv_nsec];
 }
 
-static BOOL GroupMarker(NSDictionary *m) {
-  return Revised(m) && [m[@"kind"] isEqual:@"marker"] && ![m[@"shadow"] boolValue] &&
-         !m[@"shadow-x"] && !m[@"shadow-y"] && !m[@"shadow-color"] && !m[@"shadow-blur"];
-}
-
-static void Markers(CGContextRef c, NSArray *run, CGFloat unit) {
-  NSDictionary *first = run.firstObject;
-  NSColor *color = ShatterColor(first[@"color"] ?: @"#FFE600");
-  CGContextSetAlpha(c, MarkerOpacity(first) * color.alphaComponent);
-  CGContextBeginTransparencyLayer(c, NULL);
-  [[color colorWithAlphaComponent:1] set];
-  for (NSDictionary *m in run) {
-    CGContextSaveGState(c);
-    CGRect bounds = ShatterRect(m);
-    CGPoint center = m[@"points"] ? PathCenter(m[@"points"]) : CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
-    Rotate(c, center, [m[@"rotate"] doubleValue]);
-    if (m[@"points"]) Freehand(m, Number(m, @"width", unit * 4));
-    else CGContextFillRect(c, bounds);
-    CGContextRestoreGState(c);
-  }
-  CGContextEndTransparencyLayer(c);
-}
-
 static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError error) {
   static NSString *key;
   static NSData *base, *prefix;
@@ -1204,40 +1251,8 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
     previous = nil;
     depth = 0;
   }
-  NSMutableArray *layers = [NSMutableArray array], *spots = [NSMutableArray array];
-  NSInteger n = 0;
-  for (NSDictionary *m in edit[@"marks"]) {
-    NSString *kind = m[@"kind"];
-    if (![Kinds() containsObject:kind]) {
-      *error = ShatterRefusal(@"usage", [NSString stringWithFormat:@"Unknown mark kind %@.", kind]);
-      return NULL;
-    }
-    NSMutableDictionary *layer = [m mutableCopy];
-    if ([kind isEqual:@"step"]) {
-      n = m[@"n"] ? [m[@"n"] integerValue] : n + 1;
-      layer[@"n"] = @(n);
-    }
-    if ([m[@"hidden"] boolValue] || [kind isEqual:@"cut"]) continue;
-    if ([kind isEqual:@"spotlight"]) {
-      if (!spots.count) [layers addObject:@{@"spots":spots}];
-      [spots addObject:m];
-    } else if (GroupMarker(m)) {
-      NSDictionary *last = layers.lastObject;
-      NSMutableArray *run = last[@"markers"];
-      NSDictionary *prior = run ? run.lastObject : last;
-      if (GroupMarker(prior) && [(prior[@"color"] ?: @"#FFE600") isEqual:(m[@"color"] ?: @"#FFE600")] &&
-          MarkerOpacity(prior) == MarkerOpacity(m)) {
-        if (!run) {
-          run = [NSMutableArray arrayWithObject:last];
-          layers[layers.count-1] = @{@"markers":run};
-        }
-        [run addObject:m];
-      } else [layers addObject:m];
-    } else {
-      if ([kind isEqual:@"image"]) layer[@"stamp"] = Stamp(m[@"path"]) ?: @"";
-      [layers addObject:layer];
-    }
-  }
+  NSArray *layers = MarkLayers(edit[@"marks"], error);
+  if (!layers) return NULL;
   NSDictionary *outset = edit[@"outset"];
   size_t left = [outset[@"left"] unsignedIntegerValue], top = [outset[@"top"] unsignedIntegerValue];
   size_t width = w + left + [outset[@"right"] unsignedIntegerValue];
@@ -1274,9 +1289,7 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
       if (i == target && target && !next) next = Snapshot(c);
       NSDictionary *m = layers[i];
       CGContextSaveGState(c);
-      if (m[@"spots"]) Spotlights(c, m[@"spots"]);
-      else if (m[@"markers"]) Markers(c, m[@"markers"], unit);
-      else ok = Paint(c, m, unit, error);
+      ok = PaintLayer(c, m, unit, error);
       CGContextRestoreGState(c);
       if (!ok) break;
     }

@@ -862,42 +862,39 @@ priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str
     let y = (m.y - r.y) * scale
     let x2 = (m.x2 - r.x) * scale
     let y2 = (m.y2 - r.y) * scale
-    let unit = std.num.max<i64>(2, (std.num.min(area.w, area.h) * scale + 100) / 200)
-    let width = std.num.max(unit, 3 * scale)
-    if m.kind == "magnify" || m.kind == "clone" {
-        let w = std.num.min<i64>(72, area.w)
-        let h = std.num.min<i64>(48, area.h)
-        let source = slide(PickBox { w, h }, m.x - w / 2, m.y - h / 2, area)
-        let from = "\"x\":${(source.x - r.x) * scale},\"y\":${(source.y - r.y) * scale},\"w\":${w * scale},\"h\":${h * scale}"
-        let zoom: i64 = if m.kind == "magnify" { 2 } else { 1 }
-        return "{\"kind\":\"magnify\",$from,\"to\":{\"x\":$x2,\"y\":$y2},\"zoom\":$zoom}"
-    }
+    let short = (std.num.min(r.w, r.h) * scale).to_u64()
+    let unit = stroke_unit(short)
+    let kind = if m.kind == "clone" { "magnify" } else { m.kind.clone() }
     let fields = match m.kind {
-        "step" => "\"x\":$x,\"y\":$y,\"n\":${m.n},\"size\":${std.num.max(unit * 11,32 * scale)}",
-        "cursor" => "\"x\":$x,\"y\":$y,\"size\":${std.num.max(unit * 9,24 * scale)}",
-        "line" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2,\"width\":$width",
+        "magnify" | "clone" => {
+            let w = std.num.min<i64>(72, area.w)
+            let h = std.num.min<i64>(48, area.h)
+            let source = slide(PickBox { w, h }, m.x - w / 2, m.y - h / 2, area)
+            let zoom: i64 = if m.kind == "magnify" { 2 } else { 1 }
+            "\"x\":${(source.x - r.x) * scale},\"y\":${(source.y - r.y) * scale},\"w\":${w * scale},\"h\":${h * scale},\"to\":{\"x\":$x2,\"y\":$y2},\"zoom\":$zoom"
+        }
+        "step" => "\"x\":$x,\"y\":$y,\"n\":${m.n}",
+        "cursor" => "\"x\":$x,\"y\":$y,\"size\":${std.num.max(unit * 9, 24 * scale.to_u64())}",
+        "line" | "arrow" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2",
         "pen" => {
             let points: Vec<str> = []
             for p in m.points { points.push("[${(p.x - r.x) * scale},${(p.y - r.y) * scale}]") }
-            "\"points\":[${std.text.join(points, ",")}],\"width\":$width"
+            "\"points\":[${std.text.join(points, ",")}]"
         }
-        "arrow" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2,\"width\":${std.num.max(unit, 6 * scale)}",
-        "emoji" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 14, 36 * scale)}",
+        "emoji" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 14, 36 * scale.to_u64())}",
         "text" | "callout" => {
             let tip = if m.kind == "callout" { ",\"tip\":{\"x\":$x2,\"y\":$y2}" } else { "" }
-            "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 7, 18 * scale)}$tip"
+            "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)}$tip"
         }
         _ => {
-            let extra = match m.kind {
-                "rect" | "ellipse" => ",\"width\":$width",
-                "image" => ",\"path\":${quote(m.path)}",
-                "blur" => ",\"size\":${std.num.max(unit * 4,8 * scale)}",
-                _ => "",
-            }
+            let extra = if m.kind == "image" { ",\"path\":${quote(m.path)}" } else { "" }
             "\"x\":${std.num.min(x,x2)},\"y\":${std.num.min(y,y2)},\"w\":${span(x,x2)},\"h\":${span(y,y2)}$extra"
         }
     }
-    "{\"kind\":${quote(m.kind)},$fields}"
+    let mark = std.json.decode<Map<str, std.json.Value>>("{\"kind\":${quote(kind)},$fields}") ?? Map.new<str, std.json.Value>()
+    new_mark_defaults(mut mark, kind, short, unit)
+    mark_defaults(mut mark, kind, unit, m.n)
+    std.json.encode(mark)
 }
 
 pub fn Selection.marks(s: Selection, r: PickBox, scale: i64) -> str {

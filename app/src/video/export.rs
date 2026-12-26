@@ -87,6 +87,7 @@ impl Window {
         v.player.pause();
         v.label = None;
         v.tool = "";
+        v.message = None;
         self.notice.clear();
         v.export = Some(Form {
             op,
@@ -195,7 +196,7 @@ impl Window {
                 match result {
                     Ok(path) => {
                         v.export = None;
-                        s.notice = format!("Exported {}", editor::caption(&path))
+                        v.message = Some((format!("Exported {}", editor::caption(&path)), false))
                     }
                     Err(reason) => form.error = reason,
                 }
@@ -243,14 +244,20 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
         settings = settings.child(
             button(k, "video-purpose", PURPOSES[f.purpose].0, false, |s, _| {
                 if let Some(form) = s.movie.as_mut().and_then(|v| v.export.as_mut()) {
+                    let old = form.extension();
                     form.purpose = (form.purpose + 1) % PURPOSES.len();
+                    let path = std::path::Path::new(&form.input.text);
+                    if old != form.extension() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(old)) {
+                        form.input = TextEdit::new(path.with_extension(form.extension()).to_string_lossy().into_owned())
+                    }
                     s.prepare_export()
                 }
             })
             .help("Export for sharing, editing or archiving")
             .w(100. * k.scale),
         );
-        if f.purpose == 0 && matches!(f.cut, Some(Ok(_))) && v.state["edited"] != true {
+        if f.purpose == 0 && v.state["edited"] != true {
+            let available = matches!(f.cut, Some(Ok(_)));
             settings = settings.child(
                 button(k, "video-lossless", "Lossless", f.lossless, |s, _| {
                     if let Some(form) = s.movie.as_mut().and_then(|v| v.export.as_mut()) {
@@ -258,6 +265,8 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
                         form.error.clear()
                     }
                 })
+                .disabled(!available)
+                .opacity(if available { 1. } else { 0.5 })
                 .a11y_selected(f.lossless)
                 .help("Use the keyframe range without encoding again"),
             )
@@ -293,6 +302,7 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
             .key("video-out")
             .label(hint.clone())
             .placeholder(hint, k.soft)
+            .help(editor::caption(&f.input.text))
             .w_full()
             .spellcheck(false)
             .on_edit_opt(|s: &mut Window| {

@@ -41,6 +41,7 @@ pub struct Movie {
     span: f64,
     wake: Option<rune::Waker>,
     input: Option<(Time, TextEdit)>,
+    message: Option<(String, bool)>,
     length: f64,
     step: f64,
     from: f64,
@@ -55,6 +56,9 @@ impl Movie {
     }
     pub fn has_form(&self) -> bool {
         self.export.is_some() || self.label.is_some()
+    }
+    fn warn(&mut self, text: String) {
+        self.message = Some((text, true))
     }
     fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0., 1.);
@@ -110,6 +114,10 @@ pub fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     let count = v.strip.completed();
     let update = count != v.frames;
     v.frames = count;
+    if !playing && matches!(v.player.state(), rune::PlayerState::Ended) && v.at < v.to - v.step {
+        v.seek(v.to - v.step);
+        return true;
+    }
     if playing {
         v.at = v.player.time();
         v.reveal(v.at);
@@ -184,11 +192,16 @@ impl Window {
                 let (meta, state, info) = match result {
                     Ok(Some(value)) => value,
                     Ok(None) => {
-                        s.notice = "No still sections to cut".into();
+                        if let Some(v) = &mut s.movie {
+                            v.message = Some(("No still sections to cut".into(), false))
+                        }
                         return;
                     }
                     Err(why) => {
                         s.watch_editor();
+                        if let Some(v) = &mut s.movie {
+                            return v.warn(why);
+                        }
                         return s.fail(why);
                     }
                 };
@@ -229,6 +242,7 @@ impl Window {
                     left,
                     span,
                     input: None,
+                    message: None,
                     frames: 0,
                     length,
                     step,
@@ -268,6 +282,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     match &e.key {
+        Key::Escape if v.message.is_some() => v.message = None,
         Key::Command('z') => s.movie_request(json!({"action":if e.mods.shift {"redo"} else {"undo"}})),
         Key::Text(t) if t == " " => v.toggle(),
         Key::Left => v.seek(v.at - v.step),

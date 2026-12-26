@@ -152,6 +152,7 @@ fn draw(s: &mut Window, d: &mut Drag, tx: &mut Tx) {
 pub(super) fn select(s: &mut Window, id: &str, tx: &mut Tx) {
     let Some(v) = s.movie.as_mut() else { return };
     v.tool = "";
+    v.message = None;
     if v.selected == id {
         v.selected.clear();
         return;
@@ -180,6 +181,7 @@ fn tools(v: &Movie, k: Look) -> El {
                     v.selected.clear();
                     v.label = None;
                     v.export = None;
+                    v.message = None;
                     v.tool = if active { "" } else { kind };
                 }
             })
@@ -391,7 +393,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
                 .justify_between()
                 .a11y_selected(on)
                 .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
-                .child(k.label(name, if on { k.focus } else { k.ink }, 13., 500.))
+                .child(k.label(name, k.ink, 13., 500.))
                 .child(k.label(&when, k.soft, 12., 400.)),
         )
     }
@@ -433,6 +435,17 @@ fn stage(v: &Movie, k: Look, id: &str) -> El {
     let mut stage = el().picture(id).grow(1.).min_w(0.).h_full().fill(k.mat).clip_rounded(6.).key("movie").label("Video").role("image");
     if v.updating {
         return stage.center().child(k.label("Rendering…", k.soft, 13., 500.));
+    }
+    if matches!(v.player.state(), rune::PlayerState::Failed(_)) {
+        return stage.center().child(
+            col().center().gap(8.).child(k.label("Cannot play this video", k.danger, 13., 500.).role("status")).child(button(
+                k,
+                "retry-video",
+                "Try again",
+                false,
+                |s, _| s.reload_movie(),
+            )),
+        );
     }
     stage = stage.video(&v.player, SurfaceFit::Fit);
     if let Some([x, y, u, t]) = v.drawing {
@@ -557,7 +570,7 @@ fn volume(v: &Movie, k: Look) -> El {
 
 pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
     let small = width < 900. * k.scale;
-    let side = (if small { 194. } else { 216. }) * k.scale.min(1.55);
+    let side = (if small { 204. } else { 216. }) * k.scale.min(1.55);
     let w = width - 40.;
     let frame = stage(v, k, s.library.selected.as_ref().map_or("movie", |m| field(m, "id")));
     let mut body = row().w_full().min_h(0.).grow(1.).gap(14.);
@@ -641,6 +654,27 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
     let stacked = width < 690. * k.scale;
     if stacked {
         ruler = ruler.child(volume(v, k));
+    }
+    if let Some((text, error)) = &v.message {
+        ruler = row()
+            .w_full()
+            .h(k.field_height() - 2.)
+            .gap(8.)
+            .center_y()
+            .child(
+                k.label(text, if *error { k.danger } else { k.ink }, 13., 500.)
+                    .key(if *error { "video-error" } else { "video-notice" })
+                    .role("status")
+                    .help(text.clone())
+                    .truncate()
+                    .grow(1.)
+                    .min_w(0.),
+            )
+            .child(button(k, "dismiss", "Dismiss", false, |s, _| {
+                if let Some(v) = &mut s.movie {
+                    v.message = None
+                }
+            }));
     }
     page = page.child(ruler).child(track(v, k, w));
     let mut bottom = row().w_full().center_y().justify_between().child(actions);

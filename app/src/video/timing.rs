@@ -36,16 +36,15 @@ impl Time {
 }
 
 fn seconds(raw: &str) -> Option<f64> {
-    let mut parts = raw.trim().trim_end_matches('s').trim().split(':');
+    let raw = raw.trim();
+    let parts = raw.strip_suffix('s').unwrap_or(raw).trim().split(':');
     let mut total: f64 = 0.;
-    let mut count = 0;
-    while let Some(part) = parts.next() {
+    for (count, part) in parts.enumerate() {
         let value = part.parse::<f64>().ok()?;
         if !value.is_finite() || value < 0. || count >= 3 || (count > 0 && value >= 60.) || total.fract() != 0. {
             return None;
         }
         total = total * 60. + value;
-        count += 1;
     }
     Some(total)
 }
@@ -58,23 +57,23 @@ fn submit(s: &mut Window, tx: &mut Tx) {
     if key == Time::Edit {
         let id = format!("m{}", raw.trim_start_matches('m'));
         if !v.marks().iter().any(|m| m["id"] == id) {
-            return s.fail("Enter an edit number from the list.".into());
+            return v.warn("Enter an edit number from the list.".into());
         }
         v.input = None;
         v.selected.clear();
         tx.blur();
-        s.notice.clear();
+        v.message = None;
         return timeline::select(s, &id, tx);
     }
-    let Some(t) = seconds(raw) else { return s.fail("Enter seconds or hours:minutes:seconds.".into()) };
+    let Some(t) = seconds(raw) else { return v.warn("Enter seconds or hours:minutes:seconds.".into()) };
     let original = matches!(key, Time::OriginalStart | Time::OriginalEnd);
     let limit = if original { v.state["duration"].as_f64().unwrap_or_default() } else { v.length };
-    let t = if t == (limit * 100.).round() / 100. { limit } else { t };
+    let t = if t > 0. && t == (limit * 100.).round() / 100. { limit } else { t };
     if t > limit || (key == Time::Start && t > v.to - v.step + 1e-8) || (key == Time::End && t < v.from + v.step - 1e-8) {
-        return s.fail(format!("Choose a time within {limit:.2} s and keep at least one frame."));
+        return v.warn(format!("Choose a time within {limit:.2} s and keep at least one frame."));
     }
     v.input = None;
-    s.notice.clear();
+    v.message = None;
     tx.blur();
     match key {
         Time::Head => v.seek(t),
@@ -124,6 +123,7 @@ pub(super) fn clock(v: &Movie, k: Look, key: Time, t: f64) -> El {
     }
     control(k, key.key(), &title, move |s, tx| {
         if let Some(v) = &mut s.movie {
+            v.message = None;
             v.player.pause();
             let mut edit = TextEdit::new(&if jump { String::new() } else { format!("{t:.2}") });
             edit.set_selection(0, edit.text.len());
@@ -179,6 +179,7 @@ pub(super) fn key(v: &mut Movie, e: &KeyEvent, tx: &mut Tx) -> bool {
     match &e.key {
         Key::Escape if v.input.is_some() => {
             v.input = None;
+            v.message = None;
             tx.blur()
         }
         Key::Text(t) if t == "[" || t == "]" => {
@@ -208,7 +209,8 @@ pub(super) fn key(v: &mut Movie, e: &KeyEvent, tx: &mut Tx) -> bool {
 pub(super) fn zoom_controls(v: &Movie, k: Look) -> El {
     let less = v.span >= v.length;
     let more = v.span <= v.min_span();
-    let label = format!("{:.0}×", v.length / v.span);
+    let factor = v.length / v.span;
+    let label = if factor.fract() == 0. || factor >= 100. { format!("{factor:.0}×") } else { format!("{factor:.1}×") };
     let reset = control(k, "timeline-fit", "Fit timeline", |s, _| {
         if let Some(v) = &mut s.movie {
             v.zoom(f64::INFINITY)
@@ -307,6 +309,12 @@ pub(super) fn track(v: &Movie, k: Look, width: f32) -> El {
             .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
                 tx.instant();
                 if let Some(v) = &mut s.movie {
+                    if !visible {
+                        if d.phase == Phase::Up && !d.cancelled() {
+                            v.seek(if start { v.from } else { v.to - v.step })
+                        }
+                        return;
+                    }
                     if d.phase == Phase::Down {
                         d.data = value as f32
                     }

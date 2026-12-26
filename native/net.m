@@ -689,6 +689,20 @@ void ShatterOpenNet(void) {
     @try { return Send(input, error); }
     @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not build the HTTP request."); }
   });
+  ShatterRegister(@"net.status", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *identifier = String(input[@"id"]);
+    if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
+    [TransferLock lock];
+    NSURLSessionTask *task = Transfers[identifier];
+    [TransferLock unlock];
+    if (!task) return Reject(error, @"not-found", @"No transfer is running with this ID.");
+    return @{@"id": identifier, @"sent": @(task.countOfBytesSent), @"total": @(task.countOfBytesExpectedToSend),
+      @"received": @(task.countOfBytesReceived)};
+  });
+  ShatterRegister(@"net.base64", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *value = String(input[@"text"]) ?: @"";
+    return @{@"value": [[value dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0]};
+  });
   ShatterRegister(@"net.cancel", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSString *identifier = String(input[@"id"]);
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");

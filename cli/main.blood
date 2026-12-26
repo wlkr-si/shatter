@@ -16,6 +16,8 @@ pub fn ask(request: str) -> str needs { World } {
 priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
     let name = args.get(0) ?? ""
     match name {
+        "uploader" => uploader_command(args, dry),
+        "share" => share_command(args, dry),
         "import" => import_command(args, dry),
         "overlay" => overlay_command(args, dry),
         "text" => text_command(args, dry),

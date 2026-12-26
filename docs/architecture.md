@@ -43,9 +43,9 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `record.m` | `record.start` `record.pause` `record.stop` `record.state` `video.info` `video.gif` `video.trim` `video.frame`, event `record.ended` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` |
 | `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `sound.play` `open.path`, events `key` `tray` `toast` |
-| `net.m` | `net.send` `secret.set` `secret.has` `secret.remove` |
+| `net.m` | `net.send` `net.status` `net.cancel` `net.regex` `net.xml` `net.base64` `secret.import` `secret.set` `secret.has` `secret.remove` |
 
-`net.send` takes secret names, and `net.m` swaps in the values itself, so secrets never pass through Blood, JSON or logs.
+`secret.import` reads the chosen SXCU file and returns a profile with Keychain references in request values. `net.send` resolves the references in Objective-C and filters the resolved credentials from the reply before Blood sees it. The protected copy is stored in `uploaders/ID.sxcu`. Upload receipts in `uploaders/` keep the links, HTTP status and capture ID.
 
 ## Files
 

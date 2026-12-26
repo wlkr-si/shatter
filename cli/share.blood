@@ -1,0 +1,86 @@
+namespace shatter.cli
+
+priv fn share_basename(path: str) -> str {
+    let names = path.split("/")
+    let name = names.get(names.len() - 1) ?? ""
+    if name.ends_with(".sxcu") { return name[0..name.len() - 5].clone() }
+    name
+}
+
+priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { std.sys.Env } {
+    let request = initial.clone()
+    let index = start
+    while index < args.len() {
+        let option = args[index]
+        if option == "--yes" {
+            request = shatter.put(request, "yes", "true")
+            index += 1
+            continue
+        }
+        if index + 1 >= args.len() { return usage("Give a value for $option.") }
+        let value = args[index + 1]
+        let field = match option {
+            "--id" => "id",
+            "--uploader" => "uploader",
+            "--file" => "path",
+            "--input-file" => "input_path",
+            "--value-file" => "value_path",
+            "--transfer" => "transfer",
+            "--timeout" => "timeout",
+            "--choice" => "choice",
+            "--limit" => "limit",
+            "--method" => "method",
+            _ => return usage("Use describe to see upload options."),
+        }
+        if field == "timeout" || field == "choice" || field == "limit" {
+            let number = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => return usage("Give a number for $option.") }
+            request = shatter.put(request, field, std.json.encode(number))
+        } else if field == "path" || field == "input_path" || field == "value_path" {
+            request = shatter.put(request, field, shatter.quote(absolute(value)))
+        } else {
+            request = shatter.put(request, field, shatter.quote(value))
+        }
+        index += 2
+    }
+    request.clone()
+}
+
+priv fn upload_ask(action: str, id: str, args: Vec<str>, start: u64, dry: bool) -> str needs { World } {
+    let request = "{\"ask\":${shatter.quote(action)},\"id\":${shatter.quote(id)},\"dry\":$dry}"
+    upload_request(args, start, request)
+}
+
+priv fn upload_request(args: Vec<str>, start: u64, request: str) -> str needs { World } {
+    let prepared = upload_options(args, start, request)
+    if !shatter.text(prepared, "code").is_empty() { return prepared }
+    talk(door(), prepared, 125_000_000_000)
+}
+
+pub fn uploader_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let action = args.get(1) ?? ""
+    let id = args.get(2) ?? ""
+    match action {
+        "list" if args.len() == 2 => upload_ask("uploader.list", "", args, 2, dry),
+        "import" if args.len() >= 3 => {
+            let path = absolute(id)
+            let request = "{\"ask\":\"uploader.import\",\"id\":${shatter.quote(share_basename(path))},\"path\":${shatter.quote(path)},\"dry\":$dry}"
+            upload_request(args, 3, request)
+        }
+        "show" | "set" | "remove" | "restore" if args.len() == 3 => upload_ask("uploader.$action", id, args, 3, dry),
+        "test" if args.len() >= 3 => upload_ask("uploader.test", id, args, 3, dry),
+        _ => usage("Use uploader import, list, show, set, test, remove or restore."),
+    }
+}
+
+pub fn share_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let action = args.get(1) ?? ""
+    let id = args.get(2) ?? ""
+    match action {
+        "" => usage("Give share a capture ID or use share history."),
+        "history" => upload_ask("share.history", "", args, 2, dry),
+        "cancel" | "status" if args.len() == 3 => upload_ask("share.$action", id, args, 3, dry),
+        "delete" if args.len() >= 3 => upload_ask("share.delete", id, args, 3, dry),
+        "cancel" | "status" | "delete" => usage("Give the upload or transfer ID."),
+        _ => upload_ask("share", action, args, 2, dry),
+    }
+}

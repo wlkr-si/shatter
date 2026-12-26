@@ -39,6 +39,7 @@ pub fn answer(input: str) -> str needs { World } {
         "share" => cue_result(request, uploader_request(request)),
         _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request),
         _ if name == "shot" || name.starts_with("window.") => window_request(request),
+        "connect.add" | "connect.remove" | "connect.status" => shatter.refuse("refused", "Use the Shatter command in a terminal to manage agent settings."),
         "describe" => shatter.describe_topic(shatter.text(request, "topic")),
         _ if name == "effect.add" || name.starts_with("effects.") => effects(name, request),
         "edit" | "render" | "export" => edit(request),

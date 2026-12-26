@@ -29,6 +29,10 @@ While a recording starts, status reports `starting`. Stop cancels that start and
 
 The command sends one line of JSON with `ask` and receives one line of JSON. `answer` in `engine/dispatch.blood` checks library paths with `visible_request` before dispatch. `core/protocol.blood` owns JSON field access and refusal codes. `cli/arguments.blood` owns command arguments, including file paths and areas. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
 
+Agent connections use the calling command's home and run in process. Shatter adds one entry to the agent's user settings, keeps earlier bytes in its private trash, and removes entries it can identify as its own. Run the installed command to connect a real agent. These requests are available through the local CLI.
+
+MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling a wait closes its request socket so the resident stops waiting. A cancelled call sends no MCP reply.
+
 ## The native door
 
 `native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker waits for a configuration change. It wakes every 1.5 seconds with watched folders, or every minute for enabled retention or a failed size recount. With none of those, it waits indefinitely. No Blood callbacks, no pointers in Blood. Pixels never cross the door. Operations read and write files by path. For the live overlay, ScreenCaptureKit passes its frozen image directly to AppKit inside the native call.

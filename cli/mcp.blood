@@ -16,7 +16,7 @@ priv fn rpc_error(id: str, code: i64, message: str) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${shatter.quote(message)}}}"
 }
 
-priv fn mcp_call(id: str, params: std.json.Value) -> str needs { World } {
+priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str needs { World } {
     let name = (params.get("name") ?? .Null).as_str() ?? ""
     let args = params.get("arguments") ?? .Null
     let reply = match name {
@@ -27,7 +27,10 @@ priv fn mcp_call(id: str, params: std.json.Value) -> str needs { World } {
             if op.is_empty() || !shatter.commands().any({ entry => entry.ask == op }) {
                 return rpc_error(id, -32602, "Give a public ask listed by shatter_describe.")
             }
-            ask(args.encode())
+            if op.starts_with("connect.") {
+                return rpc_error(id, -32602, "Use the Shatter command in a terminal to manage agent settings.")
+            }
+            ask_client(args.encode(), cancelled)
         }
         _ => return rpc_error(id, -32602, "Use a tool from tools/list."),
     }
@@ -36,14 +39,7 @@ priv fn mcp_call(id: str, params: std.json.Value) -> str needs { World } {
     rpc_result(id, "{\"content\":[{\"type\":\"text\",\"text\":${shatter.quote(reply)}}$image],\"isError\":$failed}")
 }
 
-priv fn mcp_line(line: str) -> str needs { World } {
-    let call = std.json.Value.parse(line) ?? { return rpc_error("null", -32700, "Invalid JSON.") }
-    let method = (call.get("method") ?? .Null).as_str() ?? ""
-    if (call.get("jsonrpc") ?? .Null).as_str() != .Some("2.0") || method.is_empty() { return rpc_error("null", -32600, "Send a JSON-RPC 2.0 request.") }
-    let .Some(raw) = call.get_view("id") else { return "" }
-    if !raw.is_str() && !raw.is_number() { return rpc_error("null", -32600, "Use a string or numeric ID.") }
-    let id = raw.encode()
-    let params = call.get("params") ?? .Null
+priv fn mcp_inline(id: str, method: str, params: std.json.Value) -> str {
     match method {
         "initialize" => {
             let requested = (params.get("protocolVersion") ?? .Null).as_str() ?? ""
@@ -55,22 +51,102 @@ priv fn mcp_line(line: str) -> str needs { World } {
         }
         "ping" => rpc_result(id, "{}"),
         "tools/list" => rpc_result(id, MCP_TOOLS.replace("\n", "")),
-        "tools/call" => mcp_call(id, params),
         _ => rpc_error(id, -32601, "Unknown method."),
     }
 }
 
-pub fn mcp() -> u8 needs { World } fails { std.sys.IoError } {
+priv struct McpCall {
+    id: str
+    params: std.json.Value
+}
+
+priv const MCP_WORKERS: u64 = 8
+
+priv fn mcp_write(writer: std.sync.Mutex<u8>, reply: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    writer.with { _ => std.sys.Stdio.write_out("$reply\n")? }
+}
+
+priv fn mcp_dispatch(line: str, calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>) -> str {
+    let call = std.json.Value.parse(line) ?? { return rpc_error("null", -32700, "Invalid JSON.") }
+    let method = (call.get("method") ?? .Null).as_str() ?? ""
+    if (call.get("jsonrpc") ?? .Null).as_str() != .Some("2.0") || method.is_empty() { return rpc_error("null", -32600, "Send a JSON-RPC 2.0 request.") }
+    let params = call.get("params") ?? .Null
+    let .Some(raw) = call.get_view("id") else {
+        if method == "notifications/cancelled" {
+            let request_id = params.get("requestId") ?? .Null
+            if request_id.is_str() || request_id.is_number() {
+                let id = request_id.encode()
+                active.with { mut pending => if pending.contains(id) { pending.insert(id.clone(), true) } }
+            }
+        }
+        return ""
+    }
+    if !raw.is_str() && !raw.is_number() { return rpc_error("null", -32600, "Use a string or numeric ID.") }
+    let id = raw.encode()
+    if method != "tools/call" { return mcp_inline(id, method, params) }
+    let reserved: i64 = active.with { mut pending =>
+        if pending.contains(id) { return -32600 }
+        if pending.len() >= MCP_WORKERS { return -32000 }
+        pending.insert(id.clone(), false)
+        0
+    }
+    if reserved == -32600 { return rpc_error(id, reserved, "Use a different request ID.") }
+    if reserved != 0 { return rpc_error(id, reserved, "Eight tool calls are in progress. Try again shortly.") }
+    if calls.try_send(McpCall { id: id.clone(), params }).is_err() {
+        active.with { mut pending => let _ = pending.remove(id) }
+        return rpc_error(id, -32000, "The tool server is stopping.")
+    }
+    ""
+}
+
+priv fn mcp_cancelled(active: std.sync.Mutex<Map<str, bool>>, id: str) -> bool {
+    active.with { pending => pending.lookup(id) ?? true }
+}
+
+priv fn mcp_worker(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>) needs { World } {
+    while (try calls.recv()) is .Ok(job) {
+        let reply = if mcp_cancelled(active, job.id) { "" } else {
+            mcp_call(job.id, job.params, { => mcp_cancelled(active, job.id) })
+        }
+        writer.with { _ =>
+            let cancelled = active.with { mut pending => pending.remove(job.id) ?? true }
+            if !cancelled { std.sys.Stdio.write_out("$reply\n") ?? () }
+        }
+    }
+}
+
+priv fn mcp_read(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let b = std.bytes.Bytes.new()
     loop {
         while (for i in 0..b.len() { if b.view_of()[i] == '\n' { break Option.Some(i) } } else { Option<u64>.None }) is .Some(end) {
+            if end > 8_388_608 { return shatter.exit_code("usage") }
             let line = std.text.from_utf8_lossy(b.view_of()[0..end])
             b.consume(end + 1)
             if line.trim().is_empty() { continue }
-            let reply = mcp_line(line)
-            if !reply.is_empty() { std.sys.Stdio.write_out("$reply\n")? }
+            let reply = mcp_dispatch(line, calls, active)
+            if !reply.is_empty() { mcp_write(writer, reply)? }
         }
         if b.len() > 8_388_608 { return shatter.exit_code("usage") }
         if std.sys.Stdio.read_in(mut b)? == 0 { return 0 }
+    }
+}
+
+pub fn mcp() -> u8 needs { World } fails { std.sys.IoError } {
+    let calls = std.sync.Channel.new<McpCall>(MCP_WORKERS)
+    defer { std.sync.Channel.release(move calls) }
+    let active = std.sync.Mutex.new(Map.new<str, bool>())
+    defer { let _ = std.sync.Mutex.into_inner(move active) }
+    let writer = std.sync.Mutex.new(0u8)
+    defer { let _ = std.sync.Mutex.into_inner(move writer) }
+    let env = std.sys.Env.snapshot()
+    provide { std.sys.Env.Fixed(move env) } {
+        scope {
+            let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for _ in 0..MCP_WORKERS { workers.push_linear(fork { mcp_worker(calls, active, writer) }) }
+            let result = try mcp_read(calls, active, writer)
+            calls.close()
+            Vec.drain_with(move workers) { move task => task.join_ok() }
+            result?
+        }
     }
 }

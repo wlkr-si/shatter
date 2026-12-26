@@ -1,0 +1,290 @@
+namespace shatter.engine
+
+priv const AGENTS: [str; 4] = ["claude", "codex", "gemini", "opencode"]
+
+priv struct ConnectSite {
+    at: u64
+    populated: bool
+    server: bool
+    wrap: str = ""
+}
+
+@derive(std.Json)
+priv struct ConnectEdit {
+    path: str = ""
+    inserted: str = ""
+    missing: bool = false
+}
+
+priv fn config_path(agent: str, user: str) -> str needs { World } {
+    match agent {
+        "claude" => "$user/.claude.json",
+        "codex" => "${std.sys.Env.var_non_empty("CODEX_HOME") ?? "$user/.codex"}/config.toml",
+        "gemini" => "${std.sys.Env.var_non_empty("GEMINI_CLI_HOME") ?? user.clone()}/.gemini/settings.json",
+        _ => {
+            let root = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$user/.config"
+            let jsonc = "$root/opencode/opencode.jsonc"
+            if std.sys.Fs.exists(jsonc) ?? false { jsonc } else { "$root/opencode/opencode.json" }
+        },
+    }
+}
+
+priv fn connect_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.lstat(path)?) } catch {
+        std.sys.IoError { kind, path: where } => {
+            if kind is .NotFound { .None } else { fail std.sys.IoError { kind, path: where } }
+        },
+    }
+}
+
+priv fn connect_read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608)?.to_str()?
+}
+
+priv fn parent_ready(path: str, make: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = std.path.parent(path) ?? ""
+    if !parent.starts_with("/") || std.path.normalize(parent) != parent { return false }
+    let branch = ""
+    for piece in parent.split("/") {
+        if piece.is_empty() { continue }
+        branch.push("/$piece")
+        if connect_stat(branch)? is .Some(info) {
+            if !(info.kind is .Dir) { return false }
+        } else if make { std.sys.Fs.create_dir_mode(branch, 448)? }
+    }
+    true
+}
+
+priv fn config_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\r' || c == '\t' }
+
+priv fn jsonc(text: str) -> str fails { std.Malformed } {
+    let clean = std.bytes.Bytes.with_capacity(text.len())
+    let string = false
+    let escaped = false
+    let comment: u8 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        let next = if at + 1 < text.len() { text.byte(at + 1) } else { 0 }
+        if comment == 1 && (c == '\n' || c == '\r') { comment = 0 }
+        if comment == 2 && c == '*' && next == '/' {
+            clean.push_str("  ")
+            comment = 0
+            at += 2
+            continue
+        }
+        if comment != 0 { clean.push_byte(' ') }
+        else if string {
+            clean.push_byte(c)
+            if escaped { escaped = false }
+            else if c == '\\' { escaped = true }
+            else if c == '"' { string = false }
+        } else if c == '/' && (next == '/' || next == '*') {
+            comment = if next == '/' { 1 } else { 2 }
+            clean.push_str("  ")
+            at += 2
+            continue
+        } else {
+            if c == '"' { string = true }
+            clean.push_byte(c)
+        }
+        at += 1
+    }
+    if comment == 2 { fail std.Malformed { at } }
+    let plain = clean.to_str()?
+    let out = std.bytes.Bytes.with_capacity(plain.len())
+    string = false
+    escaped = false
+    for i in 0..plain.len() {
+        let c = plain.byte(i)
+        if string {
+            if escaped { escaped = false }
+            else if c == '\\' { escaped = true }
+            else if c == '"' { string = false }
+        } else if c == '"' { string = true }
+        else if c == ',' {
+            let before = i
+            while before > 0 && config_space(plain.byte(before - 1)) { before -= 1 }
+            let end = i + 1
+            while end < plain.len() && config_space(plain.byte(end)) { end += 1 }
+            if before > 0 && plain.byte(before - 1) != '{' && plain.byte(before - 1) != '[' &&
+                end < plain.len() && (plain.byte(end) == '}' || plain.byte(end) == ']') {
+                out.push_byte(' ')
+                continue
+            }
+        }
+        out.push_byte(c)
+    }
+    out.to_str()?
+}
+
+priv fn json_site(text: str, agent: str) -> ConnectSite fails { std.json.Bad, std.Malformed } {
+    let plain = if agent == "opencode" { jsonc(text)? } else { text.clone() }
+    let root = std.json.Cursor.new(plain)
+    root.skip_value()?
+    if !root.at_end() { fail std.Malformed { at: root.offset() } }
+    let at: u64 = 0
+    while at < plain.len() && config_space(plain.byte(at)) { at += 1 }
+    let depth: u64 = 0
+    loop {
+        let cursor = std.json.Cursor.new(plain[at..plain.len()])
+        let populated = false
+        let target = if depth > 0 { "servers" } else if agent == "opencode" { "mcp" } else { "mcpServers" }
+        let next: Option<u64> = .None
+        let server = false
+        while cursor.next_field()? is .Some(field) {
+            populated = true
+            if field.key_eq("shatter") && depth > 0 {
+                if server { fail std.Malformed { at } }
+                server = true
+            }
+            if field.key_eq(target) {
+                if next.is_some() { fail std.Malformed { at } }
+                let length = field.value.raw()?.len
+                next = .Some(at + cursor.offset() - length)
+            }
+        }
+        if depth == 0 || (agent == "opencode" && depth == 1) {
+            if next is .Some(start) {
+                at = start
+                depth += 1
+                continue
+            }
+            return ConnectSite { at: at + 1, populated, server, wrap: target }
+        }
+        return ConnectSite { at: at + 1, populated, server }
+    }
+}
+
+priv fn connect_plan(text: str, agent: str) -> ConnectSite fails { std.json.Bad, std.Malformed, toml.Error } {
+    if agent != "codex" { return json_site(text, agent)? }
+    let root = toml.parse(text)?
+    let server = false
+    if root.get("mcp_servers") is .Some(servers) {
+        if !(servers is .Table { .. }) { fail std.Malformed { at: 0 } }
+        server = servers.get("shatter").is_some()
+    }
+    ConnectSite { at: text.len(), populated: !text.is_empty(), server }
+}
+
+priv fn connect_insert(site: ConnectSite, agent: str, exe: str) -> str {
+    let command = shatter.quote(exe)
+    if agent == "codex" {
+        let line = if site.populated { "\n" } else { "" }
+        return "${line}[mcp_servers.shatter]\ncommand = $command\nargs = [\"mcp\"]\n"
+    }
+    let value = match agent {
+        "opencode" => "{\"type\":\"local\",\"command\":[$command,\"mcp\"]}",
+        "claude" => "{\"type\":\"stdio\",\"command\":$command,\"args\":[\"mcp\"]}",
+        _ => "{\"command\":$command,\"args\":[\"mcp\"]}",
+    }
+    let entry = "\"shatter\":$value"
+    let member = match site.wrap {
+        "" => entry.clone(),
+        "mcp" => "\"mcp\":{\"servers\":{$entry}}",
+        _ => "${shatter.quote(site.wrap)}:{$entry}",
+    }
+    let comma = if site.populated { "," } else { "" }
+    "$member$comma"
+}
+
+priv fn connect_reply(agent: str, path: str, status: str, changed: bool, dry: bool, backup: str) -> str {
+    "{\"agent\":${shatter.quote(agent)},\"config\":${shatter.quote(path)},\"status\":\"$status\",\"connected\":${status == "connected"},\"changed\":$changed,\"dry\":$dry,\"backup\":${shatter.quote(backup)}}"
+}
+
+priv fn connect_private() needs { World } fails { std.sys.IoError } {
+    let root = home()
+    for path in [root.clone(), "$root/run", "$root/trash"] {
+        if connect_stat(path)?.is_none() {
+            std.sys.Fs.create_dir_mode(path, 448) catch {
+                std.sys.IoError { kind, path: where } => if !(kind is .Exists) { fail std.sys.IoError { kind, path: where } },
+            }
+        }
+        let info = std.sys.Fs.lstat(path)?
+        if !(info.kind is .Dir) || info.mode & 63 != 0 { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+    }
+}
+
+priv fn connect_change(agent: str, path: str, action: str, dry: bool) -> str needs { World } fails { std.sys.IoError, std.Malformed, std.json.Bad, toml.Error } {
+    if !parent_ready(path, false)? { return shatter.refuse("permission", "Use real directories for the agent settings.") }
+    let marker = "${home()}/run/connect-$agent.json"
+    let info = connect_stat(path)?
+    let empty = if agent == "codex" { "" } else { "{}" }
+    let original = if info.is_none() { empty.clone() } else { connect_read(path)? }
+    let site = connect_plan(original, agent)?
+    let saved = if connect_stat(marker)?.is_some() { connect_read(marker)? } else { "" }
+    let edit = std.json.decode<ConnectEdit>(saved) ?? ConnectEdit {}
+    let start = if edit.path == path && !edit.inserted.is_empty() { original.find(edit.inserted) ?? original.len() } else { original.len() }
+    let owned = site.server && start < original.len()
+    let status = if owned { "connected" } else if site.server { "conflict" } else { "disconnected" }
+    if action == "connect.status" { return connect_reply(agent, path, status, false, dry, "") }
+    if site.server && !owned { return shatter.refuse("conflict", "This agent has a Shatter entry that this copy did not add or that has been edited.") }
+    let add = action == "connect.add"
+    if add == site.server { return connect_reply(agent, path, status, false, dry, "") }
+    let inserted = if add { connect_insert(site, agent, std.sys.Fs.resolve(std.sys.Process.self_path()?)?) } else { "" }
+    let next = if add {
+        "${original[0..site.at]}$inserted${original[site.at..original.len()]}"
+    } else {
+        let end = start + edit.inserted.len()
+        if (try original.find_from(edit.inserted, end)).is_ok() {
+            return shatter.refuse("conflict", "The Shatter entry is ambiguous. Review the agent settings before removing it.")
+        }
+        "${original[0..start]}${original[end..original.len()]}"
+    }
+    let checked = connect_plan(next, agent) catch {
+        std.json.Bad { .. } => return shatter.refuse("conflict", "Changing Shatter would also affect other agent settings."),
+        std.Malformed { .. } => return shatter.refuse("conflict", "Changing Shatter would also affect other agent settings."),
+        toml.Error { .. } => return shatter.refuse("conflict", "Changing Shatter would also affect other agent settings."),
+    }
+    if checked.server != add { return shatter.refuse("conflict", "Changing Shatter would also affect other agent settings.") }
+    if dry { return connect_reply(agent, path, status, true, true, "") }
+    connect_private()?
+    let lock = state_lock()?
+    defer { std.sys.Fs.close_quiet(move lock) }
+    if !parent_ready(path, add)? || connect_stat(path)? != info {
+        return shatter.refuse("conflict", "The agent settings changed during this command. Try again.")
+    }
+    let recovery = if info.is_some() { "${home()}/trash/connect-$agent-${std.sys.Clock.now()}-${std.sys.Process.pid()}" } else { "" }
+    if !recovery.is_empty() { std.sys.Fs.write(recovery, std.bytes.of_str(original))? }
+    if add {
+        let change = ConnectEdit { path: path.clone(), inserted, missing: info.is_none() }
+        std.sys.Fs.write(marker, std.bytes.of_str(std.json.encode(change)))?
+    }
+    if !parent_ready(path, false)? || connect_stat(path)? != info {
+        return shatter.refuse("conflict", "The agent settings changed during this command. Try again.")
+    }
+    if !add && edit.missing && next == empty { std.sys.Fs.remove(path)? }
+    else { std.sys.Fs.write(path, std.bytes.of_str(next))? }
+    connect_reply(agent, path, if add { "connected" } else { "disconnected" }, true, false, recovery)
+}
+
+priv fn connect_one(agent: str, action: str, dry: bool) -> str needs { World } {
+    let user = std.sys.Env.var_non_empty("HOME") ?? ""
+    if !user.starts_with("/") || user == "/" { return shatter.refuse("usage", "Set HOME to an absolute home directory.") }
+    try {
+        connect_change(agent, config_path(agent, user), action, dry)?
+    } catch {
+        std.json.Bad { .. } => shatter.refuse("refused", "Check the agent settings format before connecting Shatter."),
+        std.Malformed { .. } => shatter.refuse("refused", "Check the agent settings format before connecting Shatter."),
+        toml.Error { .. } => shatter.refuse("refused", "Check the agent settings format before connecting Shatter."),
+        std.sys.IoError { kind, .. } => file_error(kind),
+    }
+}
+
+pub fn connect_request(request: str) -> str needs { World } {
+    let action = shatter.text(request, "ask")
+    let agent = shatter.text(request, "agent")
+    let dry = shatter.flag(request, "dry")
+    if action == "connect.status" && agent.is_empty() {
+        let items: Vec<std.json.Value> = []
+        for each in AGENTS {
+            let row = connect_one(each, "connect.status", dry)
+            items.push(std.json.Value.parse(shatter.put(row, "agent", shatter.quote(each))) ?? .Null)
+        }
+        return "{\"agents\":${std.json.encode(items)},\"changed\":false,\"dry\":$dry}"
+    }
+    if agent != "claude" && agent != "codex" && agent != "gemini" && agent != "opencode" { return shatter.refuse("usage", "Choose claude, codex, gemini or opencode.") }
+    if action == "connect.status" { return connect_one(agent, action, dry) }
+    if action == "connect.add" || action == "connect.remove" { return connect_one(agent, action, dry) }
+    shatter.refuse("usage", "Use connect, connect --remove or connect status.")
+}

@@ -9,17 +9,22 @@ pub fn door() -> str needs { std.sys.Env } { "${home()}/run/shatter.sock" }
 pub fn usage(message: str) -> str { shatter.refuse("usage", message) }
 
 pub fn ask(request: str) -> str needs { World } {
+    ask_client(request, { => false })
+}
+
+pub fn ask_client(request: str, cancelled: || -> bool) -> str needs { World } {
     if shatter.text(request, "ask").is_empty() { return usage("Pass an object with an ask string.") }
     let name = shatter.text(request, "ask")
+    if name.starts_with("connect.") { return shatter.engine.connect_request(request) }
     let patience: u64 = if name == "status" { 3_000_000_000 } else if name.starts_with("backup.") { 1_800_000_000_000 } else if name.starts_with("video.") { 180_000_000_000 } else if name == "share" || name.starts_with("share.") || name.starts_with("uploader.") { 125_000_000_000 } else { 60_000_000_000 }
     if name == "wait" { patience = shatter.wait_limit(request) + 1_000_000_000 }
-    let reply = if name == "capture" { ask_still(request, patience) } else { staged_ask(request, patience) }
-    if shatter.reply_text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() {
+    let reply = if name == "capture" { ask_still(request, patience) } else { staged_ask_client(request, patience, cancelled) }
+    if shatter.reply_text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() && !cancelled() {
         if name == "look" || name == "wait" || name == "since" || name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
             let ready = lifecycle("up", false)
             if !shatter.flag(ready, "running") { return ready }
             if name == "capture" { return ask_still(request, patience) }
-            return staged_ask(request, patience)
+            return staged_ask_client(request, patience, cancelled)
         }
     }
     reply
@@ -42,6 +47,7 @@ Usage: shatter COMMAND [OPTIONS]
   skill                       Read the quick guide
   describe COMMAND            Look up usage and request names
   describe                    List every command
+  connect status              Check which agents can use Shatter
   mcp                         Serve tools over standard input and output
 
 Use --json for machine output or --dry-run to preview changes.
@@ -50,6 +56,7 @@ Use --json for machine output or --dry-run to preview changes.
 priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
     let name = args.get(0) ?? ""
     match name {
+        "connect" => connect_command(args, dry),
         "rough" => rough_command(args, dry),
         "bench" => bench_command(args, dry),
         "keep" if args.len() == 1 => ask("{\"ask\":\"keep.apply\",\"dry\":$dry}"),

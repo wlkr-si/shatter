@@ -5,9 +5,11 @@ description: Capture, read, redact, compare and export pictures on macOS.
 
 # Shatter
 
+Use Shatter for macOS captures, image text, redaction, comparison and export. Skip it when the task only needs text or ordinary file access.
+
 Use `shatter status --json` to check the resident. Use `shatter describe COMMAND --json` for one command family or request name, for example `shatter describe edit.add`. Use `--json` for stable output and `--dry-run` to preview a change.
 
-Get approval before live capture, audio recording, replacing the general clipboard, bringing a window forward or sharing outside the Mac. For experiments use a sample file and fresh output paths.
+Get approval before connecting Shatter to an agent, live capture, audio recording, replacing the general clipboard, bringing a window forward or sharing outside the Mac. For experiments use a sample file and fresh output paths.
 
 Use `tools/dev rough --seconds 300 --seed 22 --scratch DIR --json` for a private reliability run. Pass `--mock-port N` only for the loopback port printed by `tools/mock-host`.
 
@@ -68,7 +70,7 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 
 Pass a capture ID to read its current visible pixels. Clipboard write, image commands, combine, split, resize and compare accept IDs in place of picture paths. Text, codes and look report `edited:true` for an edited picture. Private history search can still match words indexed before an edit. The path of a library file means the same as its capture ID once the capture has an edit. The saved picture follows edits after a second by default. Use `shatter edit ID flush` to finish now or `shatter settings set update_saved_copy false` to turn updates off. If an edit reply has `earlier_copy`, that file may still show what was covered. An edit will never recreate a missing file. Request private source details with `history show ID --original` or replace a saved edit with `render ID --edit JSON --original` only when the person explicitly asks to use the original.
 
-For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest","plain":true}`. Use `text ID --plain` or MCP `plain:true` to skip word geometry unless you need positions. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
+Preview setup with `shatter connect AGENT --dry-run`. Use `shatter connect status` to check connections or `shatter connect AGENT --remove` to undo one. MCP runs over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest","plain":true}`. Use `text ID --plain` or MCP `plain:true` to skip word geometry unless you need positions. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
 
 ## Look without saving a capture
 

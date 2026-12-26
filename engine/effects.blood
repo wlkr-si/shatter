@@ -175,9 +175,88 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     shatter.native.call(op, shatter.put(shatter.put_text(options, "path", source_path), "effects", std.json.encode(effects)))
 }
 
+priv fn effects_batch(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let paths = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []
+    if paths.is_empty() || paths.len() > 128 { return shatter.refuse("usage", "Give one to 128 pictures.") }
+    let folder = shatter.text(request, "folder")
+    let issue = check_tool_path(folder, false)?
+    if !issue.is_empty() { return issue }
+    if std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new folder.") }
+    let target = std.sys.Fs.resolve(folder)?
+    let parent = std.path.parent(target) ?? "/"
+    if !(std.sys.Fs.lstat(parent)?.kind is .Dir) { return shatter.refuse("usage", "Choose an existing parent folder.") }
+    for key in ["format", "pattern"] {
+        let value = shatter.field(request, key)
+        if !value.is_null() && value.as_str().is_none() { return shatter.refuse("usage", "Give $key as text.") }
+    }
+    let format = picture_format(shatter.field(request, "format").as_str() ?? "png")
+    if format != "png" && format != "jpeg" && format != "webp" {
+        return shatter.refuse("usage", "Choose png, jpeg or webp for a batch.")
+    }
+    let ext = if format == "jpeg" { "jpg" } else { format.clone() }
+    let pattern = shatter.field(request, "pattern").as_str() ?? r#"$filename_watermarked"#
+    if pattern.is_empty() || pattern.len() > 240 { return shatter.refuse("usage", "Give a pattern up to 240 bytes.") }
+    let sequence = effect_sequence(request)?
+    if !shatter.text(sequence, "error").is_empty() { return sequence }
+    let base = effect_encoding(sequence, request)
+    if !shatter.field(request, "fill").is_null() {
+        let color = shatter.text(request, "fill")
+        if !shatter.hex_color(color) || color.len() != 7 { return shatter.refuse("usage", "Give a solid #RRGGBB fill color.") }
+        let list = shatter.field(base, "effects").encode()
+        let prefix = if list == "[]" { "[" } else { "${list[0..list.len()-1]}," }
+        base = shatter.put(base, "effects", "$prefix{\"kind\":\"background\",\"color\":\"$color\"}]")
+    }
+    let dry = shatter.flag(request, "dry")
+    let stage = std.path.join(parent, ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
+    if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
+    defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
+    let latest = ""
+    let outputs: Vec<str> = []
+    let names: Set<str> = Set.new()
+    for i in 0..paths.len() {
+        let path = paths[i].clone()
+        if path == "latest" && !latest.is_empty() { path = latest.clone() }
+        let id = path == "latest" || shatter.capture_id(path)
+        let label = std.path.file_name(path) ?? ""
+        if id {
+            let record = capture(path)
+            if !shatter.text(record, "error").is_empty() { return record }
+            if shatter.text(record, "kind") != "image" { return shatter.refuse("usage", "Use still pictures for an effect batch.") }
+            if path == "latest" { latest = shatter.text(record, "id") }
+            path = shatter.text(record, "id")
+            label = "Shatter-$path"
+        } else {
+            let problem = effect_file(path)?
+            if !problem.is_empty() { return problem }
+            if dry {
+                let info = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
+                if !shatter.text(info, "error").is_empty() { return info }
+            }
+        }
+        let stem = std.path.with_extension(label, "") ?? label.clone()
+        let name = pattern.replace(r#"$index"#, "${i+1}").replace(r#"$filename"#, stem)
+        if name.is_empty() || name.starts_with(".") || name.len() > 250 || name.contains("/") || name.contains(":") || name.contains("\\") {
+            return shatter.refuse("usage", "Choose a short visible name without path separators.")
+        }
+        for c in name.chars() { if c < 32 || c == 127 { return shatter.refuse("usage", "Use printable filenames.") } }
+        if !names.insert(std.text.lower(name)) { return shatter.refuse("conflict", "Two output names match. Include an index in the pattern.") }
+        let item = shatter.put_text(base, if id { "id" } else { "path" }, path)
+        let out = if dry { "$folder/$name.$ext" } else { "$stage/$name.$ext" }
+        let reply = effects_execute("effects.apply", shatter.put_text(shatter.put(item, "dry", "$dry"), "out", out))?
+        if !shatter.text(reply, "error").is_empty() { return reply }
+        outputs.push("$folder/$name.$ext")
+    }
+    if !dry {
+        let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")
+        if !shatter.text(moved, "error").is_empty() { return moved }
+    }
+    "{\"changed\":${!dry},\"dry\":$dry,\"count\":${outputs.len()},\"paths\":${std.json.encode(outputs)}}"
+}
+
 pub fn effects(name: str, request: str) -> str needs { World } {
     try {
         match name {
+            "effects.batch" => effects_batch(request)?,
             "effects.list" => shatter.native.call(name, "{}"),
             "effects.preview" | "effects.apply" | "effects.sheet" => effects_execute(name, request)?,
             "effects.preset.list" => presets()?,

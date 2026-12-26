@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **978 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **984 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 450 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 457 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 349 | A useful behavior or option is missing or incomplete. |
+| Gap | 348 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -247,7 +247,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Watermark margin | Ran | `effects apply FILE --effects '[{"kind":"watermark-image","path":"LOGO","scale":0.2,"margin":10,"degrees":90,"position":"top-left"}]' --out OUT.png` placed a 42 × 84 logo at 10,10. Verified all nine positions. |
 | Watermark text opacity | Ran | `effects preview FILE --effects '[{"kind":"watermark-text","text":"Draft","size":48,"position":"center","degrees":-30,"opacity":0.6,"color":"#133A81"}]' --out OUT.png` matched apply. Opacity zero left the pixels unchanged. |
 | Watermark preview | Ran | `effects preview FILE --effects '[{"kind":"watermark-text","text":"Draft","size":48,"position":"center","degrees":-30,"opacity":0.6,"color":"#133A81"}]' --out OUT.png` matched apply. Opacity zero left the pixels unchanged. |
-| Batch watermark filename substitution | Gap | Use a fresh output for each picture. |
+| Batch watermark filename substitution | Ran | `effects batch FILE FILE2 latest --folder DIR --preset DemoMark --dry-run` listed three paths. Removing the dry flag wrote three pictures. The edited capture matched its individual output. |
+| Batch output folder | Ran | `effects batch FILE FILE2 latest --folder DIR --preset DemoMark --dry-run` listed three paths. Removing the dry flag wrote three pictures. The edited capture matched its individual output. |
+| Batch PNG | Ran | `effects batch FILE FILE2 latest --folder DIR --preset DemoMark --dry-run` listed three paths. Removing the dry flag wrote three pictures. The edited capture matched its individual output. |
+| Preview batch names | Ran | `effects batch FILE FILE2 latest --folder DIR --preset DemoMark --dry-run` listed three paths. Removing the dry flag wrote three pictures. The edited capture matched its individual output. |
+| Numbered batch names | Ran | `effects batch A B --folder DIR --preset DemoMark --format jpeg --quality 88 --fill '#AABBCC' --pattern '$index-$filename'`. Repeated inputs also worked with numbered WebP. Duplicate names without a number returned conflict and no output folder. |
+| JPEG quality and matte | Ran | `effects batch A B --folder DIR --preset DemoMark --format jpeg --quality 88 --fill '#AABBCC' --pattern '$index-$filename'`. Repeated inputs also worked with numbered WebP. Duplicate names without a number returned conflict and no output folder. |
+| WebP batch | Ran | `effects batch A B --folder DIR --preset DemoMark --format jpeg --quality 88 --fill '#AABBCC' --pattern '$index-$filename'`. Repeated inputs also worked with numbered WebP. Duplicate names without a number returned conflict and no output folder. |
 | Background | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color. |
 | Background image | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include opacity, path. |
 | Border | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, size. |

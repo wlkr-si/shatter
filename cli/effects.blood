@@ -2,6 +2,7 @@ namespace shatter.cli
 
 priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, allow_effects: bool) -> str needs { World } {
     let req = base.clone()
+    let batch = shatter.text(base, "ask") == "effects.batch"
     let i = start
     while i < args.len() {
         let flag = picture_flag(args[i])
@@ -13,7 +14,10 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
         if i + 1 >= args.len() { return usage("Give ${args[i]} a value.") }
         let value = args[i + 1]
         match args[i] {
-            "--out" if allow_out => { req = shatter.put_text(req, "out", absolute(value)) }
+            "--folder" if batch => { req = shatter.put_text(req, "folder", absolute(value)) }
+            "--pattern" if batch => { req = shatter.put_text(req, "pattern", value) }
+            "--fill" if batch => { req = shatter.put_text(req, "fill", value) }
+            "--out" if allow_out && !batch => { req = shatter.put_text(req, "out", absolute(value)) }
             "--format" if allow_out => { req = shatter.put_text(req, "format", value) }
             "--max-kb" | "--max-bytes" if allow_out => {
                 req = picture_limit(req, args[i], value)
@@ -56,6 +60,16 @@ pub fn effects_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if verb == "preset" { return preset_command(args, dry) }
     let source = args.get(2) ?? ""
     if source.is_empty() { return usage("Give a picture path or capture ID. Run shatter describe for effect commands.") }
+    if verb == "batch" {
+        let paths: Vec<str> = []
+        let i: u64 = 2
+        while i < args.len() && !args[i].starts_with("--") {
+            paths.push(picture_source(args[i]))
+            i += 1
+        }
+        let request = "{\"ask\":\"effects.batch\",\"paths\":${std.json.encode(paths)},\"dry\":$dry}"
+        return effect_options(args, i, request, true, true)
+    }
     if verb == "add" {
         let request = "{\"ask\":\"effect.add\",\"id\":${shatter.quote(source)},\"dry\":$dry}"
         return effect_options(args, 3, request, false, true)

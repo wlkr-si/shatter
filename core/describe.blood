@@ -30,6 +30,7 @@ pub fn commands() -> Vec<Command> {
         entry("effects list", "effects.list", "List effects and each setting's type, choices, range and default", false),
         entry("effects preview PATH|ID (--effects JSON|FILE|- | --preset NAME) --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N]", "effects.preview", "Preview an ordered effect sequence as a new picture", true),
         entry("effects apply PATH|ID (--effects JSON|FILE|- | --preset NAME) --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N]", "effects.apply", "Apply an ordered effect sequence to a new picture", true),
+        entry("effects batch PATH|ID ... --folder DIR (--effects JSON|FILE|- | --preset NAME) [--pattern NAME] [--format png|jpeg|webp] [--quality 0-100] [--fill COLOR]", "effects.batch", "Apply a sequence to up to 128 pictures in a new folder", true),
         entry("effects add ID (--effects JSON|FILE|- | --preset NAME)", "effect.add", "Add effects to an edit as one undoable change", true),
         entry("effects preset list", "effects.preset.list", "List saved effect sequences", false),
         entry("effects preset show NAME", "effects.preset.show", "Read the ordered effects in a preset", false),

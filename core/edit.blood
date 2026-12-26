@@ -43,7 +43,7 @@ priv fn coordinate(v: std.json.Value) -> bool {
     n >= -1_000_000.0 && n <= 1_000_000.0
 }
 
-priv fn hex_color(s: str) -> bool {
+pub fn hex_color(s: str) -> bool {
     if (s.len() != 7 && s.len() != 9) || !s.starts_with("#") { return false }
     for i in 1..s.len() {
         let b = s.byte(i)

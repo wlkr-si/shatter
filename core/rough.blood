@@ -85,6 +85,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "image.combine" => "{\"paths\":[$small,$small],\"out\":$out}",
         "image.compare" => "{\"left\":$small,\"right\":$small}",
         "image.split" => "{\"path\":$small,\"folder\":$folder,\"rows\":2,\"columns\":2}",
+        "effects.batch" => "{\"paths\":[$small],\"folder\":$folder,\"effects\":[{\"kind\":\"watermark-text\"}]}",
         "image.resize" => "{\"paths\":[$file],\"folder\":$folder,\"max\":128}",
         "index" => "{\"folder\":$watch}",
         "color" => r#"{"x":0}"#,

@@ -298,6 +298,10 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
             return shatter.refuse("usage", "Choose an area with even sides of at least 16 inside the 640 × 360 sample instead of --width.")
         }
     }
+    if gif && shatter.field(request, "gif_fps").is_null() {
+        let rate = std.num.min(shatter.field(request, "fps").as_u64() ?? 30, 15)
+        request = shatter.put(request, "gif_fps", "$rate")
+    }
     let interactive = !sample && shatter.flag(request, "front") && (shatter.field(request, "controls").as_bool() ?? true)
     let setup = shatter.text(request, "ask") == "record.setup" || (interactive && prior.is_empty() && setup_id.is_empty())
     if setup && !(shatter.field(request, "controls").as_bool() ?? true) { return shatter.refuse("usage", "Leave controls enabled for setup.") }
@@ -321,8 +325,9 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
     let encoders: Vec<str> = if audio_only { ["aac"] } else if codec == "hevc" { ["hevc", "h264"] } else if codec == "av1" { ["av1", "hevc", "h264"] } else { ["h264", "hevc"] }
     let hide = setting_value("hide_desktop_icons").as_bool() ?? false
     if shatter.flag(request, "dry") {
+        let rate = if audio_only { 0 } else { shatter.field(request, if gif { "gif_fps" } else { "fps" }).as_u64() ?? 30 }
         let audio = "\"microphone\":${!device.is_empty() || shatter.flag(request, "microphone")},\"system_audio\":$system,\"selected_input\":${!device.is_empty()}"
-        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,\"hide_desktop_icons\":$hide,\"highlight\":$highlight,\"fps\":${shatter.field(request, "fps").encode()},\"timer\":${shatter.flag(request, "timer")},\"labels\":${shatter.flag(request, "labels")},\"format\":\"$ext\",\"encoders\":${std.json.encode(encoders)},$audio}"
+        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,\"hide_desktop_icons\":$hide,\"highlight\":$highlight,\"fps\":$rate,\"timer\":${shatter.flag(request, "timer")},\"labels\":${shatter.flag(request, "labels")},\"format\":\"$ext\",\"encoders\":${std.json.encode(encoders)},$audio}"
     }
     let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
     options = shatter.put_text(options, "format", ext)
@@ -415,6 +420,10 @@ priv fn record_press(request: str) -> str needs { World } {
         if format == "m4a" {
             plan = shatter.put(shatter.put(plan, "system_audio", "${key == "system_audio"}"), "microphone", "${key == "microphone"}")
         } else { plan = shatter.put(plan, key, "${!shatter.flag(plan, key)}") }
+    } else if key == "fps" && format == "gif" {
+        let rate = next_record_choice(shatter.field(plan, "gif_fps").as_u64() ?? 15, [5, 10, 15, 20, 25, 50])
+        plan = shatter.put(plan, "gif_fps", "$rate")
+        if rate > (shatter.field(plan, "fps").as_u64() ?? 30) { plan = shatter.put(plan, "fps", "$rate") }
     } else if key == "countdown" || key == "fps" {
         if format == "m4a" && key == "fps" { return shatter.refuse("usage", "Choose a video format for frame rate.") }
         let steps: Vec<u64> = if key == "fps" { [15, 24, 30, 60, 120] } else { [0, 3, 5, 10] }
@@ -447,7 +456,9 @@ pub fn record(request: str) -> str needs { World } {
         if !path.starts_with("/") || !std.text.lower(path).ends_with(".png") { return shatter.refuse("usage", "Give an absolute PNG path for the recording control.") }
         if std.sys.Fs.exists(path) ?? false { return shatter.refuse("conflict", "Choose a new output file.") }
         if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
-        return shatter.native.call(op, request)
+        let shot = shatter.native.call(op, request)
+        if !shatter.text(shot, "code").is_empty() { return shot }
+        return shatter.put(shot, "highlight_on_login", setting_value("highlight_on_login").encode())
     }
     if op == "record.inputs" { return shatter.native.call("record.inputs", "{}") }
     if op == "record.status" { return shatter.native.call("record.state", "{}") }

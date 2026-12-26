@@ -1270,6 +1270,7 @@ static NSColor *ControlTint(BOOL record) {
 @property NSButton *discardButton;
 @property BOOL setup;
 @property BOOL showTimer;
+@property BOOL hideDesktopIcons;
 @property BOOL labels;
 @property BOOL audio;
 @property NSDictionary *plan;
@@ -1349,6 +1350,7 @@ static NSColor *ControlTint(BOOL record) {
 
 - (void)configure:(NSDictionary *)options {
   _showTimer = [options[@"timer"] ?: @YES boolValue];
+  _hideDesktopIcons = [options[@"hide_desktop_icons"] boolValue];
   _labels = [options[@"labels"] boolValue];
   _audio = [options[@"format"] isEqual:@"m4a"];
   _setup = [options[@"ask"] isEqual:@"record.setup"];
@@ -1360,7 +1362,7 @@ static NSColor *ControlTint(BOOL record) {
   BOOL highlight = [options[@"highlight"] boolValue];
   NSString *area = options[@"w"] ? [NSString stringWithFormat:@"%@ × %@",options[@"w"],options[@"h"]] : options[@"window"] ? @"Window" : @"Screen";
   NSString *seconds = [NSString stringWithFormat:@"%@ s",options[@"countdown"]];
-  NSString *fps = [NSString stringWithFormat:@"%@ fps",options[@"fps"]];
+  NSString *fps = [NSString stringWithFormat:@"%@ fps",options[@"gif_fps"] ?: options[@"fps"]];
   NSArray *buttons = @[
     @[@"area",@"Choose area",options[@"w"] ? @"crop" : @"display",area,@YES,@(!_audio)],
     @[@"system_audio",@"System sound",sound ? @"speaker.wave.2.fill" : @"speaker.slash",_labels ? @"Sound" : @"",@(sound),@(!gif)],
@@ -1607,7 +1609,7 @@ static NSDictionary *BarShot(NSDictionary *input, ShatterError error) {
       @"visible":@(recordPanel.visible),@"x":@(NSMinX(recordPanel.frame)),
       @"y":@(NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(recordPanel.frame)),@"elapsed":bar.setup || bar.time.hidden ? @"" : bar.time.stringValue,
       @"recording":bar.session,@"keys":keys,@"titles":titles,@"timer":@(bar.showTimer),@"labels":@(bar.labels),
-      @"setup":@(bar.setup),@"plan":bar.plan ?: @{}};
+      @"setup":@(bar.setup),@"hide_desktop_icons":@(bar.hideDesktopIcons),@"plan":bar.plan ?: @{}};
 }
 
 static dispatch_queue_t recorderQueue;
@@ -2499,7 +2501,8 @@ static void OpenRecorder(void) {
       NSString *identifier = setupState[@"recording"];
       setupState = nil;
       CloseBar();
-      return @{@"state":@"idle",@"recording":identifier,@"active":@NO,@"changed":@YES,@"cancelled":@YES};
+      lastRecording = @{@"state":@"idle",@"recording":identifier,@"active":@NO,@"changed":@YES,@"cancelled":@YES};
+      return lastRecording;
     }
     BOOL restart = [input[@"ask"] isEqual:@"record.restart"];
     if (restart || [input[@"ask"] isEqual:@"record.discard"]) {

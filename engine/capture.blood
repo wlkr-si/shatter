@@ -35,6 +35,12 @@ pub fn picture(input: str) -> str needs { World } {
 }
 
 priv fn write_clipboard(request: str) -> str needs { World } {
+    let source = shatter.text(request, "source_id")
+    if !source.is_empty() {
+        let revision = shatter.field(request, "if_revision").encode()
+        let check = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(source)},\"if_revision\":$revision}")
+        if !shatter.flag(check, "unchanged") { return shatter.refuse("conflict", "The picture changed. Select its words again.") }
+    }
     shatter.native.call("clipboard.write", shatter.put(request, "file_cache", shatter.quote("${home()}/run/clipboard")))
 }
 

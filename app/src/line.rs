@@ -46,5 +46,5 @@ pub fn rows(v: &Value, key: &str) -> Vec<Value> {
 
 pub fn temporary(ext: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    home().join(format!("run/window-{}-{stamp}.{ext}", std::process::id()))
+    home().join(format!("run/outbox/transfer-window-{}-{stamp}.{ext}", std::process::id()))
 }

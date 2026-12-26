@@ -173,7 +173,8 @@ impl Library {
 pub fn watch(handle: AppHandle<Window>) {
     std::thread::spawn(move || {
         let dir = line::home().join("captures");
-        let modified = || dir.metadata().and_then(|m| m.modified()).ok();
+        let edits = line::home().join("run/library-edits");
+        let modified = || [&dir, &edits].map(|path| path.metadata().and_then(|m| m.modified()).ok());
         let mut last = modified();
         let mut minute = Local::now().timestamp() / 60;
         loop {

@@ -336,15 +336,15 @@ impl Window {
         e.width = (e.size()[0].min(e.size()[1]) / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
         if tool == "words" && e.words.is_empty() {
             let id = e.id.clone();
+            let revision = e.revision;
             self.run(
                 move || {
-                    let rendered = ask(json!({"ask":"render","id":id}))?;
-                    let read = ask(json!({"ask":"text.read","path":rendered["path"]}))?;
-                    Ok((id, read))
+                    let read = ask(json!({"ask":"text.read","id":id}))?;
+                    Ok((id, revision, read))
                 },
-                |s, (id, read)| {
+                |s, (id, revision, read)| {
                     let e = &mut s.editor;
-                    if e.id != id {
+                    if e.id != id || e.revision != revision {
                         return;
                     }
                     let origin = Frame::new(e, 100., 100.).origin;
@@ -397,7 +397,10 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('z') => s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}})),
         Key::Command('e') => s.export_field(tx),
-        Key::Command('c') if !s.editor.picked.is_empty() => tx.copy(s.editor.selection()),
+        Key::Command('c') if !s.editor.picked.is_empty() => {
+            let copy = json!({"ask":"clipboard.write","text":s.editor.selection(),"source_id":s.editor.id,"if_revision":s.editor.revision});
+            s.run(move || ask(copy), |s, _| s.notice = "Copied".into())
+        }
         Key::Command('=' | '+') => s.editor.zoom(1.25),
         Key::Command('-') => s.editor.zoom(0.8),
         Key::Command('0') => s.editor.zoom(0.),

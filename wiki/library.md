@@ -16,6 +16,8 @@ Compare `status --json` library counts with regular file lengths outside `run`. 
 
 Previously a failed thumbnail replacement could remove the last render and displace a pending saved update. The writer now stages the document, history and picture or movie poster together. Under the state lock it compares both prior documents, links unchanged files, then exchanges directories. The original keeps its inode. Startup sweeps abandoned staging folders. The pending save can match the document on either side of an interrupted exchange. See [the file contract](../docs/architecture.md#files).
 
+Directory exchange preserves the capture directory’s file mode. In a private fixture, an edit used to replace mode 750 with mode 700. It now keeps mode 750, and mode 500 still refuses the edit.
+
 | Check in a private library | Result |
 | --- | --- |
 | Queue a saved edit, put a directory in place of the thumbnail, try another edit, restore the fixture and flush. Repeat with a read-only captures parent. | The second edit failed. The earlier revision flushed and the saved copy matched its render in both cases. |

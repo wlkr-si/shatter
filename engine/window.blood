@@ -207,13 +207,14 @@ priv fn Screen.seek(s: Screen, target: str) -> Part fails { WindowError } {
     fail WindowError { why: "'$target' could be several things. Use the name in brackets:\n  $list", code: "usage" }
 }
 
-priv fn settle(door: str) needs { World } {
-    std.time.sleep(std.time.millis(60))
-    for _try in 0..150u64 {
-        let _ = rune(door, "wait", "{\"idle\":true,\"timeout\":0.3}") ?? std.json.Value.Null
-        let tree = screen(door) ?? { return }
-        if !tree.parts.any({ p => p.key == "working" }) { return }
-        std.time.sleep(std.time.millis(40))
+priv fn settle(door: str) needs { World } fails { WindowError } {
+    if (try rune(door, "wait", r#"{"key":"window-ready","idle":true,"timeout":1.5}"#)).is_ok() { return }
+    if door == window_door() && !look_at_window().open { return }
+    try { let _ = rune(door, "wait", r#"{"key":"window-ready","timeout":20}"#)? } catch {
+        WindowError { why, code } => {
+            if code == "failed" { fail WindowError { why: "The window is still working. Check status before retrying.", code: "timeout" } }
+            fail WindowError { why, code }
+        }
     }
 }
 
@@ -231,7 +232,7 @@ priv fn input(door: str, event: str) needs { World } fails { WindowError } {
     } else {
         let _ = rune(door, "input", "{\"events\":[$event]}")?
     }
-    settle(door)
+    settle(door)?
 }
 
 priv fn press(door: str, target: str) needs { World } fails { WindowError } {
@@ -488,7 +489,7 @@ priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World
         act(now.door, .Show { page: wanted })?
         now = look_at_window()
     } else if now.busy {
-        settle(now.door)
+        settle(now.door)?
         now = look_at_window()
     }
     if front { bring_forward(now.door)? }
@@ -585,7 +586,7 @@ priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs {
         if std.sys.Fs.exists(door) ?? false { break }
         std.time.sleep(std.time.millis(10))
     }
-    settle(door)
+    settle(door)?
     for step in steps { act(door, step, shot.agent)? }
     let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { check_picture(door)?; snap(door, shot.path)? }
     (picture, if shot.tree { seen(door)? } else { "" })

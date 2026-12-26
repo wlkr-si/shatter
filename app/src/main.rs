@@ -95,6 +95,14 @@ impl Window {
         }
     }
 
+    fn ready(&self) -> bool {
+        self.pending == 0 && match self.page {
+            "Library" => self.library.ready(),
+            "Workflows" => self.workflows.ready(),
+            _ => true,
+        }
+    }
+
     fn fail(&mut self, why: String) {
         self.error = true;
         self.notice = why;
@@ -127,7 +135,11 @@ impl Window {
                     let loading = s.movie.is_none() && s.editor.loading();
                     done(s, result);
                     if page != s.page || generation != s.editor_generation() || version != s.library.version() || loading {
-                        tx.animated();
+                        if rune::is_headless() {
+                            tx.instant();
+                        } else {
+                            tx.animated();
+                        }
                         tx.unclipped_flights();
                         if s.page == "Library" {
                             if reveal && !s.library.awaiting_selection() {
@@ -317,7 +329,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .h(30_f32.max(18. * k.scale + 4.))
                 .center_y()
                 .radius(4.)
-                .on_press(move |s: &mut Window| s.go(page))
+                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                    if rune::is_headless() {
+                        tx.instant();
+                    }
+                    s.go(page)
+                })
                 .child(k.label(page, if on { k.ink } else { k.soft }, 14., if on { 600. } else { 400. }).a11y_hidden()),
         );
     }
@@ -407,6 +424,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if s.capture_menu {
         root = root.child(capture::choices(k, &s.capture_keys));
     }
+    if s.ready() {
+        root = root.child(rune::el().key("window-ready").absolute(0., 0.).size(0., 0.).a11y_hidden());
+    }
     root
 }
 
@@ -460,7 +480,7 @@ fn main() {
             || (event.key == Key::Escape && tx.text_focused() && matches!(s.page, "Editor" | "Library") && keys(s, event, tx))
     })
     .titlebar(Titlebar::new(52.))
-    .settle_ready(std::time::Duration::from_secs(2), |s| s.pending == 0 && s.library.ready() && (s.page != "Workflows" || s.workflows.ready()))
+    .settle_ready(std::time::Duration::from_secs(2), Window::ready)
     .on_window(library::attach)
     .open_inactive()
     .on_close_request(|s, _| {

@@ -358,3 +358,20 @@ Build the native probe with `tools/slot make -s -f native/Makefile -j3 mode=rele
 I tried disabling the ImageIO cache and giving Vision a CGImage directly. Four consecutive 100-megapixel fast reads in one process ended at 1830 MiB with the original code, 1830 MiB without caching and 1827 MiB with a CGImage. I dropped both experiments. A separate cold accurate read timed out in Vision while its model was compiling. The warmed resident completed the measured series.
 
 These measurements used files only. Live capture, editor responsiveness while dragging and export from an installed recording still need a check in the installed app.
+
+### Offscreen window readiness (#69)
+
+On the shared M1 Max, signed dev builds, 1120 × 760 at 2×, empty Library, each call ran `tools/dev shot FILE --tree --theme THEME --pasteboard shatter-69` with `--page` for the other five pages. On 70dfed1 three repeats per theme gave three different PNGs each on Editor, Workflows and Uploaders. Capture and the empty Editor were still moving after the 300 ms idle deadline. Checking idle alone also misses outstanding engine requests. Rune's headless inspector does not run the separate frame exporter's settle callback.
+
+The inspector now waits for the window's ready key and idle together. Offscreen tab changes and arriving content skip layout travel. A long-running animation can continue after the idle deadline, but the window must still report ready. Live transitions stay on. Each of 20 cold launches per page per theme returned the same PNG bytes and outline as its peers. Median elapsed milliseconds including command start, drawing and helper exit, before (3) → after (20), light / dark:
+
+| Page | Light | Dark |
+| --- | --- | --- |
+| Library | 235 → 141 | 223 → 144 |
+| Editor | 682 → 301 | 615 → 298 |
+| Settings | 1021 → 563 | 1030 → 536 |
+| Workflows | 623 → 291 | 637 → 302 |
+| Uploaders | 644 → 297 | 653 → 299 |
+| Tools | 668 → 505 | 670 → 522 |
+
+Three more opens each of Library and Editor in each theme with the example dashboard also matched within each group. A changing clock, a playing movie or different library data can still produce different pictures. Visible opening time needs an installed check.

@@ -67,13 +67,16 @@ priv fn look_preview(path: str, size: u64, reply: str) -> str needs { World } {
     shatter.put(reply, "preview", shatter.quote(out))
 }
 
-priv fn look_read(path: str, request: str) -> str needs { World } {
+priv fn look_read(path: str, request: str, codes: bool = false) -> str needs { World } {
     let query = "{\"path\":${shatter.quote(path)},\"accurate\":true}"
     let languages = shatter.field(request, "languages")
     if !languages.is_null() { query = shatter.put(query, "languages", languages.encode()) }
+    if codes { query = shatter.put(query, "with_codes", "true") }
     let raw = shatter.native.call("text.read", query)
     if !shatter.reply_text(raw, "error").is_empty() { return raw }
-    shatter.reading_order(raw)
+    let reading = shatter.reading_order(raw)
+    if codes { return shatter.put(reading, "codes", shatter.field(raw, "codes").encode()) }
+    reading
 }
 
 priv fn look_options_issue(request: str) -> str {
@@ -97,11 +100,9 @@ priv fn look_answer(path: str, frame: str, reading: str, size: u64, text_only: b
     let answer = "{\"app\":$app,\"title\":$title,\"w\":${page.w},\"h\":${page.h},\"rows\":${shatter.field(rows, "rows").encode()},\"ocr\":\"estimate\"}"
     if shatter.flag(rows, "truncated") { answer = shatter.put(answer, "truncated", "true") }
     if text_only { return answer }
-    let codes = shatter.native.call("codes.read", "{\"path\":${shatter.quote(path)}}")
-    if !shatter.text(codes, "error").is_empty() { return codes }
     let values: Vec<str> = []
     let bytes: u64 = 0
-    if shatter.field(codes, "codes") is .List { items } {
+    if shatter.field(reading, "codes") is .List { items } {
         for i in 0..items.len() {
             let encoded = items[i].encode()
             if values.len() == 16 || bytes + encoded.len() > 2048 {
@@ -134,7 +135,7 @@ pub fn look(request: str) -> str needs { World } {
     let frame = look_frame(input, temp)
     if !shatter.text(frame, "error").is_empty() { return frame }
     let path = shatter.field(input, "path").as_str() ?? temp
-    let reading = look_read(path, request)
+    let reading = look_read(path, request, find.is_empty() && !shatter.flag(request, "text_only"))
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
     let result = if !find.is_empty() { shatter.put(shatter.look_boxes(reading, "{\"text\":${shatter.quote(find)}}"), "ocr", "\"estimate\"") }
         else { look_answer(path, frame, reading, size, shatter.flag(request, "text_only")) }

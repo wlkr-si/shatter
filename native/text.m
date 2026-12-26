@@ -98,6 +98,8 @@ static BOOL PerformVision(VNImageRequestHandler *handler, VNRequest *request, ui
   return current && success;
 }
 
+static NSDictionary *ReadCodes(NSDictionary *input, CIImage *picture, uint64_t generation, ShatterError error);
+
 static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generation, ShatterError error) {
   VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
   request.recognitionLevel = fast ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
@@ -113,9 +115,9 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   }
   if (languages.count) request.recognitionLanguages = languages;
   else request.automaticallyDetectsLanguage = YES;
-  CIImage *picture = TextPicture(input, error);
-  if (!picture) return nil;
-  CGSize size = picture.extent.size;
+  CIImage *original = TextPicture(input, error);
+  if (!original) return nil;
+  CGSize size = original.extent.size;
   double percent = input[@"scale"] ? [input[@"scale"] doubleValue] : 100;
   if (![input[@"scale"] isKindOfClass:NSNumber.class] && input[@"scale"]) percent = 0;
   if (!(percent >= 50 && percent <= 200) || floor(percent) != percent) {
@@ -126,7 +128,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
       size.width * scale > 65536 || size.height * scale > 65536) {
     return ShatterFail(error, @"refused", @"Choose a smaller reading scale.");
   }
-  if (scale != 1) picture = [picture imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
+  CIImage *picture = scale == 1 ? original : [original imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
 
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
   if (!PerformVision(handler, request, generation, error)) return nil;
@@ -174,10 +176,16 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
     [lines addObject:line];
     [strings addObject:line[@"text"]];
   }
-  return @{@"recognition": fast ? @"fast" : @"accurate", @"w": @(size.width), @"h": @(size.height), @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]};
+  NSMutableDictionary *page = [@{@"recognition": fast ? @"fast" : @"accurate", @"w": @(size.width), @"h": @(size.height),
+                                 @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]} mutableCopy];
+  if (generation) page[@"part_version"] = @1;
+  if (generation || [input[@"with_codes"] boolValue]) {
+    NSDictionary *codes = ReadCodes(input, original, generation, error);
+    if (!codes && (!generation || [(*error).domain isEqual:@"busy"])) return nil;
+    if (codes) page[@"codes"] = codes[@"codes"];
+  }
+  return page;
 }
-
-static NSDictionary *ReadCodes(NSDictionary *input, uint64_t generation, ShatterError error);
 
 static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterError error) {
   if ([input[@"list"] boolValue]) {
@@ -221,14 +229,6 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
     @autoreleasepool {
       @try {
         answer = ReadText(input, fast, generation, &failure);
-        if (background && answer) {
-          NSMutableDictionary *page = [answer mutableCopy];
-          page[@"part_version"] = @1;
-          answer = page;
-          NSDictionary *codes = ReadCodes(input, generation, &failure);
-          if (!codes && [failure.domain isEqual:@"busy"]) answer = nil;
-          if (codes) page[@"codes"] = codes[@"codes"];
-        }
       } @catch (NSException *exception) {
         failure = ShatterRefusal(@"failed", @"Vision could not read the picture.");
       }
@@ -250,8 +250,7 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
   return answer;
 }
 
-static NSDictionary *ReadCodes(NSDictionary *input, uint64_t generation, ShatterError error) {
-  CIImage *picture = TextPicture(input, error);
+static NSDictionary *ReadCodes(NSDictionary *input, CIImage *picture, uint64_t generation, ShatterError error) {
   if (!picture) return nil;
   CGSize size = picture.extent.size;
   VNDetectBarcodesRequest *request = [VNDetectBarcodesRequest new];
@@ -341,7 +340,7 @@ void ShatterOpenText(void) {
     return @{@"enabled": @(enabled)};
   });
   ShatterRegister(@"codes.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return ReadCodes(input, 0, error);
+    return ReadCodes(input, TextPicture(input, error), 0, error);
   });
   ShatterRegister(@"codes.make", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return MakeCode(input, error);

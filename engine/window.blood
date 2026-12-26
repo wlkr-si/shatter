@@ -516,7 +516,7 @@ priv fn shared_captures() -> str needs { World } fails { std.sys.IoError } {
         if !(entry.kind is .File) || !entry.name.starts_with("share-") || !entry.name.ends_with(".json") { continue }
         let receipt = read_json("$dir/${entry.name}") ?? ""
         let id = shatter.text(receipt, "capture")
-        if shatter.capture_id(id) && !shatter.flag(receipt, "deleted") && seen.insert(id.clone()) { ids.push(id) }
+        if shatter.capture_id(id) && !shatter.flag(receipt, "unconfirmed") && !shatter.flag(receipt, "deleted") && seen.insert(id.clone()) { ids.push(id) }
     }
     ids.sort()
     "{\"ids\":${std.json.encode(ids)}}"

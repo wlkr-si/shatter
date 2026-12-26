@@ -473,7 +473,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let movie = shatter.text(meta, "kind") == "video"
     let format = picture_format(shatter.field(request, "format").as_str() ?? if movie { "mp4" } else { "png" })
     let ext = if format == "jpeg" { "jpg" } else { format.clone() }
-    let out = "${home()}/run/outbox/transfer-share-$generated.$ext"
+    let out = "${home()}/run/outbox/transfer-share-$generated-${std.sys.Clock.now()}.$ext"
     let encode = picture_encoding(shatter.put_text(shatter.put_text("{}", "out", out), "format", format), request)
     let quality = shatter.field(request, "quality")
     if !quality.is_null() { encode = shatter.put(encode, "quality", quality.encode()) }
@@ -511,13 +511,25 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         }
     }
     let source = if stored { out.clone() } else { file.clone() }
-    let reply = if storage { store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer)))? }
-    else { send_uploader(spec, context, source, transfer, request) catch {
-        shatter.SxcuError { field } => return shatter.refuse("usage", "Check the $field."),
-    } }
     let receipt_path = "${profile_dir()}/share-$generated.json"
+    let pending = "{\"id\":\"$generated\",\"uploader\":${shatter.quote(id)},\"capture\":${shatter.quote(capture_id)},\"transfer\":${shatter.quote(transfer)},\"unconfirmed\":true,\"warning\":\"No final result yet. Check the destination before retrying.\"}"
+    if storage { pending = shatter.put_text(pending, "key", key) }
+    let stage = "$out.receipt"
+    std.sys.Fs.write_atomic(stage, pending)?
+    defer { std.sys.Fs.remove(stage) ?? () }
+    std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(receipt_path))?
+    let reply = if storage {
+        store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer))) catch {
+            std.sys.IoError { kind, .. } => file_error(kind),
+        }
+    } else { send_uploader(spec, context, source, transfer, request) catch {
+        shatter.SxcuError { field } => shatter.refuse("usage", "Check the $field."),
+    } }
     if share_problem(reply) {
-        if !shatter.flag(reply, "unconfirmed") { return reply }
+        if !shatter.flag(reply, "unconfirmed") {
+            std.sys.Fs.remove(receipt_path) ?? ()
+            return reply
+        }
         let unsure = std.json.encode(shatter.field(reply, "receipt"))
         let unsure = shatter.put(shatter.put(shatter.put(unsure, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
         let kept = keep_receipt(receipt_path, shatter.put(unsure, "transfer", shatter.quote(transfer)))

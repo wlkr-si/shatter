@@ -52,12 +52,25 @@ priv fn Bench.run(b: Bench, move args: Vec<str>) -> (str, u64) needs { World } f
     let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? ""}", "PATH=/usr/bin:/bin", "SHATTER_DEV=1",
                "SHATTER_LABEL=si.wlkr.shatter.dev.${b.tag}", "SHATTER_HOME=${b.root}"]
     let start = std.sys.Clock.now()
-    let result = std.sys.Process.run_status(std.sys.Command { program: b.exe.clone(), args: args.clone(), cwd: "/",
-        env: .Some(move env), stdout: .Capture, stderr: .Null, timeout_ns: 45_000_000_000 })?
+    let child = std.sys.spawn_io(std.sys.Command { program: b.exe.clone(), args: args.clone(), cwd: "/",
+        env: .Some(move env), stdout: .Capture, stderr: .Null, timeout_ns: 45_000_000_000 }, std.sys.SpawnOptions.piped())?
+    child.close_stdin()
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let n = try { child.read_stdout_some(mut bytes)? } catch {
+            std.sys.IoError { kind, path } => {
+                child.abort()
+                fail std.sys.IoError { kind, path }
+            }
+        }
+        if n == 0 { break }
+    }
     let elapsed = std.sys.Clock.now() - start
-    bench_check(result.stdout, args[0])?
-    if !(result.status is .Code { code: 0 }) { fail BenchError { message: "Benchmark command ${args[0]} failed." } }
-    (result.stdout, elapsed)
+    let status = child.close_exit()?
+    let reply = bytes.to_str() ?? ""
+    bench_check(reply, args[0])?
+    if !(status is .Code { code: 0 }) { fail BenchError { message: "Benchmark command ${args[0]} failed." } }
+    (reply, elapsed)
 }
 
 priv fn Bench.sample(b: Bench) -> Counters needs { World } fails { BenchError } {

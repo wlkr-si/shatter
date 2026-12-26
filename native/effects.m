@@ -165,16 +165,45 @@ static CIImage *Alpha(CIImage *image, NSNumber *opacity) {
   return Filter(@"CIColorMatrix", @{kCIInputImageKey:image, @"inputAVector":[CIVector vectorWithX:0 Y:0 Z:0 W:opacity.doubleValue]});
 }
 
-static CIImage *Read(NSString *path, ShatterError error) {
-  if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
-    return ShatterFail(error, @"usage", @"Give an absolute picture path.");
-  }
-  CIImage *image = ShatterReadImage(path, @"failed", @"Could not read the picture.", error);
-  if (!image) return nil;
-  if (!Fits(image.extent)) {
-    return ShatterFail(error, @"refused", @"Choose a picture of at most 64 megapixels and 32768 pixels on either side.");
-  }
-  return Origin(image);
+typedef CIImage *(^EffectPictures)(NSString *path, BOOL colorReference, ShatterError error);
+
+static EffectPictures Pictures(NSUInteger used) {
+  NSMutableDictionary *images = [NSMutableDictionary dictionary];
+  __block NSUInteger remaining = 134217728 - used;
+  return ^CIImage *(NSString *path, BOOL colorReference, ShatterError error) {
+    if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath)
+      return ShatterFail(error, @"usage", @"Give an absolute picture path.");
+    NSString *limit = @"Choose a picture of at most 64 megapixels and 32768 pixels on either side.";
+    NSArray *entry = images[path];
+    if (!entry) {
+      CGImageSourceRef source = ShatterOpenPicture(path, NULL, error);
+      if (!source) return nil;
+      @try {
+        NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+        NSUInteger w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue];
+        NSUInteger h = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
+        if (!colorReference && !Fits(CGRectMake(0, 0, w, h))) return ShatterFail(error, @"refused", limit);
+        if (w * h > remaining)
+          return ShatterFail(error, @"refused", @"Use smaller pictures. The original and distinct effect pictures must fit in 128 megapixels together.");
+        remaining -= w * h;
+        NSDictionary *options = @{(__bridge NSString *)kCGImageSourceShouldCache:@YES};
+        id image = CFBridgingRelease(CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)options));
+        if (!image) return ShatterFail(error, @"failed", @"Could not read the picture.");
+        entry = @[image, info[(__bridge NSString *)kCGImagePropertyOrientation] ?: @1];
+        images[path] = entry;
+      } @finally {
+        CFRelease(source);
+      }
+    }
+    CGImageRef image = (__bridge CGImageRef)entry[0];
+    if (!colorReference && !Fits(CGRectMake(0, 0, CGImageGetWidth(image), CGImageGetHeight(image))))
+      return ShatterFail(error, @"refused", limit);
+    CGImageRef layer = CGImageCreateCopy(image);
+    if (!layer) return ShatterFail(error, @"failed", @"Could not prepare the effect picture.");
+    CIImage *result = Origin(ShatterOrientedImage(layer, [entry[1] intValue]));
+    CGImageRelease(layer);
+    return result;
+  };
 }
 
 static CIImage *Sized(CIImage *image, CGFloat width, CGFloat height) {
@@ -399,7 +428,7 @@ static CIImage *Geometry(CIImage *image, NSString *kind, NSDictionary *s, Shatte
   return Origin([image imageByApplyingTransform:transform]);
 }
 
-static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, ShatterError error) {
+static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, EffectPictures read, ShatterError error) {
   CGRect bounds = image.extent;
   if ([kind isEqual:@"border"]) {
     CGFloat pad = [s[@"size"] doubleValue];
@@ -418,7 +447,7 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, Shat
     if ([kind isEqual:@"random-watermark"]) {
       NSMutableDictionary *chosen = [s mutableCopy];
       chosen[@"path"] = assets[Next(&seed) % assets.count][@"path"];
-      return DrawEffect(image, @"watermark-image", chosen, error);
+      return DrawEffect(image, @"watermark-image", chosen, read, error);
     }
     NSMutableDictionary *pictures = [NSMutableDictionary dictionary];
     CGSize max = CGSizeMake(bounds.size.width * [s[@"scale"] doubleValue], bounds.size.height * [s[@"scale"] doubleValue]);
@@ -426,7 +455,7 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, Shat
       NSString *path = assets[Next(&seed) % assets.count][@"path"];
       CIImage *layer = pictures[path];
       if (!layer) {
-        layer = Read(path, error);
+        layer = read(path, NO, error);
         if (!layer) return nil;
         CGRect frame = Inside(layer.extent, CGRectMake(0, 0, max.width, max.height), YES);
         layer = Sized(layer, frame.size.width, frame.size.height);
@@ -441,7 +470,7 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, Shat
     return [image imageByCroppingToRect:bounds];
   }
   if ([kind isEqual:@"background-image"] || [kind isEqual:@"watermark-image"]) {
-    CIImage *layer = Read(s[@"path"], error);
+    CIImage *layer = read(s[@"path"], NO, error);
     if (!layer) return nil;
     if ([kind isEqual:@"background-image"]) {
       CGFloat zoom = MAX(bounds.size.width / layer.extent.size.width, bounds.size.height / layer.extent.size.height);
@@ -657,7 +686,7 @@ static CIImage *Finish(CIImage *image, NSString *kind, NSDictionary *s, ShatterE
       return Origin([image imageByCompositingOverImage:ring]);
     }
     for (NSString *color in s[@"colors"]) {
-      image = DrawEffect(image, @"border", @{@"size":s[@"size"], @"color":color}, error);
+      image = DrawEffect(image, @"border", @{@"size":s[@"size"], @"color":color}, nil, error);
       if (!image) return nil;
     }
     return image;
@@ -717,7 +746,7 @@ static BOOL ArraySetting(id value, NSString *type) {
   return YES;
 }
 
-static NSDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
+static NSMutableDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
   NSMutableDictionary *settings = [NSMutableDictionary dictionary];
   for (NSString *key in spec) {
     NSDictionary *rule = spec[key];
@@ -761,7 +790,7 @@ static NSDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
   return settings;
 }
 
-static CIImage *Pipeline(CIImage *image, NSArray *effects, ShatterError error) {
+static CIImage *Pipeline(CIImage *image, NSArray *effects, EffectPictures read, ShatterError error) {
   if (![effects isKindOfClass:NSArray.class] || effects.count > 32) {
     return ShatterFail(error, @"usage", @"Give an ordered list of up to 32 effects.");
   }
@@ -769,7 +798,7 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, ShatterError error) {
     NSString *kind = [effect isKindOfClass:NSDictionary.class] ? effect[@"kind"] : nil;
     NSDictionary *spec = [kind isKindOfClass:NSString.class] ? Specs()[kind] : nil;
     if (!spec) return ShatterFail(error, @"usage", @"Choose a kind from effects list.");
-    NSDictionary *settings = Settings(effect, spec[@"settings"]);
+    NSMutableDictionary *settings = Settings(effect, spec[@"settings"]);
     if (!settings) return ShatterFail(error, @"usage", [NSString stringWithFormat:@"Check the settings for %@ in effects list.", kind]);
     if (![settings[@"enabled"] boolValue]) continue;
     CIImage *whole = image;
@@ -782,7 +811,11 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, ShatterError error) {
       image = Origin([whole imageByCroppingToRect:region]);
     }
     NSString *group = spec[@"group"];
-    if ([group isEqual:@"draw"]) image = DrawEffect(image, kind, settings, error);
+    if ([kind isEqual:@"match-color"]) {
+      settings[@"reference"] = read(settings[@"path"], YES, error);
+      if (!settings[@"reference"]) return nil;
+    }
+    if ([group isEqual:@"draw"]) image = DrawEffect(image, kind, settings, read, error);
     else if ([group isEqual:@"geometry"]) image = Geometry(image, kind, settings, error);
     else if ([group isEqual:@"color"]) image = ColorEffect(image, kind, settings, error);
     else if ([group isEqual:@"adjust"]) image = ShatterColorEffect(image, kind, settings, Renderer(), error);
@@ -823,7 +856,7 @@ CGContextRef ShatterApplyEffects(CGImageRef image, NSArray *effects, ShatterErro
   CGContextRelease(bitmap);
   CIImage *input = [CIImage imageWithBitmapData:data bytesPerRow:width * 4 size:CGSizeMake(width, height)
                                          format:kCIFormatBGRA8 colorSpace:space];
-  CIImage *output = Pipeline(input, effects, error);
+  CIImage *output = Pipeline(input, effects, Pictures(width * height), error);
   if (!output) return NULL;
   size_t w = output.extent.size.width, h = output.extent.size.height;
   CGContextRef result = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space, layout);
@@ -848,9 +881,10 @@ static NSDictionary *Write(CGImageRef image, NSDictionary *input, ShatterError e
 }
 
 static NSDictionary *Apply(NSDictionary *input, ShatterError error) {
-  CIImage *image = Read(input[@"path"], error);
+  EffectPictures read = Pictures(0);
+  CIImage *image = read(input[@"path"], NO, error);
   if (!image) return nil;
-  CIImage *result = Pipeline(image, input[@"effects"], error);
+  CIImage *result = Pipeline(image, input[@"effects"], read, error);
   if (!result) return nil;
   CGImageRef pixels = ShatterDisplayP3(image.colorSpace)
     ? [Renderer() createCGImage:result fromRect:result.extent format:kCIFormatRGBA8 colorSpace:image.colorSpace]
@@ -862,7 +896,8 @@ static NSDictionary *Apply(NSDictionary *input, ShatterError error) {
 }
 
 static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
-  CIImage *original = Read(input[@"path"], error);
+  EffectPictures read = Pictures(0);
+  CIImage *original = read(input[@"path"], NO, error);
   if (!original) return nil;
   CGRect sample = Inside(original.extent, CGRectMake(0, 0, 600, 400), NO);
   original = Sized(original, sample.size.width, sample.size.height);
@@ -923,7 +958,7 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
       if ([kind isEqual:@"lookup-table"]) {
         NSString *path = input[@"lut"];
         image = ShatterColorEffect(image, kind, path ? @{@"path":path} : @{}, Renderer(), error);
-      } else if (i) image = Pipeline(image, @[effect], error);
+      } else if (i) image = Pipeline(image, @[effect], read, error);
       CGImageRef pixels = image ? [Renderer() createCGImage:image fromRect:image.extent] : NULL;
       if (!pixels) {
         if (!*error) *error = ShatterRefusal(@"failed", [NSString stringWithFormat:@"Could not draw %@ on the sheet.", kind]);

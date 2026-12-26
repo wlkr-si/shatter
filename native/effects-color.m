@@ -216,7 +216,7 @@ static CIImage *Auto(CIImage *image, NSString *kind, NSDictionary *s, CIContext 
   if (!Sample(image, renderer, &source)) return ShatterFail(error, @"failed", @"Could not measure the picture colors.");
   if (!source.count) return image;
   if ([kind isEqual:@"match-color"]) {
-    CIImage *reference = ShatterReadImage(s[@"path"], @"failed", @"Could not read the color reference.", error);
+    CIImage *reference = s[@"reference"];
     ColorSample target = {0};
     if (!reference) return nil;
     if (!Sample(reference, renderer, &target) || !target.count) return ShatterFail(error, @"usage", @"Choose a color reference with visible pixels.");

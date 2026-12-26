@@ -231,8 +231,13 @@ CIImage *ShatterReadImage(NSString *path, NSString *code, NSString *message, Sha
   CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
   CFRelease(source);
   if (!image) return ShatterFail(error, code, message);
-  CIImage *pixels = [CIImage imageWithCGImage:image];
+  CIImage *pixels = ShatterOrientedImage(image, orientation);
   CGImageRelease(image);
+  return pixels;
+}
+
+CIImage *ShatterOrientedImage(CGImageRef image, int orientation) {
+  CIImage *pixels = [CIImage imageWithCGImage:image];
   return orientation >= 2 && orientation <= 8 ? [pixels imageByApplyingOrientation:orientation] : pixels;
 }
 

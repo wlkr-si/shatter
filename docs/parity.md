@@ -430,9 +430,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Similarity | Ran | `compare A B --view mask --out mask.png` reported 957731 matching and 2269 changed out of 960000. Shatter counts the union of image pixels. |
 | Exact black and white difference | Ran | `compare A B --view mask --out mask.png` reported 957731 matching and 2269 changed out of 960000. Shatter counts the union of image pixels. |
 | Reveal position | Ran | `compare A B --view reveal --divider 35 --out reveal.png`. Values are percentages. The direct request also ran at the default midpoint. |
-| Side by side | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
+| Side by side | Ran | `compare A B --view side --out side.png` joined two pictures. In the Library, `shot --do "press compare" --do "press compare-changes" --do "wait Export…" --do "key right"` framed a 34 px move in both pictures. Left from the first change wrapped to the fourth. |
 | Overlay | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
-| Highlight differences | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
+| Highlight differences | Ran | `compare A B --explain --out total.png` framed the changed total and reported 553 different pixels. [Sixty pairs](../wiki/compare.md) also covered movement, scale and smoothing. |
 | Live draggable comparison divider | Ran | `shot --size 720x540 --do "press compare" --do "drag 360 320 470 320"` on two selected pictures moved the split to 66%. |
 | PNG | Ran | `image convert FILE --out clean.png`, `--out converted.jpg --quality 80`, or `--out converted.webp --lossless`. |
 | JPEG quality | Ran | `image convert FILE --out clean.png`, `--out converted.jpg --quality 80`, or `--out converted.webp --lossless`. |

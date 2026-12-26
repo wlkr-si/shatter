@@ -14,5 +14,6 @@
 - [Transfers](transfers.md) explains recovery after a restore or an interrupted share.
 - [Private words](private-words.md) measures how much of each invented value a cover hides and which other words it touches.
 - [Rough use](rough.md) records the file workload and how to repeat it.
+- [Comparing pictures](compare.md) measures which changes were found in 60 generated pairs and explains the exact check.
 - [Scrolling pages](scroll.md) compares automatic joins with the known pixels and shows where a retry needs a distance.
 - [gaps.md](gaps.md): what is unproven, not built, or accepted

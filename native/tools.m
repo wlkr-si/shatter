@@ -199,12 +199,12 @@ static void MatchFeatures(Feature *table, const uint32_t *pixels, size_t stride,
   for (int y = 3; y < h-3; y++) {
     const uint32_t *p = pixels + y*stride + 3;
     for (int x = 3; x < w-3; x++, p++) {
-      if ((p[-1] == *p && p[1] == *p) || (p[-(int)stride] == *p && p[stride] == *p)) continue;
+      if ((p[-3] == *p && p[3] == *p) || (p[-3*(int)stride] == *p && p[3*stride] == *p)) continue;
       if (excluded && excluded[y*stride+x]) continue;
       uint64_t key = 1;
-      for (int j = -3; j <= 3; j += 2) {
+      for (int j = -3; j <= 3; j++) {
         const uint32_t *row = p + j*(int)stride;
-        for (int i = -3; i <= 3; i += 2) key = (key ^ row[i]) * 1099511628211ULL;
+        for (int i = -3; i <= 3; i++) key = (key ^ row[i]) * 1099511628211ULL;
       }
       key ^= *p;
       Feature *slot = &table[(key ^ (key >> 32)) & 65535];
@@ -273,7 +273,8 @@ static BOOL SoftEdge(const uint32_t *p, int stride, uint32_t target, int radius)
   const uint8_t *t = (const uint8_t *)&target;
   for (int i = 0; i < 4; i++) {
     contrast = MAX(contrast,high[i]-low[i]);
-    if (t[i]+12 < low[i] || t[i] > high[i]+12) return NO;
+    int slack = radius == 2 ? 80 : 12;
+    if (t[i]+slack < low[i] || t[i] > high[i]+slack) return NO;
   }
   return contrast > 24;
 }
@@ -312,6 +313,11 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
   const uint32_t *a = CGBitmapContextGetData(left), *b = CGBitmapContextGetData(right);
   int sa = stride, sb = stride;
   if (scaled) {
+    int same = 0;
+    for (int y = 0; y < h; y++) if (!memcmp(a+y*stride,b+y*stride,w*4)) same++;
+    if (same == h) scaled = NO;
+  }
+  if (scaled) {
     small = aw > bw ? FitComparison(left,aw,ah,w,h,error) : FitComparison(right,bw,bh,w,h,error);
     if (!small) return nil;
     if (aw > bw) { a = CGBitmapContextGetData(small); sa = w; }
@@ -321,6 +327,7 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
   CGRect from = delta.box, to = CGRectOffset(from,delta.dx,delta.dy);
   BOOL entire = delta.count && from.size.width+abs(delta.dx) == w && from.size.height+abs(delta.dy) == h;
   BOOL cropped = delta.dy > 0 && CGRectGetMaxY(to) == h;
+  uint32_t bgA = a[(int)from.origin.y*sa+(int)from.origin.x], bgB = b[(int)to.origin.y*sb+(int)to.origin.x];
   int step = MAX(8,(MAX(w,h)+127)/128), cols = (w+step-1)/step;
   NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
   Extent *bounds = cells.mutableBytes;
@@ -334,14 +341,15 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
       int u = moved ? x+delta.dx : x, v = moved ? y+delta.dy : y;
       if (excluded && (excluded[y*stride+x] || excluded[v*stride+u])) continue;
       const uint32_t *p = a+y*sa+x, *q = b+v*sb+u;
-      if (arrived && !moved) q = b;
-      BOOL revealed = !entire && moved && !arrived && PixelDistance(b[y*sb+x],*b) > tolerance;
+      if (arrived && !moved) q = &bgA;
+      BOOL revealed = !entire && moved && !arrived && PixelDistance(b[y*sb+x],bgB) > tolerance;
       if (!revealed && *p == *q) continue;
       int d = PixelDistance(*p,*q);
       if (!revealed && d <= tolerance) continue;
       if (!revealed && (!arrived || moved) && (scaled || d <= 12) && x >= radius && u >= radius && y >= radius && v >= radius &&
           x+radius < w && u+radius < w && y+radius < h && v+radius < h &&
-          (SoftEdge(p,sa,*q,radius) || SoftEdge(q,sb,*p,radius))) {
+          (scaled && d > 65 ? (SoftEdge(p,sa,*q,radius) && SoftEdge(q,sb,*p,radius))
+                  : (SoftEdge(p,sa,*q,radius) || SoftEdge(q,sb,*p,radius)))) {
         soft++;
         continue;
       }

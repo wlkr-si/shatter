@@ -272,15 +272,20 @@ priv fn motion_summary(dx: i64, dy: i64) -> str {
     "Moved ${std.text.join(parts, " and ")}"
 }
 
-priv fn changed_line(page: shatter.Reading, box: shatter.PickBox) -> str {
-    let result = ""
+priv fn changed_line(page: shatter.Reading, box: shatter.PickBox) -> Option<shatter.ReadLine> {
+    let result: Option<shatter.ReadLine> = .None
     for line in page.lines {
         let area = shatter.PickBox { x: line.x, y: line.y, w: line.w, h: line.h }
         if !change_intersects(area, box) { continue }
-        if !result.is_empty() || line.confidence < 0.5 || line.text.len() > 64 { return "" }
-        result = line.text.clone()
+        if result.is_some() || line.confidence < 0.5 || line.text.is_empty() || line.text.len() > 64 { return .None }
+        result = .Some(line.clone())
     }
     result
+}
+
+priv fn edited_comparison(path: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let id = library_owner(path) ?? return true
+    !id.is_empty() && has_edit("${home()}/captures/$id")
 }
 
 priv fn total_amount(line: str) -> str {
@@ -306,14 +311,26 @@ priv fn describe_text(mut changes: Vec<PictureChange>, left: str, right: str) ->
     }
     for item in mut changes {
         if item.kind != "area" { continue }
-        let old = changed_line(a, item.left)
-        let fresh = changed_line(b, item.right)
-        if old.is_empty() || fresh.is_empty() || old == fresh { continue }
+        let .Some(one) = changed_line(a, item.left) else { continue }
+        let .Some(two) = changed_line(b, item.right) else { continue }
+        let old = one.text
+        let fresh = two.text
+        if old == fresh {
+            let dx = two.x - one.x
+            let dy = two.y - one.y
+            if a.w == b.w && a.h == b.h && (dx.abs() >= 5 || dy.abs() >= 5) && (one.w - two.w).abs() < 4 && (one.h - two.h).abs() < 4 {
+                item.kind = "moved"
+                item.summary = motion_summary(if dx.abs() < 4 { 0 } else { dx }, if dy.abs() < 4 { 0 } else { dy })
+            }
+            continue
+        }
         let amount = total_amount(old)
         let new_amount = total_amount(fresh)
         let states: Vec<str> = ["Active", "Approved", "Canceled", "Closed", "Complete", "Completed", "Disabled", "Done", "Enabled", "Failed", "Inactive", "Off", "On", "Open", "Paid", "Paused", "Pending", "Ready", "Rejected", "Running", "Sent", "Unpaid"]
         item.kind = "text"
         item.summary = if !amount.is_empty() && !new_amount.is_empty() {
+            item.left = shatter.PickBox { x: one.x, y: one.y, w: one.w, h: one.h }
+            item.right = shatter.PickBox { x: two.x, y: two.y, w: two.w, h: two.h }
             "Total changed from $amount to $new_amount"
         } else if states.contains(old) && states.contains(fresh) {
             "Changed from $old to $fresh"
@@ -439,7 +456,7 @@ priv fn compare_pictures(request: str) -> str needs { World } {
     if check {
         let details = "{}"
         if explain {
-            let read = !shatter.flag(request, "check") && skip.is_empty() && !left.ends_with("/render.png") && !right.ends_with("/render.png")
+            let read = !shatter.flag(request, "check") && skip.is_empty() && !edited_comparison(left) && !edited_comparison(right)
             details = explain_changes(result, left, right, read)
             if !shatter.text(details, "error").is_empty() { return details }
             if !out.is_empty() {

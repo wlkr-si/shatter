@@ -66,7 +66,7 @@ impl Window {
             }
             "compare" if ids.len() == 2 => {
                 tx.focus_when_shown("compare-divider", true);
-                l.compare = Some(compare::Compare { cutout: None, ids: [ids[0].clone(), ids[1].clone()], split: 0.5, size: [0.; 2] });
+                l.compare = Some(compare::Compare::pair([ids[0].clone(), ids[1].clone()]));
             }
             "links" => {
                 if rune::is_headless() {
@@ -258,11 +258,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
 }
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.library.compare.is_some() {
-        if e.key == Key::Escape {
-            compare::close(s, tx);
-            return true;
-        }
-        return false;
+        return compare::key(s, e, tx);
     }
     if s.library.viewer.is_some() {
         return viewer::key(s, e, tx);

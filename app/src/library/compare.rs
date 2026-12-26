@@ -2,10 +2,194 @@ use super::*;
 use rune::Drag;
 
 pub(super) struct Compare {
-    pub ids: [String; 2],
-    pub cutout: Option<(rune::Pixels, Option<u64>)>,
-    pub split: f32,
-    pub size: [f32; 2],
+    ids: [String; 2],
+    cutout: Option<(rune::Pixels, Option<u64>)>,
+    split: f32,
+    size: [f32; 2],
+    review: Option<Review>,
+    directories: [Option<u64>; 2],
+}
+
+#[derive(Default)]
+struct Review {
+    reply: Value,
+    step: usize,
+    path: Option<TextEdit>,
+    exporting: bool,
+}
+
+impl Compare {
+    pub(super) fn pair(ids: [String; 2]) -> Self {
+        Self { ids, cutout: None, split: 0.5, size: [0.; 2], review: None, directories: [None; 2] }
+    }
+}
+
+fn review(s: &mut Window, tx: &mut Tx) {
+    let l = &mut s.library;
+    let Some(c) = &l.compare else { return };
+    let ids = [c.ids[1].clone(), c.ids[0].clone()];
+    let directories = ids.each_ref().map(|id| l.index(id).and_then(|i| l.items[i].directory));
+    let Some(c) = &mut l.compare else { return };
+    c.ids.swap(0, 1);
+    c.review = Some(Review::default());
+    c.directories = directories;
+    tx.focus_when_shown("compare-divider-view", true);
+    s.request(json!({"ask":"image.compare","explain":true,"left":ids[0],"right":ids[1]}), move |s, result| {
+        let Some(c) = &mut s.library.compare else { return };
+        if c.ids != ids || c.directories != directories {
+            return;
+        }
+        let Some(review) = &mut c.review else { return };
+        match result {
+            Ok(reply) => review.reply = reply,
+            Err(why) => {
+                c.ids.swap(0, 1);
+                c.review = None;
+                s.fail(why)
+            }
+        }
+    });
+}
+
+fn step(s: &mut Window, next: bool, tx: &mut Tx) {
+    let Some(review) = s.library.compare.as_mut().and_then(|c| c.review.as_mut()) else { return };
+    let n = line::items(&review.reply, "changes").len();
+    if n > 0 {
+        review.step = if next { (review.step + 1) % n } else { (review.step + n - 1) % n };
+        tx.instant()
+    }
+}
+
+fn export_path(s: &mut Window, tx: &mut Tx) {
+    if let Some(review) = s.library.compare.as_mut().and_then(|c| c.review.as_mut()) {
+        review.path = Some(TextEdit::new(""));
+        tx.focus_when_shown("compare-path", true);
+    }
+}
+
+fn cancel_export(s: &mut Window, tx: &mut Tx) {
+    if let Some(review) = s.library.compare.as_mut().and_then(|c| c.review.as_mut()) {
+        review.path = None;
+        tx.focus_when_shown("compare-export", true);
+    }
+}
+
+fn export(s: &mut Window, tx: &mut Tx) {
+    let Some(c) = &mut s.library.compare else { return };
+    let Some(review) = &mut c.review else { return };
+    let Some(path) = &review.path else { return };
+    let path = path.text.trim().to_owned();
+    if path.is_empty() || review.exporting {
+        return;
+    }
+    let ids = c.ids.clone();
+    let target = ids.clone();
+    review.exporting = true;
+    tx.blur();
+    s.dispatch(
+        move || line::file_command(&["compare", &ids[0], &ids[1], "--explain", "--out", &path]),
+        move |s, result| {
+            let Some(review) = s.library.compare.as_mut().filter(|c| c.ids == target).and_then(|c| c.review.as_mut()) else { return };
+            review.exporting = false;
+            match result {
+                Ok(answer) => {
+                    review.path = None;
+                    s.notice = format!("Exported {}", field(&answer, "out"));
+                    s.error = false;
+                }
+                Err(why) => s.fail(why),
+            }
+        },
+    )
+}
+
+pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let review = s.library.compare.as_ref().and_then(|c| c.review.as_ref());
+    let editing = review.is_some_and(|r| r.path.is_some());
+    match e.key {
+        Key::Escape if editing => cancel_export(s, tx),
+        Key::Escape => close(s, tx),
+        Key::Left | Key::Right if review.is_some() && !editing => step(s, e.key == Key::Right, tx),
+        Key::Command('e') if review.is_some_and(|r| !r.reply.is_null()) && !editing => export_path(s, tx),
+        _ => return false,
+    }
+    true
+}
+
+fn navigation(k: Look, r: &Review) -> El {
+    let changes = line::items(&r.reply, "changes");
+    let mut bar = row().key("change-controls").w_full().h(k.field_height()).center_y().gap(8.);
+    if let Some(edit) = &r.path {
+        let input = k
+            .prompted(edit, "compare-path", "PNG file path")
+            .spellcheck(false)
+            .on_edit_opt(|s: &mut Window| s.library.compare.as_mut().and_then(|c| c.review.as_mut()?.path.as_mut()))
+            .on_submit(export);
+        return bar
+            .child(k.field(input).grow(1.).min_w(0.))
+            .child(button(k, "compare-save", "Export PNG", true, export).disabled(edit.text.trim().is_empty() || r.exporting))
+            .child(button(k, "compare-cancel", "Cancel", false, cancel_export).disabled(r.exporting));
+    }
+    if let Some(item) = changes.get(r.step) {
+        let n = changes.len();
+        let count = format!("{} of {n}{}", r.step + 1, if r.reply["truncated"] == true { "+" } else { "" });
+        let summary = field(item, "summary");
+        bar = bar
+            .child(glyph(k, "compare-previous", "Previous change", &icons::CHEVRONLEFT, |s, tx| step(s, false, tx)).help_keys(["←"]).disabled(n < 2))
+            .child(k.label(&count, k.soft, 13., 500.))
+            .child(glyph(k, "compare-next", "Next change", &icons::CHEVRONRIGHT, |s, tx| step(s, true, tx)).help_keys(["→"]).disabled(n < 2))
+            .child(
+                k.label(summary, k.ink, 14., 500.)
+                    .key("compare-summary")
+                    .role("status")
+                    .label(format!("{count} · {summary}"))
+                    .live_region(rune::LiveRegion::Polite)
+                    .truncate_middle()
+                    .help_when_truncated(summary.to_owned()),
+            );
+    } else {
+        bar = bar.child(k.status(field(&r.reply, "note"), 14.));
+    }
+    bar.child(el().grow(1.)).child(button(k, "compare-export", "Export…", false, export_path).help("Export comparison").help_keys(["⌘", "E"]))
+}
+
+fn picture(k: Look, l: &Library, image: &Image, r: &Review, side: usize, size: [f32; 2]) -> El {
+    let [w, h] = size;
+    let half = ((w - 12.) / 2.).max(1.);
+    let panel = el().absolute(side as f32 * (half + 12.), 0.).size(half, h).fill(k.mat).clip_rounded(6.);
+    let dims = &r.reply[if side == 0 { "left_size" } else { "right_size" }];
+    let iw = dims[0].as_f64().unwrap_or(1.) as f32;
+    let ih = dims[1].as_f64().unwrap_or(1.) as f32;
+    let target = &r.reply["changes"][r.step][if side == 0 { "left" } else { "right" }];
+    let value = |key: &str| target[key].as_f64().unwrap_or_default() as f32;
+    let (x, y, bw, bh) = (value("x"), value("y"), value("w"), value("h"));
+    let detail = bw > 0. && bw < iw * 0.45 && bh < ih * 0.35 && h > 260.;
+    let strip = if detail { (h * 0.27).min(152.) } else { 0. };
+    let area = h - strip;
+    let scale = ((half - 20.) / iw).min((area - 20.) / ih).max(0.001);
+    let px = (half - iw * scale) / 2.;
+    let py = (area - ih * scale) / 2.;
+    let frame = el().absolute(px, py).size(iw * scale, ih * scale).role("image").label(if side == 0 { "Before" } else { "After" });
+    let mut panel = panel.child(l.paint(frame, image, k));
+    if bw > 0. {
+        let border = el()
+            .absolute(px + x * scale - 5., py + y * scale - 5.)
+            .size(bw * scale + 10., bh * scale + 10.)
+            .radius(5.)
+            .border(1., k.page)
+            .child(el().size(bw * scale + 8., bh * scale + 8.).radius(4.).border(2., k.focus))
+            .inert();
+        panel = panel.child(border);
+    }
+    if detail {
+        let zoom = ((half - 36.) / bw).min((strip - 32.) / bh).min(2.25).max(scale);
+        let left = (half / 2. - (x + bw / 2.) * zoom).clamp((half - iw * zoom).min(0.), 0.);
+        let top = (strip / 2. - (y + bh / 2.) * zoom).clamp((strip - ih * zoom).min(0.), 0.);
+        let enlarged = el().absolute(left, top).size(iw * zoom, ih * zoom);
+        let band = el().absolute(0., area).size(half, strip).clip_rounded(6.).child(l.paint(enlarged, image, k)).border(1., k.line).inert();
+        panel = panel.child(band)
+    }
+    panel
 }
 
 pub(super) fn close(s: &mut Window, tx: &mut Tx) {
@@ -43,7 +227,7 @@ pub(super) fn cutout(s: &mut Window, tx: &mut Tx) {
                 && l.picks.contains(&id)
                 && l.index(&id).is_some_and(|i| l.items[i].directory == directory && l.items[i].current())
             {
-                l.compare = Some(Compare { ids: [id.clone(), id], cutout: Some((pixels, directory)), split: 0.5, size: [0.; 2] });
+                l.compare = Some(Compare { cutout: Some((pixels, directory)), ..Compare::pair([id.clone(), id]) });
             }
         },
     )
@@ -65,22 +249,38 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
         }
     });
     let [w, h] = c.size;
+    if c.review.is_some() {
+        stage = stage.fill(k.page);
+    }
     let cut = w * c.split;
     for (i, id) in c.ids.iter().enumerate() {
         let Some(it) = l.index(id).map(|i| &l.items[i]).filter(|it| it.current()) else {
             return col().w_full().grow(1.).px(24.).child(header).child(k.label("Picture no longer available", k.soft, 14., 500.));
         };
-        if c.cutout.as_ref().is_some_and(|(_, directory)| *directory != it.directory) {
+        if c.cutout.as_ref().is_some_and(|(_, directory)| *directory != it.directory) || (c.review.is_some() && c.directories[i] != it.directory) {
             return col().w_full().grow(1.).px(24.).child(header).child(k.label("Picture changed. Open the comparison again.", k.soft, 14., 500.));
         }
         let foreground = c.cutout.as_ref().filter(|_| i == 1);
         let title = if foreground.is_some() { "Cutout".into() } else { library_text(name(&it.meta)) };
+        let title = if c.review.is_none() {
+            title
+        } else if i == 0 {
+            format!("Before · {title}")
+        } else {
+            format!("After · {title}")
+        };
         let side = row().min_w(0.).grow(1.).w(0.);
         let side = if i == 1 { side.justify_end() } else { side };
         header = header.child(side.child(k.label(&title, k.ink, 14., 500.).truncate_middle().help_when_truncated(title.clone())));
         if let Some(cache) = &s.cache {
             let (left, width) = if i == 0 { (0., cut) } else { (cut, w - cut) };
             let path = if it.edited { it.path.as_path() } else { Path::new(field(&it.meta, "original")) };
+            if let Some(r) = &c.review {
+                if !r.reply.is_null() {
+                    stage = stage.child(picture(k, l, &l.image(cache, it, path, 1280), r, i, c.size));
+                }
+                continue;
+            }
             let panel = el().absolute(-left, 0.).size(w, h).role("image").label(title);
             let face = if let Some((pixels, _)) = foreground {
                 panel.pixels_fit(pixels, SurfaceFit::Fit)
@@ -89,6 +289,23 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
             };
             stage = stage.child(el().absolute(left, 0.).size(width, h).clip_rounded(0.).child(face).inert());
         }
+    }
+    let body = col().key("compare-view").w_full().grow(1.).min_h(0.).px(24.).pb(20.).gap(8.);
+    if let Some(r) = &c.review {
+        header = header.child(button(k, "compare-divider-view", "Divider", false, |s, tx| {
+            if let Some(c) = &mut s.library.compare {
+                c.ids.swap(0, 1);
+                c.review = None;
+            }
+            tx.focus_when_shown("compare-divider", true);
+        }));
+        if r.reply.is_null() {
+            return body.child(header).child(stage.center().child(k.status("Finding changes…", 14.).busy(true)));
+        }
+        return body.child(header).child(stage).child(navigation(k, r));
+    }
+    if c.cutout.is_none() {
+        header = header.child(button(k, "compare-changes", "Changes", false, review));
     }
     let split = c.split;
     stage = stage
@@ -122,5 +339,5 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
                     }
                 }),
         );
-    col().key("compare-view").w_full().grow(1.).min_h(0.).px(24.).pb(20.).gap(8.).child(header).child(stage)
+    body.child(header).child(stage)
 }

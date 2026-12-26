@@ -212,7 +212,7 @@ pub fn commands() -> Vec<Command> {
         entry("uploader presets", "uploader.presets", "List documented upload settings and verification status", false),
         entry("uploader import FILE [--id ID] | uploader import - --id ID", "uploader.import", "Import a storage or SXCU profile from a file or pipe", true),
         entry("uploader list", "uploader.list", "List uploaders and the active uploader", false),
-        entry("uploader inputs ID", "uploader.inputs", "List named public answers and zero-based select choices", false),
+        entry("uploader inputs ID", "uploader.inputs", "List input names, privacy flags and zero-based select choices", false),
         entry("uploader export ID [--out NEW.sxcu]", "uploader.export", "Edit a copy or save an SXCU template with credential placeholders", true),
         entry("uploader format -", "uploader.format", "Indent a public JSON or XML draft from stdin", false),
         entry("share finish RECEIPT --after copy|markdown|html|qr|ask|open [--pasteboard NAME] [--front]", "share.finish", "Use a confirmed link without sending again. Opening needs --front", true),

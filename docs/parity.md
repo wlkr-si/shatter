@@ -836,7 +836,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Error mapping | Ran | `uploader test error34 --file sample.png` on `/error` surfaced the mock refusal from JSON and HTTP 422. |
 | Deletion link | Access | The loopback receipts did not include a deletion link. Verifying a provider's deletion endpoint needs an approved receipt and host. |
 | Full JSONPath queries | Ran | `uploader test query0` selected `/files/path.png` with a compound filter. Reverse and forward slices, descendants, root comparisons, length, count, match and OR returned the same link. A 25000-item query stopped with a warning. |
-| Interactive prompt windows | Ran | `shot --page Uploaders --do 'press test-prompt'` showed Title and two choices. Selecting blue and entering example sent a test with HTTP 200. `uploader inputs prompt` returned Title and select1. |
+| Interactive prompt windows | Ran | `shot --page Uploaders --do "press more-echo-proof" --do "press test-echo-proof" --tree` showed Title, Value and Pass. Typing into all three left only Title readable. `uploader test echo-proof --answers-stdin` returned HTTP 200 with both private answers redacted. |
 | Recursive folder upload | Ran | `share folder DIR --recursive --dry-run` listed 2 pictures, 187700 bytes, skipping a link and a cycle. `--yes` returned 2 receipts. |
 | Post-upload action chooser | Ran | `uploader test binary --file examples/code.png --after ask` returned five choices. `shot --page Uploaders` opened Actions and displayed the QR code. |
 | Public profile catalog | Ran | `uploader presets` listed two profiles, both marked unverified. Neither was contacted. |
@@ -1261,11 +1261,11 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Hidden tools in menu | Ran | `settings set tray_hidden '["monitor"]'` removed Test Display from the Tools submenu. |
 | Secondary uploader | Ran | `uploader test dead --file examples/code.png --fallback binary` returned HTTP 201 on attempt 2. A timeout on /slow stayed unconfirmed after one request. |
 | Route by extension | Ran | `settings set upload_routes '{"png":"binary"}'` routed both .png and nested .PNG to binary in a recursive share. |
-| Pre-copy predicted URL | Ran | `uploader test predict-slow --file examples/code.png --pre-copy --pasteboard shatter40 --timeout 2` copied the predicted URL, then retracted it on timeout. A newer copy survived. |
+| Pre-copy predicted URL | Ran | `uploader test predict --file examples/code.png --pre-copy --pasteboard shatter40-final-crash` retracted its link after a forced restart. A later copy of the same URL survived. `--timeout 1` also retracted an unchanged link. |
 | Regex rewrite of final link | Ran | `share ID --uploader NAME --link-pattern REGEX --link-replacement TEXT` rewrote the loopback URL. Receipt readback and its decoded QR gave the same result. An invalid replacement kept the original link. |
 | Built-in transfer retries | Ran | `uploader test flaky --file examples/code.png --retries 2` received 429 twice then 201 on loopback with attempts 3. |
 | Uploader export | Ran | `uploader export omit` replaced two protected values with placeholders. Neither the synthetic credential nor any Keychain reference appeared. `uploader export prompt --out NEW.sxcu` wrote a formatted copy. |
-| SXCU editor with syntax highlighting | Ran | `shot --page Uploaders --do 'press edit-prompt' --do 'wait SXCU editor'` showed color-coded fields, Format and Save copy. XML tags were colored in dark mode. |
+| SXCU editor with syntax highlighting | Ran | `shot --page Uploaders --do "press new-sxcu" --tree` with a dummy draft masked Authorization, Cookie and X-Key. Format and Save copy stored three Keychain references. MCP refused Show credentials. |
 | XML and JSON pretty printing | Ran | `uploader format -` indented piped XML and JSON. `shot --page Uploaders --do 'press new-sxcu'` and Format showed the indented XML in place. |
 | Old template migration | Ran | `uploader import - --id prompt` migrated dollar-style prompt, select and response templates. `uploader test prompt --answers-stdin` received HTTP 200 and `/files/prompt.png`. |
 | Desktop Duplication | Windows | Specific to Windows APIs, shell behavior or packaging. |

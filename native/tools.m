@@ -219,6 +219,31 @@ static void MatchFeatures(Feature *table, const uint32_t *pixels, size_t stride,
   }
 }
 
+static CGRect ExtendMotion(Offset move, const uint32_t *a, const uint32_t *b, int stride, int w, int h, const uint8_t *excluded) {
+  BOOL vertical = move.dy != 0;
+  int first = vertical ? CGRectGetMinX(move.box) : CGRectGetMinY(move.box);
+  int last = vertical ? CGRectGetMaxX(move.box) : CGRectGetMaxY(move.box);
+  int start = vertical ? CGRectGetMinY(move.box) : CGRectGetMinX(move.box);
+  int end = vertical ? CGRectGetMaxY(move.box) : CGRectGetMaxX(move.box);
+  int shift = move.dy*stride + move.dx;
+  for (int step = -1; step <= 1; step += 2) {
+    for (int i = step < 0 ? first-1 : last; i >= 0 && i < (vertical ? w : h); i += step) {
+      BOOL different = NO;
+      for (int j = start; j < end; j++) {
+        int p = vertical ? j*stride+i : i*stride+j;
+        if ((excluded && (excluded[p] || excluded[p+shift])) || a[p] != b[p+shift]) {
+          different = NO;
+          break;
+        }
+        if (a[p] != b[p] || a[p+shift] != b[p+shift]) different = YES;
+      }
+      if (!different) break;
+      if (step < 0) first--; else last++;
+    }
+  }
+  return vertical ? CGRectMake(first,start,last-first,end-start) : CGRectMake(start,first,end-start,last-first);
+}
+
 static Offset PictureOffset(const uint32_t *a, const uint32_t *b, size_t stride, int w, int h, const uint8_t *excluded) {
   NSMutableData *features = [NSMutableData dataWithLength:65536*sizeof(Feature)];
   NSMutableData *offsets = [NSMutableData dataWithLength:8192*sizeof(Offset)];
@@ -248,6 +273,7 @@ static Offset PictureOffset(const uint32_t *a, const uint32_t *b, size_t stride,
   if (!whole && best.box.size.width < best.box.size.height * 0.8 && !best.dy) return (Offset){0};
   int margin = best.box.size.width > w*0.4 ? 20 : 6;
   best.box = whole ? overlap : CGRectIntersection(CGRectInset(best.box, -margin, -6), overlap);
+  if (!whole && (!best.dx || !best.dy)) best.box = ExtendMotion(best,a,b,(int)stride,w,h,excluded);
   return best;
 }
 
@@ -394,7 +420,8 @@ static NSDictionary *ComparisonReport(CGImageRef a, CGImageRef b, NSDictionary *
   CGFloat scale = MIN(1, MIN(2048/width,3000/height));
   CGFloat panel = MAX(440, ceil(width*scale)), picture = MAX(80, ceil(height*scale));
   CGFloat unit = MAX(1, panel/840), gap = ceil(24*unit);
-  CGFloat footer = gap + ceil(MAX(1,changes.count)*32*unit);
+  BOOL truncated = [report[@"truncated"] boolValue];
+  CGFloat footer = gap + ceil((MAX(1,changes.count)+truncated)*32*unit);
   CGFloat w = panel*2+gap*3, h = ceil(picture+footer+gap*2);
   CGContextRef c = Canvas((size_t)w,(size_t)h,error);
   if (!c) return nil;
@@ -408,7 +435,7 @@ static NSDictionary *ComparisonReport(CGImageRef a, CGImageRef b, NSDictionary *
     CGRect frame = CGRectMake(edge+(panel-iw*ratio)/2,footer+(picture-ih*ratio)/2,iw*ratio,ih*ratio);
     ComparisonTitle(c,side ? @"After" : @"Before",edge,h-30*unit,17*unit,YES);
     CGContextDrawImage(c,frame,image);
-    NSUInteger n = 0;
+    NSMutableArray<NSValue *> *badges = [NSMutableArray array];
     for (NSDictionary *item in changes) {
       CGRect box = ShatterRect(item[side ? @"right" : @"left"]);
       CGRect r = CGRectMake(frame.origin.x + box.origin.x*ratio, CGRectGetMaxY(frame)-CGRectGetMaxY(box)*ratio,
@@ -418,8 +445,20 @@ static NSDictionary *ComparisonReport(CGImageRef a, CGImageRef b, NSDictionary *
       CGContextStrokeRectWithWidth(c,r,4*unit);
       CGContextSetRGBStrokeColor(c,0.2,0.95,0.51,1);
       CGContextStrokeRectWithWidth(c,r,2*unit);
-      ChangeNumber(c,++n,MAX(edge-6*unit,r.origin.x-11*unit),CGRectGetMaxY(r),unit);
+      CGPoint point = CGPointZero;
+      for (int i = 0; i < 4; i++) {
+        point.x = i < 2 ? MAX(edge-6*unit,r.origin.x-11*unit) : MIN(edge+panel+6*unit,CGRectGetMaxX(r)+11*unit);
+        point.y = i % 2 ? CGRectGetMinY(r) : CGRectGetMaxY(r);
+        BOOL clear = YES;
+        for (NSValue *other in badges) {
+          if (hypot(point.x-other.pointValue.x, point.y-other.pointValue.y) < 24*unit) { clear = NO; break; }
+        }
+        if (clear) break;
+      }
+      [badges addObject:[NSValue valueWithPoint:point]];
     }
+    NSUInteger n = 0;
+    for (NSValue *badge in badges) ChangeNumber(c,++n,badge.pointValue.x,badge.pointValue.y,unit);
   }
   NSUInteger n = 0;
   for (NSDictionary *item in changes) {
@@ -428,6 +467,7 @@ static NSDictionary *ComparisonReport(CGImageRef a, CGImageRef b, NSDictionary *
     ComparisonTitle(c,item[@"summary"],gap+32*unit,y-6*unit,16*unit,YES);
   }
   if (!n) ComparisonTitle(c, report[@"note"],gap,gap,16*unit,YES);
+  if (truncated) ComparisonTitle(c, @"Showing the first 64 changes",gap,gap,16*unit,YES);
   return SaveCanvas(c,out,error);
 }
 

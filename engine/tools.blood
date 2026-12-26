@@ -347,6 +347,7 @@ priv fn share_folder(req: str) -> str needs { World } fails { std.sys.IoError } 
     if names.len() > 100 || names.is_empty() { return shatter.refuse("usage", "Choose a folder of 1 to 100 visible regular files.") }
     names.sort()
     let spec = read_json(profile(id))?
+    if spec.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission", "Reimport this uploader with its credentials using uploader import --id.") }
     let planned: Vec<str> = []
     let files: Vec<std.sys.Stat> = []
     for name in names {
@@ -417,6 +418,7 @@ priv fn browse_storage(req: str) -> str needs { World } fails { std.sys.IoError 
     let id = shatter.text(req,"id")
     if !share_id_valid(id) { return shatter.refuse("usage", "Choose a storage profile from uploader list.") }
     let spec = read_json(profile(id))?
+    if spec.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission", "Reimport this uploader with its credentials using uploader import --id.") }
     let kind = shatter.text(spec,"Storage")
     let root = store_base(spec)
     let sub = shatter.text(req,"subfolder")
@@ -476,6 +478,7 @@ priv fn share_fetch(req: str) -> str needs { World } fails { std.sys.IoError } {
     let checked = shatter.native.call("net.public-link", link)
     if share_problem(checked) { return shatter.refuse("usage","Give a file containing one direct HTTPS link.") }
     let profile_text = read_json(profile(id))?
+    if profile_text.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission", "Reimport this uploader with its credentials using uploader import --id.") }
     if shatter.flag(req,"dry") { return r#"{"dry":true,"changed":false}"# }
     if !shatter.flag(req,"yes") { return shatter.refuse("refused","Use --yes to fetch and send the original bytes.") }
     let stage = "${home()}/run/fetch-${share_id()}"

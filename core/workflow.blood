@@ -73,7 +73,7 @@ pub fn workflow_issue(doc: str) -> str {
             if !unique.insert(key.clone()) { return "Give each step field once." }
             if key == "workflow" || key == "dry" { return "Leave $key out of steps." }
         }
-        if op == "trash.empty" || op == "down" || op == "up" || op == "restart" || op == "serve" || op.starts_with("install") || op.starts_with("uninstall") { return "Workflows cannot manage the app or empty trash." }
+        if op == "trash.empty" || op == "down" || op == "up" || op == "restart" || op == "serve" || op.starts_with("backup.") || op.starts_with("install") || op.starts_with("uninstall") { return "Workflows cannot manage the app or empty trash." }
         if op.is_empty() || op.starts_with("workflow.") || op.starts_with("watch.") || op == "keys.press" || op == "tray.press" || op == "native" {
             return "Give each step a non-recursive engine request."
         }

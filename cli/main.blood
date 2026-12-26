@@ -11,7 +11,7 @@ pub fn usage(message: str) -> str { shatter.refuse("usage", message) }
 pub fn ask(request: str) -> str needs { World } {
     if shatter.text(request, "ask").is_empty() { return usage("Pass an object with an ask string.") }
     let name = shatter.text(request, "ask")
-    let patience: u64 = if name == "status" { 3_000_000_000 } else if name.starts_with("video.") { 180_000_000_000 } else if name == "share" || name.starts_with("share.") || name.starts_with("uploader.") { 125_000_000_000 } else { 60_000_000_000 }
+    let patience: u64 = if name == "status" { 3_000_000_000 } else if name.starts_with("backup.") { 1_800_000_000_000 } else if name.starts_with("video.") { 180_000_000_000 } else if name == "share" || name.starts_with("share.") || name.starts_with("uploader.") { 125_000_000_000 } else { 60_000_000_000 }
     if name == "wait" { patience = shatter.wait_limit(request) + 1_000_000_000 }
     let reply = if name == "capture" { ask_still(request, patience) } else { staged_ask(request, patience) }
     if shatter.reply_text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() {
@@ -48,6 +48,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
     let name = args.get(0) ?? ""
     match name {
         "bench" => bench_command(args, dry),
+        "backup" => backup_command(args, dry),
         "system" => system_command(args, dry),
         "uploader" => uploader_command(args, dry),
         "share" if args.len() > 1 && (args[1] == "folder" || args[1] == "link" || args[1] == "browse" || args[1] == "fetch") => tools_command(args, dry),

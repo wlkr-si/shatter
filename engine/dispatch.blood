@@ -31,6 +31,7 @@ pub fn answer(request: str) -> str needs { World } {
         "keys.list" | "keys.set" | "keys.press" | "tray.state" | "tray.shot" | "tray.press" | "toast.show" | "toast.state" | "toast.shot" | "toast.press" | "toast.open" | "sound.play" => desk(name, request),
         _ if name.starts_with("overlay.") => overlay(name, request),
         "share.folder" | "share.link" | "share.browse" | "share.fetch" => tool_request(request),
+        "backup.make" | "backup.check" | "backup.restore" => backup_request(request),
         "system.open" | "system.link" | "system.share" => system_request(request),
         "share" => uploader_request(request),
         _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request),

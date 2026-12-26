@@ -248,6 +248,7 @@ priv fn store_delete(item: str, path: str, request: str) -> str needs { World } 
         return shatter.refuse("refused", "This receipt has no valid storage key.")
     }
     let spec = read_json(profile(id))?
+    if spec.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission", "Reimport this uploader with its credentials using uploader import --id.") }
     if shatter.text(spec, "StoreID").is_empty() || shatter.text(spec, "StoreID") != shatter.text(item, "store_id") {
         return shatter.refuse("conflict", "Restore the original uploader to delete this upload.")
     }

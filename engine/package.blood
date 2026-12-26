@@ -3,5 +3,6 @@ Package {
     deps: [
         Dep { name: "shatter", caps: [] }
         Dep { name: "shatter.native", allow_ffi: true }
+        Dep { name: "tar", source: .Blood, caps: [] }
     ]
 }

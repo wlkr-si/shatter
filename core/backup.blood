@@ -1,0 +1,31 @@
+namespace shatter
+
+pub const BACKUP_REQUIRED: str = "{shatter-keychain:backup-required}"
+
+pub fn backup_asset(name: str) -> bool {
+    name.len() == 70 && name.starts_with("asset-") && std.enc.is_lower_hex(name[6..name.len()])
+}
+
+pub fn backup_original(name: str) -> bool {
+    let valid: Vec<str> = ["original.png", "original.jpg", "original.gif", "original.webp", "original.bmp", "original.tiff", "original.heic", "original.avif", "original.mov", "original.m4v", "original.mp4"]
+    valid.contains(name)
+}
+
+pub fn backup_capture_file(name: str) -> bool {
+    let valid: Vec<str> = ["meta.json", "thumb.jpg", "edit.json", "edit-history.json", "text.json"]
+    valid.contains(name) || backup_original(name) || backup_asset(name)
+}
+
+pub fn backup_profile(raw: str) -> str {
+    let clean = ""
+    let at: u64 = 0
+    loop {
+        let start = raw.find_from("{shatter-keychain:", at) ?? raw.len()
+        clean.push(raw[at..start])
+        if start == raw.len() { break }
+        let end = raw.find_from("}", start) ?? raw.len()
+        clean.push(BACKUP_REQUIRED)
+        at = std.num.min(end + 1, raw.len())
+    }
+    clean
+}

@@ -77,6 +77,12 @@ run/clipboard/   current clean PNG for each clipboard used by Shatter
 
 The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter` by default. The folder names in `captures` are the IDs and sort by time. `latest` works wherever an ID does.
 
+## Backups
+
+`backup make FILE [--captures]` writes a tar archive with a versioned manifest and a digest for each file. `backup check FILE` validates the archive in a private staging directory. Restore checks paths, file types and the manifest before writing to the library. It rewrites capture and asset paths for the destination library. It keeps replaced entries under the `trash/backup-…` path in the reply.
+
+Backups include settings, workflows, uploader profiles and effect presets with their assets. Add `--captures` for originals, thumbnails, text and edit history. Generated renders, save paths, share links, transfer receipts and workflow approvals stay out of the archive. A profile that needs credentials is listed under `credentials_needed`. Import the original profile again with the same uploader ID to enter the credentials.
+
 ## After a capture
 
 Every source (hotkey, command, overlay, import, watch folder, recording, scroll) ends in one function in the engine, which stores the capture and then runs a workflow: a list of steps such as save, copy, edit, read text, pin, upload. The default workflow saves and copies.

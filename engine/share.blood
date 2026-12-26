@@ -245,7 +245,8 @@ priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std
         let recovered = recover_uploader_journals()?
         if !recovered.is_empty() { return recovered }
     }
-    if std.sys.Fs.exists(profile(id))? || std.sys.Fs.exists("${home()}/trash/uploader-$id.sxcu")? {
+    let replacing = (read_json(profile(id)) ?? "").contains(shatter.BACKUP_REQUIRED)
+    if !replacing && (std.sys.Fs.exists(profile(id))? || std.sys.Fs.exists("${home()}/trash/uploader-$id.sxcu")?) {
         return shatter.refuse("conflict", "This uploader ID is already in use.")
     }
     let journal = "${profile_dir()}/journal-uploader-$id.json"
@@ -388,6 +389,7 @@ priv fn receipt_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
 
 priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fails { std.sys.IoError } {
     let raw = read_json(profile(id))?
+    if raw.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission", "Reimport this uploader with its credentials using uploader import --id.") }
     let storage = !shatter.text(raw, "Storage").is_empty()
     let spec = if storage { shatter.Sxcu {} } else { shatter.sxcu_read(raw) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the uploader's $field field."),

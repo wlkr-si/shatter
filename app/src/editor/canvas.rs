@@ -21,7 +21,7 @@ pub struct Coast {
     from: Point,
     velocity: Point,
     start: f64,
-    frame: Frame,
+    viewport: Point,
 }
 
 pub fn coast(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
@@ -29,8 +29,8 @@ pub fn coast(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
     let Some(glide) = &e.coast else { return false };
     let duration = (now - glide.start).max(0.) as f32;
     let left = rune::deceleration::FAST.powf(duration * 1000.);
-    let next =
-        glide.frame.clamp_pan(std::array::from_fn(|i| rune::project(glide.from[i], glide.velocity[i] * (1. - left), rune::deceleration::FAST)));
+    let frame = Frame::new(e, glide.viewport[0], glide.viewport[1]);
+    let next = frame.clamp_pan(std::array::from_fn(|i| rune::project(glide.from[i], glide.velocity[i] * (1. - left), rune::deceleration::FAST)));
     let done = left < 0.005 || (duration > 0. && next == e.pan);
     e.pan = next;
     if done {
@@ -53,7 +53,8 @@ pub(super) fn magnify(e: &mut Editor, viewport: Point, at: Point, factor: f32, t
     e.zoom(factor);
     let after = Frame::new(e, w, h);
     let pos = after.map(pixel);
-    e.pan = after.clamp_pan(std::array::from_fn(|i| e.pan[i] + at[i] - pos[i]));
+    let pan = after.clamp_pan(e.pan);
+    e.pan = after.clamp_pan(std::array::from_fn(|i| pan[i] + at[i] - pos[i]));
     true
 }
 
@@ -62,7 +63,7 @@ fn snap(e: &Editor, f: Frame, source: Bounds, skip: &str) -> (Point, [Option<f32
     let mut shift = [0.; 2];
     let mut distance = [4. / f.scale; 2];
     let anchors = |b: Bounds, i: usize| [b.0[i], (b.0[i] + b.1[i]) / 2., b.1[i]];
-    let others = e.marks().iter().filter(|m| m["hidden"] != true && field(m, "id") != skip).map(|m| f.bounds(m));
+    let others = e.marks().iter().filter(|m| m["hidden"] != true && field(m, "id") != skip).map(|m| f.snap_bounds(m));
     for target in std::iter::once(f.crop).chain(others) {
         for i in 0..2 {
             for to in anchors(target, i) {
@@ -147,13 +148,13 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
                 }
                 Some(Operation::Move(m))
             } else if e.zoom > 1. {
-                Some(Operation::Pan(e.pan))
+                Some(Operation::Pan(frame.clamp_pan(e.pan)))
             } else {
                 None
             }
         }
         "words" => Some(Operation::Words),
-        "hand" => Some(Operation::Pan(e.pan)),
+        "hand" => Some(Operation::Pan(frame.clamp_pan(e.pan))),
         _ => Some(Operation::Draw),
     }
 }
@@ -165,6 +166,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
         return;
     }
     let mut p = frame.unmap([d.x, d.y]);
+    let snapping = !d.press_mods().alt && !tx.mods().cmd;
     if d.phase == Phase::Down {
         e.coast = None;
         if e.tool != "hand"
@@ -174,7 +176,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
             return;
         }
         let Some(op) = start(e, p, d, frame, tx) else { return };
-        if matches!(op, Operation::Draw) && matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "crop") && !d.press_mods().alt {
+        if matches!(op, Operation::Draw) && matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "crop") && snapping {
             let (offset, _) = snap(e, frame, Bounds(p, p), "");
             p = std::array::from_fn(|i| p[i] + offset[i])
         }
@@ -186,10 +188,11 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
     }
     let mut delta = [p[0] - g.start[0], p[1] - g.start[1]];
     let moved = d.dx.hypot(d.dy) > 2.;
-    if moved && !d.press_mods().alt {
+    g.guides = [None; 2];
+    if moved && snapping {
         let target = match &g.op {
             Operation::Move(m) if kind(m) != "cut" => {
-                let Bounds(a, b) = frame.bounds(m);
+                let Bounds(a, b) = frame.snap_bounds(m);
                 let translate = |q: Point| std::array::from_fn(|i| q[i] + delta[i]);
                 Some((Bounds(translate(a), translate(b)), field(m, "id")))
             }
@@ -205,8 +208,6 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
                 delta[i] += offset[i];
             }
         }
-    } else {
-        g.guides = [None; 2];
     }
     g.end = p;
     if matches!(&g.op,Operation::Move(m) if kind(m)=="cut") {
@@ -224,8 +225,8 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
         Operation::Pan(pan) => {
             e.pan = frame.clamp_pan([pan[0] + d.dx, pan[1] + d.dy]);
             let velocity = d.velocity();
-            if !reduced && d.phase == Phase::Up && velocity[0].hypot(velocity[1]) > 30. {
-                e.coast = Some(Coast { from: e.pan, velocity, start: tx.clock(), frame });
+            if !reduced && moved && d.phase == Phase::Up && velocity[0].hypot(velocity[1]) > 30. {
+                e.coast = Some(Coast { from: e.pan, velocity, start: tx.clock(), viewport: frame.viewport });
                 tx.wake_after(Duration::from_millis(8))
             }
             Value::Null
@@ -277,18 +278,15 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
     s.edit(action)
 }
 
-fn outline(shape: Shape, b: Bounds, w: f32, c: Color) -> Shape {
-    let [a, u, v, d] = b.corners();
-    shape.stroke([a, u, v, d, a], w, c)
-}
 fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
     let b = f.bounds(m);
-    let b = Bounds(f.map(b.0), f.map(b.1));
+    let rotation = Rotation::new(m, b);
+    let map = |p| f.map(rotation.apply(p));
     let color = rune::hex(field(m, "color")).unwrap_or(k.focus);
     let width = (n(m, "width") * f.scale).max(1.5);
     let [x, y, w, h] = b.rect();
     if m["points"].is_array() {
-        let path = points(m).into_iter().map(|p| f.map(p)).collect::<Vec<_>>();
+        let path = points(m).into_iter().map(map).collect::<Vec<_>>();
         if path.len() > 1 {
             shape = shape.stroke(path, width, if kind(m) == "marker" { color.alpha(0.48) } else { color })
         }
@@ -296,7 +294,7 @@ fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
     }
     match kind(m) {
         "line" | "arrow" => {
-            let [a, z] = [b.0, b.1];
+            let [a, z] = [map(b.0), map(b.1)];
             shape = shape.stroke([a, z], width, color);
             if kind(m) == "arrow" {
                 let angle = (z[1] - a[1]).atan2(z[0] - a[0]);
@@ -309,15 +307,21 @@ fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
             (0..=64)
                 .map(|i| {
                     let t = std::f32::consts::TAU * i as f32 / 64.;
-                    [x + w * (1. + t.cos()) / 2., y + h * (1. + t.sin()) / 2.]
+                    map([x + w * (1. + t.cos()) / 2., y + h * (1. + t.sin()) / 2.])
                 })
                 .collect::<Vec<_>>(),
             width,
             color,
         ),
-        "redact" => shape.rect(b.rect(), color),
-        "rect" => outline(shape, b, width, color),
-        _ => outline(shape.rect(b.rect(), k.focus.alpha(0.08)), b, 1.5, k.focus),
+        "redact" => shape.fill(b.corners().map(map), color),
+        "rect" => {
+            let [a, b, c, d] = b.corners().map(map);
+            shape.stroke([a, b, c, d, a], width, color)
+        }
+        _ => {
+            let [a, b, c, d] = b.corners().map(map);
+            shape.fill([a, b, c, d], k.focus.alpha(0.08)).stroke([a, b, c, d, a], 1.5, k.focus)
+        }
     }
 }
 
@@ -360,8 +364,9 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
     if let Some(m) = live.or_else(|| e.current()).filter(|m| m["hidden"] != true && m["locked"] != true) {
         let b = f.bounds(m);
         if !matches!(kind(m), "line" | "arrow" | "rect") {
-            let rect = Bounds(f.map(b.0), f.map(b.1));
-            shape = outline(outline(shape, rect, 2.5, Color::WHITE), rect, 1., k.focus);
+            let rotation = Rotation::new(m, b);
+            let [a, b, c, d] = b.corners().map(|p| f.map(rotation.apply(p)));
+            shape = shape.stroke([a, b, c, d, a], 2.5, Color::WHITE).stroke([a, b, c, d, a], 1., k.focus);
         }
         for point in handles(m, f) {
             let [x, y] = f.map(point);
@@ -394,6 +399,21 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
         mat = mat
             .child(picture)
             .child(canvas(overlay(e, frame, k)).absolute(0., 0.).size(w, h).a11y_hidden())
+            .on_layout_tx(|s: &mut Window, [_, _, w, h], tx| {
+                let e = &mut s.editor;
+                let viewport = [w, h];
+                let scale = tx.scale();
+                if e.viewport != viewport || e.backing_scale != scale {
+                    e.viewport = viewport;
+                    e.backing_scale = scale;
+                    e.cancel_drag();
+                    e.pointer = None;
+                    e.pan = Frame::new(e, w, h).clamp_pan(e.pan);
+                    tx.instant();
+                } else {
+                    tx.live_only();
+                }
+            })
             .on_drag(move |s: &mut Window, d, tx| gesture(s, d, tx, frame, k.reduced))
             .on_pointer_move_local(|s: &mut Window, p, tx| {
                 s.editor.pointer = Some(([p.w, p.h], [p.x, p.y]));
@@ -416,7 +436,8 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
                 tx.instant();
                 let e = &mut s.editor;
                 e.coast = None;
-                e.pan = frame.clamp_pan([e.pan[0] + wheel.dx, e.pan[1] + wheel.dy]);
+                let [x, y] = frame.clamp_pan(e.pan);
+                e.pan = frame.clamp_pan([x + wheel.dx, y + wheel.dy]);
                 true
             });
     } else if let Some(poster) = &e.poster {

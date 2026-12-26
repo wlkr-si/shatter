@@ -62,6 +62,8 @@ pub struct Editor {
     zoom: f32,
     pan: Point,
     coast: Option<canvas::Coast>,
+    viewport: Point,
+    backing_scale: f32,
     pointer: Option<(Point, Point)>,
     pending_mark: Option<Value>,
     restyle: Option<Value>,
@@ -98,6 +100,8 @@ impl Default for Editor {
             zoom: 1.,
             pan: [0., 0.],
             coast: None,
+            viewport: [0.; 2],
+            backing_scale: 0.,
             pointer: None,
             pending_mark: None,
             restyle: None,
@@ -151,7 +155,9 @@ impl Editor {
     }
     fn zoom(&mut self, factor: f32) {
         self.coast = None;
-        self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.25, (self.size()[1] / 350.).max(8.)) };
+        let [w, h] = if self.viewport == [0.; 2] { [720., 500.] } else { self.viewport };
+        let fit = Frame::new(self, w, h).scale / self.zoom;
+        self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.25, (1. / fit).max(8.)) };
         if self.zoom <= 1. {
             self.pan = [0., 0.]
         }

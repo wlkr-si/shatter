@@ -17,6 +17,14 @@ impl Bounds {
         let Self([x, y], [u, v]) = self;
         [[x, y], [u, y], [u, v], [x, v]]
     }
+    pub fn enclosing(points: impl IntoIterator<Item = Point>) -> Self {
+        points.into_iter().fold(Self([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]), |Self(a, b), p| {
+            Self(std::array::from_fn(|i| a[i].min(p[i])), std::array::from_fn(|i| b[i].max(p[i])))
+        })
+    }
+    pub fn center(self) -> Point {
+        std::array::from_fn(|i| (self.0[i] + self.1[i]) / 2.)
+    }
     pub fn contains(self, [x, y]: Point, gap: f32) -> bool {
         let [l, t, w, h] = self.rect();
         x >= l - gap && x <= l + w + gap && y >= t - gap && y <= t + h + gap
@@ -44,15 +52,7 @@ pub fn points(v: &Value) -> Vec<Point> {
 pub fn bounds(m: &Value) -> Bounds {
     let (x, y, w, h, size) = (n(m, "x"), n(m, "y"), n(m, "w"), n(m, "h"), n(m, "size"));
     if m["points"].is_array() {
-        let mut min = [f32::INFINITY; 2];
-        let mut max = [f32::NEG_INFINITY; 2];
-        for p in points(m) {
-            for i in 0..2 {
-                min[i] = min[i].min(p[i]);
-                max[i] = max[i].max(p[i])
-            }
-        }
-        return Bounds(min, max);
+        return Bounds::enclosing(points(m));
     }
     match kind(m) {
         "line" | "arrow" => Bounds([x, y], [n(m, "x2"), n(m, "y2")]),
@@ -68,9 +68,59 @@ pub fn bounds(m: &Value) -> Bounds {
     }
 }
 
+pub struct Rotation {
+    center: Point,
+    sin: f32,
+    cos: f32,
+}
+impl Rotation {
+    pub fn new(m: &Value, b: Bounds) -> Self {
+        let center = match kind(m) {
+            "cut" | "line" | "arrow" | "emoji" | "pen" | "marker" => b.center(),
+            "magnify" => [n(&m["to"], "x"), n(&m["to"], "y")],
+            _ => [n(m, "x") + n(m, "w") / 2., n(m, "y") + n(m, "h") / 2.],
+        };
+        let (sin, cos) = if kind(m) == "cut" { (0., 1.) } else { n(m, "rotate").to_radians().sin_cos() };
+        Self { center, sin, cos }
+    }
+    pub fn apply(&self, p: Point) -> Point {
+        self.turn(p, self.sin)
+    }
+    pub fn inverse(&self, p: Point) -> Point {
+        self.turn(p, -self.sin)
+    }
+    fn turn(&self, [x, y]: Point, sin: f32) -> Point {
+        if sin == 0. && self.cos == 1. {
+            return [x, y];
+        }
+        let [cx, cy] = self.center;
+        let (x, y) = (x - cx, y - cy);
+        [cx + x * self.cos - y * sin, cy + x * sin + y * self.cos]
+    }
+    fn bounds(&self, m: &Value, b: Bounds) -> Bounds {
+        if self.sin == 0. && self.cos == 1. {
+            return b.ordered();
+        }
+        if kind(m) == "ellipse" {
+            let [_, _, w, h] = b.rect();
+            let [x, y] = b.center();
+            let rx = (w * self.cos).hypot(h * self.sin) / 2.;
+            let ry = (w * self.sin).hypot(h * self.cos) / 2.;
+            return Bounds([x - rx, y - ry], [x + rx, y + ry]);
+        }
+        if m["points"].is_array() {
+            return Bounds::enclosing(points(m).into_iter().map(|p| self.apply(p)));
+        }
+        if matches!(kind(m), "line" | "arrow") {
+            return Bounds(self.apply(b.0), self.apply(b.1)).ordered();
+        }
+        Bounds::enclosing(b.corners().map(|p| self.apply(p)))
+    }
+}
+
 pub fn handles(m: &Value, f: Frame) -> Vec<Point> {
     let b = f.bounds(m);
-    match kind(m) {
+    let points = match kind(m) {
         "line" | "arrow" => vec![b.0, b.1],
         "step" | "cursor" | "emoji" => vec![b.1],
         "cut" => {
@@ -80,7 +130,9 @@ pub fn handles(m: &Value, f: Frame) -> Vec<Point> {
         "callout" => [b.corners().to_vec(), vec![[n(&m["tip"], "x"), n(&m["tip"], "y")]]].concat(),
         "magnify" => [b.corners().to_vec(), vec![[n(&m["to"], "x"), n(&m["to"], "y")]]].concat(),
         _ => b.corners().to_vec(),
-    }
+    };
+    let rotation = Rotation::new(m, b);
+    points.into_iter().map(|p| rotation.apply(p)).collect()
 }
 
 fn distance(p: Point, a: Point, b: Point) -> f32 {
@@ -95,6 +147,7 @@ pub fn hit(m: &Value, p: Point, margin: f32, f: Frame) -> bool {
         return false;
     }
     let b = f.bounds(m);
+    let p = Rotation::new(m, b).inverse(p);
     let threshold = margin + n(m, "width") / 2.;
     if m["points"].is_array() {
         return points(m).windows(2).any(|pair| distance(p, pair[0], pair[1]) < threshold);
@@ -113,8 +166,17 @@ pub fn strip(columns: bool, a: Point, b: Point) -> Value {
 }
 
 pub fn resize(m: &Value, index: usize, p: Point) -> Value {
-    let [x, y] = p;
     let b = bounds(m);
+    let rotation = Rotation::new(m, b);
+    if matches!(kind(m), "line" | "arrow") && n(m, "rotate") != 0. {
+        let mut ends = [rotation.apply(b.0), rotation.apply(b.1)];
+        ends[index] = p;
+        let rotation = Rotation { center: Bounds(ends[0], ends[1]).center(), ..rotation };
+        let [[x, y], [x2, y2]] = ends.map(|q| rotation.inverse(q));
+        return json!({"x":x,"y":y,"x2":x2,"y2":y2});
+    }
+    let p = rotation.inverse(p);
+    let [x, y] = p;
     if index == 4 {
         let key = if kind(m) == "callout" { "tip" } else { "to" };
         return json!({key:{"x":x,"y":y}});
@@ -142,6 +204,12 @@ pub fn resize(m: &Value, index: usize, p: Point) -> Value {
         return json!({"points":path});
     }
     let mut patch = new.patch();
+    if n(m, "rotate") != 0. && kind(m) != "magnify" {
+        let next = Rotation::new(&preview(m, patch.clone()), new).center;
+        let [cx, cy] = rotation.apply(next);
+        patch["x"] = json!(n(&patch, "x") + cx - next[0]);
+        patch["y"] = json!(n(&patch, "y") + cy - next[1]);
+    }
     if kind(m) == "text" {
         let scale = (new.rect()[3] / b.rect()[3].max(1.)).clamp(0.1, 20.);
         patch.as_object_mut().unwrap().remove("h");
@@ -191,9 +259,11 @@ impl Frame {
         let crop = &e.doc["crop"];
         let pad = if e.doc["backdrop"].is_object() { e.doc["backdrop"]["pad"].as_f64().unwrap_or(64.) as f32 } else { 0. };
         let size = [e.size()[0] * scale, e.size()[1] * scale];
-        let offset = [(w - size[0]) / 2. + e.pan[0], (h - size[1]) / 2. + e.pan[1]];
         let crop = Bounds([n(crop, "x"), n(crop, "y")], [n(crop, "x") + e.size()[0] - pad * 2., n(crop, "y") + e.size()[1] - pad * 2.]);
-        Self { scale, size, offset, viewport: [w, h], crop, origin: [crop.0[0] - pad, crop.0[1] - pad] }
+        let mut frame = Self { scale, size, offset: [0.; 2], viewport: [w, h], crop, origin: [crop.0[0] - pad, crop.0[1] - pad] };
+        let pan = frame.clamp_pan(e.pan);
+        frame.offset = std::array::from_fn(|i| (frame.viewport[i] - size[i]) / 2. + pan[i]);
+        frame
     }
     pub fn clamp_pan(self, pan: Point) -> Point {
         std::array::from_fn(|i| {
@@ -209,6 +279,10 @@ impl Frame {
             b.1[across] = self.crop.1[across];
         }
         b
+    }
+    pub fn snap_bounds(self, m: &Value) -> Bounds {
+        let b = self.bounds(m);
+        Rotation::new(m, b).bounds(m, b)
     }
     pub fn map(self, p: Point) -> Point {
         [self.offset[0] + (p[0] - self.origin[0]) * self.scale, self.offset[1] + (p[1] - self.origin[1]) * self.scale]

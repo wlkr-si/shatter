@@ -39,4 +39,4 @@ Run the helper in the output directory. From a second shell or a driver, send ea
 
 Wait for the tiles in `tree` before starting. Leave 350 ms between Enter and Escape and another 350 ms before stopping. Inspect `frames`, `repeatedFrames` and `droppedFrames` in the stop reply. Extract the recorded frames with `ffmpeg -i "$film/window.mp4" -fps_mode passthrough "$film/recorded-%04d.png"`.
 
-For editor work, send `down`, `move` and `up` with window coordinates in points. Send `magnify` with `x`, `y` and a fractional `delta`. Left and Right change pictures while no mark is selected. With a selection they move the mark one pixel, or ten with Shift. Hold Option at the start of a drag to skip snapping.
+For editor work, send `down`, `move` and `up` with window coordinates in points. Send `magnify` with `x`, `y` and a fractional `delta`. Left and Right change pictures while no mark is selected. With a selection they move the mark one pixel, or ten with Shift. Hold Command during a drag to skip snapping. Option at the start also skips snapping.

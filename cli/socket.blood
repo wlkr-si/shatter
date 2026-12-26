@@ -151,6 +151,7 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
             workers.push_linear(fork { shatter.engine.workflow_worker() })
             workers.push_linear(fork { shatter.engine.workflow_worker() })
             workers.push_linear(fork { shatter.engine.watch_loop() })
+            workers.push_linear(fork { shatter.engine.network_loop() })
             workers.push_linear(fork { shatter.engine.index_loop(active, processing) })
             for _ in 0..11u64 { workers.push_linear(fork { worker(listener, active) }) }
             shatter.native.Apple.run()

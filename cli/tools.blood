@@ -6,7 +6,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
     while i < args.len() {
         let key = args[i]
         let toggle = match key {
-            "--front" | "--pressed" | "--yes" | "--recursive" | "--folders" | "--folders-only" |
+            "--front" | "--pressed" | "--yes" | "--router" | "--recursive" | "--folders" | "--folders-only" |
             "--absolute" | "--hidden-files" | "--hidden-folders" | "--footer" | "--blank-lines" => true,
             _ => false,
         }
@@ -29,7 +29,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
                 sizes.push(size)
             }
             request = shatter.put(request, field, std.json.encode(sizes))
-        } else if key == "--button" || key == "--type" || key == "--url" || key.ends_with("-color") {
+        } else if key == "--button" || key == "--type" || key == "--url" || key == "--host" || key == "--session" || key.ends_with("-color") {
             request = shatter.put_text(request, field, value)
         } else if key == "--algorithm" || key == "--job" || key == "--find" || key == "--pattern" || key == "--color" || key == "--other" || key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
             request = shatter.put(request, field, shatter.quote(value))
@@ -86,6 +86,16 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             usage("Use monitor test, highlight start, status or stop.")
         }
         "network" if args.len() == 1 => ask(r#"{"ask":"network"}"#),
+        "network" => {
+            let action = args[1]
+            let options: Vec<str> = match action {
+                "watch" => ["--host","--router","--port","--interval-ms","--seconds"],
+                "status" => ["--range"],
+                "stop" => ["--session"],
+                _ => return usage("Use network watch, status or stop."),
+            }
+            tool_flags(args, 2, "{\"ask\":\"network.$action\",\"dry\":$dry}", options)
+        }
         "clipboard" if args[1] == "clear" => {
             tool_flags(args, 2, "{\"ask\":\"clipboard.clear\",\"dry\":$dry}", ["--pasteboard","--change"])
         }

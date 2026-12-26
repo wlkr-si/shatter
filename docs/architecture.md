@@ -55,6 +55,8 @@ An effects or resize batch stops between pictures when the caller disconnects. A
 
 Clipboard format lists carry a change number and leave payloads unread. Read one item and format for a bounded preview. Clipboard clear can require that same change number. Shatter logs the operation name and result code only.
 
+`network watch` starts a separate worker for the default router, a supplied host or both. It sends one ICMP echo per target or attempts a TCP connection to a supplied port. ICMP times are echo round trips. TCP times include launching the connection probe. A round takes at least the requested interval and does not catch up with a burst. Status keeps samples and transition events in memory for one session. The worker waits without a timer between sessions. Development watches accept only 127.0.0.1.
+
 A sprite sheet and its JSON map publish together in a new folder. Splitting a sheet validates the map dimensions, frame names and pixel rectangles before publishing a new folder. Generic archives stage regular files and directories without following links, then run the system ZIP writer or an installed 7z executable. A request is limited to 128 top-level inputs, 4096 entries, 32 folder levels and 2 GiB of input data. Symbolic links inside a folder are skipped. The output path must be new.
 
 The menu lists connected displays under Capture Screen and utilities under Tools. `tray state` reports the menu tree, playable actions and available settings choices. `tray shot FILE --menu screen|tools` draws a submenu offscreen. `tray_hidden` takes menu keys, and `ui_spacing` and `appearance` set its spacing and appearance.

@@ -7,6 +7,7 @@ mod library;
 mod line;
 mod motion;
 mod settings;
+mod tools;
 mod ui;
 mod uploaders;
 mod video;
@@ -38,6 +39,7 @@ struct Window {
     movie: Option<video::Movie>,
     waker: Option<rune::Waker>,
     settings: settings::Settings,
+    tools: tools::Tools,
     uploaders: uploaders::Uploaders,
     workflows: workflows::Workflows,
     cache: Option<ImageCache>,
@@ -77,6 +79,7 @@ impl Window {
             error: false,
             library: library::Library::new(),
             settings: settings::Settings::default(),
+            tools: tools::Tools::default(),
             uploaders: uploaders::Uploaders::new(),
             workflows: workflows::Workflows::default(),
             cache: None,
@@ -152,6 +155,7 @@ impl Window {
             let _ = watch.send(None);
         }
         self.capture_menu = false;
+        self.tools = tools::Tools::default();
         self.library.leave_grid();
         self.movie = None;
         self.editor = editor::Editor::default();
@@ -163,6 +167,7 @@ impl Window {
             "Editor" => self.open_editor(),
             "Library" => self.library(),
             "Settings" => self.settings(),
+            "Tools" => self.open_tools(),
             "Uploaders" => self.uploaders(),
             "Workflows" => self.workflows(),
             _ => {}
@@ -183,6 +188,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             s.capture_menu = false;
             tx.focus("capture", true);
         }
+        Key::Escape if tools::close_menu(s, tx) => {},
         Key::Escape if !s.notice.is_empty() && !(s.page == "Editor" && s.editor.loading()) => s.notice.clear(),
         _ if tx.text_focused() && e.key != Key::Escape => return false,
         _ if s.page == "Library" => return library::key(s, e, tx),
@@ -215,7 +221,11 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .child(k.label(page, if on { k.ink } else { k.soft }, 14., if on { 600. } else { 400. }).a11y_hidden()),
         );
     }
-    let capture = capture::button_bar(s, k);
+    let capture = if s.page == "Library" {
+        row().gap(6.).center_y().child(tools::library_button(s, k)).child(capture::button_bar(s, k))
+    } else {
+        capture::button_bar(s, k)
+    };
     let base = row().key("bar").h(52.).w_full().center_y().window_drag().pl(cx.chrome_insets().leading.max(12.) + 12.).pr(24.);
     let bar = if stacked {
         col().w_full().child(base.justify_end().child(capture)).child(tabs.w_full().h(k.field_height()).px(24.))
@@ -237,6 +247,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         "Library" => library::view(s, k, cx.window_width()),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
         "Editor" => editor::view(s, k, width, editor_height),
+        "Tools" => tools::panel(s, k),
         "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
         _ => workflows::view(s, k, cx.window_width()),
@@ -273,6 +284,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 )
                 .child(button(k, "dismiss", "Dismiss", false, |s, _| s.notice.clear())),
         );
+    }
+    if let Some(menu) = tools::library_menu(s, k) {
+        root = root.child(menu);
     }
     if s.capture_menu {
         root = root.child(capture::choices(k, &s.capture_keys));

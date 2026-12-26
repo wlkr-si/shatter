@@ -1,6 +1,6 @@
 namespace shatter.engine
 
-pub bundle World = { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Stdio, shatter.native.Apple, std.tasks.Tasks, CaptureTimer, Search, WorkflowRuns }
+pub bundle World = { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Stdio, shatter.native.Apple, std.tasks.Tasks, CaptureTimer, Search, WorkflowRuns, NetworkWatch }
 
 pub fn home() -> str needs { std.sys.Env } {
     std.sys.Env.var_non_empty("SHATTER_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.shatter"
@@ -43,6 +43,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "capture.status" | "capture.stop" => timed_control(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "monitor" | "highlight" => tool_request(request),
+        "network.watch" | "network.status" | "network.stop" => network_watch(request),
         "file.metadata" | "file.metadata.strip" if !shatter.movie_demuxer(output_extension(shatter.text(request, "path"))).is_empty() => movie_request(request, client),
         "color.convert" | "color.copy" | "ruler" | "file.metadata" | "network" | "clipboard.view" | "clipboard.clear" | "file.metadata.links" | "file.metadata.open" | "window.inspect" => tool_request(request),
         "file.hash" | "file.hash.status" | "file.hash.cancel" => hash_request(name, request, client),
@@ -91,7 +92,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "skill" => skill(),
         "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),
         "bench" => shatter.native.call("bench.sample", "{}"),
-        "status" => with_workflow_status(with_timed_status(resident_status())),
+        "status" => shatter.put(with_workflow_status(with_timed_status(resident_status())), "network_watch", network_status()),
         "record.export" => export_recording(request, client),
         _ if name.starts_with("record.") => record(request),
         "video.frame" | "video.sheet" => movie_pictures(request, client),

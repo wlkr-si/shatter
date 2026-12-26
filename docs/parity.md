@@ -757,14 +757,14 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Hide controls | Gap | Static file previews and a timed panel only. |
 | Cycle patterns from keyboard | Gap | Static file previews and a timed panel only. |
 | Timed full-screen monitor test | Ran | `monitor test grid --display 1 --seconds 1 --front` showed the pattern at 3456 × 2234. `monitor status` changed from `visible:true` to false after expiry, with foreground focus preserved. |
-| Automatic target | Gap | `network` supplies interface counters. These do not measure reachability. |
-| Per-target ping | Gap | `network` supplies interface counters. These do not measure reachability. |
-| Poll interval | Gap | `network` supplies interface counters. These do not measure reachability. |
-| Time range | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Automatic target | Pending | `network watch` chooses the default router. Router probes need the installed app. The development resident refused the router and accepted loopback. |
+| Per-target ping | Ran | `network watch --host 127.0.0.1 --seconds 2` returned two ICMP round trips and stopped at the limit. |
+| Poll interval | Ran | `network watch --host 127.0.0.1 --port PORT --interval-ms 1000` sampled the loopback host once per second. |
+| Time range | Ran | `network status --range 2` returned the last two seconds and recalculated availability. |
 | Latency chart | Gap | `network` supplies interface counters. These do not measure reachability. |
-| Availability | Gap | `network` supplies interface counters. These do not measure reachability. |
-| Outage log | Gap | `network` supplies interface counters. These do not measure reachability. |
-| Reconnection events | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Availability | Ran | `network status` reported 71.4% across seven TCP samples with the loopback port closed for two attempts. |
+| Outage log | Ran | `network status` reported an outage when the loopback port closed at 3.006 seconds. |
+| Reconnection events | Ran | `network status` reported a reconnection at 5.008 seconds after the loopback port reopened. |
 
 ## Upload, links and storage
 
@@ -1119,7 +1119,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 14](https://x.com/ShareX/status/2100333297788129433) | Ran | `settings set tray_hidden '["monitor","share-last"]'` removed Test Display and Share Last Capture from `tray state`. Pressing Test Display in the Settings list restored it. |
 | [Post 15](https://x.com/ShareX/status/2099996175860461577) | Ran | `settings set record_highlight true` added a visible halo to the generated MP4 without a per-take switch. |
 | [Post 16](https://x.com/ShareX/status/2096602597134110879) | Ran | Time selection via `video trim` |
-| [Post 17](https://x.com/ShareX/status/2093938295751291024) | Gap | Detect disconnects in network history |
+| [Post 17](https://x.com/ShareX/status/2093938295751291024) | Ran | `network status` showed an outage followed by a reconnection when a loopback listener stopped and restarted. |
 | [Post 18](https://x.com/ShareX/status/2091345454017503610) | Note | Anniversary |
 | [Post 19](https://x.com/ShareX/status/2086892296524415378) | Ran | `overlay press fit-content` trimmed a plain margin. The next press restored the dragged rectangle. |
 | [Post 20](https://x.com/ShareX/status/2072210469838864497) | Note | Milestone |

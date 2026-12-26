@@ -38,7 +38,7 @@ priv struct Window {
 @derive(std.Json)
 priv struct Picture { path: str, width: u64, height: u64 }
 
-priv const PAGES: [str; 5] = ["library", "editor", "settings", "workflows", "uploaders"]
+priv const PAGES: [str; 6] = ["library", "editor", "settings", "workflows", "uploaders", "tools"]
 priv const PRESSABLE: [str; 10] = ["button", "tab", "option", "textbox", "slider", "link", "checkbox", "radio", "switch", "menuitem"]
 
 priv fn window_door() -> str needs { std.sys.Env } { "${home()}/run/window.sock" }
@@ -283,7 +283,14 @@ priv fn act(door: str, step: Step, agent: bool = false) needs { World } fails { 
     if agent { leave_to_person(door, step)? }
     match step {
         .Pointer { event } => input(door, event)?,
-        .Show { page } => press(door, "tab-${page_named(page)?}")?,
+        .Show { page } => {
+            let name = page_named(page)?
+            if name == "tools" {
+                if screen(door)?.page != "library" { press(door, "tab-library")? }
+                if !screen(door)?.parts.any({ p => p.key == "open-tools" }) { press(door, "library-more")? }
+                press(door, "open-tools")?
+            } else { press(door, "tab-$name")? }
+        }
         .Press { target } => press(door, target)?,
         .Type { text } => {
             if !screen(door)?.parts.any({ p => p.focused && p.role == "textbox" }) { fail WindowError { why: "Nothing is ready to type into. Press a text field first." } }

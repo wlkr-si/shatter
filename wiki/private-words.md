@@ -2,6 +2,8 @@
 
 On 2026-12-26 the signed development app covered every ink pixel of 240 out of 240 ordinary values, up from 107. It also covered all 210 harder values, up from 69. Of 100 similar-looking values that should stay, 60 got covered before and none after. One label lost part of its colon in both runs. See [#72](https://github.com/wlkr-si/shatter/issues/72) and the [pattern names and review fields](../docs/edit.md#private-words).
 
+The [independent review](#independent-review) used a separate set and compared its exported pixels before and after the review fixes.
+
 These are generated pictures with invented values and English labels. A good result here cannot tell you a particular picture is safe to share. Check every cover and read the rest of the picture for misses. In particular, Vision can skip a whole word, confuse a label or place a box over its neighbor. A line outside the matching window, an unfamiliar language or a value cropped at the edge may go unrecognized.
 
 ## What changed
@@ -102,3 +104,58 @@ print(round(statistics.median(times[2:]), 1), "ms")
 PY
 tools/dev down
 ```
+
+## Independent review
+
+A second set was frozen before reading the builder's generator. At `0d4d00c`, 174 of 238 invented values were fully covered. After the review fixes, 231 of 238 were fully covered. For ordinary 2× text from 11 to 18 points, coverage rose from 113/136 to 135/136. The harder cases went from 61/102 to 96/102. Wrong covers on look-alikes were 0/88 before and 0/88 after.
+
+The pages used eight typefaces, six absent from the earlier set, and separate chat, email, invoice, terminal, code editor, spreadsheet, simulated photographed page and phone layouts. The harder group included 1×, low contrast, tightly spaced words, line wraps, two columns and quarter-turn and upside-down text. A separate editor picture joined two independent panels side by side.
+
+The scores below count a value as found when at least one pixel of its original ink turned solid black. Full cover requires every pixel of the text mask to be black, including antialiasing. Miss means no ink was covered. Neighboring ink counts pictures where a cover also changed other text at half opacity or above. The separate look-alikes have no private ink.
+
+| Value | Found before | Missed | Full | Found after | Missed | Full |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Email | 11 | 3 | 11 | 14 | 0 | 14 |
+| Phone | 13 | 1 | 11 | 14 | 0 | 14 |
+| Card | 14 | 0 | 13 | 14 | 0 | 14 |
+| IBAN | 13 | 1 | 10 | 14 | 0 | 13 |
+| SSN | 14 | 0 | 14 | 14 | 0 | 14 |
+| Passport | 0 | 14 | 0 | 14 | 0 | 14 |
+| National Insurance | 13 | 1 | 13 | 14 | 0 | 14 |
+| Address | 11 | 3 | 11 | 13 | 1 | 13 |
+| IPv4 | 13 | 1 | 13 | 14 | 0 | 14 |
+| IPv6 | 10 | 4 | 10 | 13 | 1 | 13 |
+| MAC | 6 | 8 | 6 | 14 | 0 | 14 |
+| Key | 13 | 1 | 10 | 14 | 0 | 13 |
+| Token | 14 | 0 | 10 | 14 | 0 | 13 |
+| Password | 3 | 11 | 3 | 14 | 0 | 13 |
+| PEM | 14 | 0 | 13 | 14 | 0 | 14 |
+| Cookie | 13 | 1 | 12 | 14 | 0 | 13 |
+| URL | 14 | 0 | 14 | 14 | 0 | 14 |
+| All 238 | 189 | 49 | 174 | 236 | 2 | 231 |
+
+Neighboring ink was touched in 45/238 pictures before and 0/238 after. The scanner asked for review in 56 and 63 pictures respectively. Whole-command batch preparation on the ordinary group had a median of 186.8 ms before and 186.4 ms after on the same M1 Max, with other work running.
+
+Every flattened PNG was read again using `text --on-pattern private`. Searching the rereading for seven or more consecutive alphanumerics from the invented values surfaced 9 baseline exports and 2 revised exports with possible fragments. The pixel check also catches short fragments and characters Vision misreads or skips.
+
+Remaining incomplete covers and misses were ipv6-07, token-08, iban-09, address-09, key-09, password-09, cookie-13. Rotated text can be grouped in its reading direction when Vision reports that direction. Nearby lines can join when their fragments have evidence they belong to the same value. Widely separated pieces without that evidence can still be missed or covered only in part. A false or missing Vision word or an overlapping box can defeat automatic redaction even when the reply has no warning.
+
+The earlier generator's 550 images were also replayed through the revised app. Both sets of private key images were replayed again after allowing for PEM markers whose leading dashes Vision omitted. The comparison checked previously blacked-out ink against the new exports, excluding the known label overlap in `ip-8`. It found 0 changed positive covers with ink left visible and 0 covered controls.
+
+### Editor and failure checks
+
+The side-by-side picture covered all 5,191 private ink pixels and touched eight nearby label pixels. Both labels remained readable. The light and dark offscreen editor showed “Covered 2 private values. Check 1 place.” One Undo took the document from two marks to zero, Redact private words worked again, and Redo restored both marks after a second Undo. A loopback upload through `tools/mock-host` returned HTTP 200. The received PNG had identical decoded pixels to the export, and Vision read both labels and neither value.
+
+A blank image returned `incomplete:true` in `text` and `look` and showed the incomplete-reading notice in the editor. An unsupported recognition language produced a visible refusal. A malformed PNG was refused before batch output, and a 50 ms file-based wait returned a timeout. A dense page verified the truncated flag on the 16-box look reply. A blank single-pattern batch kept its not-found refusal and included the incomplete-reading message. Live capture and the installed editor still need a check with an invented page at actual display scale.
+
+### Repeat the independent measurement
+
+The corpus, the masks, the per-picture replies, the exports and the Python scripts are in the wave's private scratch directory under `work/72/review`. Use the same `corpus.noindex` for both revisions. Run these from the corresponding repository checkout after starting an isolated development resident with `SHATTER_DEV_HOME="$review/home.noindex" tools/dev up --no-keys`.
+
+```sh
+python3 "$review/score_review.py" RUN
+python3 "$review/audit_pixels.py" 1 RUN
+python3 "$review/summarize.py" "$review/RUN-ink1.jsonl"
+```
+
+The images can be regenerated with `python3 "$review/make_review.py"` using Pillow and the standard macOS fonts. Use a fresh output label for each run. The scorer uses `tools/dev prepare batch FILE --folder NEW --redact private --json` followed by `tools/dev text NEW/1.png --on-pattern private --json` for each export.

@@ -81,7 +81,10 @@ priv fn start_pick(request: str) -> str needs { World } {
         args = shatter.put(args, "event_time", std.json.encode(shatter.field(request, "event_time")))
     }
     args = shatter.put(args, "display_generation", std.json.encode(shatter.field(state, "display_generation")))
-    args = shatter.put(args, "options", pick_options())
+    let options = pick_options()
+    let recording = shatter.text(request, "recording")
+    if purpose == "record" && !recording.is_empty() { options = shatter.put_text(options, "recording", recording) }
+    args = shatter.put(args, "options", options)
     args = shatter.put(args, "last", last)
     args = shatter.put(args, "purpose", shatter.quote(purpose))
     shatter.native.call("overlay.freeze", shatter.put_text(args, "after_select", after_select))
@@ -205,6 +208,10 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str, human
         if !shatter.flag(closed, "changed") { return closed }
         if state.purpose == "record" {
             let input = shatter.put(shatter.put(rect, "ask", "\"record.start\""), "controls", "${state.front}")
+            let recording = (state.options.get("recording") ?? .Null).as_str() ?? ""
+            if !recording.is_empty() {
+                return record_press(shatter.put_text(shatter.put_text(input, "key", "area"), "recording", recording))
+            }
             return record(shatter.put(input, "front", "${state.front}"))
         }
         return answer(shatter.put(rect, "ask", "\"scroll.start\""))

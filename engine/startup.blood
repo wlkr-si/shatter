@@ -192,6 +192,7 @@ pub fn start_library(mut kept: StartupFiles) -> std.sys.EnvMap needs { World } f
 
 priv fn sweep_transfers() needs { World } fails { std.sys.IoError } {
     sweep_scroll()?
+    let _ = shatter.native.call("clipboard.sweep-drops", "{}")
     sweep_abandoned()
     let root = "${home()}/run"
     for name in ["inbox", "outbox"] {

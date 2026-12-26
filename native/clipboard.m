@@ -523,6 +523,10 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
 }
 
 void ShatterOpenClipboard(void) {
+  ShatterRegister(@"clipboard.sweep-drops", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    SweepTransfers(TransferRoot(input, YES), nil, YES);
+    return @{};
+  });
   ShatterRegister(@"clipboard.prepare", ^NSDictionary *(NSDictionary *input, ShatterError error) { return PrepareFiles(input, error); });
   ShatterRegister(@"clipboard.discard", ^NSDictionary *(NSDictionary *input, ShatterError error) { TakeFiles(input[@"folder"]); return @{}; });
   ShatterRegister(@"clipboard.reuse", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ReuseFile(input, error); });

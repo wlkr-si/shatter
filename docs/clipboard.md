@@ -29,7 +29,7 @@ While the same resident owns a copy, adding a cover can refresh that picture on 
 
 The Library used a promise that required the resident to be alive at delivery. The corner preview used the source URL directly. A named drop of the picture, covered picture, GIF and movie now has four file URLs in order. Each item offers `public.file-url` and `public.url` for the same finished file. The first three readers and Finder picked the file. The other readers found no supported type. In a physical Library drag Rune also sets empty text on the first item to suppress path text. Words, tables, colors and shared links have Copy actions only.
 
-Files are ready before handoff. For a slow Library selection wait for the ready notice and drag again. Preview drags stop if released before preparation finishes. A later drag sweeps temporary drops older than a day. A confirmed replacement on the same board releases previous clipboard files. See [request limits](../wiki/requests.md).
+Files are ready before handoff. For a slow Library selection wait for “Files ready. Drag the same selection again.” Releasing the first gesture over the tile keeps the Library open. A ready drop whose files disappeared is prepared again. Preview drags stop if released before preparation finishes. Startup and later drags sweep temporary drops older than a day. The Library renews that day when it starts the drag. A confirmed replacement on the same board releases previous clipboard files. See [request limits](../wiki/requests.md).
 
 ## Repeat on a private board
 

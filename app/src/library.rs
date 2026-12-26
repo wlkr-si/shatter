@@ -17,7 +17,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use ui::{glyph, scroll};
 
@@ -189,6 +189,8 @@ pub struct Library {
     pub(super) prefs: Value,
     prefs_generation: u64,
     drop_files: RefCell<Option<DropFiles>>,
+    drag_press: Cell<bool>,
+    press_start: Option<(f32, f32)>,
     compare: Option<compare::Compare>,
     choose_columns: bool,
     bar: [f32; 3],
@@ -1050,10 +1052,18 @@ impl DropSource {
 struct DropFiles {
     sources: Arc<Vec<DropSource>>,
     paths: Vec<String>,
+    started: Instant,
+}
+
+const DRAG_READY: &str = "Files ready. Drag the same selection again.";
+
+fn drop_paths_exist(paths: &[String], count: usize) -> bool {
+    paths.len() == count && !paths.is_empty() && paths.iter().all(|p| Path::new(p).is_file())
 }
 
 fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
     let l = &s.library;
+    l.drag_press.set(true);
     let picked = l.picks.contains(id);
     let mut sources = Vec::new();
     for item in l.visible.iter().map(|&i| &l.items[i]) {
@@ -1066,15 +1076,19 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
     let (handle, _) = s.worker.as_ref()?;
     let handle = handle.clone();
     let mut staged = l.drop_files.borrow_mut();
-    let paths = if staged.as_ref().is_some_and(|d| d.sources == sources) {
-        let ready = staged.take()?;
-        if ready.paths.is_empty() {
-            *staged = Some(ready);
+    let paths = if staged.as_ref().is_some_and(|d| {
+        d.sources == sources
+            && d.started.elapsed() < Duration::from_secs(3600)
+            && (d.paths.is_empty() || drop_paths_exist(&d.paths, sources.len()))
+    }) {
+        if staged.as_ref()?.paths.is_empty() {
             return None;
         }
-        ready.paths
+        staged.take()?.paths
     } else {
+        staged.take();
         let token = sources.clone();
+        let started = Instant::now();
         let (send, receive) = std::sync::mpsc::sync_channel(0);
         std::thread::spawn(move || {
             let ids: Vec<_> = token.iter().map(|source| &source.id).collect();
@@ -1083,13 +1097,14 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
                 handle.update(move |s, _| {
                     let Some(waiting) = s.library.drop_files.get_mut().as_mut().filter(|d| Arc::ptr_eq(&d.sources, &token)) else { return };
                     match err.0 {
-                        Ok(files) => {
+                        Ok(files) if drop_paths_exist(&files, token.len()) => {
                             waiting.paths = files;
-                            s.notice = "Ready. Drag again to drop the files.".into();
+                            s.error = false;
+                            s.notice = DRAG_READY.into();
                         }
-                        Err(message) => {
+                        reply => {
                             s.library.drop_files.take();
-                            s.fail(message)
+                            s.fail(reply.err().unwrap_or_else(|| "The files could not be prepared. Drag again.".into()))
                         }
                     }
                 });
@@ -1102,15 +1117,22 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
                 return None;
             }
             Err(_) => {
-                *staged = Some(DropFiles { sources, paths: vec![] });
+                *staged = Some(DropFiles { sources, paths: vec![], started });
                 s.worker.as_ref()?.0.update(|s, _| {
-                    if s.library.drop_files.borrow().as_ref().is_some_and(|d| d.paths.is_empty()) { s.notice = "Preparing files…".into() }
+                    if s.library.drop_files.borrow().as_ref().is_some_and(|d| d.paths.is_empty()) {
+                        s.error = false;
+                        s.notice = "Preparing files. Drag again when ready.".into();
+                    }
                 });
                 return None;
             }
         }
     };
-    if paths.len() != sources.len() || paths.is_empty() || paths.iter().any(|p| !Path::new(p).is_file()) {
+    let folder = Path::new(paths.first()?).parent()?;
+    if !drop_paths_exist(&paths, sources.len())
+        || std::fs::File::open(folder).and_then(|f| f.set_modified(SystemTime::now())).is_err()
+    {
+        s.worker.as_ref()?.0.update(|s, _| s.fail("The files are unavailable. Drag again.".into()));
         return None;
     }
     if sources.iter().any(|v| DropSource::read(&v.id, &v.dir).as_ref() != Some(v)) {
@@ -1147,6 +1169,14 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
         .size(w, height)
         .radius(6.)
         .on_press(move |s: &mut Window, tx: &mut Tx| {
+            if let Some(p) = tx.press_point() {
+                let moved = s.library.press_start.take().is_some_and(|(x, y)| {
+                    (p.window_x - x).hypot(p.window_y - y) > rune::drag_out::DRAG_THRESHOLD
+                });
+                if s.library.drag_press.take() || moved {
+                    return;
+                }
+            }
             if let Some(i) = s.library.index(&open_id) {
                 tx.blur();
                 match field(&s.library.prefs, "library_click") {
@@ -1175,7 +1205,12 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
                 actions::menu(s, i, p, tx)
             }
         })
-        .drag_out(move |s: &Window| library_drag(s, &drag_id));
+        .drag_out(move |s: &Window| library_drag(s, &drag_id))
+        .on_drag_start(|s: &mut Window, _| {
+            if s.notice == DRAG_READY {
+                s.notice.clear();
+            }
+        });
     let mut face = el()
         .key("tile-picture")
         .absolute(0., 0.)
@@ -1561,7 +1596,13 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     } else if !l.items.is_empty() || s.pending == 0 {
         heading = heading.child(k.label(&l.visible.len().to_string(), k.soft, 14., 400.).pl(10.));
     }
-    let mut page = col().key("library").grow(1.).min_h(0.).w_full();
+    let mut page = col().key("library").grow(1.).min_h(0.).w_full().on_any_press(|s: &mut Window, button, p, tx| {
+        if button == rune::PointerButton::Primary {
+            s.library.drag_press.set(false);
+            s.library.press_start = Some((p.window_x, p.window_y));
+        }
+        tx.live_only();
+    });
     let stacked = width < 910. || k.scale > 1.35 && width < 1100.;
     let available = if stacked { width - 48. } else { width - leading - search_width - 220. * k.scale };
     let filter = filters(l, k, ((available - 18.) / 4.).max(72.));

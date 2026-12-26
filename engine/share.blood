@@ -269,6 +269,17 @@ pub fn sweep_credentials() needs { World } {
     } catch { std.sys.IoError { .. } => note("credentials", "failed") }
 }
 
+priv fn share_place(spec: str) -> str {
+    let storage = shatter.text(spec, "Storage")
+    let url = std.text.lower(shatter.text(spec, if storage.is_empty() { "RequestURL" } else { "Endpoint" }))
+    if storage == "folder" { return url }
+    if storage == "sftp" { return std.text.lower(shatter.text(spec, "Host")) }
+    let start = url.find("://") ?? { return url }
+    let end = start + 3
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' { end += 1 }
+    url[0..end].clone()
+}
+
 priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std.sys.IoError } {
     let path = shatter.text(request, "path")
     let dry = shatter.flag(request, "dry")
@@ -278,7 +289,8 @@ priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std
         let recovered = recover_uploader_journals()?
         if !recovered.is_empty() { return recovered }
     }
-    let replacing = (read_json(profile(id)) ?? "").contains(shatter.BACKUP_REQUIRED)
+    let previous = read_json(profile(id)) ?? ""
+    let replacing = previous.contains(shatter.BACKUP_REQUIRED)
     if !replacing && (std.sys.Fs.exists(profile(id))? || std.sys.Fs.exists("${home()}/trash/uploader-$id.sxcu")?) {
         return shatter.refuse("conflict", "This uploader ID is already in use.")
     }
@@ -287,6 +299,9 @@ priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std
     let saved = shatter.native.call("secret.import", "{\"source\":${shatter.quote(shatter.text(request, "source"))},\"path\":${shatter.quote(path)},\"journal\":${shatter.quote(journal)},\"dry\":$dry}")
     if share_problem(saved) { return saved }
     let protected = std.json.encode(shatter.field(saved, "spec"))
+    if replacing && share_place(previous) != share_place(protected) {
+        return shatter.refuse("conflict", "The uploader ${shatter.quote(id)} sends to ${shatter.brief(share_place(previous), 200)}. This file sends to ${shatter.brief(share_place(protected), 200)}.")
+    }
     if !shatter.text(protected, "Storage").is_empty() { return save_store(id, protected, dry)? }
     let spec = shatter.sxcu_read(protected) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the uploader's $field field."),

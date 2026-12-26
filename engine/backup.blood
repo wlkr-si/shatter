@@ -563,6 +563,8 @@ priv fn backup_prepare(index: BackupIndex, stage: str, restore: bool) -> Vec<str
     }
     for id in captures.items_view() {
         if !index.files.contains("captures/$id/meta.json") { fail backup_invalid("A capture is missing its record.") }
+        let thumb = shatter.native.call("image.info", "{\"path\":${shatter.quote("$stage/captures/$id/thumb.jpg")}}")
+        if (shatter.field(thumb, "w").as_u64() ?? 9999) > 4096 || (shatter.field(thumb, "h").as_u64() ?? 9999) > 4096 { fail backup_invalid("A capture has an unusable thumbnail.") }
     }
     needs_secret.sort()
     needs_secret
@@ -687,6 +689,11 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
     let restoring = action == "backup.restore"
     let secrets = backup_prepare(index, stage, restoring)?
     let reply = "{\"path\":${shatter.quote(input)},\"captures\":${index.captures},\"files\":${index.files.len()},\"credentials_needed\":${std.json.encode(secrets)},\"dry\":$dry,\"changed\":false}"
+    let active = (read_json("$stage/uploaders/active.json") ?? "").trim()
+    if share_id_valid(active) {
+        let place = share_place(read_json("$stage/uploaders/$active.sxcu") ?? "")
+        reply = shatter.put(reply, "uploads", "{\"uploader\":${shatter.quote(active)},\"to\":${shatter.quote(place)}}")
+    }
     if !restoring { return reply }
     let result = backup_restore(stage, index, dry, reply)?
     if shatter.flag(result, "changed") { let _ = size_recount() }

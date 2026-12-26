@@ -17,7 +17,22 @@ priv fn hidden_mark(s: str, at: u64) -> (u64, u64) {
     (0, 0)
 }
 
-pub fn visible(s: str) -> str {
+pub fn visible(s: str) -> str { rewrite_marks(s, false) }
+
+pub fn name_word(s: str, limit: u64) -> str {
+    let word = rewrite_marks(s.replace("\n", " ").replace("\t", " "), true).trim()
+    while word.starts_with(".") || word.starts_with("-") { word = word[1..word.len()].trim() }
+    cut_text(word, limit)
+}
+
+priv fn cut_text(s: str, limit: u64) -> str {
+    if s.len() <= limit { return s.clone() }
+    let end = limit
+    while !s.is_char_boundary(end) { end -= 1 }
+    s[0..end].clone()
+}
+
+priv fn rewrite_marks(s: str, drop: bool) -> str {
     let digits = "0123456789abcdef"
     let out = ""
     let from: u64 = 0
@@ -26,10 +41,12 @@ pub fn visible(s: str) -> str {
         let (size, code) = hidden_mark(s, at)
         if size == 0 { at += 1; continue }
         out.push(s[from..at])
-        out.push("\\u")
-        for place in [4096u64, 256u64, 16u64, 1u64] {
-            let digit = code / place % 16
-            out.push(digits[digit..digit + 1])
+        if !drop {
+            out.push("\\u")
+            for place in [4096u64, 256u64, 16u64, 1u64] {
+                let digit = code / place % 16
+                out.push(digits[digit..digit + 1])
+            }
         }
         at += size
         from = at
@@ -42,7 +59,5 @@ pub fn visible(s: str) -> str {
 pub fn brief(s: str, limit: u64) -> str {
     let line = visible(s.replace("\n", " ").trim())
     if line.len() <= limit { return line }
-    let end = limit
-    while !line.is_char_boundary(end) { end -= 1 }
-    "${line[0..end]}…"
+    "${cut_text(line, limit)}…"
 }

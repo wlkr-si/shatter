@@ -68,8 +68,8 @@ pub fn pattern_name(pattern: str, meta: str, date: std.time.DateTime, seed: u64,
                     }
                 }
             }
-            "pn" => result.push(text(meta, "app").replace(" ", "_")),
-            "t" => result.push(text(meta, "title")),
+            "pn" => result.push(name_word(text(meta, "app"), 60).replace(" ", "_")),
+            "t" => result.push(name_word(text(meta, "title"), 120)),
             "id" => result.push(text(meta, "id")),
             "wy" => result.push(name_week(date.date)),
             "ms" => result.push(std.time.format_civil(date, "%N")[0..3]),

@@ -95,7 +95,7 @@ priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatte
                 if count > 0 { reply = shatter.put(reply, "busy", "true") }
             }
             shatter.engine.log_reply(line, reply)
-            let _ = send(fd, reply)?
+            let _ = send(fd, shatter.mark_outside(name, reply))?
         } catch { std.sys.IoError { .. } => std.time.sleep(std.time.millis(10)) }
     }
 }

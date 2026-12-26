@@ -414,3 +414,61 @@ On a single 5120 × 2880 import, the Editor tab took 137 → 125 ms (20 each). P
 Across 952 `shot` runs, each of 32 groups had one PNG hash and one outline hash. Groups covered both themes and all pages including default at both library sizes, plus Library and Editor on the 5K file. One Library shot with the 5K file took 14.08 s, finishing at the minute refresh after the requests had returned. That stall did not recur in 660 isolated inspector launches. If only images are still pending, the offscreen view now schedules another readiness check in 16 ms. In 160 more shots of that Library, the maximum was 433 ms and each theme had one PNG and one outline. The original trigger remains uncertain.
 
 The signed helper was 37,255,920 bytes with thin LTO, four codegen units, abort on panic and stripping. Kept Rune's tooling for the inspector and headless renderer, including the shared shaders. The trace pointed to file reads, so no feature cuts or alternate compiler profiles. Check visible launch, the first real keystroke, refocusing, named-capture selection, workflow prompts and motion with the installed build.
+
+## Rechecking the noon build on December 26
+
+In [#90](https://github.com/wlkr-si/shatter/issues/90), copying an edited image took 49.23 ms. Shatter encoded a Library PNG, decoded it and encoded another PNG at paste size. Rendering straight to the private transfer folder took 35.55 ms. The newer clipboard also supplies TIFF. Noon offered a PNG and file URL.
+
+Medians in ms unless marked. **Bold** means over 5% and over 1 ms slower than noon, using unrounded times. Noon is `64f9469`, before is main at `8903044` and after is that same revision with the single render. Later merges are outside this comparison. The last column reports median time inside each check in a separate instrumented build of before. Each figure includes every invocation of that check per operation. Some checks contain others, so the times overlap.
+
+| Operation | Noon | Before | After | Checks and observations |
+| --- | ---: | ---: | ---: | --- |
+| Status | 3.85 | 4.36 | 4.06 | Request and visibility checks each under 0.002 |
+| Describe | 3.33 | 3.53 | 3.34 | Local command |
+| MCP first reply | 2.81 | 2.96 | 2.89 | Spawn through first line of `initialize` |
+| List 100 of 5,000 | 7.97 | 7.08 | 8.69 | 100 records returned |
+| Find oldest of 5,000 | 5.05 | 5.15 | 5.59 | One matching ID |
+| List 100 of 50,000 | 4.64 | 5.04 | 4.80 | 100 records returned |
+| Find oldest of 50,000 | 5.22 | 5.33 | 5.42 | One matching ID |
+| Import | 12.32 | 12.73 | 12.76 | Request 0.013, visibility 0.013 |
+| Capture region from file | 12.39 | 12.62 | 12.40 | Source revision 0.010, visibility 0.015 |
+| BGRA edit preview | 10.64 | 11.03 | 10.86 | Edit snapshot 0.043, source revision 0.040, recheck 0.015 |
+| Save | 19.58 | **21.19** | 20.53 | Capture snapshot 0.165, edit 0.062, recheck 0.042. Staged copy and guarded publication. Repeat 14.77 / 15.26 / 15.38 |
+| Copy to named board | 28.27 | **49.23** | **35.55** | Source revisions 0.137, rechecks 0.128, covers 0.028, edit 0.042, transfer formats 18.17 |
+| Export PNG | 13.49 | 13.68 | 13.62 | Across formats, edit snapshot 0.076–0.086 |
+| JPEG | 9.26 | 9.75 | 9.27 | Across formats, source revision 0.057–0.066 |
+| HEIC | 48.88 | 47.85 | 48.88 | Across formats, source recheck 0.039–0.051 |
+| TIFF | 21.34 | 21.12 | 21.36 | Across formats, filter word lookup under 0.001, advice 0.004–0.005 |
+| GIF still | 19.24 | 19.49 | 19.61 | Single frame |
+| AVIF | 166.91 | 168.15 | 169.82 | 1.7% above noon |
+| WebP | 82.55 | 84.14 | 85.10 | 3.1% above noon |
+| APNG | 25.29 | 25.55 | 25.18 | From the edited still |
+| BMP | 8.62 | 8.51 | 8.59 | Same marked image |
+| Plain text | 42.61 | 43.03 | 43.09 | Source revisions 0.143, rechecks 0.076 |
+| Accurate text | 276.82 | 270.22 | 260.33 | Source revisions 0.121, rechecks 0.085 |
+| Shape auto | — | 379.21 | 377.13 | Unavailable at noon. Code-shaped OCR review 143.77 including one extra read, reported limited |
+| Look | 251.96 | **277.83** | 258.66 | Private word scan 0.159, rechecks 0.099. Vision recognition. Repeat 209.57 / 203.68 / 211.54 |
+| Compare | 429.00 | 420.94 | 369.24 | Rechecks 0.108, file identity 0.012 |
+| Compare with `--check` | 36.53 | 34.27 | 34.03 | Rechecks 0.100, file identity 0.010. 959,157 different pixels |
+| Prepare one | 126.96 | 131.91 | 125.87 | Revisions 0.317, edit snapshots 0.147, rechecks 0.144 |
+| Prepare 20 | 1214.04 | 1214.02 | 1213.80 | Revisions 0.189, file identity 0.166 across all 20 |
+| GIF from movie | 50.91 | 49.39 | **57.28** | Visibility 0.012. ImageIO palette selection and GIF encoding. Repeat 42.51 / 40.38 / 41.17 |
+| Render MP4 | 96.04 | 99.28 | **108.61** | Visibility 0.013. Most samples were waiting on threads and timers. Repeat 96.49 / 91.47 / 91.99 |
+| First selection draw | 11.29 | 11.09 | 10.78 | File input, offscreen |
+| Library ready | 143.28 | 144.30 | 146.07 | Fresh helper, 5,000 records |
+| Workflows ready | 137.12 | 137.25 | 137.22 | Click from Library through idle |
+| Resident start | 172.53 | 178.64 | **185.09** | CLI waiting for readiness, 50 ms polling interval. Repeat 174.70 / 173.13 / 178.75 |
+| Resident MiB | 10.31 | 10.52 | 10.49 | Empty library |
+| Interrupt wakes/s | 7 | 7 | 7 | At rest |
+| Package wakes/s | 0 | 0 | 0 | At rest |
+| CPU ms/s | 1.15 | 1.25 | 1.19 | Includes the measurement request |
+
+Use signed, isolated development bundles at fixed paths, Blood 0.0.21 `--opt 3`, native `-O3` and the release window helper. On a shared M1 Max running macOS 27.3, wait for one-minute load below 25 before timing. Rotate noon, before and after, shutting down the previous resident first. Run seven blocks of three media calls, three blocks of seven library calls after a warmup and 21 individual starts per build. Time CLI spawn through exit with JSON collected. Turn off automatic indexing, save, copy, toast and sound. Use the history setup above with `needle` on the oldest record. Time `up` through ready, wait 650 ms and subtract two resident usage readings taken one second apart.
+
+Import `examples/code.png` (1200 × 800). Preview and apply a 160 × 90 redaction at (50, 40). Save to a new name, copy to a named board and export each format. Compare against `examples/dashboard.png`. Use that dashboard for the 320 × 180 region at (100, 100) and for `overlay.open` with a monotonic event time and `front: false`. Read `draw_ms` and close. For prepare, crop the code picture to 480 × 156 at (60, 120) and redact both matches for Studio on every copy. Render a silent two-second 320 × 180, 4 fps test pattern as GIF at source size and H.264 at width 240. Use the offscreen inspector above, from spawn through `window-ready` and idle, then the Workflows click through ready and idle. No live capture, visible presentation or receiving app is measured here.
+
+For each flagged row, sample the active process at 1 ms intervals. Repeat in reverse build order with 28 calls per media case in four warmed blocks, and 21 starts without the idle measurement. Repeats above are noon / before / after. Two calls finished as load rose past 25, so the first repeat of each under the limit is used. The displayed medians were unchanged. Only copy still crossed both limits in the repeats, at 30.54 / 48.39 / 35.93 ms. The initial slowdowns in save, OCR, movie times and startup did not reproduce. The copy change does not run on those paths.
+
+Kept LZW for the clipboard TIFF. In 21 ImageIO runs, uncompressed output took 4.30 ms against 18.67 for LZW but grew the edited code TIFF from 145,308 to 3,843,700 bytes. Deflate took 16.01 ms there but 170.19 versus 52.05 on a noisy frame. Also dropped a trial caching source resolution with the decoded pixels. In 24 alternating copies per build it took 36.57 versus 35.64 ms on the code picture and 238.51 versus 237.42 on a 3840 × 2160 TIFF.
+
+The three builds produced matching bytes for all nine still exports, BGRA preview, prepared card, movie GIF and selection shot. On the landed build `1d839dd`, both original and edited PNG and TIFF pasteboard pixels matched before, including automatic refresh, opaque redactions and 144 DPI display size. Changing the edit during a multi-item copy or drag returned `conflict`, left the named board unchanged and removed the staged files.

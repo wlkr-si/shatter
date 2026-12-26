@@ -103,10 +103,6 @@ priv fn exchange(request: str, patience: u64, cancelled: || -> bool, stage_outpu
     reply
 }
 
-pub fn staged_ask(request: str, patience: u64) -> str needs { World } {
-    staged_ask_client(request, patience, { => false }, false)
-}
-
 pub fn staged_ask_client(request: str, patience: u64, cancelled: || -> bool, stage_output: bool) -> str needs { World } {
     if cancelled() { return shatter.refuse("refused", "The request was canceled.") }
     if !shatter.engine.socket_home() { return shatter.engine.home_refusal() }

@@ -77,7 +77,7 @@ Call `ingest(path, request)` with an absolute path. Supply source, name, scale, 
 
 ## Files picked by the caller
 
-Send file arguments through `ask(request)` in `cli/main.blood`. It calls `staged_ask(request, patience_ns)` in `cli/stage.blood`. Give inputs absolute paths in `path`, `from`, `file`, `input_path`, `value_path`, `paths`, `files`, `images`, `inputs`, `left`, `right` or `background`, and give one destination as `out`. The helper also visits image paths in `mark`, `marks`, `edit`, `layers`, `effects` and `append_effects`. Use `picture_source` for a path field that accepts IDs or `with_source` for separate `id` and `path` fields.
+Send file arguments through `ask(request)` in `cli/main.blood`. Its client routes file transfers through `staged_ask_client` in `cli/stage.blood`. Give inputs absolute paths in `path`, `from`, `file`, `input_path`, `value_path`, `paths`, `files`, `images`, `inputs`, `left`, `right` or `background`, and give one destination as `out`. The helper also visits image paths in `mark`, `marks`, `edit`, `layers`, `assets`, `effects` and `append_effects`. Use `picture_source` for a path field that accepts IDs or `with_source` for separate `id` and `path` fields.
 
 For a guarded folder the command clones the selected input to a private directory in run/inbox, retaining the basename. Write outputs to the supplied out and return only when done. The command publishes from run/outbox without overwriting an existing file, and replaces temporary names in the reply. Persistent assets must be copied into the capture folder before replying. The next launch sweeps abandoned transfers and unfinished imports.
 

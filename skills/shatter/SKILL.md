@@ -9,6 +9,8 @@ Use `shatter status --json` to check the resident. Use `shatter describe COMMAND
 
 Get approval before live capture, audio recording, replacing the general clipboard, bringing a window forward or sharing outside the Mac. For experiments use a sample file and fresh output paths.
 
+Use `tools/dev rough --seconds 300 --seed 22 --scratch DIR --json` for a private reliability run. Pass `--mock-port N` only for the loopback port printed by `tools/mock-host`.
+
 Use `shatter describe bench` for performance measurements in a disposable library. By default the command uses the bundled example. Only add `--live` with approval for screen captures and, with `--load`, silent screen recordings. `--window` opens the library behind other windows.
 
 ## Capture, read and share

@@ -47,6 +47,7 @@ Use --json for machine output or --dry-run to preview changes.
 priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
     let name = args.get(0) ?? ""
     match name {
+        "rough" => rough_command(args, dry),
         "bench" => bench_command(args, dry),
         "backup" => backup_command(args, dry),
         "system" => system_command(args, dry),

@@ -1,0 +1,232 @@
+namespace shatter.cli
+
+priv struct Rough {
+    exe: str
+    tag: str
+    root: str
+    picture: str
+    dir: str
+    seed: u64
+    seconds: u64
+    port: u64
+    pid: u64 = 0
+    batches: u64 = 0
+    requests: u64 = 0
+    restarts: u64 = 0
+    refused: u64 = 0
+    low: u64 = 0
+    high: u64 = 0
+    files: u64 = 0
+    peak: u64 = 0
+    digest: str = ""
+    original: str = ""
+    id: str = ""
+}
+
+priv fn require_rough(ok: bool, why: str) fails { BenchError } {
+    if !ok { fail BenchError { message: why.clone() } }
+}
+
+priv fn Rough.call(mut r: Rough, request: str) -> str needs { World } fails { BenchError } {
+    r.requests += 1
+    let reply = talk("${r.root}/run/shatter.sock", request, 12_000_000_000)
+    let code = shatter.reply_text(reply, "code")
+    if !code.is_empty() { fail BenchError { code, message: "${shatter.text(request, "ask")} failed: ${shatter.reply_text(reply, "error")}" } }
+    require_rough(reply.starts_with("{"), "Missing JSON response.")?
+    reply
+}
+
+priv fn Rough.manage(r: Rough, op: str) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? ""}", "PATH=/usr/bin:/bin", "SHATTER_DEV=1",
+        "SHATTER_LABEL=si.wlkr.shatter.dev.${r.tag}", "SHATTER_HOME=${r.root}"]
+    let result = std.sys.Process.run_status(std.sys.Command { program: r.exe.clone(), args: [op.clone(), "--json"], cwd: "/",
+        env: .Some(move env), stdout: .Capture, stderr: .Null, timeout_ns: 24000000000 })?
+    require_rough(result.status is .Code { code: 0 }, "Private resident $op failed: ${shatter.reply_text(result.stdout, "error")}")?
+    result.stdout
+}
+
+priv fn Rough.start(mut r: Rough, op: str) needs { World } fails { BenchError, std.sys.IoError } {
+    let status = r.manage(op)?
+    let pid = shatter.field(status, "pid").as_u64() ?? 0
+    require_rough(pid > 1 && pid != r.pid && shatter.flag(status, "dev") && shatter.text(status, "home") == r.root, "Expected a new private resident.")?
+    r.pid = pid
+    let nice = process_result("/usr/bin/renice", ["15", "-p", "$pid"])?
+    require_rough(nice.status is .Code { code: 0 }, "Could not lower the private resident’s priority.")?
+}
+
+priv fn fingerprint(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read(path)?
+    std.enc.hex_32(std.hash.blake3(data.view_of()))
+}
+
+priv fn Rough.inspect(mut r: Rough) needs { World } fails { BenchError, std.sys.IoError } {
+    let root = r.root.clone()
+    let status = r.call(r#"{"ask":"status"}"#)?
+    require_rough(shatter.rough_quiet(status, root, r.pid), "The resident restarted, stayed busy or left a window open.")?
+    let page = r.call(r#"{"ask":"history.list","limit":1000}"#)?
+    let items = shatter.field(page, "items")
+    let entries = std.sys.Fs.list("$root/captures")?
+    require_rough(shatter.field(page, "unreadable").len() == 0 && entries.len() == items.len() && items.len() == 1, "History and the library disagree.")?
+    for i in 0..items.len() {
+        let item = std.json.encode(items.at(i) ?? .Null)
+        let id = shatter.text(item, "id")
+        let dir = "$root/captures/$id"
+        let meta = shatter.engine.read_json("$dir/meta.json")?
+        let path = shatter.text(item, "original")
+        require_rough(id == r.id && item == meta && path == r.original && std.sys.Fs.lstat("$dir/thumb.jpg")?.len > 0, "A record or thumbnail changed unexpectedly.")?
+        require_rough(fingerprint(path)? == r.digest, "The original changed.")?
+    }
+    require_rough(fingerprint(r.picture)? == r.digest, "The generated input changed.")?
+    for dir in ["$root/run", "$root/uploaders", "$root/captures/${r.id}"] {
+        for f in std.sys.Fs.list(dir)? {
+            let name = f.name
+            require_rough(!name.starts_with("import-") && !name.starts_with("record-") && !name.starts_with("journal-") && !name.contains(".tmp") && !name.ends_with(".part"), "Leftover file $name.")?
+            if name == "inbox" || name == "outbox" { require_rough(std.sys.Fs.list("$dir/$name")?.is_empty(), "Unfinished file transfer.")? }
+        }
+    }
+    let sample = std.json.decode<Counters>(r.call(r#"{"ask":"bench"}"#)?) ?? { fail BenchError { message: "Missing counters." } }
+    let ls = process_result("/usr/sbin/lsof", ["-nP", "-a", "-p", "${r.pid}", "-Ff"])?
+    let files: u64 = 0
+    for line in ls.stdout.lines() {
+        if line.starts_with("f") && line.len() > 1 && line.byte(1) >= '0' && line.byte(1) <= '9' { files += 1 }
+    }
+    require_rough(sample.pid == r.pid && files > 0 && sample.footprint_bytes > 0, "Missing resident measurements.")?
+    if r.batches == 1 { r.low = sample.footprint_bytes; r.files = files }
+    r.high = std.num.max(r.high, sample.footprint_bytes)
+    r.peak = std.num.max(r.peak, files)
+    let row = "{\"batch\":${r.batches},\"pid\":${r.pid},\"requests\":${r.requests},\"refused\":${r.refused},\"bytes\":${sample.footprint_bytes},\"files\":$files,\"cpu_ms\":${std.json.encode(sample.cpu_ms)}}"
+    std.sys.Stdio.eprintln(row)
+    require_rough(files <= r.files + 12 && sample.footprint_bytes <= r.low + 100663296, "Resource growth exceeded the batch limit.")?
+}
+
+priv fn Rough.exercise(mut r: Rough, n: u64) needs { World } fails { BenchError } {
+    let picture = shatter.quote(r.picture)
+    let pin = r.call("{\"ask\":\"pin.open\",\"path\":$picture,\"hidden\":true}")?
+    let key = shatter.quote(shatter.text(pin, "id"))
+    let _ = r.call("{\"ask\":\"pin.set\",\"id\":$key,\"zoom\":0.${1+n%9},\"hidden\":true}")?
+    let _ = r.call("{\"ask\":\"pin.close\",\"id\":$key}")?
+    let _ = r.call("{\"ask\":\"overlay.open\",\"path\":$picture,\"front\":false}")?
+    let _ = r.call("{\"ask\":\"overlay.act\",\"action\":\"move\",\"x\":${n%200},\"y\":36}")?
+    let _ = r.call(r#"{"ask":"overlay.close"}"#)?
+    let sock = "${r.root}/run/shatter.sock"
+    let req = "{\"ask\":\"image.info\",\"path\":$picture}"
+    scope {
+        let job = fork { talk(sock, req, 4_000_000_000) }
+        let other = try r.call("{\"ask\":\"history.show\",\"id\":${shatter.quote(r.id)}}")
+        let reply = job.join_ok()
+        let _ = other?
+        bench_check(reply, "parallel picture")?
+    }
+    r.requests += 1
+    let broken = talk(sock, r#"{"ask":"import","path":false}"#, 3_000_000_000)
+    require_rough(shatter.reply_text(broken, "code") == "usage", "Expected a named refusal for a broken import.")?
+    r.refused += 1
+    r.requests += 1
+}
+
+priv fn Rough.drive(mut r: Rough) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    r.start("up")?
+    let _ = r.call("{\"ask\":\"settings.apply\",\"values\":{\"toast\":false,\"sound\":false,\"copy_after_capture\":false,\"save_after_capture\":false,\"save_folder\":${shatter.quote(r.dir)}}}")?
+    let names = shatter.rough_names(r.call(r#"{"ask":"describe"}"#)?)
+    require_rough(!names.is_empty(), "The command catalog was empty.")?
+    if r.port > 0 {
+        let config = "{\"RequestURL\":\"http://127.0.0.1:${r.port}/binary\",\"RequestMethod\":\"PUT\",\"Body\":\"Binary\",\"URL\":\"{header:Location}\"}"
+        let path = "${r.dir}/loop.sxcu"
+        std.sys.write_text(path, config)?
+        let _ = r.call("{\"ask\":\"uploader.import\",\"id\":\"rough\",\"path\":${shatter.quote(path)}}")?
+    }
+    r.digest = fingerprint(r.picture)?
+    let item = r.call("{\"ask\":\"import\",\"path\":${shatter.quote(r.picture)}}")?
+    r.id = shatter.text(item, "id")
+    r.original = shatter.text(item, "original")
+    if r.port > 0 {
+        let receipt = r.call("{\"ask\":\"share\",\"id\":${shatter.quote(r.id)},\"uploader\":\"rough\",\"timeout\":5}")?
+        require_rough(shatter.text(receipt, "url") == "http://127.0.0.1:${r.port}/files/binary.png" && shatter.text(receipt, "deletion").is_empty(), "The mock host did not acknowledge the upload.")?
+    }
+    let small = shatter.quote("${r.dir}/small.png")
+    let _ = r.call("{\"ask\":\"image.thumb\",\"path\":${shatter.quote(r.picture)},\"max\":128,\"out\":$small}")?
+    let mismatch = talk("${r.root}/run/shatter.sock", "{\"ask\":\"stitch\",\"files\":[${shatter.quote(r.picture)},$small]}", 5000000000)
+    require_rough(shatter.reply_text(mismatch, "code") == "refused", "Mismatched scroll frames must be refused.")?
+    r.requests += 1
+    r.refused += 1
+    let start = std.sys.Clock.now()
+    let stop = start + r.seconds * 1000000000
+    let n = r.seed
+    while std.sys.Clock.now() < stop {
+        r.batches += 1
+        n = shatter.rough_next(n)
+        if r.batches == 12 {
+            r.start("restart")?
+            r.restarts += 1
+        }
+        r.exercise(n)?
+        r.inspect()?
+        let now = std.sys.Clock.now()
+        if now < stop { std.time.sleep(std.time.millis(std.num.min(3000u64, (stop-now)/1000000 + 1).to_i64())) }
+    }
+    "{\"seed\":${r.seed},\"seconds\":${(std.sys.Clock.now()-start)/1000000000},\"batches\":${r.batches},\"requests\":${r.requests},\"refused\":${r.refused},\"restarts\":${r.restarts},\"catalog\":${names.len()},\"first_bytes\":${r.low},\"peak_bytes\":${r.high},\"first_files\":${r.files},\"peak_files\":${r.peak},\"changed\":false}"
+}
+
+priv fn Rough.session(mut r: Rough) -> str needs { World } fails { BenchError } {
+    try { r.drive()? } catch {
+        std.sys.IoError { kind, .. } => fail BenchError { message: "Batch ${r.batches} failed: ${std.text.show(kind)}." },
+        _ => ?
+    }
+}
+
+priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    let seconds: u64 = 300
+    let seed = std.sys.Clock.now() % 2147483647
+    let scratch = "/tmp"
+    let port: u64 = 0
+    let i: u64 = 1
+    while i < args.len() {
+        let value = args.get(i+1) ?? ""
+        if value.is_empty() { return usage("Supply a value for ${args[i]}.") }
+        match args[i] {
+            "--scratch" => { scratch = absolute(value) }
+            "--seconds" => { seconds = std.num.parse_u64(value) ?? 0 }
+            "--seed" => { seed = std.num.parse_u64(value) ?? { return usage("Use an unsigned seed.") } }
+            "--mock-port" => { port = std.num.parse_u64(value) ?? 65536 }
+            _ => return usage("Run shatter describe rough."),
+        }
+        i += 2
+    }
+    if seconds == 0 || seconds > 86400 || port > 65535 || (port > 0 && port < 1024) { return usage("Choose 1–86400 seconds and an unprivileged mock port.") }
+    if dry { return "{\"seed\":$seed,\"seconds\":$seconds,\"changed\":false,\"dry\":true}" }
+    let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    if !shatter.engine.dev() || exe.starts_with("/Applications/") || !exe.ends_with("/build/Shatter.app/Contents/MacOS/Shatter") {
+        return shatter.refuse("refused", "Run rough through tools/dev in a signed development build.")
+    }
+    if shatter.guarded_path(scratch) { return usage("Choose a local scratch directory.") }
+    let base = std.sys.Fs.resolve(scratch)?
+    let tag = "r${std.sys.Process.pid()}-${std.sys.Clock.now()%1000000}"
+    let dir = "$base/$tag"
+    let root = "$dir/home"
+    if shatter.guarded_path(base) || root.len() > 83 { return usage("Choose a shorter local scratch path.") }
+    let contents = std.path.parent(std.path.parent(exe) ?? "") ?? ""
+    let r = Rough { exe, root, tag, picture: "$dir/sample.png", dir: dir.clone(), seed, seconds, port }
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    std.sys.Stdio.eprintln("rough seed=$seed seconds=$seconds directory=$dir")
+    let _ = std.sys.Fs.copy_file("$contents/Resources/dashboard.png", r.picture)?
+    let outcome = try r.session()
+    if outcome.is_err() {
+        let _ = r.call(r#"{"ask":"overlay.close"}"#) ?? ""
+        let _ = r.call(r#"{"ask":"record.stop"}"#) ?? ""
+        let pins = shatter.field(r.call(r#"{"ask":"pin.list"}"#) ?? "{}", "pins")
+        for j in 0..pins.len() {
+            let id = std.json.encode((pins.at(j) ?? .Null).get("id") ?? .Null)
+            let _ = r.call("{\"ask\":\"pin.close\",\"id\":$id}") ?? ""
+        }
+    }
+    let _ = r.manage("down")?
+    if outcome.is_ok() { std.sys.Fs.remove_tree(dir)? }
+    outcome?
+}
+
+pub fn rough_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    try { rough_run(args, dry)? } catch {
+        BenchError { message, code } => shatter.refuse(code, message),
+        std.sys.IoError { kind, .. } => shatter.engine.file_error(kind),
+    }
+}

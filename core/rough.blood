@@ -1,0 +1,21 @@
+namespace shatter
+
+pub fn rough_next(seed: u64) -> u64 { ((seed % 2147483646) + 1) * 48271 % 2147483647 }
+
+pub fn rough_quiet(reply: str, root: str, pid: u64) -> bool {
+    flag(reply, "dev") && flag(reply, "running") && text(reply, "home") == root &&
+        field(reply, "pid").as_u64() == .Some(pid) && field(reply, "active_requests").as_u64() == .Some(0) &&
+        !flag(reply, "busy") && !flag(reply, "overlay") && !flag(reply, "scroll") &&
+        field(reply, "pins").as_u64() == .Some(0) && text(reply, "recording") == "idle" &&
+        (field(reply, "window").get("open") ?? .Null).as_bool() == .Some(false) && field(reply, "unreadable").len() == 0
+}
+
+pub fn rough_names(description: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let entries = field(description, "commands")
+    for i in 0..entries.len() {
+        let name = ((entries.at(i) ?? .Null).get("ask") ?? .Null).as_str() ?? ""
+        if !name.is_empty() && !names.contains(name) { names.push(name) }
+    }
+    names
+}

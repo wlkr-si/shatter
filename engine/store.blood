@@ -217,6 +217,7 @@ priv fn store_transfer(job: StoreJob, request: str) -> str needs { World } fails
     match shatter.text(job.spec, "Storage") {
         "s3" | "webdav" => http_store(job, request, seconds),
         "folder" => local_store(job)?,
+        "ftp" | "ftps" => ftp_request(job.spec, if job.file.is_empty() { "delete" } else { "put" }, job.key, job.file, "", seconds),
         "sftp" => sftp_store(job, request, seconds)?,
         _ => shatter.refuse("usage", "Unknown storage destination."),
     }
@@ -233,7 +234,7 @@ priv fn store_upload(job: StoreJob, request: str) -> str needs { World } fails {
     let url = if !pattern.is_empty() { pattern.replace("{key}", encoded) }
         else if kind == "s3" || kind == "webdav" { "${store_base(spec)}/$encoded" }
         else if kind == "folder" || (kind == "sftp" && shatter.text(spec, "Host") == "local-pipe") { "file://$base/$encoded" }
-        else { "sftp://${shatter.text(spec, "Host")}:${shatter.field(spec, "Port").as_u64() ?? 22}$base/$encoded" }
+        else { "$kind://${shatter.text(spec, "Host")}:${shatter.field(spec, "Port").as_u64() ?? 22}$base/$encoded" }
     let reply = store_transfer(job, request)?
     let unsure = shatter.flag(reply, "unconfirmed")
     if share_problem(reply) && !unsure { return reply }

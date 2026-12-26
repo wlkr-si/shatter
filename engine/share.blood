@@ -270,6 +270,7 @@ priv fn share_place(spec: str) -> str {
     let storage = shatter.text(spec, "Storage")
     let url = std.text.lower(shatter.text(spec, if storage.is_empty() { "RequestURL" } else { "Endpoint" }))
     if storage == "folder" { return url }
+    if storage == "ftp" || storage == "ftps" { return "$storage://${shatter.text(spec, "Host")}:${shatter.field(spec, "Port").encode()}$url" }
     if storage == "sftp" { return std.text.lower(shatter.text(spec, "Host")) }
     let start = url.find("://") ?? { return url }
     let end = start + 3

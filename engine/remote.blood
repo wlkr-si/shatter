@@ -1,0 +1,10 @@
+namespace shatter.engine
+
+priv fn ftp_request(spec: str, action: str, key: str, file: str, target: str, seconds: u64) -> str needs { World } {
+    let args = "{\"spec\":$spec,\"action\":${shatter.quote(action)},\"key\":${shatter.quote(key)},\"file\":${shatter.quote(file)},\"target\":${shatter.quote(target)},\"timeout\":$seconds}"
+    let ca = "${home()}/ftps-ca.pem"
+    if dev() && shatter.text(spec,"Host") == "127.0.0.1" && (std.sys.Fs.exists(ca) ?? false) {
+        args = shatter.put_text(args, "ca", ca)
+    }
+    shatter.native.call("secret.store-ftp", args)
+}

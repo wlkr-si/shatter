@@ -56,6 +56,8 @@ Picture commands use the visible edit for library IDs and paths. History search 
 
 `--after` overrides `after_upload` for a share. Use none, copy, markdown, html, qr, ask or open. Opening requires `--front`. Ask returns choices for `share finish RECEIPT --after ACTION` without another upload. QR returns a temporary PNG. Use `--pasteboard NAME` for private copies. `--pre-copy` needs an SXCU URL made from fixed text, dates and the filename. Failure retracts it only if the clipboard still belongs to that copy.
 
+For implicit FTPS pipe JSON with `Storage` set to `ftps`, a plain `Host`, absolute remote folder in `Endpoint`, `Username`, `Password` and optional `Port` (990). FTP is not private. Only with explicit permission use `ftp` (port 21) and `AllowInsecure: true`. Supply these profiles through `uploader import - --id ID` from a secret manager.
+
 Recursive shares list up to 100 visible regular files. Check the destinations before repeating with `--yes`. An explicit uploader overrides `upload_routes`, a map of lowercase extensions to uploader IDs. Otherwise unmatched extensions use the default. Only request fallback with permission for the second destination. Connection failures and HTTP 429 can retry with increasing waits. Check any unconfirmed delivery at the host before trying again.
 
 Use `share delete RECEIPT --yes` with approval to move that copy to Trash.

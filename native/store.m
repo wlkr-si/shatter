@@ -224,12 +224,128 @@ static NSDictionary *HTTPStore(NSDictionary *input, ShatterError error) {
   return result;
 }
 
+static BOOL FTPKind(NSString *kind) {
+  return [kind isEqual:@"ftp"] || [kind isEqual:@"ftps"];
+}
+
+static NSString *FTPScope(NSDictionary *spec) {
+  return [NSString stringWithFormat:@"%@|%@|%@|%@|%@", Scope(spec), spec[@"Host"], spec[@"Port"], spec[@"AllowInsecure"], spec[@"NoOverwrite"]];
+}
+
+static NSDictionary *FTPProfile(NSMutableDictionary *profile, NSDictionary *source, NSDictionary *input, ShatterError error) {
+  NSString *host = profile[@"Host"], *user = source[@"Username"], *password = source[@"Password"];
+  BOOL plain = [profile[@"Storage"] isEqual:@"ftp"];
+  NSNumber *port = source[@"Port"] ?: (plain ? @21 : @990);
+  if (plain && source[@"AllowInsecure"] != (__bridge id)kCFBooleanTrue) {
+    return ShatterFail(error, @"refused", @"FTP is not private. Use FTPS or choose AllowInsecure true to send your password and files in plain text.");
+  }
+  if (!host.length || host.length > 253 || [host rangeOfString:@"^[A-Za-z0-9][A-Za-z0-9.-]*$" options:NSRegularExpressionSearch].location == NSNotFound ||
+      ![port isKindOfClass:NSNumber.class] || port.integerValue < 1 || port.integerValue > 65535 || port.doubleValue != port.integerValue ||
+      !PublicPath(profile[@"Folder"]) || !PublicPath(profile[@"Endpoint"]) || [profile[@"Endpoint"] containsString:@"//"]) {
+    return ShatterFail(error, @"usage", @"Give a plain FTP Host, Port and absolute Endpoint.");
+  }
+  if (![input[@"source"] length] || !Plain(user) || !user.length || [user containsString:@":"] || !Plain(password) || !password.length) {
+    return ShatterFail(error, @"usage", @"Pipe the FTP Username and Password through uploader import - --id ID.");
+  }
+  for (NSString *field in profile.allValues) {
+    if ([field containsString:password] || [field containsString:ShatterEncode(password)]) {
+      return ShatterFail(error, @"refused", @"Remove the password from public settings.");
+    }
+  }
+  profile[@"Port"] = port;
+  profile[@"AllowInsecure"] = @(plain);
+  profile[@"NoOverwrite"] = @(source[@"NoOverwrite"] == (__bridge id)kCFBooleanTrue);
+  NSString *ref = ShatterSealStore(FTPScope(profile), @{@"Username":user, @"Password":password}, input, error);
+  if (!ref) return nil;
+  profile[@"Credential"] = ref;
+  return @{@"spec":profile};
+}
+
+static NSDictionary *FTP(NSDictionary *input, ShatterError error) {
+  NSDictionary *spec = input[@"spec"];
+  NSString *kind = spec[@"Storage"], *host = spec[@"Host"], *root = spec[@"Endpoint"], *action = input[@"action"];
+  NSString *key = input[@"key"], *file = input[@"file"], *target = input[@"target"];
+  BOOL plain = [kind isEqual:@"ftp"];
+  if (!FTPKind(kind) || (plain && spec[@"AllowInsecure"] != (__bridge id)kCFBooleanTrue)) return ShatterFail(error, @"refused", @"FTP is not private. Check the profile.");
+  NSDictionary *values = ShatterReadStore(FTPScope(spec), spec[@"Credential"], error);
+  if (!values) return nil;
+  if ([root hasSuffix:@"/"]) root = [root substringToIndex:root.length-1];
+  NSString *path = [root stringByAppendingFormat:@"/%@", key];
+  if (!Plain(path) || [path.pathComponents containsObject:@".."] || [path.pathComponents containsObject:@"."]) {
+    return ShatterFail(error, @"usage", @"Check the FTP path.");
+  }
+  BOOL upload = [action isEqual:@"put"], list = [action isEqual:@"list"];
+  NSString *base = [NSString stringWithFormat:@"%@://%@:%@/", kind, host, spec[@"Port"]];
+  NSMutableArray *args = [@[@"-q", @"--silent", @"--config", @"-", @"--proxy", @"", @"--globoff", @"--ftp-skip-pasv-ip",
+    @"--max-time", [input[@"timeout"] stringValue], @"--max-filesize", list ? @"4194304" : @"134217728"] mutableCopy];
+  if (!plain) {
+    [args addObject:@"--ssl-reqd"];
+    if ([host isEqual:@"127.0.0.1"] && input[@"ca"]) [args addObjectsFromArray:@[@"--cacert", input[@"ca"]]];
+  }
+  if (list) {
+    if (![path hasSuffix:@"/"]) path = [path stringByAppendingString:@"/"];
+    [args addObjectsFromArray:@[@"--request", @"MLSD"]];
+  } else if (upload) {
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
+    if (!file.isAbsolutePath || ![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize > 128*1024*1024) {
+      return ShatterFail(error, @"refused", @"Choose a regular file up to 128 MB.");
+    }
+    [args addObjectsFromArray:@[@"--ftp-create-dirs", @"--upload-file", file]];
+  } else if (![action isEqual:@"get"]) {
+    [args addObject:@"--head"];
+    if ([action isEqual:@"rename"] && [spec[@"NoOverwrite"] isEqual:@YES] && Plain(target) && ![target.pathComponents containsObject:@".."]) {
+      [args addObjectsFromArray:@[@"--quote", [@"RNFR " stringByAppendingString:path], @"--quote", [NSString stringWithFormat:@"RNTO %@/%@", root, target]]];
+    } else if ([action isEqual:@"mkdir"] || [action isEqual:@"delete"]) {
+      NSString *verb = [action isEqual:@"mkdir"] ? @"MKD " : @"DELE ";
+      [args addObjectsFromArray:@[@"--quote", [verb stringByAppendingString:path]]];
+    } else return ShatterFail(error, @"refused", @"FTP rename needs a server that refuses replacement.");
+    path = @"/";
+  }
+  [args addObjectsFromArray:@[@"--url", [base stringByAppendingString:EncodePath(path)]]];
+  NSTask *task = [NSTask new];
+  task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/curl"];
+  task.arguments = args;
+  task.environment = @{};
+  NSPipe *config = NSPipe.pipe, *output = NSPipe.pipe;
+  task.standardInput = config;
+  task.standardOutput = output;
+  task.standardError = NSFileHandle.fileHandleWithNullDevice;
+  NSString *login = [NSString stringWithFormat:@"%@:%@", values[@"Username"], values[@"Password"]];
+  NSData *data = Bytes([NSString stringWithFormat:@"user = \"%@\"\n", [login stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]);
+  if (![task launchAndReturnError:nil]) return ShatterFail(error, @"failed", @"Could not start system curl.");
+  BOOL wrote = [config.fileHandleForWriting writeData:data error:nil];
+  [config.fileHandleForWriting closeFile];
+  NSData *reply = [output.fileHandleForReading readDataToEndOfFile];
+  [task waitUntilExit];
+  int status = task.terminationStatus;
+  if (!wrote || status != 0) {
+    if (status == 67) return ShatterFail(error, @"permission", @"The FTP server refused the login.");
+    if (status == 60 || status == 77 || status == 35) return ShatterFail(error, @"permission", @"FTPS could not verify the secure connection.");
+    if (status == 78) return ShatterFail(error, @"not-found", @"The FTP file was not found.");
+    if (status == 63) return ShatterFail(error, @"refused", @"The FTP result is too large.");
+    if (status == 21) return ShatterFail(error, @"conflict", @"The FTP server refused the file change.");
+    NSString *code = status == 28 ? @"timeout" : @"failed";
+    if (upload && wrote && status != 6 && status != 7) return @{@"code":code, @"error":@"Check the FTP server before retrying.", @"unconfirmed":@YES};
+    return ShatterFail(error, code, @"Check the FTP connection, folder and server permissions.");
+  }
+  if (list) {
+    NSString *lines = [[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding];
+    if (!lines || [lines containsString:values[@"Password"]]) return ShatterFail(error, @"refused", @"Cannot display this FTP listing.");
+    return @{@"listing":lines};
+  }
+  if ([action isEqual:@"get"] && ![reply writeToFile:file options:NSDataWritingWithoutOverwriting error:nil]) {
+    return ShatterFail(error, @"failed", @"Could not stage the FTP file.");
+  }
+  return @{@"changed":@YES};
+}
+
 NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, ShatterError error) {
   NSString *kind = source[@"Storage"];
   BOOL sftp = [kind isEqual:@"sftp"];
   BOOL http = [kind isEqual:@"s3"] || [kind isEqual:@"webdav"];
-  if (!sftp && !http && ![kind isEqual:@"folder"]) return ShatterFail(error, @"usage", @"Choose folder, sftp, s3 or webdav storage.");
+  if (!sftp && !FTPKind(kind) && !http && ![kind isEqual:@"folder"]) return ShatterFail(error, @"usage", @"Choose folder, sftp, ftp, ftps, s3 or webdav storage.");
   NSMutableSet *allowed = [NSMutableSet setWithArray:@[@"Storage", @"Endpoint", @"Folder", @"Link"]];
+  if (FTPKind(kind)) [allowed addObjectsFromArray:@[@"Host", @"Port", @"Username", @"Password", @"AllowInsecure", @"NoOverwrite"]];
   if (sftp) [allowed addObjectsFromArray:@[@"Host", @"Port"]];
   if (http) [allowed addObject:@"ContentType"];
   if ([kind isEqual:@"webdav"]) [allowed addObject:@"Authorization"];
@@ -253,6 +369,7 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, Sha
   if (![base hasPrefix:@"/"] || [base.pathComponents containsObject:@".."] || [base.pathComponents containsObject:@"."]) {
     return ShatterFail(error, @"usage", @"Give an absolute destination folder in Endpoint.");
   }
+  if (FTPKind(kind)) return FTPProfile(profile, source, input, error);
   if (sftp) {
     NSString *host = profile[@"Host"];
     NSString *pattern = @"^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]*$";
@@ -267,6 +384,10 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, Sha
 }
 
 void ShatterOpenStore(void) {
+  ShatterRegister(@"secret.store-ftp", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    @try { return FTP(input, error); }
+    @catch (NSException *exception) { return ShatterFail(error, @"failed", @"Could not complete the FTP request."); }
+  });
   ShatterRegister(@"secret.store-http", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return HTTPStore(input, error); }
     @catch (NSException *exception) { return ShatterFail(error, @"failed", @"Could not prepare the storage request."); }

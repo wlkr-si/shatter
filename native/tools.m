@@ -115,20 +115,54 @@ static NSDictionary *Compare(NSDictionary *input, NSError **error) {
   uint8_t *p = CGBitmapContextGetData(left), *q = CGBitmapContextGetData(right);
   size_t changed = 0, count = 0;
   int tolerance = [input[@"tolerance"] intValue];
+  BOOL overlay = [input[@"view"] isEqual:@"overlay"];
+  NSMutableData *mask = [input[@"skip"] count] ? [NSMutableData dataWithLength:w*h] : nil;
+  uint8_t *excluded = mask.mutableBytes;
+  for (NSDictionary *box in input[@"skip"]) {
+    size_t x = MIN(w, [box[@"x"] unsignedIntegerValue]), y = MIN(h, [box[@"y"] unsignedIntegerValue]);
+    size_t width = MIN(w-x, [box[@"w"] unsignedIntegerValue]), height = MIN(h-y, [box[@"h"] unsignedIntegerValue]);
+    for (size_t row = y; row < y+height; row++) memset(excluded + row*w+x, 1, width);
+  }
+  size_t step = MAX(12, (MAX(w,h)+95)/96);
+  size_t cols = (w+step-1)/step;
+  typedef struct { size_t x, y, right, bottom; } Extent;
+  NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
+  Extent *bounds = cells.mutableBytes;
   for (size_t y = 0; y < h; y++) for (size_t x = 0; x < w; x++, p += 4, q += 4) {
     BOOL inA = x < aw && y < ah, inB = x < bw && y < bh;
-    BOOL diff = inA != inB;
-    for (int k = 0; k < 4; k++) if (abs(p[k]-q[k]) > tolerance) diff = YES;
-    if (inA || inB) count++;
-    if (diff) changed++;
-    p[0] = diff ? 255 : 0;
-    p[1] = diff ? 46 : 0;
-    p[2] = diff ? 90 : 0;
-    p[3] = diff ? 255 : 0;
+    BOOL diff = NO;
+    if ((inA || inB) && (!excluded || !excluded[y*w+x])) {
+      count++;
+      diff = inA != inB;
+      for (int k = 0; k < 4; k++) if (abs(p[k]-q[k]) > tolerance) diff = YES;
+    }
+    if (diff) {
+      changed++;
+      Extent *cell = &bounds[(y/step)*cols+x/step];
+      if (!cell->right) *cell = (Extent){x,y,x+1,y+1};
+      else {
+        cell->x = MIN(cell->x,x);
+        cell->right = MAX(cell->right,x+1);
+        cell->bottom = y+1;
+      }
+    }
+    if (overlay) {
+      for (int k = 0; k < 4; k++) p[k] = (p[k]+q[k]+1)/2;
+    } else {
+      p[0] = diff ? 255 : 0;
+      p[1] = diff ? 46 : 0;
+      p[2] = diff ? 90 : 0;
+      p[3] = diff ? 255 : 0;
+    }
   }
   CGContextRelease(right);
-  NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"pixels": @(count),
-                                    @"equal": @((BOOL)(changed == 0)), @"similarity": @(1.0 - (double)changed/count),
+  NSMutableArray *tiles = [NSMutableArray array];
+  for (size_t i = 0; i < cells.length/sizeof(Extent); i++) {
+    Extent cell = bounds[i];
+    if (cell.right) [tiles addObject:@{@"x": @(cell.x), @"y": @(cell.y), @"w": @(cell.right-cell.x), @"h": @(cell.bottom-cell.y)}];
+  }
+  NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"pixels": @(count), @"tiles": tiles,
+                                    @"equal": @((BOOL)(changed == 0)), @"similarity": @(count ? 1.0 - (double)changed/count : 1.0),
                                     @"w": @(w), @"h": @(h)} mutableCopy];
   if (input[@"out"]) {
     NSDictionary *saved = SaveCanvas(left, input[@"out"], error);

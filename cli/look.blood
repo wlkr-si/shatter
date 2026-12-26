@@ -29,10 +29,54 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 priv fn look_image(args: std.json.Value, reply: str) -> str needs { World } {
     let op = (args.get("ask") ?? .Null).as_str() ?? ""
-    if op != "look" { return "" }
+    if op != "look" && op != "image.compare" { return "" }
     let path = shatter.text(reply, "preview")
     if !path.starts_with("${home()}/run/outbox/transfer-look-") { return "" }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4_194_304) ?? { return "" }
     let data = std.enc.base64_str(bytes.view_of(), .Standard)
     ",{\"type\":\"image\",\"mimeType\":\"image/jpeg\",\"data\":\"$data\"}"
+}
+
+priv fn compare_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() < 3 || args[1].starts_with("--") || args[2].starts_with("--") {
+        return usage("Use shatter compare LEFT RIGHT [--out DIFF.png].")
+    }
+    let input = "{\"ask\":\"image.compare\",\"dry\":$dry,\"left\":${shatter.quote(picture_source(args[1]))},\"right\":${shatter.quote(picture_source(args[2]))}}"
+    compare_options(args, 3, input)
+}
+
+priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { World } {
+    let request = input.clone()
+    let i = start
+    let skip: Vec<shatter.PickBox> = []
+    while i < args.len() {
+        let option = args[i]
+        i += 1
+        if i >= args.len() || !option.starts_with("--") || args[i].starts_with("--") { return usage("Give a value for $option.") }
+        let value = args[i]
+        let key = option[2..option.len()]
+        if !shatter.field(request, key).is_null() { return usage("Use $option only once.") }
+        match option {
+            "--skip" => {
+                let parts = value.split(",")
+                if parts.len() == 1 && args.len() >= i + 4 {
+                    parts = args.slice(i, i + 4)
+                    i += 3
+                }
+                if parts.len() != 4 { return usage("Use --skip X Y W H in pixels.") }
+                skip.push(shatter.PickBox { x: std.num.parse_i64(parts[0]) ?? -1, y: std.num.parse_i64(parts[1]) ?? -1,
+                    w: std.num.parse_i64(parts[2]) ?? 0, h: std.num.parse_i64(parts[3]) ?? 0 })
+            }
+            "--out" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
+            "--view" => { request = shatter.put(request, key, shatter.quote(value)) }
+            "--max" | "--tolerance" => {
+                let n: Option<u64> = try std.num.parse_u64(value)
+                let .Some(number) = n else { return usage("Give a whole number for $option.") }
+                request = shatter.put(request, key, "$number")
+            }
+            _ => return usage("Unknown comparison option $option."),
+        }
+        i += 1
+    }
+    ask(shatter.put(request, "skip", std.json.encode(skip)))
 }

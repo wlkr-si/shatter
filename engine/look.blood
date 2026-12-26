@@ -100,3 +100,68 @@ pub fn look(request: str) -> str needs { World } {
     if !find.is_empty() { return shatter.text_boxes(reading, "{\"text\":${shatter.quote(find)}}") }
     look_answer(path, frame, reading, size)
 }
+
+priv fn compare_issue(request: str) -> str {
+    let mode = shatter.field(request, "view")
+    if !mode.is_null() {
+        let choice = mode.as_str() ?? ""
+        if choice != "changes" && choice != "overlay" && choice != "side" { return "Choose changes, overlay or side." }
+    }
+    let size = preview_size(request)
+    if size == 0 || size > 2048 { return "Give a maximum side from 1 to 2048 pixels." }
+    let skip = shatter.field(request, "skip")
+    if skip.is_null() { return "" }
+    let .Ok(boxes) = try std.json.decode<Vec<shatter.PickBox>>(skip.encode()) else { return "Give skip as a list of pixel rectangles." }
+    if boxes.len() > 64 { return "Skip up to 64 rectangles." }
+    for box in boxes {
+        if !box.valid() || box.x < 0 || box.y < 0 { return "Give --skip X Y W H in positive image bounds." }
+    }
+    ""
+}
+
+priv fn word_delta(left: str, right: str, areas: Vec<shatter.PickBox>, skip: Vec<shatter.PickBox>) -> str needs { World } {
+    if areas.is_empty() { return r#"{"added":[],"removed":[],"changed":[]}"# }
+    let before = look_read(left)
+    if !shatter.reply_text(before, "error").is_empty() { return before }
+    let after = look_read(right)
+    if !shatter.reply_text(after, "error").is_empty() { return after }
+    let .Ok(a) = try std.json.decode<shatter.Reading>(before) else { return shatter.refuse("failed", "Could not read the first picture.") }
+    let .Ok(b) = try std.json.decode<shatter.Reading>(after) else { return shatter.refuse("failed", "Could not read the second picture.") }
+    shatter.compare_words(a, b, areas, skip)
+}
+
+priv fn compare_pictures(request: str) -> str needs { World } {
+    let left = shatter.text(request, "left")
+    let right = shatter.text(request, "right")
+    let skip = std.json.decode<Vec<shatter.PickBox>>(shatter.field(request, "skip").encode()) ?? []
+    let out = shatter.text(request, "out")
+    let mode = shatter.field(request, "view").as_str() ?? "changes"
+    let temp = "${home()}/run/outbox/transfer-diff-${std.sys.Clock.now()}.png"
+    defer { std.sys.Fs.remove(temp) ?? () }
+    let path = if out.is_empty() { temp.clone() } else { out.clone() }
+    let tolerance = option_count(request, "tolerance", 0)
+    let job = "{\"left\":${shatter.quote(left)},\"right\":${shatter.quote(right)},\"skip\":${std.json.encode(skip)},\"tolerance\":$tolerance,\"view\":${shatter.quote(mode)}}"
+    if mode != "side" { job = shatter.put(job, "out", shatter.quote(path)) }
+    let result = shatter.native.call("image.compare", job)
+    if !shatter.reply_text(result, "error").is_empty() { return result }
+    if mode == "side" {
+        let paths = "[${shatter.quote(left)},${shatter.quote(right)}]"
+        let side = tool_request("{\"ask\":\"image.combine\",\"paths\":$paths,\"direction\":\"horizontal\",\"out\":${shatter.quote(path)}}")
+        if !shatter.text(side, "error").is_empty() { return side }
+    }
+    let reply = std.json.object()
+    let areas: Vec<shatter.PickBox> = []
+    if (std.json.Value.parse(result) ?? .Null) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            if key == "tiles" { areas = shatter.changed_areas(std.json.decode<Vec<shatter.PickBox>>(values[i].encode()) ?? []) }
+            else if key != "out" && key != "changed" { reply.push(key, values[i]) }
+        }
+    }
+    let words = word_delta(left, right, areas, skip)
+    reply.push("boxes", std.json.Value.parse(std.json.encode(areas)) ?? .Null)
+    reply.push("words", std.json.Value.parse(words) ?? .Null)
+    reply.push("changed", .Bool { value: !out.is_empty() })
+    if !out.is_empty() { reply.push("out", .Str { value: out }) }
+    look_preview(path, preview_size(request), reply.finish().encode())
+}

@@ -96,7 +96,7 @@ pub fn commands() -> Vec<Command> {
         entry("icon FILE --out FILE.icns|FILE.ico", "image.icon", "Fit a picture into multiple square icon sizes", true),
         entry("cutout FILE --out PNG", "image.cutout", "Keep the foreground subjects found by Vision on transparency", true),
         entry("combine FILE FILE... --out PNG [--direction horizontal|vertical] [--gap PX]", "image.combine", "Join pictures in order on a transparent canvas", true),
-        entry("compare LEFT RIGHT [--tolerance 0-255] [--out PNG]", "image.compare", "Count different pixels and optionally mark them in pink", true),
+        entry("compare LEFT RIGHT [--tolerance 0-255] [--skip X Y W H] [--view changes|overlay|side] [--out PNG] [--max PIXELS]", "image.compare", "Compare files or IDs by pixels, areas and words. Repeat --skip for ignored pixel boxes", true),
         entry("split FILE --folder NEW_DIR [--columns N] [--rows N]", "image.split", "Split into PNG tiles, two by two by default", true),
         entry("resize FILE... --folder NEW_DIR [--max PX]", "image.resize", "Fit pictures inside a maximum side without enlargement", true),
         entry("image info PATH", "image.info", "Read the oriented size, format and colour profile", false),

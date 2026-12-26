@@ -56,3 +56,5 @@ For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_de
 ## Look without saving a capture
 
 Use `look window --app APP --find 'Save changes'` for just the matching boxes. Replace the window with `region X Y W H`, `screen`, a picture path or a capture ID. Omit `--find` for rows of `[x,y,w,h,text]`, codes, likely private fields and a temporary JPEG. `--max 640` limits the preview side. All positions stay in original pixels. MCP `shatter_ask` accepts `{"ask":"look","path":"/absolute/picture.png","max":640}` and returns the preview inline.
+
+`compare LEFT RIGHT --view overlay --out diff.png` accepts files and capture IDs. `changes` marks only changed pixels in pink, `overlay` blends both pictures and `side` places them next to each other. Repeat `--skip X Y W H` for blinking cursors and clocks. The reply includes joined pixel boxes and words added, removed or changed. MCP uses `image.compare` with `left`, `right` and an optional `skip` array of `{x,y,w,h}` objects.

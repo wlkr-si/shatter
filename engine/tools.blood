@@ -22,6 +22,10 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
     let split = op == "image.split"
     let resize = op == "image.resize"
     let compare = op == "image.compare"
+    if compare {
+        let issue = compare_issue(request)
+        if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    }
     let paths: Vec<str> = if split { [shatter.text(request, "path")] } else if compare {
         [shatter.text(request, "left"), shatter.text(request, "right")]
     } else { std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? [] }
@@ -84,7 +88,7 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
         }
     }
     if dry { return r#"{"dry":true,"changed":false}"# }
-    if compare { return shatter.native.call(op, request) }
+    if compare { return compare_pictures(request) }
     if split || resize { std.sys.Fs.create_dir_mode(folder, 448)? }
     if resize {
         let items: Vec<str> = []
@@ -102,6 +106,18 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
 
 pub fn tool_request(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
+    if op == "image.compare" {
+        let resolved = request.clone()
+        for key in ["left", "right"] {
+            let path = shatter.text(request, key)
+            if path.is_empty() { return shatter.refuse("usage", "Use shatter compare LEFT RIGHT [--out DIFF.png].") }
+            if path != "latest" && !shatter.capture_id(path) { continue }
+            let input = picture_request(shatter.put("{}", "path", shatter.quote(path)))
+            if !shatter.text(input, "error").is_empty() { return input }
+            resolved = shatter.put(resolved, key, shatter.field(input, "path").encode())
+        }
+        return try { picture_tools(op, resolved)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    }
     try { run_tool(op, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 

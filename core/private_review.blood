@@ -108,12 +108,19 @@ priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bo
     let line = page.lines[index]
     let area = line_box(line)
     let value = std.text.lower(line.text)
-    let ordinary = public_row(value) || value.starts_with("$") || date_shape(value)
+    let ordinary = public_row(value) || value.starts_with("$") && has_digit(value) && !value.contains(" ") || date_shape(value)
     let short = std.num.min(area.h, area.w)
     let clipped = area.x <= 2 || area.y <= 2 || area.x + area.w >= page.w - 2 || area.y + area.h >= page.h - 2
     let has_numbers = has_digit(value)
+    let compact = value.replace(" ", "")
+    if !ordinary && has_numbers && iban_start(compact) && compact.len() >= 10 && compact.len() <= 34 && !iban_sum(compact) && !compact.contains("-") && !compact.contains(".") && !compact.contains(":") {
+        doubt(mut places, area, "Unverified bank number")
+    }
     let clock = value.ends_with(" am") || value.ends_with(" pm")
     let linked = hits.any { hit => contains_center(area, hit) }
+    if sensitive && !linked && (value == "street" || value == "road" || value == "avenue") {
+        doubt(mut places, area, "Possible continuation")
+    }
     if !ordinary && !clock && !linked && line.text.len() >= 5 {
         if clipped && (has_numbers || value.contains("@") || value.contains("=")) {
             doubt(mut places, area, "Cut off at edge")
@@ -121,19 +128,19 @@ priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bo
             doubt(mut places, area, "Small text")
         } else if line.confidence < 0.8 && (sensitive || has_numbers) {
             doubt(mut places, area, "Uncertain reading")
-        } else if sensitive && has_numbers && number_run(value.replace(" ", "")).len() >= 8 {
-            doubt(mut places, area, "Check number")
+        } else if sensitive && has_numbers && number_run(digit_confusables(compact)).len() >= 8 {
+            doubt(mut places, area, "Unverified number")
         }
     }
     if !linked && value.starts_with("ship to:") && line.words.len() == 2 {
         if field_value(page, index, 2) is .Some(address) {
-            if !hits.any({ hit => contains_center(hit, address) }) { doubt(mut places, address, "Check field") }
+            if !hits.any({ hit => contains_center(hit, address) }) { doubt(mut places, address, "Unmatched field") }
         }
     }
     if value.contains("private key") || value.contains("begin ") && value.contains("private") {
         if !linked {
             let start = std.num.max<i64>(0, area.x - area.h * 2)
-            doubt(mut places, PickBox { x: start, y: area.y, w: area.x + area.w - start, h: area.h }, "Check key block")
+            doubt(mut places, PickBox { x: start, y: area.y, w: area.x + area.w - start, h: area.h }, "Incomplete key block")
         }
     }
     for i in 0..line.words.len() {
@@ -142,7 +149,7 @@ priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bo
         let raw = std.text.lower(word.text)
         let s = stripped(raw, true)
         let cut = std.num.min(raw.find("=") ?? raw.len(), raw.find(":") ?? raw.len())
-        let label = private_caption(raw[..cut])
+        let label = private_caption(raw[..cut]) && !(s == "session" && cut == raw.len())
         let inline = cut < raw.len() && cut + 1 < raw.len()
         if label && !ordinary && line.turn == 0 {
             let prose: Vec<str> = ["your", "a", "the", "my", "reset", "change", "new"]
@@ -158,14 +165,14 @@ priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bo
             if field_value(page, index, first) is .Some(target) {
                 let covered = hits.any { hit => contains_center(hit, target) && hit.x <= target.x + 3 && hit.x + hit.w >= target.x + target.w - 3 }
                 if !covered && (target.w >= target.h || inline || first < line.words.len()) {
-                    doubt(mut places, target, if linked { "Possible continuation" } else { "Check field" })
+                    doubt(mut places, target, if linked { "Possible continuation" } else { "Unmatched field" })
                 }
             } else if cut < raw.len() || line.words.len() == 1 {
-                doubt(mut places, box, "Check field")
+                doubt(mut places, box, "Unmatched field")
             }
         }
         if ordinary || hits.any({ hit => contains_center(hit, box) }) { continue }
-        if doubtful_value(s, word.text) { doubt(mut places, box, "Check value") }
+        if doubtful_value(s, word.text) { doubt(mut places, box, "Unusual value") }
     }
 }
 
@@ -183,22 +190,35 @@ priv fn check_wraps(page: Reading, hits: Vec<PickBox>, mut places: Vec<Doubt>) {
         if !has_digit(s) && !s.contains(".") && !s.starts_with(":") && !mixed_code(s) { continue }
         if public_row(std.text.lower(s)) { continue }
         let follows = hits.any { hit => continuation(box, hit) }
-        let near = places.any { spot => spot.reason == "Check field" && continuation(box, spot.box) }
+        let near = places.any { spot => spot.reason == "Unmatched field" && continuation(box, spot.box) }
         if near || follows { doubt(mut places, box, "Possible continuation") }
     }
 }
 
 priv fn private_review(page: Reading, hits: Vec<PickBox>, previous: Vec<std.json.Value>) -> Vec<std.json.Value> {
     let places: Vec<Doubt> = []
+    if page.lines.len() > 4096 || hits.len() > 4096 {
+        return [review_box(PickBox { w: page.w, h: page.h }, page, "Incomplete reading")]
+    }
     let all = std.text.lower(page.text)
-    let sensitive = all.contains("bank statement") || all.contains("payment details") || all.contains("tax return") ||
-        all.contains("patient") || all.contains("private key") || all.contains("identity verification") || all.contains("payroll")
+    let sensitive = all.contains("ship to:") || all.contains("bank statement") || all.contains("payment details") || all.contains("tax return") ||
+        all.contains("remit to account") || all.contains("patient") || all.contains("private key") || all.contains("identity verification") || all.contains("payroll")
     for i in 0..page.lines.len() {
         if places.len() >= 256 { break }
         inspect_row(page, i, hits, sensitive, mut places)
     }
     check_wraps(page, hits, mut places)
+    for box in page.unread {
+        if box.h < 4 || box.w < box.h * 2 || box.w < 14 { continue }
+        let near = hits.any { hit => continuation(box, hit) || boxes_touch(hit, box, box.h) }
+        let label = places.any { spot => spot.reason == "Unmatched field" && boxes_touch(spot.box, box, box.h * 6) }
+        let bar = box.w > box.h * 24 && (box.y < box.h * 4 || box.y + box.h * 5 > page.h)
+        if near || label || sensitive || (!bar && box.h <= 64 && box.w >= box.h * 5) {
+            doubt(mut places, box, "Unread text")
+        }
+    }
     for item in previous {
+        if places.len() >= 256 { break }
         let .Ok(box) = try std.json.decode<PickBox>(item.encode()) else { continue }
         if box.w == page.w && box.h == page.h { continue }
         let prompt = page.lines.any { line =>
@@ -215,13 +235,17 @@ priv fn private_review(page: Reading, hits: Vec<PickBox>, previous: Vec<std.json
     result
 }
 
+priv fn incomplete_review(review: Vec<std.json.Value>) -> bool {
+    review.any { area => (area.get("reason") ?? .Null).as_str() == .Some("Incomplete reading") }
+}
+
 priv fn reviewed_boxes(page: Reading, kinds: Vec<str>, limit: u64) -> str {
     let reply = private_boxes(page, kinds, limit)
     if kinds.len() != text_patterns("private").len() { return reply }
     let hits = std.json.decode<Vec<PickBox>>(field(reply, "boxes").encode()) ?? []
     let previous = std.json.decode<Vec<std.json.Value>>(field(reply, "review").encode()) ?? []
     let review = private_review(page, hits, previous)
-    review_reply(without_fields(reply, ["warning", "review", "advice"]), review, page.incomplete || page.lines.is_empty() || review.len() > 256)
+    review_reply(without_fields(reply, ["warning", "review", "advice"]), review, incomplete_review(review))
 }
 
 priv fn reviewed_scan(page: Reading, names: Vec<str>) -> PrivateScan {
@@ -230,4 +254,30 @@ priv fn reviewed_scan(page: Reading, names: Vec<str>) -> PrivateScan {
     for hit in scan.hits { for box in hit.boxes { hits.push(box) } }
     scan.review = private_review(page, hits, scan.review)
     scan
+}
+
+pub fn same_review_geometry(doc: EditDocument) -> bool {
+    if doc.crop.is_some() || doc.outset.is_some() || doc.backdrop.is_some() { return false }
+    if doc.marks.any({ m => mark_text(m, "kind") == "cut" && !((m.get("hidden") ?? .Null).as_bool() ?? false) }) { return false }
+    for effect in doc.effects {
+        if !((effect.get("enabled") ?? .Null).as_bool() ?? true) { continue }
+        match mark_text(effect, "kind") {
+            "auto-crop" | "canvas" | "crop" | "flip" | "force-proportions" | "resize" | "rotate" | "scale" |
+            "skew" | "border" | "reflection" | "shadow" | "glow" | "outline" | "torn-edge" | "wave-edge" => return false,
+            _ => (),
+        }
+    }
+    true
+}
+
+pub fn visible_review(doc: EditDocument, scan: str) -> Vec<std.json.Value> {
+    let areas = std.json.decode<Vec<std.json.Value>>(field(scan, "review").encode()) ?? []
+    let covers = doc.marks.filter { m => mark_text(m, "kind") == "redact" && number(m, "rotate") == 0.0 &&
+        !((m.get("hidden") ?? .Null).as_bool() ?? false) }
+    areas.filter { area =>
+        if (area.get("reason") ?? .Null).as_str() == .Some("Incomplete reading") { return true }
+        let box = std.json.decode<PickBox>(area.encode()) ?? PickBox {}
+        let inner = margin(placement_word(box), -std.num.min(box.w, box.h).to_f64() / 6.0)
+        !covers.any({ cover => contains(margin(mark_box(cover), 1.0), inner) })
+    }
 }

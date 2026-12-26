@@ -20,7 +20,30 @@ priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: 
     shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${shatter.draw_document(doc)},$fields}", options))
 }
 
-priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture, grow: bool = false) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
+priv fn with_private_ink(path: str, page: str, client: i32 = -1) -> str needs { World } {
+    if !shatter.reply_text(page, "code").is_empty() { return page.clone() }
+    let scan = unread_ink(path, page, client)
+    let boxes = shatter.field(scan, "boxes")
+    let result = if boxes.len() > 0 { shatter.put(page, "unread", boxes.encode()) } else { page.clone() }
+    if !boxes.is_array() || shatter.flag(scan, "limited") { shatter.put(result, "incomplete", "true") } else { result }
+}
+
+priv fn review_render(mut report: shatter.EditPlacement, item: shatter.Capture, prior: shatter.EditDocument, client: i32) needs { World } {
+    report.incomplete = true
+    report.review = [shatter.parse_json("{\"x\":0,\"y\":0,\"w\":${item.w},\"h\":${item.h},\"reason\":\"Incomplete reading\"}")]
+    if !shatter.same_review_geometry(prior) { return }
+    let path = "${home()}/captures/${item.id}/render.png"
+    let query = redaction_preferences("{\"path\":${shatter.quote(path)},\"accurate\":true,\"client\":$client}")
+    let raw = shatter.native.call("text.read-bounded", query)
+    if !shatter.reply_text(raw, "code").is_empty() || option_count(raw, "w", 0) != item.w || option_count(raw, "h", 0) != item.h { return }
+    let reading = with_private_ink(path, shatter.reading_order(raw), client)
+    let scan = shatter.text_boxes(reading, r#"{"pattern":"private"}"#)
+    if !shatter.reply_text(scan, "code").is_empty() { return }
+    report.review = shatter.visible_review(prior, scan)
+    report.incomplete = shatter.flag(scan, "incomplete")
+}
+
+priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture, grow: bool = false, saved: str = "", client: i32 = -1) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
     let report = shatter.EditPlacement {}
     if (doc.marks.any { mark => mark.contains("on") }) {
         let input = "{\"path\":${shatter.quote(item.original)},\"accurate\":true}"
@@ -29,7 +52,12 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
         if !shatter.text(raw, "error").is_empty() {
             fail shatter.EditError { code: shatter.text(raw, "code"), message: shatter.text(raw, "error") }
         }
+        let review = doc.marks.any { mark => std.text.lower(((mark.get("on") ?? .Null).get("pattern") ?? .Null).as_str() ?? "").trim() == "private" }
+        let prior = if review && !saved.is_empty() { shatter.edit_decode(saved)? } else { shatter.EditDocument {} }
+        let edited = !prior.marks.is_empty() || prior.crop.is_some() || prior.outset.is_some() || prior.backdrop.is_some() || !prior.effects.is_empty()
+        if review && !edited { raw = with_private_ink(item.original, raw, client) }
         report = shatter.edit_place(mut doc, raw)?
+        if edited { review_render(mut report, item, prior, client) }
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     if grow && doc.crop.is_none() && (setting_value("auto_grow_canvas").as_bool() ?? false) {
@@ -345,7 +373,7 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         }
         let next = history.next
         let grow = action == "add" || action == "apply" || action == "duplicate" || action == "move" || action == "set"
-        report = prepare_edit(mut doc, mut history, item, grow)?
+        report = prepare_edit(mut doc, mut history, item, grow, saved, client)?
         let supplied_id = if action == "add" || action == "insert" { "m$next" }
             else if action == "set" && !shatter.field(shatter.field(request, "mark").encode(), "path").is_null() { shatter.text(request, "mark_id") } else { "" }
         let problem = edit_assets(mut doc, dir, if dry { .Check } else { .Save }, action, supplied_id, assets)?

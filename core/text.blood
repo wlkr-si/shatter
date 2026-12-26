@@ -33,6 +33,7 @@ pub struct Reading {
     pub lines: Vec<ReadLine>
     pub recognition: str = "fast"
     pub incomplete: bool = false
+    @std.Json(omit_empty: true) pub unread: Vec<PickBox> = []
 }
 
 priv fn number_run(s: str) -> str {
@@ -370,7 +371,7 @@ pub fn reading_order(raw: str, paragraphs: bool = false) -> str {
     let out = ""
     read_column(page.lines, split, false, paragraphs, mut sorted, mut out)
     if split > 0 { read_column(page.lines, split, true, paragraphs, mut sorted, mut out) }
-    std.json.encode(Reading { w: page.w, h: page.h, lines: sorted, text: out, recognition: page.recognition.clone(), incomplete: page.incomplete })
+    std.json.encode(Reading { w: page.w, h: page.h, lines: sorted, text: out, recognition: page.recognition.clone(), incomplete: page.incomplete, unread: page.unread.clone() })
 }
 
 pub fn text_scale(value: std.json.Value) -> bool {

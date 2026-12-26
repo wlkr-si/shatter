@@ -114,7 +114,7 @@ priv fn look_answer(path: str, frame: str, reading: str, size: u64, text_only: b
             values.push(encoded)
         }
     }
-    let sensitive = shatter.look_private(reading)
+    let sensitive = shatter.look_private(with_private_ink(path, reading))
     if shatter.flag(sensitive, "truncated") { answer = shatter.put(answer, "truncated", "true") }
     answer = shatter.put(answer, "codes", "[${std.text.join(values, ",")}]")
     answer = shatter.copy_fields(answer, sensitive, ["private", "review", "warning", "advice", "incomplete"])

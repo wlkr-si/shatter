@@ -106,6 +106,9 @@ pub fn prepare(request: str, client: i32, disconnected: || -> bool) -> str needs
     let redact = !shatter.text(request, "redact").is_empty() || !shatter.text(request, "redact_text").is_empty()
     let reading = read_text(if redact { redaction_preferences(query) } else { query })
     if !shatter.text(reading, "error").is_empty() { return prepare_failure(reading, id, "read") }
+    if std.text.lower(shatter.text(request, "redact").trim()) == "private" {
+        reading = with_private_ink(shatter.text(source, "original"), reading, client)
+    }
     let changed = check_sources(sources)
     if !changed.is_empty() { return prepare_failure(changed, id, "read") }
     let (doc, report) = try { prepare_marks(request, reading)? } catch {
@@ -166,16 +169,16 @@ priv fn batch_picture(options: str, path: str, before: std.sys.Stat, out: str, c
     if client >= 0 { query = shatter.put(query, "client", "$client") }
     let reading = shatter.native.call(if client >= 0 { "text.read-bounded" } else { "text.read" }, query)
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
+    if std.text.lower(shatter.text(options, "redact").trim()) == "private" { reading = with_private_ink(source, reading, client) }
     let doc = try {
         let (edit, report) = prepare_marks(options, reading)?
+        for area in mut report.review { area = shatter.parse_json(shatter.put(area.encode(), "index", "$index")) }
         let miss = prepare_miss(report)
         if !miss.is_empty() { return miss }
         let history = shatter.EditHistory {}
         shatter.edit_validate(mut edit, mut history, option_count(reading, "w", 0), option_count(reading, "h", 0))?
         if report.incomplete { totals.incomplete = true }
-        for area in report.review {
-            totals.review.push(shatter.parse_json(shatter.put(area.encode(), "index", "$index")))
-        }
+        totals.review.append_move(move report.review)
         for key in report.counts.keys_view() {
             totals.counts.insert(key.clone(), (totals.counts.get(key) ?? 0) + (report.counts.get(key) ?? 0))
         }

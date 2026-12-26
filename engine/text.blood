@@ -182,7 +182,8 @@ priv fn recognize_text(request: str, client: i32) -> str needs { World } {
     } else { page.clone() }
     if on.is_object() {
         if pattern {
-            matched = shatter.text_boxes(page, on.encode())
+            let review = std.text.lower(shatter.text(on.encode(), "pattern").trim()) == "private"
+            matched = shatter.text_boxes(if review { with_private_ink(path, page, client) } else { page }, on.encode())
             if !shatter.text(matched, "error").is_empty() { return matched }
         }
         result = shatter.put(result, "boxes", shatter.field(matched, "boxes").encode())

@@ -70,6 +70,7 @@ pub struct Editor {
     name: String,
     doc: Value,
     revision: Option<u64>,
+    directory: Option<u64>,
     image: Option<Picture>,
     poster: Option<rune::Image>,
     poster_size: Point,
@@ -295,10 +296,15 @@ fn read_picture(reply: &Value) -> Reply<Picture> {
     Ok(Picture::new(w, h, pixels))
 }
 
+fn capture_directory(id: &str) -> Option<u64> {
+    library::stamp(&line::home().join("captures").join(id)).map(|(inode, _)| inode)
+}
+
 #[derive(Clone)]
 pub struct Watch {
     id: String,
     revision: Option<u64>,
+    directory: Option<u64>,
     source: Option<String>,
     generation: u64,
 }
@@ -321,12 +327,14 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let Some(Watch { id, revision, source, generation }) = active.clone() else { continue };
+                    let Some(Watch { id, revision, directory, source, generation }) = active.clone() else { continue };
+                    let observed = capture_directory(&id);
+                    let replaced = directory.is_some() && observed != directory;
                     let entry = folder.join(&id);
                     let missing = !entry.is_dir() || source.as_ref().is_some_and(|path| !std::path::Path::new(path).is_file());
                     if source.is_some() && entry.is_dir() {
                         let stamp = ["edit-history.json", "meta.json"].map(|name| library::stamp(&entry.join(name)));
-                        if !missing && checked == Some(stamp) {
+                        if !missing && !replaced && checked == Some(stamp) {
                             continue;
                         }
                         if let Ok(reply) = ask(json!({"ask":"video.edit","action":"show","id":id})) {
@@ -335,7 +343,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                             handle.update(move |s, _| {
                                 if s.editor_generation() == generation
                                     && s.editor.id == id
-                                    && s.movie.as_ref().is_some_and(|v| missing || v.revision() != &revision)
+                                    && s.movie.as_ref().is_some_and(|v| missing || replaced || v.revision() != &revision)
                                 {
                                     s.reload_movie();
                                 }
@@ -353,10 +361,11 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                     }
                     let Some(revision) = revision else { continue };
                     let stamp = ["edit-history.json", "meta.json"].map(|name| library::stamp(&entry.join(name)));
-                    if checked == Some(stamp) {
+                    if !replaced && checked == Some(stamp) {
                         continue;
                     }
-                    let Ok(reply) = ask(json!({"ask":"edit.show","id":id,"if_revision":revision})) else { continue };
+                    let expected = if replaced { None } else { Some(revision) };
+                    let Ok(reply) = ask(json!({"ask":"edit.show","id":id,"if_revision":expected})) else { continue };
                     if reply["unchanged"] == true {
                         if reply["saved_pending"] != true {
                             checked = Some(stamp);
@@ -371,10 +380,10 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                     }
                     let Ok(picture) = edit_picture(&reply) else { continue };
                     let Ok(current) = ask(json!({"ask":"edit.show","id":id,"if_revision":reply["revision"]})) else { continue };
-                    if current["unchanged"] != true {
+                    if current["unchanged"] != true || capture_directory(&id) != observed {
                         continue;
                     }
-                    let tile = updated_tile(&reply);
+                    let tile = if replaced { ask(json!({"ask":"history.show","id":id})).ok() } else { updated_tile(&reply) };
                     handle.update(move |s, _| {
                         if s.editor_generation() != generation {
                             return;
@@ -382,9 +391,9 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                         let editor = &mut s.editor;
                         if editor.id == id && editor.revision == Some(revision) && s.pending == 0 && editor.drag.is_none() {
                             let input = editor.input.take();
-                            editor.load(&reply, picture, tile.as_ref());
+                            editor.load(&reply, picture, tile.as_ref(), observed);
                             if let (Some(cache), Some(meta)) = (&s.cache, tile) {
-                                s.library.refresh_render(cache, meta);
+                                if meta["edited"] == true { s.library.refresh_render(cache, meta); }
                             }
                             if editor.selected.is_empty() || editor.current().is_some() {
                                 editor.input = input;
@@ -402,7 +411,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
 }
 
 impl Editor {
-    fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>), tile: Option<&Value>) {
+    fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>), tile: Option<&Value>, directory: Option<u64>) {
         if let Some(meta) = tile {
             self.name = caption(library::name(meta));
         } else if reply["edited"] == true {
@@ -412,6 +421,7 @@ impl Editor {
         self.font = None;
         self.doc = reply["edit"].clone();
         self.revision = reply["revision"].as_u64();
+        self.directory = directory;
         self.before_effects = plain;
         self.image = Some(picture);
         self.poster = None;
@@ -433,6 +443,7 @@ impl Window {
                 id: self.editor.id.clone(),
                 generation: self.editor_generation(),
                 revision: self.editor.revision,
+                directory: if self.movie.is_some() { capture_directory(&self.editor.id) } else { self.editor.directory },
                 source: self.movie.as_ref().map(|movie| movie.path().to_owned()),
             }));
         }
@@ -524,6 +535,7 @@ impl Window {
         let generation = self.editor_generation();
         let active = self.editor_generation.clone();
         let opening = self.editor.revision.is_none();
+        let directory = self.editor.directory;
         action["id"] = json!(id);
         if action["ask"] != "edit.show" {
             action["if_revision"] = json!(self.editor.revision);
@@ -541,8 +553,12 @@ impl Window {
         self.run(
             move || {
                 Ok((|| -> Reply<_> {
+                    let id = field(&action, "id").to_owned();
                     if opening && active.load(Ordering::Relaxed) != generation {
                         return Ok(None);
+                    }
+                    if !opening && directory.is_some() && capture_directory(&id) != directory {
+                        return Err("This capture changed. Open it again before editing.".into());
                     }
                     let mut reply = if action["mark"]["path"].is_string() || line::items(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
                         if let Some(path) = action["mark"]["path"].as_str()
@@ -558,19 +574,27 @@ impl Window {
                     if opening && active.load(Ordering::Relaxed) != generation {
                         return Ok(None);
                     }
+                    let mut observed = capture_directory(&id);
                     let mut picture = edit_picture(&reply)?;
                     let mut removed = removing && reply["changed"] != false;
-                    let current = ask(json!({"ask":"edit.show","id":reply["id"],"if_revision":reply["revision"]}))?;
+                    let stable = capture_directory(&id) == observed;
+                    let expected = stable.then_some(reply["revision"].clone());
+                    let current = ask(json!({"ask":"edit.show","id":reply["id"],"if_revision":expected}))?;
                     let same = current["unchanged"] == true;
                     if !same {
                         removed = false;
                         reply = current;
+                        observed = capture_directory(&id);
                         picture = edit_picture(&reply)?;
+                        let latest = ask(json!({"ask":"edit.show","id":reply["id"],"if_revision":reply["revision"]}))?;
+                        if latest["unchanged"] != true || capture_directory(&id) != observed {
+                            return Err("This capture changed. Open it again.".into());
+                        }
                     } else {
                         reply["earlier_copy"] = current["earlier_copy"].clone();
                     }
                     let tile = updated_tile(&reply);
-                    Ok(Some((reply, picture, removed, same, tile)))
+                    Ok(Some((reply, picture, removed, same, tile, observed)))
                 })())
             },
             move |s, result| {
@@ -579,7 +603,7 @@ impl Window {
                 }
                 let pending = s.editor.pending_mark.take();
                 let retry = s.editor.restyle.take();
-                let (reply, picture, removed, same, tile) = match result {
+                let (reply, picture, removed, same, tile, observed) = match result {
                     Ok(Some(data)) => data,
                     Err(reason) => {
                         if !s.check_open_capture(None) {
@@ -592,8 +616,12 @@ impl Window {
                 if s.check_open_capture(None) {
                     return;
                 }
+                if capture_directory(&id) != observed {
+                    s.fail("This capture changed. Open it again.".into());
+                    return;
+                }
                 let e = &mut s.editor;
-                e.load(&reply, picture, tile.as_ref());
+                e.load(&reply, picture, tile.as_ref(), observed);
                 e.removed = removed;
                 if let (Some(cache), Some(meta)) = (&s.cache, tile) {
                     s.library.refresh_render(cache, meta);

@@ -194,6 +194,10 @@ priv fn backup_count(units: u64) fails { BackupError } {
     if units > BACKUP_UNITS { fail backup_invalid("Choose at most 262144 captures and settings files per backup.") }
 }
 
+priv fn backup_connected(disconnected: || -> bool) fails { BackupError } {
+    if disconnected() { fail backup_invalid("The backup request was canceled.") }
+}
+
 priv fn backup_json(name: str) -> bool { name.ends_with(".json") || name.ends_with(".sxcu") }
 
 priv fn backup_limit(name: str) -> u64 {
@@ -411,7 +415,8 @@ priv fn backup_tar_text(mut writer: tar.Writer, fd: std.os.Fd, name: str, data: 
     std.enc.hex_32(std.hash.blake3(data))
 }
 
-priv fn backup_tar_file(mut writer: tar.Writer, fd: std.os.Fd, root: str, name: str) -> str needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
+priv fn backup_tar_file(mut writer: tar.Writer, fd: std.os.Fd, root: str, name: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
+    backup_connected(disconnected)?
     let path = "$root/$name"
     let source = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer { std.sys.Fs.close(move source) ?? () }
@@ -430,6 +435,7 @@ priv fn backup_tar_file(mut writer: tar.Writer, fd: std.os.Fd, root: str, name: 
     let hash = std.hash.Blake3.new()
     let at: u64 = 0
     while at < info.len {
+        backup_connected(disconnected)?
         let size = std.num.min(262144, info.len - at)
         let data = std.sys.Fs.read_exact_at(source, at, size)?
         hash.update(data.view_of())
@@ -442,14 +448,14 @@ priv fn backup_tar_file(mut writer: tar.Writer, fd: std.os.Fd, root: str, name: 
     std.enc.hex_32(hash.finish())
 }
 
-priv fn backup_pack(root: str, fd: std.os.Fd, items: Vec<str>, captures: bool) -> Vec<u8> needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
+priv fn backup_pack(root: str, fd: std.os.Fd, items: Vec<str>, captures: bool, disconnected: || -> bool) -> Vec<u8> needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
     let writer = tar.Writer.with_options(backup_options())
     let pages: Map<str, str> = Map.new()
     let files: Map<str, str> = Map.new()
     let large = items.len() > BACKUP_PAGE
     for i in 0..items.len() {
         let name = items[i]
-        let digest = backup_tar_file(mut writer, fd, root, name)?
+        let digest = backup_tar_file(mut writer, fd, root, name, disconnected)?
         let file = std.path.file_name(name) ?? ""
         if shatter.backup_asset(file) && file != "asset-$digest" { fail backup_invalid("A library asset differs from its saved digest.") }
         files.insert(name.clone(), digest)
@@ -505,7 +511,7 @@ priv fn backup_visible(snapshot: str, id: str, dry: bool, mut paths: Vec<str>, m
     ""
 }
 
-priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
+priv fn backup_make(out: str, request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
     let source = home()
     let target = std.sys.Fs.resolve(out)?
     if target == source || target.starts_with("$source/") && !target.starts_with("$source/run/outbox/transfer-") {
@@ -524,7 +530,7 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     if !dry { std.sys.Fs.create_dir_mode(snapshot, 448)? }
     defer { if !dry { std.sys.Fs.remove_tree(snapshot) ?? () } }
     let skipped = BackupSkipped {}
-    let paths = if dry { backup_files(source, originals, mut skipped)? } else { backup_snapshot(snapshot, originals, mut skipped)? }
+    let paths = if dry { backup_files(source, originals, mut skipped)? } else { backup_snapshot(snapshot, originals, mut skipped, disconnected)? }
     let roots = BackupPaths { base: source.clone(), staged: if dry { source.clone() } else { snapshot.clone() } }
     backup_filter(roots, mut paths, mut skipped)?
     backup_budget(roots.staged, paths)?
@@ -534,6 +540,7 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     if flat {
         let originals_root = BackupPaths { base: source.clone(), staged: source.clone() }
         for id in capture_ids("$source/captures")? {
+            backup_connected(disconnected)?
             if !backup_usable(originals_root, id, true, mut skipped)? { continue }
             if paths.len() > BACKUP_FILES - 3 { fail backup_invalid("Choose at most 2097152 files per backup.") }
             let revision = if dry { SourceRevision {} } else { source_revision(id) }
@@ -564,7 +571,7 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     defer { std.sys.Fs.remove_os(scratch) ?? () }
     let tail = {
         errdefer { std.sys.Fs.close(move fd) ?? () }
-        backup_pack(snapshot, fd, paths, copies)?
+        backup_pack(snapshot, fd, paths, copies, disconnected)?
     }
     std.sys.Fs.close(move fd)?
     let check = std.sys.Fs.open_os(scratch, .ReadNonBlockNoFollow)?
@@ -584,15 +591,18 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
         if Search.generation() != generation {
             return shatter.refuse("conflict", "The library changed while checking the finished backup. Try again.")
         }
+        backup_connected(disconnected)?
         let staged = scratch.to_str() ?? { fail std.sys.IoError { kind: .Invalid, path: out.clone() } }
         let moved = move_copy(staged, out)
         if system_problem(moved) { return moved }
         return reply
     }
+    backup_connected(disconnected)?
     std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out)) catch {
         std.sys.IoError { kind, path } => {
             if kind is .Exists { fail std.sys.IoError { kind, path } }
-            publish_copy(scratch.to_str() ?? { fail std.sys.IoError { kind, path } }, out)?
+            let moved = move_copy(scratch.to_str() ?? { fail std.sys.IoError { kind, path } }, out)
+            if system_problem(moved) { return moved }
         }
     }
     reply
@@ -604,7 +614,7 @@ priv struct BackupReader {
     size: u64
 }
 
-priv fn backup_step(mut state: BackupReader, fd: std.os.Fd) -> tar.Step needs { std.sys.Fs } fails { std.sys.IoError, tar.Error } {
+priv fn backup_step(mut state: BackupReader, fd: std.os.Fd, disconnected: || -> bool) -> tar.Step needs { std.sys.Fs } fails { std.sys.IoError, tar.Error, BackupError } {
     loop {
         let step = state.reader.next()?
         let trailing = step is .End && state.at < state.size
@@ -613,6 +623,7 @@ priv fn backup_step(mut state: BackupReader, fd: std.os.Fd) -> tar.Step needs { 
             state.reader.finish()
             continue
         }
+        backup_connected(disconnected)?
         let size = std.num.min(262144, state.size - state.at)
         let bytes = std.sys.Fs.read_exact_at(fd, state.at, size)?
         state.reader.push(bytes.view_of())
@@ -620,12 +631,12 @@ priv fn backup_step(mut state: BackupReader, fd: std.os.Fd) -> tar.Step needs { 
     }
 }
 
-priv fn backup_unpack_file(mut state: BackupReader, fd: std.os.Fd, out: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, tar.Error, BackupError } {
+priv fn backup_unpack_file(mut state: BackupReader, fd: std.os.Fd, out: str, disconnected: || -> bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, tar.Error, BackupError } {
     let target = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(out), .CreateNew, 384)?
     defer { std.sys.Fs.close(move target) ?? () }
     let digest = std.hash.Blake3.new()
     loop {
-        match backup_step(mut state, fd)? {
+        match backup_step(mut state, fd, disconnected)? {
             .Data { at, len } => {
                 let bytes = state.reader.buffer()[at..at + len]
                 digest.update(bytes)
@@ -644,7 +655,7 @@ priv fn backup_compare(expected: Map<str, str>, actual: Map<str, str>) fails { B
     }
 }
 
-priv fn backup_unpack(input: str, stage: str, free: u64) -> BackupContents needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
+priv fn backup_unpack(input: str, stage: str, free: u64, disconnected: || -> bool) -> BackupContents needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
     let fd = std.sys.Fs.open(input, .ReadNonBlockNoFollow)?
     defer { std.sys.Fs.close(move fd) ?? () }
     let stat = std.sys.Fs.stat_fd(fd)?
@@ -659,7 +670,7 @@ priv fn backup_unpack(input: str, stage: str, free: u64) -> BackupContents needs
     let pages: Map<str, str> = Map.new()
     let contents = BackupContents {}
     loop {
-        match backup_step(mut state, fd)? {
+        match backup_step(mut state, fd, disconnected)? {
             .Entry { header } => {
                 let name = header.path
                 let page = name == "manifest-${pages.len()}.json" && pages.len() < BACKUP_FILES / BACKUP_PAGE
@@ -674,7 +685,7 @@ priv fn backup_unpack(input: str, stage: str, free: u64) -> BackupContents needs
                 remaining -= header.size
                 let target = "$stage/$name"
                 std.sys.Fs.make_dir_all(std.path.parent(target) ?? "")?
-                let digest = backup_unpack_file(mut state, fd, target)?
+                let digest = backup_unpack_file(mut state, fd, target, disconnected)?
                 let file = std.path.file_name(name) ?? ""
                 if shatter.backup_asset(file) && file != "asset-$digest" { fail backup_invalid("A backup asset differs from its saved digest.") }
                 if name == "manifest.json" { continue }
@@ -727,12 +738,13 @@ priv fn backup_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fail
 
 priv fn backup_has(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { backup_stat(path)?.is_some() }
 
-priv fn backup_snapshot(stage: str, copies: bool, mut skipped: BackupSkipped) -> Vec<str> needs { World } fails { std.sys.IoError, BackupError } {
+priv fn backup_snapshot(stage: str, copies: bool, mut skipped: BackupSkipped, disconnected: || -> bool) -> Vec<str> needs { World } fails { std.sys.IoError, BackupError } {
     let root = home()
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let paths = backup_files(root, copies, mut skipped)?
     for name in paths {
+        backup_connected(disconnected)?
         let source = "$root/$name"
         let out = "$stage/$name"
         std.sys.Fs.make_dir_all(std.path.parent(out) ?? "")?
@@ -1147,7 +1159,7 @@ priv fn restore_busy() -> bool needs { World } {
     shatter.flag(recording, "active") || moving || shatter.flag(shatter.native.call("overlay.state", "{}"), "open")
 }
 
-priv fn backup_restore(stage: str, token: u64, index: BackupContents, skipped: BackupSkipped, dry: bool, reply: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn backup_restore(stage: str, token: u64, index: BackupContents, skipped: BackupSkipped, dry: bool, reply: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError, BackupError } {
     let root = home()
     let editing = !dry && editor_open()
     let lock = state_lock()?
@@ -1177,6 +1189,7 @@ priv fn backup_restore(stage: str, token: u64, index: BackupContents, skipped: B
         }
     }
     std.sys.Fs.write_atomic("$stage/restore.json", journal)?
+    backup_connected(disconnected)?
     std.sys.Fs.rename(stage, active)?
     let problem = try {
         for row in plan.moves { restore_entry(root, active, row)? }
@@ -1203,12 +1216,13 @@ priv fn backup_restore(stage: str, token: u64, index: BackupContents, skipped: B
     finished
 }
 
-priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoError, BackupError, tar.Error } {
+priv fn backup_result(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError, BackupError, tar.Error } {
+    backup_connected(disconnected)?
     let action = shatter.text(request, "ask")
     if action == "backup.make" {
         let out = shatter.text(request, "out")
         if !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute backup output path.") }
-        return backup_make(out, request)?
+        return backup_make(out, request, disconnected)?
     }
     let input = shatter.text(request, "path")
     if !input.starts_with("/") { return shatter.refuse("usage", "Give an absolute backup path.") }
@@ -1219,7 +1233,8 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
     let stage = restore_stage(home(), token)
     std.sys.Fs.create_dir_mode(stage, 448)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
-    let index = backup_unpack(input, stage, free)?
+    let index = backup_unpack(input, stage, free, disconnected)?
+    backup_connected(disconnected)?
     let dry = shatter.flag(request, "dry")
     let restoring = action == "backup.restore"
     let skipped = BackupSkipped {}
@@ -1240,13 +1255,13 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
     for id in skipped.kept.items_view() { kept.push(id.clone()) }
     kept.sort()
     if !kept.is_empty() { reply = shatter.put(reply, "kept_ids", std.json.encode(kept)) }
-    let result = backup_restore(stage, token, index, skipped, dry, reply)?
+    let result = backup_restore(stage, token, index, skipped, dry, reply, disconnected)?
     if shatter.flag(result, "changed") { let _ = size_recount() }
     result
 }
 
-pub fn backup_request(request: str) -> str needs { World } {
-    try { backup_result(request)? } catch {
+pub fn backup_request(request: str, disconnected: || -> bool) -> str needs { World } {
+    try { backup_result(request, disconnected)? } catch {
         BackupError { why, .. } => shatter.refuse("refused", why),
         std.sys.IoError { kind, .. } => file_error(kind),
         e => shatter.refuse("refused", "The file is not a complete Shatter backup: ${std.text.show(e)}."),

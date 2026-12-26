@@ -149,7 +149,7 @@ fn draw(s: &mut Window, d: &mut Drag, tx: &mut Tx) {
     s.movie_request(json!({"action":"add","mark":mark}))
 }
 
-fn select(s: &mut Window, id: &str) {
+fn select(s: &mut Window, id: &str, tx: &mut Tx) {
     let Some(v) = s.movie.as_mut() else { return };
     v.tool = "";
     if v.selected == id {
@@ -161,7 +161,8 @@ fn select(s: &mut Window, id: &str) {
         let time = v.playback(number(m, "from"));
         let end = v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration")));
         let at = if m["kind"] == "zoom" { (time + end) / 2. } else { time };
-        v.seek(at)
+        v.seek(at);
+        tx.scroll_into_view("movie-edit-controls")
     }
 }
 
@@ -274,7 +275,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
     if let Some(m) = v.selected() {
         let kind = field(m, "kind");
         let id = &m["id"];
-        let mut edit = col().gap(4.).w_full().pb(4.);
+        let mut edit = col().key("movie-edit-controls").gap(4.).w_full().pb(12.);
         match kind {
             "zoom" => edit = edit.child(adjust(k, m, "zoom", "Zoom", [1.65, 0.1, 1.1, 12.])),
             "speed" => edit = edit.child(adjust(k, m, "rate", "Speed", [2., 0.25, 0.25, 32.])),
@@ -299,7 +300,10 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
             actions = actions.child(apply(k, "apply-range", "Set range", json!({"action":"set","mark_id":id,"mark":v.range()})).px(6.));
         }
         let remove = json!({"action":"remove","mark_id":id});
-        pane = pane.child(edit.child(actions.child(glyph(k, "remove-edit", "Remove edit", &TRASH2, move |s, _| s.movie_request(remove.clone())))))
+        pane = pane.child(edit.child(actions.child(glyph(k, "remove-edit", "Remove edit", &TRASH2, move |s, tx| {
+            tx.scroll_to_y("movie-edits", 0.);
+            s.movie_request(remove.clone())
+        }))))
     }
     for m in v.marks() {
         let id = field(m, "id").to_owned();
@@ -321,7 +325,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
         };
         let when = if m["from"].is_number() { format!("{:.2} s", number(m, "from")) } else { String::new() };
         pane = pane.child(
-            control(k, &format!("movie-edit-{id}"), &format!("{name} {when}"), move |s, _| select(s, &id))
+            control(k, &format!("movie-edit-{id}"), &format!("{name} {when}"), move |s, tx| select(s, &id, tx))
                 .px(7.)
                 .w_full()
                 .justify_between()
@@ -381,15 +385,25 @@ fn stage(v: &Movie, k: Look, id: &str) -> El {
 }
 
 fn lanes(v: &Movie, k: Look, w: f32) -> El {
-    let mut strip = el().size(w, 14.).key("movie-ranges");
+    let mut strip = el().w(w);
+    let mut ends = Vec::new();
     let scale = w / v.length as f32;
-    for m in v.marks() {
+    let mut marks: Vec<_> = v.marks().iter().collect();
+    marks.sort_by(|a, b| number(a, "from").total_cmp(&number(b, "from")));
+    for m in marks {
         let kind = field(m, "kind");
         if !matches!(kind, "speed" | "zoom" | "redact" | "pixelate" | "text" | "arrow" | "cut") {
             continue;
         }
         let x = scale * v.playback(number(m, "from")) as f32;
         let end = scale * v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration"))) as f32;
+        let x = x.min(w - 4.);
+        let width = (end - x).max(4.).min(w - x);
+        let row = ends.iter().position(|&right| right <= x).unwrap_or(ends.len());
+        if row == ends.len() {
+            ends.push(0.);
+        }
+        ends[row] = x + width;
         let id = field(m, "id").to_owned();
         let active = v.selected == id;
         let lower = matches!(kind, "redact" | "pixelate" | "arrow" | "text");
@@ -406,14 +420,16 @@ fn lanes(v: &Movie, k: Look, w: f32) -> El {
                 .feedback(k)
                 .label(format!("{kind} {id}"))
                 .help(kind.to_owned())
-                .size((end - x).max(4.).min(w), 6.)
-                .absolute(x.min(w - 4.), if lower { 8. } else { 0. })
+                .a11y_selected(active)
+                .size(width, 6.)
+                .absolute(x, row as f32 * 8.)
                 .radius(2.)
                 .fill(color)
-                .on_press(move |s: &mut Window| select(s, &id)),
+                .on_press(move |s: &mut Window, tx: &mut Tx| select(s, &id, tx)),
         )
     }
-    strip
+    let height = ends.len().max(2) as f32 * 8. - 2.;
+    col().key("movie-ranges").size(w, height.min(46.)).scroll(rune::ScrollSpec::default()).child(strip.h(height).min_h(height))
 }
 
 fn add_label(s: &mut Window, tx: &mut Tx) {

@@ -203,7 +203,7 @@ static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int d
     } else if (last >= 0) break;
   }
   int gap = w - first - 1;
-  if (first < 0 || gap > 12 || first - last < 1 || last == 0) return 0;
+  if (gap > 12 || first <= last || last == 0) return 0;
   while (last > 0) {
     int moving = 0;
     for (int y = top; y < h-bottom && moving < 4; y++) {
@@ -419,7 +419,6 @@ static BOOL CheckIntermediate(NSArray *files, NSUInteger middle, int w, int h, i
 }
 
 static NSRange PinnedPatch(NSData *first, NSData *second, int top, int end, int dy, int inset) {
-  if (!dy) return NSMakeRange(0,0);
   const float *a = first.bytes, *b = second.bytes;
   NSRange fixed = NSMakeRange(0,0);
   for (int side = 0; side < 2; side++) {
@@ -547,6 +546,14 @@ static Detail PictureDetail(const float *rows, int start, int end, FlatPatch fla
   return (Detail){changes,MAX(0,last-first+1)};
 }
 
+static BOOL KnownPatch(NSData *learned, FlatPatch patch) {
+  const FlatPatch *known = learned.bytes;
+  for (NSUInteger i = 0; i < learned.length/sizeof(patch); i++) {
+    if (known[i].low == patch.low && known[i].high == patch.high && fabsf(known[i].color-patch.color) <= .25) return YES;
+  }
+  return NO;
+}
+
 static void LearnFlatPatches(NSData *first, NSData *second, int top, int end, int dy, NSMutableData *learned) {
   const float *a = first.bytes, *b = second.bytes;
   int begin = top+MAX(0,dy), limit = end+MIN(0,dy);
@@ -557,16 +564,13 @@ static void LearnFlatPatches(NSData *first, NSData *second, int top, int end, in
       while (x < Columns && fabsf(row[x]-row[low]) <= .25) x++;
       if (low < 2 || x >= Columns-1 || x-low < Columns/3) continue;
       FlatPatch patch = {low,x,row[low]};
-      const FlatPatch *known = learned.bytes;
-      BOOL present = NO;
-      for (NSUInteger i = 0; i < learned.length/sizeof(patch); i++)
-        if (known[i].low == patch.low && known[i].high == patch.high && fabsf(known[i].color-patch.color) <= .25) { present = YES; break; }
-      if (present || learned.length >= 32*sizeof(patch)) continue;
+      if (learned.length >= 32*sizeof(patch)) return;
+      if (KnownPatch(learned, patch)) continue;
       int firstRow = y, lastRow = y+1;
       while (firstRow > begin && FlatRow(a+(firstRow-1)*Columns,patch)) firstRow--;
       while (lastRow < limit && FlatRow(a+lastRow*Columns,patch)) lastRow++;
       if (lastRow-firstRow < MAX(16,(end-top)/10) || firstRow == begin || lastRow == limit) continue;
-      for (int edge = firstRow; edge < lastRow; edge += MAX(1,lastRow-firstRow-1)) {
+      for (int edge = firstRow; edge < lastRow; edge += lastRow-firstRow-1) {
         const float *boundary = a+edge*Columns;
         while (patch.low && fabsf(boundary[patch.low-1]-patch.color) <= .25) patch.low--;
         while (patch.high < Columns && fabsf(boundary[patch.high]-patch.color) <= .25) patch.high++;
@@ -588,9 +592,7 @@ static void LearnFlatPatches(NSData *first, NSData *second, int top, int end, in
       int other = PictureDetail(b,firstRow-dy,lastRow-dy,patch).count;
       int height = lastRow-firstRow;
       if (other < 64 || other < 5*detail.count || detail.count*24 > height*(patch.high-patch.low) || detail.spread*3 > height) continue;
-      for (NSUInteger i = 0; i < learned.length/sizeof(patch); i++)
-        if (known[i].low == patch.low && known[i].high == patch.high && fabsf(known[i].color-patch.color) <= .25) { present = YES; break; }
-      if (!present) [learned appendBytes:&patch length:sizeof(patch)];
+      if (!KnownPatch(learned, patch)) [learned appendBytes:&patch length:sizeof(patch)];
     }
   }
 }
@@ -602,7 +604,7 @@ static BOOL ProvenShift(NSArray *pair) {
          (pair.count == 1 || [pair[1][@"error"] doubleValue] > distance*1.15);
 }
 
-static void ChooseMovingPictures(NSArray<NSData *> *strips, NSArray *pairs, NSRange *patches,
+static void ChooseMovingPictures(NSArray<NSData *> *strips, NSArray *pairs, NSIndexSet *moving,
                                 NSMutableArray<NSMutableIndexSet *> *masks, int top, int end) {
   int offsets[256] = {0}, bias = 256*8192;
   int *positions = offsets;
@@ -652,9 +654,7 @@ static void ChooseMovingPictures(NSArray<NSData *> *strips, NSArray *pairs, NSRa
     NSDictionary *best = pair.firstObject;
     int dy = [best[@"dy"] intValue];
     positions[i+1] = positions[i]+dy;
-    if (patches[i].length || patches[i+1].length || [best[@"between"] boolValue] ||
-        (i && [[pairs[i-1] firstObject][@"between"] boolValue]) ||
-        (![best[@"error"] doubleValue] && ![best[@"masked"] boolValue])) continue;
+    if (![moving containsIndex:i]) continue;
     const float *a = strips[i].bytes, *b = strips[i+1].bytes;
     int first = -1, last = -1;
     for (int y = top+MAX(0,-dy); y < end-MAX(0,dy); y++) {
@@ -672,7 +672,7 @@ static void ChooseMovingPictures(NSArray<NSData *> *strips, NSArray *pairs, NSRa
 
 static NSArray *CoveredRows(NSArray<NSData *> *strips, NSArray *pairs, NSRange *patches, int top, int end) {
   NSMutableData *learned = [NSMutableData data];
-  BOOL moving = NO;
+  NSMutableIndexSet *moving = [NSMutableIndexSet indexSet];
   for (NSUInteger i = 0; i < pairs.count; i++) {
     NSArray *pair = pairs[i];
     NSDictionary *best = pair.firstObject;
@@ -680,17 +680,12 @@ static NSArray *CoveredRows(NSArray<NSData *> *strips, NSArray *pairs, NSRange *
     if (!ProvenShift(pair) || patches[i].length || patches[i+1].length || [best[@"between"] boolValue] ||
         (i && [[pairs[i-1] firstObject][@"between"] boolValue]) ||
         (!distance && ![best[@"masked"] boolValue])) continue;
-    moving = YES;
+    [moving addIndex:i];
     int dy = [best[@"dy"] intValue];
     LearnFlatPatches(strips[i],strips[i+1],top,end,dy,learned);
     LearnFlatPatches(strips[i+1],strips[i],top,end,-dy,learned);
   }
   NSMutableArray *covered = [NSMutableArray arrayWithCapacity:strips.count];
-  if (!moving) {
-    for (NSUInteger i = 0; i < strips.count; i++)
-      [covered addObject:patches[i].length ? @[@(patches[i].location), @(NSMaxRange(patches[i]))] : @[]];
-    return covered;
-  }
   const FlatPatch *flat = learned.bytes;
   NSMutableArray *masks = [NSMutableArray arrayWithCapacity:strips.count];
   for (NSUInteger i = 0; i < strips.count; i++) {
@@ -713,7 +708,7 @@ static NSArray *CoveredRows(NSArray<NSData *> *strips, NSArray *pairs, NSRange *
     }
     [masks addObject:rows];
   }
-  ChooseMovingPictures(strips,pairs,patches,masks,top,end);
+  if (moving.count) ChooseMovingPictures(strips,pairs,moving,masks,top,end);
   for (NSIndexSet *rows in masks) {
     NSMutableArray *bands = [NSMutableArray array];
     [rows enumerateRangesUsingBlock:^(NSRange band, BOOL *stop) {
@@ -726,7 +721,6 @@ static NSArray *CoveredRows(NSArray<NSData *> *strips, NSArray *pairs, NSRange *
 }
 
 static BOOL OnlyBlankOutside(NSData *one, NSData *two, NSData *three, int top, int end, int dy) {
-  if (!dy) return NO;
   const float *a = one.bytes, *b = two.bytes, *c = three.bytes;
   int extra = dy > 0 ? end-dy : top;
   const float *flat = b + extra*Columns;
@@ -844,44 +838,41 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
   int rows = h - top - bottom - 1 - inset*2;
   NSMutableArray<NSArray<NSDictionary *> *> *pairs = [NSMutableArray array];
   NSData *earlier = nil, *previous = nil;
-  for (NSMutableData *strip in strips) {
-    @autoreleasepool {
-      NSData *current = Gradients(strip, top + inset, rows, w, leading, trailing);
-      if (previous) {
-        if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
-        NSArray *matches = Matches(previous, current, rows, strips[pairs.count], strip, top + inset);
-        if (!matches.count || [matches[0][@"error"] doubleValue] > .005) {
-          NSArray *steady = UnchangedRows(strips[pairs.count], strip, top+inset, rows);
-          if (steady) matches = steady;
-        }
-        if (earlier && !matches.count && ![pairs.lastObject count]) {
-          NSArray *outer = Matches(earlier, current, rows, strips[pairs.count-1], strip, top + inset);
-          if (outer.count && [outer[0][@"error"] doubleValue] == 0 && (outer.count == 1 || [outer[1][@"error"] doubleValue] > 0)) {
+  for (NSMutableData *strip in strips) @autoreleasepool {
+    NSData *current = Gradients(strip, top + inset, rows, w, leading, trailing);
+    if (previous) {
+      if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
+      NSArray *matches = Matches(previous, current, rows, strips[pairs.count], strip, top + inset);
+      if (!matches.count || [matches[0][@"error"] doubleValue] > .005) {
+        NSArray *steady = UnchangedRows(strips[pairs.count], strip, top+inset, rows);
+        if (steady) matches = steady;
+      }
+      NSUInteger i = pairs.count;
+      BOOL repeated = !matches.count && i >= 2 && pairs.lastObject.count && [pairs.lastObject.firstObject[@"error"] doubleValue] == 0 &&
+                      [strips[i] isEqual:strips[i-2]];
+      if (earlier && !matches.count && (!pairs.lastObject.count || repeated)) {
+        NSArray *outer = Matches(earlier, current, rows, strips[i-1], strip, top+inset);
+        if (ProvenShift(outer) && [outer[0][@"error"] doubleValue] == 0) {
+          if (repeated) {
+            if (CheckIntermediate(files, i-1, w, h, top, bottom, leading, trailing, 0, nil, error)) {
+              pairs[i-1] = @[@{@"dy":@0, @"error":@0, @"between":@YES}];
+              matches = outer;
+            }
+          } else {
             int step = [outer[0][@"dy"] intValue];
             NSDictionary *middle = BetweenFrames(earlier, previous, current, rows, step);
             if (!middle && step) middle = @{@"dy":@(step/2), @"error":@0, @"between":@YES, @"crossfade":@YES};
-            if (middle && CheckIntermediate(files, pairs.count, w, h, top, bottom, leading, trailing, step, middle, error)) {
-              pairs[pairs.count-1] = @[middle];
+            if (middle && CheckIntermediate(files, i, w, h, top, bottom, leading, trailing, step, middle, error)) {
+              pairs[i-1] = @[middle];
               matches = @[@{@"dy": @(step - [middle[@"dy"] intValue]), @"error": @0}];
             }
           }
         }
-        if (pairs.count >= 2 && !matches.count && [strips[pairs.count] isEqual:strips[pairs.count-2]] &&
-            [pairs.lastObject.firstObject[@"error"] doubleValue] == 0 && pairs.lastObject.count) {
-          NSArray *forward = Matches(earlier, current, rows, strips[pairs.count-1], strip, top+inset);
-          if (forward.count && [forward[0][@"error"] doubleValue] == 0 && (forward.count == 1 || [forward[1][@"error"] doubleValue] > 0)) {
-            NSDictionary *duplicate = @{@"dy":@0, @"error":@0, @"between":@YES};
-            if (CheckIntermediate(files, pairs.count-1, w, h, top, bottom, leading, trailing, 0, nil, error)) {
-              pairs[pairs.count-1] = @[duplicate];
-              matches = forward;
-            }
-          }
-        }
-        [pairs addObject:matches];
       }
-      earlier = previous;
-      previous = current;
+      [pairs addObject:matches];
     }
+    earlier = previous;
+    previous = current;
   }
   int direction = 0;
   for (NSArray *pair in pairs) {
@@ -894,8 +885,7 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     NSDictionary *best = pair.firstObject;
     int dy = [best[@"dy"] intValue];
     double distance = [best[@"error"] doubleValue];
-    BOOL tied = pair.count > 1 && [pair[1][@"error"] doubleValue] <= distance * 1.15;
-    if (!dy || distance > .18 || tied) continue;
+    if (!dy || !ProvenShift(pair)) continue;
     if (((direction >= 2 && dy < 0) || (direction <= -2 && dy > 0)) && distance > .005) {
       pairs[i] = @[];
       continue;
@@ -910,17 +900,16 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     NSUInteger first = i;
     if (i && [pairs[i-1].firstObject[@"between"] boolValue]) { first--; dy += [pairs[first][0][@"dy"] intValue]; }
     if (!dy || [best[@"between"] boolValue]) continue;
-    if (distance > 0 || [best[@"masked"] boolValue]) {
-      NSRange patch = PinnedPatch(strips[first], strips[i+1], top, h-bottom, dy, inset);
-      if (patch.length) {
-        if (patches[first].length && NSIntersectionRange(patches[first],patch).length == 0) {
-          if (SamePatch(strips[first],strips[i+1],patches[first])) patch = patches[first];
-          else if ((int)patch.location+dy == patches[first].location && patch.length == patches[first].length) continue;
-        }
-        patches[first] = patches[first].length ? NSUnionRange(patches[first], patch) : patch;
-        patches[i+1] = patch;
-      }
+    if (!distance && ![best[@"masked"] boolValue]) continue;
+    NSRange patch = PinnedPatch(strips[first], strips[i+1], top, h-bottom, dy, inset);
+    if (!patch.length) continue;
+    NSRange prior = patches[first];
+    if (prior.length && !NSIntersectionRange(prior,patch).length) {
+      if (SamePatch(strips[first],strips[i+1],prior)) patch = prior;
+      else if ((int)patch.location+dy == prior.location && patch.length == prior.length) continue;
     }
+    patches[first] = prior.length ? NSUnionRange(prior, patch) : patch;
+    patches[i+1] = patch;
   }
   for (NSUInteger i = 0; i < files.count; i++) {
     NSRange band = patches[i];
@@ -934,17 +923,13 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
   }
   for (NSUInteger i = 0; i < pairs.count; i++) {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
-    if (!patches[i].length && !patches[i+1].length) continue;
-    NSArray *matches = pairs[i];
-    if (matches.count == 1 && [matches[0][@"error"] doubleValue] == 0) continue;
-    NSArray *clear = ClearMatches(strips[i],strips[i+1],top+inset,h-bottom-inset,patches[i],patches[i+1]);
-    if (clear.count) pairs[i] = clear;
-  }
-  for (NSUInteger i = 0; i < pairs.count; i++) {
     NSArray *pair = pairs[i];
+    if ((patches[i].length || patches[i+1].length) && (pair.count != 1 || [pair[0][@"error"] doubleValue] != 0)) {
+      NSArray *clear = ClearMatches(strips[i],strips[i+1],top+inset,h-bottom-inset,patches[i],patches[i+1]);
+      if (clear.count) pairs[i] = pair = clear;
+    }
     NSDictionary *best = pair.firstObject;
-    double distance = [best[@"error"] doubleValue];
-    if (!best || [best[@"between"] boolValue] || distance > .18 || (pair.count > 1 && [pair[1][@"error"] doubleValue] <= distance*1.15)) continue;
+    if (!ProvenShift(pair) || [best[@"between"] boolValue]) continue;
     int dy = [best[@"dy"] intValue];
     NSUInteger prior = i;
     if (i && [pairs[i-1].firstObject[@"between"] boolValue]) { prior--; dy += [pairs[prior][0][@"dy"] intValue]; }
@@ -1147,7 +1132,7 @@ static NSColor *FrameColor(NSString *state) {
 
 @interface ShatterScrollPreview : NSView <NSTextFieldDelegate>
 @property(copy) NSDictionary *model;
-@property NSMutableDictionary<NSString *, NSImage *> *pictures;
+@property NSDictionary<NSString *, NSImage *> *pictures;
 @property NSArray<NSNumber *> *positions;
 @property NSArray<NSNumber *> *markers;
 @property CGFloat imageHeight;
@@ -1177,7 +1162,6 @@ static NSColor *FrameColor(NSString *state) {
   self = [super initWithFrame:frame];
   if (self) {
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    self.pictures = [NSMutableDictionary dictionary];
     self.follow = YES;
     self.accessibilityLabel = @"Scroll preview";
     NSMutableArray *buttons = [NSMutableArray array];
@@ -1340,7 +1324,8 @@ static NSColor *FrameColor(NSString *state) {
   self.needsDisplay = YES;
 }
 - (void)update:(NSDictionary *)input {
-  BOOL firstFailure = ![self.model[@"state"] isEqual:@"failed"] && [input[@"state"] isEqual:@"failed"];
+  BOOL failed = [input[@"state"] isEqual:@"failed"];
+  BOOL firstFailure = failed && ![self.model[@"state"] isEqual:@"failed"];
   self.model = input;
   NSArray<NSNumber *> *deltas = input[@"deltas"];
   NSArray<NSString *> *paths = input[@"paths"];
@@ -1379,16 +1364,12 @@ static NSColor *FrameColor(NSString *state) {
     }
   }
   self.pan = self.follow ? self.maxPan : MIN(self.pan, self.maxPan);
-  for (NSString *path in self.pictures.allKeys) {
-    if (![paths containsObject:path]) [self.pictures removeObjectForKey:path];
-  }
+  NSMutableDictionary *pictures = [NSMutableDictionary dictionary];
   for (NSString *path in paths) {
-    if (!self.pictures[path]) {
-      NSImage *image = ScrollThumbnail(path,320);
-      if (image) self.pictures[path] = image;
-    }
+    NSImage *image = self.pictures[path] ?: ScrollThumbnail(path,320);
+    if (image) pictures[path] = image;
   }
-  BOOL failed = [input[@"state"] isEqual:@"failed"];
+  self.pictures = pictures;
   self.invalidStep = NO;
   self.toolTip = failed ? input[@"reason"] : nil;
   self.accessibilityHelp = self.toolTip;

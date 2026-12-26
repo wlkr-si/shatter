@@ -1,6 +1,27 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+awk -F'"' '
+  FNR == NR && /^[[:space:]]*setting\("/ { schema[$2] = $4; next }
+  FNR == NR { next }
+  /^const SETTINGS:/ { table = 1 }
+  /^];/ { table = 0 }
+  table && /^[[:space:]]*\("/ { title[$2] = $4; section[$2] = $6 }
+  /for title in \[/ { for (i = 2; i <= NF; i += 2) groups[$i] = 1 }
+  /^fn setting_row\(/ { controls = 1 }
+  /^pub fn view\(/ { controls = 0 }
+  controls { for (i = 2; i <= NF; i += 2) control[$i] = 1 }
+  END {
+    if (!length(schema)) exit 1
+    for (key in schema) {
+      if (key == "sound_actions" || key == "library_columns") continue
+      if (title[key] && groups[section[key]] && (schema[key] ~ /^(boolean|string|integer|number)$/ || control[key])) continue
+      print "Missing Settings name, group or control for " key > "/dev/stderr"
+      bad = 1
+    }
+    exit bad
+  }
+' core/settings.blood app/src/settings.rs
 blood check
 blood lint core native engine cli
 mkdir -p build

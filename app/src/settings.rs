@@ -62,6 +62,7 @@ const SETTINGS: &[(&str, &str, &str)] = &[
     ("overlay_buttons", "Selection mouse buttons", "Selection"),
     ("overlay_order", "Selection toolbar order", "Selection"),
     ("overlay_shortcuts", "Selection tool shortcuts", "Selection"),
+    ("scroll_top_first", "Scroll to the top before capturing", "Selection"),
     ("overlay_allow_hide", "Allow hiding selection tools", "Selection"),
     ("overlay_follow_pointer", "Show tools on the pointer display", "Selection"),
     ("overlay_restrict_pointer", "Keep pointer on the selection display", "Selection"),
@@ -155,13 +156,11 @@ impl Window {
                 s.settings.fields = fields
                     .into_iter()
                     .filter(|item| item["key"] != "sound_actions" && item["key"] != "library_columns")
-                    .map(|item| {
+                    .filter_map(|item| {
                         let key = field(&item, "key").to_owned();
                         let value = item["value"].clone();
                         let meaning = field(&item, "meaning").to_owned();
-                        let info = SETTINGS.iter().enumerate().find(|(_, (name, _, _))| *name == key);
-                        let (order, title, group) =
-                            info.map_or((SETTINGS.len(), meaning.as_str(), "Advanced"), |(order, (_, title, group))| (order, *title, *group));
+                        let (order, &(_, title, group)) = SETTINGS.iter().enumerate().find(|(_, (name, _, _))| *name == key)?;
                         let mut choices: Vec<_> = rows(&item, "choices")
                             .iter()
                             .map(|choice| (field(choice, "value").to_owned(), field(choice, "title").to_owned()))
@@ -178,7 +177,7 @@ impl Window {
                         }
                         let name = title.to_owned();
                         let edit = TextEdit::new(setting_text(&key, &value));
-                        Setting {
+                        Some(Setting {
                             title: name,
                             key,
                             meaning,
@@ -189,7 +188,7 @@ impl Window {
                             cleared: None,
                             edit,
                             value,
-                        }
+                        })
                     })
                     .collect();
                 s.settings.fields.sort_by_key(|field| field.order);
@@ -214,7 +213,7 @@ impl Window {
         self.settings.folder = None;
         let requested = key.clone();
         self.run(
-            move || Ok(ask(json!({"ask":"settings.set","key":key,"value":value})).and_then(|_| ask(json!({"ask":"settings.get","key":key})))),
+            move || Ok(ask(json!({"ask":"settings.set","key":key,"value":value}))),
             move |s, result| {
                 let reply = match result {
                     Ok(v) => v,
@@ -1191,21 +1190,6 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
         let group_matches = title.to_lowercase().contains(&query);
         let fields = s.settings.fields.iter().enumerate().filter(|(_, item)| {
             item.group == title
-                && (matches!(item.kind.as_str(), "string" | "integer" | "number" | "boolean")
-                    || matches!(
-                        item.key.as_str(),
-                        "toast_buttons"
-                            | "toast_clicks"
-                            | "tray_hidden"
-                            | "overlay_buttons"
-                            | "overlay_order"
-                            | "overlay_shortcuts"
-                            | "upload_routes"
-                            | "editor_shortcuts"
-                            | "editor_groups"
-                            | "record_area"
-                    ))
-                && (item.order < SETTINGS.len() || item.kind == "boolean" || !item.choices.is_empty())
                 && (!query.is_empty() || title != "Sounds" || sound || item.key == "sound")
                 && (group_matches
                     || item.title.to_lowercase().contains(&query)

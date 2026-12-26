@@ -25,6 +25,8 @@ fn title(key: &str) -> String {
         "hotkey_region" => return "Region shortcut".into(),
         "hotkey_screen" => return "Full screen shortcut".into(),
         "hotkey_last" => return "Last region shortcut".into(),
+        "hotkey_record" => return "Recording shortcut".into(),
+        "hotkey_text" => return "Read text shortcut".into(),
         "toast" => return "Preview after capture".into(),
         "sound" => return "Shutter sound".into(),
         _ => {}
@@ -101,8 +103,9 @@ pub fn field_box(k: Look, w: f32, field: El) -> El {
     row().w(w).h(32.).px(10.).center_y().radius(6.).fill(k.mat).border(1., k.line).child(field)
 }
 
-pub fn view(s: &Window, k: Look, width: f32) -> El {
+pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let mut list = col().w_full().gap(4.);
+    let row_height = ((height - 142.) / s.settings.fields.len().max(1) as f32 - 4.).clamp(36., 46.);
     let input_width = (width * 0.34).min(308.);
     for (i, item) in s.settings.fields.iter().enumerate() {
         let key = format!("setting-{}", item.key);
@@ -140,7 +143,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         list = list.child(
             row()
                 .w_full()
-                .h(46.)
+                .h(row_height)
                 .center_y()
                 .justify_between()
                 .child(label(&item.title, k.ink, 14., 400.).min_w(0.).truncate().help(item.meaning.clone()))

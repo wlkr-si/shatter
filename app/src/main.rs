@@ -177,7 +177,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     root.child(match s.page {
         "Library" => library::view(s, k, cx.window_width()),
         "Editor" => editor::view(s, k, cx.window_width(), cx.window_height()),
-        "Settings" => settings::view(s, k, cx.window_width()),
+        "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
         _ => workflows::view(s, k, cx.window_width()),
     })

@@ -57,21 +57,74 @@ fn colors(e: &Editor, k: Look) -> El {
 }
 
 fn control_size(e: &Editor, k: Look, key: &'static str) -> El {
-    let value = e.current().map(|m| n(m, key)).unwrap_or(e.width);
+    let value = e
+        .current()
+        .map(|m| match key {
+            "size" if !m["size"].is_number() => (n(m, "h") / 3.).ceil().max(8.),
+            "zoom" if !m["zoom"].is_number() => 2.,
+            _ => n(m, key),
+        })
+        .unwrap_or(e.width);
+    let title = match key {
+        "size" => "Size",
+        "zoom" => "Zoom",
+        _ => "Width",
+    };
+    let limit = if key == "zoom" { 100. } else { 512. };
     let adjust = move |up: bool| {
         move |s: &mut Window, _: &mut Tx| {
             let step = if key == "size" { 2. } else { 1. };
-            let next = (value + if up { step } else { -step }).clamp(1., 512.);
+            let next = (value + if up { step } else { -step }).clamp(1., limit);
             if s.editor.current().is_some() { s.patch_mark(json!({(key):next})) } else { s.editor.width = next }
         }
     };
-    row().w_full().center_y().justify_between().child(label(if key == "size" { "Size" } else { "Width" }, k.soft, 13., 400.)).child(
+    row().w_full().center_y().justify_between().child(label(title, k.soft, 13., 400.)).child(
         row()
             .center_y()
             .child(glyph(k, "thinner", "Decrease", &MINUS, adjust(false)))
             .child(label(&format!("{value:.0}"), k.ink, 13., 500.))
             .child(glyph(k, "thicker", "Increase", &PLUS, adjust(true))),
     )
+}
+
+fn toggle(k: Look, key: &'static str, title: &str, on: bool) -> El {
+    let activate = move |s: &mut Window, _: &mut Tx| {
+        let value = match key {
+            "shape" => json!(if on { "rect" } else { "ellipse" }),
+            "heads" => json!(if on { "end" } else { "both" }),
+            _ => json!(!on),
+        };
+        s.patch_mark(json!({(key):value}))
+    };
+    control(k, &format!("style-{key}"), title, activate)
+        .role("checkbox")
+        .checked(on)
+        .grow(1.)
+        .fill(k.ink.alpha(if on { 0.11 } else { 0.035 }))
+        .child(label(title, if on { k.ink } else { k.soft }, 12., if on { 600. } else { 400. }).a11y_hidden())
+}
+
+fn finish(m: &Value, k: Look) -> El {
+    let tool = kind(m);
+    let mut line = row().gap(4.).w_full();
+    if matches!(tool, "text" | "callout") {
+        return line.child(toggle(k, "bold", "Bold", m["bold"] == true)).child(toggle(k, "italic", "Italic", m["italic"] == true)).child(toggle(
+            k,
+            "outline",
+            "Outline",
+            m["outline"] == true || m["outline"].is_string(),
+        ));
+    }
+    if tool == "spotlight" {
+        return line.child(toggle(k, "shape", "Ellipse", m["shape"] == "ellipse"));
+    }
+    if matches!(tool, "rect" | "ellipse" | "arrow" | "line") {
+        line = line.child(toggle(k, "dash", "Dash", m["dash"] == true || m["dash"].is_array()))
+    }
+    if tool == "arrow" {
+        line = line.child(toggle(k, "heads", "Double", m["heads"] == "both"))
+    }
+    line.child(toggle(k, "shadow", "Shadow", m["shadow"] != false))
 }
 
 fn options(e: &Editor, k: Look) -> El {
@@ -98,8 +151,14 @@ fn options(e: &Editor, k: Look) -> El {
         box_ = box_.child(control_size(e, k, "width"))
     }
     if let Some(m) = mark {
-        if m["size"].is_number() {
+        if m["size"].is_number() || tool == "pixelate" {
             box_ = box_.child(control_size(e, k, "size"))
+        }
+        if tool == "magnify" {
+            box_ = box_.child(control_size(e, k, "zoom"))
+        }
+        if matches!(tool, "arrow" | "line" | "rect" | "ellipse" | "step" | "cursor" | "spotlight" | "text" | "callout") {
+            box_ = box_.child(finish(m, k));
         }
         if matches!(tool, "text" | "callout") {
             let text = field(m, "text").to_owned();

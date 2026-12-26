@@ -676,7 +676,13 @@ static NSDictionary *Paste(NSDictionary *input, ShatterError error) {
     return answer;
   }
   NSString *text = [board stringForType:NSPasteboardTypeString];
-  if (text && !input[@"out"] && ![input[@"kind"] isEqual:@"image"]) return @{@"text": text, @"kind": @"text"};
+  if (text && !input[@"out"] && ![input[@"kind"] isEqual:@"image"]) {
+    NSNumber *limit = input[@"max_text_bytes"];
+    if ([limit isKindOfClass:NSNumber.class] && [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > limit.unsignedIntegerValue) {
+      return ShatterFail(error, @"usage", @"Choose shorter clipboard text.");
+    }
+    return @{@"text": text, @"kind": @"text"};
+  }
   return ShatterFail(error, @"not-found", @"The clipboard has no matching picture or text.");
 }
 

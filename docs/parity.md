@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 629 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 630 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 249 | A useful behavior or option is missing or incomplete. |
+| Gap | 248 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -499,9 +499,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Scan desktop | Pending | A full-display capture returned the expected dimensions. Other windows covered the fixture, so it supplied no known desktop QR to verify. |
 | Scan selected region | Pending | `capture region ... --from FILE` cropped a live capture of the fixture window to 640 × 380. OCR and QR both matched there. Confirm the direct desktop-region path on an unobstructed test target. |
 | Multiple results | Ran | `combine A.png B.png --gap 36 --fill '#FFFFFF' --out pair.png`, then `codes read pair.png` returned two QR payloads and their separate boxes. |
-| Seed QR from clipboard | Gap | The command needs explicit text and leaves decoded links inert. |
-| Fit QR to live preview | Gap | The command needs explicit text and leaves decoded links inert. |
-| Click a decoded link | Gap | The command needs explicit text and leaves decoded links inert. |
+| Seed QR from clipboard | Ran | `codes make --clipboard --pasteboard NAME --size 257 --out OUT.png` matched explicit text pixel for pixel and decoded back to the same text. |
+| Fit QR to live preview | Gap | `--size` chooses fixed PNG dimensions with whole pixels per module. |
+| Click a decoded link | Gap | Decoding returns link text as data. |
 
 ## Pointer, color and pins
 

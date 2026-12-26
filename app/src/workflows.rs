@@ -404,6 +404,7 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                     | "shadow"
                     | "save"
                     | "copy"
+                    | "clipboard"
                     | "no_pointer"
                     | "gif"
                     | "clicks"

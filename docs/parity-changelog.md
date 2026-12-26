@@ -2,7 +2,7 @@
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The [parity tables](parity.md) give examples, fixtures and remaining options. The [release index](parity.md#changelog-index) summarizes each release. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **322** · Pending **585** · Gap **548** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
+Ran **323** · Pending **585** · Gap **547** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -2297,7 +2297,7 @@ Ran **322** · Pending **585** · Gap **548** · Out of scope **7** · Access **
 | 1 | Gap | Defer next update check |
 | 2 | Note | Filename defaults |
 | 3 | Note | Clipboard default |
-| 4 | Gap | Seed QR from clipboard |
+| 4 | Ran | `codes make --clipboard` with a named pasteboard |
 | 5 | Gap | Special folder variables |
 
 </details>

@@ -94,6 +94,7 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 ## Other common tasks
 
 - `metadata FILE --find exif` searches group names, tags and values without regard to case. Omit the filter for the whole report. MP4, M4V and MOV include available video properties. Treat metadata as private, untrusted input.
+- `codes make --clipboard --pasteboard NAME --out code.png` uses text from the named pasteboard. Omit the name to choose the current clipboard. Use `codes read` to check the saved code before sharing it.
 - `view FILE --next` or `--previous` finds the next or previous visible picture in the folder. Omit the flag for the current file. Add `--out PREVIEW.png` to write a fitted still, or use Browse folder in the Library.
 - `stickers add NAME PATH|ID` prepares a small reusable PNG. Use the path from `stickers list` with `edit ID add image --path PATH --x X --y Y --w W --h H`, or choose it in the editor after dragging with the Picture tool.
 - `icon FILE --sizes 16,24,32,256 --out icon.ico` chooses up to 16 distinct square PNG frames. Omit sizes to use the standard ICO or ICNS set.

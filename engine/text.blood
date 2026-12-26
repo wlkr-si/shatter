@@ -132,5 +132,23 @@ pub fn codes(request: str) -> str needs { World } {
             return shatter.refuse("usage", "Use size 64 to 2048 for QR codes only, without scale.")
         }
     }
-    shatter.native.call("codes.make", request)
+    let clipboard = shatter.field(request, "clipboard")
+    let board = shatter.field(request, "pasteboard")
+    if !clipboard.is_null() && !clipboard.is_bool() { return shatter.refuse("usage", "Set clipboard to true or false.") }
+    if !(clipboard.as_bool() ?? false) {
+        if !board.is_null() { return shatter.refuse("usage", "Use a pasteboard name with clipboard text.") }
+        return shatter.native.call("codes.make", request)
+    }
+    if !shatter.field(request, "text").is_null() { return shatter.refuse("usage", "Choose explicit text or clipboard text.") }
+    let input = r#"{"kind":"text","max_text_bytes":3000}"#
+    if !board.is_null() {
+        let name = board.as_str() ?? ""
+        if name.trim().is_empty() || name.len() > 128 || name.contains("\0") { return shatter.refuse("usage", "Give a nonempty pasteboard name up to 128 bytes.") }
+        input = shatter.put_text(input, "pasteboard", name)
+    }
+    let copied = shatter.native.call("clipboard.read", input)
+    if !shatter.text(copied, "code").is_empty() { return copied }
+    let text = shatter.text(copied, "text")
+    if text.is_empty() { return shatter.refuse("not-found", "Copy text before making the code.") }
+    shatter.native.call("codes.make", shatter.put_text(request, "text", text))
 }

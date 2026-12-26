@@ -98,14 +98,63 @@ static NSBezierPath *Ink(NSArray *points) {
   return p;
 }
 
-static NSBezierPath *Head(CGPoint tip, CGPoint base, CGFloat half) {
+static NSBezierPath *Head(CGPoint tip, CGPoint base, CGFloat half, CGFloat radius) {
   NSBezierPath *p = NSBezierPath.bezierPath;
   CGPoint left = Offset(base, base, tip, half), right = Offset(base, base, tip, -half);
-  [p moveToPoint:tip];
-  [p lineToPoint:left];
-  [p curveToPoint:right controlPoint1:Mix(left, tip, 0.28) controlPoint2:Mix(right, tip, 0.28)];
+  CGFloat t = MIN(0.26, radius / MAX(half, 0.001));
+  [p moveToPoint:Mix(tip, right, t)];
+  if (t) [p curveToPoint:Mix(tip, left, t) controlPoint1:tip controlPoint2:tip];
+  [p lineToPoint:Mix(left, tip, t)];
+  CGPoint l = Mix(left, tip, 0.28), r = Mix(right, tip, 0.28);
+  if (t) [p curveToPoint:Mix(left, r, t) controlPoint1:left controlPoint2:left];
+  [p curveToPoint:Mix(right, l, t) controlPoint1:Mix(l, r, t) controlPoint2:Mix(r, l, t)];
+  if (t) [p curveToPoint:Mix(right, tip, t) controlPoint1:right controlPoint2:right];
   [p closePath];
   return p.bezierPathByReversingPath;
+}
+
+static void Freehand(NSDictionary *m, CGFloat width) {
+  NSBezierPath *line = Ink(m[@"points"]);
+  if (!m[@"heads"] || width <= 0) {
+    Stroke(line, width, m[@"dash"]);
+    return;
+  }
+  NSBezierPath *flat = line.bezierPathByFlatteningPath;
+  CGPoint a = Pair([m[@"points"] firstObject]), b = Pair([m[@"points"] lastObject]), prev = a;
+  CGFloat length = 0;
+  for (NSInteger i = 1; i < flat.elementCount; i++) {
+    CGPoint pt[3];
+    [flat elementAtIndex:i associatedPoints:pt];
+    length += Distance(prev, pt[0]);
+    prev = pt[0];
+  }
+  if (length < 0.25) return;
+  BOOL start = ![m[@"heads"] isEqual:@"end"], end = ![m[@"heads"] isEqual:@"start"];
+  CGFloat head = MIN(width * 5.4, length * (start && end ? 0.34 : 0.54));
+  CGFloat lo = start ? head * 0.68 : 0, hi = end ? length - head * 0.68 : length;
+  NSBezierPath *shaft = NSBezierPath.bezierPath;
+  CGPoint from = a, to = b;
+  prev = a;
+  CGFloat distance = 0;
+  for (NSInteger i = 1; i < flat.elementCount && distance < hi; i++) {
+    CGPoint pt[3];
+    [flat elementAtIndex:i associatedPoints:pt];
+    CGFloat span = Distance(prev, pt[0]);
+    if (span && distance + span > lo) {
+      if (shaft.empty) {
+        from = Mix(prev, pt[0], (lo - distance) / span);
+        [shaft moveToPoint:from];
+      }
+      to = Mix(prev, pt[0], MIN(1, (hi - distance) / span));
+      [shaft lineToPoint:to];
+    }
+    distance += span;
+    prev = pt[0];
+  }
+  Stroke(shaft, MIN(width, head / 2.5), m[@"dash"]);
+  CGFloat radius = [m[@"radius"] doubleValue];
+  if (start) [Head(a, Mix(a, from, 1 / 0.68), head * 0.44, radius) fill];
+  if (end) [Head(b, Mix(b, to, 1 / 0.68), head * 0.44, radius) fill];
 }
 
 static CGPoint Curve(CGPoint a, CGPoint control, CGPoint b, CGFloat u, CGFloat v) {
@@ -163,8 +212,8 @@ static void Connector(NSDictionary *m, CGFloat width) {
     }
     [p closePath];
   }
-  if (start) [p appendBezierPath:Head(a, first, head * 0.44)];
-  if (end) [p appendBezierPath:Head(b, last, head * 0.44)];
+  if (start) [p appendBezierPath:Head(a, first, head * 0.44, [m[@"radius"] doubleValue])];
+  if (end) [p appendBezierPath:Head(b, last, head * 0.44, [m[@"radius"] doubleValue])];
   [p fill];
 }
 
@@ -487,7 +536,7 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   } else if (connector) {
     Connector(m, width);
   } else if ([kind isEqual:@"pen"] || marker) {
-    if (m[@"points"]) Stroke(Ink(m[@"points"]), width, m[@"dash"]);
+    if (m[@"points"]) Freehand(m, width);
     else CGContextFillRect(c, r);
   } else if (emoji) {
     NSFont *font = [NSFont fontWithName:@"Apple Color Emoji" size:size] ?: [NSFont systemFontOfSize:size];

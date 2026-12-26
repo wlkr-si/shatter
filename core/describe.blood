@@ -38,6 +38,7 @@ pub fn commands() -> Vec<Command> {
         entry("edit kinds", "edit.kinds", "List mark kinds and their accepted fields", false),
         entry("edit ID [show]", "edit.show", "Read the document and undo and redo counts", false),
         entry("edit ID add KIND|JSON [--field VALUE] [--on-text WORDS|--on-pattern KIND[,KIND]|private]", "edit.add", "Add a mark at pixels or at each text match. Arrow, line, rect and ellipse accept --note TEXT.", true),
+        entry("edit ID add pen --points JSON [--heads start|end|both] [--radius N]", "edit.add", "Draw a freehand stroke with optional arrowheads. Radius rounds the corners on pen and arrow heads.", true),
         entry("edit ID add step --x X --y Y [--n N] [--style decimal|letters|lower-letters|roman|lower-roman]", "edit.add", "Number a step. Letters continue after Z as AA. Roman steps run from 1 to 3999.", true),
         entry("edit ID add emoji --x X --y Y --text EMOJI [--size N]", "edit.add", "Draw a color emoji", true),
         entry("edit ID add cut (--x X --w W | --y Y --h H) [--edge straight|torn|waved]", "edit.add", "Remove a strip in original pixels", true),

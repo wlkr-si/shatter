@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **858 option and action rows** across **4
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 286 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 289 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 124 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 383 | A useful behavior or option is missing or incomplete. |
+| Gap | 380 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 36 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -20,7 +20,7 @@ Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools
 
 The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. Gallery captions identify screens but cannot establish every visible setting. Video-only interactions and individual historical options beyond the release index remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
 
-[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare,-convert-and-compare-pictures) · [Read, search and translate](#read,-search-and-translate) · [Pointer, color and pins](#pointer,-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload,-links-and-storage) · [Launch, automation and preferences](#launch,-automation-and-preferences) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index)
+[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare-convert-and-compare-pictures) · [Read, search and translate](#read-search-and-translate) · [Pointer, color and pins](#pointer-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload-links-and-storage) · [Launch, automation and preferences](#launch-automation-and-preferences) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index)
 
 
 ## Capture and selection
@@ -191,9 +191,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Secondary tool keys | Gap | No matching setting found in the checked schema. |
 | Right-click deletion preference | Gap | No matching setting found in the checked schema. |
 | Auto-fit window preference | Gap | No matching setting found in the checked schema. |
-| Freehand arrowhead | Gap | These options are absent from the reported mark fields. |
-| Arrow corner rounding | Gap | These options are absent from the reported mark fields. |
-| Editable clone stamp | Gap | These options are absent from the reported mark fields. |
+| Freehand arrowhead | Ran | `edit ID add pen --points '[[50,60],[130,30],[220,90]]' --heads end --radius 2`. Start and both also rendered. |
+| Arrow corner rounding | Ran | `edit ID add arrow --x 870 --y 160 --x2 900 --y2 335 --heads both --radius 9 --width 12`. |
+| Editable clone stamp | Ran | `edit ID add magnify --x 60 --y 250 --w 220 --h 90 --to '{"x":695,"y":185}' --zoom 1 --shadow false`. The source and copied patch had zero differing pixels on the dashboard. |
 | Legacy annotation accelerators | Gap | Export a flattened copy. Originals stay intact. |
 | Context menu parity | Gap | Export a flattened copy. Originals stay intact. |
 | Flatten into source | Gap | Export a flattened copy. Originals stay intact. |

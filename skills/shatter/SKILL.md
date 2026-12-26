@@ -70,6 +70,7 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 
 ## Other common tasks
 
+- `edit ID add pen --points '[[50,60],[130,30],[220,90]]' --heads end --radius 2` draws a freehand arrow. Pen and arrow take `--heads start|end|both`. To clone an area as an editable mark use `edit ID add magnify --x 60 --y 250 --w 220 --h 90 --to '{"x":695,"y":185}' --zoom 1`.
 - `edit ID add step --x 80 --y 80 --n 4 --style roman` draws IV. Styles are decimal, letters, lower-letters, roman and lower-roman. Text and callouts accept `--underline`, callouts take `--radius 8 --tail false`, and magnifiers take `--shape ellipse --width 4 --color '#006699'`. Use `edit kinds` for the fields.
 
 - `text FILE --plain --single-line` joins OCR rows and table cells with spaces. Choose `--paragraphs` instead for wrapped prose with blank lines between blocks. Both change only the returned text. The underlying lines, boxes and search index keep their layout.

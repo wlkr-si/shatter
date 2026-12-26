@@ -37,8 +37,8 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 | `rect` | `x y w h`, `width`, `fill`, `radius`, `dash` | A box, outlined, filled or both |
 | `ellipse` | `x y w h`, `width`, `fill`, `dash` | An ellipse inside the box |
 | `line` | `x y x2 y2`, `width`, `dash`, `bend` | A line. `bend` is `{x, y}`, a point it curves through |
-| `arrow` | as `line`, `heads`: `end`, `start`, `both` | An arrow, tapered, head sized to the width |
-| `pen` | `points` as `[[x, y], ...]`, `width`, `dash` | A smoothed freehand stroke |
+| `arrow` | as `line`, `heads`: `end`, `start`, `both`, `radius` to round the head | An arrow, tapered, head sized to the width |
+| `pen` | `points` as `[[x, y], ...]`, `width`, `dash`, optional `heads` and `radius` as for arrow | A smoothed freehand stroke |
 | `marker` | `points` or `x y w h`, `width` | A highlighter that multiplies, default `#FFE600` |
 | `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `underline`, `align`, `fill`, `outline` | Text, wrapped at `w` when given, on a plate when `fill` is given |
 | `callout` | as `text` with optional `h`, `radius`, `tail` and a required `tip` as `{x, y}`. Set `tail:false` to hide the pointer | A speech bubble pointing at `tip` |
@@ -47,7 +47,7 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 | `pixelate` | `x y w h`, `size` | Coarse blocks, each a single average, with slight noise |
 | `blur` | `x y w h`, `size` | A blur. For looks, not for secrets |
 | `spotlight` | `x y w h`, `radius`, `shape`: `rect`, `ellipse`, `dim` 0 to 1 | Darkens everything else. Several share one dimming |
-| `magnify` | `x y w h`, `to` as `{x, y}`, `zoom`, `width`, `shape` (`rect` or `ellipse`) | Set a positive width for a border in the mark color. An enlarged copy of the area, centered on `to` |
+| `magnify` | `x y w h`, `to` as `{x, y}`, `zoom`, `width`, `shape` (`rect` or `ellipse`) | Set a positive width for a border in the mark color. A copy of the area centered on `to`. Use `zoom:1` to clone at the original size |
 | `erase` | `x y w h` | Fills the area from the colors around its edge |
 | `image` | `x y w h`, `path` | Another picture. The engine copies it in beside the original |
 | `emoji` | `x y text`, `size` | Color emoji at the top left of a square, default size `14 * unit` |

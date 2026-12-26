@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **970 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **974 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 437 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 444 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 354 | A useful behavior or option is missing or incomplete. |
+| Gap | 351 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -129,6 +129,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Tags | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
 | Filter by tag | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
 | Search recognized words | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
+| History statistics | Ran | `history stats` counted 19 captures, 14 edited, matching `history list --limit 1000`. `history stats app:dem*34` fell from one to zero after redaction hid the fixture app. |
+| Statistics by application | Ran | `history stats` counted 19 captures, 14 edited, matching `history list --limit 1000`. `history stats app:dem*34` fell from one to zero after redaction hid the fixture app. |
+| Filtered totals | Ran | `history stats` counted 19 captures, 14 edited, matching `history list --limit 1000`. `history stats app:dem*34` fell from one to zero after redaction hid the fixture app. |
+| History wildcard patterns | Ran | `history search 'name:"Caf? slip ?4.png"'`, `history search 'title:"*receipt 3?"'` and `history stats app:dem*34` matched the test import. All three gave zero after editing. |
+| Filter by filename | Ran | `history search 'name:"Caf? slip ?4.png"'`, `history search 'title:"*receipt 3?"'` and `history stats app:dem*34` matched the test import. All three gave zero after editing. |
+| Filter by title | Ran | `history search 'name:"Caf? slip ?4.png"'`, `history search 'title:"*receipt 3?"'` and `history stats app:dem*34` matched the test import. All three gave zero after editing. |
+| Filter by process | Ran | `history search 'name:"Caf? slip ?4.png"'`, `history search 'title:"*receipt 3?"'` and `history stats app:dem*34` matched the test import. All three gave zero after editing. |
 | Remove local capture | Ran | `history remove ID`, `restore ID`. |
 | Restore from trash | Ran | `history remove ID`, `restore ID`. |
 | Preview retention | Ran | `keep --dry-run`. No retention policy enabled. |
@@ -139,7 +146,6 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Animated thumbnails across all previews | Gap | No equivalent per-user choices established. |
 | Task display modes | Gap | No equivalent per-user choices established. |
 | Preview placement | Gap | No equivalent per-user choices established. |
-| History statistics | Gap | No equivalent per-user choices established. |
 | Scrollbar width | Gap | No equivalent per-user choices established. |
 | Toast monitor preference | Gap | No equivalent per-user choices established. |
 
@@ -1035,13 +1041,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Column widths | Gap | The CLI supports search, tagging and capture details. |
 | Dedicated favorite button | Gap | The CLI supports search, tagging and capture details. |
 | Rename source file | Gap | The CLI supports search, tagging and capture details. |
-| History wildcard patterns | Gap | The CLI supports search, tagging and capture details. |
 | History autocomplete | Gap | The CLI supports search, tagging and capture details. |
 | Bulk link copy | Gap | The CLI supports search, tagging and capture details. |
 | Thumbnail click mapping | Gap | The CLI supports search, tagging and capture details. |
 | Thumbnail title location | Gap | The CLI supports search, tagging and capture details. |
 | Automatic preview visibility | Gap | The CLI supports search, tagging and capture details. |
-| List statistics by process | Gap | The CLI supports search, tagging and capture details. |
 | Two-digit year token | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
 | Random words | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
 | Random emoji | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
@@ -1104,11 +1108,11 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 
 | Release | Entries | What carries over |
 | --- | ---: | --- |
-| [ShareX 22.5.0](https://getsharex.com/changelog#v22.5.0) | 52 | OCR paragraph grouping and history search ran. Pixel art, toolbar preferences, animated previews, diagnostics and GIF cropping still need work. |
+| [ShareX 22.5.0](https://getsharex.com/changelog#v22.5.0) | 52 | OCR paragraph grouping and history search ran. GIF crops re-encode frames. Pixel art, toolbar preferences, animated previews and diagnostics need work. |
 | [ShareX 22.4.0](https://getsharex.com/changelog#v22.4.0) | 20 | Ruler and one-shot delay have command routes. Task layout, compact icons, expanding canvas and HDR options are gaps. |
 | [ShareX 22.3.0](https://getsharex.com/changelog#v22.3.0) | 8 | Multiple regions ran on files. Live transparent capture and toolbar placement remain unchecked. |
 | [ShareX 22.2.0](https://getsharex.com/changelog#v22.2.0) | 11 | Lossless WebP ran. Separate photo project editing, translations and remembered export choices are gaps. |
-| [ShareX 22.1.0](https://getsharex.com/changelog#v22.1.0) | 10 | Cloning runs on a rectangular patch. Editable clones, local statistics and customizable toolbars are missing. |
+| [ShareX 22.1.0](https://getsharex.com/changelog#v22.1.0) | 10 | Editable rectangular clones and local statistics ran. Customizable toolbars remain open. |
 | [ShareX 22.0.0](https://getsharex.com/changelog#v22.0.0) | 101 | See the tool tables. Recorder restart, camera overlay, per-codec controls and selectable notification actions need separate work. |
 | [ShareX 21.0.0](https://getsharex.com/changelog#v21.0.0) | 54 | Cutout and comparison ran. Shape styles, marker numbering and toolbar customization have finer settings here. |
 | [ShareX 20.2.0](https://getsharex.com/changelog#v20.2.0) | 27 | Images, arrows, numbered marks and print routes exist. Legacy mode and insert-dialog choices are gaps. |

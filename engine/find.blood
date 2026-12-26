@@ -115,15 +115,17 @@ priv struct RankedCapture {
     hit: shatter.SearchHit
 }
 
+priv fn in_range(entry: shatter.SearchEntry, query: shatter.FindQuery) -> bool needs { std.sys.Clock } {
+    if query.first == std.i64.MIN && query.last == std.i64.MAX { return true }
+    let day = std.time.days_from_civil((std.time.local(entry.at) ?? std.time.utc(entry.at)).date)
+    day >= query.first && day <= query.last
+}
+
 priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str needs { std.sys.Clock } {
     let hits: Vec<RankedCapture> = []
     let entries = cache.entries.values_view()
     for i in 0..entries.len() {
-        if query.first != std.i64.MIN || query.last != std.i64.MAX {
-            let at = entries[i].at
-            let day = std.time.days_from_civil((std.time.local(at) ?? std.time.utc(at)).date)
-            if day < query.first || day > query.last { continue }
-        }
+        if !in_range(entries[i], query) { continue }
         if shatter.find_hit(entries[i], query) is .Some(hit) { hits.push(RankedCapture { index: i, hit }) }
     }
     hits.sort_by { a, b =>
@@ -133,7 +135,7 @@ priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str need
     let rows: Vec<str> = []
     for hit in hits {
         let entry = entries[hit.index]
-        let date = if query.terms.is_empty() && query.tags.is_empty() && query.apps.is_empty() && query.kinds.is_empty() {
+        let date = if query.terms.is_empty() && query.names.is_empty() && query.titles.is_empty() && query.tags.is_empty() && query.apps.is_empty() && query.kinds.is_empty() {
             std.time.format_civil(std.time.local(entry.at) ?? std.time.utc(entry.at), "%Y-%m-%d")
         } else { "" }
         rows.push(shatter.find_result(entry, query, hit.hit, date))
@@ -143,11 +145,11 @@ priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str need
     "{\"items\":$json,\"captures\":$json,\"count\":${rows.len()},\"unreadable\":${std.json.encode(cache.unreadable.items())}}"
 }
 
-priv fn search_records(folder: str, raw: str, limit: u64) -> str needs { World } {
+priv fn search_records(folder: str, raw: str, limit: u64, stats: bool = false) -> str needs { World } {
     if raw.len() > 1024 { return shatter.refuse("usage", "Use a shorter search.") }
     let now = std.sys.Clock.wall()
     let query = shatter.find_query(raw, std.time.days_from_civil((std.time.local(now) ?? std.time.utc(now)).date))
-    if query.terms.len() + query.apps.len() + query.kinds.len() + query.tags.len() > 32 {
+    if query.terms.len() + query.names.len() + query.titles.len() + query.apps.len() + query.kinds.len() + query.tags.len() > 32 {
         return shatter.refuse("usage", "Use up to 32 search words.")
     }
     Search.update { mut cache =>
@@ -161,8 +163,8 @@ priv fn search_records(folder: str, raw: str, limit: u64) -> str needs { World }
             } else {
                 for id in dirty.ids.items_view() { refresh_entry(mut cache, folder, id) }
             }
-            let answer = if limit == 0 { "" } else { ranked(cache, query, limit) }
-            if limit == 0 { return answer }
+            if limit == 0 { return "" }
+            let answer = if stats { history_stats(cache, query) } else { ranked(cache, query, limit) }
             let lock = try { state_lock()? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
             defer { std.sys.Fs.close(move lock) ?? () }
             if Search.generation() == dirty.generation { return answer }

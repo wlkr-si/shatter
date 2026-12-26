@@ -106,11 +106,55 @@ priv fn tag_capture(folder: str, id: str, request: str) -> str needs { World } f
     "{\"id\":\"$id\",\"tags\":${std.json.encode(tags)},\"changed\":${changed && !dry},\"dry\":$dry}"
 }
 
+priv fn increment_history(mut counts: Map<str, u64>, name: str) {
+    if name.is_empty() { return }
+    let total = counts.get(name) ?? 0
+    counts.insert(name.clone(), total + 1)
+}
+
+@derive(std.Json)
+priv struct HistoryCounts {
+    count: u64 = 0
+    edited: u64 = 0
+    unreadable: u64 = 0
+    by_kind: Map<str, u64> = Map.new()
+    by_source: Map<str, u64> = Map.new()
+    by_app: Map<str, u64> = Map.new()
+    by_tag: Map<str, u64> = Map.new()
+}
+
+priv fn history_stats(cache: Catalog, query: shatter.FindQuery) -> str needs { std.sys.Clock } {
+    let summary = HistoryCounts { unreadable: cache.unreadable.len() }
+    for entry in cache.entries.values_view() {
+        if !in_range(entry, query) || shatter.find_hit(entry, query).is_none() { continue }
+        let visible = entry.meta
+        let .Ok(item) = try std.json.decode<shatter.Capture>(visible) else {
+            summary.unreadable += 1
+            continue
+        }
+        summary.count += 1
+        if shatter.flag(visible, "edited") { summary.edited += 1 }
+        increment_history(mut summary.by_kind, item.kind)
+        increment_history(mut summary.by_source, item.source)
+        increment_history(mut summary.by_app, item.app)
+        for tag in item.tags { increment_history(mut summary.by_tag, tag) }
+    }
+    std.json.encode(summary)
+}
+
 priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoError } {
     let name = shatter.text(request, "ask")
     let captures = "${home()}/captures"
     let trash = "${home()}/trash"
     let folder = if name == "trash" || name == "restore" { trash.clone() } else { captures.clone() }
+    if name == "history.stats" {
+        for key in ["limit", "before", "original"] {
+            if !shatter.field(request, key).is_null() { return shatter.refuse("usage", "Stats take only an optional search query.") }
+        }
+        let query = shatter.field(request, "query")
+        if !query.is_null() && query.as_str().is_none() { return shatter.refuse("usage", "Give the search as text.") }
+        return search_records(captures, shatter.text(request, "query"), 1, true)
+    }
     if name == "history.search" && shatter.text(request, "query").trim().is_empty() { return shatter.refuse("usage", "Give a word or tag to search for.") }
     if name == "history.list" || name == "history.search" || name == "history" || name == "trash" { return records(folder, request)? }
     let lock = state_lock()?
@@ -130,7 +174,7 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
         "history.tag" => tag_capture(folder, id, request)?,
         "history.remove" => move_capture(captures, trash, id, dry)?,
         "restore" => move_capture(trash, captures, id, dry)?,
-        _ => shatter.refuse("usage", "Choose history list, search, show, tag or remove."),
+        _ => shatter.refuse("usage", "Choose history list, search, stats, show, tag or remove."),
     }
 }
 

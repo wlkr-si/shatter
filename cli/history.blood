@@ -27,6 +27,10 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let request = "{\"ask\":${shatter.quote(verb)},\"dry\":$dry}"
     let at: u64 = if name == "history" { 2 } else { 1 }
     match act {
+        "stats" => {
+            if args.len() == at + 1 && !args[at].starts_with("--") { request = shatter.put_text(request, "query", args[at]) }
+            else if args.len() != at { return usage("Use history stats [QUERY].") }
+        }
         "list" | "search" | "trash" => {
             if act == "search" {
                 if args.len() <= at { return usage("Give a search word.") }
@@ -65,7 +69,7 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put_text(request, "tag", args[3])
             request = shatter.put(request, "remove", "$remove")
         }
-        _ => return usage("Use history list, search, show, tag or remove."),
+        _ => return usage("Use history list, search, stats, show, tag or remove."),
     }
     ask(request)
 }

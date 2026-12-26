@@ -13,6 +13,7 @@ pub shareable extern service Apple {
     pub fn codec_worker(plan: [u8]) -> u8 = "shatter_codec_worker";
     pub fn index_guard() -> bool = "shatter_index_guard";
     pub fn development() -> bool = "shatter_development";
+    pub fn continuous_ns() -> u64 = "shatter_continuous_ns";
     pub fn installed() -> bool = "shatter_installed";
     pub fn peer_path(fd: i32, mut out: [u8]) -> u64 = "shatter_peer_path";
     pub fn finish_stage(root: i32, folder: u8, name: [u8], dev: u64, inode: u64, recover: bool) -> u8 = "shatter_finish_stage";

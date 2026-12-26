@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static char executable[PATH_MAX];
 
@@ -17,6 +18,10 @@ const char *ShatterExecutable(void) {
   static pthread_once_t once = PTHREAD_ONCE_INIT;
   pthread_once(&once, Resolve);
   return executable;
+}
+
+uint64_t shatter_continuous_ns(void) {
+  return clock_gettime_nsec_np(CLOCK_MONOTONIC);
 }
 
 bool shatter_installed(void) {

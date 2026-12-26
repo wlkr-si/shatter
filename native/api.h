@@ -16,6 +16,7 @@ void shatter_take(uint64_t reply, uint8_t *out, size_t length);
 uint8_t shatter_board_writer(void);
 uint8_t shatter_codec_worker(const uint8_t *bytes, size_t length);
 bool shatter_index_guard(void);
+uint64_t shatter_continuous_ns(void);
 bool shatter_installed(void);
 bool shatter_development(void);
 uint64_t shatter_peer_path(int32_t fd, uint8_t *out, size_t capacity);

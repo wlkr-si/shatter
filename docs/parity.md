@@ -194,18 +194,18 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Clear selection | Ran | After `window press layer-m1`, the Remove action and mark options were visible. `window key escape` hid both while leaving the rectangle in Layers. |
 | Smart padding | Ran | `edit latest pad` on a 300 × 200 graphic with 20/10/40/30 px margins gave 320 × 240 with 40 px on every side. |
 | Auto-grow canvas | Ran | `settings set auto_grow_canvas true`, then `edit latest add triangle --x -45 --y -20 --w 120 --h 120 --width 6 --shadow false` added 48 px left and 23 above. Undo restored the canvas. |
-| Draggable editor toolbar | Gap | No matching setting found in the checked schema. |
-| Compact layout | Gap | No matching setting found in the checked schema. |
-| Reset toolbar | Gap | No matching setting found in the checked schema. |
-| Custom grouping | Gap | No matching setting found in the checked schema. |
-| Secondary tool keys | Gap | No matching setting found in the checked schema. |
-| Right-click deletion preference | Gap | No matching setting found in the checked schema. |
-| Auto-fit window preference | Gap | No matching setting found in the checked schema. |
+| Draggable editor toolbar | Ran | In a 1120 × 760 editor, `shot --do 'drag 43 112 1064 366'` moved the grip from left to right. `settings get editor_edge` returned right. |
+| Compact layout | Ran | `shot --do 'press arrange-tools' --do 'press editor_compact' --do 'press dock-top'` put 24-point tools in one row. |
+| Reset toolbar | Ran | `press arrange-tools` then `press reset-tools` restored the left rail, full size and default Shapes group. |
+| Custom grouping | Ran | `press up-2` then `press join-1` in Arrange tools put Select and Arrow on the same button. `settings get editor_groups` returned a first group of `["select","arrow"]`. |
+| Secondary tool keys | Ran | `press key-arrow-1` then `key 9` in Shortcuts saved A and 9. `shot --page editor --do 'key 9' --tree` showed Arrow. |
+| Right-click deletion preference | Ran | `settings set editor_right_delete true` enabled one-click removal. With false, right-click opened a mark menu. |
+| Auto-fit window preference | Ran | `settings set editor_auto_fit true` then `shot --page editor --size 1120x760 --scale 1 --tree` fit the 1200 × 800 dashboard in 1536 × 946. Fit window gave the same size. |
 | Freehand arrowhead | Ran | `edit ID add pen --points '[[50,60],[130,30],[220,90]]' --heads end --radius 2`. Start and both also rendered. |
 | Arrow corner rounding | Ran | `edit ID add arrow --x 870 --y 160 --x2 900 --y2 335 --heads both --radius 9 --width 12`. |
 | Editable clone stamp | Ran | `edit ID add magnify --x 60 --y 250 --w 220 --h 90 --to '{"x":695,"y":185}' --zoom 1 --shadow false`. The source and copied patch had zero differing pixels on the dashboard. |
-| Legacy annotation accelerators | Gap | Only some actions have the corresponding shortcut or menu entry. See the [shortcut table](#legacy-shortcut-reference). |
-| Context menu parity | Gap | Only some actions have the corresponding shortcut or menu entry. See the [shortcut table](#legacy-shortcut-reference). |
+| Legacy annotation accelerators | Ran | On two arrows, `key end`, `key pageup`, `key pagedown` and `key home` moved m2 to back, front, back and front in successive editor shots. |
+| Context menu parity | Ran | `shot --page editor --do 'click 561 244 right' --do 'press menu-duplicate'` copied a bent arrow. A blank area offered picture actions. |
 | Flatten into source | Gap | Export a flattened copy. Originals stay intact. |
 | Rectangle | Ran | `edit latest apply examples/marks.json` → `m8` (x, y, w, h, width, radius). |
 | Ellipse | Ran | `edit latest apply examples/marks.json` → `m9` (x, y, w, h, width). |
@@ -370,7 +370,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Type masks | Out of scope | Shatter is a capture app. |
 | Triangle | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m5 drew an outlined, filled triangle. |
 | Custom shapes | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m6–m8 drew a six-sided polygon, star and closed freeform path. |
-| Rotate view | Gap | No equivalent editable paths or type masks. |
+| Rotate view | Ran | `shot --page editor --do 'key shift+r' --do 'press layer-m1'` turned the dashboard and handles clockwise. `edit latest show` stayed at revision 4 with the same coordinates. |
 | Levels | Ran | `effects apply FILE --effects '[{"kind":"levels","black-point":0.25,"white-point":0.75,"gamma":2}]' --out OUT.png`. The offscreen editor added Levels and exposed all three values. |
 | Curves | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Exposure | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
@@ -892,7 +892,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Very silent installer | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
 | Skip launch installer flag | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
 | Installer update flag | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
-| Remappable editor shortcuts | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Remappable editor shortcuts | Ran | In Shortcuts, `press key-arrow-0` then `key 8` replaced A and kept 9. `settings set editor_shortcuts '{"pen":["a"]}'` refused the clash with Arrow by name. |
 | Theme icon packs | Gap | No matching keys in the checked schema. Shatter targets macOS. |
 | Menu spacing | Gap | No matching keys in the checked schema. Shatter targets macOS. |
 | Sidebar spacing | Gap | No matching keys in the checked schema. Shatter targets macOS. |
@@ -908,10 +908,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | --- | --- | --- |
 | Press or Insert to begin | Ran | `overlay down 45 45` on a frozen file. No Insert key tested. |
 | Delete a mark | Ran | `edit ID remove m2` on the mark fixture. |
-| Shift+Delete all marks | Gap | `edit ID reset` also resets the document. There is no marks-only shortcut established here. |
+| Shift+Delete all marks | Ran | `shot --page editor --do 'key shift+delete'` took two arrows to zero. `key cmd+z` restored both together. |
 | Ctrl+C geometry | Ran | `overlay key cmd+c --pasteboard NAME` during a drag wrote `30 40 190 130` in points. After release use `overlay press geometry` or Shift-Command-C. |
 | Ctrl+V stamp or label | Pending | Named pasteboard reads and picture stamps ran. Test the editor's physical paste gesture with a disposable clipboard. |
-| Ctrl+D duplicate | Gap | Adding a new mark is possible. A dedicated duplicate operation was not found. |
+| Ctrl+D duplicate | Ran | `shot --page editor --do 'press layer-m1' --do 'key ctrl+d'` selected the new arrow m2 above m1. |
 | Ctrl+Z and Ctrl+Y history | Ran | `edit ID undo` and `edit ID redo` on the file document. |
 | Arrows to move | Ran | `overlay key right` nudged a file selection one point. Use `edit ID move MARK DX DY` for a mark. |
 | Ctrl+arrows lower corner | Ran | `overlay key down --control` grew the selection by one point. |
@@ -930,14 +930,14 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Alt-drag preset snap | Ran | After `overlay size save`, `overlay drag 400 422 490 500 --option` snapped to 740 × 290 at 400,422. |
 | Click to select a mark | Ran | In the installed editor, `window click` hit the rectangle's edge. The next drag moved the existing mark. |
 | Drag a selected mark | Ran | A 19 × 20 point virtual drag moved the existing rectangle from about (508, 177) to (537, 207) in image pixels. |
-| Right-click mark removal | Gap | `window key delete` removes a selected mark. The editor does not bind mark removal to right-click. |
+| Right-click mark removal | Ran | With `editor_right_delete` on, `shot --page editor --do 'click 558 221 right'` removed m2 and left m1. |
 | Escape or secondary click to dismiss | Ran | `overlay key escape` ended the offscreen session. A subsequent `overlay close` returned unchanged. |
 | Tab or middle click to toggle tools | Ran | `overlay key tab` switched Redact to Select. `overlay click 300 300 --button middle` restored Redact. During a quick drag Tab still switched release behavior. |
 | Space for all displays | Ran | `overlay key space` captured 1200 × 800 across two simulated displays on dashboard.png. |
 | Number for one display | Ran | `overlay key 1` captured 600 × 800 at x 0. Key 3 returned `not-found` on a two-display file. |
 | Tilde for active display | Ran | `overlay move 811 261` then `overlay key tilde` captured 600 × 800 at x 600 on a two-display file. |
 | Return or double click for several areas | Ran | Two offscreen selections joined on virtual Return into one 430 × 180 capture with the alpha mask retained. Physical double-click remains unchecked. |
-| Middle-button pan | Gap | A virtual middle-button drag moved the test marker zero pixels. The Pan tool and a primary drag moved the viewport. |
+| Middle-button pan | Ran | At 720 × 500 and 125%, `shot --do 'key cmd+=' --do 'drag 320 261 390 300 middle'` moved the arrow tip right by 51 points without changing tools. |
 | Ctrl-wheel anchored zoom | Ran | A virtual Control-wheel on the installed editor kept the test marker centered at (1517, 848) as it grew from 53 to 67 pixels. No physical wheel input was sent. |
 | Ctrl+plus to enlarge | Ran | The installed editor's `window key cmd+=` enlarged the image to 125%. |
 | Ctrl+minus to shrink | Ran | The installed editor accepted `window key cmd+-` and zoomed down. |
@@ -1125,12 +1125,12 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 20](https://x.com/ShareX/status/2072210469838864497) | Note | Milestone |
 | [Post 21](https://x.com/ShareX/status/2070997583984492789) | Ran | Foreground isolation via `cutout` |
 | [Post 22](https://x.com/ShareX/status/2069905786566770876) | Ran | Comparison via `compare` |
-| [Post 23](https://x.com/ShareX/status/2069111712028979210) | Gap | Reconfigure tools and shortcuts |
-| [Post 24](https://x.com/ShareX/status/2061155932155895879) | Gap | Temporarily hide toolbars |
+| [Post 23](https://x.com/ShareX/status/2069111712028979210) | Ran | `press up-2` reordered Arrow in Arrange tools. `press key-arrow-1` and `key 9` added a shortcut that worked on reopening. |
+| [Post 24](https://x.com/ShareX/status/2061155932155895879) | Ran | `shot --page editor --do 'key \'` hid the rail, action bar and inspector. `press show-tools` restored them. |
 | [Post 25](https://x.com/ShareX/status/2060915206973276617) | Pending | No rotation gesture was sent to the installed editor. This still needs an interactive check. |
 | [Post 26](https://x.com/ShareX/status/2057462804118995010) | Gap | Custom application accent |
 | [Post 27](https://x.com/ShareX/status/2051684934868234331) | Gap | Choose between editor generations |
-| [Post 28](https://x.com/ShareX/status/2051268896234029473) | Gap | Arrow selector and interactive center handle |
+| [Post 28](https://x.com/ShareX/status/2051268896234029473) | Ran | `press layer-m1`, `drag 614 297 561 244`, `press arrow-classic` and `press arrow-open` set a bend at (709,129) with endpoints fixed at (966,154) and (614,266). |
 | [Post 29](https://x.com/ShareX/status/2041953520706875831) | Ran | Platform glyph via `edit ID add emoji`. No Windows artwork. |
 | [Post 30](https://x.com/ShareX/status/1972233757844525370) | Ran | Spotlight via `overlay tool spotlight` |
 | [Post 31](https://x.com/ShareX/status/1954367725108609092) | Ran | `history folder examples --dry-run` found six and left history empty. `history progress` reported 12 of 32 during a second folder import. All 32 succeeded. |
@@ -1202,10 +1202,10 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Scroll interval | Ran | `--interval-ms 400` sampled once, twice and then three times after the delay. The third frame finished the file run. |
 | Ignored bottom edge setting | Ran | `stitch A B --ignore-bottom 35` excluded different footers and produced a pixel-exact 600 × 685 page. The same flag on `scroll start --file` gave 1200 × 765. |
 | Live preview panning | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
-| Toolbar lock | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Toolbar lock | Ran | `press editor_locked` in Arrange tools locked the top rail. `drag 19 116 440 732` left `editor_edge` at top. |
 | Insert picture below | Ran | `edit latest insert below skew.png` added a 480 × 340 image at (0,200) and grew a 300 × 200 canvas to 480 × 540. |
 | Insert picture to the right | Ran | `edit latest insert right margins.png` placed a 300 × 200 image at (480,0). Export gave 780 × 540. |
-| Font search | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Font search | Ran | `press fonts`, `type menl` and `press font-menlo` on text m3 saved Menlo. `edit latest show` returned that font. |
 | Step tail | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m10 pointed from (127,629) to (228,547). |
 | Gradient lettering | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m3 used three colors across the title and m4 shaded down the column. |
 | Sawtooth cut | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m9 removed 30 rows and drew a zigzag seam, leaving 1200 × 770. |

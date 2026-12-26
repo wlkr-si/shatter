@@ -93,6 +93,29 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     let op = shatter.text(request,"ask")
     let encode = op == "video.render" || op == "video.convert"
     let ext = if encode { std.text.lower(output_extension(out)) } else { "mp4" }
+    if op == "video.render" && shatter.flag(request,"lossless") {
+        let issue = shatter.film_copy_issue(doc,plan,request)
+        if !issue.is_empty() { return issue }
+        if ext != "mov" && ext != "mp4" { return shatter.refuse("usage","Choose a new MP4 or MOV file for a lossless export.") }
+        let folder = "${home()}/run/outbox/transfer-cuts-${std.sys.Clock.now()}"
+        if !dry { std.sys.Fs.create_dir_mode(folder,448)? }
+        defer { if !dry { std.sys.Fs.remove_tree(folder) ?? () } }
+        let stage = "$folder/output.$ext"
+        let options = "{\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)},\"spans\":${std.json.encode(plan.spans)},\"dry\":$dry,\"client\":$client}"
+        let whole = plan.spans.len() == 1 && plan.spans[0].from == 0.0 && plan.spans[0].to == source.duration
+        let result = if whole {
+            shatter.native.call("cut.join",shatter.put(options,"paths","[${shatter.quote(item.path)}]"))
+        } else { shatter.native.call("video.cut",options) }
+        if !shatter.text(result,"code").is_empty() { return result }
+        if !dry {
+            result = shatter.put(result,"bytes","${std.sys.Fs.lstat(stage)?.len}")
+            let refused = film_publish(item,stage,out,false,client)?
+            if !refused.is_empty() { return refused }
+        }
+        result = shatter.put_text(shatter.put_text(result,"path",out),"id",item.id)
+        result = shatter.put(result,"revision","$revision")
+        return shatter.put(result,"edited","${!doc.marks.is_empty()}")
+    }
     let encoding = if encode { shatter.film_encoding(request,source,ext) } else { "{}" }
     if !shatter.text(encoding,"code").is_empty() { return encoding }
     let limit = shatter.field(request,"max_bytes")
@@ -238,7 +261,7 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
     if op == "video.render" || convert {
         if shatter.text(request,"out").is_empty() { return shatter.refuse("usage","Give a new MP4 or MOV file with --out.") }
         for key in ["out","path","for","codec","quality","bitrate"] { allowed.push(key.clone()) }
-        let extra: Vec<str> = if convert { ["job","timeout","audio","preset","hardware","tone_map","two_pass"] } else { ["width","mute","max_duration","max_bytes","from","to"] }
+        let extra: Vec<str> = if convert { ["job","timeout","audio","preset","hardware","tone_map","two_pass"] } else { ["width","mute","max_duration","max_bytes","from","to","lossless"] }
         for key in extra { allowed.push(key.clone()) }
     } else {
         allowed.push("action")
@@ -257,7 +280,7 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
             let key = keys[i]
             if !allowed.contains(key) { return shatter.refuse("usage","Unknown video option $key.") }
             let valid = match key {
-                "zooms" | "mute" | "dry" => values[i].is_bool(),
+                "zooms" | "mute" | "dry" | "lossless" => values[i].is_bool(),
                 "job" => shatter.workflow_name(values[i].as_str() ?? ""),
                 "timeout" => (values[i].as_u64() ?? 0) > 0 && (values[i].as_u64() ?? 151) <= 150,
                 "audio" => (values[i].as_str() ?? "") == "none" || (values[i].as_str() ?? "") == "aac",

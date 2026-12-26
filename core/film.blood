@@ -450,3 +450,18 @@ pub fn film_encoding(request: str, source: FilmSource, ext: str) -> str {
     }
     put(put_text(options,"codec",codec),"bit_depth","$bits")
 }
+
+pub fn film_copy_issue(doc: EditDocument, plan: FilmPlan, request: str) -> str {
+    for key in ["for","codec","quality","bitrate","max_bytes","width","max_duration"] {
+        if !field(request,key).is_null() { return refuse("usage","Omit --${key.replace("_","-")} to keep the original samples with --lossless.") }
+    }
+    if flag(request,"mute") { return refuse("usage","Omit --mute to keep the original audio with --lossless.") }
+    for mark in doc.marks {
+        let kind = mark_text(mark,"kind")
+        if kind != "trim" && kind != "cut" {
+            return refuse("refused","The $kind edit needs rendering. Omit --lossless to include it.")
+        }
+    }
+    if plan.spans.is_empty() || plan.spans.len() > 128 { return refuse("refused","Keep 1 to 128 sections for a lossless export.") }
+    ""
+}

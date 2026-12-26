@@ -60,7 +60,7 @@ Choose **Sharing** for an H.264 MP4 that plays on most devices, **Editing** for 
 
 Use `video render latest --for sharing --out review.mp4` or `video convert clip.mov --for archiving --out archive.mp4`. Add `--dry-run` to see the choice first. For a smaller file, replace `--for sharing` with `--codec hevc --quality 55`. Quality runs from 0 to 100. A higher number keeps more detail. Choose `--bitrate` instead to target an average number of bits per second.
 
-For a cut without re-encoding, use `video trim input.mp4 --from 1 --to 3 --lossless --out part.mp4`. Check the reported start because it moves back to a keyframe. Use `video join first.mp4 second.mp4 --lossless --out both.mp4` to keep matching video and audio tracks in order. Use MOV for ProRes.
+For a cut without re-encoding, use `video trim input.mp4 --from 1 --to 3 --lossless --out part.mp4`. Check the reported start because it moves back to a keyframe. Use `video join first.mp4 second.mp4 --lossless --out both.mp4` to keep matching video and audio tracks in order. Use MOV for ProRes. To keep exact cuts from the editor, use `video render latest --lossless --out cuts.mov`. Every kept section must start on a keyframe. Omit `--lossless` if the edit needs drawing.
 
 ![Muted sample clip in the expanded player](pictures/player.png)
 

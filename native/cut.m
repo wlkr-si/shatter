@@ -468,14 +468,13 @@ static BOOL CopyContainer(NSArray<AVAssetTrack *> *tracks, AVFileType type, Shat
   return YES;
 }
 
-static NSDictionary *JoinPackets(NSDictionary *input, ShatterError error) {
+static NSDictionary *JoinPackets(NSDictionary *input, double until, ShatterError error) {
   AVFileType type = [[input[@"out"] pathExtension].lowercaseString isEqual:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
   AVMutableComposition *composition = [AVMutableComposition composition];
   NSMutableArray<AVMutableCompositionTrack *> *destinations = [NSMutableArray array];
   NSMutableArray *sources = [NSMutableArray array];
   NSArray<AVAssetTrack *> *first = nil;
   CMTime at = kCMTimeZero;
-  double until = VideoClock() + 120;
   double frames = 0;
   uint64_t bytes = 0;
   for (NSString *path in input[@"paths"]) @autoreleasepool {
@@ -541,23 +540,16 @@ static NSDictionary *JoinPackets(NSDictionary *input, ShatterError error) {
            @"duration":@(CMTimeGetSeconds(at)),@"audio_tracks":@(first.count-1)};
 }
 
-static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
-  AVURLAsset *movie = ShatterReadMovie(input, error);
-  if (!movie) return nil;
+static NSDictionary *CutRange(AVURLAsset *movie, NSArray *times, NSDictionary *input, double until, ShatterError error) {
   double duration = CMTimeGetSeconds(movie.duration);
   double from = [input[@"from"] doubleValue], to = [input[@"to"] ?: @(duration) doubleValue];
   if (!(0 <= from && from < to && to <= duration))
     return ShatterFail(error, @"usage", @"Choose start and end times inside the video, in seconds.");
-  NSArray *times = SyncTimes(movie, input, error);
-  if (!times) return nil;
   CMTime start = kCMTimeInvalid;
-  NSMutableArray *points = [NSMutableArray array];
   for (NSValue *value in times) {
     CMTime stamp = value.CMTimeValue;
-    if (list) [points addObject:@(CMTimeGetSeconds(stamp))];
     if (CMTimeGetSeconds(stamp) <= from && (!CMTIME_IS_VALID(start) || CMTimeCompare(stamp, start) > 0)) start = stamp;
   }
-  if (list) return @{@"duration":@(duration), @"keyframes":[points sortedArrayUsingSelector:@selector(compare:)]};
   if (!CMTIME_IS_VALID(start)) return ShatterFail(error, @"refused", @"Choose a start at or after the first keyframe.");
   NSMutableArray *video = [NSMutableArray array], *audio = [NSMutableArray array];
   for (AVAssetTrack *track in movie.tracks) {
@@ -571,7 +563,8 @@ static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
       return ShatterFail(error, @"refused", @"A discontinuous or retimed track needs a rendered trim.");
   }
   CMTime limit = to == duration ? movie.duration : CMTimeMakeWithSeconds(to, 600000);
-  double until = VideoClock() + 120;
+  if (input[@"spans"] && CMTimeGetSeconds(start) != from)
+    return ShatterFail(error, @"refused", @"Every kept section must start at a keyframe. Check video keyframes or omit --lossless.");
   CMTime end = CutEnd(movie, video.firstObject, start, limit, input, until, error);
   if (!CMTIME_IS_NUMERIC(end)) return nil;
   AVFileType type = [[input[@"out"] pathExtension].lowercaseString isEqual:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
@@ -585,9 +578,48 @@ static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
       return ShatterFail(error, @"refused", @"The cut would lose an audio track. Try a different container.");
     end = CMTimeAdd(start, output.duration);
   }
+  if (input[@"spans"] && fabs(CMTimeGetSeconds(end) - to) > .000001)
+    return ShatterFail(error, @"refused", @"This end needs other frames to decode. Move it to a keyframe or omit --lossless.");
   return @{@"from":@(CMTimeGetSeconds(start)), @"to":@(CMTimeGetSeconds(end)), @"requested_from":@(from),
            @"duration":@(CMTimeGetSeconds(CMTimeSubtract(end, start))), @"audio_tracks":@(audio.count),
            @"changed":@((BOOL)!dry), @"dry":@(dry), @"lossless":@YES};
+}
+
+static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
+  double until = VideoClock() + 120;
+  AVURLAsset *movie = ShatterReadMovie(input, error);
+  if (!movie) return nil;
+  NSArray *times = SyncTimes(movie, input, error);
+  if (!times) return nil;
+  if (list) {
+    NSMutableArray *points = [NSMutableArray array];
+    for (NSValue *value in times) [points addObject:@(CMTimeGetSeconds(value.CMTimeValue))];
+    return @{@"duration":@(CMTimeGetSeconds(movie.duration)), @"keyframes":[points sortedArrayUsingSelector:@selector(compare:)]};
+  }
+  NSArray *spans = input[@"spans"];
+  if (!spans) return CutRange(movie,times,input,until,error);
+  NSMutableArray *paths = [NSMutableArray array];
+  NSString *out = input[@"out"];
+  double duration = 0;
+  NSDictionary *result = nil;
+  for (NSDictionary *span in spans) @autoreleasepool {
+    NSMutableDictionary *part = input.mutableCopy;
+    part[@"from"] = span[@"from"];
+    part[@"to"] = span[@"to"];
+    if (spans.count > 1)
+      part[@"out"] = [out.stringByDeletingLastPathComponent stringByAppendingPathComponent:
+          [NSString stringWithFormat:@"%lu.%@",(unsigned long)paths.count,out.pathExtension]];
+    result = CutRange(movie,times,part,until,error);
+    if (!result) return nil;
+    duration += [result[@"duration"] doubleValue];
+    [paths addObject:part[@"out"]];
+  }
+  if (spans.count == 1) return result;
+  if ([input[@"dry"] boolValue]) return @{@"dry":@YES,@"changed":@NO,@"lossless":@YES,
+      @"clips":@(paths.count),@"duration":@(duration),@"audio_tracks":@(AudioCount(movie))};
+  NSMutableDictionary *join = input.mutableCopy;
+  join[@"paths"] = paths;
+  return JoinPackets(join,until,error);
 }
 
 static NSDictionary *AppleExport(NSDictionary *input, NSMutableDictionary *job, double until, ShatterError error) {
@@ -861,7 +893,7 @@ static NSDictionary *Tags(NSDictionary *input, ShatterError error) {
 
 void ShatterOpenCut(void) {
   jobs = [NSMutableDictionary dictionary];
-  ShatterRegister(@"cut.join", ^NSDictionary *(NSDictionary *input, ShatterError error) { return JoinPackets(input,error); });
+  ShatterRegister(@"cut.join", ^NSDictionary *(NSDictionary *input, ShatterError error) { return JoinPackets(input,VideoClock()+120,error); });
   ShatterRegister(@"video.keyframes", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Cut(input, YES, error); });
   ShatterRegister(@"video.cut", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Cut(input, NO, error); });
   ShatterRegister(@"cut.convert", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Convert(input, error); });

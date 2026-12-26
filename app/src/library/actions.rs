@@ -32,10 +32,10 @@ impl Window {
                 self.run(
                     move || {
                         let v = ask(json!({"ask":"history.show","id":id}))?;
-                        if v["kind"] == "video" {
-                            return ask(json!({"ask":"clipboard.write","text":v["original"]}));
-                        }
                         let render = ask(json!({"ask":"render","id":id}))?;
+                        if v["kind"] == "video" {
+                            return ask(json!({"ask":"clipboard.write","text":render["path"]}));
+                        }
                         ask(json!({"ask":"clipboard.write","path":render["path"]}))
                     },
                     |s, _| s.notice = "Copied".into(),

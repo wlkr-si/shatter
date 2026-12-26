@@ -155,7 +155,7 @@ fn edit_picture(reply: &Value) -> Reply<(Pixels, Option<Pixels>)> {
     }
     doc["effects"] = json!([]);
     let path = line::temporary("png");
-    let rendered = ask(json!({"ask":"render","id":reply["id"],"if_revision":reply["revision"],"edit":doc,"out":path})).and_then(|v| read_picture(&v));
+    let rendered = ask(json!({"ask":"render","id":reply["id"],"if_revision":reply["revision"],"edit":doc,"original":true,"out":path})).and_then(|v| read_picture(&v));
     let _ = std::fs::remove_file(path);
     Ok((finished, Some(rendered?)))
 }

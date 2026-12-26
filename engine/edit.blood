@@ -135,7 +135,12 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     }
     let doc = if saved.is_empty() { shatter.EditDocument {} } else { shatter.edit_decode(saved)? }
     if render {
-        if preview { doc = shatter.edit_decode(std.json.encode(shatter.field(request, "edit")))? }
+        if preview {
+            if !shatter.flag(request, "original") && (!doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some()) {
+                return shatter.refuse("refused", "Render the saved edit or use render --edit with --original to replace it in a preview.")
+            }
+            doc = shatter.edit_decode(std.json.encode(shatter.field(request, "edit")))?
+        }
         prepare_edit(mut doc, mut history, item)?
         let problem = edit_assets(mut doc, dir, .Render)?
         if !problem.is_empty() { return problem }

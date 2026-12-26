@@ -127,7 +127,7 @@ priv fn effect_capture(id: str, added: Vec<Map<str, std.json.Value>>, out: str, 
     let target = if sheet { "${home()}/run/sheet-${std.sys.Clock.now()}.png" } else { out.clone() }
     let capture_id = shatter.quote(shatter.text(saved, "id"))
     let revision = std.json.encode(shatter.field(saved, "revision"))
-    let result = edit("{\"ask\":\"render\",\"id\":$capture_id,\"if_revision\":$revision,\"edit\":${std.json.encode(doc)},\"out\":${shatter.quote(target)},\"dry\":$dry}")
+    let result = edit("{\"ask\":\"render\",\"id\":$capture_id,\"if_revision\":$revision,\"original\":true,\"edit\":${std.json.encode(doc)},\"out\":${shatter.quote(target)},\"dry\":$dry}")
     if !sheet || !shatter.text(result, "error").is_empty() { return result }
     if dry { return shatter.put(result, "path", shatter.quote(out)) }
     defer { std.sys.Fs.remove(target) ?? () }

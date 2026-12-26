@@ -72,6 +72,11 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
         i += 1
     }
     while i < args.len() {
+        if args[i] == "--original" && args[0] == "render" {
+            request = shatter.put(request, "original", "true")
+            i += 1
+            continue
+        }
         if i + 1 == args.len() { return usage("Give ${args[i]} a value.") }
         let value = args[i + 1]
         match args[i] {
@@ -90,6 +95,9 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
             _ => return usage("Use --out PATH, --format FORMAT, --quality NUMBER or --edit JSON."),
         }
         i += 2
+    }
+    if shatter.flag(request, "original") && shatter.field(request, "edit").is_null() {
+        return usage("Give --original only with --edit to preview a replacement document.")
     }
     if args[0] == "export" && shatter.text(request, "out").is_empty() {
         return usage("Use shatter export ID --out NEW_FILE.")

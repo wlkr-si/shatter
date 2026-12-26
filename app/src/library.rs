@@ -205,7 +205,10 @@ impl Window {
                     .map(|meta| {
                         let dir = root.join(field(&meta, "id"));
                         let render = dir.join("render.png");
-                        let edited = dir.join("edit.json").is_file() && render.is_file();
+                        let edited = dir.join("edit.json").is_file();
+                        if edited && !render.is_file() && meta["kind"] != "video" {
+                            let _ = ask(json!({"ask":"render","id":meta["id"]}));
+                        }
                         let path = if edited { render } else { dir.join("thumb.jpg") };
                         let duration = if meta["kind"] == "video" {
                             let seconds = ask(json!({"ask":"video.info","path":meta["original"]}))
@@ -306,7 +309,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let app = field(v, "app");
     let drag_id = id.to_owned();
     let video = v["kind"] == "video";
-    let ext = if video { field(v, "original").rsplit('.').next().unwrap_or("mp4") } else { "png" };
+    let ext = if video { "mp4" } else { "png" };
     let filename = format!("{id}.{ext}");
     let mut tile = col()
         .key(format!("capture-{id}"))
@@ -326,9 +329,8 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .drag_out(move |_: &Window| {
             let capture = drag_id.clone();
             Some(DragItem::new().promise(&filename, move |destination| {
-                let op = if video { "history.show" } else { "render" };
-                let reply = ask(json!({"ask":op,"id":capture})).map_err(std::io::Error::other)?;
-                std::fs::copy(field(&reply, if video { "original" } else { "path" }), destination).map(|_| ())
+                let reply = ask(json!({"ask":"render","id":capture})).map_err(std::io::Error::other)?;
+                std::fs::copy(field(&reply, "path"), destination).map(|_| ())
             }))
         })
         .child(image(s, k, item, false).size(w - 6., (w - 6.) * 0.59));

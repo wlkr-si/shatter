@@ -18,6 +18,11 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     while i < args.len() {
         let option = args[i].clone()
+        if verb == "sheet" && (option == "--random" || option == "--shadow" || option == "--no-times" || option == "--header") {
+            request = shatter.put(request, option[2..].clone().replace("-", "_"), "true")
+            i += 1
+            continue
+        }
         if option == "--lossless" && verb == "webp" {
             request = shatter.put(request, "lossless", "true")
             i += 1

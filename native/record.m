@@ -344,21 +344,35 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
   int columns = sheet ? [input[@"columns"] ?: @4 intValue] : 1;
   int rows = sheet ? [input[@"rows"] ?: @3 intValue] : 1;
   int width = [input[@"width"] ?: (sheet ? @256 : @0) intValue];
-  if (columns < 1 || rows < 1 || columns > 12 || rows > 12 || width < (sheet ? 64 : 0) || width > 8192)
+  if (columns < 1 || rows < 1 || columns > 12 || rows > 12 || width < 0 || (sheet && width && width < 64) || width > 8192)
     return ShatterFail(error, @"usage", @"Use 1–12 rows and columns and tiles 64–8192 pixels wide.");
+  int gap = [input[@"gap"] intValue], margin = [input[@"margin"] intValue], border = [input[@"border"] intValue];
+  int caption = [input[@"no_times"] boolValue] ? 0 : 24, header = [input[@"header"] boolValue] ? 36 : 0;
+  NSArray *fractions = input[@"fractions"];
+  NSMutableArray *times = [NSMutableArray array];
+  if (gap < 0 || gap > 1024 || margin < 0 || margin > 1024 || border < 0 || border > 64 ||
+      (fractions && fractions.count != (NSUInteger)(columns * rows))) return ShatterFail(error, @"usage", @"Check the sheet layout.");
   if (width) frames.maximumSize = CGSizeMake(width, 8192);
   CGImageRef picture = NULL;
   CGContextRef ctx = NULL;
   int w = 0, h = 0, count = rows * columns;
+  BOOL dry = [input[@"dry"] boolValue];
   for (int i = 0; i < count; i++) {
-    double t = sheet ? duration * (i + .5) / count : at;
+    double t = sheet ? duration * (fractions ? [fractions[i] doubleValue] : (i + .5) / count) : at;
+    [times addObject:@(t)];
+  }
+  for (int i = 0; i < count; i++) {
+    double t = [times[i] doubleValue];
     CGImageRef frame = gif ? GIFImage(gif, GIFIndex(gif, t), error) : CopyFrame(frames, Seconds(t), error);
     if (gif && frame && width > 0 && CGImageGetWidth(frame) > (size_t)width) {
       size_t height = MAX(1, lround((double)CGImageGetHeight(frame) * width / CGImageGetWidth(frame)));
       CGContextRef scaled = Bitmap(NULL, width, height, 0);
       if (scaled) CGContextDrawImage(scaled, CGRectMake(0, 0, width, height), frame);
       CGImageRelease(frame);
-      if (!scaled) return ShatterFail(error, @"failed", @"Could not resize the GIF frame.");
+      if (!scaled) {
+        if (ctx) CGContextRelease(ctx);
+        return ShatterFail(error, @"failed", @"Could not resize the GIF frame.");
+      }
       frame = CGBitmapContextCreateImage(scaled);
       CGContextRelease(scaled);
     }
@@ -366,37 +380,72 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
       if (ctx) CGContextRelease(ctx);
       return nil;
     }
+    if (!sheet && dry) {
+      w = (int)CGImageGetWidth(frame);
+      h = (int)CGImageGetHeight(frame);
+      CGImageRelease(frame);
+      break;
+    }
     if (!sheet) {
       picture = frame;
       break;
     }
     if (!ctx) {
       w = (int)CGImageGetWidth(frame);
-      h = (int)CGImageGetHeight(frame) + 24;
-      if ((double)w * h * count > 32000000 || !(ctx = Bitmap(NULL, w * columns, h * rows, 0))) {
+      h = (int)CGImageGetHeight(frame);
+      int gridWidth = (w + 2 * border) * columns + gap * (columns - 1) + 2 * margin;
+      int gridHeight = (h + 2 * border + caption) * rows + gap * (rows - 1) + 2 * margin + header;
+      if ((double)gridWidth * gridHeight > 32000000 || (!dry && !(ctx = Bitmap(NULL, gridWidth, gridHeight, 0)))) {
         CGImageRelease(frame);
         return ShatterFail(error, @"refused", @"Choose fewer or smaller contact sheet tiles.");
       }
+      if (dry) {
+        w = gridWidth;
+        h = gridHeight;
+        CGImageRelease(frame);
+        break;
+      }
       CGContextSetRGBFillColor(ctx, .07, .08, .1, 1);
-      CGContextFillRect(ctx, CGRectMake(0, 0, w * columns, h * rows));
+      CGContextFillRect(ctx, CGRectMake(0, 0, gridWidth, gridHeight));
+      if (header) {
+        NSDictionary *info = gif ? GIFInfo(gif) : Info(movie);
+        NSString *summary = [NSString stringWithFormat:@"%@ × %@    %.2f s    %@    %.2f fps",
+                              info[@"w"], info[@"h"], duration, info[@"codec"], [info[@"fps"] doubleValue]];
+        if (gridWidth - 2 * margin < 210) summary = [NSString stringWithFormat:@"%@×%@", info[@"w"], info[@"h"]];
+        CGFloat size = MIN(13, (gridWidth - 2 * margin - 8) / (summary.length * 0.62));
+        Label(ctx, summary, margin + 4, gridHeight - margin - 22, size);
+      }
     }
-    int x = i % columns * w, y = (rows - 1 - i / columns) * h;
-    CGContextDrawImage(ctx, CGRectMake(x, y + 24, w, h - 24), frame);
-    Label(ctx, [NSString stringWithFormat:@"%02d:%05.2f", (int)t / 60, fmod(t, 60)], x + 6, y + 7, 10);
+    int x = margin + i % columns * (w + border * 2 + gap);
+    int y = margin + (rows - 1 - i / columns) * (h + border * 2 + caption + gap);
+    CGRect area = CGRectMake(x, y + caption, w + border * 2, h + border * 2);
+    CGContextSaveGState(ctx);
+    if ([input[@"shadow"] boolValue]) CGContextSetShadow(ctx, CGSizeMake(0, -2), 6);
+    if (border) {
+      CGContextSetRGBFillColor(ctx, .78, .8, .83, 1);
+      CGContextFillRect(ctx, area);
+      CGContextSetShadowWithColor(ctx, CGSizeZero, 0, NULL);
+    }
+    CGContextDrawImage(ctx, CGRectInset(area, border, border), frame);
+    CGContextRestoreGState(ctx);
+    if (caption) Label(ctx, [NSString stringWithFormat:@"%02d:%05.2f", (int)t / 60, fmod(t, 60)], x + 6, y + 7, 10);
     CGImageRelease(frame);
   }
+  if (dry) return @{@"path":out.path, @"w":@(w), @"h":@(h), @"dry":@YES, @"changed":@NO, @"times":times, @"frames":@(count)};
   if (ctx) {
     picture = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
   }
   if (!picture) return ShatterFail(error, @"failed", @"Could not make the picture.");
-  NSData *png = ShatterEncodeImage(picture, UTTypePNG, nil);
+  BOOL jpeg = [input[@"encoding"] isEqual:@"jpeg"];
+  NSData *data = ShatterEncodeImage(picture, jpeg ? UTTypeJPEG : UTTypePNG, jpeg ? (input[@"quality"] ?: @0.9) : nil);
   w = (int)CGImageGetWidth(picture);
   h = (int)CGImageGetHeight(picture);
   CGImageRelease(picture);
   NSError *cause = nil;
-  if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
-  return @{@"path":out.path, @"w":@(w), @"h":@(h), @"frames":@(count), @"changed":@YES};
+  if (!data) return ShatterFail(error, @"failed", @"Could not encode the picture.");
+  if (![data writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
+  return @{@"path":out.path, @"w":@(w), @"h":@(h), @"frames":@(count), @"times":times, @"changed":@YES, @"format":jpeg ? @"jpeg" : @"png"};
 }
 
 @interface ShatterWriter : NSObject

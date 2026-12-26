@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **959 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **962 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 402 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 412 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 113 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 377 | A useful behavior or option is missing or incomplete. |
+| Gap | 370 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -625,13 +625,16 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Frame by time | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
 | Frame width | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
 | Contact sheet grid | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
-| Random sampling | Gap | Frame and sheet exports are separate commands. |
-| Contact sheet margins | Gap | Frame and sheet exports are separate commands. |
-| Frame spacing | Gap | Frame and sheet exports are separate commands. |
-| Metadata header switch | Gap | Frame and sheet exports are separate commands. |
-| Timestamp switch | Gap | Frame and sheet exports are separate commands. |
-| Tile shadow | Gap | Frame and sheet exports are separate commands. |
-| Tile border | Gap | Frame and sheet exports are separate commands. |
+| Random sampling | Ran | `video sheet FILE --columns 3 --rows 2 --width 200 --margin 20 --gap 12 --header --border 1 --shadow --random --seed 42 --out grid.jpg --quality 90` made a 670 × 364 sheet. Seeded times matched the dry run. |
+| Contact sheet margins | Ran | `video sheet FILE --columns 3 --rows 2 --width 200 --margin 20 --gap 12 --header --border 1 --shadow --random --seed 42 --out grid.jpg --quality 90` made a 670 × 364 sheet. Seeded times matched the dry run. |
+| Frame spacing | Ran | `video sheet FILE --columns 3 --rows 2 --width 200 --margin 20 --gap 12 --header --border 1 --shadow --random --seed 42 --out grid.jpg --quality 90` made a 670 × 364 sheet. Seeded times matched the dry run. |
+| Metadata header switch | Ran | `video sheet FILE --columns 3 --rows 2 --width 200 --margin 20 --gap 12 --header --border 1 --shadow --random --seed 42 --out grid.jpg --quality 90` made a 670 × 364 sheet. Seeded times matched the dry run. |
+| Tile shadow | Ran | `video sheet FILE --columns 3 --rows 2 --width 200 --margin 20 --gap 12 --header --border 1 --shadow --random --seed 42 --out grid.jpg --quality 90` made a 670 × 364 sheet. Seeded times matched the dry run. |
+| Tile border | Ran | `video sheet FILE --columns 3 --rows 2 --width 200 --margin 20 --gap 12 --header --border 1 --shadow --random --seed 42 --out grid.jpg --quality 90` made a 670 × 364 sheet. Seeded times matched the dry run. |
+| JPEG sheet | Ran | `video sheet FILE --columns 3 --rows 2 --width 200 --margin 20 --gap 12 --header --border 1 --shadow --random --seed 42 --out grid.jpg --quality 90` made a 670 × 364 sheet. Seeded times matched the dry run. |
+| Timestamp switch | Ran | `video sheet three.gif --columns 3 --rows 1 --width 0 --margin 5 --gap 10 --no-times --out grid.png` made an 870 × 197 strip. |
+| Native frame width | Ran | `video sheet three.gif --columns 3 --rows 1 --width 0 --margin 5 --gap 10 --no-times --out grid.png` made an 870 × 197 strip. |
+| Single JPEG frame | Ran | `video frame FILE --at 0.5 --out still.jpg --quality 85` produced a 640 × 360 JPEG. |
 | Keep separate files switch | Gap | Frame and sheet exports are separate commands. |
 | Filename suffix | Gap | Frame and sheet exports are separate commands. |
 

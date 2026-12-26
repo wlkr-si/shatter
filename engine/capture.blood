@@ -212,9 +212,8 @@ pub fn published_still(reply: str) -> str needs { World } {
     let out = shatter.text(reply, "out")
     let id = shatter.text(reply, "id")
     if out.is_empty() || !shatter.capture_id(id) || !shatter.text(reply, "error").is_empty() { return reply.clone() }
-    try { record_saved(id, out, 0.9, reply)? } catch {
-        std.sys.IoError { kind, .. } => return shatter.put(file_error(kind), "id", shatter.quote(id))
-    }
+    let issue = record_saved(id, out, 0.9, reply)
+    if !issue.is_empty() { return issue }
     shatter.put(reply, "saved", shatter.quote(out))
 }
 
@@ -248,7 +247,8 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
             result = shatter.put(result, "out", shatter.quote(out))
             result = shatter.put(result, "format", shatter.field(export, "format").encode())
         } else {
-            record_saved(id, out, 0.9, export)?
+            let issue = record_saved(id, out, 0.9, export)
+            if !issue.is_empty() { return issue }
             result = shatter.put(result, "saved", shatter.quote(out))
         }
     }

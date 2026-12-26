@@ -20,17 +20,32 @@ priv fn same_stamp(a: str, b: str) -> bool {
     true
 }
 
-priv fn record_saved(id: str, out: str, quality: f64, output: str) needs { World } fails { std.sys.IoError } {
+priv fn record_saved(id: str, out: str, quality: f64, output: str) -> str needs { World } {
+    let issue = try { write_saved(id, out, quality, output)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    if issue.is_empty() { return "" }
+    let failure = shatter.refuse(shatter.text(issue, "code"), "The file was written but Shatter could not track it for later edits. ${shatter.text(issue, "error")}")
+    shatter.put(shatter.put_text(shatter.put_text(failure, "id", id), "path", out), "changed", "true")
+}
+
+priv fn write_saved(id: str, out: str, quality: f64, output: str) -> str needs { World } fails { std.sys.IoError } {
     let stamp = if shatter.video_path(out) { "null" } else { shatter.field(copy_stamp(out), "stamp").encode() }
+    if stamp == "null" && !shatter.video_path(out) { return shatter.refuse("failed", "Check access to the saved file.") }
     let format = shatter.quote(shatter.field(output, "format").as_str() ?? "png")
     let revision = shatter.field(output, "revision").as_u64() ?? 0
     let file = "{\"stamp\":$stamp,\"format\":$format,\"quality\":$quality,\"revision\":$revision}"
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let path = "${home()}/captures/$id/meta.json"
+    if !shatter.video_path(out) {
+        let stack = optional_document("${home()}/captures/$id/edit-history.json")?
+        if (shatter.field(stack, "revision").as_u64() ?? 0) != revision {
+            return shatter.refuse("conflict", "The edit changed while saving. Check this copy before sharing it.")
+        }
+    }
     let meta = shatter.put_text(read_json(path)?, "saved", out)
     std.sys.Fs.write_atomic(path, shatter.put(meta, "saved_file", file))?
     size_change(["captures/$id"])
+    ""
 }
 
 priv fn queue_copy(id: str, revision: u64, doc: str, saved: str) needs { World } fails { std.sys.IoError } {

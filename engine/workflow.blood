@@ -65,7 +65,8 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     if !shatter.text(result, "error").is_empty() { return result }
     if !dry {
         if staged { let _ = std.sys.Fs.copy_file_with(output, path, std.sys.CopyOptions { overwrite: .FailIfExists })? }
-        record_saved(id, path, quality, result)?
+        let issue = record_saved(id, path, quality, result)
+        if !issue.is_empty() { return issue }
     }
     shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
 }

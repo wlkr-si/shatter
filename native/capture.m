@@ -554,7 +554,7 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
       *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
       return NO;
     }
-    dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, MIN(left, window ? 5 : 2) * NSEC_PER_SEC);
+    dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, MIN(left, 2) * NSEC_PER_SEC);
     dispatch_group_t group = dispatch_group_create();
     NSMutableArray<ShatterFrame *> *frames = [NSMutableArray array];
     for (ShatterTile *tile in pending) {
@@ -589,15 +589,16 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
         return NO;
       }
       CGImageRef image = (__bridge CGImageRef)frame.image;
-      if (window) {
-        tile.failure = failure;
-        tile.pixels = image ? CGImageRetain(image) : NULL;
-        return YES;
-      }
-      if (image && !failure && (CGImageGetWidth(image) != (size_t)lround(tile.frame.size.width * tile.scale) ||
-                                CGImageGetHeight(image) != (size_t)lround(tile.frame.size.height * tile.scale)))
+      if (!window && image && !failure && (CGImageGetWidth(image) != (size_t)lround(tile.frame.size.width * tile.scale) ||
+                                           CGImageGetHeight(image) != (size_t)lround(tile.frame.size.height * tile.scale)))
         failure = ShatterRefusal(@"failed", @"The display changed size during capture. Try again.");
-      if (failure || !image || Empty(image)) {
+      BOOL empty = image && !failure && Empty(image);
+      if (window && image && !failure && (shadow || empty)) {
+        CGRect rect = tile.frame;
+        empty = !WindowBounds(image, &rect, tile.scale, shadow);
+        if (!empty) tile.frame = rect;
+      }
+      if (failure || !image || empty) {
         if (failure) tile.failure = failure;
         [retry addObject:tile];
       } else {
@@ -605,7 +606,7 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
       }
     }
     if (!retry.count) {
-      if (tried) {
+      if (tried && !window) {
         @synchronized (ShatterTile.class) {
           preferred = way;
           expires = NSProcessInfo.processInfo.systemUptime + 600;
@@ -622,7 +623,8 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
       return NO;
     }
   }
-  *error = ShatterRefusal(@"failed", @"macOS returned an empty picture of the display. Nothing was saved. Try again.");
+  *error = window ? ShatterRefusal(@"refused", @"Restore the window before capturing it. macOS returned an empty picture.") :
+      ShatterRefusal(@"failed", @"macOS returned an empty picture of the display. Nothing was saved. Try again.");
   return NO;
 }
 
@@ -695,17 +697,18 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   }
   BOOL cursor = !color && [(input[@"pointer"] ?: input[@"cursor"]) boolValue];
   BOOL shadow = window && [input[@"shadow"] boolValue];
-  if (!TakeTiles(tiles, cursor, shadow, color || window || freeze ? nil : meta, bounds, deadline, error)) return nil;
-  if (window && !WindowExists([meta[@"window"] unsignedIntValue], [meta[@"pid"] intValue])) {
-    return ShatterFail(error, @"not-found", @"The window closed during capture. Choose another ID from windows.");
-  }
-  if (window && !tiles.firstObject.pixels) {
-    *error = ScreenError(tiles.firstObject.failure);
-    if (![meta[@"onscreen"] boolValue] && ![(*error).domain isEqual:@"permission"]) {
-      *error = ShatterRefusal(@"refused", @"Restore the window before capturing it. macOS did not supply its pixels.");
+  BOOL taken = TakeTiles(tiles, cursor, shadow, color || window || freeze ? nil : meta, bounds, deadline, error);
+  if (window) {
+    if (!taken && ([(*error).domain isEqual:@"permission"] || [(*error).domain isEqual:@"refused"])) return nil;
+    if (!WindowExists([meta[@"window"] unsignedIntValue], [meta[@"pid"] intValue])) {
+      return ShatterFail(error, @"not-found", @"The window closed during capture. Choose another ID from windows.");
     }
-    return nil;
+    if (!taken && ![meta[@"onscreen"] boolValue]) {
+      return ShatterFail(error, @"refused", @"Restore the window before capturing it. macOS did not supply its pixels.");
+    }
+    bounds = tiles.firstObject.frame;
   }
+  if (!taken) return nil;
   CGImageRef image = Compose(tiles, bounds, scale, error);
   if (!image) return nil;
   if (color) {
@@ -714,10 +717,6 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
     return result;
   }
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-  if (window && (shadow || ![meta[@"onscreen"] boolValue]) && !WindowBounds(image, &bounds, scale, shadow)) {
-    CGImageRelease(image);
-    return ShatterFail(error, @"refused", @"Restore the window before capturing it. macOS returned an empty picture.");
-  }
   if (freeze) {
     return @{@"image":CFBridgingRelease(image), @"scale":@(scale), @"origin_x":@(bounds.origin.x), @"origin_y":@(bounds.origin.y)};
   }

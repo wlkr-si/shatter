@@ -501,6 +501,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
       }
       if (!(duration > 0 && at + duration <= 3600)) return ShatterFail(error, @"usage", @"Join up to one hour at a time.");
       CMTime last = kCMTimeInvalid;
+      id previous = nil;
       while (!dry) @autoreleasepool {
         if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
         while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
@@ -534,14 +535,12 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
           if (CVPixelBufferPoolCreatePixelBuffer(NULL,writer.pixels.pixelBufferPool,&buffer) != kCVReturnSuccess)
             return ShatterFail(error, @"failed", @"Try a smaller output.");
           [context render:image toCVPixelBuffer:buffer bounds:CGRectMake(0,0,w,h) colorSpace:space];
-          double length = sample ? CMTimeGetSeconds(CMSampleBufferGetDuration(sample)) : duration;
-          if (length > 0 && isfinite(length)) {
-            CMTime end = Seconds(at + MIN(duration,t+length));
-            if (!ShatterWriteFrame(writer.video,buffer,stamp,end,error)) {
-              if (!*error) *error = writer.file.error ?: ShatterRefusal(@"failed", @"Cannot write the frame.");
-              return nil;
-            }
-          } else if (![writer append:buffer time:stamp error:error]) return nil;
+          if (previous && !ShatterWriteFrame(writer.video,(__bridge CVPixelBufferRef)previous,last,stamp,error)) {
+            if (!*error) *error = writer.file.error ?: ShatterRefusal(@"failed", @"Cannot write the frame.");
+            return nil;
+          }
+          previous = CFBridgingRelease(buffer);
+          buffer = NULL;
           last = stamp;
         } @finally {
           if (buffer) CVPixelBufferRelease(buffer);
@@ -550,6 +549,10 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
         if (picture) break;
       }
       at += duration;
+      if (previous && !ShatterWriteFrame(writer.video,(__bridge CVPixelBufferRef)previous,last,Seconds(at),error)) {
+        if (!*error) *error = writer.file.error ?: ShatterRefusal(@"failed", @"Cannot write the last frame.");
+        return nil;
+      }
     }
     if (dry) return @{@"dry":@YES,@"changed":@NO,@"duration":@(at),@"w":@(w),@"h":@(h),@"audio_tracks":@0};
     if (![writer finish:Seconds(at) error:error]) return nil;

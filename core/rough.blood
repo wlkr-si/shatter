@@ -19,3 +19,120 @@ pub fn rough_names(description: str) -> Vec<str> {
     }
     names
 }
+
+pub struct RoughFiles {
+    pub dir: str
+    pub capture: str
+    pub movie: str
+    pub movie_id: str
+}
+
+pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
+    let RoughFiles { dir, capture, movie, movie_id } = fileset
+    let id = quote(capture)
+    let file = quote("$dir/sample.png")
+    let small = quote("$dir/small.png")
+    let video = quote(movie)
+    let out = quote("$dir/preview.png")
+    let folder = quote("$dir/tiles")
+    let watch = quote("$dir/drop")
+    let fields = match name {
+        "status" | "describe" | "skill" | "logs" | "settings.list" | "watch.list" | "workflow.list" |
+        "history.list" | "trash" | "edit.kinds" | "effects.list" | "effects.preset.list" |
+        "screen.permission" | "displays" | "windows" | "pointer" | "network" | "scroll.status" | "scroll.stop" |
+        "capture.status" | "capture.stop" | "text.languages" | "record.pause" | "record.resume" | "record.stop" |
+        "record.status" | "overlay.state" | "overlay.close" | "pin.list" | "sound.play" | "toast.state" |
+        "tray.state" | "keys.list" | "uploader.list" | "uploader.presets" | "share.history" |
+        "window.permission" | "window.status" | "window.tree" | "window.hide" => "{}",
+        "window.show" => r#"{"page":"library"}"#,
+        "window.key" => r#"{"value":"escape"}"#,
+        "window.click" | "window.double-click" => r#"{"value":"12 16"}"#,
+        "window.drag" => r#"{"value":"1 2 34 56"}"#,
+        "window.scroll" => r#"{"value":"-20"}"#,
+        "window.wait" | "window.type" | "window.press" => r#"{"value":"Library"}"#,
+        "window.inspect" => r#"{"id":1}"#,
+        "monitor" | "highlight" => r#"{"action":"status"}"#,
+        "keys.set" => r#"{"keys":{}}"#,
+        "keys.press" | "tray.press" => "{\"name\":\"region\",\"path\":$file}",
+        "toast.press" => r#"{"name":"close"}"#,
+        "settings.get" | "settings.set" => r#"{"key":"sound","value":false}"#,
+        "settings.apply" => r#"{"values":{"sound":false,"toast":false}}"#,
+        "watch.add" | "watch.remove" => "{\"folder\":$watch,\"workflow\":\"Rough\"}",
+        "workflow.set" | "workflow.check" => r#"{"name":"Rough","workflow":{"steps":[{"ask":"history.tag","tag":"rough"}]}}"#,
+        "workflow.show" | "workflow.remove" | "workflow.allow" => r#"{"name":"Rough"}"#,
+        "workflow.run" => "{\"id\":$id,\"name\":\"Rough\"}",
+        "trash.empty" => r#"{"older":1}"#,
+        "history.search" => r#"{"query":"rough"}"#,
+        "history.tag" => "{\"id\":$id,\"tag\":\"rough\"}",
+        "history.show" | "restore" | "history.remove" | "edit.show" | "edit.redo" | "edit.undo" |
+        "edit.reset" | "system.share" => "{\"id\":$id}",
+        "edit.add" => "{\"id\":$id,\"mark\":{\"kind\":\"step\",\"x\":16,\"y\":20,\"n\":2}}",
+        "edit.move" | "edit.set" | "edit.order" | "edit.remove" => "{\"id\":$id,\"mark_id\":\"m1\",\"dx\":1,\"dy\":2,\"index\":0,\"mark\":{\"x\":42}}",
+        "edit.crop" => "{\"id\":$id,\"crop\":{\"x\":0,\"y\":0,\"w\":80,\"h\":80}}",
+        "edit.apply" => "{\"id\":$id,\"edit\":{\"version\":1,\"marks\":[]}}",
+        "render" | "export" => "{\"id\":$id,\"out\":$out}",
+        "effect.add" => "{\"id\":$id,\"effects\":[{\"kind\":\"border\",\"size\":2}]}",
+        "effects.preset.save" | "effects.preset.show" => r#"{"name":"Rough","effects":[{"kind":"border","size":2}]}"#,
+        "effects.preview" | "effects.apply" => "{\"path\":$small,\"out\":$out,\"effects\":[{\"kind\":\"border\",\"size\":2}]}",
+        "image.info" | "file.metadata" | "file.hash" | "import" | "toast.open" | "overlay.open" => "{\"path\":$file}",
+        "image.convert" | "image.thumb" | "image.beautify" | "image.cutout" | "effects.sheet" |
+        "toast.show" | "pin.shot" | "prepare" => "{\"path\":$small,\"out\":$out}",
+        "image.clone" => "{\"path\":$file,\"x\":1,\"y\":1,\"w\":20,\"h\":30,\"x2\":50,\"y2\":50,\"out\":$out}",
+        "image.icon" => "{\"path\":$small,\"out\":${quote("$dir/test.ico")}}",
+        "image.combine" => "{\"paths\":[$small,$small],\"out\":$out}",
+        "image.compare" => "{\"left\":$small,\"right\":$small}",
+        "image.split" => "{\"path\":$small,\"folder\":$folder,\"rows\":2,\"columns\":2}",
+        "image.resize" => "{\"paths\":[$file],\"folder\":$folder,\"max\":128}",
+        "index" => "{\"folder\":$watch}",
+        "color" => r#"{"x":0}"#,
+        "color.convert" | "color.copy" => "{\"path\":$file,\"x\":1,\"y\":1}",
+        "ruler" => r#"{"x":1,"y":2,"x2":5,"y2":8}"#,
+        "copy.path" | "copy.folder" | "open" | "print" | "reveal" => "{\"path\":$file,\"pasteboard\":\"rough\"}",
+        "clipboard.read" | "clipboard.view" | "clipboard.write" => r#"{"pasteboard":"si.wlkr.shatter.rough","text":"rough"}"#,
+        "pin.open" => "{\"path\":$small,\"hidden\":true}",
+        "pin.close" | "pin.set" => r#"{"id":"missing","hidden":true}"#,
+        "overlay.act" => r#"{"action":"move","x":1,"y":1}"#,
+        "shot" | "record.shot" | "overlay.shot" | "toast.shot" | "tray.shot" | "window.shot" => "{\"out\":$out}",
+        "name.preview" | "save" => "{\"pattern\":\"rough\",\"id\":$id,\"folder\":$watch}",
+        "look" | "text.read" | "codes.read" => "{\"path\":$small}",
+        "codes.make" => "{\"text\":\"rough\",\"out\":$out}",
+        "wait" => "{\"path\":$small,\"until\":\"rough\",\"timeout\":1}",
+        "since" => "{\"id\":$id,\"from\":$file}",
+        "capture" => "{\"kind\":\"region\",\"x\":0,\"y\":0,\"w\":32,\"h\":32,\"from\":$file,\"save\":false,\"copy\":false}",
+        "scroll.start" => r#"{"x":0,"y":0,"w":64,"h":64}"#,
+        "stitch" => "{\"files\":[$small,$small]}",
+        "system.open" => "{\"path\":$file,\"action\":\"import\"}",
+        "system.link" => r#"{"url":"shatter://window/library"}"#,
+        "record.start" => r#"{"source":"sample","duration":1,"controls":false,"fps":4}"#,
+        "record.export" => "{\"id\":${quote(movie_id)},\"out\":${quote("$dir/export.mp4")}}",
+        "video.info" => "{\"path\":$video}",
+        "video.sample" => "{\"out\":${quote("$dir/sample.mp4")},\"duration\":1,\"fps\":4}",
+        "video.frame" | "video.sheet" => "{\"path\":$video,\"out\":$out,\"width\":128}",
+        "video.trim" => "{\"path\":$video,\"out\":${quote("$dir/trim.mp4")},\"from\":0,\"to\":0.25}",
+        "video.gif" => "{\"path\":$video,\"out\":${quote("$dir/preview.gif")},\"width\":96}",
+        "backup.check" | "backup.restore" => "{\"path\":${quote("$dir/library.tar")}}",
+        "backup.make" => "{\"out\":${quote("$dir/another.tar")}}",
+        "share" => "{\"id\":$id,\"uploader\":\"rough\"}",
+        "share.browse" => r#"{"id":"rough"}"#,
+        "share.fetch" => "{\"input_path\":${quote("$dir/location.txt")},\"name\":\"sample.png\",\"uploader\":\"rough\"}",
+        "share.folder" => "{\"folder\":$watch,\"uploader\":\"rough\"}",
+        "share.link" | "share.cancel" | "share.status" | "share.delete" => r#"{"id":"missing"}"#,
+        "uploader.import" => "{\"id\":\"second\",\"path\":${quote("$dir/loop.sxcu")}}",
+        "uploader.test" => "{\"path\":$file,\"id\":\"rough\"}",
+        "uploader.set" | "uploader.show" | "uploader.remove" | "uploader.restore" => r#"{"id":"rough"}"#,
+        _ => return "",
+    }
+    let request = put(put(fields, "ask", quote(name)), "dry", "true")
+    if row == 0 { return request }
+    if row == 1 {
+        for key in ["tag","query","text","value","name","pattern"] {
+            if field(request, key).is_str() { return put(request, key, quote("  snow 雪 / 💡  ")) }
+        }
+        if field(request, "x").is_number() { return put(request, "x", "-1") }
+        return put(request, "limit", "0")
+    }
+    for key in ["id","path","name","x","value","key","out","folder","files","paths","source","query","page","values","keys","action","left","text"] {
+        if !field(request, key).is_null() { return put(request, key, "false") }
+    }
+    put(request, "limit", r#"["broken"]"#)
+}

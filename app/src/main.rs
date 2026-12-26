@@ -53,11 +53,11 @@ struct Window {
     capture_menu: bool,
     focused: bool,
     refresh_on_focus: bool,
+    opening: bool,
 }
 
 impl Window {
-    fn new(handle: AppHandle<Self>) -> Self {
-        let interactive = !rune::is_headless() || std::env::args().any(|arg| arg == "--realtime");
+    fn new(handle: AppHandle<Self>, page: &'static str, interactive: bool) -> Self {
         let worker = interactive.then(|| {
             library::watch(handle.clone());
             let (send, receive) = mpsc::channel::<Job>();
@@ -69,12 +69,22 @@ impl Window {
             (handle.clone(), send)
         });
         Self {
-            page: "Library",
+            page,
+            opening: interactive,
             library: library::Library::new(),
             editor: editor::Editor::new(),
             editor_watch: interactive.then(|| editor::watch(handle)),
             worker,
             ..Self::default()
+        }
+    }
+
+    fn show_when_loaded(&mut self) {
+        if self.opening && self.pending == 0 {
+            self.opening = false;
+            if let Some((handle, _)) = &self.worker {
+                handle.show();
+            }
         }
     }
 
@@ -128,6 +138,7 @@ impl Window {
                         let generation = s.editor_generation();
                         let loading = s.movie.is_none() && s.editor.loading();
                         done(s, result);
+                        s.show_when_loaded();
                         if page != s.page || generation != s.editor_generation() || version != s.library.version() || loading {
                             if rune::is_headless() {
                                 tx.instant();
@@ -183,7 +194,7 @@ impl Window {
         self.notice.clear();
         self.error = false;
         match page {
-            "Editor" => self.open_editor(),
+            "Editor" => self.enter_editor(),
             "Library" => self.library(),
             "Settings" => self.settings(),
             "Tools" => self.open_tools(),
@@ -203,6 +214,9 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match e.key {
         Key::Command(n @ '1'..='5') => {
+            if rune::is_headless() {
+                tx.instant();
+            }
             let page = PAGES[n as usize - '1' as usize];
             s.go(page);
             tx.focus_when_shown(format!("tab-{}", page.to_lowercase()), true);
@@ -363,6 +377,13 @@ fn main() {
     }
     rune::set_app_id("si.wlkr.shatter.window");
     tools::take_shot_args(&mut args);
+    let mut page = None;
+    args.retain(|arg| {
+        let Some(name) = arg.strip_prefix("--shatter-page=") else { return true };
+        page = PAGES.into_iter().chain(["Tools"]).find(|p| p.eq_ignore_ascii_case(name));
+        false
+    });
+    let interactive = !rune::is_headless() || args.iter().any(|arg| arg == "--realtime");
     if !rune::is_headless() {
         let path = line::home().join("run/window.sock");
         match line::connect("window.sock") {
@@ -395,11 +416,13 @@ fn main() {
             s.cache = Some(ImageCache::new(waker).with_default_limits(
                 rune::ImageLimits::new().with_max_source_side(65536).with_max_source_pixels(134217728).with_max_source_alloc(768 * 1024 * 1024),
             ));
-            s.start_library()
+            s.start_page();
+            s.show_when_loaded();
         }),
         ..AppSpec::without_init("Shatter", (1120., 760.), view)
     })
     .args(args)
+    .window_options(rune::WindowOptions::default().visible(!interactive))
     .on_key_capture(|s, event, tx| {
         if event.key == Key::Escape {
             if s.capture_menu || s.tools.menu {
@@ -431,5 +454,14 @@ fn main() {
         rune::CloseResponse::Close
     });
     let handle = app.handle();
-    app.init(move || Window::new(handle)).run();
+    if let Some(page) = page {
+        handle.update(move |_, tx| {
+            if page == "Tools" {
+                tx.focus_when_shown("tool-network", true);
+            } else {
+                tx.focus_when_shown(format!("tab-{}", page.to_lowercase()), false);
+            }
+        });
+    }
+    app.init(move || Window::new(handle, page.unwrap_or("Library"), interactive)).run();
 }

@@ -65,8 +65,8 @@ priv fn launch_window(program: str, move args: Vec<str>) -> std.sys.Output needs
     std.sys.Process.run_status(std.sys.Command { program: program.clone(), args, cwd: "/", stdout: .Capture, stderr: .MergeStdout, timeout_ns: 45_000_000_000 })?
 }
 
-priv fn open_behind(app: str) needs { World } fails { WindowError, std.sys.IoError } {
-    let result = launch_window("/usr/bin/open", ["-g", "-n", "--env", "RUNE_OPEN_INACTIVE=1", "--env", "SHATTER_HOME=${home()}", app.clone()])?
+priv fn open_behind(app: str, page: str) needs { World } fails { WindowError, std.sys.IoError } {
+    let result = launch_window("/usr/bin/open", ["-g", "-n", "--env", "RUNE_OPEN_INACTIVE=1", "--env", "SHATTER_HOME=${home()}", app.clone(), "--args", "--shatter-page=$page"])?
     if !(result.status is .Code { code: 0 }) { fail WindowError { why: "macOS could not open the Shatter window.", code: "failed" } }
 }
 
@@ -396,8 +396,7 @@ priv fn clear_way(path: str, replace: bool) needs { World } fails { WindowError 
     if !replace || !(kind is .File) { fail WindowError { why: "Choose another name or add --replace.", code: "conflict" } }
 }
 
-priv fn check_picture(door: str) needs { World } fails { WindowError } {
-    let state = screen(door)?
+priv fn check_picture(state: Screen) fails { WindowError } {
     if state.parts.any({ p => p.key == "private-clipboard" }) {
         fail WindowError { why: "Leave Clipboard before taking a picture.", code: "refused" }
     }
@@ -412,7 +411,7 @@ priv fn snap(door: str, path: str) -> Picture needs { World } fails { WindowErro
 }
 
 priv fn snap_open(door: str, path: str) -> Picture needs { World } fails { WindowError } {
-    check_picture(door)?
+    check_picture(screen(door)?)?
     scope {
         let work = fork { try snap(door, path) }
         for _try in 0..60u64 {
@@ -486,7 +485,7 @@ priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World
     let now = old.clone()
     if !now.open {
         if (try rune(window_door(), "quit", "{\"confirm\":true}")).is_ok() { gone_from(window_door()) }
-        if (try rune(window_door(), "hello", "{}")).is_err() { open_behind(app)? }
+        if (try rune(window_door(), "hello", "{}")).is_err() { open_behind(app, wanted)? }
         let until = std.sys.Clock.now() + 10_000_000_000
         while std.sys.Clock.now() < until {
             now = probe_window(until) ?? now.clone()
@@ -565,7 +564,6 @@ priv struct Shoot {
 
 priv fn actions(shot: Shoot) -> Vec<Step> fails { WindowError } {
     let steps: Vec<Step> = []
-    if !shot.page.is_empty() { steps.push(.Show { page: page_named(shot.page)? }) }
     for line in shot.steps { steps.push(Step.read(line)?) }
     if !shot.theme.is_empty() && shot.theme != "light" && shot.theme != "dark" { fail WindowError { why: "theme is light or dark, not '${shot.theme}'.", code: "usage" } }
     steps
@@ -578,6 +576,7 @@ priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World
     let stamp = std.sys.Clock.now() % 100_000_000_000
     let door = "$root/run/s$stamp"
     let args: Vec<str> = ["--inspect-socket", door.clone(), "--realtime", "--size", shot.size.clone(), "--scale", shot.scale.clone()]
+    if !shot.page.is_empty() { args.push("--shatter-page=${shot.page}") }
     if !shot.theme.is_empty() { args.append_move(["--theme", shot.theme.clone()]) }
     if !shot.pasteboard.is_empty() { args.append_move(["--tool-pasteboard", shot.pasteboard.clone()]) }
     scope {
@@ -598,8 +597,9 @@ priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs {
     }
     settle(door)?
     for step in steps { act(door, step, shot.agent)? }
-    let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { check_picture(door)?; snap(door, shot.path)? }
-    (picture, if shot.tree { seen(door)? } else { "" })
+    let state = screen(door)?
+    let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { check_picture(state)?; snap(door, shot.path)? }
+    (picture, if shot.tree { state.outline() } else { "" })
 }
 
 priv fn shared_captures() -> str needs { World } fails { std.sys.IoError } {
@@ -697,7 +697,7 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
                 pasteboard == "NSGeneralPboard" || pasteboard == "NSPasteboardNameGeneral") {
                 return shatter.refuse("usage", "Choose a private named pasteboard for an offscreen picture.")
             }
-            let shot = Shoot { path, page, pasteboard, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace, agent: shatter.flag(request, "agent") }
+            let shot = Shoot { path, page: if page.is_empty() { "" } else { page_named(page)? }, pasteboard, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace, agent: shatter.flag(request, "agent") }
             let actions = actions(shot)?
             if dry { return unchanged }
             let (pic, outline) = offscreen(shot, actions)?

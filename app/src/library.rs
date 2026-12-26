@@ -557,12 +557,15 @@ impl Window {
             }
         });
     }
-    pub fn start_library(&mut self) {
+    pub fn start_page(&mut self) {
         match ask(json!({"ask":"settings.list"})) {
             Ok(reply) => self.apply_preferences(reply),
             Err(why) => self.fail(why),
         }
-        self.load_library()
+        match self.page {
+            "Library" => self.load_library(),
+            page => self.show_page(page),
+        }
     }
     pub fn library(&mut self) {
         self.library_preferences();
@@ -579,7 +582,17 @@ impl Window {
             |s, result| s.library.shared = line::strings(&result, "ids").map(str::to_owned).collect(),
         )
     }
+    pub fn enter_editor(&mut self) {
+        if self.library.version() == 0 {
+            self.load_entries("Editor");
+        } else {
+            self.open_editor();
+        }
+    }
     pub fn search(&mut self) {
+        self.load_entries("Library");
+    }
+    fn load_entries(&mut self, page: &'static str) {
         let query = self.library.query.text.clone();
         let current = self.library.generation.clone();
         let generation = current.fetch_add(1, Ordering::Relaxed) + 1;
@@ -670,9 +683,12 @@ impl Window {
                     .collect())
             },
             move |s, items| {
-                if generation == s.library.generation.load(Ordering::Relaxed) && s.page == "Library" {
+                if generation == s.library.generation.load(Ordering::Relaxed) && s.page == page {
                     s.library.update(items, s.cache.as_ref());
                     s.library.displayed_query = query;
+                    if page == "Editor" {
+                        return s.open_editor();
+                    }
                     if s.library.submit_query.take().as_ref() == Some(&s.library.displayed_query)
                         && let Some(&i) = s.library.visible.first()
                     {

@@ -1,0 +1,62 @@
+namespace shatter
+
+pub fn index_format(req: str) -> str {
+    let format = field(req, "format")
+    if !format.is_null() { return format.as_str() ?? "" }
+    let out = std.text.lower(text(req, "out"))
+    if out.ends_with(".txt") { return "text" }
+    if out.ends_with(".html") { return "html" }
+    if out.ends_with(".xml") { return "xml" }
+    "json"
+}
+
+priv fn index_markup(name: str) -> str {
+    visible(name).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("\n", "&#10;").replace("\t", "&#9;")
+}
+
+pub fn index_source(items: Vec<str>, format: str, indent: u64, blank: bool, footer: str) -> str {
+    let output = match format {
+        "xml" => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<index>\n",
+        "html" => r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Folder index</title><style>body{font:16px system-ui;max-width:60rem;margin:4vw auto;padding:0 1rem;color-scheme:light dark}table{width:100%;border-collapse:collapse}th,td{padding:.6rem;text-align:left;border-bottom:1px solid #8886;overflow-wrap:anywhere}td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}footer{margin-top:1rem}</style><body><h1>Folder index</h1><table><thead><tr><th>Path</th><th>Bytes</th></tr></thead><tbody>"#,
+        "compact" => "[",
+        _ => "",
+    }
+    for row in items {
+        let name = text(row, "name")
+        let bytes = field(row, "bytes").encode()
+        let folder = flag(row, "folder")
+        if format == "compact" {
+            if output.len() > 1 { output.push(",") }
+            output.push("[${quote(name)},$bytes]")
+        } else if format == "xml" {
+            let tag = if folder { "folder" } else { "file" }
+            output.push("  <$tag path=\"${index_markup(name)}\" bytes=\"$bytes\"/>\n")
+        } else if format == "html" {
+            let label = index_markup(name)
+            let cell = if folder { "<strong>$label</strong>" } else { label }
+            output.push("<tr><td>$cell</td><td>$bytes</td></tr>\n")
+        } else {
+            let parts = name.split("/")
+            let last = parts.len() - (if folder { 2 } else { 1 })
+            for _ in 0..(last * indent) { output.push(" ") }
+            let label = visible(parts[last]).replace("\n", "\\n").replace("\t", "\\t")
+            output.push(label)
+            if folder { output.push("/") }
+            output.push("\t$bytes\n")
+            if blank && folder { output.push("\n") }
+        }
+        if output.len() > 4000000 { return "" }
+    }
+    if !footer.is_empty() {
+        if format == "xml" { output.push("  <footer>$footer</footer>\n") }
+        if format == "text" { output.push("\n$footer\n") }
+    }
+    if format == "xml" { output.push("</index>\n") }
+    if format == "compact" { output.push("]\n") }
+    if format == "html" {
+        output.push("</tbody></table>")
+        if !footer.is_empty() { output.push("<footer>$footer</footer>") }
+        output.push("</body></html>\n")
+    }
+    output
+}

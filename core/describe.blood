@@ -92,7 +92,7 @@ pub fn commands() -> Vec<Command> {
         entry("ruler X Y X2 Y2 [--scale N]", "ruler", "Measure pixel distance, clockwise angle, bounds and area", false),
         entry("inspect WINDOW_ID", "window.inspect", "Read a window's bounds, owner, display and state", false),
         entry("clipboard view [--pasteboard NAME]", "clipboard.view", "List clipboard formats without reading their contents", false),
-        entry("index DIR [--recursive|--depth N] [--folders|--folders-only] [--hidden-files] [--hidden-folders]", "index", "List relative paths and sizes. Depth 1 lists direct children, 0 scans all levels. Folder totals count only scanned files. Links are skipped", false),
+        entry("index DIR [--recursive|--depth N] [--folders|--folders-only] [--hidden-files] [--hidden-folders] [--format json|compact|text|html|xml] [--indent 0-8] [--blank-lines] [--footer] [--out FILE]", "index", "List relative paths and sizes. Depth 1 lists direct children, 0 scans all levels. Folder totals count only scanned files. Links are skipped. Preview or save to a new file.", true),
         entry("hash FILE [--check SHA256]", "file.hash", "Compute or check the SHA-256 digest of a file", false),
         entry("metadata FILE", "file.metadata", "Read file dates, size and embedded image properties", false),
         entry("network", "network", "Read received and sent byte counters for active interfaces", false),

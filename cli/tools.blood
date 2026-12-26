@@ -5,7 +5,12 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
     let i = start
     while i < args.len() {
         let key = args[i]
-        if (key == "--front" || key == "--pressed" || key == "--yes" || key == "--recursive" || key == "--folders" || key == "--folders-only" || key == "--hidden-files" || key == "--hidden-folders") && allowed.contains(key) {
+        let toggle = match key {
+            "--front" | "--pressed" | "--yes" | "--recursive" | "--folders" | "--folders-only" |
+            "--hidden-files" | "--hidden-folders" | "--footer" | "--blank-lines" => true,
+            _ => false,
+        }
+        if toggle && allowed.contains(key) {
             request = shatter.put(request, key[2..key.len()].clone().replace("-", "_"), "true")
             i += 1
             continue
@@ -81,7 +86,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "index" if args.len() >= 2 => {
             let input = "{\"ask\":\"index\",\"folder\":${shatter.quote(absolute(args[1]))},\"dry\":$dry}"
-            tool_flags(args, 2, input, ["--recursive","--depth","--folders","--folders-only","--hidden-files","--hidden-folders"])
+            tool_flags(args, 2, input, ["--recursive","--depth","--folders","--folders-only","--hidden-files","--hidden-folders","--footer","--blank-lines","--indent","--format","--out"])
         }
         "color" if args.len() >= 2 && args[1] == "copy" => {
             let input = "{\"ask\":\"color.copy\",\"dry\":$dry}"

@@ -13,6 +13,21 @@ static NSUInteger AudioCount(AVAsset *asset) {
   return count;
 }
 
+static NSDictionary *SampleFlags(CMSampleBufferRef sample) {
+  NSArray *flags = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+  return flags.firstObject;
+}
+
+static BOOL SyncPacket(CMSampleBufferRef sample) {
+  NSDictionary *flags = SampleFlags(sample);
+  return ![flags[(__bridge NSString *)kCMSampleAttachmentKey_NotSync] boolValue] &&
+         ![flags[(__bridge NSString *)kCMSampleAttachmentKey_PartialSync] boolValue] &&
+         ![flags[(__bridge NSString *)kCMSampleAttachmentKey_DependsOnOthers] boolValue] &&
+         ![flags[(__bridge NSString *)kCMSampleAttachmentKey_DoNotDisplay] boolValue];
+}
+
+static double VideoClock(void) { return NSProcessInfo.processInfo.systemUptime; }
+
 static NSArray<NSValue *> *SyncTimes(AVURLAsset *movie, NSDictionary *input, ShatterError error) {
   AVAssetTrack *track = nil;
   for (AVAssetTrack *item in movie.tracks) if ([item.mediaType isEqual:AVMediaTypeVideo]) { track = item; break; }
@@ -24,15 +39,14 @@ static NSArray<NSValue *> *SyncTimes(AVURLAsset *movie, NSDictionary *input, Sha
   [reader addOutput:packets];
   if (![reader startReading]) { *error = reader.error; return nil; }
   NSMutableArray *times = [NSMutableArray array];
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:30];
+  double until = VideoClock() + 30;
   for (;;) @autoreleasepool {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"Keyframe search canceled.");
-    if (until.timeIntervalSinceNow <= 0) return ShatterFail(error, @"timeout", @"Try a shorter video.");
+    if (VideoClock() >= until) return ShatterFail(error, @"timeout", @"Try a shorter video.");
     CMSampleBufferRef buffer = [packets copyNextSampleBuffer];
     if (!buffer) break;
-    NSArray *flags = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(buffer, false);
     CMTime stamp = CMSampleBufferGetOutputPresentationTimeStamp(buffer);
-    if (CMSampleBufferGetTotalSampleSize(buffer) && ![flags.firstObject[(__bridge NSString *)kCMSampleAttachmentKey_NotSync] boolValue] &&
+    if (CMSampleBufferGetTotalSampleSize(buffer) && SyncPacket(buffer) &&
         CMTIME_IS_NUMERIC(stamp) && stamp.value >= 0 && CMTimeCompare(stamp, movie.duration) < 0)
       [times addObject:[NSValue valueWithCMTime:stamp]];
     CFRelease(buffer);
@@ -60,16 +74,16 @@ static NSDictionary *Control(NSDictionary *input, BOOL cancel) {
   }
 }
 
-static BOOL Stopped(NSDictionary *input, NSMutableDictionary *job, NSDate *until, ShatterError error) {
+static BOOL Stopped(NSDictionary *input, NSMutableDictionary *job, double until, ShatterError error) {
   BOOL canceled = ShatterFilmClientGone(input);
   @synchronized (jobs) { canceled |= [job[@"canceled"] boolValue]; }
   if (canceled) *error = ShatterRefusal(@"refused", @"Conversion canceled.");
-  else if (until.timeIntervalSinceNow <= 0) *error = ShatterRefusal(@"timeout", @"The video took too long. Try a shorter clip.");
+  else if (VideoClock() >= until) *error = ShatterRefusal(@"timeout", @"The video took too long. Try a shorter clip.");
   else return NO;
   return YES;
 }
 
-static NSDictionary *WriteMovie(AVAssetExportSession *session, NSDictionary *input, NSMutableDictionary *job, NSDate *until, ShatterError error) {
+static NSDictionary *WriteMovie(AVAssetExportSession *session, NSDictionary *input, NSMutableDictionary *job, double until, ShatterError error) {
   AVMutableMetadataItem *tool = [AVMutableMetadataItem metadataItem];
   tool.identifier = AVMetadataCommonIdentifierSoftware;
   tool.value = @"Shatter";
@@ -86,6 +100,200 @@ static NSDictionary *WriteMovie(AVAssetExportSession *session, NSDictionary *inp
   return @{};
 }
 
+static AVAssetReaderTrackOutput *PacketOutput(AVAssetReader *reader, AVAssetTrack *track) {
+  AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+  output.alwaysCopiesSampleData = NO;
+  if (![reader canAddOutput:output]) return nil;
+  [reader addOutput:output];
+  return output;
+}
+
+static CMTime CutEnd(AVAsset *movie, AVAssetTrack *track, CMTime start, CMTime limit,
+                     NSDictionary *input, double until, ShatterError error) {
+  NSError *cause = nil;
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
+  AVAssetReaderTrackOutput *output = reader ? PacketOutput(reader, track) : nil;
+  if (!output || ![reader startReading]) {
+    ShatterFail(error, @"refused", @"Cannot read the video packets.");
+    return kCMTimeInvalid;
+  }
+  BOOL begun = NO, boundary = NO;
+  CMTime end = start;
+  while (!Stopped(input, nil, until, error)) @autoreleasepool {
+    CMSampleBufferRef sample = [output copyNextSampleBuffer];
+    if (!sample) break;
+    CMTime pts = CMSampleBufferGetOutputPresentationTimeStamp(sample);
+    BOOL data = CMSampleBufferGetTotalSampleSize(sample) > 0 && CMTIME_IS_NUMERIC(pts);
+    if (!begun && data && CMTimeCompare(pts, start) == 0) begun = SyncPacket(sample);
+    boundary = begun && data && CMTimeCompare(pts, limit) >= 0;
+    if (begun && data && !boundary && CMTimeCompare(pts, start) >= 0 &&
+        (CMSampleBufferGetNumSamples(sample) != 1 ||
+         [SampleFlags(sample)[(__bridge NSString *)kCMSampleAttachmentKey_DoNotDisplay] boolValue])) {
+      CFRelease(sample);
+      ShatterFail(error, @"refused", @"This cut needs hidden video packets. Use a rendered trim.");
+      break;
+    }
+    if (begun && data && !boundary && CMTimeCompare(pts, start) >= 0) {
+      CMTime duration = CMSampleBufferGetOutputDuration(sample);
+      if (CMTIME_IS_NUMERIC(duration)) end = CMTimeMaximum(end, CMTimeAdd(pts, duration));
+    }
+    CFRelease(sample);
+    if (boundary) break;
+  }
+  if (reader.status == AVAssetReaderStatusFailed && !*error)
+    *error = reader.error ?: ShatterRefusal(@"failed", @"Could not read the video packets.");
+  [reader cancelReading];
+  if (*error) return kCMTimeInvalid;
+  if (CMTimeCompare(end, start) <= 0) {
+    ShatterFail(error, @"refused", @"Choose a range containing a complete video frame.");
+    return kCMTimeInvalid;
+  }
+  return boundary ? CMTimeMinimum(end, limit) : limit;
+}
+
+static CMTime TrimmedTime(CMSampleBufferRef sample, CFStringRef key) {
+  CFTypeRef value = CMGetAttachment(sample, key, NULL);
+  return value && CFGetTypeID(value) == CFDictionaryGetTypeID() ? CMTimeMakeFromDictionary(value) : kCMTimeZero;
+}
+
+static BOOL AppendAudio(AVAssetWriterInput *input, CMSampleBufferRef sample, CMTime start, CMTime end, BOOL *wrote) {
+  CMItemCount count = CMSampleBufferGetNumSamples(sample);
+  CMItemCount first = -1, last = 0;
+  CMTime pts = CMSampleBufferGetOutputPresentationTimeStamp(sample);
+  CMTime head = TrimmedTime(sample, kCMSampleBufferAttachmentKey_TrimDurationAtStart);
+  CMTime tail = TrimmedTime(sample, kCMSampleBufferAttachmentKey_TrimDurationAtEnd);
+  if (CMTIME_IS_NUMERIC(head) && head.value > 0) {
+    start = CMTimeMaximum(start, pts);
+    pts = CMTimeSubtract(pts, head);
+  }
+  if (CMTIME_IS_NUMERIC(tail) && tail.value > 0) {
+    CMTime visibleEnd = CMTimeAdd(CMSampleBufferGetOutputPresentationTimeStamp(sample), CMSampleBufferGetOutputDuration(sample));
+    if (!CMTIME_IS_NUMERIC(visibleEnd)) return NO;
+    end = CMTimeMinimum(end, visibleEnd);
+  }
+  for (CMItemIndex i = 0; i < count; i++) {
+    CMSampleTimingInfo timing;
+    if (CMSampleBufferGetSampleTimingInfo(sample, i, &timing) != noErr || !CMTIME_IS_NUMERIC(timing.duration) ||
+        timing.duration.value <= 0 || !CMTIME_IS_NUMERIC(pts)) return NO;
+    CMTime next = CMTimeAdd(pts, timing.duration);
+    if (CMTimeCompare(pts, start) >= 0 && CMTimeCompare(next, end) <= 0) {
+      if (first < 0) first = i;
+      last = i + 1;
+    }
+    pts = next;
+  }
+  if (first < 0) return YES;
+  CMSampleBufferRef part = sample;
+  if (first != 0 || last != count) {
+    if (CMSampleBufferCopySampleBufferForRange(kCFAllocatorDefault, sample, CFRangeMake(first, last - first), &part) != noErr)
+      return NO;
+    CMRemoveAttachment(part, kCMSampleBufferAttachmentKey_TrimDurationAtStart);
+    CMRemoveAttachment(part, kCMSampleBufferAttachmentKey_TrimDurationAtEnd);
+  }
+  BOOL ok = [input appendSampleBuffer:part];
+  if (part != sample) CFRelease(part);
+  *wrote |= ok;
+  return ok;
+}
+
+static BOOL CopyCut(AVAsset *movie, NSArray<AVAssetTrack *> *tracks, AVFileType type, CMTime start, CMTime end,
+                    NSDictionary *input, double until, ShatterError error) {
+  NSError *cause = nil;
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
+  if (!reader) { *error = cause; return NO; }
+  NSURL *url = [NSURL fileURLWithPath:input[@"out"]];
+  AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:type error:&cause];
+  if (!writer) { *error = cause; return NO; }
+  writer.movieTimeScale = 600000;
+  NSMutableArray<AVAssetReaderTrackOutput *> *outputs = [NSMutableArray array];
+  NSMutableArray<AVAssetWriterInput *> *inputs = [NSMutableArray array];
+  NSMutableIndexSet *finished = [NSMutableIndexSet indexSet];
+  NSMutableIndexSet *written = [NSMutableIndexSet indexSet];
+  for (AVAssetTrack *track in tracks) {
+    AVAssetReaderTrackOutput *output = PacketOutput(reader, track);
+    CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
+    AVAssetWriterInput *target = format ? [AVAssetWriterInput assetWriterInputWithMediaType:track.mediaType outputSettings:nil sourceFormatHint:format] : nil;
+    if (!output || !target || ![writer canAddInput:target]) {
+      ShatterFail(error, @"refused", @"This container cannot keep the original tracks. Try MOV.");
+      return NO;
+    }
+    target.transform = track.preferredTransform;
+    if ([track.mediaType isEqual:AVMediaTypeVideo]) target.mediaTimeScale = track.naturalTimeScale;
+    [writer addInput:target];
+    [inputs addObject:target];
+    [outputs addObject:output];
+  }
+  if (![reader startReading] || ![writer startWriting]) {
+    *error = reader.error ?: writer.error ?: ShatterRefusal(@"failed", @"Could not start the lossless cut.");
+    return NO;
+  }
+  [writer startSessionAtSourceTime:start];
+  @try {
+    while (finished.count < inputs.count) @autoreleasepool {
+      if (Stopped(input, nil, until, error)) return NO;
+      if (writer.status != AVAssetWriterStatusWriting) { *error = writer.error; return NO; }
+      BOOL advanced = NO;
+      for (NSUInteger i = 0; i < inputs.count; i++) {
+        AVAssetWriterInput *target = inputs[i];
+        if ([finished containsIndex:i] || !target.readyForMoreMediaData) continue;
+        advanced = YES;
+        CMSampleBufferRef sample = [outputs[i] copyNextSampleBuffer];
+        if (!sample) {
+          if (reader.status == AVAssetReaderStatusFailed) { *error = reader.error; return NO; }
+          [target markAsFinished];
+          [finished addIndex:i];
+          continue;
+        }
+        CMTime pts = CMSampleBufferGetOutputPresentationTimeStamp(sample);
+        BOOL data = CMSampleBufferGetTotalSampleSize(sample) > 0 && CMTIME_IS_NUMERIC(pts);
+        BOOL wrote = [written containsIndex:i], ok = YES;
+        if (data && CMTimeCompare(pts, end) >= 0) {
+          [target markAsFinished];
+          [finished addIndex:i];
+        } else if (data && i > 0) {
+          ok = AppendAudio(target, sample, start, end, &wrote);
+        } else if (data && CMTimeCompare(pts, start) >= 0 && (wrote || (CMTimeCompare(pts, start) == 0 && SyncPacket(sample)))) {
+          ok = [target appendSampleBuffer:sample];
+          wrote = ok;
+        }
+        CFRelease(sample);
+        if (!ok) {
+          *error = writer.error ?: ShatterRefusal(@"refused", @"Could not keep the original packet timing.");
+          return NO;
+        }
+        if (wrote) [written addIndex:i];
+      }
+      if (!advanced) usleep(10000);
+    }
+    if (written.count != inputs.count) {
+      ShatterFail(error, @"refused", @"This range would lose a track. Choose a wider range.");
+      return NO;
+    }
+    [writer endSessionAtSourceTime:end];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+    while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
+      if (Stopped(input, nil, until, error)) return NO;
+    }
+    if (writer.status == AVAssetWriterStatusCompleted) return !Stopped(input, nil, until, error);
+    *error = writer.error ?: ShatterRefusal(@"failed", @"Could not finish the lossless cut.");
+    return NO;
+  } @finally {
+    [reader cancelReading];
+    if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
+  }
+}
+
+static BOOL SimpleCutTrack(AVAssetTrack *track) {
+  NSUInteger edits = 0;
+  for (AVAssetTrackSegment *segment in track.segments) {
+    if (segment.isEmpty) continue;
+    CMTimeMapping times = segment.timeMapping;
+    if (++edits > 1 || CMTimeCompare(times.source.duration, times.target.duration) != 0) return NO;
+  }
+  return YES;
+}
+
 static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
   AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
@@ -100,34 +308,41 @@ static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
   for (NSValue *value in times) {
     CMTime stamp = value.CMTimeValue;
     if (list) [points addObject:@(CMTimeGetSeconds(stamp))];
-    if (CMTimeGetSeconds(stamp) <= from) start = stamp;
+    if (CMTimeGetSeconds(stamp) <= from && (!CMTIME_IS_VALID(start) || CMTimeCompare(stamp, start) > 0)) start = stamp;
   }
-  if (list) return @{@"duration":@(duration), @"keyframes":points};
+  if (list) return @{@"duration":@(duration), @"keyframes":[points sortedArrayUsingSelector:@selector(compare:)]};
   if (!CMTIME_IS_VALID(start)) return ShatterFail(error, @"refused", @"Choose a start at or after the first keyframe.");
-  CMTime end = to == duration ? movie.duration : CMTimeMakeWithSeconds(to, 600000);
+  NSMutableArray *video = [NSMutableArray array], *audio = [NSMutableArray array];
+  for (AVAssetTrack *track in movie.tracks) {
+    if ([track.mediaType isEqual:AVMediaTypeVideo]) [video addObject:track];
+    if ([track.mediaType isEqual:AVMediaTypeAudio]) [audio addObject:track];
+  }
+  if (video.count != 1) return ShatterFail(error, @"refused", @"A lossless cut needs exactly one video track.");
+  NSArray *tracks = [video arrayByAddingObjectsFromArray:audio];
+  for (AVAssetTrack *track in tracks) {
+    if (!SimpleCutTrack(track))
+      return ShatterFail(error, @"refused", @"A discontinuous or retimed track needs a rendered trim.");
+  }
+  CMTime limit = to == duration ? movie.duration : CMTimeMakeWithSeconds(to, 600000);
+  double until = VideoClock() + 120;
+  CMTime end = CutEnd(movie, video.firstObject, start, limit, input, until, error);
+  if (!CMTIME_IS_NUMERIC(end)) return nil;
   AVFileType type = [[input[@"out"] pathExtension].lowercaseString isEqual:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
-  AVAssetExportSession *session = [AVAssetExportSession exportSessionWithAsset:movie presetName:AVAssetExportPresetPassthrough];
-  if (![session.supportedFileTypes containsObject:type])
-    return ShatterFail(error, @"refused", @"This container cannot keep the original tracks. Try MOV.");
-  session.outputURL = [NSURL fileURLWithPath:input[@"out"]];
-  session.outputFileType = type;
-  session.timeRange = CMTimeRangeFromTimeToTime(start, end);
   BOOL dry = [input[@"dry"] boolValue];
-  NSUInteger audio = AudioCount(movie);
-  if (!WriteMovie(session, input, nil, [NSDate dateWithTimeIntervalSinceNow:120], error)) return nil;
   if (!dry) {
-    AVURLAsset *output = ShatterReadMovie(@{@"path":session.outputURL.path}, error);
+    if (!CopyCut(movie, tracks, type, start, end, input, until, error)) return nil;
+    AVURLAsset *output = ShatterReadMovie(@{@"path":input[@"out"]}, error);
     if (!output) return nil;
-    if (AudioCount(output) != audio)
+    if (AudioCount(output) != audio.count)
       return ShatterFail(error, @"refused", @"The cut would lose an audio track. Try a different container.");
     end = CMTimeAdd(start, output.duration);
   }
   return @{@"from":@(CMTimeGetSeconds(start)), @"to":@(CMTimeGetSeconds(end)), @"requested_from":@(from),
-           @"duration":@(CMTimeGetSeconds(CMTimeSubtract(end, start))), @"audio_tracks":@(audio),
+           @"duration":@(CMTimeGetSeconds(CMTimeSubtract(end, start))), @"audio_tracks":@(audio.count),
            @"changed":@((BOOL)!dry), @"dry":@(dry), @"lossless":@YES};
 }
 
-static NSDictionary *AppleExport(NSDictionary *input, NSMutableDictionary *job, NSDate *until, ShatterError error) {
+static NSDictionary *AppleExport(NSDictionary *input, NSMutableDictionary *job, double until, ShatterError error) {
   AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
   NSString *codec = input[@"codec"];
@@ -142,7 +357,7 @@ static NSDictionary *AppleExport(NSDictionary *input, NSMutableDictionary *job, 
   return WriteMovie(session, input, job, until, error);
 }
 
-static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *job, NSDate *until, ShatterError error) {
+static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *job, double until, ShatterError error) {
   NSString *path = input[@"binary"];
   NSFileHandle *source = [NSFileHandle fileHandleForReadingAtPath:input[@"path"]];
   if (!source) return ShatterFail(error, @"not-found", @"Choose a readable local video.");
@@ -213,7 +428,7 @@ static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
     if (!dry) jobs[key] = job;
   }
   @try {
-    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:[input[@"timeout"] doubleValue]];
+    double until = VideoClock() + [input[@"timeout"] doubleValue];
     if (apple) {
       if (!AppleExport(input, job, until, error)) return nil;
     } else {
@@ -253,7 +468,7 @@ static NSDictionary *Tags(NSDictionary *input, ShatterError error) {
   }
   NSMutableArray *args = [@[@"-v", @"error", @"-show_entries", @"format_tags:stream_tags:stream=index", @"-of", @"json"] mutableCopy];
   [args addObjectsFromArray:FileInput(input)];
-  NSData *raw = RunTool(input, args, nil, [NSDate dateWithTimeIntervalSinceNow:15], error);
+  NSData *raw = RunTool(input, args, nil, VideoClock() + 15, error);
   if (!raw) return nil;
   NSDictionary *info = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
   if (![info isKindOfClass:NSDictionary.class]) return ShatterFail(error, @"failed", @"Could not read video tags.");

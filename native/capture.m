@@ -184,6 +184,285 @@ static void RegisterInventory(void) {
   });
 }
 
+@interface ShatterTile : NSObject
+@property(nonatomic) SCContentFilter *filter;
+@property(nonatomic) CGRect frame;
+@property(nonatomic) CGRect source;
+@property(nonatomic) CGFloat scale;
+@property(nonatomic) BOOL window;
+@property(nonatomic) NSError *failure;
+@property(nonatomic, strong) CGImageRef pixels __attribute__((NSObject));
+@end
+
+@implementation ShatterTile
+@end
+
+static void Take(ShatterTile *tile, BOOL cursor, BOOL shadow, dispatch_group_t group) {
+  dispatch_group_enter(group);
+  void (^finish)(CGImageRef, NSError *) = ^(CGImageRef image, NSError *failure) {
+    tile.pixels = image;
+    tile.failure = failure;
+    dispatch_group_leave(group);
+  };
+  NSInteger width = lround(tile.frame.size.width * tile.scale);
+  NSInteger height = lround(tile.frame.size.height * tile.scale);
+  if (@available(macOS 26.0, *)) {
+    SCScreenshotConfiguration *config = [SCScreenshotConfiguration new];
+    config.dynamicRange = SCScreenshotDynamicRangeSDR;
+    config.displayIntent = SCScreenshotDisplayIntentLocal;
+    config.showsCursor = cursor;
+    if (tile.window) {
+      config.ignoreShadows = !shadow;
+      config.ignoreClipping = YES;
+      config.includeChildWindows = NO;
+    } else {
+      config.sourceRect = tile.source;
+      config.width = width;
+      config.height = height;
+    }
+    [SCScreenshotManager captureScreenshotWithFilter:tile.filter configuration:config
+        completionHandler:^(SCScreenshotOutput *result, NSError *failure) {
+      finish(result.sdrImage, failure);
+    }];
+  } else {
+    SCStreamConfiguration *config = [SCStreamConfiguration new];
+    config.captureResolution = SCCaptureResolutionBest;
+    config.showsCursor = cursor;
+    config.scalesToFit = NO;
+    CGFloat margin = tile.window && shadow ? 64 * tile.scale : 0;
+    config.width = width + 2 * margin;
+    config.height = height + 2 * margin;
+    if (tile.window) {
+      config.ignoreShadowsSingleWindow = !shadow;
+      config.ignoreGlobalClipSingleWindow = YES;
+      config.shouldBeOpaque = NO;
+    } else {
+      config.sourceRect = tile.source;
+    }
+    [SCScreenshotManager captureImageWithFilter:tile.filter configuration:config completionHandler:finish];
+  }
+}
+
+static CGImageRef Compose(NSArray<ShatterTile *> *tiles, CGRect bounds, CGFloat scale, NSError **error) {
+  ShatterTile *first = tiles.firstObject;
+  if (tiles.count == 1 && (first.window || CGRectEqualToRect(first.frame, bounds))) {
+    return CGImageRetain(first.pixels);
+  }
+  CGColorSpaceRef space = CGImageGetColorSpace(first.pixels);
+  space = tiles.count == 1 && space ? CGColorSpaceRetain(space) : CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+  size_t w = lround(bounds.size.width * scale), h = lround(bounds.size.height * scale);
+  CGContextRef canvas = CGBitmapContextCreate(NULL, w, h, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(space);
+  if (!canvas) {
+    *error = ShatterRefusal(@"failed", @"Could not allocate a picture for all displays.");
+    return NULL;
+  }
+  CGContextSetInterpolationQuality(canvas, kCGInterpolationNone);
+  for (ShatterTile *tile in tiles) {
+    CGRect frame = tile.frame;
+    CGRect dest = CGRectMake((frame.origin.x - bounds.origin.x) * scale, (CGRectGetMaxY(bounds) - CGRectGetMaxY(frame)) * scale,
+                             frame.size.width * scale, frame.size.height * scale);
+    CGContextDrawImage(canvas, dest, tile.pixels);
+  }
+  CGImageRef pixels = CGBitmapContextCreateImage(canvas);
+  CGContextRelease(canvas);
+  return pixels;
+}
+
+static NSDictionary *Sample(CGImageRef pixels, CGPoint point, CGRect bounds, CGFloat scale, NSError **error) {
+  CGRect pixel = CGRectMake(floor((point.x - bounds.origin.x) * scale), floor((point.y - bounds.origin.y) * scale), 1, 1);
+  CGImageRef sample = CGImageCreateWithImageInRect(pixels, pixel);
+  uint8_t rgba[4] = {};
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef context = CGBitmapContextCreate(rgba, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+  CGColorSpaceRelease(space);
+  if (sample && context) CGContextDrawImage(context, CGRectMake(0, 0, 1, 1), sample);
+  CGImageRelease(sample);
+  CGContextRelease(context);
+  if (!rgba[3]) {
+    *error = ShatterRefusal(@"not-found", @"The point is outside the displays.");
+    return nil;
+  }
+  NSString *hex = [NSString stringWithFormat:@"#%02X%02X%02X", rgba[0], rgba[1], rgba[2]];
+  return @{@"x": @(point.x), @"y": @(point.y), @"display": @(At(point)), @"hex": hex, @"color": hex,
+           @"r": @(rgba[0]), @"g": @(rgba[1]), @"b": @(rgba[2])};
+}
+
+static BOOL WritePNG(CGImageRef pixels, NSString *out, NSError **error) {
+  NSMutableData *data = [NSMutableData data];
+  CGImageDestinationRef writer = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+  if (writer) CGImageDestinationAddImage(writer, pixels, NULL);
+  BOOL saved = writer && CGImageDestinationFinalize(writer);
+  if (writer) CFRelease(writer);
+  if (!saved) {
+    *error = ShatterRefusal(@"failed", @"Could not encode the capture as a PNG.");
+    return NO;
+  }
+  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
+    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new path for the capture.");
+    return NO;
+  }
+  return YES;
+}
+
+static NSDictionary *FrontWindow(CGRect bounds) {
+  for (NSDictionary *entry in WindowOrder()) {
+    if ([entry[(__bridge NSString *)kCGWindowLayer] integerValue] != 0) continue;
+    CGRect frame;
+    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)entry[(__bridge NSString *)kCGWindowBounds], &frame) ||
+        !CGRectIntersectsRect(bounds, frame)) continue;
+    pid_t pid = [entry[(__bridge NSString *)kCGWindowOwnerPID] intValue];
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (!app || pid == getpid() || [app.bundleIdentifier hasPrefix:@"si.wlkr.shatter."]) continue;
+    return @{@"app": app.localizedName ?: @"", @"bundle": app.bundleIdentifier ?: @"",
+             @"title": entry[(__bridge NSString *)kCGWindowName] ?: @"", @"window": entry[(__bridge NSString *)kCGWindowNumber]};
+  }
+  return @{};
+}
+
+static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, NSMutableDictionary *meta, NSError **error) {
+  for (SCWindow *window in content.windows) {
+    if (window.windowID != number || !Selectable(window)) continue;
+    ShatterTile *tile = [ShatterTile new];
+    tile.window = YES;
+    tile.filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+    tile.scale = MAX(1, tile.filter.pointPixelScale);
+    tile.frame = window.frame;
+    [meta addEntriesFromDictionary:WindowInfo(window)];
+    [meta removeObjectForKey:@"id"];
+    meta[@"window"] = @(number);
+    return tile;
+  }
+  *error = ShatterRefusal(@"not-found", @"That window is unavailable. Restore it or choose another ID from windows.");
+  return nil;
+}
+
+static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect *bounds, CGDirectDisplayID display, NSError **error) {
+  NSMutableArray *excluded = [NSMutableArray array];
+  for (SCRunningApplication *app in content.applications) {
+    if (Ours(app)) [excluded addObject:app];
+  }
+  NSMutableArray *tiles = [NSMutableArray array];
+  CGRect unionRect = CGRectNull;
+  for (SCDisplay *screen in content.displays) {
+    if (display && display != screen.displayID) continue;
+    CGRect frame = screen.frame;
+    CGRect part = CGRectIsNull(*bounds) ? frame : CGRectIntersection(*bounds, frame);
+    if (CGRectIsEmpty(part)) continue;
+    ShatterTile *tile = [ShatterTile new];
+    tile.filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:excluded exceptingWindows:@[]];
+    tile.scale = MAX(1, tile.filter.pointPixelScale);
+    tile.frame = part;
+    tile.source = CGRectOffset(part, -frame.origin.x, -frame.origin.y);
+    [tiles addObject:tile];
+    unionRect = CGRectUnion(unionRect, part);
+  }
+  if (!tiles.count) {
+    *error = ShatterRefusal(@"not-found", @"No display matches the requested ID or area. Check displays.");
+    return nil;
+  }
+  if (CGRectIsNull(*bounds)) *bounds = unionRect;
+  return tiles;
+}
+
+static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
+  NSString *out = input[@"out"] ?: input[@"path"];
+  if (!color && !out.length) {
+    *error = ShatterRefusal(@"usage", @"Give an output path for the capture.");
+    return nil;
+  }
+  NSString *kind = color ? @"color" : (input[@"kind"] ?: @"screen");
+  BOOL window = [kind isEqual:@"window"];
+  BOOL all = [kind isEqual:@"all"] || [input[@"all"] boolValue] || [input[@"display"] isEqual:@"all"];
+  CGDirectDisplayID display = 0;
+  CGRect bounds = CGRectNull;
+  CGPoint point = CGPointZero;
+  if (color) {
+    point = input[@"x"] && input[@"y"] ? CGPointMake([input[@"x"] doubleValue], [input[@"y"] doubleValue]) : Pointer();
+    display = At(point);
+    bounds = CGRectIntersection(CGDisplayBounds(display), CGRectMake(floor(point.x) - 8, floor(point.y) - 8, 17, 17));
+    if (!display || CGRectIsEmpty(bounds)) {
+      *error = ShatterRefusal(@"not-found", @"The point is outside the displays.");
+      return nil;
+    }
+  } else if ([kind isEqual:@"region"]) {
+    NSDictionary *rect = input[@"rect"] ?: input;
+    bounds = CGRectMake([rect[@"x"] doubleValue], [rect[@"y"] doubleValue], [rect[@"w"] doubleValue], [rect[@"h"] doubleValue]);
+    if (bounds.size.width < 1 || bounds.size.height < 1 || !rect[@"x"] || !rect[@"y"]) {
+      *error = ShatterRefusal(@"usage", @"Give the region in points as x, y, width and height.");
+      return nil;
+    }
+  } else if ([kind isEqual:@"screen"] || [kind isEqual:@"display"] || [kind isEqual:@"all"]) {
+    if (!all) display = [input[@"display"] intValue] ?: CGMainDisplayID();
+  } else if (!window) {
+    *error = ShatterRefusal(@"usage", @"Choose screen, window or region.");
+    return nil;
+  }
+  SCShareableContent *content = Content(window, error);
+  if (!content) return nil;
+  NSMutableDictionary *meta = [@{@"kind": kind, @"app": @"", @"bundle": @"", @"title": @""} mutableCopy];
+  NSArray<ShatterTile *> *tiles;
+  if (window) {
+    ShatterTile *tile = WindowTile(content, [(input[@"window"] ?: input[@"id"]) intValue], meta, error);
+    if (!tile) return nil;
+    tiles = @[tile];
+    bounds = tile.frame;
+  } else {
+    tiles = DisplayTiles(content, &bounds, display, error);
+    if (!tiles) return nil;
+    if (!display && tiles.count == 1) display = At(tiles.firstObject.frame.origin);
+    meta[@"display"] = @(display);
+  }
+  CGFloat scale = 1;
+  for (ShatterTile *tile in tiles) scale = MAX(scale, tile.scale);
+  if (bounds.size.width * bounds.size.height * scale * scale > 134217728) {
+    *error = ShatterRefusal(@"refused", @"Choose a smaller area or a single display.");
+    return nil;
+  }
+  BOOL cursor = !color && [(input[@"pointer"] ?: input[@"cursor"]) boolValue];
+  BOOL shadow = window && [input[@"shadow"] boolValue];
+  dispatch_group_t group = dispatch_group_create();
+  for (ShatterTile *tile in tiles) Take(tile, cursor, shadow, group);
+  if (!color && !window) [meta addEntriesFromDictionary:FrontWindow(bounds)];
+  if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
+    *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
+    return nil;
+  }
+  for (ShatterTile *tile in tiles) {
+    if (!tile.pixels) {
+      *error = ScreenError(tile.failure);
+      if (window && ![meta[@"onscreen"] boolValue] && ![(*error).domain isEqual:@"permission"]) {
+        *error = ShatterRefusal(@"refused", @"Restore the window before capturing it. macOS did not supply its pixels.");
+      }
+      return nil;
+    }
+  }
+  CGImageRef image = Compose(tiles, bounds, scale, error);
+  if (!image) return nil;
+  if (color) {
+    NSDictionary *result = Sample(image, point, bounds, scale, error);
+    CGImageRelease(image);
+    return result;
+  }
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  if (window && shadow) {
+    bounds.origin.x -= (w / scale - bounds.size.width) / 2;
+    bounds.origin.y -= (h / scale - bounds.size.height) / 2;
+  }
+  BOOL saved = WritePNG(image, out, error);
+  CGImageRelease(image);
+  if (!saved) return nil;
+  [meta addEntriesFromDictionary:@{@"path": out, @"out": out, @"changed": @YES, @"scale": @(scale), @"pointer": @(cursor),
+                                    @"shadow": @(shadow), @"x": @(bounds.origin.x), @"y": @(bounds.origin.y), @"w": @(w), @"h": @(h)}];
+  return meta;
+}
+
 void ShatterOpenCapture(void) {
   RegisterInventory();
+  ShatterRegister(@"screen.capture", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return Capture(input, NO, error);
+  });
+  ShatterRegister(@"screen.color", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return Capture(input, YES, error);
+  });
 }

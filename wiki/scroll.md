@@ -131,3 +131,41 @@ The 788 × 60,068 pixel page from 144 views matched exactly in both runs. It too
 A refused join retained 256 frames and rejected 257. Another refused join retained exactly 268,435,456 staged bytes. A larger sequence was refused before sampling. Discard removed both retained sets. A blank-gap sample drew the failed frame markers and Retry and Discard controls in an offscreen shot. A retry dry run reported three estimates and no change.
 
 The review ran on generated files. On the installed app, check a real page at 1× and 2× with lazy content, changing controls and momentum at both ends. Inspect the first and last rows, pan the preview and exercise Retry and Discard.
+
+## Recovering a partial page
+
+On 2026-12-26, [#80](https://github.com/wlkr-si/shatter/issues/80) reran both sets through the signed development resident, one join at a time. The first run left the default decision to the person. The rows marked Save with gaps include a partial save only after an explicit request. Exact pages keep the comparisons and masks described above.
+
+| Pages | Choice | Exact | Usable with a named gap | Refused | Wrong |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Original 49 | Ask | 43 | 0 | 6 | 0 |
+| Original 49 | Save with gaps | 43 | 6 | 0 | 0 |
+| Independent 41 | Ask | 34 | 0 | 7 | 0 |
+| Independent 41 | Save with gaps | 34 | 7 | 0 | 0 |
+
+Distinctive rows that agree across both views establish the distance while a picture loads or a video changes. Later clear views supply the shared pixels. A stationary control can cover parts of both views. The join checks competing distances again on the clear rows and only uses page rows with a clear source. If every view of part of the page is covered, the plan names the missing rows. A skipped blend must agree with its sharp neighbors in RGB.
+
+Compared with the independent review, all four lazy chats, both disappearing cookie bars, the collapsing header with a sidebar, the playing video, three more duplicate or delayed sequences and the blended views now match. Both forms and the floating video still hide pixels. The blank view, identical rows and two blends with unique content still lack a proven join. The six original gaps are unchanged. All 24 forward and reverse sequences from the example PNGs still matched.
+
+An extra map with a bar that appeared near the end kept all 394 columns. Its 1,643 visible rows matched and the bottom label named the 58 covered rows. Covered rows no longer count as evidence of a scrollbar.
+
+On each of the 13 refusals, `stitch` with `--partial gaps` returned the missing rows or frame pairs and a Library capture tagged `partial`. Its 69 retained stretches matched their known page rows or, across an unknown distance, the individual sections rebuilt from their input views. All 56 breaks contained a visible marker. The form at 1× had two breaks for rows 1638–1643 and 1667–1678. On a blank gap, `scroll retry --partial longest` kept frames 6–10 at 394 × 911. With `--partial separate`, all four captures had a part number and a title listing the missing joins.
+
+For a keyboard repair, use three 480 × 420 crops from the repeated-row page starting at rows 0, 157 and 364. Once `scroll status` reports two unresolved pairs, these commands nudge the first estimate, return it to 157, pick 207 for the next pair and confirm the result.
+
+```sh
+tools/dev scroll start --frame "$a" --frame "$b" --frame "$c" --interval-ms 60 --json
+tools/dev scroll status --json
+tools/dev scroll key down
+tools/dev scroll key up
+tools/dev scroll key return
+tools/dev scroll key right
+tools/dev scroll shot "$work/second-pair.png"
+tools/dev scroll key return --dry-run --json
+tools/dev scroll key return --json
+tools/dev compare "$work/first-784-rows.png" latest --json
+```
+
+The dry run returned offsets `[0,157,364]` and `changed:false`. The saved 480 × 784 picture matched all 376,320 pixels. Both pairs stayed marked as estimates and the Library tagged the result `estimated`. Going back one pair and returning preserved the second choice.
+
+The offscreen preview and commands used generated pictures. On the installed app, check the panel with a real trackpad drag, arrow keys, Return, all three save choices and Discard. Try slow loading pictures, a floating control and momentum at both display scales.

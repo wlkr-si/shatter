@@ -180,7 +180,7 @@ static void DrawSidebar(Frame frame, int top, int height, uint32_t *output, int 
   }
 }
 
-static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int dy) {
+static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int dy, NSRange left, NSRange right) {
   const uint32_t *a = one.bytes, *b = two.bytes;
   int w = (int)(one.length / sizeof(uint32_t)) / h;
   int first = -1, last = -1;
@@ -192,7 +192,8 @@ static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int d
       transitions += !flat;
       run = flat && Contrast(a[at], b[at]) ? run + 1 : 0;
       longest = MAX(longest, run);
-      streak = y + dy >= top && y + dy < h-bottom && Contrast(a[at + dy*w], b[at]) ? streak + 1 : 0;
+      BOOL clear = y+dy >= top && y+dy < h-bottom && !NSLocationInRange(y+dy,left) && !NSLocationInRange(y,right);
+      streak = clear && Contrast(a[at + dy*w], b[at]) ? streak + 1 : 0;
       residual = MAX(residual, streak);
     }
     if (transitions <= 24 && longest >= 4 && residual >= 6) {
@@ -250,7 +251,7 @@ static BOOL SharedDetail(const float *a, const float *b, int overlap) {
   return close;
 }
 
-static NSArray *UnchangedRows(NSData *one, NSData *two, int top, int rows) {
+static int DistinctShift(NSData *one, NSData *two, int top, int rows) {
   const float *a = (const float *)one.bytes + top*Columns;
   const float *b = (const float *)two.bytes + top*Columns;
   NSMutableDictionary<NSData *, NSNumber *> *positions = [NSMutableDictionary dictionary];
@@ -274,9 +275,15 @@ static NSArray *UnchangedRows(NSData *one, NSData *two, int top, int rows) {
     else if (dy != best) next = MAX(next, votes[dy]);
   }
   int overlap = rows - abs(best);
-  if (!best || votes[best] < MAX(12, 2*next+1) || overlap < MAX(32, rows/7)) return nil;
-  a += MAX(best, 0)*Columns;
-  b += MAX(-best, 0)*Columns;
+  return votes[best] >= MAX(12, 2*next+1) && overlap >= MAX(32, rows/7) ? best : 0;
+}
+
+static NSArray *UnchangedRows(NSData *one, NSData *two, int top, int rows) {
+  int best = DistinctShift(one, two, top, rows);
+  if (!best) return nil;
+  int overlap = rows - abs(best);
+  const float *a = (const float *)one.bytes + (top+MAX(best,0))*Columns;
+  const float *b = (const float *)two.bytes + (top+MAX(-best,0))*Columns;
   int bands = 0, changed = 0, run = 0, longest = 0;
   for (int y = 0; y < overlap; y++, a += Columns, b += Columns) {
     int differences = 0;
@@ -413,6 +420,35 @@ static BOOL CheckIntermediate(NSArray *files, NSUInteger middle, int w, int h, i
 static NSRange PinnedPatch(NSData *first, NSData *second, int top, int end, int dy, int inset) {
   if (!dy) return NSMakeRange(0,0);
   const float *a = first.bytes, *b = second.bytes;
+  NSRange fixed = NSMakeRange(0,0);
+  for (int side = 0; side < 2; side++) {
+    const float *here = side ? b : a, *away = side ? a : b;
+    int shift = side ? dy : -dy;
+    int start = top+MAX(0,-shift), limit = end-MAX(0,shift);
+    int begin = start, stable = 0, edges = 0;
+    for (int y = start; y <= limit; y++) {
+      if (y == limit || !Different(here+y*Columns,away+(y+shift)*Columns,.25,0)) {
+        int length = y-begin;
+        if (length > fixed.length && length >= 8 && length <= (end-top)/2 && stable >= 16 && edges >= 6)
+          fixed = NSMakeRange(begin,length);
+        begin = y+1;
+        stable = edges = 0;
+        continue;
+      }
+      if (y <= top+inset || y+1 >= end-inset) continue;
+      BOOL edge = NO;
+      for (int x = 0; x < Columns; x++) {
+        int at = y*Columns+x;
+        if (fabsf(a[at]-b[at]) > .25 || fabsf(here[at]-away[at+shift*Columns]) <= 8) continue;
+        stable++;
+        for (int k = -Columns; k <= Columns; k += Columns*2) {
+          float da = a[at]-a[at+k], db = b[at]-b[at+k];
+          if (fabsf(da) > 6 && fabsf(db) > 6 && da*db > 0) edge = YES;
+        }
+      }
+      edges += edge;
+    }
+  }
   int firstEdge[2] = {-1, -1};
   for (int y = top+inset+1; y < end-inset; y++) {
     int run[2] = {0, 0};
@@ -440,7 +476,7 @@ static NSRange PinnedPatch(NSData *first, NSData *second, int top, int end, int 
       }
     }
   }
-  return NSMakeRange(0,0);
+  return fixed;
 }
 
 static BOOL SamePatch(NSData *one, NSData *two, NSRange range) {
@@ -458,6 +494,19 @@ static BOOL SamePatch(NSData *one, NSData *two, NSRange range) {
     if (run >= Columns/8) return YES;
   }
   return NO;
+}
+
+static BOOL ClearMatch(NSData *one, NSData *two, int top, int end, NSRange first, NSRange second, int dy) {
+  const float *a = one.bytes, *b = two.bytes;
+  int detail = 0, clear = 0;
+  for (int y = top+MAX(0,-dy); y < end-MAX(0,dy); y++) {
+    if (NSLocationInRange(y+dy,first) || NSLocationInRange(y,second)) continue;
+    const float *row = b+y*Columns;
+    if (Different(a+(y+dy)*Columns,row,.25,0)) return NO;
+    if (y > top && Different(row,row-Columns,2,1)) detail++;
+    clear++;
+  }
+  return clear >= MAX(12,(end-top)/7) && detail >= 8;
 }
 
 static BOOL OnlyBlankOutside(NSData *one, NSData *two, NSData *three, int top, int end, int dy) {
@@ -515,7 +564,7 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     NSData *margin = Margin(current);
     if (strips.count) {
       leading = SameSide(current, reference.bytes, leading, ignored, NO, 0);
-      int bar = ScrollBar(margins.firstObject, margin, h, 0, ignored, 0);
+      int bar = ScrollBar(margins.firstObject, margin, h, 0, ignored, 0, NSMakeRange(0,0), NSMakeRange(0,0));
       trailing = SameSide(current, reference.bytes, trailing, ignored, YES, bar);
     }
     [margins addObject:margin];
@@ -643,11 +692,13 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     NSUInteger first = i;
     if (i && [pairs[i-1].firstObject[@"between"] boolValue]) { first--; dy += [pairs[first][0][@"dy"] intValue]; }
     if (!dy || [best[@"between"] boolValue]) continue;
-    int bar = ScrollBar(margins[first], margins[i+1], h, top, bottom, dy);
-    right = MAX(right, bar);
     if (distance > 0 || [best[@"masked"] boolValue]) {
       NSRange patch = PinnedPatch(strips[first], strips[i+1], top, h-bottom, dy, inset);
       if (patch.length) {
+        if (patches[first].length && NSIntersectionRange(patches[first],patch).length == 0) {
+          if (SamePatch(strips[first],strips[i+1],patches[first])) patch = patches[first];
+          else if ((int)patch.location+dy == patches[first].location && patch.length == patches[first].length) continue;
+        }
         patches[first] = patches[first].length ? NSUnionRange(patches[first], patch) : patch;
         patches[i+1] = patch;
       }
@@ -662,7 +713,38 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
       if (!band.length && SamePatch(strips[j], strips[i], other)) band = other;
       if (other.location == band.location && NSMaxRange(band) == h-bottom && other.length < band.length) band = other;
     }
+    patches[i] = band;
     [covered addObject:band.length ? @[@(band.location), @(NSMaxRange(band))] : @[]];
+  }
+  for (NSUInteger i = 0; i < pairs.count; i++) {
+    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
+    if (!patches[i].length && !patches[i+1].length) continue;
+    if (!pairs[i].count) {
+      int dy = DistinctShift(strips[i],strips[i+1],top+inset,rows);
+      if (dy && ClearMatch(strips[i],strips[i+1],top+inset,h-bottom-inset,patches[i],patches[i+1],dy))
+        pairs[i] = @[@{@"dy":@(dy), @"error":@0}];
+    }
+    if (pairs[i].count < 2 || [pairs[i][0][@"error"] doubleValue] == 0) continue;
+    NSMutableArray *clear = [NSMutableArray array];
+    for (NSDictionary *candidate in pairs[i]) {
+      int dy = [candidate[@"dy"] intValue];
+      if (ClearMatch(strips[i],strips[i+1],top+inset,h-bottom-inset,patches[i],patches[i+1],dy))
+        [clear addObject:@{@"dy":@(dy), @"error":@0}];
+    }
+    if (clear.count) pairs[i] = clear;
+  }
+  for (NSUInteger i = 0; i < pairs.count; i++) {
+    NSArray *pair = pairs[i];
+    NSDictionary *best = pair.firstObject;
+    double distance = [best[@"error"] doubleValue];
+    if (!best || [best[@"between"] boolValue] || distance > .18 || (pair.count > 1 && [pair[1][@"error"] doubleValue] <= distance*1.15)) continue;
+    int dy = [best[@"dy"] intValue];
+    NSUInteger prior = i;
+    if (i && [pairs[i-1].firstObject[@"between"] boolValue]) { prior--; dy += [pairs[prior][0][@"dy"] intValue]; }
+    if (dy) {
+      int bar = ScrollBar(margins[prior],margins[i+1],h,top,bottom,dy,patches[prior],patches[i+1]);
+      right = MAX(right,bar);
+    }
   }
   if (changingSidebar) pairs[0] = @[];
   leading = FixedWidth(first, top, bottom, 0, leading, pairs);
@@ -926,9 +1008,15 @@ static NSColor *FrameColor(NSString *state) {
   CGFloat w = MAX(1,[self.model[@"w"] doubleValue]);
   return MIN(1.25,(RepairWidth-80)/w);
 }
+- (NSUInteger)coveredFrame {
+  NSArray *bands = self.model[@"covered"];
+  for (NSUInteger frame = bands.count; frame; frame--)
+    if ([bands[frame-1] count] == 2) return frame;
+  return 0;
+}
 - (void)prepareDetail {
   NSArray *paths = self.model[@"paths"];
-  NSArray *frames = self.aligning ? self.model[@"failed_pairs"][self.pair] : @[@(paths.count)];
+  NSArray *frames = self.aligning ? self.model[@"failed_pairs"][self.pair] : @[@(self.coveredFrame)];
   NSMutableDictionary *images = [NSMutableDictionary dictionary];
   for (NSNumber *frame in frames) {
     if (!frame.unsignedIntegerValue || frame.unsignedIntegerValue > paths.count) continue;
@@ -938,6 +1026,12 @@ static NSColor *FrameColor(NSString *state) {
   }
   self.detail = images;
 }
+- (void)adjustPan {
+  CGFloat offset = self.pan-self.maxPan/2;
+  CGFloat extent = ([self.model[@"usable_height"] doubleValue]+labs(self.step))*self.scale;
+  self.maxPan = MAX(0,extent-NSHeight(RepairViewport(YES)));
+  self.pan = MIN(self.maxPan,MAX(0,self.maxPan/2+offset));
+}
 - (void)showPair {
   [self prepareDetail];
   self.invalidStep = NO;
@@ -945,13 +1039,14 @@ static NSColor *FrameColor(NSString *state) {
   self.buttons[1].title = self.pair+1 == self.steps.count ? @"Retry" : @"Next pair";
   self.buttons[10].enabled = self.pair > 0;
   self.buttons[6].enabled = self.buttons[7].enabled = self.choices.count > 1;
-  self.maxPan = MAX(0,([self.model[@"usable_height"] doubleValue]+labs(self.step))*self.scale-RepairViewport(self.aligning).size.height);
+  [self adjustPan];
   self.pan = self.maxPan/2;
   self.needsDisplay = YES;
 }
 - (void)setDistance:(NSInteger)step {
   NSInteger limit = [self.model[@"usable_height"] integerValue]-1;
   self.steps[self.pair] = @(MAX(-limit,MIN(limit,step)));
+  [self adjustPan];
   self.invalidStep = NO;
   self.stepField.stringValue = self.steps[self.pair].stringValue;
   self.needsDisplay = YES;
@@ -1018,7 +1113,10 @@ static NSColor *FrameColor(NSString *state) {
   NSScanner *scanner = [NSScanner scannerWithString:self.stepField.stringValue];
   NSInteger step, limit = [self.model[@"usable_height"] integerValue];
   self.invalidStep = ![scanner scanInteger:&step] || !scanner.isAtEnd || step <= -limit || step >= limit;
-  if (!self.invalidStep && self.aligning) self.steps[self.pair] = @(step);
+  if (!self.invalidStep && self.aligning) {
+    self.steps[self.pair] = @(step);
+    [self adjustPan];
+  }
   self.needsDisplay = YES;
 }
 - (void)update:(NSDictionary *)input {
@@ -1090,8 +1188,14 @@ static NSColor *FrameColor(NSString *state) {
   if (self.aligning) [self showPair];
   else if (self.repairing) {
     [self prepareDetail];
-    self.maxPan = MAX(0,[input[@"usable_height"] doubleValue]*self.scale-RepairViewport(self.aligning).size.height);
-    self.pan = self.maxPan;
+    CGFloat viewport = NSHeight(RepairViewport(NO));
+    self.maxPan = MAX(0,[input[@"usable_height"] doubleValue]*self.scale-viewport);
+    NSUInteger frame = self.coveredFrame;
+    if (frame) {
+      NSArray *band = input[@"covered"][frame-1];
+      CGFloat center = ([band[0] doubleValue]+[band[1] doubleValue])/2-[input[@"usable_top"] doubleValue];
+      self.pan = MIN(self.maxPan,MAX(0,center*self.scale-viewport/2));
+    }
   }
   self.needsDisplay = YES;
 }
@@ -1108,6 +1212,8 @@ static NSColor *FrameColor(NSString *state) {
   if (!self.aligning && [self.model[@"missing"] count] > 1)
     detail = [NSString stringWithFormat:@"%lu gaps   ·   %@", [self.model[@"missing"] count], self.model[@"missing"][0]];
   if (self.invalidStep) detail = [NSString stringWithFormat:@"Enter less than %@ px in either direction",self.model[@"usable_height"]];
+  if ([detail sizeWithAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]}].width > 360)
+    detail = [detail stringByReplacingOccurrencesOfString:@" covered in frames " withString:@" · Frames "];
   [self label:detail x:14 y:31 size:12 color:self.invalidStep || !self.aligning ? FrameColor(@"failed") : FrameColor(@"guessed")];
   NSRect viewport = RepairViewport(self.aligning);
   [NSGraphicsContext saveGraphicsState];
@@ -1122,7 +1228,7 @@ static NSColor *FrameColor(NSString *state) {
   if (self.dragging) origin = self.anchor;
   NSRect first = NSMakeRect(NSMidX(viewport)-w/2,origin,w,usable);
   for (NSUInteger i = 0; i < (self.aligning ? 2 : 1); i++) {
-    NSUInteger frame = self.aligning ? [numbers[i] unsignedIntegerValue] : paths.count;
+    NSUInteger frame = self.aligning ? [numbers[i] unsignedIntegerValue] : self.coveredFrame;
     if (!frame || frame > paths.count) continue;
     NSString *path = paths[frame-1];
     NSImage *image = self.detail[path] ?: self.pictures[path];

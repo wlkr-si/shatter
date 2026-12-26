@@ -482,15 +482,22 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>, client: 
         run.skipped = skip.clone()
         run.usable_height = shatter.field(plan, "usable_height").as_i64() ?? 0
         run.usable_top = shatter.field(plan, "usable_top").as_i64() ?? 0
-        run.covered = std.json.decode<Vec<Vec<i64>>>(shatter.field(plan, "covered").encode()) ?? []
+        let covered = std.json.decode<Vec<Vec<i64>>>(shatter.field(plan, "covered").encode()) ?? []
+        run.covered = []
         run.missing = std.json.decode<Vec<str>>(shatter.field(plan, "missing").encode()) ?? []
         run.partial = shatter.text(plan, "partial")
         run.ids = std.json.decode<Vec<str>>(shatter.field(result, "ids").encode()) ?? []
         run.frame_states = []
         let at: u64 = 0
         for i in 0..run.frames {
-            if skip.contains(i+1) { run.frame_states.push("skipped") }
-            else { run.frame_states.push(states[at].clone()); at += 1 }
+            if skip.contains(i+1) {
+                run.frame_states.push("skipped")
+                run.covered.push([])
+            } else {
+                run.frame_states.push(states[at].clone())
+                run.covered.push(covered.get(at) ?? [])
+                at += 1
+            }
         }
     }
     if run.state == "failed" && !run.failed_pairs.is_empty() && states.is_empty() {

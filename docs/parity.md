@@ -93,9 +93,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Live scroll | Ran | `scroll start --window ID` watched an independently scrolling fixture. `scroll status` reported 13 distinct frames from 13 samples. No scroll input was sent to macOS. |
 | Stop scroll | Ran | `scroll stop` added a final frame and joined 14 overlapping frames into 672 × 978. The initial frame was 672 × 432. No row match was ambiguous. |
 | Automatic scrolling | Access | `scroll start --window ID --auto` needs approval for control of another app. |
-| Join overlapping sections | Ran | `stitch A B --step 220 --out long.png` joined two 600 × 500 crops into 600 × 720. [Generated pages](../wiki/scroll.md) gave 43 exact automatic joins, including 720 × 60,000. Six more matched after `scroll retry` with a known distance. |
+| Join overlapping sections | Ran | `stitch A B --step 220 --out long.png` joined two 600 × 500 crops into 600 × 720. [Generated pages](../wiki/scroll.md) gave 43 exact automatic joins, including 720 × 60,000. Six more matched after `scroll retry` with a known distance. The independent set rose from 22 to 34 exact automatic joins out of 41. `stitch A B … --partial gaps` kept 69 stretches with 56 labeled breaks on all 13 incomplete pages across both sets. No wrong saves. |
 | Per-frame scrolling success colors | Ran | `scroll status` and `scroll shot FILE.png` showed joined, guessed and failed frame states from two generated scroll runs. |
-| Interactive scroll troubleshooting | Ran | Four generated frames failed at pairs 1–2 and 2–3. `scroll retry --skip 2 --out repaired.png` produced a pixel-exact 256 × 400 page from the kept frames and cleared them. |
+| Interactive scroll troubleshooting | Ran | Four generated frames failed at pairs 1–2 and 2–3. `scroll retry --skip 2 --out repaired.png` produced a pixel-exact 256 × 400 page from the kept frames and cleared them. `scroll key up`, `right` and `return` aligned two different steps. `compare` found 0 changed pixels out of 376,320. `scroll retry --partial longest` kept 394 × 911 and `--partial separate` returned four Library IDs. |
 
 ## After a capture and history
 

@@ -24,6 +24,7 @@ static NSError *ScreenError(NSError *error) {
   return error ?: ShatterRefusal(@"failed", @"ScreenCaptureKit did not return a picture.");
 }
 
+static _Atomic(bool) hideDesktopIcons;
 static SCShareableContent *snapshot;
 static dispatch_group_t loading;
 static NSTimeInterval updated;
@@ -35,7 +36,7 @@ static dispatch_group_t Refresh(void) {
     dispatch_group_t group = dispatch_group_create();
     dispatch_group_enter(group);
     loading = group;
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
         completionHandler:^(SCShareableContent *content, NSError *error) {
       @synchronized (SCShareableContent.class) {
         if (loading == group) {
@@ -418,11 +419,21 @@ static BOOL WindowExists(CGWindowID number, pid_t pid) {
   return windows.count && [windows.firstObject[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid;
 }
 
+NSArray<SCWindow *> *ShatterDesktopIcons(SCShareableContent *content, BOOL hide) {
+  if (!hide) return @[];
+  NSMutableArray *icons = [NSMutableArray array];
+  for (SCWindow *window in content.windows) {
+    if (window.windowLayer < 0 && [window.owningApplication.bundleIdentifier isEqual:@"com.apple.finder"]) [icons addObject:window];
+  }
+  return icons;
+}
+
 static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect *bounds, CGDirectDisplayID display, ShatterError error) {
   NSMutableArray *excluded = [NSMutableArray array];
   for (SCRunningApplication *app in content.applications) {
     if (Ours(app)) [excluded addObject:app];
   }
+  NSArray *icons = ShatterDesktopIcons(content, hideDesktopIcons);
   NSMutableArray *tiles = [NSMutableArray array];
   CGRect unionRect = CGRectNull;
   for (SCDisplay *screen in content.displays) {
@@ -431,7 +442,7 @@ static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect 
     CGRect part = CGRectIsNull(*bounds) ? frame : CGRectIntersection(*bounds, frame);
     if (CGRectIsEmpty(part)) continue;
     ShatterTile *tile = [ShatterTile new];
-    tile.filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:excluded exceptingWindows:@[]];
+    tile.filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:excluded exceptingWindows:icons];
     tile.scale = MAX(1, tile.filter.pointPixelScale);
     tile.display = screen.displayID;
     tile.displayFrame = frame;
@@ -520,7 +531,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
     *error = ShatterRefusal(@"usage", @"Choose screen, window or region.");
     return nil;
   }
-  SCShareableContent *content = Content(window || color, error);
+  SCShareableContent *content = Content(window || color || hideDesktopIcons, error);
   if (!content) return nil;
   NSMutableDictionary *meta = [@{@"kind": kind, @"app": @"", @"bundle": @"", @"title": @""} mutableCopy];
   NSArray<ShatterTile *> *tiles;
@@ -628,6 +639,10 @@ NSDictionary *ShatterFreeze(ShatterError error) {
 
 void ShatterOpenCapture(void) {
   RegisterInventory();
+  ShatterRegister(@"screen.desktop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    hideDesktopIcons = [input[@"hide"] boolValue];
+    return @{@"hide_desktop_icons":@(hideDesktopIcons)};
+  });
   ShatterRegister(@"screen.timer", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     double seconds = [input[@"seconds"] doubleValue];
     if (!Resident() || !isfinite(seconds) || seconds < 0 || seconds > 86400) {

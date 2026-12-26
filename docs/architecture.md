@@ -56,7 +56,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | File | Operations |
 | --- | --- |
 | `bench.m` | `bench.sample` |
-| `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
+| `capture.m` | `screen.desktop` `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.formats` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.write` |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
@@ -77,6 +77,8 @@ Rectangles for the screen are global points with the origin at the top left of t
 `secret.import` reads an SXCU or storage profile from a file or a pipe and returns a profile with origin-bound Keychain references for detected credentials. `net.send` resolves the references in Objective-C and filters the resolved credentials from the reply before Blood sees it. The protected copy is stored in `uploaders/ID.sxcu`. Receipts keep public links, HTTP status and the capture ID. Deletion links are protected separately in Keychain. A private journal tracks keys until a profile or receipt adopts them. Trash empty calls `purge_uploader(path)` before removing a trashed uploader.
 
 For SXCU uploads, `link_pattern` and `link_replacement` apply to the public receipt URL after the uploader extracts and validates it. The command checks the expression before sending bytes. A rewrite that produces an invalid link keeps the original and adds a warning to the receipt.
+
+With `hide_desktop_icons` on, display filters list Finder’s below-window desktop surfaces as exceptions alongside the excluded Shatter applications. ScreenCaptureKit then omits those surfaces from stills, frozen selections and recordings. Ordinary Finder windows stay in the picture. Finder itself is unchanged.
 
 An explicit window capture with `--app Shatter` or `--app si.wlkr.shatter` targets this resident’s window helper. `status` shows whether it has a capture target. The general window list and automatic window selection omit Shatter.
 

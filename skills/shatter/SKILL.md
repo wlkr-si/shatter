@@ -54,6 +54,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `codes read FILE` and `codes make 'some text' --out code.png` read and make codes.
 - `effects list` gives effect fields. Use `effects preview FILE --effects '[{"kind":"border","size":12}]' --out framed.png` or `effects add ID --preset NAME` for an undoable edit.
 - `combine A B --direction horizontal --out joined.png` joins pictures. `compare LEFT RIGHT` reports changed pixels, boxes and words. Add `--skip X Y W H` to exclude an area.
+- `settings set hide_desktop_icons true` omits Finder’s desktop icons from display and area captures and recordings. It leaves Finder alone.
 - `record start --sample --duration 3 --no-controls --wait --out sample.mp4` makes silent generated frames. `video gif sample.mp4 --width 320 --max-bytes 300000 --out sample.gif` makes a bounded GIF. `video info sample.gif` checks it.
 - `pin open FILE --hidden` rehearses a pin. `pin shot ID --hover --out pin.png` draws it and `pin close ID` closes it.
 - `workflow set NAME JSON`, `workflow check NAME` and `workflow run NAME FILE` save, check and run steps. Use request names from `describe`. Inspect required approvals before running.

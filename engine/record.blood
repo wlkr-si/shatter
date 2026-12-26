@@ -257,13 +257,15 @@ priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs {
         let checked = shatter.native.call("record.inputs", shatter.put_text("{}", "microphone_id", device))
         if !shatter.text(checked, "code").is_empty() { return checked }
     }
+    let hide = setting_value("hide_desktop_icons").as_bool() ?? false
     if shatter.flag(request, "dry") {
         let audio = "\"microphone\":${!device.is_empty() || shatter.flag(request, "microphone")},\"system_audio\":${shatter.flag(request, "system_audio")},\"selected_input\":${!device.is_empty()}"
-        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,$audio}"
+        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,\"hide_desktop_icons\":$hide,$audio}"
     }
     let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
     if !device.is_empty() { options = shatter.put(options, "microphone", "true") }
     options = shatter.put(options, "countdown", "$countdown")
+    options = shatter.put(options, "hide_desktop_icons", "$hide")
     options = shatter.put(options, "start_request", request)
     if !prior.is_empty() {
         options = shatter.put_text(options, "prior", prior)

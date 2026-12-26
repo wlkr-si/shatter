@@ -8,6 +8,16 @@ pub fn home() -> str needs { std.sys.Env } {
 
 pub fn dev() -> bool needs { std.sys.Env } { (std.sys.Env.var("SHATTER_DEV") ?? "") == "1" }
 
+priv fn apply_desktop_filter() needs { World } {
+    let hide = setting_value("hide_desktop_icons").as_bool() ?? false
+    let _ = shatter.native.call("screen.desktop", "{\"hide\":$hide}")
+}
+
+priv fn desktop_filter(reply: str) -> str needs { World } {
+    if shatter.flag(reply, "changed") { apply_desktop_filter() }
+    reply.clone()
+}
+
 pub fn answer(input: str) -> str needs { World } {
     answer_client(input, -1, { => false })
 }
@@ -46,7 +56,8 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "overlay.film" | "toast.film" => film(request),
         _ if name.starts_with("overlay.") => overlay(name, request),
         "share.folder" | "share.link" | "share.browse" | "share.fetch" => tool_request(request),
-        "backup.make" | "backup.check" | "backup.restore" => backup_request(request),
+        "backup.make" | "backup.check" => backup_request(request),
+        "backup.restore" => desktop_filter(backup_request(request)),
         "system.open" | "system.link" | "system.share" => system_request(request),
         "share" => cue_result(request, uploader_request(request)),
         _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request),
@@ -65,7 +76,8 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "keep.apply" => keep_request(request),
         "trash.empty" => empty_trash(request),
         "history" | "history.list" | "history.stats" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),
-        "settings.list" | "settings.get" | "settings.set" | "settings.apply" => settings(request),
+        "settings.list" | "settings.get" => settings(request),
+        "settings.set" | "settings.apply" => desktop_filter(settings(request)),
         "skill" => skill(),
         "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),
         "bench" => shatter.native.call("bench.sample", "{}"),
@@ -100,7 +112,11 @@ pub fn event(json: str) needs { World } {
         "capture.tick" => timed_tick(json),
         "system.reopen" => { let _ = window_request("{\"ask\":\"window.show\",\"page\":\"\",\"front\":true}") }
         "system.files" | "system.link" => system_event(json),
-        "desk.ready" | "key" | "tray" | "toast" => desk_event(json),
+        "desk.ready" => {
+            apply_desktop_filter()
+            desk_event(json)
+        }
+        "key" | "tray" | "toast" => desk_event(json),
         "pin.input" => pin_input(json),
         "overlay.input" => { let _ = overlay("overlay.act", json) }
         _ => {}

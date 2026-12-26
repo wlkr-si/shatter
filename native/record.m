@@ -6,6 +6,7 @@
 #include <errno.h>
 
 extern BOOL ShatterWriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, ShatterError error);
+extern NSArray<SCWindow *> *ShatterDesktopIcons(SCShareableContent *content, BOOL hide);
 extern BOOL ShatterFilmClientGone(NSDictionary *input);
 
 static NSError *ScreenPermission(void) {
@@ -1490,6 +1491,7 @@ static ShatterRecording *current;
       if (app.processID == getpid() || [app.bundleIdentifier isEqual:@"si.wlkr.shatter"] ||
           [app.bundleIdentifier hasPrefix:@"si.wlkr.shatter."]) [exclude addObject:app];
     }
+    NSArray *icons = ShatterDesktopIcons(content, [_options[@"hide_desktop_icons"] boolValue]);
     SCWindow *control = nil;
     for (SCWindow *item in content.windows) {
       if (panel && item.windowID == panel) control = item;
@@ -1501,9 +1503,9 @@ static ShatterRecording *current;
       if (area && !CGRectContainsRect(screen.frame, region)) continue;
       display = screen.displayID;
       if (control && !_canShow) {
-        filter = [[SCContentFilter alloc] initWithDisplay:screen excludingWindows:@[control]];
+        filter = [[SCContentFilter alloc] initWithDisplay:screen excludingWindows:[icons arrayByAddingObject:control]];
         _canShow = YES;
-      } else filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:exclude exceptingWindows:@[]];
+      } else filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:exclude exceptingWindows:icons];
       frame = area ? region : screen.frame;
       if (area) config.sourceRect = CGRectOffset(region, -screen.frame.origin.x, -screen.frame.origin.y);
       break;

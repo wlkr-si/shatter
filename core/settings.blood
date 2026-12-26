@@ -27,6 +27,7 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),
         setting("hotkey_last", "string", .Str { value: "" }, "Capture the last area again"),
+        setting("hide_desktop_icons", "boolean", .Bool { value: false }, "Leave Finder desktop icons out of captures and recordings"),
         setting("hotkey_record", "string", .Str { value: "" }, "Record an area"),
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
         setting("after_select", "string", .Str { value: "capture" }, "Choose capture or adjust when a selection is released"),

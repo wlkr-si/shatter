@@ -1138,7 +1138,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 33](https://x.com/ShareX/status/1944475051455369299) | Ran | Favorite via `history tag latest favorite` |
 | [Post 34](https://x.com/ShareX/status/1942946957145563286) | Gap | Free editing of history metadata. Storage migration is product-specific. |
 | [Post 35](https://x.com/ShareX/status/1938432188464152825) | Note | Distribution packaging |
-| [Post 36](https://x.com/ShareX/status/1933237028709179609) | Gap | Automatically hide desktop icons |
+| [Post 36](https://x.com/ShareX/status/1933237028709179609) | Pending | `settings set hide_desktop_icons true` excludes Finder desktop windows from the display filter. Check an installed recording with an ordinary Finder window open. |
 | [Post 37](https://x.com/ShareX/status/1927066634470011177) | Pending | A cropped area from an independently captured live window returned the fixture QR. A direct desktop selection still needs an unobstructed target. |
 | [Post 38](https://x.com/ShareX/status/1920392978343833909) | Ran | Read via `metadata` and re-encode via `image convert` |
 | [Post 39](https://x.com/ShareX/status/1918243985883029785) | Pending | Scrollbar contrast needs a visual check on the dark Library while scrolling. |
@@ -1187,7 +1187,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Audio-only capture | Gap | Recording is session-based with a limited set of per-run controls. |
 | Opus audio | Gap | Recording is session-based with a limited set of per-run controls. |
 | Preflight device menu | Ran | `tray shot FILE` showed Record Screen with Sound. `tray press record-audio` and `record inputs` found one default input. `record start --microphone-id ID --system-audio --dry-run` selected both. No audio was recorded. Physical menu choice needs a live check. |
-| Hide desktop icons | Gap | No equivalent keys in the settings schema. |
+| Hide desktop icons | Pending | `hide_desktop_icons` also applies to display captures and frozen selections. Check icons against the installed app. |
 | Capture crosshair setting | Ran | `overlay key c` extended the guide lines for this overlay. See `overlay shot FILE`. |
 | Restrict cursor to monitor | Gap | No equivalent keys in the settings schema. |
 | Region FPS cap | Gap | No equivalent keys in the settings schema. |

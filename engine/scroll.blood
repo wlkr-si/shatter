@@ -12,7 +12,9 @@ priv fn scroll_options(request: str, allowed: Vec<str>) -> str {
     ""
 }
 
-priv fn stitch_destination(request: str) -> str needs { World } {
+priv fn stitch_destination(request: str, allowed: Vec<str>) -> str needs { World } {
+    let options = scroll_options(request, allowed)
+    if !options.is_empty() { return options }
     let out = shatter.text(request, "out")
     if !shatter.field(request, "out").is_null() {
         if !out.starts_with("/") || !std.text.lower(out).ends_with(".png") {
@@ -24,13 +26,16 @@ priv fn stitch_destination(request: str) -> str needs { World } {
     ""
 }
 
-priv fn checked_step(request: str) -> str {
+priv fn checked_step(request: str, repair: bool) -> str {
     let step = shatter.field(request, "step")
     let overlap = shatter.field(request, "overlap")
-    if !step.is_null() && (!overlap.is_null() || (step.as_i64() ?? 0) == 0 || (step.as_i64() ?? 0) < -8192 || (step.as_i64() ?? 0) > 8192) {
-        return shatter.refuse("usage", "Give a nonzero pixel step between -8192 and 8192, or give an overlap.")
+    let pixels = step.as_i64() ?? 0
+    if !step.is_null() && (!overlap.is_null() || pixels == 0 || pixels < -8192 || pixels > 8192) {
+        let hint = if repair { ", or give an overlap" } else { "" }
+        return shatter.refuse("usage", "Give a nonzero pixel step between -8192 and 8192$hint.")
     }
-    if !overlap.is_null() && (scroll_value(request, "overlap", 0) == 0 || scroll_value(request, "overlap", 0) >= 8192) {
+    let rows = overlap.as_u64() ?? 0
+    if !overlap.is_null() && (rows == 0 || rows >= 8192) {
         return shatter.refuse("usage", "Give an overlap between 1 and 8191 pixels.")
     }
     ""
@@ -122,9 +127,7 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str) 
 }
 
 pub fn stitch(request: str) -> str needs { World } {
-    let options = scroll_options(request, ["files", "step", "out", "ignore_bottom"])
-    if !options.is_empty() { return options }
-    let issue = stitch_destination(request)
+    let issue = stitch_destination(request, ["files", "step", "out", "ignore_bottom"])
     if !issue.is_empty() { return issue }
     let files = std.json.decode<Vec<str>>(std.json.encode(shatter.field(request, "files"))) ?? []
     if files.len() < 2 || files.len() > 256 { return shatter.refuse("usage", "Give 2 to 256 pictures in scroll order.") }
@@ -132,10 +135,8 @@ pub fn stitch(request: str) -> str needs { World } {
         if !path.starts_with("/") { return shatter.refuse("usage", "Give absolute paths to the frames.") }
         if shatter.guarded_path(path) { return shatter.refuse("refused", "Send protected paths through the Shatter command.") }
     }
-    let step = shatter.field(request, "step").as_i64() ?? 0
-    if !shatter.field(request, "step").is_null() && (step == 0 || step < -8192 || step > 8192) {
-        return shatter.refuse("usage", "Give a nonzero pixel step between -8192 and 8192.")
-    }
+    let step_issue = checked_step(request, false)
+    if !step_issue.is_empty() { return step_issue }
     try {
         let stage = "${home()}/run/inbox/transfer-stitch-${std.sys.Clock.now()}"
         std.sys.Fs.create_dir_mode(stage, 448)?
@@ -485,11 +486,9 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>) -> str n
 }
 
 priv fn retry_scroll(mut run: ScrollRun, request: str) -> str needs { World } fails { std.sys.IoError } {
-    let options = scroll_options(request, ["out", "session", "step", "overlap", "skip"])
-    if !options.is_empty() { return options }
-    let issue = stitch_destination(request)
+    let issue = stitch_destination(request, ["out", "session", "step", "overlap", "skip"])
     if !issue.is_empty() { return issue }
-    let step_issue = checked_step(request)
+    let step_issue = checked_step(request, true)
     if !step_issue.is_empty() { return step_issue }
     if run.state != "failed" || run.frames < 2 {
         return shatter.refuse("not-found", "There are no scroll frames to repair.")
@@ -517,6 +516,49 @@ priv fn stage_sequence(request: str, folder: str, limit: u64 = 268435456) -> str
         let snapshot = stage_media(path, "$folder/input-$i", std.num.min(536870912, limit - bytes))?
         if !shatter.text(snapshot, "code").is_empty() { return snapshot }
         bytes += shatter.field(snapshot, "bytes").as_u64() ?? 0
+    }
+    ""
+}
+
+priv fn start_scroll(mut run: ScrollRun, request: str, replacing: bool) -> str needs { World } fails { std.sys.IoError } {
+    if run.state == "watching" { return shatter.refuse("busy", "Use scroll stop before starting another scroll capture.") }
+    let stage = if shatter.field(request, "path").is_null() { "" } else { "${home()}/run/inbox/transfer-scroll-${std.sys.Clock.now()}" }
+    if !stage.is_empty() { std.sys.Fs.create_dir_mode(stage, 448)? }
+    defer { if !stage.is_empty() { std.sys.Fs.remove_tree(stage) ?? () } }
+    let target = scroll_target(request, stage)?
+    if !shatter.text(target, "code").is_empty() { return target }
+    let auto = shatter.flag(request, "auto")
+    let delay_ms = scroll_value(request, "delay_ms", 0)
+    let top = shatter.field(request, "top").as_bool() ?? (setting_value("scroll_top_first").as_bool() ?? false)
+    let interval_ms = scroll_value(request, "interval_ms", if auto { 480 } else { 120 })
+    let ignore_bottom = scroll_value(request, "ignore_bottom", 0)
+    let file = shatter.text(target, "kind") == "file"
+    let amount = scroll_value(request, "amount", if file { ((shatter.field(target, "h").as_u64() ?? 0) - ignore_bottom) * 2 / 5 } else { 0 })
+    if amount > 0 { target = shatter.put(target, "amount", "$amount") }
+    if shatter.flag(request, "dry") {
+        let plan = shatter.put(shatter.put(shatter.put(target, "delay_ms", "$delay_ms"), "interval_ms", "$interval_ms"), "ignore_bottom", "$ignore_bottom")
+        plan = shatter.put(plan, "top", "$top")
+        return shatter.put(shatter.put(plan, "changed", "false"), "dry", "true")
+    }
+    let sequence = shatter.field(target, "count").as_u64() ?? 0
+    if !file && sequence == 0 && dev() {
+        return shatter.refuse("refused", "Use a file or frame sequence in development.")
+    }
+    if !file && sequence == 0 && (top || auto) {
+        let state = shatter.native.call("scroll.state", "{\"auto\":$auto,\"top\":$top}")
+        if auto && !shatter.flag(state, "available") {
+            return shatter.refuse("permission", "Automatic scrolling needs existing Accessibility access. Scroll by hand instead.")
+        }
+        for key in ["front_pid", "input_count"] { target = shatter.put(target, key, shatter.field(state, key).encode()) }
+    }
+    run = ScrollRun { sequence, preview_sample: file || sequence > 0, session: std.sys.Clock.now(), target, auto, delay_ms, interval_ms, ignore_bottom, amount, state: "watching" }
+    if !replacing { std.sys.Fs.create_dir_mode(frame_root(), 448)? }
+    errdefer { clear_scroll(run, replacing) ?? () }
+    std.sys.Fs.create_dir_mode(frame_folder(run.session), 448)?
+    if file { std.sys.Fs.rename("$stage/source", "${frame_folder(run.session)}/source")? }
+    if top {
+        run.top = if file || sequence > 0 { "file" } else { shatter.text(shatter.native.call("scroll.top", run.target), "top") }
+        if run.top == "moved" { run.delay_ms = std.num.max(run.delay_ms, 160) }
     }
     ""
 }
@@ -560,66 +602,24 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
     let replacing = start && run.state == "failed"
     let previous_session = run.session
     if start {
-        if run.state == "watching" { return shatter.refuse("busy", "Use scroll stop before starting another scroll capture.") }
-        let stage = if shatter.field(request, "path").is_null() { "" } else { "${home()}/run/inbox/transfer-scroll-${std.sys.Clock.now()}" }
-        if !stage.is_empty() { std.sys.Fs.create_dir_mode(stage, 448)? }
-        defer { if !stage.is_empty() { std.sys.Fs.remove_tree(stage) ?? () } }
-        let target = scroll_target(request, stage)?
-        if !shatter.text(target, "code").is_empty() { return target }
-        let auto = shatter.flag(request, "auto")
-        let delay_ms = scroll_value(request, "delay_ms", 0)
-        let top = shatter.field(request, "top").as_bool() ?? (setting_value("scroll_top_first").as_bool() ?? false)
-        let interval_ms = scroll_value(request, "interval_ms", if auto { 480 } else { 120 })
-        let ignore_bottom = scroll_value(request, "ignore_bottom", 0)
-        let file = shatter.text(target, "kind") == "file"
-        let amount = scroll_value(request, "amount", if file { ((shatter.field(target, "h").as_u64() ?? 0) - ignore_bottom) * 2 / 5 } else { 0 })
-        if amount > 0 { target = shatter.put(target, "amount", "$amount") }
-        if shatter.flag(request, "dry") {
-            let plan = shatter.put(shatter.put(shatter.put(target, "delay_ms", "$delay_ms"), "interval_ms", "$interval_ms"), "ignore_bottom", "$ignore_bottom")
-            plan = shatter.put(plan, "top", "$top")
-            return shatter.put(shatter.put(plan, "changed", "false"), "dry", "true")
+        let result = start_scroll(mut run, request, replacing)?
+        if !result.is_empty() { return result }
+    } else if stop {
+        if !session.is_null() && (run.state != "watching" || session.as_u64() != .Some(run.session)) {
+            return shatter.refuse("conflict", "That scroll capture ended.")
         }
-        let sequence = shatter.field(target, "count").as_u64() ?? 0
-        if !file && sequence == 0 && dev() {
-            return shatter.refuse("refused", "Use a file or frame sequence in development.")
+        let issue = stitch_destination(request, ["out", "session"])
+        if !issue.is_empty() { return issue }
+        if run.state != "watching" && !shatter.text(request, "out").is_empty() {
+            if run.id.is_empty() { return shatter.refuse("not-found", "Start a scroll capture before saving it.") }
+            let export = shatter.put_text(shatter.put_text(request, "ask", "export"), "id", run.id)
+            return shatter.put(edit(export), "scroll", scroll_view(run))
         }
-        if !file && sequence == 0 && (top || auto) {
-            let state = shatter.native.call("scroll.state", "{\"auto\":$auto,\"top\":$top}")
-            if auto && !shatter.flag(state, "available") {
-                return shatter.refuse("permission", "Automatic scrolling needs existing Accessibility access. Scroll by hand instead.")
-            }
-            for key in ["front_pid", "input_count"] { target = shatter.put(target, key, shatter.field(state, key).encode()) }
+        if dry || run.state != "watching" {
+            return shatter.put(scroll_view(run), "changed", "false")
         }
-        run = ScrollRun { sequence, preview_sample: file || sequence > 0, session: std.sys.Clock.now(), target, auto, delay_ms, interval_ms, ignore_bottom, amount, state: "watching" }
-        if !replacing { std.sys.Fs.create_dir_mode(frame_root(), 448)? }
-        errdefer { clear_scroll(run, replacing) ?? () }
-        std.sys.Fs.create_dir_mode(frame_folder(run.session), 448)?
-        if file { std.sys.Fs.rename("$stage/source", "${frame_folder(run.session)}/source")? }
-        if top {
-            run.top = if file || sequence > 0 { "file" } else { shatter.text(shatter.native.call("scroll.top", run.target), "top") }
-            if run.top == "moved" { run.delay_ms = std.num.max(run.delay_ms, 160) }
-        }
-    } else {
-        if stop {
-            let session = shatter.field(request, "session")
-            if !session.is_null() && (run.state != "watching" || session.as_u64() != .Some(run.session)) {
-                return shatter.refuse("conflict", "That scroll capture ended.")
-            }
-            let options = scroll_options(request, ["out", "session"])
-            if !options.is_empty() { return options }
-            let issue = stitch_destination(request)
-            if !issue.is_empty() { return issue }
-            if run.state != "watching" && !shatter.text(request, "out").is_empty() {
-                if run.id.is_empty() { return shatter.refuse("not-found", "Start a scroll capture before saving it.") }
-                let export = shatter.put_text(shatter.put_text(request, "ask", "export"), "id", run.id)
-                return shatter.put(edit(export), "scroll", scroll_view(run))
-            }
-            if shatter.flag(request, "dry") || run.state != "watching" {
-                return shatter.put(scroll_view(run), "changed", "false")
-            }
-        } else if run.state != "watching" || run.session != (shatter.field(request, "session").as_u64() ?? 0) {
-            return ""
-        }
+    } else if run.state != "watching" || run.session != (session.as_u64() ?? 0) {
+        return ""
     }
     errdefer { clear_scroll(run, replacing) ?? () }
     if stop && run.samples == 0 {

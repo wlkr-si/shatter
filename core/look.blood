@@ -115,3 +115,27 @@ pub fn compare_words(before: Reading, after: Reading, areas: Vec<PickBox>, skip:
     }
     "{\"added\":${std.json.encode(added)},\"removed\":${std.json.encode(removed)},\"changed\":[${std.text.join(changed, ",")}]}"
 }
+
+pub fn wait_limit(request: str) -> u64 {
+    let limit = field(request, "timeout")
+    let seconds = if limit.is_null() { 10.0 } else { limit.as_f64() ?? 0.0 }
+    if seconds < 0.05 || seconds > 300.0 { return 0 }
+    (seconds * 1_000_000_000.0).to_u64()
+}
+
+pub fn wait_kind(request: str) -> str {
+    let mode = ""
+    for key in ["until", "gone", "change", "still"] {
+        let value = field(request, key)
+        if value.is_null() { continue }
+        if !mode.is_empty() { return "" }
+        if key == "change" && !flag(request, key) { return "" }
+        if (key == "until" || key == "gone") && text(request, key).trim().is_empty() { return "" }
+        if key == "still" {
+            let seconds = value.as_f64() ?? 0.0
+            if seconds <= 0.0 || seconds > 300.0 { return "" }
+        }
+        mode = key.clone()
+    }
+    mode
+}

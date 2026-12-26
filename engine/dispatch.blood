@@ -17,6 +17,7 @@ pub fn answer(request: str) -> str needs { World } {
         "scroll.start" | "scroll.status" | "scroll.stop" => scroll(request),
         "stitch" => stitch(request),
         "look" => look(request),
+        "wait" => wait_picture(request),
         "capture" => capture_still(request),
         "prepare" => prepare(request),
         "capture.status" | "capture.stop" => timed_control(request),

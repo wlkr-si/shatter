@@ -1,0 +1,67 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct EffectSpec {
+    pub kind: str
+    pub settings: Map<str, std.json.Value>
+}
+
+priv fn effect_color(value: str) -> bool {
+    if (value.len() != 7 && value.len() != 9) || !value.starts_with("#") { return false }
+    let hex = "0123456789abcdefABCDEF"
+    for i in 1..value.len() {
+        let byte = value.byte(i)
+        if byte >= 128 || !hex.contains(value[i..i + 1]) { return false }
+    }
+    true
+}
+
+priv fn effect_setting(value: std.json.Value, rule: std.json.Value) -> bool {
+    let kind = (rule.get("kind") ?? .Null).as_str() ?? ""
+    let max = rule.get("max") ?? .Null
+    match kind {
+        "boolean" => value.is_bool(),
+        "color" => effect_color(value.as_str() ?? ""),
+        "path" => (value.as_str() ?? "").starts_with("/"),
+        "string" => {
+            let .Some(text) = value.as_str() else { return false }
+            text.len() <= (max.as_u64() ?? 0)
+        }
+        "integer" | "number" => {
+            let .Some(number) = value.as_f64() else { return false }
+            let min = (rule.get("min") ?? .Null).as_f64() ?? 0.0
+            number >= min && number <= (max.as_f64() ?? 0.0) && (kind != "integer" || number == number.to_i64().to_f64())
+        }
+        _ => false,
+    }
+}
+
+pub fn effects_validate(effects: Vec<Map<str, std.json.Value>>, catalog: Vec<EffectSpec>) -> str {
+    if effects.len() > 32 { return "Give at most 32 effects." }
+    for effect in effects {
+        let kind = (effect.lookup("kind") ?? .Null).as_str() ?? ""
+        let settings = Map.new<str, std.json.Value>()
+        for spec in catalog {
+            if spec.kind == kind {
+                settings = spec.settings.clone()
+                break
+            }
+        }
+        if settings.is_empty() { return "Unknown effect '$kind'. Run shatter effects list." }
+        for key in effect.keys_view() {
+            if key == "kind" { continue }
+            let .Some(rule) = settings.lookup(key) else { return "Unknown setting '$key' for $kind." }
+            let value = effect.lookup(key) ?? .Null
+            if !effect_setting(value, rule) {
+                return "Invalid setting '$key' for $kind. Run shatter effects list for its type and range."
+            }
+        }
+        for key in settings.keys_view() {
+            let rule = settings.lookup(key) ?? .Null
+            if ((rule.get("required") ?? .Null).as_bool() ?? false) && !effect.contains(key) {
+                return "Give $kind a '$key' setting."
+            }
+        }
+    }
+    ""
+}

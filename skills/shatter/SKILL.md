@@ -74,3 +74,5 @@ Review every step shown under requires_approval with the person before `workflow
 Use `copy path ID|FILE` or `copy folder ID|FILE` with an optional --pasteboard NAME. Opening or revealing a saved file requires `open ID|FILE --front` or `reveal ID|FILE --front`. Only after explicit approval use `print ID|FILE --yes` for the default printer.
 
 Use `import FILE --workflow NAME` to run steps after ingest. Use `watch add DIR NAME` only for a local folder the person chose. Existing files, subfolders and links are ignored. A new image or movie must be unchanged on two scans 1.5 seconds apart. File identity survives renames and restarts. A failed file waits for a change in size or modification time. Check failed files and the latest result with `watch list`. Stop with `watch remove DIR`. Choose a separate output folder.
+
+Use `effects list --json` for effect settings, `effects preview FILE --effects '[{"kind":"border","size":12}]' --out preview.png` to review, and `effects apply FILE --effects FILE.json --out finished.png` to render an ordered sequence. `effects sheet FILE --out sheet.png` shows all effects on one picture. Output paths must be new PNG files.

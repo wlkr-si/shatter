@@ -521,6 +521,60 @@ pub struct WordCopy {
     pub lines: Vec<CopyLine>
 }
 
+@derive(std.Json)
+pub struct InkBand {
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+    pub spans: Vec<i64>
+}
+
+@derive(std.Json)
+pub struct InkPage {
+    pub w: i64 = 0
+    pub h: i64 = 0
+    pub bands: Vec<InkBand> = []
+    pub limited: bool = false
+}
+
+priv fn ink_gap(words: Vec<PickBox>, left: i64, right: i64) -> bool {
+    !words.any({ word => word.x < right && word.x + word.w > left })
+}
+
+pub fn ink_boxes(raw: str, ink: str) -> str {
+    let .Ok(page) = try std.json.decode<Reading>(raw) else { return refuse("failed", "Could not read the word boxes.") }
+    let .Ok(scan) = try std.json.decode<InkPage>(ink) else { return refuse("failed", "Could not read the ink measurements.") }
+    if page.w != scan.w || page.h != scan.h { return refuse("conflict", "The picture size changed. Read it again.") }
+    let words: Vec<PickBox> = []
+    for line in page.lines {
+        for word in line.words {
+            if words.len() >= 4096 { return r#"{"boxes":[],"limited":true}"# }
+            if word.x < 0 || word.x >= page.w || word.w <= 0 || word.w > page.w - word.x ||
+                word.y < 0 || word.y >= page.h || word.h <= 0 || word.h > page.h - word.y { continue }
+            words.push(PickBox { x: word.x, y: word.y, w: word.w, h: word.h })
+        }
+    }
+    let boxes: Vec<PickBox> = []
+    for band in scan.bands {
+        let middle = band.y + band.h / 2
+        let row = words.filter { word => word.y <= middle && word.y + word.h > middle && word.x < band.x + band.w && word.x + word.w > band.x }
+        let start: i64 = -1
+        for i in 0..band.spans.len() / 2 {
+            let left = band.spans[2*i]
+            let right = band.spans[2*i + 1]
+            if ink_gap(row, left, right) {
+                if start < 0 { start = left }
+            } else if start >= 0 {
+                boxes.push(PickBox { x: start, y: band.y, w: band.spans[2*i - 1] - start, h: band.h })
+                start = -1
+            }
+        }
+        if start >= 0 { boxes.push(PickBox { x: start, y: band.y, w: band.x + band.w - start, h: band.h }) }
+    }
+    "{\"boxes\":${std.json.encode(boxes)},\"limited\":${scan.limited}}"
+}
+
 priv fn copy_rows(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool = false) -> Vec<Vec<u64>> {
     let order = indices.clone()
     order.sort_by { a, b => std.Ord.cmp(midline(lines[a]), midline(lines[b])) }

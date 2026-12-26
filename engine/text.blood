@@ -41,6 +41,21 @@ priv fn copy_shape_option(request: str, fallback: str) -> str {
 
 priv fn shape_usage() -> str { shatter.refuse("usage", "Choose auto, text, code or table for the copy shape.") }
 
+priv fn read_with_vision(query: str, op: str, client: i32, timer: std.time.Timer, deadline: u64 = 40000) -> str needs { World } {
+    if op == "text.read" { return shatter.native.call(op, query) }
+    let left = deadline - std.num.min(timer.elapsed_ms(), deadline)
+    if left == 0 { return shatter.refuse("timeout", "The reading timed out.") }
+    shatter.native.call(op, shatter.put(shatter.put(query, "client", "$client"), "wait_ms", "$left"))
+}
+
+pub fn unread_ink(path: str, raw: str, client: i32 = -1) -> str needs { World } {
+    let timer = std.time.Timer.start()
+    let query = "{\"path\":${shatter.quote(path)},\"accurate\":true}"
+    let ink = read_with_vision(query, "text.ink", client, timer, 900)
+    if !shatter.text(ink, "code").is_empty() { return ink }
+    shatter.ink_boxes(raw, ink)
+}
+
 pub fn read_text(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "text.languages" { return shatter.native.call("text.read", "{\"list\":true}") }
     let file = !shatter.field(request, "out").is_null()

@@ -138,8 +138,99 @@ static BOOL PreferCPU(VNRequest *request) {
 
 static NSDictionary *ReadCodes(NSDictionary *input, CIImage *picture, uint64_t generation, ShatterError error);
 
+typedef NS_ENUM(NSInteger, TextPass) { ReadPage, ReadBounded, ReadIndex, MeasureInk };
+
+static NSData *InkRaster(CIImage *original, NSProgress *work) {
+  size_t w = original.extent.size.width, h = original.extent.size.height;
+  if (!w || !h || w > 16384 || h > 16384 || w * h > 16000000 || work.cancelled) return nil;
+  NSMutableData *data = [NSMutableData dataWithLength:w * h];
+  static CIContext *context;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
+  });
+  CGColorSpaceRef gray = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+  [context render:original toBitmap:data.mutableBytes rowBytes:w bounds:original.extent format:kCIFormatL8 colorSpace:gray];
+  CGColorSpaceRelease(gray);
+  for (size_t y = 0; y < h; y++) {
+    if (work.cancelled) return nil;
+    uint8_t *row = (uint8_t *)data.mutableBytes + y * w;
+    size_t counts[256] = {}, peak = 0;
+    for (size_t x = 0; x < w; x++) {
+      uint8_t p = row[x];
+      if (++counts[p] > counts[peak]) peak = p;
+    }
+    for (size_t x = 0; x < w; x++) {
+      int delta = abs((int)row[x] - (int)peak);
+      row[x] = delta < 16 ? 255 : MAX(0, 255 - delta * 5 / 4);
+    }
+  }
+  return data;
+}
+
+static NSDictionary *InkBands(NSData *raster, size_t w, size_t h, NSProgress *work) {
+  const uint8_t *pixels = raster.bytes;
+  uint16_t cols[16384] = {};
+  for (size_t y = 0; y < h; y++) {
+    for (size_t x = 0; x < w; x++) if (pixels[y*w+x] < 212) cols[x]++;
+  }
+  NSMutableArray *bands = [NSMutableArray array];
+  size_t top = h, bottom = 0, runs = 0;
+  for (size_t y = 0; y <= h && !work.cancelled; y++) {
+    size_t weight = 0;
+    if (y < h) {
+      for (size_t x = 0; x < w; x++) if (cols[x] * 4 < h * 3 && pixels[y*w+x] < 212) weight++;
+    }
+    if (weight && weight * 2 < w) {
+      top = MIN(top, y);
+      bottom = y + 1;
+    }
+    if (top == h || (y < h && y < bottom + 1)) continue;
+    size_t high = bottom - top;
+    if (high >= 3 && high <= 192) {
+      size_t left = w, right = 0, start = w;
+      NSMutableArray *spans = [NSMutableArray array];
+      for (size_t x = 0; x <= w; x++) {
+        BOOL ink = NO;
+        if (x < w && cols[x] * 4 < h * 3) {
+          for (size_t j = top; j < bottom; j++) {
+            if (pixels[j*w+x] < 212) { ink = YES; break; }
+          }
+        }
+        if (ink) {
+          left = MIN(left, x);
+          start = MIN(start, x);
+          right = x + 1;
+        } else if (start < w) {
+          if (++runs > 4096) return @{@"bands":bands, @"limited":@YES};
+          [spans addObject:@(start)];
+          [spans addObject:@(right)];
+          start = w;
+        }
+        if (left == w || (x < w && x < right + high * 3 / 2)) continue;
+        if (bands.count >= 512) return @{@"bands":bands, @"limited":@YES};
+        [bands addObject:@{@"x":@(left), @"y":@(top), @"w":@(right-left), @"h":@(high), @"spans":spans}];
+        spans = [NSMutableArray array];
+        left = w;
+      }
+    }
+    top = h;
+  }
+  return @{@"bands":bands};
+}
+
 static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generation,
-                              VNRecognizeTextRequest *request, NSProgress *work, uint64_t deadline, ShatterError error) {
+                              VNRecognizeTextRequest *request, NSProgress *work, uint64_t deadline, ShatterError error, TextPass pass) {
+  if (pass == MeasureInk) {
+    CIImage *picture = TextPicture(input, error);
+    if (!picture) return nil;
+    NSData *raster = InkRaster(picture, work);
+    if (!raster) return @{@"bands":@[], @"limited":@YES, @"w":@(picture.extent.size.width), @"h":@(picture.extent.size.height)};
+    NSMutableDictionary *ink = [InkBands(raster, picture.extent.size.width, picture.extent.size.height, work) mutableCopy];
+    ink[@"w"] = @(picture.extent.size.width);
+    ink[@"h"] = @(picture.extent.size.height);
+    return ink;
+  }
   if (!request) request = [VNRecognizeTextRequest new];
   request.recognitionLevel = fast ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
   request.usesLanguageCorrection = NO;
@@ -249,11 +340,13 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   return page;
 }
 
-static NSDictionary *Recognize(NSDictionary *input, BOOL background, BOOL bounded, ShatterError error) {
+static NSDictionary *Recognize(NSDictionary *input, TextPass pass, ShatterError error) {
+  BOOL background = pass == ReadIndex;
+  BOOL bounded = pass == ReadBounded || pass == MeasureInk;
   if ([input[@"list"] boolValue]) {
-    NSDictionary *accurate = ReadText(input, NO, 0, nil, nil, 0, error);
+    NSDictionary *accurate = ReadText(input, NO, 0, nil, nil, 0, error, ReadPage);
     if (!accurate) return nil;
-    NSDictionary *fast = ReadText(input, YES, 0, nil, nil, 0, error);
+    NSDictionary *fast = ReadText(input, YES, 0, nil, nil, 0, error, ReadPage);
     if (!fast) return nil;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     NSLocale *locale = NSLocale.currentLocale;
@@ -262,7 +355,7 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, BOOL bounde
   }
   BOOL fast = ![input[@"accurate"] boolValue];
   if (fast && [input[@"languages"] isKindOfClass:NSArray.class]) {
-    NSDictionary *available = ReadText(@{@"list": @YES}, YES, 0, nil, nil, 0, error);
+    NSDictionary *available = ReadText(@{@"list": @YES}, YES, 0, nil, nil, 0, error, ReadPage);
     if (!available) return nil;
     for (NSString *language in input[@"languages"]) {
       if (![available[@"languages"] containsObject:language]) fast = NO;
@@ -294,7 +387,7 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, BOOL bounde
   dispatch_async(background ? indexQueue : dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
       @try {
-        answer = ReadText(input, fast, generation, request, work, deadline, &failure);
+        answer = ReadText(input, fast, generation, request, work, deadline, &failure, pass);
       } @catch (NSException *exception) {
         failure = ShatterRefusal(@"failed", @"Vision could not read the picture.");
       }
@@ -420,14 +513,17 @@ void ShatterOpenText(void) {
     return ReadCodes(input, TextPicture(input, error), 0, error);
   });
   ShatterRegister(@"codes.make", MakeCode);
+  ShatterRegister(@"text.ink", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return Recognize(input, MeasureInk, error);
+  });
   ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Recognize(input, NO, NO, error);
+    return Recognize(input, ReadPage, error);
   });
   ShatterRegister(@"text.read-bounded", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Recognize(input, NO, YES, error);
+    return Recognize(input, ReadBounded, error);
   });
   ShatterRegister(@"text.index", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Recognize(input, YES, NO, error);
+    return Recognize(input, ReadIndex, error);
   });
   ShatterRegister(@"text.capacity", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     host_cpu_load_info_data_t load;

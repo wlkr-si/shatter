@@ -140,7 +140,7 @@ All Displays and regions use the source of a mirrored display once when both are
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` `render.measure` |
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |
-| `text.m` | `text.read` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
+| `text.m` | `text.read` `text.read-bounded` `text.ink` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
 | `record.m` | `record.inputs` `record.setup` `record.start` `record.move` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace`, events `record.control` `record.ended` |
 | `video.m` | `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join` |
@@ -227,6 +227,8 @@ History pages use that same visible metadata in descending capture ID order. A c
 Shatter writers mark changed IDs under the state lock. A read that crossed a write retries before replying. macOS can report an external write after the flush returns, so each result checks the capture folder and record change times again. Matches also check the reading and edit files. A new match from an external write can take until the next file event to appear. Only the folders and records survive a restart.
 
 Use `text view PATH|ID` for the picture’s lines and codes. A library reading supplies a token for `text correct` and `text copy`. Correction changes the search index immediately. Its box stays with the line, and the reading is dropped when a picture edit is published. Use `text copy ID --pasteboard NAME` for a private copy. `text_language` and `text_scale` set the interactive Vision defaults. Scale is a percentage of the raster size and boxes always use original picture coordinates. Background indexing keeps its existing automatic language and scale so a preference change never triggers a library rescan.
+
+Given a rendered path and its reading, `shatter.engine.unread_ink(path, raw, client)` returns `boxes` in original picture pixels and `limited` without a Vision read. It measures unboxed ink on flat backgrounds, so expect misses on textured pictures and extra boxes around controls. It shares the reading slots and stops after 900 ms or on disconnect.
 
 `text link search|translate|code TEXT` resolves the full HTTP or HTTPS address without opening it. Search and translation use the configured URL template with the selected words percent-encoded in `{query}`. Opening requires confirmation of the displayed address. MCP permits preview and refuses opening. Development builds leave browser links closed.
 

@@ -27,7 +27,11 @@ An interactive recording with controls counts down three seconds before opening 
 
 When paused, drag the fixed-size area or use `record move X Y` on the same display. The recorder keeps its writer, discards stale video buffers after moving and subtracts the pause from the recording clock. Generated areas use a 640 × 360 display. The optional pointer halo is drawn into output frames, so it follows drags even when Shatter windows are filtered out.
 
-Pause exposes Restart and Move to Trash. Both finish the current writer and publish that take directly to Trash under the library lock. A restart reserves the recorder through publication. Only a start carrying the prior session ID can replace it while saving. The new take gets a fresh ID, its own files and the same capture options. A failed save prevents a restart. Read `discarded` for the recoverable ID.
+For MP4 and GIF, Blood gives the writer an ordered list of video encoders. Before writing frames it tries the requested codec first, then the next compatible choice. Check `requested_codec`, `encoder` and `fallback`. Once writing starts, a failure ends the take.
+
+`record start --audio-only` records system sound, or one microphone with `--microphone`. The M4A writer accepts only audio and creates no movie frames or pointer trace. Stop saves the AAC file in `save_folder` and reports `path`. The CLI can also copy it to `--out FILE.m4a`. With `--sample`, all selected sound inputs use generated samples, without opening a device.
+
+For video and GIF, Pause exposes Restart and Move to Trash. Both finish the current writer and publish that take directly to Trash under the library lock. A restart reserves the recorder through publication. Only a start carrying the prior session ID can replace it while saving. The new take gets a fresh ID, its own files and the same capture options. A failed save prevents a restart. Read `discarded` for the recoverable ID.
 
 ## Requests
 
@@ -164,7 +168,7 @@ Backups include settings, workflows, uploader profiles and effect presets with t
 
 ## After a capture
 
-Capture sources publish to the same library. A still capture uses the selected after-capture workflow or the save and copy settings, which are on by default. Ordinary file imports and finished recordings go straight to the library. An import can choose a workflow with `--workflow NAME`, and a watched folder runs its configured workflow.
+Capture sources publish to the same library. A still capture uses the selected after-capture workflow or the save and copy settings, which are on by default. Ordinary file imports and finished MP4 and GIF recordings go straight to the library. An import can choose a workflow with `--workflow NAME`, and a watched folder runs its configured workflow.
 
 Confirming a marked selection prepares its editable marks, rendered picture and thumbnail in the private import stage before publishing the capture. History, indexing, and after-capture actions see the new capture with its covers already applied. If preparing the edit fails, Shatter leaves the unedited selection in its own Trash and returns its ID for explicit recovery.
 

@@ -1180,11 +1180,11 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Move paused area | Ran | `record start --sample --area 0 0 448 270 --fps 15 --clicks --duration 4`, pause, `record move 120 70` and resume kept one 448 × 270 file with 60 decoded frames in 4 seconds. Repeating the move returned unchanged. |
 | Timer visibility switch | Gap | Recording is session-based with a limited set of per-run controls. |
 | Button label switch | Gap | Recording is session-based with a limited set of per-run controls. |
-| Automatic codec fallback | Gap | Recording is session-based with a limited set of per-run controls. |
+| Automatic codec fallback | Ran | `record start --sample --codec av1 --duration 1 --out codec.mp4` reported fallback to HEVC. `ffprobe` decoded 30 HEVC frames. |
 | GIF palette selection | Ran | `video gif FILE --colors 16 --palette adaptive --out FILE.gif` limited colors across the animation. Gray palettes of two, four and eight colors decoded as requested. `record start --sample --gif --colors 32` also ran. |
 | Dither mode | Ran | `video gif FILE --colors 16 --dither none` wrote 69,203 bytes versus 82,662 with `ordered`. The Export GIF bar also switches dithering. |
 | Two-pass recording | Ran | `video convert latest --two-pass --out covered.mkv` encoded a finished clip in two passes. `video convert status run35` reported pass 2 during a separate conversion. The second pass requires a completed recording. |
-| Audio-only capture | Gap | Recording is session-based with a limited set of per-run controls. |
+| Audio-only capture | Ran | `record start --sample --audio-only --duration 2 --out take.m4a` wrote one 48 kHz stereo AAC track and no video. Live sound remains unverified. |
 | Opus audio | Ran | `video convert latest --out sound.opus` wrote Opus in Ogg. `--preset av1-opus` also produced Opus in WebM. |
 | Preflight device menu | Ran | `tray shot FILE` showed Record Screen with Sound. `tray press record-audio` and `record inputs` found one default input. `record start --microphone-id ID --system-audio --dry-run` selected both. No audio was recorded. Physical menu choice needs a live check. |
 | Hide desktop icons | Pending | `hide_desktop_icons` also applies to display captures and frozen selections. Check icons against the installed app. |

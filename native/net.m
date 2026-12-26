@@ -790,6 +790,11 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
 
 static NSLock *TransferLock;
 static NSMutableDictionary<NSString *, NSURLSessionTask *> *Transfers;
+static NSMutableDictionary<NSString *, NSProgress *> *Pipes;
+
+static BOOL TransferBusy(NSString *identifier) {
+  return Transfers.count + Pipes.count >= 8 || Transfers[identifier] || Pipes[identifier];
+}
 
 static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, NSError **error);
 
@@ -867,7 +872,7 @@ static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *
   NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration delegate:transfer delegateQueue:nil];
   NSURLSessionTask *task = body.length ? [session uploadTaskWithRequest:request fromData:body] : [session dataTaskWithRequest:request];
   [TransferLock lock];
-  BOOL busy = Transfers.count >= 8 || Transfers[transfer.identifier] != nil;
+  BOOL busy = TransferBusy(transfer.identifier);
   if (!busy) Transfers[transfer.identifier] = task;
   [TransferLock unlock];
   if (busy) {
@@ -991,6 +996,24 @@ void ShatterOpenNet(void) {
   ShatterOpenStore();
   TransferLock = [NSLock new];
   Transfers = [NSMutableDictionary dictionary];
+  Pipes = [NSMutableDictionary dictionary];
+  ShatterRegister(@"secret.sftp-start", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *identifier = String(input[@"id"]);
+    if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
+    NSProgress *pipe = [NSProgress discreteProgressWithTotalUnitCount:[input[@"total"] longLongValue]];
+    [TransferLock lock];
+    BOOL busy = TransferBusy(identifier);
+    if (!busy) Pipes[identifier] = pipe;
+    [TransferLock unlock];
+    if (busy) return Reject(error, @"busy", @"The transfer is already running or all upload slots are in use.");
+    return @{};
+  });
+  ShatterRegister(@"secret.sftp-end", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    [TransferLock lock];
+    [Pipes removeObjectForKey:input[@"id"]];
+    [TransferLock unlock];
+    return @{};
+  });
   ShatterRegister(@"net.send", ^NSDictionary *(NSDictionary *input, NSError **error) {
     @try { return Send(input, error); }
     @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not build the HTTP request."); }
@@ -1009,7 +1032,9 @@ void ShatterOpenNet(void) {
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
     [TransferLock lock];
     NSURLSessionTask *task = Transfers[identifier];
+    NSProgress *pipe = Pipes[identifier];
     [TransferLock unlock];
+    if (pipe) return @{@"id":identifier, @"storage":@"sftp", @"total":@(pipe.totalUnitCount), @"cancelled":@(pipe.cancelled)};
     if (!task) return Reject(error, @"not-found", @"No transfer is running with this ID.");
     return @{@"id": identifier, @"sent": @(task.countOfBytesSent), @"total": @(task.countOfBytesExpectedToSend),
       @"received": @(task.countOfBytesReceived)};
@@ -1022,7 +1047,7 @@ void ShatterOpenNet(void) {
     NSString *identifier = String(input[@"id"]);
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
     [TransferLock lock];
-    NSURLSessionTask *task = Transfers[identifier];
+    id task = Transfers[identifier] ?: (id)Pipes[identifier];
     [TransferLock unlock];
     [task cancel];
     return @{@"changed": (task ? @YES : @NO)};

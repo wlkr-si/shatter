@@ -76,15 +76,17 @@ priv fn local_store(job: StoreJob) -> str needs { World } fails { std.sys.IoErro
     shatter.native.call("secret.store-trash", "{\"path\":${shatter.quote(path)}}")
 }
 
-priv fn sftp_store(spec: str, key: str, file: str, seconds: u64) -> str needs { World } fails { std.sys.IoError } {
+priv fn sftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { World } fails { std.sys.IoError } {
+    let spec = job.spec
+    let file = job.file
+    let key = job.key
     let root = store_base(spec)
     let host = shatter.text(spec, "Host")
     let port = shatter.field(spec, "Port").as_u64() ?? 22
     if !shatter.sftp_path(root) || !shatter.sftp_path(key) || !shatter.sftp_path(file) {
         return shatter.refuse("usage", "Use plain SFTP file names without quotes or wildcards.")
     }
-    let batch = "${home()}/run/sftp-${share_id()}"
-    let args: Vec<str> = ["-q", "-b", batch.clone()]
+    let args: Vec<str> = ["-q", "-b", "-"]
     if host == "local-pipe" {
         if !dev() || root != "${home()}/sftp" { return shatter.refuse("refused", "The local pipe requires a development folder.") }
         args.push("-D")
@@ -95,6 +97,7 @@ priv fn sftp_store(spec: str, key: str, file: str, seconds: u64) -> str needs { 
         }
     }
     let commands = ""
+    let partial = ""
     if file.is_empty() { commands.push("rm \"$root/$key\"\n") }
     else {
         let dir = root.clone()
@@ -103,17 +106,56 @@ priv fn sftp_store(spec: str, key: str, file: str, seconds: u64) -> str needs { 
             dir.push("/${parts[i]}")
             commands.push("-mkdir \"$dir\"\n")
         }
-        commands.push("put \"$file\" \"$root/$key\"\n")
+        partial = "$dir/.shatter-${share_id()}.part"
+        commands.push("put \"$file\" \"$partial\"\nrename \"$partial\" \"$root/$key\"\n")
     }
-    std.sys.Fs.write_atomic(batch, commands)?
-    defer { std.sys.Fs.remove(batch) ?? () }
+    let transfer = shatter.text(request, "transfer")
+    if transfer.is_empty() { transfer = share_id() }
+    let size = if file.is_empty() { 0 } else { std.sys.Fs.lstat(file)?.len }
+    let tag = "{\"id\":${shatter.quote(transfer)},\"total\":$size}"
+    let active = shatter.native.call("secret.sftp-start", tag)
+    if share_problem(active) { return active }
+    defer { let _ = shatter.native.call("secret.sftp-end", tag) }
     let command = std.sys.Command { program: "/usr/bin/sftp", args, cwd: "/", stdout: .Null, stderr: .Null, timeout_ns: seconds * 1_000_000_000 }
-    let result = std.sys.Process.run_status(command) catch {
-        std.sys.IoError { kind: .TimedOut, .. } => return shatter.refuse("timeout", "The SFTP transfer timed out."),
-        std.sys.IoError { .. } => return shatter.refuse("failed", "Could not start the system SFTP client."),
+    let reply = sftp_batch(command, commands, tag)?
+    if !partial.is_empty() && share_problem(reply) {
+        command.timeout_ns = 2_000_000_000
+        let cleanup = sftp_batch(command, "rm \"$partial\"\n", "") ?? ""
+        if !shatter.flag(cleanup, "changed") {
+            return receipt_warning(reply, "Check the server for an unfinished transfer at $partial.")
+        }
     }
-    if result.timed_out { return shatter.refuse("timeout", "The SFTP transfer timed out.") }
-    if result.status is .Code { code } {
+    reply
+}
+
+priv fn sftp_batch(command: std.sys.Command, commands: str, tag: str) -> str needs { World } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    child.write_all(std.bytes.of_str(commands)) catch {
+        std.sys.IoError { .. } => {
+            std.sys.IoChild.abort(move child)
+            return shatter.refuse("failed", "Could not send the batch to SFTP.")
+        },
+    }
+    child.close_stdin()
+    let until = std.sys.Clock.now() + command.timeout_ns
+    loop {
+        let exit = child.wait_within(50_000_000) catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.IoChild.abort(move child)
+                if kind is .TimedOut { return shatter.refuse("timeout", "The SFTP transfer timed out.") }
+                return shatter.refuse("failed", "Could not read the SFTP result.")
+            },
+        }
+        if exit.is_some() { break }
+        let canceled = !tag.is_empty() && shatter.flag(shatter.native.call("net.status", tag), "cancelled")
+        if canceled || std.sys.Clock.now() >= until {
+            std.sys.IoChild.abort(move child)
+            if canceled { return shatter.refuse("refused", "The SFTP transfer was canceled.") }
+            return shatter.refuse("timeout", "The SFTP transfer timed out.")
+        }
+    }
+    let result = std.sys.IoChild.wait(move child)?
+    if result is .Code { code } {
         if code == 0 { return "{\"changed\":true}" }
     }
     shatter.refuse("failed", "Check the SFTP folder, known host and SSH key. Shatter cannot prompt for a password.")
@@ -125,7 +167,7 @@ priv fn store_transfer(job: StoreJob, request: str) -> str needs { World } fails
     match shatter.text(job.spec, "Storage") {
         "s3" | "webdav" => http_store(job, request, seconds),
         "folder" => local_store(job)?,
-        "sftp" => sftp_store(job.spec, job.key, job.file, seconds)?,
+        "sftp" => sftp_store(job, request, seconds)?,
         _ => shatter.refuse("usage", "Unknown storage destination."),
     }
 }

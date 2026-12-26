@@ -46,13 +46,13 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` |
 | `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `sound.play` `open.path`, events `key` `tray` `toast` |
 | `store.m` | `secret.store-http` `secret.store-trash` and storage profile validation through `secret.import` |
-| `net.m` | `net.send` `net.status` `net.cancel` `net.regex` `net.xml` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many` |
+| `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.status` `net.cancel` `net.regex` `net.xml` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many` |
 
 `secret.import` reads an SXCU or storage profile from a file or a pipe and returns a profile with origin-bound Keychain references for detected credentials. `net.send` resolves the references in Objective-C and filters the resolved credentials from the reply before Blood sees it. The protected copy is stored in `uploaders/ID.sxcu`. Receipts keep public links, HTTP status and the capture ID. Deletion links are protected separately in Keychain. A private journal tracks keys until a profile or receipt adopts them. Trash empty calls `purge_uploader(path)` before removing a trashed uploader.
 
 The live overlay freezes a desktop at the highest attached scale. Each panel uses its own display coordinates, and a confirmed selection uses the highest scale touched by its rectangle. A display change cancels the live selection and closes its panels. A failed freeze opens no panels.
 
-Storage profiles share the SXCU list, selection, render, receipt and trash paths. HTTP credentials arrive through the import pipe and are bound to the profile ID, destination type, endpoint and region. Storage HTTP requests use the same ephemeral transfer pool as SXCU uploads and refuse redirects. Receipts keep the object key and profile ID. Signed GET links are reconstructed in memory using the original timestamp, after the receipt is written. SFTP uses the system client with public key authentication. The development-only local pipe runs the system SFTP server directly for a folder inside the development home.
+Storage profiles share the SXCU list, selection, render, receipt and trash paths. HTTP credentials arrive through the import pipe and are bound to the profile ID, destination type, endpoint and region. Storage HTTP requests use the same ephemeral transfer pool as SXCU uploads and refuse redirects. Receipts keep the object key and profile ID. Signed GET links are reconstructed in memory using the original timestamp, after the receipt is written. SFTP feeds a batch over stdin to the system client with public key authentication. It registers in the transfer pool for status and cancellation, uploads under a temporary name and renames on success. The development-only local pipe runs the system SFTP server directly for a folder inside the development home.
 
 ## Files
 

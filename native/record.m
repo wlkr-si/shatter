@@ -970,6 +970,9 @@ static void OpenRecorder(void) {
     return [current pause:[input[@"paused"] ?: @YES boolValue]];
   });
   RecordOp(@"record.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (!current && ([lastRecording[@"state"] isEqual:@"saving"] || [lastRecording[@"recording"] isEqual:input[@"recording"]])) {
+      return @{@"changed":@NO, @"state":lastRecording[@"state"], @"recording":lastRecording[@"recording"]};
+    }
     if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return Refuse(error, @"conflict", @"That recording ended.");
     if (!current) return @{@"changed":@NO, @"state":lastRecording[@"state"] ?: @"idle"};
     NSDictionary *state = [current state:NO];

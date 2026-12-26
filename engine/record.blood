@@ -27,6 +27,9 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
 
 pub fn video(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
+    if shatter.guarded_path(shatter.text(request, "path")) || shatter.guarded_path(shatter.text(request, "out")) {
+        return shatter.refuse("refused", "Use the CLI to access that folder.")
+    }
     let options: Vec<str> = match op {
         "video.info" => ["path"],
         "video.sample" => ["out", "fps", "duration", "codec"],
@@ -55,7 +58,7 @@ pub fn video(request: str) -> str needs { World } {
 }
 
 priv fn begin_recording(request: str) -> str needs { World } {
-    let issue = media_options(request, ["out", "source", "display", "window", "x", "y", "w", "h", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "width", "gif_fps", "max_bytes"])
+    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "width", "gif_fps", "max_bytes"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let sample = shatter.text(request, "source") == "sample"
     let sound = shatter.flag(request, "system_audio") || shatter.flag(request, "microphone")
@@ -69,9 +72,7 @@ priv fn begin_recording(request: str) -> str needs { World } {
     if (window && (display || coords > 0)) || (sample && (sound || window || display || coords > 0)) {
         return shatter.refuse("usage", "Choose a display, window, area or silent sample.")
     }
-    let out = shatter.text(request, "out")
-    let format = shatter.text(request, "format")
-    let gif = format == "gif" || (format.is_empty() && std.text.lower(out).ends_with(".gif"))
+    let gif = shatter.text(request, "format") == "gif"
     if gif && sound { return shatter.refuse("usage", "Record an MP4 for audio.") }
     if !gif && (!shatter.field(request, "max_bytes").is_null() || !shatter.field(request, "gif_fps").is_null() || !shatter.field(request, "width").is_null()) {
         return shatter.refuse("usage", "Use --gif with --width, --gif-fps or --max-bytes.")
@@ -80,21 +81,24 @@ priv fn begin_recording(request: str) -> str needs { World } {
         return shatter.refuse("usage", "Use up to 120 fps, 50 GIF fps and a GIF width up to 4096.")
     }
     let ext = if gif { "gif" } else { "mp4" }
-    if !out.is_empty() && !std.text.lower(out).ends_with(".$ext") { return shatter.refuse("usage", "Choose a .$ext file for this recording.") }
-    if !out.is_empty() && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
     let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S-%N")
     let stage = "${home()}/run/record-$stamp"
-    let path = if out.is_empty() { "$stage.$ext" } else { out.clone() }
+    let path = "$stage.$ext"
     if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)}}" }
-    let options = shatter.put(request, "temporary", std.json.encode(out.is_empty()))
+    let options = shatter.put(request, "temporary", "true")
     if gif { options = shatter.put(options, "gif_out", shatter.quote(path)) }
-    options = shatter.put(options, "out", shatter.quote(if gif { "$stage.mp4" } else { path }))
+    options = shatter.put(options, "out", shatter.quote("$stage.mp4"))
     shatter.native.call("record.start", options)
 }
 
 pub fn record(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
+    if (op == "record.start" || op == "record.stop") && !shatter.field(request, "out").is_null() {
+        return shatter.refuse("usage", "Use record stop --out FILE in the CLI or read the capture from record.status.")
+    }
     if op == "record.start" { return begin_recording(request) }
+    if shatter.guarded_path(shatter.text(request, "out")) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }
+    if op == "record.export" { return export_recording(request) }
     if op == "record.shot" {
         let path = shatter.text(request, "out")
         if !path.starts_with("/") { return shatter.refuse("usage", "Give an output path for the recording control.") }
@@ -103,7 +107,7 @@ pub fn record(request: str) -> str needs { World } {
     }
     if op == "record.status" { return shatter.native.call("record.state", "{}") }
     if op != "record.stop" && op != "record.pause" && op != "record.resume" {
-        return shatter.refuse("usage", "Choose record start, pause, resume, stop or status.")
+        return shatter.refuse("usage", "Choose record start, pause, resume, stop, status, shot or export.")
     }
     if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
     if op == "record.stop" { return shatter.native.call(op, request) }
@@ -138,4 +142,26 @@ pub fn recorded(event: str) needs { World } {
         if movie != path { clear_stage(movie) }
     }
     let _ = shatter.native.call("record.saved", result)
+}
+
+priv fn export_recording(request: str) -> str needs { World } {
+    let out = shatter.text(request, "out")
+    if !out.starts_with("/") { return shatter.refuse("usage", "Give a new path with --out FILE.") }
+    let item = capture(shatter.text(request, "id"))
+    if !shatter.text(item, "code").is_empty() { return item }
+    let id = shatter.text(item, "id")
+    let source = shatter.text(item, "source")
+    let ext = if shatter.text(item, "kind") == "video" { "mp4" } else { "gif" }
+    let original = "${home()}/captures/$id/original.$ext"
+    if (source != "record" && source != "sample") || shatter.text(item, "original") != original {
+        return shatter.refuse("refused", "Choose a recording from history.")
+    }
+    if !std.text.lower(out).ends_with(".$ext") { return shatter.refuse("usage", "Choose a .$ext file for this recording.") }
+    let dry = shatter.flag(request, "dry")
+    try {
+        if !(std.sys.Fs.lstat(original)?.kind is .File) { return shatter.refuse("refused", "The original is not a regular file.") }
+        if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
+        if !dry { let _ = std.sys.Fs.copy_file_with(original, out, std.sys.CopyOptions { overwrite: .FailIfExists })? }
+        "{\"id\":\"$id\",\"path\":${shatter.quote(out)},\"dry\":$dry,\"changed\":${!dry}}"
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }

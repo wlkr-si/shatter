@@ -469,7 +469,7 @@ fn picture(s: &Window, w: &Words, page: &Value, k: Look, width: f32, height: f32
         );
     }
     if let Some(address) = &w.address {
-        let panel_height = height.min(119.);
+        let panel_height = height.min(if address.url.len() as f32 * (8. * k.scale) < width - 40. { k.field_height() + 48. * k.scale } else { 119. });
         canvas = canvas.child(
             el().key("words-link-panel")
                 .absolute(8., (height - panel_height - 8.).max(0.))
@@ -606,7 +606,9 @@ pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
         if let Some(page) = w.read().filter(|_| w.current()) {
             let empty = w.selection().trim().is_empty();
             actions = actions.child(
-                button(k, "words-copy", if !w.picked.is_empty() { "Copy selection" } else { "Copy all" }, false, |s, _| copy(s)).disabled(empty),
+                button(k, "words-copy", if !w.picked.is_empty() { "Copy selection" } else { "Copy all" }, false, |s, _| copy(s))
+                    .disabled(empty)
+                    .opacity(if empty { 0.45 } else { 1. }),
             );
             for (key, action, label) in [("can_search", "search", "Search"), ("can_translate", "translate", "Translate")] {
                 if page[key] == true {

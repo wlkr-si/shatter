@@ -1,4 +1,7 @@
 mod actions;
+mod compare;
+mod details;
+mod list;
 mod viewer;
 use super::*;
 use chrono::{DateTime, Local};
@@ -37,11 +40,28 @@ struct Item {
     path: PathBuf,
     modified: Option<(u64, std::time::SystemTime)>,
     edited: bool,
+    animated: bool,
     day: String,
     time: String,
     duration: String,
 }
+fn moving(path: &Path) -> bool {
+    use std::io::Read;
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("gif") => true,
+        Some("webp" | "png") => {
+            let mut header = [0; 4096];
+            let Ok(n) = std::fs::File::open(path).and_then(|mut f| f.read(&mut header)) else { return false };
+            header[..n].windows(4).any(|chunk| chunk == b"acTL" || chunk == b"ANIM")
+        }
+        _ => false,
+    }
+}
+
 impl Item {
+    fn image(&self, cache: &ImageCache, path: &Path, size: f32) -> Image {
+        if self.animated && !self.edited && path != self.path { cache.file(path, size, 2.) } else { cache.file_scaled(path, size, 2.) }
+    }
     fn id(&self) -> &str {
         &self.id
     }
@@ -98,6 +118,12 @@ impl Preview {
 type Grid = Rc<Vec<(usize, usize, bool)>>;
 pub struct Library {
     prefs: Value,
+    compare: Option<compare::Compare>,
+    choose_columns: bool,
+    bar: [f32; 3],
+    suggestions: Vec<String>,
+    completing: bool,
+    paused: rune::AnimationControl,
     viewer: Option<viewer::Viewer>,
     viewer_ticket: u64,
     pub denied: bool,
@@ -113,6 +139,7 @@ pub struct Library {
     picks: BTreeSet<String>,
     anchor: String,
     details: bool,
+    draft: Option<details::Draft>,
     large: bool,
     tag: Option<TextEdit>,
     filters: [String; 4],
@@ -137,6 +164,16 @@ impl Library {
     pub fn new() -> Self {
         Self {
             prefs: json!({}),
+            compare: None,
+            choose_columns: false,
+            bar: [0.; 3],
+            suggestions: vec![],
+            completing: false,
+            paused: {
+                let pause = rune::AnimationControl::new();
+                pause.pause();
+                pause
+            },
             viewer: None,
             viewer_ticket: 0,
             denied: false,
@@ -152,6 +189,7 @@ impl Library {
             picks: BTreeSet::new(),
             anchor: String::new(),
             details: false,
+            draft: None,
             large: false,
             tag: None,
             filters: Default::default(),
@@ -227,6 +265,9 @@ impl Library {
         tx.unclipped_flights();
     }
     pub fn leave_grid(&mut self) {
+        self.compare = None;
+        self.choose_columns = false;
+        self.completing = false;
         self.viewer = None;
         self.in_grid = false;
         self.submit_query = None;
@@ -287,7 +328,7 @@ impl Library {
         self.thumbnail(cache, &self.items[i]).warm()
     }
     pub fn poll(&mut self) -> bool {
-        self.large && self.preview.get_mut().as_mut().is_some_and(Preview::advance)
+        (self.large || self.prefs["library_preview"] == true) && self.preview.get_mut().as_mut().is_some_and(Preview::advance)
     }
     fn update(&mut self, entries: Vec<Item>, cache: Option<&ImageCache>) {
         if self.in_grid
@@ -352,6 +393,7 @@ impl Library {
     fn pick(&mut self, i: usize, extend: bool, toggle: bool) {
         let Some(item) = self.items.get(i) else { return };
         let id = item.id().to_owned();
+        self.draft = None;
         self.selected = Some(item.meta.clone());
         if !toggle {
             self.picks.clear()
@@ -416,7 +458,8 @@ pub fn watch(handle: AppHandle<Window>) {
             let _ = watcher.watch(&dir, RecursiveMode::Recursive);
         }
         let settings = root.join("settings.json");
-        let modified = || [&dir, &edits, &uploads, &settings].map(|path| stamp(path));
+        let progress = root.join("run/folder-progress.json");
+        let modified = || [&dir, &edits, &uploads, &settings, &progress].map(|path| stamp(path));
         let mut last = modified();
         let mut resident = stamp(&socket);
         let clock = || {
@@ -434,14 +477,25 @@ pub fn watch(handle: AppHandle<Window>) {
             let now = clock();
             if rescanned || text_changed || restarted || next != last || time != now {
                 let changed = rescanned || next[..2] != last[..2];
+                let importing = if next[4].is_some() && next[4] != last[4] { ask(json!({"ask":"history.progress"})).ok() } else { None };
                 let preferences = next[3] != last[3];
                 let shared = next[2] != last[2];
                 last = next;
                 let date_changed = (time.1, time.2) != (now.1, now.2);
                 time = now;
                 handle.update(move |s, _| {
+                    if let Some(data) = importing
+                        && data["active"] == true
+                        && let Some(v) = &mut s.library.viewer
+                    {
+                        v.progress = format!("{} of {}", data["done"], data["total"]);
+                        return;
+                    }
                     if preferences {
                         s.library_preferences();
+                        if !changed && !restarted && !date_changed && !text_changed && !shared {
+                            return;
+                        }
                     }
                     if s.page == "Library" {
                         if restarted {
@@ -507,6 +561,25 @@ impl Window {
         let current = self.library.generation.clone();
         let generation = current.fetch_add(1, Ordering::Relaxed) + 1;
         let listing = query.trim().is_empty();
+        self.library.suggestions.clear();
+        if !listing && self.library.completing {
+            let input = query.clone();
+            let token = current.clone();
+            self.run_quietly(
+                move || {
+                    if generation != token.load(Ordering::Relaxed) {
+                        return Ok(vec![]);
+                    }
+                    let result = ask(json!({"ask":"history.complete","query":input}))?;
+                    Ok(rows(&result, "items").iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                },
+                move |s, items| {
+                    if generation == s.library.generation.load(Ordering::Relaxed) {
+                        s.library.suggestions = items
+                    }
+                },
+            );
+        }
         let mut request = json!({"ask":if listing {"history.list"} else {"history.search"},"query":query.trim(),"limit":1000});
         self.run_quietly(
             move || {
@@ -565,7 +638,8 @@ impl Window {
                             String::new()
                         };
                         let modified = if edited { stamp(&path) } else { None };
-                        Some(Item { id, meta, edited, modified, path, day: String::new(), time: String::new(), duration })
+                        let animated = !edited && meta["kind"] != "video" && moving(Path::new(field(&meta, "original")));
+                        Some(Item { id, meta, edited, animated, modified, path, day: String::new(), time: String::new(), duration })
                     })
                     .collect())
             },
@@ -649,7 +723,7 @@ fn source(kind: &str) -> String {
     }
 }
 
-fn details(k: Look, v: &Value) -> El {
+fn details(l: &Library, k: Look, v: &Value) -> El {
     let panel = col().w(212.).min_w(212.).grow(0.).gap(12.).px(16.).py(12.).child(
         row().w_full().center_y().justify_between().child(k.label("Details", k.ink, 14., 600.)).child(glyph(
             k,
@@ -669,11 +743,16 @@ fn details(k: Look, v: &Value) -> El {
         button(k, "edit", "Edit", true, |s, _| s.go("Editor"))
     };
     let mut pane = scroll("details").w_full().gap(16.).child(k.label(name(v), k.ink, 16., 500.).wrap());
+    pane = details::form(l, v, k, pane);
+    if l.draft.is_some() {
+        return panel.child(pane);
+    }
     for (title, item) in [
         ("File name", field(v, "name").to_owned()),
         ("Size", format!("{} × {}", v["w"], v["h"])),
         ("App", field(v, "app").to_owned()),
-        ("Window", field(v, "title").to_owned()),
+        ("Title", field(v, "title").to_owned()),
+        ("Notes", field(v, "notes").to_owned()),
         ("Captured", captured(field(v, "at"))),
         ("Source", source(field(v, "source"))),
         ("Saved", place(field(v, "saved"))),
@@ -687,13 +766,25 @@ fn details(k: Look, v: &Value) -> El {
 }
 
 impl Library {
+    fn paint(&self, panel: El, image: &Image, k: Look) -> El {
+        if k.reduced || self.prefs["library_animation"] != true {
+            panel.pixels_fit(&image.controlled(&self.paused), SurfaceFit::Fit)
+        } else {
+            panel.pixels_fit(image.pixels(), SurfaceFit::Fit)
+        }
+    }
     fn thumbnail(&self, cache: &ImageCache, item: &Item) -> Image {
+        let path = if self.prefs["library_animation"] == true && item.animated && !item.edited {
+            Path::new(field(&item.meta, "original"))
+        } else {
+            &item.path
+        };
         let mut images = self.images.borrow_mut();
-        if let Some(i) = images.iter().position(|(p, _)| p.as_os_str() == item.path.as_os_str()) {
+        if let Some(i) = images.iter().position(|(p, _)| p.as_os_str() == path.as_os_str()) {
             let found = images.remove(i).unwrap();
             images.push_front(found);
         } else {
-            images.push_front((item.path.clone(), cache.file_scaled(&item.path, 260., 2.)));
+            images.push_front((path.to_owned(), item.image(cache, path, 260.)));
             images.truncate(64);
         }
         images[0].1.clone()
@@ -729,12 +820,12 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
         return panel;
     }
     let thumb = s.library.thumbnail(cache, item);
-    let panel = panel.picture(item.id());
+    let panel = if s.library.large { panel.picture(item.id()) } else { panel };
     let panel = if field(&item.meta, "match_directory").is_empty() { panel } else { panel.transition(Transition::none()) };
     let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
     let mut preview = s.library.preview.borrow_mut();
     if preview.as_ref().is_none_or(|p| p.path != path) {
-        let full = cache.file_scaled(&path, 1280., 2.);
+        let full = item.image(cache, &path, 1280.);
         full.warm();
         thumb.warm();
         let shown = if field(&item.meta, "match_directory").is_empty()
@@ -750,7 +841,7 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
     }
     let p = preview.as_mut().unwrap();
     p.advance();
-    let mut panel = panel.pixels_fit(p.shown.pixels(), SurfaceFit::Fit);
+    let mut panel = s.library.paint(panel, &p.shown, k);
     let meta = &item.meta;
     let Some(boxes) = meta["match_boxes"].as_array().filter(|v| !v.is_empty()) else { return panel };
     let width = meta["match_w"].as_f64().unwrap_or_default() as f32;
@@ -807,7 +898,14 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .on_press(move |s: &mut Window, tx: &mut Tx| {
             if let Some(i) = s.library.index(&open_id) {
                 tx.blur();
-                s.open_capture(i)
+                match field(&s.library.prefs, "library_click") {
+                    "select" => s.library.pick(i, false, false),
+                    "preview" => {
+                        s.library.pick(i, false, false);
+                        s.library.large = true;
+                    }
+                    _ => s.open_capture(i),
+                }
             }
         })
         .on_key(move |s: &mut Window, event, tx| {
@@ -850,9 +948,11 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .inert()
         .a11y_hidden();
     if current && let Some(cache) = &s.cache {
-        face = face.pixels_fit(s.library.thumbnail(cache, item).pixels(), SurfaceFit::Fit);
+        face = s.library.paint(face, &s.library.thumbnail(cache, item), k);
     }
-    let tile = tile.child(face);
+    let location = field(&s.library.prefs, "library_title");
+    let above = location == "above";
+    let offset = if above { 28_f32.max(k.field_height() - 4.) } else { 0. };
     let mut caption = row().w_full().px(3.).min_h(28.).center_y().gap(5.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.).grow(1.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited").help("Edited"))
@@ -882,33 +982,65 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     .size(26., 26.)
     .fill(k.page)
     .group_opacity(opacity, 1.);
+    let favorite = v["tags"].as_array().is_some_and(|tags| tags.iter().any(|t| t == "favorite"));
+    let fav_id = item.id.clone();
+    let star = ui::control(k, &format!("favorite-{id}"), if favorite { "Remove favorite" } else { "Favorite" }, move |s, _| {
+        let capture = fav_id.clone();
+        s.run(move || ask(json!({"ask":"history.tag","id":capture.as_ref(),"tag":"favorite","remove":favorite})), |s, _| s.search());
+    })
+    .size(26., 26.)
+    .fill(k.page)
+    .help(if favorite { "Remove favorite" } else { "Favorite" })
+    .a11y_selected(favorite)
+    .child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.ink }, 17., 500.))
+    .group_opacity(if favorite || s.library.list() { 1. } else { opacity }, 1.);
+    if s.library.list() {
+        return list::row_item(s, k, item, w, tile, face, select, details, star);
+    }
+    let tile = tile.child(face);
     let time = k.label(&item.time, k.soft, 12., 400.);
-    let mut card = col().key(format!("card-{id}")).w(w).hover_group().child(tile);
+    let mut card = col().key(format!("card-{id}")).w(w).hover_group();
     if field(v, "match_directory").is_empty() {
         card = card.transition(Transition::opacity()).transition_motion(motion::ENTER, motion::EXIT);
     }
-    if split_caption {
+    if above {
+        card = card.child(caption.child(time)).child(tile);
+    } else if location == "hidden" {
+        card = card.child(tile);
+    } else if split_caption {
         let mut description = row().w_full().px(3.).gap(8.).center_y().child(time);
         if video {
             description = description.child(k.label(&item.duration, k.soft, 12., 500.));
         }
-        card = card.child(caption).child(description);
+        card = card.child(tile).child(caption).child(description);
     } else {
-        card = card.child(caption.child(time));
+        card = card.child(tile).child(caption.child(time));
     }
     let line = field(v, "match");
-    if current && !line.is_empty() {
+    if current && !line.is_empty() && line != title {
         card = card.child(k.label(line, k.soft, 12., 400.).key(format!("match-{id}")).px(3.).max_w(w).truncate());
     }
-    card.child(select).child(details)
+    card.child(select.absolute(8., 8. + offset)).child(star.absolute(w - 64., 8. + offset)).child(details.absolute(w - 34., 8. + offset))
 }
 fn grid(s: &Window, k: Look, free: f32) -> El {
     let l = &s.library;
-    let cols = ((free + 14.) / (218. * k.scale.min(1.4))).floor().max(1.) as usize;
+    let cols = if l.list() { 1 } else { ((free + 14.) / (218. * k.scale.min(1.4))).floor().max(1.) as usize };
 
     let w = ((free + 14.) / cols as f32 - 14.).floor();
     let reason_height = if l.displayed_query.trim().is_empty() { 0. } else { 18. * k.scale };
-    let h = reason_height + (w - 6.) * 0.59 + if k.scale > 1.5 { k.field_height() + 17. * k.scale + 12. } else { 48. };
+    let h = if l.list() {
+        52.
+    } else {
+        reason_height
+            + (w - 6.) * 0.59
+            + if l.prefs["library_title"] == "hidden" {
+                20.
+            } else if k.scale > 1.5 {
+                k.field_height() + 17. * k.scale + 12.
+            } else {
+                48.
+            }
+    };
     let plan = l.layout(cols);
     let (key, heights) = (plan.clone(), plan.clone());
     let strips = col()
@@ -940,7 +1072,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
         .virtual_row_heights_version((l.layout_version, cols, h.to_bits()))
         .virtual_overscan(0.25, 0.10);
     let y = l.scroll_y.clone();
-    scroll("captures")
+    let grid = scroll("captures")
         .max_w(free + 48.)
         .min_w(free + 48.)
         .on_scroll_offset(move |p| y.set(p.offset[1]))
@@ -950,7 +1082,23 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
                 s.search()
             }
         })
-        .child(strips)
+        .child(strips);
+    if l.prefs["library_scrollbar"].as_u64().unwrap_or_default() == 0 {
+        return grid;
+    }
+    el().grow(1.)
+        .min_h(0.)
+        .w(free + 48.)
+        .child(grid.on_scroll_offset_state(|s: &mut Window, p, tx| {
+            let bar = [p.offset[1], p.max[1], p.viewport[1]];
+            if s.library.bar == bar {
+                tx.live_only()
+            } else {
+                s.library.bar = bar;
+                tx.instant()
+            }
+        }))
+        .child(list::scrollbar(l, k, free))
 }
 fn filters(l: &Library, k: Look, width: f32) -> El {
     let mut bar = row().center_y().gap(6.).min_w(0.);
@@ -996,8 +1144,11 @@ fn permission(k: Look) -> El {
 }
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let l = &s.library;
+    if let Some(c) = &l.compare {
+        return compare::view(s, k, c);
+    }
     if let Some(viewer) = &l.viewer {
-        return viewer::view(viewer, k);
+        return viewer::view(s, viewer, k);
     }
     if l.large
         && let Some(pos) = l.position()
@@ -1040,11 +1191,13 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .on_edit(|s: &mut Window| &mut s.library.query)
         .on_input_change(|s: &mut Window, tx| {
             tx.scroll_to_y("captures", 0.);
+            s.library.completing = true;
             s.library.submit_query = None;
             s.search()
         })
         .on_submit(|s: &mut Window, tx| {
             tx.blur();
+            s.library.completing = false;
             if s.library.displayed_query != s.library.query.text {
                 s.library.submit_query = Some(s.library.query.text.clone());
             } else if let Some(&i) = s.library.visible.first() {
@@ -1075,7 +1228,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         400.,
     ));
     let mut page = col().key("library").grow(1.).min_h(0.).w_full();
-    if k.scale > 1.35 && width < 1000. {
+    if width < 910. || k.scale > 1.35 && width < 1100. {
         page = page.child(
             row()
                 .w_full()
@@ -1084,43 +1237,93 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .center_y()
                 .justify_between()
                 .child(heading)
-                .child(row().gap(8.).center_y().child(viewer::button_open(k, true)).child(search)),
+                .child(row().gap(8.).center_y().child(list::switch(l, k)).child(viewer::button_open(k, true)).child(search)),
         );
         let filter = filters(l, k, width);
         if l.choices.iter().any(|choices| choices.len() > 1) || !l.choices[2].is_empty() {
             page = page.child(row().px(24.).pb(8.).child(filter))
         }
     } else {
-        page = page.child(
-            row()
-                .w_full()
-                .px(24.)
-                .h(50.)
-                .center_y()
-                .justify_between()
-                .child(heading)
-                .child(row().gap(12.).center_y().child(filters(l, k, width)).child(viewer::button_open(k, true)).child(search)),
-        );
+        page = page.child(row().w_full().px(24.).h(50.).center_y().justify_between().child(heading).child(
+            row().gap(12.).center_y().child(filters(l, k, width)).child(list::switch(l, k)).child(viewer::button_open(k, true)).child(search),
+        ));
     }
     if l.denied {
         page = page.child(permission(k))
     }
-    let free = width - 48.;
+    let pane = l.picks.len() == 1 && !l.details && l.prefs["library_preview"] == true;
+    let pane_w = if pane { (width * 0.34).min(420.) } else { 0. };
+    let free = width - 48. - pane_w;
     let mut body = row().grow(1.).min_h(0.).w_full();
     if l.visible.is_empty() {
         if s.pending == 0 && (!l.query.text.is_empty() || !l.items.is_empty()) {
             body = body.center().child(k.label("No matches", k.soft, 16., 500.))
         }
     } else {
-        body = body.child(grid(s, k, free))
+        let mut area = col().w(free + 48.).min_h(0.).h_full();
+        if l.list() {
+            area = area.child(list::header(l, k, free));
+        }
+        body = body.child(area.child(grid(s, k, free)));
+        if pane && let Some(pos) = l.position() {
+            let item = &l.items[l.visible[pos]];
+            body = body.child(
+                col()
+                    .key("preview-pane")
+                    .role("region")
+                    .label("Preview pane")
+                    .w(pane_w)
+                    .pr(24.)
+                    .pt(34.)
+                    .pb(12.)
+                    .gap(8.)
+                    .child(preview(s, k, item).w_full().grow(1.).min_h(0.)),
+            );
+        }
     }
     if l.details
         && let Some(item) = l.position().map(|pos| &l.items[l.visible[pos]])
         && item.current()
     {
-        body = body.child(details(k, &item.meta).absolute(width - 228., 0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
+        body = body.child(details(l, k, &item.meta).absolute(width - 228., 0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
     }
     page = page.child(body);
+    if l.list() && l.choose_columns && !l.visible.is_empty() {
+        page = page.child(list::menu(l, k));
+    }
+    if l.completing && !l.suggestions.is_empty() {
+        let mut popup = col()
+            .key("completions")
+            .anchored("search", rune::Side::Bottom, rune::Align::End, 8.)
+            .w(244.)
+            .padding(5.)
+            .gap(2.)
+            .fill(k.page)
+            .border(1., k.line)
+            .radius(8.)
+            .panel(k, 1., 0.)
+            .on_any_press(|s: &mut Window, _, p, _| {
+                if p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h {
+                    s.library.completing = false
+                }
+            });
+        for (i, entry) in l.suggestions.iter().enumerate() {
+            let value = entry.clone();
+            popup = popup.child(
+                ui::control(k, &format!("complete-{i}"), entry, move |s, tx| {
+                    s.library.query = TextEdit::new(&value);
+                    s.library.completing = false;
+                    tx.blur();
+                    s.search()
+                })
+                .w_full()
+                .px(8.)
+                .justify_start()
+                .child(k.label(entry, k.ink, 13., 500.).truncate().min_w(0.)),
+            );
+        }
+        page = page.child(popup);
+    }
     if let Some(i) = l.menu {
         let target = format!("filter-{}", ["app", "kind", "tag", "date"][i]);
         let mut choices = scroll("choices")

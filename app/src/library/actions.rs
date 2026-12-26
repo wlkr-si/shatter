@@ -52,6 +52,24 @@ impl Window {
                 l.tag = Some(TextEdit::new(""));
                 tx.focus_when_shown("tag-name", true)
             }
+            "compare" if ids.len() == 2 => {
+                tx.blur();
+                l.compare = Some(compare::Compare { ids: [ids[0].clone(), ids[1].clone()], split: 0.5, size: [0.; 2] });
+            }
+            "links" => {
+                if rune::is_headless() {
+                    return self.fail("Use history links with a named pasteboard.".into());
+                }
+                self.run(
+                    move || ask(json!({"ask":"history.links","ids":ids})),
+                    |s, v| {
+                        s.notice = format!("Copied {} links", v["count"]);
+                        if v["skipped"] != 0 {
+                            s.notice.push_str(&format!(" · {} skipped", v["skipped"]));
+                        }
+                    },
+                )
+            }
             "join" => {
                 tx.blur();
                 let picked = l.picks.clone();
@@ -133,10 +151,21 @@ impl Window {
         }
     }
 }
-const ACTIONS: [(&str, &str); 7] =
-    [("open", "Open"), ("preview", "Preview"), ("copy", "Copy"), ("tag", "Tag"), ("save", "Save"), ("join", "Join"), ("history.remove", "Trash")];
+const ACTIONS: [(&str, &str); 9] = [
+    ("open", "Open"),
+    ("preview", "Preview"),
+    ("copy", "Copy"),
+    ("tag", "Tag"),
+    ("save", "Save"),
+    ("join", "Join"),
+    ("compare", "Compare"),
+    ("links", "Copy links"),
+    ("history.remove", "Trash"),
+];
 fn applicable(l: &Library, id: &str) -> bool {
     match id {
+        "links" => l.picks.iter().any(|id| l.shared.contains(id)),
+        "compare" => l.picks.len() == 2 && l.picks.iter().all(|id| l.index(id).is_some_and(|i| l.items[i].meta["kind"] != "video")),
         "join" => l.picks.len() > 1 && !l.items.iter().any(|it| l.picks.contains(it.id()) && it.meta["kind"] == "video"),
         "open" | "copy" | "preview" => l.picks.len() == 1,
         _ => true,
@@ -195,13 +224,25 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
     bar
 }
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.library.compare.is_some() {
+        if e.key == Key::Escape {
+            s.library.compare = None;
+            s.library.restore_scroll(tx);
+            return true;
+        }
+        return false;
+    }
     if s.library.viewer.is_some() {
         return viewer::key(s, e, tx);
     }
     let l = &mut s.library;
     if e.key == Key::Escape {
         tx.blur();
-        if l.large {
+        if l.completing {
+            l.completing = false
+        } else if l.choose_columns {
+            l.choose_columns = false
+        } else if l.large {
             l.close_preview(tx)
         } else if l.tag.is_some() {
             l.tag = None

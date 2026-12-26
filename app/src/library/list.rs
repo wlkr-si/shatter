@@ -1,0 +1,178 @@
+use super::*;
+use rune::{Drag, Phase};
+
+const COLUMNS: [&str; 8] = ["name", "title", "size", "app", "tags", "time", "source", "notes"];
+
+impl Window {
+    pub(super) fn library_setting(&mut self, key: &'static str, value: Value) {
+        self.library.prefs[key] = value.clone();
+        self.run(move || ask(json!({"ask":"settings.set","key":key,"value":value})), |_, _| {});
+    }
+}
+
+impl Library {
+    pub(super) fn list(&self) -> bool {
+        self.prefs["library_view"] == "list"
+    }
+    fn fields(&self) -> Vec<(&str, f32)> {
+        field(&self.prefs, "library_columns")
+            .split(',')
+            .filter_map(|col| {
+                let (key, value) = col.split_once(':')?;
+                Some((key, value.parse().ok()?))
+            })
+            .collect()
+    }
+    fn sizes(&self, w: f32) -> Vec<(&str, f32)> {
+        let mut cols = self.fields();
+        let scale = ((w - 158.) / cols.iter().map(|c| c.1).sum::<f32>()).min(1.);
+        for c in &mut cols {
+            c.1 = (c.1 * scale).floor();
+        }
+        cols
+    }
+}
+
+pub(super) fn switch(l: &Library, k: Look) -> El {
+    let list = l.list();
+    let (key, title, art) = if list { ("show-grid", "Grid view", &icons::GRID2X2) } else { ("show-list", "List view", &icons::LISTORDERED) };
+    glyph(k, key, title, art, move |s, tx| {
+        tx.scroll_to_instant("captures", 0., 0.);
+        s.library_setting("library_view", json!(if list { "grid" } else { "list" }));
+    })
+}
+
+fn cell(item: &Item, key: &str) -> String {
+    let v = &item.meta;
+    match key {
+        "name" => name(v).into(),
+        "time" => item.time.clone(),
+        "tags" => rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+        "size" => format!("{} × {}", v["w"], v["h"]),
+        _ => field(v, key).to_owned(),
+    }
+}
+
+fn label(key: &str) -> String {
+    let mut text = key.to_owned();
+    text[..1].make_ascii_uppercase();
+    text
+}
+
+pub(super) fn header(l: &Library, k: Look, w: f32) -> El {
+    let mut line =
+        row().w_full().px(24.).h(34.).center_y().child(button(k, "columns", "Columns", false, |s, _| s.library.choose_columns ^= true).w(94.).px(4.));
+    for (index, (key, width)) in l.sizes(w).into_iter().enumerate() {
+        let title = label(key);
+        line = line.child(
+            row().w(width).center_y().pl(8.).child(k.label(&title, k.soft, 12., 500.).grow(1.).min_w(0.).truncate()).child(
+                el().key(format!("width-{key}"))
+                    .label(format!("Resize {title}"))
+                    .role("slider")
+                    .size(12., 24.)
+                    .center()
+                    .hover(k.line)
+                    .child(el().w(1.).h(14.).fill(k.soft))
+                    .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
+                        let mut fields = s.library.fields();
+                        let Some((_, w)) = fields.get_mut(index) else { return };
+                        if d.phase == Phase::Down {
+                            d.data = *w;
+                        }
+                        *w = (d.data + if d.cancelled() { 0. } else { d.dx }).round().clamp(64., 480.);
+                        let value = json!(fields.iter().map(|(key, width)| format!("{key}:{width}")).collect::<Vec<_>>().join(","));
+                        tx.instant();
+                        if d.phase == Phase::Up && !d.cancelled() {
+                            s.library_setting("library_columns", value);
+                        } else {
+                            s.library.prefs["library_columns"] = value;
+                        }
+                    }),
+            ),
+        );
+    }
+    line
+}
+pub(super) fn menu(l: &Library, k: Look) -> El {
+    let mut menu = col()
+        .w(164.)
+        .padding(6.)
+        .gap(2.)
+        .fill(k.page)
+        .radius(8.)
+        .border(1., k.line)
+        .anchored("columns", rune::Side::Bottom, rune::Align::Start, 4.)
+        .panel(k, 0., 0.)
+        .key("column-menu")
+        .role("listbox")
+        .on_any_press(|s: &mut Window, _, p, _| {
+            if p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h {
+                s.library.choose_columns = false;
+            }
+        });
+    for key in COLUMNS {
+        let checked = l.fields().iter().any(|f| f.0 == key);
+        let title = label(key);
+        menu = menu.child(
+            ui::control(k, &format!("column-{key}"), &title, move |s, _| {
+                let mut cols = s.library.fields();
+                if checked {
+                    cols.retain(|v| v.0 != key)
+                } else {
+                    cols.push((key, 120.))
+                }
+                if !cols.is_empty() {
+                    let value = cols.iter().map(|(key, width)| format!("{key}:{width}")).collect::<Vec<_>>().join(",");
+                    s.library_setting("library_columns", json!(value));
+                }
+            })
+            .w_full()
+            .justify_start()
+            .px(8.)
+            .gap(8.)
+            .a11y_selected(checked)
+            .child(icon(&icons::CHECK, 14.).color(k.focus).opacity(if checked { 1. } else { 0. }))
+            .child(k.label(&title, k.ink, 13., 500.)),
+        );
+    }
+    menu
+}
+
+pub(super) fn row_item(s: &Window, k: Look, item: &Item, w: f32, tile: El, face: El, select: El, details: El, star: El) -> El {
+    let selected = s.library.picks.contains(item.id());
+    let mut line = row().w(w).h(50.).center_y().hover_group().radius(6.).fill(if selected { k.focus.alpha(0.09) } else { k.page }).hover(k.mat);
+    let mut cells = row().w(w).h(50.).pl(94.).center_y().inert();
+    if item.current() {
+        for (key, width) in s.library.sizes(w) {
+            cells = cells.child(
+                row().w(width).px(8.).child(k.label(&cell(item, key), if key == "name" { k.ink } else { k.soft }, 13., 500.).min_w(0.).truncate()),
+            );
+        }
+    }
+    line = line.child(tile.size(w, 50.).child(face.absolute(32., 5.).size(60., 40.)).child(cells));
+    line.child(select.absolute(2., 12.).group_opacity(1., 1.))
+        .child(star.absolute(w - 62., 12.))
+        .child(details.absolute(w - 30., 12.).group_opacity(1., 1.))
+}
+
+pub(super) fn scrollbar(l: &Library, k: Look, free: f32) -> El {
+    let [offset, max, height] = l.bar;
+    let width = l.prefs["library_scrollbar"].as_f64().unwrap_or_default() as f32;
+    if width <= 0. || max <= 0. || height <= 28. {
+        return el().size(0., 0.);
+    }
+    let h = (height * height / (height + max)).max(28.);
+    let top = offset.clamp(0., max) / max * (height - h);
+    el().key("library-scrollbar")
+        .role("slider")
+        .label("Scroll captures")
+        .absolute(free + 48. - width - 5., 0.)
+        .size(width, height)
+        .child(el().absolute(0., top).size(width, h).radius(width / 2.).fill(k.soft.alpha(0.55)).inert())
+        .on_drag(move |_: &mut Window, d: &mut Drag, tx| {
+            if d.phase == Phase::Down {
+                d.data = if d.y >= top && d.y <= top + h { d.y - top } else { h / 2. };
+            }
+            tx.scroll_to_instant("captures", 0., ((d.y - d.data) / (height - h)).clamp(0., 1.) * max)
+        })
+}

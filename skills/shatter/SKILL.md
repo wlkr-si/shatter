@@ -24,6 +24,9 @@ shatter history folder DIR
 shatter history progress
 shatter history complete PREFIX
 shatter settings set library_on_top true
+shatter history tag ID favorite
+shatter settings set library_view list
+shatter settings set library_columns name:240,app:140,size:108,tags:160
 shatter history edit ID --title TITLE --source SOURCE --notes NOTES
 shatter history rename ID COPY.png
 shatter history links ID ID --pasteboard NAME
@@ -100,3 +103,5 @@ For approved live capture, `screen permission` checks access without prompting, 
 ## MCP
 
 Use `connect AGENT --dry-run` for a setup preview. `connect status` checks connections. `shatter mcp` serves tools over stdio. Call `shatter_status`, `shatter_describe` with a topic like `capture region`, or `shatter_ask` with a request such as `{"ask":"text.read","path":"/absolute/sample.png","plain":true}`. Use absolute paths for files.
+
+For Library views use `settings set library_view grid|list`. Choose and size columns with `library_columns` such as `name:212,size:112,tags:144,time:84` or press `columns` and `column-source`. Other keys include `library_click` (open, preview or select), `library_title` (above, below or hidden), `library_preview`, `library_animation`, `library_scrollbar` (0 or 4–16), `library_on_top` and `viewer_keep_zoom`. Press `favorite-ID` to toggle the favorite tag, or `details-ID` then `edit-details`. Select two pictures with `select-ID` and press `compare`, then drag across the picture. Press `browse-folder`, type a picture path and press `folder-open`. Use `zoom-in`, `zoom-out`, `zoom-fit`, `folder-full-screen` and scroll to the next picture. Use `import-folder` to count pictures before `confirm-import`.

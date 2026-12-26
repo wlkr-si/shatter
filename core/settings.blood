@@ -63,6 +63,14 @@ pub fn schema() -> Vec<Setting> {
         setting("keep_days", "integer", std.json.Value.from_u64(0), "Move captures older than this many days to trash. Zero turns off the age limit"),
         setting("keep_bytes", "integer", std.json.Value.from_u64(0), "Move the oldest captures to trash above this many bytes. Zero turns off the size limit"),
         setting("index_text", "boolean", .Bool { value: true }, "Read words and codes in captures in the background for search"),
+        setting("library_view", "string", .Str { value: "grid" }, "Show captures as a grid or list"),
+        setting("library_columns", "string", .Str { value: "name:212,size:112,app:120,tags:144,time:84" }, "List columns and widths in points, separated by commas"),
+        setting("library_click", "string", .Str { value: "open" }, "Click to open, preview or select a capture"),
+        setting("library_title", "string", .Str { value: "below" }, "Show titles above or below pictures, or choose hidden"),
+        setting("library_preview", "boolean", .Bool { value: false }, "Show a preview pane for one selected capture"),
+        setting("library_scrollbar", "integer", std.json.Value.from_u64(0), "Show a scroll bar 4 to 16 points wide, or zero to hide"),
+        setting("library_animation", "boolean", .Bool { value: false }, "Play moving pictures in Library previews unless Reduce Motion is on"),
+        setting("viewer_keep_zoom", "boolean", .Bool { value: false }, "Keep zoom when browsing neighboring pictures"),
         setting("library_on_top", "boolean", .Bool { value: false }, "Keep the Shatter window above other windows"),
         setting("history_limit", "integer", std.json.Value.from_u64(100), "How many captures to return when no limit is given"),
     ]
@@ -134,6 +142,26 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
     if def.key == "sound_volume" && (value.as_u64() ?? 101) > 100 { return "Choose sound_volume from 0 to 100." }
     if def.key == "keep_days" && (value.as_u64() ?? 36501) > 36500 { return "Choose keep_days from 0 to 36500." }
     if def.key == "keep_bytes" && value.as_u64().is_none() { return "Choose zero or a positive byte limit." }
+    if def.key.starts_with("library_") {
+        let choice = value.as_str() ?? ""
+        if def.key == "library_view" && choice != "grid" && choice != "list" { return "Choose grid or list." }
+        if def.key == "library_click" && choice != "open" && choice != "select" && choice != "preview" { return "Choose open, preview or select." }
+        if def.key == "library_title" && choice != "above" && choice != "below" && choice != "hidden" { return "Choose above, below or hidden." }
+        if def.key == "library_scrollbar" {
+            let width = value.as_u64() ?? 17
+            if width != 0 && (width < 4 || width > 16) { return "Choose zero or a width from 4 to 16." }
+        }
+        if def.key == "library_columns" {
+            let columns: Vec<str> = ["name", "title", "size", "app", "tags", "time", "source", "notes"]
+            let seen: Set<str> = Set.new()
+            for column in choice.split(",") {
+                let pair = column.split(":")
+                if pair.len() != 2 || !columns.contains(pair[0]) || !seen.insert(pair[0].clone()) { return "List name, title, size, app, tags, time, source or notes once each, like name:200,size:100." }
+                let width = std.num.parse_u64(pair[1]) ?? 0
+                if width < 64 || width > 480 { return "Use column widths from 64 to 480 points." }
+            }
+        }
+    }
     if def.key == "history_limit" {
         let n = value.as_u64() ?? 0
         if n == 0 || n > 1000 { return "Choose a history limit from 1 to 1000." }

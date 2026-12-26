@@ -1,5 +1,5 @@
 use super::*;
-use rune::Pixels;
+use rune::{Drag, Phase, Pixels};
 
 #[derive(Default)]
 pub(super) struct Viewer {
@@ -7,11 +7,20 @@ pub(super) struct Viewer {
     picture: Option<FilePicture>,
     loading: bool,
     entering_path: bool,
+    zoom: f32,
+    size: [f32; 2],
+    pan: [f32; 2],
+    origin: [f32; 2],
+    wheel: f32,
+    moved: bool,
+    importing: Option<(String, u64)>,
+    pub(super) progress: String,
 }
 struct FilePicture {
     path: String,
     name: String,
     pixels: Pixels,
+    animated: bool,
     previous: bool,
     next: bool,
 }
@@ -29,6 +38,7 @@ fn picture(path: &str, direction: &str) -> Reply<FilePicture> {
         Ok(FilePicture {
             path: field(&reply, "path").into(),
             name: field(&reply, "name").into(),
+            animated: reply["frames"].as_u64().unwrap_or(1) > 1,
             pixels: Pixels::from_rgba(width, height, pixels),
             previous: reply["previous"] == true,
             next: reply["next"] == true,
@@ -73,6 +83,11 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
             viewer.loading = false;
             match result {
                 Ok(picture) => {
+                    if s.library.prefs["viewer_keep_zoom"] != true || direction.is_empty() {
+                        viewer.zoom = 1.;
+                    }
+                    viewer.pan = [0.; 2];
+                    viewer.importing = None;
                     viewer.path = TextEdit::new(&picture.path);
                     viewer.entering_path = false;
                     viewer.picture = Some(picture);
@@ -90,7 +105,7 @@ fn open(s: &mut Window, direction: &'static str, tx: &mut Tx) {
 
 fn start(s: &mut Window, tx: &mut Tx) {
     s.library.viewer_ticket = s.library.viewer_ticket.wrapping_add(1);
-    s.library.viewer = Some(Viewer::default());
+    s.library.viewer = Some(Viewer { zoom: 1., ..Viewer::default() });
     tx.focus_when_shown("folder-picture-path", true);
 }
 
@@ -122,7 +137,84 @@ pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn view(viewer: &Viewer, k: Look) -> El {
+fn zoom(s: &mut Window, factor: f32, tx: &mut Tx) {
+    if let Some(v) = &mut s.library.viewer {
+        tx.instant();
+        v.zoom = (v.zoom * factor).clamp(1., 8.);
+        v.clamp_pan();
+    }
+}
+
+impl Viewer {
+    fn clamp_pan(&mut self) {
+        for i in 0..2 {
+            let bound = self.size[i] * (self.zoom - 1.) / 2.;
+            self.pan[i] = self.pan[i].clamp(-bound, bound);
+        }
+    }
+}
+
+fn import(s: &mut Window, tx: &mut Tx) {
+    let Some(v) = &mut s.library.viewer else { return };
+    if v.loading {
+        return;
+    }
+    tx.blur();
+    let confirm = v.importing.take();
+    let dry = confirm.is_none();
+    let path = if let Some((path, _)) = confirm {
+        path
+    } else if let Some(pic) = &v.picture {
+        Path::new(&pic.path).parent().unwrap_or(Path::new("")).to_string_lossy().into_owned()
+    } else {
+        v.path.text.trim().to_owned()
+    };
+    if path.is_empty() {
+        return;
+    }
+    v.loading = true;
+    let ticket = s.library.viewer_ticket;
+    s.run(
+        move || {
+            let mut args = vec!["history", "folder", &path];
+            if dry {
+                args.push("--dry-run")
+            }
+            let result = line::file_command(&args);
+            Ok((path, result))
+        },
+        move |s, (path, result)| {
+            if !dry {
+                s.search()
+            }
+            if s.library.viewer_ticket != ticket {
+                return;
+            }
+            let Some(v) = &mut s.library.viewer else { return };
+            v.loading = false;
+            v.progress.clear();
+            match result {
+                Ok(data) => {
+                    let n = data["count"].as_u64().unwrap_or_default();
+                    let skipped = rows(&data, "failed").len();
+                    if dry && n > 0 {
+                        v.importing = Some((path, n));
+                    }
+                    if !dry {
+                        s.library.viewer = None;
+                        s.notice = format!("Imported {n} pictures");
+                    }
+                    if skipped > 0 {
+                        s.notice = format!("{} of {} pictures · {skipped} unreadable", n, data["total"]);
+                    }
+                }
+                Err(why) => s.fail(why),
+            }
+        },
+    );
+}
+
+pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
     let input = k
         .input(&viewer.path, 13.)
         .key("folder-picture-path")
@@ -170,20 +262,107 @@ pub(super) fn view(viewer: &Viewer, k: Look) -> El {
         })
         .disabled(viewer.loading),
     );
+    if let Some((path, count)) = &viewer.importing {
+        controls = row()
+            .w_full()
+            .gap(8.)
+            .center_y()
+            .child(k.label(&place(path), k.soft, 13., 500.).truncate().grow(1.).min_w(0.))
+            .child(button(k, "cancel-import", "Cancel", false, |s, _| {
+                if let Some(v) = &mut s.library.viewer {
+                    v.importing = None
+                }
+            }))
+            .child(button(k, "confirm-import", &format!("Import {count} pictures"), true, import));
+    } else if viewer.loading {
+        controls = controls.child(k.label(&viewer.progress, k.soft, 13., 500.));
+    } else {
+        controls = controls.child(button(k, "import-folder", "Import folder", false, import).disabled(viewer.path.text.trim().is_empty()));
+    }
     let mut canvas = el().grow(1.).min_h(0.).w_full().fill(k.mat).radius(6.).border(1., k.line);
     if let Some(picture) = &viewer.picture {
-        controls = controls
-            .child(
-                glyph(k, "folder-previous", "Previous picture", &icons::CHEVRONLEFT, |s, tx| open(s, "--previous", tx))
-                    .disabled(!picture.previous || viewer.loading)
-                    .opacity(if picture.previous { 1. } else { 0.32 }),
-            )
-            .child(
-                glyph(k, "folder-next", "Next picture", &icons::CHEVRONRIGHT, |s, tx| open(s, "--next", tx))
-                    .disabled(!picture.next || viewer.loading)
-                    .opacity(if picture.next { 1. } else { 0.32 }),
-            );
-        canvas = canvas.key("folder-picture").role("image").label(picture.name.clone()).pixels_fit(&picture.pixels, SurfaceFit::Fit);
+        if viewer.importing.is_none() && !viewer.entering_path {
+            controls = controls
+                .child(glyph(k, "zoom-out", "Zoom out", &icons::MINUS, |s, tx| zoom(s, 0.8, tx)).disabled(viewer.zoom <= 1.))
+                .child(button(k, "zoom-fit", &format!("{:.0}%", viewer.zoom * 100.), false, |s, tx| zoom(s, 0., tx)).help("Fit picture").w(64.))
+                .child(glyph(k, "zoom-in", "Zoom in", &icons::PLUS, |s, tx| zoom(s, 1.25, tx)).disabled(viewer.zoom >= 8.))
+                .child(glyph(k, "folder-full-screen", "Toggle full screen", &icons::FOCUS, |_, tx| tx.toggle_full_screen()))
+                .child(
+                    glyph(k, "folder-previous", "Previous picture", &icons::CHEVRONLEFT, |s, tx| open(s, "--previous", tx))
+                        .disabled(!picture.previous || viewer.loading)
+                        .opacity(if picture.previous { 1. } else { 0.32 }),
+                )
+                .child(
+                    glyph(k, "folder-next", "Next picture", &icons::CHEVRONRIGHT, |s, tx| open(s, "--next", tx))
+                        .disabled(!picture.next || viewer.loading)
+                        .opacity(if picture.next { 1. } else { 0.32 }),
+                );
+        }
+        let [w, h] = viewer.size;
+        let z = viewer.zoom;
+        let mut face = el().absolute((1. - z) * w / 2. + viewer.pan[0], (1. - z) * h / 2. + viewer.pan[1]).size(w * z, h * z).inert();
+        if picture.animated
+            && !k.reduced
+            && s.library.prefs["library_animation"] == true
+            && let Some(cache) = &s.cache
+        {
+            let image = cache.file(&picture.path, 1280., 2.);
+            face = face.pixels_fit(if image.error().is_some() { &picture.pixels } else { image.pixels() }, SurfaceFit::Fit);
+        } else {
+            face = face.pixels_fit(&picture.pixels, SurfaceFit::Fit);
+        }
+        canvas = canvas
+            .key("folder-picture")
+            .role("image")
+            .label(picture.name.clone())
+            .clip_rounded(6.)
+            .child(face)
+            .on_layout(|s: &mut Window, [_, _, w, h]| {
+                if let Some(v) = &mut s.library.viewer {
+                    v.size = [w, h];
+                    v.clamp_pan();
+                }
+            })
+            .on_drag(|s: &mut Window, d: &mut Drag, tx| {
+                if let Some(v) = &mut s.library.viewer {
+                    if d.phase == Phase::Down {
+                        v.origin = v.pan
+                    }
+                    v.pan = [v.origin[0] + d.dx, v.origin[1] + d.dy];
+                    v.clamp_pan();
+                    tx.instant();
+                }
+            })
+            .on_magnify(|s: &mut Window, m, tx| {
+                if m.cancelled {
+                    return false;
+                }
+                zoom(s, 1. + m.delta, tx);
+                true
+            })
+            .on_wheel(|s: &mut Window, e, tx| {
+                if e.cancelled || e.momentum {
+                    return false;
+                }
+                let Some(v) = &mut s.library.viewer else { return false };
+                if e.phase == rune::GesturePhase::Began || !e.precise {
+                    v.wheel = 0.;
+                    v.moved = false;
+                }
+                v.wheel += if e.dy.abs() >= e.dx.abs() { e.dy } else { e.dx };
+                if !v.moved && v.wheel.abs() >= if e.precise { 20. } else { 0.1 } {
+                    v.moved = true;
+                    let next = v.wheel < 0.;
+                    open(s, if next { "--next" } else { "--previous" }, tx);
+                }
+                if e.phase == rune::GesturePhase::Ended
+                    && let Some(v) = &mut s.library.viewer
+                {
+                    v.moved = false;
+                    v.wheel = 0.;
+                }
+                true
+            });
     }
     col().key("folder-viewer").w_full().grow(1.).min_h(0.).px(24.).pt(8.).pb(20.).gap(8.).child(controls).child(canvas)
 }

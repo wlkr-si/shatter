@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 524 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
-| Pending | 99 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 273 | A useful behavior or option is missing or incomplete. |
+| Ran | 547 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Pending | 75 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 274 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -15,7 +15,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 Use `tools/dev` before each command in this checkout or `shatter` for an installed command. Add `--json` for the recorded fields. Replace uppercase names with local paths, IDs or profile names. Choose fresh destinations. The source stills were [dashboard](../examples/dashboard.png), [receipt](../examples/receipt.png), [code](../examples/code.png) and [QR](../examples/qr.png). The mark fixture is [marks.json](../examples/marks.json). For the three-picture sheet, use `image thumb` on code, receipt and dashboard at maximum sizes 280, 220 and 260 respectively.
 
-Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools/mock-host) for upload fixtures. File and folder uploads send original bytes. Share a capture ID for the visible edit. See [output rules](edit.md#which-version-leaves-the-library). Live capture, real keyboard and mouse input, sound playback, printing and public uploads were excluded.
+Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools/mock-host) for upload fixtures. File and folder uploads send original bytes. Share a capture ID for the visible edit. See [output rules](edit.md#which-version-leaves-the-library).
+
+The signed installed app ran the live commands listed below on one 2× display. A small synthetic window supplied the readable content and changed by itself for scroll and recording. Window OCR and QR each matched the fixture. `wait window ID` found its changed label after three frames and two reads. `since ID` and `compare A B` each found 4,790 changed pixels in the same pair of fixture states. Live media was deleted after readback. The picker log stayed at zero new dialogs. Physical input, sound playback and printing were excluded.
 
 ## Coverage boundaries
 
@@ -30,21 +32,21 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
-| All displays | Pending | `capture screen --all` needs the installed resident. |
-| Front window | Pending | `capture window` or `windows` then `capture window --id ID`. |
-| Window list | Pending | `capture window` or `windows` then `capture window --id ID`. |
-| Active display | Pending | `pointer` or `displays`, then `capture screen --display ID`. |
-| Display menu | Pending | `pointer` or `displays`, then `capture screen --display ID`. |
-| Previous region | Pending | `capture last`. |
-| Delayed grab | Pending | `capture screen --delay 3`. |
-| One-use delay | Pending | `capture screen --delay 3`. |
-| Pointer inclusion | Pending | See `describe capture` for target-specific options. |
-| Window shadow | Pending | See `describe capture` for target-specific options. |
-| Timed series | Pending | `capture screen --every 5 --limit 12 --skip-unchanged`, then `capture status` or `capture stop`. |
-| Skip unchanged | Pending | `capture screen --every 5 --limit 12 --skip-unchanged`, then `capture status` or `capture stop`. |
-| Count limit | Pending | `capture screen --every 5 --limit 12 --skip-unchanged`, then `capture status` or `capture stop`. |
-| Saved capture coordinates | Pending | `workflow set NAME FILE` with a region source. |
-| Exact rectangle | Ran | `capture region 10 20 400 300 --from examples/dashboard.png --no-copy --no-save` gave 400 × 300. |
+| All displays | Ran | `capture screen --all --no-pointer --no-save --no-copy` returned 3456 × 2234 on one attached 2× display. Multiple attached displays remain unchecked. |
+| Front window | Ran | `capture window --no-shadow --no-save --no-copy` selected the 672 × 432 fixture window. It kept foreground focus with the existing app. |
+| Window list | Ran | `windows` listed the fixture. `capture window --id ID`, `--app APP` and `--title TITLE` each found it. |
+| Active display | Ran | `pointer` reported display 1. `capture screen --display 1 --pointer --no-save --no-copy` returned 3456 × 2234. |
+| Display menu | Gap | `displays` and `capture screen --display ID` ran. Shatter's menu offers Capture Screen without a display submenu. |
+| Previous region | Ran | `capture last --no-pointer --no-save --no-copy` returned the previous 656 × 416 crop. |
+| Delayed grab | Ran | `capture region X Y W H --delay 1.2 --no-save --no-copy` returned a 656 × 416 frame in 1.30 seconds. |
+| One-use delay | Ran | The next capture of that region took 0.06 seconds with no delay option. |
+| Pointer inclusion | Ran | `capture screen --display ID --pointer` reported `pointer:true`, and `--no-pointer` reported false. Pointer appearance was not inspected. |
+| Window shadow | Ran | The fixture capture without a shadow measured 672 × 432. `--shadow` expanded it to 764 × 524. |
+| Timed series | Ran | `capture window ID --every 0.5 --limit 3 --skip-unchanged --no-save --no-copy` went from waiting to done on the installed resident. |
+| Skip unchanged | Ran | The timed run on a static fixture stored one frame and skipped the next two. |
+| Count limit | Ran | `capture status` reported three attempts, limit three, and no active timer. |
+| Saved capture coordinates | Ran | `workflow set NAME FILE` with a 328 × 208 point region and a tag step. `workflow run NAME` returned 656 × 416 and the tag, with no clipboard copy. |
+| Exact rectangle | Ran | `capture region 10 20 400 300 --from examples/dashboard.png --no-copy --no-save` gave 400 × 300. A 328 × 208 point live rectangle returned 656 × 416 on a 2× display. |
 | Selection on a frozen picture | Ran | `overlay open FILE --after-select adjust`, then `overlay drag 30 40 330 240`. The session reported `front:false`. |
 | Fixed dimensions | Ran | `overlay size 300 200`, `overlay size save`, `overlay size off`. |
 | Remember dimensions | Ran | `overlay size 300 200`, `overlay size save`, `overlay size off`. |
@@ -86,8 +88,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Toolbar size | Gap | No corresponding user setting in the checked schema. |
 | Alternate tool shortcuts | Gap | No corresponding user setting in the checked schema. |
 | Scroll wheel action | Ran | `overlay wheel 3` enlarged the grid. Shift changes dimming, Option changes magnification and the ruler changes tolerance. No mouse remapping. |
-| Live scroll | Pending | `scroll start --area X Y W H`, `scroll status`, `scroll stop --out FILE.png`. |
-| Stop scroll | Pending | `scroll start --area X Y W H`, `scroll status`, `scroll stop --out FILE.png`. |
+| Live scroll | Ran | `scroll start --window ID` watched an independently scrolling fixture. `scroll status` reported 13 distinct frames from 13 samples. No scroll input was sent to macOS. |
+| Stop scroll | Ran | `scroll stop` added a final frame and joined 14 overlapping frames into 672 × 978. The initial frame was 672 × 432. No row match was ambiguous. |
 | Automatic scrolling | Access | `scroll start --window ID --auto` needs approval for control of another app. |
 | Join overlapping sections | Ran | `stitch A B --step 220 --out long.png` joined two 600 × 500 crops into 600 × 720. |
 | Per-frame scrolling success colors | Gap | The file run reports dimensions. It does not demonstrate live indicators. |
@@ -471,7 +473,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Searchable capture history | Ran | `look examples/receipt.png --find Total` returned a 77 × 33 box. `history search Total` returned one hit. |
 | Explicit languages | Ran | `text FILE --languages en-US --accurate --plain` on the receipt. |
 | Background indexing switch | Ran | `settings set index_text false` then `settings set index_text true` both reported a change. |
-| Silent OCR shortcut | Pending | `text FILE --languages en-US`, `settings set index_text true`, `keys press text FILE`. No live shortcut registered. |
+| Silent OCR shortcut | Pending | `keys press text FILE` opened the offscreen text-purpose overlay. Triggering the physical shortcut and copying its result still need a hand. |
 | Adjacent text file | Ran | `text FILE --accurate --plain --single-line --out receipt.txt` saved 184 bytes matching the returned text. After covering an email in a library item, `text ID --out visible.txt` omitted it. Supply a fresh path explicitly. |
 | Interactive correction | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
 | Click OCR regions to copy | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
@@ -492,8 +494,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Generate Aztec | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
 | Generate PDF417 | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
 | Code 128 round trip | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
-| Scan desktop | Pending | Capture first, then `codes read ID`. No desktop scan. |
-| Scan selected region | Pending | Capture first, then `codes read ID`. No desktop scan. |
+| Scan desktop | Pending | A full-display capture ran and found the requested dimensions. Its pixels did not show the fixture QR code at the expected location. |
+| Scan selected region | Pending | The installed app recognized one fixture code from a window capture. A desktop region returned the expected dimensions but did not contain the fixture code. |
 | Multiple results | Ran | `combine A.png B.png --gap 36 --fill '#FFFFFF' --out pair.png`, then `codes read pair.png` returned two QR payloads and their separate boxes. |
 | Seed QR from clipboard | Gap | The command needs explicit text and leaves decoded links inert. |
 | Fit QR to live preview | Gap | The command needs explicit text and leaves decoded links inert. |
@@ -515,8 +517,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Copy hex | Ran | `color pick FILE 500 308` returned #C1DCFF. `color copy 21 25 --path FILE --pasteboard NAME` used a private board. |
 | Picker on frozen file | Ran | `overlay mode picker`, `overlay format oklch`, `overlay pick 20 20 --pasteboard NAME`. |
 | Choose copy format | Ran | `overlay mode picker`, `overlay format oklch`, `overlay pick 20 20 --pasteboard NAME`. |
-| Screen eyedropper | Pending | `color X Y` or `color` with permission. |
-| Cursor pixel | Pending | `color X Y` or `color` with permission. |
+| Screen eyedropper | Ran | `color X Y` sampled an opaque screen point and returned an sRGB hex value through the installed app. |
+| Cursor pixel | Pending | `color` returned `refused` at the stationary system pointer. Verify with the pointer over a visible solid pixel. |
 | Palette history | Gap | Only a subset of output formats is selectable in the file overlay. |
 | Standard swatches | Gap | Only a subset of output formats is selectable in the file overlay. |
 | Previous color | Gap | Only a subset of output formats is selectable in the file overlay. |
@@ -586,19 +588,19 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
-| Display recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
-| Window recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
-| Region recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
-| Capture to GIF | Ran | `record start --sample --gif --width 160` then `record discard`, `restore ID` and `record export ID --out FILE.gif` produced eight generated frames. No live stream. |
-| Pause | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
-| Resume | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
-| Stop | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
+| Display recording | Ran | `record start --display ID --duration 1 --fps 8 --no-controls --no-pointer --wait` completed an eight-frame recording. |
+| Window recording | Ran | `record start --window ID --fps 12` on a changing fixture and `tray press record-stop` produced a 672 × 432 H.264 file. Independent readback counted seven frames in this short take. |
+| Region recording | Ran | `record start --area X Y W H --duration 1.5 --system-audio --fps 10 --wait` gave a 656 × 416 H.264 track with 15 frames. Area pixel content was not independently established. |
+| Capture to GIF | Ran | `record start --area X Y W H --duration 1.5 --gif --fps 12 --gif-fps 8 --wait` produced a 656 × 416 GIF. `video info PATH` reported 12 frames over 1.5 seconds. |
+| Pause | Ran | `record pause` paused the live window at nine frames and 0.69 seconds. `record status` returned the same frame count and time 0.3 seconds later. |
+| Resume | Ran | `record resume` resumed the same window recording. It finished with 17 frames and 1.41 seconds of recorded time. |
+| Stop | Ran | `record stop --wait` finished the paused and resumed take. `tray press record-stop` finished a separate seven-frame live take and cleared the controls. |
 | Cursor visibility | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
 | Click effects | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
-| Capture duration | Ran | `record start --sample --countdown 1 --duration 1 --fps 12 --no-controls --wait --out FILE.mp4` gave 12 frames and one second of video. |
-| Recording controls | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
-| Capture rate | Ran | `record start --sample --countdown 1 --duration 1 --fps 12 --no-controls --wait --out FILE.mp4` gave 12 frames and one second of video. |
-| System audio | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| Capture duration | Ran | The generated countdown case ran. A 1.5-second live region recording also completed automatically with 15 frames at 10 fps. |
+| Recording controls | Ran | `tray state` exposed Stop Recording during a live window take, `record shot FILE` rendered the controls, and `tray press record-stop` cleared them. The generated countdown also canceled before capture. |
+| Capture rate | Ran | The installed app's window recording reported 12 fps and its audio-region recording measured 10 fps. The GIF re-encoded at eight fps. |
+| System audio | Ran | The live region MP4 contained one AAC system-audio track, no microphone track and 15 H.264 frames. Decoded audio peaked at −91 dB in the quiet run. |
 | Microphone input | Access | `record start --microphone` needs separate consent. |
 | Recorder state | Ran | `record status` was idle. |
 | Generated AVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
@@ -646,7 +648,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Keyframe seek | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
 | Twelve-frame scrub preview | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
 | Play | Pending | See [video edits](edit.md#videos) for the muted editor preview. |
-| Pause | Pending | See [video edits](edit.md#videos) for the muted editor preview. |
+| Pause | Ran | `record pause` paused the live window at nine frames and 0.69 seconds. `record status` returned the same frame count and time 0.3 seconds later. |
 | Seek | Pending | See [video edits](edit.md#videos) for the muted editor preview. |
 | Playback volume | Gap | The editor is a muted preview. |
 | Full-screen player | Gap | The editor is a muted preview. |
@@ -727,8 +729,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Extended styles | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
 | Taskbar exclusion | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
 | Restyle third-party Win32 borders | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
-| Top-level window bounds | Pending | `windows`, `inspect ID`. No inspection of the real desktop. |
-| Process and title | Pending | `windows`, `inspect ID`. No inspection of the real desktop. |
+| Top-level window bounds | Ran | `windows` listed the fixture, and `inspect ID` returned its 336 × 216 point bounds. |
+| Process and title | Ran | `inspect ID` on the fixture returned its owner process and the expected synthetic window title. |
 | Pick a child control | Access | Would need Accessibility or the app’s cooperation. |
 | Manipulate another app’s window | Access | Would need Accessibility or the app’s cooperation. |
 | Color bars | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
@@ -1140,7 +1142,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 39](https://x.com/ShareX/status/1918243985883029785) | Pending | Dark scrollbar visibility |
 | [Post 40](https://x.com/ShareX/status/1868484159284392302) | Note | Obsolete profile syntax |
 | [Post 41](https://x.com/ShareX/status/1809810873847828676) | Gap | Sounds per action |
-| [Post 42](https://x.com/ShareX/status/1739498279048536202) | Pending | Live scrolling UI |
+| [Post 42](https://x.com/ShareX/status/1739498279048536202) | Pending | The installed app joined 14 frames from a self-scrolling window by command. The interactive scrolling controls still need a hand. |
 | [Post 43](https://x.com/ShareX/status/1739156529612198280) | Pending | QR controls in a window |
 | [Post 44](https://x.com/ShareX/status/1738778687363833873) | Pending | Recorder preferences window |
 | [Post 45](https://x.com/ShareX/status/1738465768424010021) | Pending | Hash result controls |
@@ -1150,7 +1152,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 49](https://x.com/ShareX/status/1703405451755348381) | Windows | Desktop Duplication with NVIDIA encoding |
 | [Post 50](https://x.com/ShareX/status/1703405447821009408) | Windows | GPU path specific to Windows |
 | [Post 51](https://x.com/ShareX/status/1566471627000479745) | Gap | Move a paused selection |
-| [Post 52](https://x.com/ShareX/status/1566154367887183873) | Pending | Pause in a live recording |
+| [Post 52](https://x.com/ShareX/status/1566154367887183873) | Ran | Live window recording paused at nine frames, held that count, resumed, and finished at 17 frames. |
 | [Post 53](https://x.com/ShareX/status/1558720652768694273) | Pending | Appearance switching |
 | [Post 54](https://x.com/ShareX/status/1553798642523316224) | Pending | Change shortcuts from the primary window |
 | [Post 55](https://x.com/ShareX/status/1552138814973480962) | Pending | Launch pin from every listed surface |

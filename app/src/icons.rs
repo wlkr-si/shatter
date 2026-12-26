@@ -149,6 +149,11 @@ pub static PLUS: Icon = Icon {
     view: 24.,
     body: r#"<path d="M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+pub static CHECK: Icon = Icon {
+    name: "shatter-Check",
+    view: 24.,
+    body: r#"<path d="M20 6 9 17l-5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 pub static RECTANGLEHORIZONTAL: Icon = Icon {
     name: "shatter-RectangleHorizontal",
     view: 24.,

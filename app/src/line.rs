@@ -18,7 +18,19 @@ pub fn ask(request: Value) -> Reply<Value> {
     writeln!(socket, "{request}").map_err(failed)?;
     let mut line = String::new();
     BufReader::new(socket.take(32 * 1024 * 1024)).read_line(&mut line).map_err(failed)?;
-    let value: Value = serde_json::from_str(&line).map_err(|_| "Unreadable reply from Shatter.")?;
+    decode(line.as_bytes())
+}
+
+pub fn file_command(args: &[&str]) -> Reply<Value> {
+    let exe = std::env::current_exe().map_err(|_| "Cannot locate the window.")?;
+    let app = exe.ancestors().nth(5).ok_or("Cannot locate the application.")?;
+    let result =
+        std::process::Command::new(app.join("MacOS/Shatter")).args(args).arg("--json").output().map_err(|_| "Cannot run the Shatter command.")?;
+    decode(&result.stdout)
+}
+
+fn decode(bytes: &[u8]) -> Reply<Value> {
+    let value: Value = serde_json::from_slice(bytes).map_err(|_| "Unreadable reply from Shatter.")?;
     if let Some(why) = value["error"].as_str() {
         return Err(why.to_owned());
     }

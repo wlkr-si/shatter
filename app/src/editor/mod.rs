@@ -137,7 +137,17 @@ impl Window {
         let crop = action["ask"] == "edit.crop";
         self.run(
             move || {
-                let result = ask(action)?;
+                let result = if action["mark"]["path"].is_string() {
+                    let mut args = vec!["edit", field(&action, "id"), if add { "add" } else { "set" }];
+                    if !add {
+                        args.push(field(&action, "mark_id"))
+                    }
+                    let payload = action["mark"].to_string();
+                    args.push(&payload);
+                    line::file_command(&args)?
+                } else {
+                    ask(action)?
+                };
                 let picture = ask(json!({"ask":"render","id":result["id"]}))?;
                 let bytes = std::fs::read(field(&picture, "path")).map_err(|_| "Could not open the render.")?;
                 Ok((result, picture, bytes))
@@ -217,7 +227,7 @@ impl Window {
         if input.key == "out" {
             let id = self.editor.id.clone();
             self.run(
-                move || ask(json!({"ask":"export","id":id,"out":value})),
+                move || line::file_command(&["export", &id, "--out", &value]),
                 |s, answer| {
                     s.editor.input = None;
                     s.notice = format!("Exported {}", field(&answer, "path"))

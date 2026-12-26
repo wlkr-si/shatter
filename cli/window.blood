@@ -40,5 +40,6 @@ priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { Wor
         }
         _ => return usage("Use window show, status, tree, press, type, key, scroll, click, double-click, drag, wait, shot or hide."),
     }
+    if verb == "shot" && !value.is_empty() { return ask(request) }
     shatter.engine.window_request(request)
 }

@@ -32,9 +32,9 @@ static CIImage *TextPicture(NSDictionary *input, NSError **error) {
   return image;
 }
 
-static NSDictionary *ReadText(NSDictionary *input, NSError **error) {
+static NSDictionary *ReadText(NSDictionary *input, BOOL fast, NSError **error) {
   VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
-  request.recognitionLevel = VNRequestTextRecognitionLevelFast;
+  request.recognitionLevel = fast ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
   request.usesLanguageCorrection = NO;
   NSArray *supported = [request supportedRecognitionLanguagesAndReturnError:error];
   if (!supported) return nil;
@@ -67,6 +67,7 @@ static NSDictionary *ReadText(NSDictionary *input, NSError **error) {
       NSCharacterSet *alnum = NSCharacterSet.alphanumericCharacterSet;
       for (NSUInteger i = start + 1; i <= NSMaxRange(range); i++) {
         if (i < NSMaxRange(range)) {
+          if (!fast) continue;
           if (![alnum characterIsMember:[best.string characterAtIndex:i - 1]] ||
               ![alnum characterIsMember:[best.string characterAtIndex:i]]) continue;
           VNRectangleObservation *before = [best boundingBoxForRange:NSMakeRange(i - 1, 1) error:nil];
@@ -87,7 +88,54 @@ static NSDictionary *ReadText(NSDictionary *input, NSError **error) {
     [lines addObject:line];
     [strings addObject:line[@"text"]];
   }
-  return @{@"w": @(size.width), @"h": @(size.height), @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]};
+  return @{@"recognition": fast ? @"fast" : @"accurate", @"w": @(size.width), @"h": @(size.height), @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]};
+}
+
+static NSDictionary *Recognize(NSDictionary *input, NSError **error) {
+  if ([input[@"list"] boolValue]) {
+    NSDictionary *accurate = ReadText(input, NO, error);
+    if (!accurate) return nil;
+    NSDictionary *fast = ReadText(input, YES, error);
+    if (!fast) return nil;
+    return @{@"languages": accurate[@"languages"], @"fast": fast[@"languages"]};
+  }
+  BOOL fast = ![input[@"accurate"] boolValue];
+  if (fast && [input[@"languages"] isKindOfClass:NSArray.class]) {
+    NSDictionary *available = ReadText(@{@"list": @YES}, YES, error);
+    if (!available) return nil;
+    for (NSString *language in input[@"languages"]) {
+      if (![available[@"languages"] containsObject:language]) fast = NO;
+    }
+  }
+  static dispatch_semaphore_t slots;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ slots = dispatch_semaphore_create(2); });
+  if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW)) {
+    *error = ShatterRefusal(@"busy", @"Vision is reading other pictures. Try again shortly.");
+    return nil;
+  }
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  __block NSDictionary *answer = nil;
+  __block NSError *failure = nil;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    @autoreleasepool {
+      @try {
+        NSError *problem = nil;
+        answer = ReadText(input, fast, &problem);
+        failure = problem;
+      } @catch (NSException *exception) {
+        failure = ShatterRefusal(@"failed", @"Vision could not read the picture.");
+      }
+      dispatch_semaphore_signal(slots);
+      dispatch_semaphore_signal(done);
+    }
+  });
+  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC))) {
+    *error = ShatterRefusal(@"timeout", @"Vision is still preparing recognition. Try again shortly.");
+    return nil;
+  }
+  if (!answer) *error = failure ?: ShatterRefusal(@"failed", @"Vision could not read the picture.");
+  return answer;
 }
 
 static NSDictionary *ReadCodes(NSDictionary *input, NSError **error) {
@@ -170,6 +218,6 @@ void ShatterOpenText(void) {
     return MakeCode(input, error);
   });
   ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    return ReadText(input, error);
+    return Recognize(input, error);
   });
 }

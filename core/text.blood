@@ -27,6 +27,7 @@ pub struct Reading {
     pub h: i64
     pub text: str
     pub lines: Vec<ReadLine>
+    pub recognition: str = "fast"
 }
 
 priv fn number_run(s: str) -> str {
@@ -215,10 +216,14 @@ priv fn code_line(s: str) -> bool {
 priv fn read_column(lines: Vec<ReadLine>, split: i64, second: bool, mut sorted: Vec<ReadLine>, mut out: str) {
     let order: Vec<u64> = []
     let base: i64 = -1
+    let cell: i64 = 1
     for i in 0..lines.len() {
         if (split > 0 && lines[i].x >= split) != second { continue }
         order.push(i)
-        if code_line(lines[i].text) && (base < 0 || lines[i].x < base) { base = lines[i].x }
+        if code_line(lines[i].text) && (base < 0 || lines[i].x < base) {
+            base = lines[i].x
+            cell = std.num.max<i64>(1, (lines[i].h * 3 + 2) / 5)
+        }
     }
     if order.is_empty() { return }
     if !out.is_empty() { out.push("\n\n") }
@@ -241,9 +246,12 @@ priv fn read_column(lines: Vec<ReadLine>, split: i64, second: bool, mut sorted: 
         let right: i64 = -1
         for index in row {
             let line = lines[index]
-            if right >= 0 { out.push(if line.x - right >= line.h * 2 { "\t" } else { " " }) }
+            if right >= 0 {
+                let margin = base >= 0 && right < base && line.x >= base
+                out.push(if margin || line.x - right >= line.h * 2 { "\t" } else { " " })
+            }
             if base >= 0 && right < base && line.x > base && line.x - base <= line.h * 8 && line.h > 0 {
-                let spaces = ((line.x - base) * 5 + line.h * 3 / 2) / (line.h * 3)
+                let spaces = (line.x - base + cell / 2) / cell
                 for _ in 0..spaces.to_u64() { out.push(" ") }
             }
             out.push(line.text)
@@ -260,5 +268,5 @@ pub fn reading_order(raw: str) -> str {
     let out = ""
     read_column(page.lines, split, false, mut sorted, mut out)
     if split > 0 { read_column(page.lines, split, true, mut sorted, mut out) }
-    std.json.encode(Reading { w: page.w, h: page.h, lines: sorted, text: out })
+    std.json.encode(Reading { w: page.w, h: page.h, lines: sorted, text: out, recognition: page.recognition.clone() })
 }

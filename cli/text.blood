@@ -12,6 +12,11 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let req = "{\"ask\":\"text.read\",\"path\":${shatter.quote(picture_source(args[start]))},\"dry\":$dry}"
     let i = start + 1
     while i < args.len() {
+        if args[i] == "--accurate" {
+            req = shatter.put(req, "accurate", "true")
+            i += 1
+            continue
+        }
         if i + 1 >= args.len() { return usage("Give a value for the text option.") }
         match args[i] {
             "--languages" | "--language" => { req = shatter.put(req, "languages", std.json.encode(args[i + 1].split(","))) }
@@ -20,7 +25,7 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 let key = if args[i] == "--on-text" { "text" } else { "pattern" }
                 req = shatter.put(req, "on", shatter.put("{}", key, shatter.quote(args[i + 1])))
             }
-            _ => { return usage("Use --languages, --on-text or --on-pattern.") }
+            _ => { return usage("Use --accurate, --languages, --on-text or --on-pattern.") }
         }
         i += 2
     }

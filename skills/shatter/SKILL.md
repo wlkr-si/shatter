@@ -57,7 +57,7 @@ Use `overlay mode ruler` then drag for size, distance and angle in points and pi
 
 Pass a capture ID to read its current visible pixels. Text, codes and look report `edited:true` for an edited picture. Private history search can still match words indexed before an edit. Give an original file path only when the person explicitly wants the original.
 
-For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest","plain":true}`. Use `text --plain` or MCP `plain:true` to skip word geometry unless you need positions. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
+For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest","plain":true}`. Use `text ID --plain` or MCP `plain:true` to skip word geometry unless you need positions. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
 
 ## Look without saving a capture
 

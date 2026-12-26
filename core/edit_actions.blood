@@ -135,6 +135,9 @@ priv fn trim_stack(mut stack: Vec<str>) {
 
 pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
     let placed: Vec<Map<str, std.json.Value>> = []
+    let picture = std.json.Value.parse(reading) ?? .Null
+    let right = std.num.max<i64>(0, ((picture.get("w") ?? .Null).as_i64() ?? 0) - 1)
+    let bottom = std.num.max<i64>(0, ((picture.get("h") ?? .Null).as_i64() ?? 0) - 1)
     for m in doc.marks {
         let .Some(on) = m.lookup("on") else {
             placed.push(m.clone())
@@ -156,15 +159,20 @@ pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
                 copy.insert("x", std.json.Value.from_i64(b.x))
                 copy.insert("y", std.json.Value.from_i64(b.y))
             } else if kind == "line" || kind == "arrow" {
-                copy.insert("x2", std.json.Value.from_i64(b.x + b.w / 2))
-                copy.insert("y2", std.json.Value.from_i64(b.y + b.h / 2))
+                let tip_x = b.x + b.w / 2
+                let tip_y = b.y + b.h / 2
                 if !copy.contains("x") && !copy.contains("y") {
-                    let span = std.num.max<i64>(32, b.h * 2)
-                    let right = std.num.max<i64>(0, (field(reading, "w").as_i64() ?? 0) - 1)
-                    let start = if b.x >= span { b.x - span } else { std.num.min(right, b.x + b.w + span) }
-                    copy.insert("x", std.json.Value.from_i64(start))
-                    copy.insert("y", std.json.Value.from_i64(b.y + b.h / 2))
+                    let span = std.num.max<i64>(24, b.h)
+                    let below = bottom - b.y - b.h
+                    let above = b.y >= span + pad || b.y >= below
+                    tip_y = std.num.clamp(if above { b.y - pad } else { b.y + b.h + pad }, 0, bottom)
+                    let start_x = if tip_x + span / 2 <= right { tip_x + span / 2 } else { std.num.max<i64>(0, tip_x - span / 2) }
+                    let start_y = std.num.clamp(if above { tip_y - span } else { tip_y + span }, 0, bottom)
+                    copy.insert("x", std.json.Value.from_i64(start_x))
+                    copy.insert("y", std.json.Value.from_i64(start_y))
                 }
+                copy.insert("x2", std.json.Value.from_i64(tip_x))
+                copy.insert("y2", std.json.Value.from_i64(tip_y))
             } else {
                 copy.insert("x", std.json.Value.from_i64(b.x - pad))
                 copy.insert("y", std.json.Value.from_i64(b.y - pad))

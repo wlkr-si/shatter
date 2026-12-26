@@ -1,0 +1,170 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct ReadWord {
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+    pub text: str
+    pub confidence: f64
+}
+
+@derive(std.Json)
+pub struct ReadLine {
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+    pub text: str
+    pub confidence: f64
+    pub words: Vec<ReadWord>
+}
+
+@derive(std.Json)
+pub struct Reading {
+    pub w: i64
+    pub h: i64
+    pub text: str
+    pub lines: Vec<ReadLine>
+}
+
+priv fn number_run(s: str) -> str {
+    let digits = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= '0' && c <= '9' { digits.push(s[i..i + 1]) }
+        else if c != '+' && c != '(' && c != ')' && c != '-' && c != '.' { return "" }
+    }
+    digits
+}
+
+priv fn card_sum(digits: str) -> bool {
+    let n = digits.len()
+    if n < 13 || n > 19 { return false }
+    let sum: u64 = 0
+    for i in 0..n {
+        let d = (digits.byte(i) - '0').to_u64()
+        if (n - i) % 2 == 0 {
+            d *= 2
+            if d > 9 { d -= 9 }
+        }
+        sum += d
+    }
+    sum > 0 && sum % 10 == 0
+}
+
+priv fn dotted_address(s: str) -> bool {
+    let parts = s.split(".")
+    if parts.len() != 4 { return false }
+    for p in parts {
+        if p.is_empty() || p.len() > 3 || (std.num.parse_u64(p) ?? 256) > 255 { return false }
+    }
+    true
+}
+
+priv fn private_kind(s: str, kind: str) -> bool {
+    match kind {
+        "card" => card_sum(number_run(s)),
+        "phone" => {
+            let digits = number_run(s)
+            digits.len() >= 7 && digits.len() <= 15 && !dotted_address(s) && !card_sum(digits)
+        }
+        "ip" => dotted_address(s),
+        "email" => {
+            let parts = s.split("@")
+            parts.len() == 2 && !parts[0].is_empty() && parts[1].contains(".") && !parts[1].starts_with(".") && !parts[1].ends_with(".")
+        }
+        "url" => s.starts_with("www.") || ((s.starts_with("https:") || s.starts_with("http:")) && (s.contains("//") || s.contains(".")) && !s.ends_with("//")),
+        "key" => {
+            for prefix in ["sk-", "sk_", "pk_live_", "rk_live_", "ghp_", "github_pat_", "gho_", "ghs_", "xoxb-", "xoxp-", "akia", "asia", "aiza", "bearer:"] {
+                if s.starts_with(prefix) && s.len() >= prefix.len() + 6 { return true }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+priv fn edge_char(c: u8) -> bool {
+    c == '"' || c == '\'' || c == ',' || c == ';' || c == '<' || c == '>' || c == '[' || c == ']' || c == '(' || c == ')' || c == '.' || c == '!' || c == ':'
+}
+
+priv fn stripped(s: str) -> str {
+    let a: u64 = 0
+    let b = s.len()
+    while a < b && edge_char(s.byte(a)) { a += 1 }
+    while b > a && edge_char(s.byte(b - 1)) { b -= 1 }
+    s[a..b].clone()
+}
+
+priv fn join_token(s: str, next: str, kind: str) -> bool {
+    if kind == "phone" || kind == "card" { return !number_run(next).is_empty() || next == "-" || next == "+" }
+    for sep in ["@", ".", ":", "/", "-", "_", "+"] {
+        if s.ends_with(sep) || next.starts_with(sep) { return true }
+    }
+    false
+}
+
+priv fn match_end(words: Vec<ReadWord>, start: u64, literal: str, kind: str) -> u64 {
+    let s = ""
+    let end = start
+    for i in start..words.len() {
+        let part = std.text.lower(words[i].text)
+        if i > start {
+            if kind.is_empty() { s.push(" ") }
+            else if !join_token(s, part, kind) { break }
+        }
+        s.push(part)
+        if kind.is_empty() {
+            if s.contains(literal) && (i == start || (s.find(literal) ?? s.len()) < words[start].text.len()) { return i + 1 }
+            if s.len() > literal.len() + words[start].text.len() { break }
+        } else {
+            if private_kind(stripped(s), kind) { end = i + 1 }
+            if s.len() > 1024 || i - start >= 24 { break }
+        }
+    }
+    end
+}
+
+priv fn cover_words(words: Vec<ReadWord>, start: u64, end: u64) -> PickBox {
+    let x = words[start].x
+    let y = words[start].y
+    let right = x
+    let bottom = y
+    for i in start..end {
+        x = std.num.min(x, words[i].x)
+        y = std.num.min(y, words[i].y)
+        right = std.num.max(right, words[i].x + words[i].w)
+        bottom = std.num.max(bottom, words[i].y + words[i].h)
+    }
+    PickBox { x, y, w: right - x, h: bottom - y }
+}
+
+pub fn text_boxes(reading: str, on: str) -> str {
+    let literal = std.text.lower(text(on, "text").trim())
+    let kind = text(on, "pattern")
+    if literal.is_empty() == kind.is_empty() { return refuse("usage", "Choose one of text or pattern.") }
+    let kinds: Vec<str> = ["email", "phone", "card", "key", "ip", "url"]
+    if !kind.is_empty() && !kinds.contains(kind) {
+        return refuse("usage", "Choose email, phone, card, key, ip or url.")
+    }
+    let .Ok(page) = try std.json.decode<Reading>(reading) else { return refuse("failed", "Could not read the word boxes.") }
+    let boxes: Vec<PickBox> = []
+    for line in page.lines {
+        let start: u64 = 0
+        while start < line.words.len() {
+            let end = match_end(line.words, start, literal, kind)
+            if end > start {
+                boxes.push(cover_words(line.words, start, end))
+                start = end
+            } else { start += 1 }
+        }
+    }
+    "{\"boxes\":${std.json.encode(boxes)}}"
+}
+
+pub fn reading_order(raw: str) -> str {
+    let .Ok(page) = try std.json.decode<Reading>(raw) else { return refuse("failed", "Could not read the Vision result.") }
+    std.json.encode(page)
+}

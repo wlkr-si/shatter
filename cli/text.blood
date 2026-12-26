@@ -1,16 +1,26 @@
 namespace shatter.cli
 
+priv fn picture_source(value: str) -> str needs { std.sys.Env } {
+    if value == "latest" || shatter.capture_id(value) { return value.clone() }
+    absolute(value)
+}
+
 pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if args.len() == 2 && args[1] == "languages" { return ask("{\"ask\":\"text.languages\"}") }
     let start: u64 = if (args.get(1) ?? "") == "read" { 2 } else { 1 }
     if args.len() <= start { return usage("Give a picture path or capture ID.") }
-    let req = "{\"ask\":\"text.read\",\"path\":${shatter.quote(args[start])},\"dry\":$dry}"
+    let req = "{\"ask\":\"text.read\",\"path\":${shatter.quote(picture_source(args[start]))},\"dry\":$dry}"
     let i = start + 1
     while i < args.len() {
         if i + 1 >= args.len() { return usage("Give a value for the text option.") }
         match args[i] {
             "--languages" | "--language" => { req = shatter.put(req, "languages", std.json.encode(args[i + 1].split(","))) }
-            _ => { return usage("Use --languages followed by comma-separated languages.") }
+            "--on-text" | "--on-pattern" => {
+                if shatter.field(req, "on").is_object() { return usage("Choose one text or pattern to find.") }
+                let key = if args[i] == "--on-text" { "text" } else { "pattern" }
+                req = shatter.put(req, "on", shatter.put("{}", key, shatter.quote(args[i + 1])))
+            }
+            _ => { return usage("Use --languages, --on-text or --on-pattern.") }
         }
         i += 2
     }

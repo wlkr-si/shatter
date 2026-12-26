@@ -1,6 +1,48 @@
 namespace shatter.engine
 
+pub fn picture_request(request: str) -> str needs { World } {
+    let path = shatter.text(request, "path")
+    let id = shatter.text(request, "id")
+    if id.is_empty() && path != "latest" && !shatter.capture_id(path) {
+        if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path or capture ID.") }
+        return request.clone()
+    }
+    let meta = capture(if id.is_empty() { path.clone() } else { id.clone() })
+    if !shatter.text(meta, "error").is_empty() { return meta }
+    if shatter.text(meta, "kind") == "video" { return shatter.refuse("usage", "Choose a picture or export a video frame.") }
+    shatter.put(shatter.put(request, "path", shatter.quote(shatter.text(meta, "original"))), "id", shatter.quote(shatter.text(meta, "id")))
+}
+
+priv fn keep_reading(id: str, page: str) -> bool needs { World } fails { std.sys.IoError } {
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let dir = "${home()}/captures/$id"
+    if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: dir } }
+    let file = "$dir/text.json"
+    if (read_json(file) ?? "") == page { return false }
+    std.sys.Fs.write_atomic(file, page)?
+    true
+}
+
 pub fn read_text(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "text.languages" { return shatter.native.call("text.read", "{\"list\":true}") }
-    shatter.native.call("text.read", request)
+    let input = picture_request(request)
+    if !shatter.text(input, "error").is_empty() { return input }
+    let raw = shatter.native.call("text.read", shatter.put(input, "list", "false"))
+    if !shatter.text(raw, "error").is_empty() { return raw }
+    let page = shatter.reading_order(raw)
+    if !shatter.text(page, "error").is_empty() { return page }
+    let result = page.clone()
+    if shatter.field(request, "on").is_object() {
+        let matched = shatter.text_boxes(page, std.json.encode(shatter.field(request, "on")))
+        if !shatter.text(matched, "error").is_empty() { return matched }
+        result = shatter.put(result, "boxes", std.json.encode(shatter.field(matched, "boxes")))
+    }
+    let id = shatter.text(input, "id")
+    if id.is_empty() { return result }
+    let changed = false
+    if !shatter.flag(request, "dry") {
+        changed = try { keep_reading(id, page)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+    }
+    shatter.put(shatter.put(result, "id", shatter.quote(id)), "changed", "$changed")
 }

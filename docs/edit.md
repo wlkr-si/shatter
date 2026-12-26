@@ -176,7 +176,7 @@ The video page starts muted. The playback slider changes only the preview. Press
 
 ## Picture editor
 
-Open the editor menu beside Export or right-click the canvas. A right-click on a mark selects it. Choose Arrange tools for layout, automatic window fitting and optional right-click removal. Drag the toolbar grip to any edge. Lock toolbar holds it in place. Use the arrows to reorder buttons, plus to group a button with its neighbor above, and minus to separate a group. Reset toolbar restores the original edge, size and groups. Backslash hides and restores both tools and inspector. Shift-R rotates the view a quarter turn clockwise. Exports stay upright. Drag with the middle button to pan a zoomed picture.
+Open the editor menu beside Export or right-click the canvas. A right-click on a mark selects it. Choose Arrange tools for layout, automatic window fitting and optional right-click removal. Drag the toolbar grip to any edge. Lock toolbar holds it in place. Use the arrows to reorder buttons, Group with the tool above to share a button, and Separate tools to undo the grouping. Reset toolbar restores the original edge, size and groups. Backslash hides and restores both tools and inspector. Shift-R rotates the view a quarter turn clockwise. Exports stay upright. Drag with the middle button to pan a zoomed picture.
 
 Use Shapes for rectangle, ellipse, triangle, polygon, star and freeform. Select a line or arrow and drag its middle handle to bend it. Arrow offers two shafts and four heads. Select a text or callout layer, then its font to search installed families. Command-D or Control-D duplicates a selected mark. Shift-Delete clears marks in one undo. Home, End, Page Up and Page Down move a mark to the front, back, up and down.
 

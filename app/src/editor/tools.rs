@@ -16,6 +16,8 @@ macro_rules! art {
 }
 art!(MORE, "M3 12h2m6 0h2m6 0h2");
 art!(GRIP, "M5 8h14M5 12h14M5 16h14");
+art!(GROUP, "M3 3h9v6H3zM3 15h9v6H3zM15 18h4V6m-3 3 3-3 3 3");
+art!(SPLIT, "M3 3h9v6H3zM3 15h9v6H3zM18 4v16m-3-3 3 3 3-3M15 7l3-3 3 3");
 art!(TRIANGLE, "M12 3 22 21H2Z");
 art!(POLYGON, "M12 2 21 7V17L12 22 3 17V7Z");
 art!(STAR, "M12 2 15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z");
@@ -102,7 +104,7 @@ impl Palette {
         self.values["editor_shortcuts"][id].as_array().or_else(|| self.defaults["editor_shortcuts"][id].as_array()).map_or(&[], Vec::as_slice)
     }
     fn hint(&self, id: &str) -> String {
-        self.keys(id).iter().filter_map(Value::as_str).map(symbols).collect::<Vec<_>>().join("  ")
+        self.keys(id).first().and_then(Value::as_str).map(symbols).unwrap_or_default()
     }
     pub fn help(&self, id: &str, title: &str) -> String {
         let hint = self.hint(id);
@@ -204,7 +206,7 @@ impl Window {
             let first = if let Panel::Group(i) = panel {
                 e.palette.groups.get(i).and_then(|g| g.first()).map(|id| format!("tool-{id}"))
             } else {
-                ACTIONS.iter().find(|a| applicable(e, a.0)).map(|a| format!("menu-{}", a.0))
+                menu_items(e, panel).first().map(|a| format!("menu-{}", a.0))
             };
             if let Some(key) = first {
                 tx.focus_when_shown(key, false);
@@ -287,6 +289,38 @@ fn applicable(e: &Editor, id: &str) -> bool {
     }
 }
 
+fn menu_items(e: &Editor, panel: Panel) -> Vec<(&'static str, &'static str, bool)> {
+    let sections: &[&[&str]] = match panel {
+        Panel::Context(_) if e.current().is_some() => &[&["duplicate", "lock", "raise", "lower", "remove"], &["undo"]],
+        Panel::Context(_) => &[&["undo", "clear", "copy-words"], &["zoom-in", "zoom-out", "fit", "rotate-view", "hide-tools"], &["export"]],
+        _ => &[
+            &["change-text", "duplicate", "front", "raise", "lower", "back", "lock", "remove"],
+            &["undo", "redo", "clear", "copy-words", "export"],
+            &["zoom-in", "zoom-out", "fit", "rotate-view", "hide-tools"],
+            &["fit-window", "customize", "shortcuts"],
+        ],
+    };
+    let mut items = vec![];
+    for section in sections {
+        let mut divider = !items.is_empty();
+        for &id in *section {
+            if !applicable(e, id) {
+                continue;
+            }
+            let title = match id {
+                "lock" if e.current().is_some_and(|m| m["locked"] == true) => "Unlock",
+                "hide-tools" if e.palette.hidden => "Show tools",
+                "raise" => "Bring forward",
+                "lower" => "Send backward",
+                _ => ACTIONS.iter().find(|a| a.0 == id).unwrap().1,
+            };
+            items.push((id, title, divider));
+            divider = false;
+        }
+    }
+    items
+}
+
 pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
     let p = &e.palette;
     let panel = p.panel?;
@@ -317,7 +351,7 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
         Panel::Group(i) => {
             for &id in p.groups.get(i)? {
                 if let Some(&(_, title, art)) = TOOLS.iter().find(|t| t.0 == id) {
-                    items.push((id, title, Some(art)));
+                    items.push((id, title, Some(art), false));
                 }
             }
             let side = match p.edge() {
@@ -329,16 +363,8 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
             menu = menu.anchored(format!("group-{i}"), side, Align::Start, 5.);
         }
         Panel::Context(_) | Panel::Actions => {
-            for &(id, title) in ACTIONS {
-                if !applicable(e, id) {
-                    continue;
-                }
-                let title = match id {
-                    "lock" if e.current().is_some_and(|m| m["locked"] == true) => "Unlock",
-                    "hide-tools" if p.hidden => "Show tools",
-                    _ => title,
-                };
-                items.push((id, title, None));
+            for (id, title, divider) in menu_items(e, panel) {
+                items.push((id, title, None, divider));
             }
             if panel == Panel::Actions {
                 menu = menu.anchored("editor-menu", Side::Bottom, Align::End, 5.)
@@ -347,12 +373,16 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
         _ => return None,
     }
     let line = (23. * k.scale).max(26.);
-    let height = (items.len() as f32 * line + 12.).min(h - 112.);
+    let separators = items.iter().filter(|item| item.3).count();
+    let height = (items.len() as f32 * line + 12. + separators as f32 * 9.).min(h - 112.);
     menu = menu.h(height);
     if let Panel::Context([x, y]) = panel {
         menu = menu.absolute(x.clamp(6., (w - width - 6.).max(6.)), (y - 52.).clamp(6., (h - height - 62.).max(6.)));
     }
-    for (id, title, art) in items {
+    for (id, title, art, divider) in items {
+        if divider {
+            menu = menu.child(row().w_full().px(6.).h(9.).min_h(9.).center_y().child(el().h(1.).w_full().fill(k.line).a11y_hidden()));
+        }
         let key = if art.is_some() { format!("tool-{id}") } else { format!("menu-{id}") };
         let mut name = row().center_y().gap(8.).min_w(0.);
         if let Some(icon) = art {
@@ -378,7 +408,7 @@ fn rail(e: &Editor, k: Look, w: f32, h: f32, columns: usize, side: f32, area: Po
     let p = &e.palette;
     let vertical = matches!(p.edge(), "left" | "right");
     let mut rail =
-        ui::scroll("tools").grow(0.).size(w, h).min_w(w).min_h(h).pt(if vertical { 4. } else { 6. }).gap(2.).pl(if vertical { 10. } else { 8. });
+        ui::scroll("tools").grow(0.).size(w, h).min_w(w).min_h(h).pt(if vertical { 4. } else { 6. }).gap(2.).pl(if vertical { 10. } else { 24. });
     let mut buttons = vec![];
     let locked = p.on("editor_locked");
     let mut grip = glyph(k, "arrange-tools", "Arrange tools", if locked { &LOCK } else { &GRIP }, |s, tx| s.show_menu(Panel::Layout, tx))
@@ -471,7 +501,7 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
     let p = &e.palette;
     let side = if p.on("editor_compact") { 24. } else { 30. };
     let vertical = matches!(p.edge(), "left" | "right");
-    let cols = if vertical { 2 } else { ((width - 16.) / (side + 2.)).floor().max(1.) as usize };
+    let cols = if vertical { 2 } else { ((width - 48.) / (side + 2.)).floor().max(1.) as usize };
     let depth = if p.hidden {
         0.
     } else if vertical {
@@ -480,6 +510,8 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
         12. + (side + 2.) * (p.groups.len() + 1).div_ceil(cols) as f32
     };
     let (w, ch) = if vertical { (width - depth - pane, h) } else { (width - pane, h - depth) };
+    let inset = if p.hidden || p.edge() == "left" { 0. } else { 24. };
+    let w = w - inset;
     let chrome = [width - w, height - ch];
     let canvas = canvas::view(e, k, w, ch)
         .chain_on_layout_tx(move |s: &mut Window, _, tx| {
@@ -527,11 +559,11 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
     }
     let rail = rail(e, k, if vertical { depth } else { width }, if vertical { h } else { depth }, cols, side, [width, height]);
     let inspector = inspector::view(e, s.cache.as_ref(), k, pane);
-    let band = row().w_full().h(ch);
+    let band = row().w_full().pl(inset).h(ch);
     work = match p.edge() {
         "top" => work.child(rail).child(band.child(canvas).child(inspector)),
         "bottom" => work.child(band.child(canvas).child(inspector)).child(rail),
-        "right" => work.child(band.child(canvas).child(inspector).child(rail)),
+        "right" => work.child(band.child(canvas).child(rail).child(inspector)),
         _ => work.child(band.child(rail).child(canvas).child(inspector)),
     };
     if let Some(edge) = p.edge_target {
@@ -571,7 +603,8 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
         Panel::Keys => true,
         _ => return None,
     };
-    let mut body = ui::scroll(if keys { "editor-keys" } else { "editor-layout" }).w(pane).min_w(pane).max_w(pane).px(12.).pt(10.).pb(16.).gap(6.);
+    let mut body =
+        ui::scroll(if keys { "editor-keys" } else { "editor-layout" }).w(pane).min_w(pane).max_w(pane).pl(16.).pr(24.).pt(10.).pb(16.).gap(6.);
     body =
         body.child(
             row().w_full().justify_between().center_y().child(k.label(if keys { "Shortcuts" } else { "Arrange tools" }, k.ink, 15., 600.)).child(
@@ -619,7 +652,6 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
             .role("checkbox")
             .checked(on)
             .w_full()
-            .px(6.)
             .justify_between()
             .child(k.label(title, k.ink, 13., 400.).min_w(0.).truncate())
             .child(check);
@@ -629,8 +661,14 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
     if !locked {
         let mut edges = row().w_full().gap(2.);
         for (id, title) in [("left", "Left"), ("top", "Top"), ("right", "Right"), ("bottom", "Bottom")] {
-            edges = edges
-                .child(button(k, &format!("dock-{id}"), title, p.edge() == id, move |s, _| s.configure(json!({"editor_edge":id}))).px(4.).grow(1.));
+            edges = edges.child(
+                control(k, &format!("dock-{id}"), title, move |s, _| s.configure(json!({"editor_edge":id})))
+                    .px(4.)
+                    .grow(1.)
+                    .a11y_selected(p.edge() == id)
+                    .fill(if p.edge() == id { k.focus.alpha(0.12) } else { k.mat })
+                    .child(k.label(title, if p.edge() == id { k.focus } else { k.ink }, 13., 500.)),
+            );
         }
         body = body.child(edges).child(button(k, "reset-tools", "Reset toolbar", false, |s, _| {
             let d = &s.editor.palette.defaults;
@@ -642,8 +680,8 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
             for (id, title, icon, show) in [
                 ("up", "Move earlier", &CHEVRONUP, i > 0),
                 ("down", "Move later", &CHEVRONDOWN, i + 1 < p.groups.len()),
-                ("join", "Group with previous", &PLUS, i > 0),
-                ("split", "Ungroup", &MINUS, group.len() > 1),
+                ("join", "Group with the tool above", &GROUP, i > 0),
+                ("split", "Separate tools", &SPLIT, group.len() > 1),
             ] {
                 if show {
                     line = line.child(glyph(k, &format!("{id}-{i}"), title, icon, move |s, _| change_group(s, i, id)).size(25., 26.))

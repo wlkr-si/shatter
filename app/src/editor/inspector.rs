@@ -119,7 +119,7 @@ fn colors(e: &Editor, k: Look) -> El {
             .radius(11.)
             .a11y_selected(on)
             .border(1.5, if on { k.ink } else { rune::Color::TRANSPARENT })
-            .child(el().size(15., 15.).radius(8.).fill(rune::hex(value).unwrap()).border(1., k.ink.alpha(0.12))),
+            .child(el().size(15., 15.).radius(8.).fill(rune::hex(value).unwrap()).border(1., k.ink.alpha(0.45))),
         );
     }
     bar
@@ -169,8 +169,8 @@ fn toggle(k: Look, key: &'static str, title: &str, on: bool) -> El {
         .role("checkbox")
         .checked(on)
         .grow(1.)
-        .fill(k.ink.alpha(if on { 0.11 } else { 0.035 }))
-        .child(k.label(title, if on { k.ink } else { k.soft }, 12., if on { 600. } else { 400. }).a11y_hidden())
+        .fill(if on { k.focus.alpha(0.12) } else { k.mat })
+        .child(k.label(title, if on { k.focus } else { k.ink }, 12., 500.).a11y_hidden())
 }
 
 fn finish(m: &Value, k: Look) -> El {
@@ -196,6 +196,24 @@ fn finish(m: &Value, k: Look) -> El {
     line.child(toggle(k, "shadow", "Shadow", m["shadow"] != false))
 }
 
+fn arrow_sample(value: &str, color: rune::Color) -> El {
+    let width = if matches!(value, "classic" | "tapered") { 48. } else { 24. };
+    let end = width - 2.;
+    let shaft = if value == "tapered" {
+        rune::Shape::new().fill([[2., 9.], [end - 7., 6.], [end - 7., 12.]], color)
+    } else {
+        let stop = if value == "open" { end } else { end - 7. };
+        rune::Shape::new().stroke([[2., 9.], [stop, 9.]], 2., color)
+    };
+    let shape = match value {
+        "open" => shaft.stroke([[end - 6., 3.], [end, 9.], [end - 6., 15.]], 2., color),
+        "circle" => shaft.rounded_rect([end - 10., 4., 10., 10.], 5., color),
+        "diamond" => shaft.fill([[end - 12., 9.], [end - 6., 3.], [end, 9.], [end - 6., 15.]], color),
+        _ => shaft.fill([[end - 9., 3.], [end, 9.], [end - 9., 15.]], color),
+    };
+    rune::canvas(shape).size(width, 18.).a11y_hidden()
+}
+
 fn arrow_choices(m: &Value, k: Look, key: &'static str, choices: &[(&'static str, &str)]) -> El {
     let mut line = row().gap(4.).w_full();
     for &(value, title) in choices {
@@ -205,8 +223,9 @@ fn arrow_choices(m: &Value, k: Look, key: &'static str, choices: &[(&'static str
                 .a11y_selected(selected)
                 .grow(1.)
                 .min_w(0.)
-                .fill(if selected { k.focus.alpha(0.10) } else { k.mat })
-                .child(k.label(title, if selected { k.focus } else { k.ink }, 12., 500.)),
+                .fill(if selected { k.focus.alpha(0.12) } else { k.mat })
+                .help(title.to_owned())
+                .child(arrow_sample(value, if selected { k.focus } else { k.ink })),
         );
     }
     line
@@ -343,14 +362,12 @@ fn options(e: &Editor, k: Look) -> El {
             box_ = box_.child(finish(m, k));
         }
         if tool == "arrow" {
-            box_ = box_.child(arrow_choices(m, k, "style", &[("tapered", "Tapered"), ("classic", "Classic")])).child(
-                col().gap(4.).w_full().child(arrow_choices(m, k, "head", &[("filled", "Filled"), ("open", "Open")])).child(arrow_choices(
-                    m,
-                    k,
-                    "head",
-                    &[("circle", "Circle"), ("diamond", "Diamond")],
-                )),
-            );
+            box_ = box_.child(arrow_choices(m, k, "style", &[("tapered", "Tapered"), ("classic", "Classic")])).child(arrow_choices(
+                m,
+                k,
+                "head",
+                &[("filled", "Filled"), ("open", "Open"), ("circle", "Circle"), ("diamond", "Diamond")],
+            ));
         }
         if matches!(tool, "text" | "callout") {
             let name = m["font"].as_str().unwrap_or("System font");

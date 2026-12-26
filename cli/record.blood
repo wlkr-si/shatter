@@ -76,7 +76,10 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if verb == "export" && args.len() == 5 && args[3] == "--out" {
         return save_recording(args[2], absolute(args[4]), dry)
     }
-    if verb == "shot" && args.len() == 3 { return ask(shatter.put_text(request, "out", absolute(args[2]))) }
+    if verb == "shot" {
+        if args.len() != 3 || args[2].starts_with("--") { return usage("Use record shot FILE.png.") }
+        return ask(shatter.put_text(request, "out", absolute(args[2])))
+    }
     if verb == "discard" || verb == "restart" {
         if args.len() == 3 { request = shatter.put_text(request, "recording", args[2]) }
         else if args.len() != 2 { return usage("Use record discard or restart with an optional recording ID.") }

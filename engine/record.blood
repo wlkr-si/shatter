@@ -284,7 +284,7 @@ pub fn record(request: str) -> str needs { World } {
     if shatter.guarded_path(shatter.text(request, "out")) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }
     if op == "record.shot" {
         let path = shatter.text(request, "out")
-        if !path.starts_with("/") { return shatter.refuse("usage", "Give an output path for the recording control.") }
+        if !path.starts_with("/") || !std.text.lower(path).ends_with(".png") { return shatter.refuse("usage", "Give an absolute PNG path for the recording control.") }
         if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
         return shatter.native.call(op, request)
     }

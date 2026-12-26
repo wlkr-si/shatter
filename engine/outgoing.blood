@@ -43,7 +43,7 @@ pub fn picture_request(request: str) -> str needs { World } {
         }
         id = library_owner(resolved) ?? ""
     }
-    if id.is_empty() && path != "latest" && !shatter.capture_id(path) {
+    if id.is_empty() && !shatter.capture_reference(path) {
         if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path or capture ID.") }
         if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "No picture at that path. Choose an existing picture file or a capture ID.") }
         return request.clone()

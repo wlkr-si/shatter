@@ -80,7 +80,7 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str ne
         if disconnected() { return shatter.refuse("refused", "The picture request was canceled.") }
         let path = paths[i].clone()
         let label = std.path.file_name(path) ?? ""
-        if path == "latest" || shatter.capture_id(path) {
+        if shatter.capture_reference(path) {
             let input = picture_request(shatter.put_text("{\"dry\":$dry}", "path", path))
             if !shatter.text(input, "error").is_empty() { return input }
             label = "Shatter-${shatter.text(input, "id")}"
@@ -411,7 +411,7 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         let out = shatter.text(req, "out")
         let dest = check_tool_path(out, false)?
         if !dest.is_empty() { return dest }
-        if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+        if std.sys.Fs.exists(out)? { return output_conflict() }
         return shatter.native.call(op, req)
     }
     if op == "file.metadata.links" || op == "file.metadata.open" {
@@ -619,7 +619,7 @@ priv fn single_picture(op: str, req: str) -> str needs { World } fails { std.sys
     if !source.is_empty() { return source }
     let dest = check_tool_path(out, false)?
     if !dest.is_empty() { return dest }
-    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+    if std.sys.Fs.exists(out)? { return output_conflict() }
     let ext = std.text.lower(out)
     if op == "image.icon" {
         if !ext.ends_with(".icns") && !ext.ends_with(".ico") { return shatter.refuse("usage", "Choose an .icns or .ico destination.") }

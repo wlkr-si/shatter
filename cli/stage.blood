@@ -15,7 +15,7 @@ priv struct Transfer {
 }
 
 priv fn stage_path(mut transfer: Transfer, value: str, output: bool) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    if value.is_empty() || capture_reference(value) { return value.clone() }
+    if value.is_empty() || shatter.capture_reference(value) { return value.clone() }
     let path = absolute(value)
     let resolved = std.sys.Fs.resolve(path)?
     if !output && transfer.follow && !shatter.guarded_path(resolved) && std.sys.Fs.exists(path)? && std.sys.Fs.lstat(path)?.kind is .Symlink {

@@ -124,7 +124,7 @@ pub fn film(request: str) -> str needs { World } {
     if !reduced.is_null() && !reduced.is_bool() { return shatter.refuse("usage", "Give reduce_motion as true or false.") }
     let out = shatter.text(request, "out")
     if !out.starts_with("/") || (!out.ends_with(".png") && !out.ends_with(".mp4")) { return shatter.refuse("usage", "Give a new .png or .mp4 output path.") }
-    if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output path.") }
+    if std.sys.Fs.exists(out) ?? false { return output_conflict() }
     let input = picture_request(request)
     if !shatter.text(input, "error").is_empty() { return input }
     if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }

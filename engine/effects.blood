@@ -400,7 +400,7 @@ priv fn preset_package(request: str, import: bool) -> str needs { World } fails 
     let out = shatter.text(request, "out")
     let problem = check_tool_path(out, false)?
     if !problem.is_empty() { return problem }
-    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+    if std.sys.Fs.exists(out)? { return output_conflict() }
     let doc = preset_show(name)?
     if !shatter.text(doc, "code").is_empty() { return doc }
     let .Some(effects) = package_effects(shatter.field(doc, "effects"), dir, dir, true)? else {
@@ -467,7 +467,7 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) {
         return shatter.refuse("refused", "Use the Shatter command to write to this folder.")
     }
-    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+    if std.sys.Fs.exists(out)? { return output_conflict() }
     let effects: Vec<Map<str, std.json.Value>> = []
     if name != "effects.sheet" {
         let sequence = effect_sequence(request)?
@@ -540,7 +540,7 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
         if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
         let path = paths[i].clone()
         if path == "latest" && !latest.is_empty() { path = latest.clone() }
-        let id = path == "latest" || shatter.capture_id(path)
+        let id = shatter.capture_reference(path)
         let label = std.path.file_name(path) ?? ""
         if id {
             let record = capture(path)

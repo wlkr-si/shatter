@@ -35,7 +35,7 @@ priv fn animation_output(meta: str, options: str, format: str, client: i32) -> s
     if !out.starts_with("/") || shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) {
         return shatter.refuse("refused", "Use the Shatter command with an absolute output path.")
     }
-    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+    if std.sys.Fs.exists(out)? { return output_conflict() }
     let stage = "${home()}/run/outbox/transfer-animate-${std.sys.Clock.now()}.mp4"
     let dry = shatter.flag(options, "dry")
     let movie = shatter.put_text("{\"mute\":true,\"dry\":$dry}", "out", stage)

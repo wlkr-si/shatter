@@ -7,7 +7,7 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     let request = action_request(args,dry)
     let target = args[2]
-    if edit || capture_reference(target) { request = shatter.put_text(request,"id",target) }
+    if edit || shatter.capture_reference(target) { request = shatter.put_text(request,"id",target) }
     else { request = shatter.put_text(request,"path",absolute(target)) }
     let action = if edit { args[3].clone() } else { "render" }
     if edit { request = shatter.put_text(request,"action",action) }

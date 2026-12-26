@@ -33,6 +33,8 @@ pub fn capture_id(id: str) -> bool {
     true
 }
 
+pub fn capture_reference(value: str) -> bool { value == "latest" || capture_id(value) }
+
 pub fn video_path(path: str) -> bool {
     let lower = std.text.lower(path)
     lower.ends_with(".mp4") || lower.ends_with(".mov") || lower.ends_with(".m4v")

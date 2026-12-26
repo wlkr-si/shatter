@@ -4,7 +4,7 @@ pub fn picture(input: str, client: i32 = -1) -> str needs { World } {
     let request = input.clone()
     let source = shatter.text(input, "path")
     let owned = shatter.text(input, "ask") == "clipboard.write" && source.starts_with("/") && !(library_owner(std.sys.Fs.resolve(source) ?? source) ?? "").is_empty()
-    if owned || !shatter.text(input, "id").is_empty() || source == "latest" || shatter.capture_id(source) {
+    if owned || !shatter.text(input, "id").is_empty() || shatter.capture_reference(source) {
         if !shatter.field(input, "text").is_null() { return shatter.refuse("usage", "Copy either text or a picture.") }
         request = picture_request(input)
         if !shatter.text(request, "error").is_empty() { return request }
@@ -28,7 +28,7 @@ pub fn picture(input: str, client: i32 = -1) -> str needs { World } {
         if !path.starts_with("/") { return shatter.refuse("usage", "Give the absolute path of a picture.") }
         if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
     }
-    if writes && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
+    if writes && (std.sys.Fs.exists(out) ?? false) { return output_conflict() }
     if shatter.flag(request, "dry") && op.starts_with("clipboard.") {
         return r#"{"changed":false,"dry":true}"#
     }
@@ -289,7 +289,7 @@ pub fn capture_still(request: str, front: bool = false) -> str needs { World } {
     if shatter.guarded_path(from) || shatter.guarded_path(out) {
         return shatter.refuse("refused", "Send protected file paths through the Shatter command.")
     }
-    if !out.is_empty() && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
+    if !out.is_empty() && (std.sys.Fs.exists(out) ?? false) { return output_conflict() }
     if !from.is_empty() && !(std.sys.Fs.exists(from) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
     let timed = !shatter.field(input, "every").is_null()
     if timed && shatter.flag(input, "save") && guarded_save(capture_folder()) { return save_refusal() }

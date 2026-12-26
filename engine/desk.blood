@@ -164,7 +164,7 @@ priv fn toast_media(request: str) -> str needs { World } {
     let path = shatter.text(request, "path")
     let id = shatter.text(request, "id")
     let key = if !id.is_empty() { id.clone() }
-        else if path == "latest" || shatter.capture_id(path) { path.clone() }
+        else if shatter.capture_reference(path) { path.clone() }
         else if path.starts_with("/") { library_owner(std.sys.Fs.resolve(path) ?? path) ?? "" }
         else { "" }
     let media = shatter.put(shatter.put(request, "poster", "null"), "duration", "null")

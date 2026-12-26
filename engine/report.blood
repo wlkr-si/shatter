@@ -8,7 +8,7 @@ pub fn report_problem(out: str, suffix: str) -> str needs { std.sys.Fs } {
     let resolved = std.sys.Fs.resolve(parent) ?? ""
     if resolved.is_empty() || !(std.sys.Fs.exists(parent) ?? false) { return shatter.refuse("not-found", "Choose an existing output folder.") }
     if shatter.guarded_path(out) || shatter.guarded_path(resolved) { return shatter.refuse("refused", "Pass this output through the Shatter command.") }
-    if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output path.") }
+    if std.sys.Fs.exists(out) ?? false { return output_conflict() }
     ""
 }
 

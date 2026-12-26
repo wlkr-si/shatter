@@ -42,14 +42,12 @@ pub fn absolute(path: str) -> str needs { std.sys.Env } {
     std.path.join(std.sys.Env.var("PWD") ?? "", path)
 }
 
-priv fn capture_reference(value: str) -> bool { value == "latest" || shatter.capture_id(value) }
-
 priv fn picture_source(value: str) -> str needs { std.sys.Env } {
-    if capture_reference(value) { value.clone() } else { absolute(value) }
+    if shatter.capture_reference(value) { value.clone() } else { absolute(value) }
 }
 
 priv fn with_source(request: str, value: str) -> str needs { std.sys.Env } {
-    if capture_reference(value) { return shatter.put_text(request, "id", value) }
+    if shatter.capture_reference(value) { return shatter.put_text(request, "id", value) }
     shatter.put_text(request, "path", absolute(value))
 }
 

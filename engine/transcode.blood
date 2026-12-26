@@ -3,7 +3,7 @@ namespace shatter.engine
 priv fn movie_input(request: str, client: i32) -> str needs { World } {
     let id = shatter.text(request, "id")
     if shatter.field(request, "id").is_null() { return request.clone() }
-    if !shatter.field(request, "path").is_null() || (id != "latest" && !shatter.capture_id(id)) {
+    if !shatter.field(request, "path").is_null() || !shatter.capture_reference(id) {
         return shatter.refuse("usage", "Give one video file or capture ID.")
     }
     let item = capture(id)

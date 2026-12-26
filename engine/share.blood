@@ -437,7 +437,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let receipt = shatter.put(reply, "deletion", shatter.quote(""))
     let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
     let receipt = shatter.put(shatter.put(receipt, "transfer", shatter.quote(transfer)), "changed", "true")
-    if deletion.is_empty() { return keep_receipt(receipt_path, receipt) }
+    if deletion.is_empty() { return store_link(keep_receipt(receipt_path, receipt)) }
     let initial = receipt_warning(receipt, "The deletion link has not been saved.")
     let _ = keep_receipt(receipt_path, initial)
     let lock = receipt_lock() catch {
@@ -462,7 +462,7 @@ priv fn share_history(request: str) -> str needs { World } fails { std.sys.IoErr
     let limit = shatter.field(request, "limit").as_u64() ?? 100
     if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a history limit from 1 to 1000.") }
     for name in ids {
-        let entry = std.json.decode<std.json.Value>(read_json("${profile_dir()}/$name")?) ?? .Null
+        let entry = std.json.decode<std.json.Value>(store_link(read_json("${profile_dir()}/$name")?)) ?? .Null
         if entry.is_object() { items.push(move entry) }
         if items.len() == limit { break }
     }

@@ -123,6 +123,7 @@ priv fn store_transfer(job: StoreJob, request: str) -> str needs { World } fails
     let seconds = shatter.field(request, "timeout").as_u64() ?? 30
     if seconds < 1 || seconds > 120 { return shatter.refuse("usage", "Choose a timeout of 1 to 120 seconds.") }
     match shatter.text(job.spec, "Storage") {
+        "s3" | "webdav" => http_store(job, request, seconds),
         "folder" => local_store(job)?,
         "sftp" => sftp_store(job.spec, job.key, job.file, seconds)?,
         _ => shatter.refuse("usage", "Unknown storage destination."),
@@ -138,6 +139,7 @@ priv fn store_upload(job: StoreJob, request: str) -> str needs { World } fails {
     let base = shatter.store_escape(store_base(spec))
     let encoded = shatter.store_escape(key)
     let url = if !pattern.is_empty() { pattern.replace("{key}", encoded) }
+        else if kind == "s3" || kind == "webdav" { "${store_base(spec)}/$encoded" }
         else if kind == "folder" || (kind == "sftp" && shatter.text(spec, "Host") == "local-pipe") { "file://$base/$encoded" }
         else { "sftp://${shatter.text(spec, "Host")}:${shatter.field(spec, "Port").as_u64() ?? 22}$base/$encoded" }
     let reply = store_transfer(job, request)?
@@ -163,4 +165,55 @@ priv fn store_delete(item: str, path: str, request: str) -> str needs { World } 
     if share_problem(reply) { return reply }
     std.sys.Fs.write_atomic(path, shatter.put(item, "deleted", "true"))?
     shatter.put(reply, "changed", "true")
+}
+
+priv fn http_store(job: StoreJob, request: str, seconds: u64) -> str needs { World } {
+    let transfer = shatter.text(request, "transfer")
+    if transfer.is_empty() { transfer = share_id() }
+    let base = "{\"spec\":${job.spec},\"transfer\":${shatter.quote(transfer)},\"file\":${shatter.quote(job.file)}}"
+    let parts = job.key.split("/")
+    let collections = shatter.text(job.spec, "Storage") == "webdav" && !job.file.is_empty()
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
+    let prefix = ""
+    for i in 0..parts.len() {
+        let final = i+1 == parts.len()
+        if !final && !collections { continue }
+        let method = if !final { "MKCOL" } else if job.file.is_empty() { "DELETE" } else { "PUT" }
+        let key = if final { job.key } else { "$prefix${parts[i]}" }
+        prefix = "$key/"
+        let now = std.sys.Clock.now()
+        if now >= until { return shatter.refuse("timeout", "The storage transfer timed out.") }
+        let remaining = std.json.encode((until-now).to_f64() / 1_000_000_000.0)
+        let args = shatter.put(shatter.put(shatter.put(base, "key", shatter.quote(key)), "method", shatter.quote(method)), "timeout", remaining)
+        let reply = shatter.native.call("secret.store-http", args)
+        if share_problem(reply) { return reply }
+        let status = shatter.field(reply, "status").as_u64() ?? 0
+        if !final && status == 405 { continue }
+        if status < 200 || status >= 300 {
+            let code = match status {
+                401 | 403 => "permission",
+                404 => "not-found",
+                409 | 412 => "conflict",
+                _ => "failed",
+            }
+            return shatter.refuse(code, "Storage returned HTTP $status for $method.")
+        }
+        if final { return reply }
+    }
+    shatter.refuse("usage", "Give a storage key.")
+}
+
+priv fn store_link(item: str) -> str needs { World } {
+    let stamp = shatter.text(item, "stamp")
+    if stamp.is_empty() || shatter.text(item, "storage") != "s3" || shatter.flag(item, "deleted") { return item.clone() }
+    let id = shatter.text(item, "uploader")
+    let key = shatter.text(item, "key")
+    if !share_id_valid(id) || !shatter.store_path_valid(key) { return item.clone() }
+    let spec = read_json(profile(id)) ?? ""
+    if spec.is_empty() || shatter.text(spec, "StoreID") != shatter.text(item, "store_id") {
+        return receipt_warning(item, "Restore the original uploader to read the signed link.")
+    }
+    let reply = shatter.native.call("secret.store-http", "{\"method\":\"GET\",\"spec\":$spec,\"key\":${shatter.quote(key)},\"stamp\":${shatter.quote(stamp)}}")
+    if share_problem(reply) { return receipt_warning(item, "The upload succeeded but Shatter could not sign its link.") }
+    shatter.put(item, "url", shatter.quote(shatter.text(reply, "url")))
 }

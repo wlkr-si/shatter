@@ -181,6 +181,15 @@ static BOOL SaveSeals(ShatterSeals *seals, NSDictionary *input, NSError **error)
   return YES;
 }
 
+NSString *ShatterSealStore(NSString *scope, NSDictionary *values, NSDictionary *input, NSError **error) {
+  ShatterSeals *seals = [ShatterSeals new];
+  seals.pending = [NSMutableDictionary dictionary];
+  seals.origin = scope;
+  NSData *data = [NSJSONSerialization dataWithJSONObject:values options:0 error:nil];
+  NSString *ref = Seal([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding], seals, error);
+  return ref && SaveSeals(seals, input, error) ? ref : nil;
+}
+
 static BOOL CredentialKey(NSString *key) {
   NSString *name = [[key.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]
     componentsJoinedByString:@""];
@@ -191,7 +200,7 @@ static BOOL CredentialKey(NSString *key) {
   return NO;
 }
 
-static BOOL CredentialValue(NSString *value) {
+BOOL ShatterCredentialValue(NSString *value) {
   if ([value.lowercaseString hasPrefix:@"bearer "] || [value.lowercaseString hasPrefix:@"basic "] ||
       [value.lowercaseString hasPrefix:@"token "]) return YES;
   if (value.length < 24 || value.length > 512) return NO;
@@ -336,7 +345,7 @@ static NSString *SealURL(NSString *value, ShatterSeals *seals, NSError **error) 
     NSRange next = Separator(value, @"/?#", at);
     at = next.location == NSNotFound ? value.length : next.location;
     NSString *segment = [value substringWithRange:NSMakeRange(start, at - start)];
-    BOOL private = CredentialValue(segment) || CredentialKey(last) || (webhook && webhookPosition++ >= 1);
+    BOOL private = ShatterCredentialValue(segment) || CredentialKey(last) || (webhook && webhookPosition++ >= 1);
     NSUInteger position = 0;
     NSString *safe = private ? SealTemplate(segment, &position, 0, YES, seals, 0, error) : segment;
     if (!safe) return nil;
@@ -357,7 +366,7 @@ static NSString *SealURL(NSString *value, ShatterSeals *seals, NSError **error) 
       else {
         NSString *name = [pair substringToIndex:equal.location];
         NSString *text = [pair substringFromIndex:NSMaxRange(equal)];
-        BOOL protect = CredentialKey(name.stringByRemovingPercentEncoding ?: name) || CredentialValue(text);
+        BOOL protect = CredentialKey(name.stringByRemovingPercentEncoding ?: name) || ShatterCredentialValue(text);
         NSUInteger index = 0;
         NSString *safe = protect ? SealTemplate(text, &index, 0, YES, seals, 0, error) : text;
         if (!safe) return nil;
@@ -384,7 +393,7 @@ static NSString *SealBody(NSString *text, ShatterSeals *seals, NSError **error) 
     NSRange valueRange = [part rangeAtIndex:json ? 2 : 4];
     NSString *key = [text substringWithRange:[part rangeAtIndex:json ? 1 : 3]];
     NSString *value = [text substringWithRange:valueRange];
-    if (!CredentialKey(key) && !CredentialValue(value)) continue;
+    if (!CredentialKey(key) && !ShatterCredentialValue(value)) continue;
     NSString *before = [text substringWithRange:NSMakeRange(end, valueRange.location - end)];
     NSUInteger offset = 0;
     NSString *safe = SealTemplate(before, &offset, 0, NO, seals, 0, error);
@@ -449,7 +458,7 @@ static NSDictionary *ImportUploader(NSDictionary *input, NSError **error) {
       NSString *value = String(values[name]);
       if (!value || value.length > 16384) return Reject(error, @"usage", @"A request field must contain at most 16 KB of text.");
       NSUInteger at = 0;
-      BOOL protect = CredentialKey(name) || CredentialValue(value);
+      BOOL protect = CredentialKey(name) || ShatterCredentialValue(value);
       NSString *reference = SealTemplate(value, &at, 0, protect, seals, 0, error);
       if (!reference) return nil;
       sealed[name] = reference;
@@ -588,6 +597,21 @@ static NSString *Resolve(NSString *value, NSMutableSet *used, NSString *origin, 
   return ResolveDepth(value, used, origin, 0, error);
 }
 
+NSDictionary *ShatterReadStore(NSString *scope, NSString *reference, NSError **error) {
+  if (![reference hasPrefix:@"{shatter-keychain:sxcu-"] || ![reference hasSuffix:@"}"] ||
+      !Account([reference substringWithRange:NSMakeRange(SecretPrefix.length, reference.length - SecretPrefix.length - 1)])) {
+    return Reject(error, @"permission", @"Import the original storage credentials.");
+  }
+  NSString *value = Resolve(reference, [NSMutableSet set], scope, error);
+  if (!value) return nil;
+  id result = [NSJSONSerialization JSONObjectWithData:[value dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  if (![result isKindOfClass:NSDictionary.class]) return Reject(error, @"permission", @"Reimport the storage credentials.");
+  return result;
+}
+
+NSString *ShatterEncode(NSString *value) { return PercentEncode(value); }
+NSString *ShatterOrigin(NSURL *url) { return Origin(url); }
+
 static NSDictionary *ResolvedFields(id value, NSMutableSet *used, NSString *origin, NSError **error) {
   if (!value || value == NSNull.null) return @{};
   if (![value isKindOfClass:NSDictionary.class]) return Reject(error, @"usage", @"Request fields must be an object.");
@@ -718,6 +742,7 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
 @property(nonatomic) NSString *identifier;
 @property(nonatomic) NSError *failure;
 @property(nonatomic) BOOL sensitive;
+@property(nonatomic) BOOL statusOnly;
 @property(nonatomic) NSInteger redirects;
 @property(nonatomic) int64_t lastProgress;
 @end
@@ -726,7 +751,7 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
   willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
   completionHandler:(void (^)(NSURLRequest *))complete {
-  BOOL allowed = ++self.redirects <= 5 && AllowedURL(request.URL) &&
+  BOOL allowed = !self.statusOnly && ++self.redirects <= 5 && AllowedURL(request.URL) &&
     (SameOrigin(self.origin, request.URL) ||
      (!self.sensitive && [request.HTTPMethod isEqual:@"GET"] && [request.URL.scheme isEqual:@"https"]));
   complete(allowed ? request : nil);
@@ -740,6 +765,7 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
 }
 
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+  if (self.statusOnly) return;
   if (self.reply.length + data.length > MaxReply) {
     self.failure = ShatterRefusal(@"refused", @"The server reply exceeds 2 MB.");
     [task cancel];
@@ -764,6 +790,8 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
 
 static NSLock *TransferLock;
 static NSMutableDictionary<NSString *, NSURLSessionTask *> *Transfers;
+
+static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, NSError **error);
 
 static NSDictionary *Send(NSDictionary *input, NSError **error) {
   NSMutableSet<NSString *> *used = [NSMutableSet set];
@@ -817,6 +845,10 @@ static NSDictionary *Send(NSDictionary *input, NSError **error) {
     }
     [request setValue:headers[key] forHTTPHeaderField:key];
   }
+  return PerformHTTP(request, body, String(input[@"id"]), seconds, used, error);
+}
+
+static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, NSError **error) {
   NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
   configuration.HTTPCookieStorage = nil;
   configuration.HTTPShouldSetCookies = NO;
@@ -827,10 +859,11 @@ static NSDictionary *Send(NSDictionary *input, NSError **error) {
   ShatterTransfer *transfer = [ShatterTransfer new];
   transfer.reply = [NSMutableData data];
   transfer.done = dispatch_semaphore_create(0);
-  transfer.origin = url.URL;
-  transfer.identifier = String(input[@"id"]) ?: NSUUID.UUID.UUIDString;
+  transfer.origin = request.URL;
+  transfer.statusOnly = !used;
+  transfer.identifier = identifier ?: NSUUID.UUID.UUIDString;
   if (!Account(transfer.identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
-  transfer.sensitive = used.count || body.length || headers.count || url.query.length;
+  transfer.sensitive = used.count || body.length || request.allHTTPHeaderFields.count || request.URL.query.length;
   NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration delegate:transfer delegateQueue:nil];
   NSURLSessionTask *task = body.length ? [session uploadTaskWithRequest:request fromData:body] : [session dataTaskWithRequest:request];
   [TransferLock lock];
@@ -857,6 +890,7 @@ static NSDictionary *Send(NSDictionary *input, NSError **error) {
   }
   NSHTTPURLResponse *response = (NSHTTPURLResponse *)task.response;
   if (![response isKindOfClass:NSHTTPURLResponse.class]) return Reject(error, @"failed", @"The server did not return HTTP.");
+  if (!used) return @{@"status":@(response.statusCode)};
   NSString *reply = [[NSString alloc] initWithData:transfer.reply encoding:NSUTF8StringEncoding] ?: @"";
   NSMutableDictionary *responseHeaders = [NSMutableDictionary dictionary];
   [response.allHeaderFields enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
@@ -868,6 +902,10 @@ static NSDictionary *Send(NSDictionary *input, NSError **error) {
   }];
   return @{@"id": transfer.identifier, @"status": @(response.statusCode), @"headers": responseHeaders,
     @"body": Redacted(reply, used), @"url": Redacted(response.URL.absoluteString ?: @"", used)};
+}
+
+NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSError **error) {
+  return PerformHTTP(request, body, identifier, seconds, nil, error);
 }
 
 static NSDictionary *SealLink(NSDictionary *input, NSError **error) {

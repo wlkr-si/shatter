@@ -1,4 +1,6 @@
 #import "store.h"
+#import <CommonCrypto/CommonCrypto.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSDictionary *Fail(NSError **error, NSString *code, NSString *message) {
   if (error) *error = ShatterRefusal(code, message);
@@ -11,31 +13,249 @@ static BOOL Plain(NSString *text) {
     ![text containsString:@"{shatter-"] && ![text containsString:@"\\"];
 }
 
+static BOOL PublicPath(NSString *path) {
+  for (NSString *part in path.pathComponents) {
+    if ([part isEqual:@"."] || [part isEqual:@".."] || ShatterCredentialValue(part)) return NO;
+  }
+  return YES;
+}
+
 static BOOL Link(NSString *text) {
   NSArray *parts = [text componentsSeparatedByString:@"{key}"];
   if (parts.count != 2 || ![[parts.firstObject componentsSeparatedByString:@"://"].lastObject containsString:@"/"]) return NO;
   NSString *example = [text stringByReplacingOccurrencesOfString:@"{key}" withString:@"object"];
   NSURLComponents *url = [NSURLComponents componentsWithString:example];
-  return !url.user && !url.password && !url.query && !url.fragment && url.host.length &&
+  return PublicPath(url.path) && !url.user && !url.password && !url.query && !url.fragment && url.host.length &&
     ([url.scheme isEqual:@"https"] || ([url.scheme isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"])) &&
     [url.path containsString:@"object"] && [NSURL URLWithString:example encodingInvalidCharacters:NO] != nil;
+}
+
+static NSString *Scope(NSDictionary *spec) {
+  return [NSString stringWithFormat:@"store|%@|%@|%@|%@", spec[@"Storage"], spec[@"StoreID"], spec[@"Endpoint"], spec[@"Region"] ?: @""];
+}
+
+static NSString *EncodePath(NSString *path) {
+  NSMutableArray *parts = [NSMutableArray array];
+  for (NSString *part in [path componentsSeparatedByString:@"/"]) [parts addObject:ShatterEncode(part)];
+  return [parts componentsJoinedByString:@"/"];
+}
+
+static NSDictionary *HTTPProfile(NSMutableDictionary *spec, NSDictionary *source, NSDictionary *input, NSError **error) {
+  BOOL s3 = [spec[@"Storage"] isEqual:@"s3"];
+  NSURLComponents *url = [NSURLComponents componentsWithString:spec[@"Endpoint"] ?: @""];
+  NSString *path = url.path;
+  if (!ShatterOrigin(url.URL) || url.query || url.fragment || !path ||
+      !PublicPath(path) ||
+      [path containsString:@"//"] || !Plain(path) || [url.percentEncodedPath.lowercaseString containsString:@"%2f"]) {
+    return Fail(error, @"usage", @"Use a fixed HTTPS Endpoint without credentials, query or fragment.");
+  }
+  url.scheme = url.scheme.lowercaseString;
+  url.host = url.host.lowercaseString;
+  if (url.port && (url.port.integerValue < 1 || url.port.integerValue > 65535)) return Fail(error, @"usage", @"Check the endpoint port.");
+  if ([url.port isEqual:@443] && [url.scheme isEqual:@"https"]) url.port = nil;
+  if ([url.port isEqual:@80] && [url.scheme isEqual:@"http"]) url.port = nil;
+  if ([path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
+  url.percentEncodedPath = EncodePath(path);
+  spec[@"Endpoint"] = url.string;
+  NSString *type = source[@"ContentType"];
+  if (type) {
+    if (!Plain(type) || [type rangeOfString:@"^[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+$" options:NSRegularExpressionSearch].location == NSNotFound) {
+      return Fail(error, @"usage", @"Give a ContentType such as image/png.");
+    }
+    spec[@"ContentType"] = type;
+  }
+  NSDictionary *values = nil;
+  if (s3) {
+    NSString *region = source[@"Region"] ?: @"us-east-1";
+    NSNumber *expires = source[@"Expires"] ?: @0;
+    if (!Plain(region) || [region rangeOfString:@"^[a-z0-9-]{1,64}$" options:NSRegularExpressionSearch].location == NSNotFound ||
+        ![expires isKindOfClass:NSNumber.class] || expires.doubleValue != expires.integerValue ||
+        expires.integerValue < 0 || expires.integerValue > 604800 || (expires.integerValue && spec[@"Link"])) {
+      return Fail(error, @"usage", @"Check Region and choose a public Link or Expires from 1 to 604800 seconds.");
+    }
+    spec[@"Region"] = region;
+    spec[@"Expires"] = expires;
+    NSString *access = source[@"AccessKey"], *secret = source[@"SecretKey"];
+    if (!Plain(access) || [access rangeOfString:@"^[A-Za-z0-9_.-]{1,256}$" options:NSRegularExpressionSearch].location == NSNotFound ||
+        !Plain(secret) || !secret.length) return Fail(error, @"usage", @"Pipe an S3 AccessKey and SecretKey with the profile.");
+    values = @{@"AccessKey":access, @"SecretKey":secret};
+  } else if (source[@"Authorization"]) {
+    NSString *auth = source[@"Authorization"];
+    if (!Plain(auth) || !auth.length) return Fail(error, @"usage", @"Pipe a WebDAV Authorization value on one line.");
+    values = @{@"Authorization":auth};
+  }
+  if (values) {
+    if (![input[@"source"] length]) return Fail(error, @"usage", @"Pipe credentials through uploader import - --id ID.");
+    NSMutableArray *privateValues = [values.allValues mutableCopy];
+    if (values[@"Authorization"]) [privateValues addObject:[values[@"Authorization"] componentsSeparatedByString:@" "].lastObject];
+    for (NSString *value in privateValues) {
+      if (value.length < 8) continue;
+      for (id field in spec.allValues) {
+        if ([field isKindOfClass:NSString.class] && ([field containsString:value] || [field containsString:ShatterEncode(value)])) {
+          return Fail(error, @"refused", @"Remove credentials from the public storage settings.");
+        }
+      }
+    }
+    NSString *ref = ShatterSealStore(Scope(spec), values, input, error);
+    if (!ref) return nil;
+    spec[@"Credential"] = ref;
+  }
+  return @{@"spec":spec};
+}
+
+static NSData *Bytes(NSString *text) { return [text dataUsingEncoding:NSUTF8StringEncoding]; }
+
+static NSString *Hex(const unsigned char *digest) {
+  char chars[CC_SHA256_DIGEST_LENGTH * 2];
+  const char *digits = "0123456789abcdef";
+  for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; ++i) {
+    chars[2*i] = digits[digest[i] >> 4];
+    chars[2*i+1] = digits[digest[i] & 15];
+  }
+  return [[NSString alloc] initWithBytes:chars length:sizeof(chars) encoding:NSASCIIStringEncoding];
+}
+
+static NSString *Hash(NSData *bytes) {
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
+  return Hex(digest);
+}
+
+static NSData *MAC(NSData *key, NSString *text) {
+  NSData *data = Bytes(text);
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CCHmac(kCCHmacAlgSHA256, key.bytes, key.length, data.bytes, data.length, digest);
+  return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+
+static NSString *Timestamp(void) {
+  NSDateFormatter *format = [NSDateFormatter new];
+  format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  format.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+  format.dateFormat = @"yyyyMMdd'T'HHmmss'Z'";
+  return [format stringFromDate:NSDate.date];
+}
+
+static void Sign(NSMutableURLRequest *request, NSData *body, NSDictionary *spec, NSDictionary *values, NSString *stamp) {
+  BOOL link = [request.HTTPMethod isEqual:@"GET"];
+  NSURLComponents *url = [NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO];
+  NSString *host = url.port ? [NSString stringWithFormat:@"%@:%@", url.host, url.port] : url.host;
+  NSString *day = [stamp substringToIndex:8];
+  NSString *region = spec[@"Region"];
+  NSString *scope = [NSString stringWithFormat:@"%@/%@/s3/aws4_request", day, region];
+  NSString *credential = [NSString stringWithFormat:@"%@/%@", values[@"AccessKey"], scope];
+  NSString *payload = link ? @"UNSIGNED-PAYLOAD" : Hash(body);
+  NSString *query = @"";
+  NSMutableDictionary *headers = [@{@"host":host} mutableCopy];
+  if (link) {
+    query = [NSString stringWithFormat:@"X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=%@&X-Amz-Date=%@&X-Amz-Expires=%@&X-Amz-SignedHeaders=host", ShatterEncode(credential), stamp, spec[@"Expires"]];
+  } else {
+    headers[@"x-amz-content-sha256"] = payload;
+    headers[@"x-amz-date"] = stamp;
+    if ([request valueForHTTPHeaderField:@"Content-Type"]) headers[@"content-type"] = [request valueForHTTPHeaderField:@"Content-Type"];
+    [request setValue:payload forHTTPHeaderField:@"x-amz-content-sha256"];
+    [request setValue:stamp forHTTPHeaderField:@"x-amz-date"];
+  }
+  NSArray *keys = [headers.allKeys sortedArrayUsingSelector:@selector(compare:)];
+  NSString *names = [keys componentsJoinedByString:@";"];
+  NSMutableString *lines = [NSMutableString string];
+  for (NSString *key in keys) [lines appendFormat:@"%@:%@\n", key, headers[key]];
+  NSString *canonical = [@[request.HTTPMethod, url.percentEncodedPath, query, lines, names, payload] componentsJoinedByString:@"\n"];
+  NSString *string = [@[@"AWS4-HMAC-SHA256", stamp, scope, Hash(Bytes(canonical))] componentsJoinedByString:@"\n"];
+  NSData *key = Bytes([@"AWS4" stringByAppendingString:values[@"SecretKey"]]);
+  for (NSString *part in @[day, region, @"s3", @"aws4_request"]) key = MAC(key, part);
+  NSString *signature = Hex(MAC(key, string).bytes);
+  if (link) {
+    url.percentEncodedQuery = [query stringByAppendingFormat:@"&X-Amz-Signature=%@", signature];
+    request.URL = url.URL;
+  } else {
+    NSString *auth = [NSString stringWithFormat:@"AWS4-HMAC-SHA256 Credential=%@, SignedHeaders=%@, Signature=%@", credential, names, signature];
+    [request setValue:auth forHTTPHeaderField:@"Authorization"];
+  }
+}
+
+static NSDictionary *HTTPStore(NSDictionary *input, NSError **error) {
+  NSDictionary *spec = input[@"spec"];
+  NSString *key = input[@"key"];
+  NSString *method = input[@"method"];
+  BOOL s3 = [spec[@"Storage"] isEqual:@"s3"];
+  NSString *target = [spec[@"Endpoint"] stringByAppendingFormat:@"/%@", EncodePath(key)];
+  NSURL *url = [NSURL URLWithString:target encodingInvalidCharacters:NO];
+  if (!ShatterOrigin(url) || ![ShatterOrigin(url) isEqual:ShatterOrigin([NSURL URLWithString:spec[@"Endpoint"]])]) {
+    return Fail(error, @"permission", @"Check the storage endpoint.");
+  }
+  NSDictionary *values = nil;
+  if (s3 || spec[@"Credential"]) {
+    values = ShatterReadStore(Scope(spec), spec[@"Credential"], error);
+    if (!values) return nil;
+  }
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+  request.HTTPMethod = method;
+  if (s3 && [method isEqual:@"GET"]) {
+    NSString *stamp = input[@"stamp"];
+    if (![spec[@"Expires"] integerValue] || stamp.length != 16 ||
+        [stamp rangeOfString:@"^[0-9]{8}T[0-9]{6}Z$" options:NSRegularExpressionSearch].location == NSNotFound) {
+      return Fail(error, @"usage", @"Check the signed link expiry and timestamp.");
+    }
+    Sign(request, nil, spec, values, stamp);
+    return @{@"url":request.URL.absoluteString};
+  }
+  NSData *body = NSData.data;
+  if ([method isEqual:@"PUT"]) {
+    NSString *file = input[@"file"];
+    NSDictionary *info = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
+    if (!file.isAbsolutePath || ![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > 128*1024*1024) {
+      return Fail(error, @"refused", @"Choose a regular storage upload up to 128 MB.");
+    }
+    body = [NSData dataWithContentsOfFile:file options:NSDataReadingUncached error:nil];
+    if (!body || body.length > 128*1024*1024) return Fail(error, @"failed", @"Could not read the storage upload.");
+    NSString *type = spec[@"ContentType"] ?: [UTType typeWithFilenameExtension:key.pathExtension].preferredMIMEType ?: @"application/octet-stream";
+    [request setValue:type forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"*" forHTTPHeaderField:@"If-None-Match"];
+  } else if (![method isEqual:@"DELETE"] && (s3 || ![method isEqual:@"MKCOL"])) {
+    return Fail(error, @"usage", @"Unknown storage method.");
+  }
+  NSString *stamp = Timestamp();
+  if (s3) Sign(request, body, spec, values, stamp);
+  else if (values) [request setValue:values[@"Authorization"] forHTTPHeaderField:@"Authorization"];
+  double seconds = [input[@"timeout"] doubleValue];
+  if (!isfinite(seconds) || seconds <= 0 || seconds > 120) return Fail(error, @"timeout", @"Storage request timed out.");
+  NSDictionary *reply = ShatterStorageHTTP(request, body, input[@"transfer"], seconds, error);
+  if (reply && [method isEqual:@"PUT"] && [spec[@"Expires"] integerValue]) {
+    return @{@"status":reply[@"status"], @"stamp":stamp, @"expires":spec[@"Expires"]};
+  }
+  return reply;
 }
 
 NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSError **error) {
   NSString *kind = source[@"Storage"];
   BOOL sftp = [kind isEqual:@"sftp"];
-  if (!sftp && ![kind isEqual:@"folder"]) return Fail(error, @"usage", @"Choose folder or sftp storage.");
+  BOOL http = [kind isEqual:@"s3"] || [kind isEqual:@"webdav"];
+  if (!sftp && !http && ![kind isEqual:@"folder"]) return Fail(error, @"usage", @"Choose folder, sftp, s3 or webdav storage.");
+  NSMutableSet *allowed = [NSMutableSet setWithArray:@[@"Storage", @"Endpoint", @"Folder", @"Link"]];
+  if (sftp) [allowed addObjectsFromArray:@[@"Host", @"Port"]];
+  if (http) [allowed addObject:@"ContentType"];
+  if ([kind isEqual:@"webdav"]) [allowed addObject:@"Authorization"];
+  if ([kind isEqual:@"s3"]) [allowed addObjectsFromArray:@[@"Region", @"Expires", @"AccessKey", @"SecretKey"]];
+  for (NSString *field in source) {
+    if (![allowed containsObject:field]) return Fail(error, @"usage", @"Unknown storage field. Check the profile format in shatter skill.");
+  }
   NSMutableDictionary *profile = [NSMutableDictionary dictionary];
   for (NSString *key in @[@"Storage", @"Endpoint", @"Folder", @"Link", @"Host"]) {
     if (!source[key]) continue;
     if (!Plain(source[key])) return Fail(error, @"usage", @"Use plain storage settings without control characters or Keychain references.");
     profile[key] = source[key];
   }
+  profile[@"StoreID"] = NSUUID.UUID.UUIDString;
+  if (profile[@"Link"] && !Link(profile[@"Link"])) return Fail(error, @"usage", @"Use an HTTPS Link with {key} in its path and no credentials or query.");
+  if (http) {
+    if (!PublicPath(profile[@"Folder"])) return Fail(error, @"refused", @"Remove credentials from the storage folder.");
+    return HTTPProfile(profile, source, input, error);
+  }
   NSString *base = profile[@"Endpoint"];
   if (!base.isAbsolutePath || [base.pathComponents containsObject:@".."] || [base.pathComponents containsObject:@"."]) {
     return Fail(error, @"usage", @"Give an absolute destination folder in Endpoint.");
   }
-  if (profile[@"Link"] && !Link(profile[@"Link"])) return Fail(error, @"usage", @"Use an HTTPS Link with {key} in its path and no credentials or query.");
   if (sftp) {
     NSString *host = profile[@"Host"];
     NSString *pattern = @"^([A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]*$";
@@ -46,11 +266,14 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSE
     }
     profile[@"Port"] = port;
   }
-  profile[@"StoreID"] = NSUUID.UUID.UUIDString;
   return @{@"spec":profile};
 }
 
 void ShatterOpenStore(void) {
+  ShatterRegister(@"secret.store-http", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    @try { return HTTPStore(input, error); }
+    @catch (NSException *exception) { return Fail(error, @"failed", @"Could not prepare the storage request."); }
+  });
   ShatterRegister(@"secret.store-trash", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSString *path = input[@"path"];
     if (!Plain(path) || !path.isAbsolutePath || ![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:path] resultingItemURL:nil error:nil]) {

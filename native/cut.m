@@ -544,12 +544,6 @@ static BOOL CopyContainer(NSArray<AVAssetTrack *> *tracks, AVFileType type, Shat
   return YES;
 }
 
-static CMTimeScale JoinTimeScale(CMTimeScale first, CMTimeScale second) {
-  if (first <= 0 || second <= 0) return 0;
-  CMTimeScale larger = MAX(first, second), smaller = MIN(first, second);
-  return larger % smaller == 0 ? larger : 0;
-}
-
 static NSDictionary *JoinPackets(NSDictionary *input, double until, ShatterError error) {
   AVFileType type = [[input[@"out"] pathExtension].lowercaseString isEqual:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
   AVMutableComposition *composition = [AVMutableComposition composition];
@@ -570,9 +564,9 @@ static NSDictionary *JoinPackets(NSDictionary *input, double until, ShatterError
     NSMutableArray<AVAssetTrack *> *tracks = [NSMutableArray array];
     for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:AVMediaTypeVideo]) [tracks addObject:track];
     if (tracks.count != 1) return ShatterFail(error, @"refused", @"A lossless join needs one video track per clip.");
-    if ([input[@"paths"] count] > 1 && (CMTimeCompare(tracks.firstObject.timeRange.start, kCMTimeZero) != 0 ||
-        CMTimeCompare(CMTimeRangeGetEnd(tracks.firstObject.timeRange), movie.duration) != 0))
-      return ShatterFail(error, @"refused", @"The picture must cover each whole clip for a lossless join. Trim any audio-only tail first.");
+    if (CMTimeCompare(tracks.firstObject.timeRange.start, kCMTimeZero) != 0 ||
+        CMTimeCompare(CMTimeRangeGetEnd(tracks.firstObject.timeRange), movie.duration) != 0)
+      return ShatterFail(error, @"refused", @"The picture must cover each whole clip to keep its original samples. Trim any audio-only tail first.");
     for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:AVMediaTypeAudio]) [tracks addObject:track];
     if (!CopyContainer(tracks,type,error)) return nil;
     if (first && first.count != tracks.count)
@@ -600,9 +594,8 @@ static NSDictionary *JoinPackets(NSDictionary *input, double until, ShatterError
         dest.naturalTimeScale = track.naturalTimeScale;
         [destinations addObject:dest];
       }
-      CMTimeScale scale = JoinTimeScale(destinations[i].naturalTimeScale, track.naturalTimeScale);
-      if (!scale) return ShatterFail(error, @"refused", @"These track clocks cannot be joined without rounding their samples.");
-      destinations[i].naturalTimeScale = scale;
+      if (track.naturalTimeScale != reference.naturalTimeScale)
+        return ShatterFail(error, @"refused", @"A lossless join needs matching track time scales to preserve frame and sound timing.");
       CMTimeRange range = CMTimeRangeGetIntersection(CMTimeRangeMake(kCMTimeZero,movie.duration),track.timeRange);
       NSError *cause = nil;
       if (!CMTIMERANGE_IS_VALID(range) || CMTIMERANGE_IS_EMPTY(range) ||

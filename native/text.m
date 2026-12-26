@@ -90,7 +90,85 @@ static NSDictionary *ReadText(NSDictionary *input, NSError **error) {
   return @{@"w": @(size.width), @"h": @(size.height), @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]};
 }
 
+static NSDictionary *ReadCodes(NSDictionary *input, NSError **error) {
+  CIImage *picture = TextPicture(input, error);
+  if (!picture) return nil;
+  CGSize size = picture.extent.size;
+  VNDetectBarcodesRequest *request = [VNDetectBarcodesRequest new];
+  VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
+  if (![handler performRequests:@[request] error:error]) return nil;
+  NSMutableArray *codes = [NSMutableArray array];
+  NSDictionary *kinds = @{VNBarcodeSymbologyQR: @"qr", VNBarcodeSymbologyCode128: @"code128",
+                          VNBarcodeSymbologyAztec: @"aztec", VNBarcodeSymbologyPDF417: @"pdf417"};
+  for (VNBarcodeObservation *result in request.results) {
+    NSMutableDictionary *item = Reading(result.payloadStringValue ?: @"", result.boundingBox, size, result.confidence);
+    if (!item) continue;
+    item[@"kind"] = kinds[result.symbology] ?: result.symbology;
+    if (!result.payloadStringValue && result.payloadData) item[@"base64"] = [result.payloadData base64EncodedStringWithOptions:0];
+    [codes addObject:item];
+  }
+  return @{@"codes": codes, @"w": @(size.width), @"h": @(size.height)};
+}
+
+static NSDictionary *MakeCode(NSDictionary *input, NSError **error) {
+  NSString *kind = input[@"kind"] ?: @"qr";
+  NSString *out = input[@"out"];
+  NSString *text = input[@"text"];
+  NSInteger scale = [input[@"scale"] integerValue] ?: 8;
+  NSDictionary *filters = @{@"qr": @"CIQRCodeGenerator", @"code128": @"CICode128BarcodeGenerator",
+                            @"aztec": @"CIAztecCodeGenerator", @"pdf417": @"CIPDF417BarcodeGenerator"};
+  if (!filters[kind] || ![text isKindOfClass:NSString.class] || !text.length || !out.length || scale < 1 || scale > 16) {
+    *error = ShatterRefusal(@"usage", @"Choose qr, code128, aztec or pdf417, text, a PNG path and a scale from 1 to 16.");
+    return nil;
+  }
+  CIFilter *filter = [CIFilter filterWithName:filters[kind]];
+  NSData *message = [text dataUsingEncoding:[kind isEqual:@"code128"] ? NSASCIIStringEncoding : NSUTF8StringEncoding];
+  if (!message || message.length > 3000 || ([kind isEqual:@"code128"] && message.length > 128)) {
+    *error = ShatterRefusal(@"usage", @"Choose a shorter message. Code 128 needs ASCII.");
+    return nil;
+  }
+  [filter setValue:message forKey:@"inputMessage"];
+  CIImage *code = filter.outputImage;
+  if (!code || CGRectIsEmpty(code.extent)) {
+    *error = ShatterRefusal(@"refused", @"This code cannot hold that message.");
+    return nil;
+  }
+  CGRect frame = CGRectInset(code.extent, -4, -4);
+  NSInteger w = frame.size.width * scale, h = frame.size.height * scale;
+  if (w * h > 33554432) {
+    *error = ShatterRefusal(@"refused", @"Choose a smaller scale.");
+    return nil;
+  }
+  NSDictionary *info = @{@"path": out, @"kind": kind, @"w": @(w), @"h": @(h), @"changed": [input[@"dry"] boolValue] ? @NO : @YES};
+  if ([input[@"dry"] boolValue]) return info;
+  CGImageRef bars = [[CIContext context] createCGImage:code fromRect:code.extent];
+  NSBitmapImageRep *png = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  CGContextRef ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:png].CGContext;
+  if (!ctx || !bars) {
+    if (bars) CGImageRelease(bars);
+    *error = ShatterRefusal(@"failed", @"Could not draw this code.");
+    return nil;
+  }
+  CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+  CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+  CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
+  CGContextDrawImage(ctx, CGRectInset(CGRectMake(0, 0, w, h), 4 * scale, 4 * scale), bars);
+  CGImageRelease(bars);
+  NSData *data = [png representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
+    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
+    return nil;
+  }
+  return info;
+}
+
 void ShatterOpenText(void) {
+  ShatterRegister(@"codes.read", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return ReadCodes(input, error);
+  });
+  ShatterRegister(@"codes.make", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return MakeCode(input, error);
+  });
   ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return ReadText(input, error);
   });

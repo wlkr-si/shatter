@@ -17,6 +17,8 @@ Use `record start --sample --duration 10` to exercise the recorder without scree
 
 Use `video sample --out /path/sample.mp4` for ten seconds of motion without screen access. Inspect with `video info PATH`, extract a PNG with `video frame PATH --at 1.5 --out PNG`, or make a contact sheet with `video sheet PATH --out PNG`. Save a clip with `video trim PATH --from 1 --to 4 --out MP4`. Use `video gif PATH --fps 15 --width 640 --max-bytes 2000000 --out GIF` for a looping GIF. Fitting may reduce width or frame rate. Always give a new output path.
 
+Read codes with `shatter codes read PATH --json`. Make a new PNG with `shatter codes make "Fold and Grain" --kind qr --out code.png`. Choose qr, code128, aztec or pdf417.
+
 Read a picture with `shatter text /absolute/path.png --json`. Each line and each of its words has text, confidence and x, y, w, h in pixels from the top left. Use `text languages` to choose a list for `--languages en-US,fr-FR`. Give a capture ID or latest to index the words in history. Add `--on-text "some words"` or `--on-pattern email|phone|card|key|ip|url` for matching boxes. Check the picture before sharing. Recognition can miss sensitive text.
 
 Use `history list`, `history search QUERY` and `history show ID` to find a capture. `history tag ID TAG` accepts --remove. `history remove ID` moves the whole capture into `trash`. Use `restore ID` to bring it back. Use latest for the newest ID in either collection.

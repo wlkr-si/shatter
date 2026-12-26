@@ -20,6 +20,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "share" => share_command(args, dry),
         "import" => import_command(args, dry),
         "overlay" => overlay_command(args, dry),
+        "codes" => codes_command(args, dry),
         "text" => text_command(args, dry),
         "history" | "trash" | "restore" => history_command(args, dry),
         "displays" | "windows" | "pointer" | "color" | "screen" => screen_command(args),

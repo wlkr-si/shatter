@@ -11,6 +11,7 @@ pub fn dev() -> bool needs { std.sys.Env } { (std.sys.Env.var("SHATTER_DEV") ?? 
 pub fn answer(request: str) -> str needs { World } {
     let name = shatter.text(request, "ask")
     match name {
+        "codes.read" | "codes.make" => codes(request),
         "text.read" | "text.languages" => read_text(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),

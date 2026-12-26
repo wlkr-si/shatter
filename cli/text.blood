@@ -26,3 +26,24 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     ask(req)
 }
+
+pub fn codes_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() == 3 && args[1] == "read" {
+        return ask("{\"ask\":\"codes.read\",\"path\":${shatter.quote(picture_source(args[2]))}}")
+    }
+    if args.len() < 3 || args[1] != "make" { return usage("Use codes read PATH or codes make TEXT --out PNG.") }
+    let req = "{\"ask\":\"codes.make\",\"text\":${shatter.quote(args[2])},\"dry\":$dry}"
+    let i: u64 = 3
+    while i < args.len() {
+        if i + 1 >= args.len() { return usage("Give a value for the code option.") }
+        let value = args[i + 1]
+        match args[i] {
+            "--out" => { req = shatter.put(req, "out", shatter.quote(absolute(value))) }
+            "--kind" => { req = shatter.put(req, "kind", shatter.quote(std.text.lower(value))) }
+            "--scale" => { req = shatter.put(req, "scale", std.text.show(std.num.parse_u64(value) ?? 0)) }
+            _ => return usage("Use --out, --kind or --scale."),
+        }
+        i += 2
+    }
+    ask(req)
+}

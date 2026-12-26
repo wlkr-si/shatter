@@ -72,7 +72,7 @@ pub fn play_cue(action: str) needs { World } {
 }
 
 pub fn cue_result(request: str, reply: str) -> str needs { World } {
-    if !shatter.flag(request, "dry") && shatter.text(request, "pasteboard").is_empty() {
+    if shatter.flag(request, "sound") && !shatter.flag(request, "dry") && shatter.text(request, "pasteboard").is_empty() {
         if !shatter.text(reply, "error").is_empty() { play_cue("error") }
         else if shatter.flag(reply, "changed") || !shatter.text(reply, "url").is_empty() {
             play_cue(if shatter.text(request, "ask") == "share" { "share" } else { "copy" })

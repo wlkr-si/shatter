@@ -77,7 +77,7 @@ The menu lists connected displays under Capture Screen and utilities under Tools
 
 Use `toast_corner`, `toast_display`, `toast_size`, `toast_seconds`, `toast_fade_ms`, `toast_buttons` and `toast_clicks` to configure the corner preview. `toast show FILE --out PNG --layout` draws the preview against a plain sample display. `toast press --button right` exercises the assigned action. Omit `--front` for offscreen work and pass a named pasteboard to test Copy.
 
-`sound import ACTION FILE` validates the file and stores a mono WAV of up to five seconds in Shatter’s home. For capture, copy, share and error, choose None, a built-in cue or the imported file. `sound render --action ACTION WAV` writes the configured cue at the configured volume. Development residents mute cue playback.
+`sound import ACTION FILE` validates the file and stores a mono WAV of up to five seconds in Shatter’s home. For capture, copy, share and error, choose None, a built-in cue or the imported file. `sound render --action ACTION WAV` writes the configured cue at the configured volume. Commands to copy or share stay silent unless given `--sound`. Development residents mute cue playback.
 
 ## The native door
 

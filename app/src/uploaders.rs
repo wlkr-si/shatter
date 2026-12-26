@@ -158,7 +158,17 @@ impl Window {
         let id = field(entry, "id").to_owned();
         let profile = self.uploaders.destination(entry).to_owned();
         let answers = self.uploaders.answers();
-        self.run(move || send(&["share", &id, "--uploader", &profile], answers), Window::uploaded);
+        let sound = !rune::is_headless();
+        self.run(
+            move || {
+                let mut args = vec!["share", &id, "--uploader", &profile];
+                if sound {
+                    args.push("--sound");
+                }
+                send(&args, answers)
+            },
+            Window::uploaded,
+        );
     }
     fn uploaded(&mut self, result: Value) {
         self.uploaders();

@@ -8,7 +8,10 @@ pub fn home() -> PathBuf {
     std::env::var_os("SHATTER_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".shatter"))
 }
 
-pub fn ask(request: Value) -> Reply<Value> {
+pub fn ask(mut request: Value) -> Reply<Value> {
+    if request["ask"] == "clipboard.write" && !rune::is_headless() {
+        request["sound"] = json!(true);
+    }
     let socket = UnixStream::connect(home().join("run/shatter.sock")).map_err(|_| "Shatter is not running. Open it and try again.".to_owned())?;
     let timeout = Duration::from_secs(match field(&request, "ask") {
         "render" | "video.edit" => 150,

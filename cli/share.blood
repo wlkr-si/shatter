@@ -12,6 +12,11 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
     let index = start
     while index < args.len() {
         let option = args[index]
+        if option == "--sound" && shatter.text(initial, "ask") == "share" {
+            request = shatter.put(request, "sound", "true")
+            index += 1
+            continue
+        }
         if option == "--answers-stdin" {
             if std.sys.Stdio.is_tty(0) { return usage("Pipe a JSON object of public prompt answers.") }
             let .Some(answers) = stdin_text(65536) else { return usage("Keep answers under 64 KB.") }

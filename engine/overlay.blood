@@ -248,9 +248,9 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: s
     let id = shatter.text(receipt, "id")
     if exit != "return" {
         let action = if exit == "save" || exit == "share" {
-            answer("{\"ask\":${shatter.quote(exit)},\"id\":${shatter.quote(id)}}")
+            answer("{\"ask\":${shatter.quote(exit)},\"id\":${shatter.quote(id)},\"sound\":$human}")
         } else {
-            toast_action(exit, receipt, shatter.put(request, "front", "$front"))
+            toast_action(exit, receipt, shatter.put(shatter.put(request, "front", "$front"), "sound", "$human"))
         }
         if !shatter.text(action, "error").is_empty() {
             let failed = pick_failure(action, id)
@@ -266,7 +266,7 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: s
             announce_capture(failed, rect, "")
             return failed
         }
-        announce_capture(finished, rect, lift)
+        announce_capture(finished, rect, lift, human)
         receipt = finished
     }
     shatter.put(receipt, "rect", rect)

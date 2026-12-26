@@ -25,6 +25,10 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let option = args[i]
         i += 1
         let flag = picture_flag(option)
+        if op == "clipboard.write" && option == "--sound" {
+            input = shatter.put(input, "sound", "true")
+            continue
+        }
         if op == "image.convert" && !flag.is_empty() {
             input = shatter.put(input, flag, "true")
             continue

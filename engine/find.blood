@@ -73,15 +73,23 @@ priv fn index_stamp(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoErro
     "edit-${watch_key(edit)}-${edit.modified.ns}"
 }
 
+priv fn stored_page(path: str) -> shatter.FindPage needs { std.sys.Fs } {
+    std.json.decode<shatter.FindPage>(read_json(path) ?? "") ?? shatter.FindPage {}
+}
+
+priv fn indexed(page: shatter.FindPage, stamp: str) -> bool {
+    page.indexed == stamp && ((page.w > 0 && page.h > 0) || !page.index_error.is_empty())
+}
+
 priv fn index_page(dir: str, stamp: str) -> shatter.FindPage needs { std.sys.Fs } {
-    let data = read_json("$dir/text.json") ?? ""
-    if !data.is_empty() && (try std.json.decode<shatter.FindPage>(data)) is .Ok(page) {
-        if page.indexed == stamp || (stamp == "original" && page.indexed.is_empty()) { return page }
+    let page = stored_page("$dir/text.json")
+    if page.w > 0 && page.h > 0 && (page.indexed == stamp || (stamp == "original" && page.indexed.is_empty())) {
+        return page
     }
     shatter.FindPage {}
 }
 
-priv fn refresh_entry(mut cache: Catalog, folder: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+priv fn refresh_entry(mut cache: Catalog, folder: str, id: str) needs { std.sys.Fs } {
     let dir = "$folder/$id"
     let _ = cache.entries.remove(id)
     let _ = cache.unreadable.remove(id)
@@ -174,38 +182,60 @@ priv fn index_ready(sample: str, older: bool) -> bool needs { World } {
     shatter.field(shatter.native.call("system.workflow-uses", "{}"), "ids").len() == 0
 }
 
-priv fn index_one(folder: str, id: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn index_space() -> bool needs { World } {
+    let disk = shatter.native.call("system.space", "{\"path\":${shatter.quote(home())}}")
+    (shatter.field(disk, "bytes").as_u64() ?? 8_388_608) >= 8_388_608
+}
+
+priv fn index_one(folder: str, id: str, stamp: str) -> str needs { World } fails { std.sys.IoError } {
     let dir = "$folder/$id"
-    let stamp = index_stamp(dir)?
     let identity = watch_key(std.sys.Fs.lstat(dir)?)
-    let file = "$dir/text.json"
-    if shatter.reply_text(read_json(file) ?? "", "indexed") == stamp { return "" }
+    if index_stamp(dir)? != stamp { return "conflict" }
     let meta = capture_record(folder, id)?
     let path = shatter.text(meta, "original")
     if !(path.starts_with("$dir/original.") && (std.path.parent(path) ?? "") == dir && std.sys.Fs.lstat(path)?.kind is .File) { return "refused" }
     let stage = "${home()}/run/outbox/transfer-index-${std.sys.Clock.now()}.png"
     defer { std.sys.Fs.remove(stage) ?? () }
     let video = shatter.text(meta, "kind") == "video"
+    let code = ""
     if video || stamp != "original" {
         let out = shatter.quote(stage)
         let result = if video && stamp != "original" { film_result(meta, "{\"ask\":\"index.poster\",\"out\":$out}", -1) }
             else if video { shatter.native.call("video.frame", "{\"path\":${shatter.quote(path)},\"out\":$out}") }
             else { render_outgoing(meta, "{\"out\":$out}") }
-        let code = shatter.text(result, "code")
-        if !code.is_empty() { return code }
+        code = shatter.reply_text(result, "code")
+        if !code.is_empty() && !index_space() { return "disk" }
         path = stage.clone()
     }
-    let raw = shatter.native.call("text.index", "{\"path\":${shatter.quote(path)},\"accurate\":true,\"background\":true}")
-    let code = shatter.reply_text(raw, "code")
-    if !code.is_empty() { return code }
-    let page = shatter.put_text(raw, "indexed", stamp)
-    if page.len() > 8_388_608 { return "refused" }
+    let page = ""
+    if code.is_empty() && index_enabled() {
+        page = shatter.native.call("text.index", "{\"path\":${shatter.quote(path)},\"accurate\":true,\"background\":true}")
+        code = shatter.reply_text(page, "code")
+        if page.len() > 8_380_000 { code = "refused" }
+    }
+    if code == "busy" || code == "conflict" { return code }
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     if !index_enabled() || index_stamp(dir)? != stamp || watch_key(std.sys.Fs.lstat(dir)?) != identity { return "" }
+    let file = "$dir/text.json"
+    if !code.is_empty() {
+        let prior = index_page(dir, stamp)
+        prior.index_error = code.clone()
+        prior.indexed = stamp.clone()
+        page = std.json.encode(prior)
+    } else {
+        if page.is_empty() { return "conflict" }
+        page = shatter.put_text(page, "indexed", stamp)
+    }
     std.sys.Fs.write_atomic(file, page)?
     size_change(["captures/$id"])
-    ""
+    code
+}
+
+pub fn index_setting(enabled: bool) needs { World } {
+    let _ = shatter.native.call("text.index-set", "{\"enabled\":$enabled}")
+    Search.report(if enabled { "starting" } else { "off" })
+    Search.schedule("*")
 }
 
 pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool>) needs { World } {
@@ -229,21 +259,26 @@ pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool
         if !shatter.capture_id(id) || !index_enabled() { id = ""; continue }
         let dir = "$folder/$id"
         let stamp = index_stamp(dir) ?? ""
-        if stamp.is_empty() || shatter.reply_text(read_json("$dir/text.json") ?? "", "indexed") == stamp { id = ""; continue }
+        if stamp.is_empty() || indexed(stored_page("$dir/text.json"), stamp) { id = ""; continue }
         Search.report("waiting")
         let sample = shatter.native.call("text.capacity", "{}")
         std.time.sleep(std.time.millis(if older { 1200 } else { 160 }))
-        if active.load(.Acquire) > 0 || processing.load(.Acquire) || !index_ready(sample, older) {
+        if active.load(.Acquire) > 0 || processing.load(.Acquire) || !index_ready(sample, older) || !index_space() {
             std.time.sleep(std.time.millis(1500))
             backlog.push(id.clone())
         } else if index_enabled() {
             Search.report("reading")
-            let code = try { index_one(folder, id)? } catch {
+            let code = try { index_one(folder, id, stamp)? } catch {
                 std.sys.IoError { kind: .WouldBlock, .. } => "busy",
                 std.sys.IoError { kind: .NotFound, .. } => "gone",
+                std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ENOSPC => "disk",
                 std.sys.IoError { .. } => "failed",
             }
-            if code == "busy" || code == "conflict" { backlog.push(id.clone()) }
+            if code == "disk" {
+                Search.report("waiting")
+                std.time.sleep(std.time.millis(1500))
+            }
+            if code == "busy" || code == "conflict" || code == "disk" { backlog.push(id.clone()) }
             else if !code.is_empty() && code != "gone" { note("index", code) }
         }
         id = ""

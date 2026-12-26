@@ -1,16 +1,17 @@
 namespace shatter.engine
 
-priv fn keep_reading(id: str, page: str) -> bool needs { World } fails { std.sys.IoError } {
+priv fn keep_reading(id: str, path: str, identity: str, page: str) -> bool needs { World } fails { std.sys.IoError } {
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let dir = "${home()}/captures/$id"
     if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: dir } }
-    if has_edit(dir) { return false }
+    if has_edit(dir) || (std.path.parent(path) ?? "") != dir || reading_identity(path) != identity { return false }
     let file = "$dir/text.json"
     let prior = read_json(file) ?? ""
     let next = page.clone()
     if shatter.reply_text(prior, "indexed") == "original" {
-        next = shatter.put_text(shatter.put(page, "codes", shatter.field(prior, "codes").encode()), "indexed", "original")
+        let codes = shatter.field(prior, "codes")
+        next = shatter.put_text(if codes.is_array() { shatter.put(page, "codes", codes.encode()) } else { page.clone() }, "indexed", "original")
     }
     if prior == next { return false }
     std.sys.Fs.write_atomic(file, next)?
@@ -18,10 +19,18 @@ priv fn keep_reading(id: str, page: str) -> bool needs { World } fails { std.sys
     true
 }
 
+priv fn reading_identity(path: str) -> str needs { std.sys.Fs } {
+    if (try std.sys.Fs.lstat(path)) is .Ok(info) && info.kind is .File { return watch_key(info) }
+    ""
+}
+
 pub fn read_text(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "text.languages" { return shatter.native.call("text.read", "{\"list\":true}") }
     let input = picture_request(request)
     if !shatter.text(input, "error").is_empty() { return input }
+    let path = shatter.text(input, "path")
+    let id = shatter.text(input, "id")
+    let identity = if id.is_empty() || shatter.flag(input, "edited") || shatter.flag(request, "dry") { "" } else { reading_identity(path) }
     let query = shatter.put(input, "list", "false")
     let on = shatter.field(request, "on")
     let pattern = !((on.get("pattern") ?? .Null).as_str() ?? "").is_empty()
@@ -55,11 +64,10 @@ pub fn read_text(request: str) -> str needs { World } {
         result = shatter.put(result, "boxes", shatter.field(matched, "boxes").encode())
         if pattern { result = shatter.put(result, "counts", shatter.field(matched, "counts").encode()) }
     }
-    let id = shatter.text(input, "id")
     if id.is_empty() { return result }
     let changed = false
-    if !shatter.flag(request, "dry") && !shatter.flag(input, "edited") {
-        changed = try { keep_reading(id, page)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+    if !identity.is_empty() {
+        changed = try { keep_reading(id, path, identity, page)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
     }
     result = shatter.put(result, "edited", shatter.field(input, "edited").encode())
     if shatter.flag(input, "redacted") { result = shatter.put(result, "redacted", "true") }

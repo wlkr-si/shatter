@@ -20,7 +20,41 @@ static CIImage *TextPicture(NSDictionary *input, ShatterError error) {
   return image;
 }
 
-static NSDictionary *ReadText(NSDictionary *input, BOOL fast, ShatterError error) {
+static NSLock *indexLock;
+static BOOL indexEnabled = YES;
+static uint64_t indexGeneration = 1;
+static VNRequest *indexRequest;
+
+static BOOL PerformVision(VNImageRequestHandler *handler, VNRequest *request, uint64_t generation, ShatterError error) {
+  NSError *cause = nil;
+  if (!generation) {
+    BOOL success = [handler performRequests:@[request] error:&cause];
+    if (!success) *error = cause;
+    return success;
+  }
+  [indexLock lock];
+  BOOL current = indexEnabled && generation == indexGeneration;
+  if (current) indexRequest = request;
+  [indexLock unlock];
+  if (!current) {
+    *error = ShatterRefusal(@"busy", @"Background reading was interrupted.");
+    return NO;
+  }
+  BOOL success = NO;
+  @try {
+    success = [handler performRequests:@[request] error:&cause];
+  } @finally {
+    [indexLock lock];
+    if (indexRequest == request) indexRequest = nil;
+    current = indexEnabled && generation == indexGeneration;
+    [indexLock unlock];
+  }
+  if (!current) *error = ShatterRefusal(@"busy", @"Background reading was interrupted.");
+  else if (!success) *error = cause;
+  return current && success;
+}
+
+static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generation, ShatterError error) {
   VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
   request.recognitionLevel = fast ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
   request.usesLanguageCorrection = NO;
@@ -39,8 +73,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, ShatterError error
   if (!picture) return nil;
   CGSize size = picture.extent.size;
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
-  NSError *cause = nil;
-  if (![handler performRequests:@[request] error:&cause]) { *error = cause; return nil; }
+  if (!PerformVision(handler, request, generation, error)) return nil;
   NSMutableArray *lines = [NSMutableArray array], *strings = [NSMutableArray array];
   for (VNRecognizedTextObservation *result in request.results) {
     VNRecognizedText *best = [result topCandidates:1].firstObject;
@@ -81,23 +114,29 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, ShatterError error
   return @{@"recognition": fast ? @"fast" : @"accurate", @"w": @(size.width), @"h": @(size.height), @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]};
 }
 
-static NSDictionary *ReadCodes(NSDictionary *input, ShatterError error);
+static NSDictionary *ReadCodes(NSDictionary *input, uint64_t generation, ShatterError error);
 
 static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterError error) {
   if ([input[@"list"] boolValue]) {
-    NSDictionary *accurate = ReadText(input, NO, error);
+    NSDictionary *accurate = ReadText(input, NO, 0, error);
     if (!accurate) return nil;
-    NSDictionary *fast = ReadText(input, YES, error);
+    NSDictionary *fast = ReadText(input, YES, 0, error);
     if (!fast) return nil;
     return @{@"languages": accurate[@"languages"], @"fast": fast[@"languages"]};
   }
   BOOL fast = ![input[@"accurate"] boolValue];
   if (fast && [input[@"languages"] isKindOfClass:NSArray.class]) {
-    NSDictionary *available = ReadText(@{@"list": @YES}, YES, error);
+    NSDictionary *available = ReadText(@{@"list": @YES}, YES, 0, error);
     if (!available) return nil;
     for (NSString *language in input[@"languages"]) {
       if (![available[@"languages"] containsObject:language]) fast = NO;
     }
+  }
+  [indexLock lock];
+  uint64_t generation = background && indexEnabled ? indexGeneration : 0;
+  [indexLock unlock];
+  if (background && !generation) {
+    return ShatterFail(error, @"busy", @"Background reading is off.");
   }
   static dispatch_semaphore_t slots;
   static dispatch_once_t once;
@@ -115,11 +154,11 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
   dispatch_async(background ? indexQueue : dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
       @try {
-        answer = ReadText(input, fast, &failure);
+        answer = ReadText(input, fast, generation, &failure);
         if (background && answer) {
-          NSDictionary *codes = ReadCodes(input, &failure);
-          if (!codes) answer = nil;
-          else {
+          NSDictionary *codes = ReadCodes(input, generation, &failure);
+          if (!codes && [failure.domain isEqual:@"busy"]) answer = nil;
+          if (codes) {
             NSMutableDictionary *page = [answer mutableCopy];
             page[@"codes"] = codes[@"codes"];
             answer = page;
@@ -133,21 +172,27 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
     }
   });
   if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC))) {
+    if (background) {
+      [indexLock lock];
+      VNRequest *cancel = generation == indexGeneration ? indexRequest : nil;
+      if (generation == indexGeneration) indexGeneration++;
+      [indexLock unlock];
+      [cancel cancel];
+    }
     return ShatterFail(error, @"timeout", @"Vision is still preparing recognition. Try again shortly.");
   }
   if (!answer) *error = failure ?: ShatterRefusal(@"failed", @"Vision could not read the picture.");
   return answer;
 }
 
-static NSDictionary *ReadCodes(NSDictionary *input, ShatterError error) {
+static NSDictionary *ReadCodes(NSDictionary *input, uint64_t generation, ShatterError error) {
   CIImage *picture = TextPicture(input, error);
   if (!picture) return nil;
   CGSize size = picture.extent.size;
   VNDetectBarcodesRequest *request = [VNDetectBarcodesRequest new];
   request.preferBackgroundProcessing = [input[@"background"] boolValue];
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
-  NSError *cause = nil;
-  if (![handler performRequests:@[request] error:&cause]) { *error = cause; return nil; }
+  if (!PerformVision(handler, request, generation, error)) return nil;
   NSMutableArray *codes = [NSMutableArray array];
   NSDictionary *kinds = @{VNBarcodeSymbologyQR: @"qr", VNBarcodeSymbologyCode128: @"code128",
                           VNBarcodeSymbologyAztec: @"aztec", VNBarcodeSymbologyPDF417: @"pdf417"};
@@ -202,8 +247,19 @@ static NSDictionary *MakeCode(NSDictionary *input, ShatterError error) {
 }
 
 void ShatterOpenText(void) {
+  indexLock = [NSLock new];
+  ShatterRegister(@"text.index-set", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    [indexLock lock];
+    BOOL enabled = [input[@"enabled"] boolValue];
+    indexEnabled = enabled;
+    indexGeneration++;
+    VNRequest *cancel = indexRequest;
+    [indexLock unlock];
+    [cancel cancel];
+    return @{@"enabled": @(enabled)};
+  });
   ShatterRegister(@"codes.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return ReadCodes(input, error);
+    return ReadCodes(input, 0, error);
   });
   ShatterRegister(@"codes.make", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return MakeCode(input, error);

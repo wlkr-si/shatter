@@ -54,7 +54,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` |
 | `effects.m` | `effects.apply` `effects.list` `effects.sheet` |
-| `text.m` | `text.read` `text.index` `text.capacity` `codes.read` `codes.make` |
+| `text.m` | `text.read` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
 | `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
 | `animation.m` | `video.webp` `video.apng` |
@@ -105,7 +105,7 @@ The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter
 
 ## Search
 
-`index_text` defaults to on. One worker takes new captures first, then older ones at a slower pace. It waits for requests, capture events, workflows and recording to finish and checks CPU activity, thermal state and Low Power Mode before starting Vision. It sleeps on a channel when there is no work. `status.indexing` reports starting, waiting, reading, idle or off. Turning the setting off stops new readings and keeps existing ones.
+`index_text` defaults to on. One worker takes new captures first, then older ones at a slower pace. It waits for requests, capture events, workflows and recording to finish and checks CPU activity, thermal state and Low Power Mode before starting Vision. It sleeps on a channel when there is no work. `status.indexing` reports starting, waiting, reading, idle or off. Turning the setting off cancels the current Vision request and keeps completed readings. The worker retries when disk space returns. An unreadable picture gets a failure marker for its current edit so restarts do not keep reading the same picture.
 
 Pictures with edits are rendered to a private transfer file. Movies supply one frame, using the movie compositor for edited posters. Before writing, the worker checks the capture directory and edit identity again under the state lock.
 

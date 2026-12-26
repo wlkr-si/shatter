@@ -85,6 +85,7 @@ pub struct FindPage {
     pub lines: Vec<FoundLine> = []
     pub codes: Vec<FoundWord> = []
     pub indexed: str = ""
+    pub index_error: str = ""
 }
 
 priv struct SearchLine {

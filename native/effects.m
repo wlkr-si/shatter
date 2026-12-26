@@ -677,17 +677,23 @@ static CIImage *Finish(CIImage *image, NSString *kind, NSDictionary *s, ShatterE
   if (!canvas) return nil;
   CGImageRef pixels = [Renderer() createCGImage:image fromRect:bounds];
   if (!pixels) { CGContextRelease(canvas); return nil; }
-  uint32_t seed = [s[@"seed"] unsignedIntValue];
-  for (CGFloat y = 0; y < h; y += step) {
-    CGRect band = CGRectMake(0, y, w, MIN(step, h - y));
-    int dx = (int)(Next(&seed) % (2 * offset + 1)) - offset;
-    CGContextSaveGState(canvas);
-    CGContextClipToRect(canvas, band);
-    CGContextDrawImage(canvas, CGRectOffset(bounds, dx, 0), pixels);
-    CGContextDrawImage(canvas, CGRectOffset(bounds, dx + (dx < 0 ? w : -w), 0), pixels);
-    CGContextRestoreGState(canvas);
-  }
+  CGContextDrawImage(canvas, bounds, pixels);
   CGImageRelease(pixels);
+  uint8_t *data = CGBitmapContextGetData(canvas);
+  size_t stride = CGBitmapContextGetBytesPerRow(canvas), length = (size_t)w * 4;
+  NSMutableData *scratch = [NSMutableData dataWithLength:length];
+  uint32_t seed = [s[@"seed"] unsignedIntValue];
+  for (size_t y = 0; y < h; y += step) {
+    int dx = (int)(Next(&seed) % (2 * offset + 1)) - offset;
+    size_t shift = (size_t)(dx < 0 ? w + dx : dx) * 4;
+    if (!shift || shift == length) continue;
+    for (size_t i = y; i < MIN(y + step, h); i++) {
+      uint8_t *row = data + ((size_t)h - 1 - i) * stride;
+      memcpy(scratch.mutableBytes, row + length - shift, shift);
+      memmove(row + shift, row, length - shift);
+      memcpy(row, scratch.bytes, shift);
+    }
+  }
   CGImageRef output = CGBitmapContextCreateImage(canvas);
   CGContextRelease(canvas);
   if (!output) return nil;

@@ -2,80 +2,75 @@
 
 ## Take a picture
 
-Press **Command–Shift–2** to freeze the screen. Drag around what you need and let go. By default Shatter puts the capture in the Library, copies it, and saves a separate file in Pictures → Shatter. Drag the corner preview into another app, or use its Edit, Copy, Pin and Close buttons.
+Press **Command–Shift–2**, drag around what you need and release. Shatter keeps the capture in the Library. By default it also copies it and saves a file in Pictures → Shatter. Drag the corner preview into another app, or choose **Edit**, **Copy**, **Pin** or **Close**.
 
-![The capture preview and its four actions](pictures/toast.png)
+![Capture preview with its four actions](pictures/toast.png)
 
-Hold **Command** as you release the selection to keep it open. Choose a tool, draw on the frozen image and press **Return** to finish. In Settings, change **When I let go** to **Let me adjust it** to keep selections open by default.
+Hold **Command** as you release to adjust the selection or mark it up. Press **Return** when it’s ready. To keep selections open by default, set **When I let go** to **Let me adjust it** in Settings.
 
-![Drawing tools over a sample picture](pictures/overlay.png)
+![Arrow drawn on a frozen sample picture](pictures/overlay.png)
 
-## Find and edit a capture
+For a long page, choose **Capture Scrolling Area**, select the area, scroll and stop. Check the join in the resulting picture.
 
-Search the Library by name, app, title, tag, words or code contents. Try `app:Safari receipt`, `tag:work yesterday` or `kind:video last week`. Quote app names with spaces, as in `app:"Visual Studio Code"`. Shatter reads new captures in the background and refreshes searchable words after an edit. Turn off **Read words and codes for search** in Settings to stop new readings.
+## Find and read a capture
 
-| In the Library | Key |
-| --- | --- |
-| Focus search | Command–F |
-| Move between captures | Arrow keys |
-| Open the editor or preview a text match first | Return |
-| Toggle the large preview | Space |
-| Select all visible captures, copy one, or move the selection to Trash | Command–A, Command–C, Delete |
-| Close the preview or clear the selection | Escape |
+Use the **Library** search to find names, apps, tags, words or codes. Try `tag:work yesterday` or `kind:video last week`. Press **Space** to preview a capture or **Return** to open it. Switch to **List** to choose and resize columns.
 
-The editor keeps marks beside the original. **Command–Z** undoes an edit and **Shift–Command–Z** redoes it. In the editor and in an open selection, use **V** to select, **A** for Arrow, **R** for Rectangle, **T** for Text, **M** for Highlighter, **I** for Pixelate and **X** for Redact. Hover over a tool for its name and shortcut.
+![Library in List view](pictures/library-list.png)
 
-Choose **Shapes** for an ellipse, triangle, polygon, star or freeform shape. Drag the middle handle of a line or arrow to bend it. In the Layers list, select a mark to change its color, size and order. Use **Command–D** to duplicate it. Choose **Shortcuts** from the editor menu to assign one or two keys to a tool.
+In a picture preview, open **Words**. Select lines to copy them, or correct a line and press **Return**. Search and Translate show the address before you open it.
 
-![The editor with two sample email addresses covered](pictures/editor.png)
+![Words with a line selected on a sample receipt](pictures/words.png)
 
-Use **Redact** to cover private details. Blur and Pixelate leave information about the covered area. Export and inspect the finished file before sharing, since recognition can miss words.
+Select two pictures and choose **Compare**. Drag the divider to see more of either picture. **Compare cutout** compares one picture with its extracted foreground.
 
-![A sample export with email addresses redacted](pictures/redaction.png)
+![Comparison of the original and framed dashboard](pictures/compare.png)
 
-Choose **Effects** to finish a picture with a saved sequence. A preset keeps its order and image assets when you pack it as a `.shatter-effects` file. Unpack a file under a new preset name, then preview or apply the finish to a picture.
+## Mark up and finish a picture
 
-## The Library list and compare
+Open a capture in the editor and choose a tool. Hover to see its shortcut. **Shapes** includes rectangles, ellipses, triangles, polygons, stars and freeform shapes. Select a mark in **Layers** to change its color, size or order. **Command–D** duplicates it and **Command–Z** undoes the last edit.
 
-Choose **List** to see captures as rows. Use **Columns** to choose fields and drag a column edge to set its width. Select two captures and choose **Compare** to see their differences. Drag the divider across the picture, or choose **Compare cutout** to compare a picture with its foreground.
+![Editor with the Shapes menu open](pictures/editor.png)
 
-## Read, measure and pick a color
+Use **Redact** to cover private details before sharing. **Export** makes a separate file with the marks applied. Open the export and check each cover before sending it.
 
-Choose **Text** from the capture menu to read an area. If recognition misses a word, narrow the area or use `shatter text FILE --accurate` on a capture. Use `shatter codes read FILE` to read codes, or `shatter codes make TEXT --out code.png` to make one.
+![Export with two sample email addresses redacted](pictures/redaction.png)
 
-Open **Words** in a Library preview to select lines and copy them. Correct a line in its row and press Return to save it. Search and Translate show the full address before you choose **Open**. Editing the picture clears its old reading.
+Use **Backdrop** to frame a picture and **Effects** to add finishes. Save a sequence under **Presets** to reuse it. Pack a preset as a `.shatter-effects` file to take its settings and image assets to another Mac.
 
-In an open selection, **Shift–M** opens Ruler. Drag between two points or click to measure a band of one color. **Space** switches between horizontal and vertical. Arrow keys move the newest reading by one point, or ten with **Shift**. **Command–C** copies it, **Delete** removes it and **Fn Delete** clears the readings. **Shift–I** opens Color Picker.
+![A border applied in the Effects panel](pictures/finishes.png)
 
-## Record and finish a video
+## Record and trim a video
 
-Choose **Record Area**, **Record Screen** or a sound option in the capture menu. Set a recording shortcut in Settings if you use one often. The menu shows elapsed time and the Stop action while recording. Stop to keep the recording in the Library. A recording preview includes its length and **Play Video**.
+Choose **Record Area** or **Record Screen**. Use **Record Setup** to choose the area, format, frame rate, audio or countdown first. GIF records pictures. M4A records one sound source. The menu shows elapsed time and **Stop Recording**.
 
-Choose **Record Setup** when you want to change the area, format, frame rate, sound or timer before recording. The setup bar does not start a recording until you press Record. GIF has a frame rate and no audio. M4A records one sound source without video.
+![Recording setup bar with MP4 selected](pictures/record-setup.png)
 
-Open the recording to trim, cut, speed up part of it, add a zoom or cover private details for a stretch of time. **Demo** sets a backdrop and adds zooms at recorded clicks when available. **Pull request** prepares a smaller, muted version. Export an MP4 or GIF from the video editor.
+Open the recording to play it, trim either end, cut a section or add a zoom or cover over part of the timeline. **Demo** adds a backdrop and can zoom at recorded clicks. **Pull request** prepares a smaller, muted clip. Export an MP4 or GIF.
 
-Use `shatter video trim FILE --lossless --from 2.4 --to 5 --out cut.mov` to copy compressed video packets without encoding again. The start uses a keyframe at or before the requested time, so read the reported interval. Use `shatter video convert FILE --out clip.webm` for another format. Extra formats need a local FFmpeg installation; Shatter does not include one.
+![Muted sample clip in the expanded player](pictures/player.png)
 
-Choose **Capture Scrolling Area** for a long page. Select the area, scroll through the page and stop to keep the joined picture. Inspect the join before sharing.
+## Repeat a task or send a file
 
-## Automate or share
+Under **Workflows**, save steps such as reading, redacting and exporting a capture. A step set to ask before it runs can be continued, skipped or stopped. Choose a default workflow for new captures in Settings.
 
-On **Workflows**, save steps such as read text, redact and export. Choose a default workflow for new captures or run `shatter watch add DIR WORKFLOW` to use one when new files settle in a folder.
+![A workflow waiting before its next step](pictures/workflow.png)
 
-A workflow step with `"wait":true` asks before it continues. Return continues, Space or secondary click skips the step, and Escape stops the run. Use `shatter workflow runs` to see a waiting run and `shatter workflow next RUN`, `skip RUN` or `stop RUN` to control it.
+Under **Uploaders**, choose an existing folder or add a server profile. You can import a ShareX `.sxcu` file. Check its destination before sending a sample. Use **Browse** on a storage profile to list, preview and download files. Rename checks whether the new name is already in use.
 
-On **Uploaders**, choose **Folder** to share to an existing local folder, or **SFTP** with an existing SSH key and known host. Import a ShareX `.sxcu` file with **Import** or `shatter uploader import FILE`. Review the destination and test with a sample first.
+![Browsing a local example server](pictures/server.png)
 
-For a server you already use, add its SFTP, FTPS, WebDAV or compatible S3 profile under Uploaders. Use `shatter remote list ID` to browse a folder, `shatter remote preview ID FILE` to inspect a picture, and `shatter remote download ID FILE --out copy.png` to bring a copy to the Mac. Rename checks for an existing destination. Shatter has no remote delete command.
+## Tools and settings
 
-If Shatter keeps a capture but cannot save its separate file, choose **Open Capture** from the preview. Change the save folder, shortcuts, sound and retention in Settings. Sound and retention limits start off.
+Open **Tools** for Network watch, Clipboard, Test patterns, Folder report and Metadata links. Search **Settings** to find shortcuts, capture behavior, recording defaults and Library options.
 
-Choose **Tools** in the menu for utilities such as Clipboard, Hash and Network. In Settings, use the search field to find a choice. The Library view and columns, editor shortcuts, recording defaults, overlay tools and after-capture workflow can each be changed there.
+![Tools showing a monitor test pattern](pictures/tools.png)
 
-## Commands, backup and update
+![Settings filtered to Library](pictures/settings.png)
 
-Start with `shatter skill` and `shatter describe COMMAND`. To try Shatter on a file:
+## Work from a command
+
+Start with `shatter skill` and `shatter describe COMMAND`. Replace `FILE` with a picture path and choose a fresh output path.
 
 ```sh
 shatter status --json
@@ -84,8 +79,8 @@ shatter text latest --plain
 shatter export latest --out finished.png
 ```
 
-Use `shatter backup make FILE --captures --originals` to keep captures and edits, or `--flattened` to keep rendered copies. Run `shatter backup check FILE` before restoring. Run `tools/install` from the checkout to update. For removal, `shatter uninstall --dry-run` previews what will move to Trash. The library is kept unless you include `--library`.
+Use `shatter backup make FILE --captures --originals` to keep captures and edits, or `--flattened` for rendered copies. Check the archive with `shatter backup check FILE`. For removal, `shatter uninstall --dry-run` previews what will move to Trash. It keeps the Library unless you add `--library`. See the [README](../README.md) for checkout commands.
 
 ## macOS screen access
 
-If Shatter asks for Screen Recording access, choose **Open System Settings** and enable Shatter. macOS may also ask whether Shatter can bypass the private window picker. Choose **Allow** if you want direct screen access. See [the picker dialog note](../wiki/macos-picker-dialog.md) for the two dialogs.
+If Shatter asks for Screen Recording access, choose **Open System Settings** and enable Shatter. For direct screen access, choose **Allow** if macOS asks about bypassing the private window picker. See the [picker dialog note](../wiki/macos-picker-dialog.md).

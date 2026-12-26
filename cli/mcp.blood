@@ -20,7 +20,7 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str 
     let name = (params.get("name") ?? .Null).as_str() ?? ""
     let args = params.get("arguments") ?? .Null
     let reply = match name {
-        "shatter_status" => ask("{\"ask\":\"status\"}"),
+        "shatter_status" => ask_client(r#"{"ask":"status"}"#, cancelled, true),
         "shatter_describe" => shatter.describe_topic((args.get("topic") ?? .Null).as_str() ?? ""),
         "shatter_ask" => {
             let op = (args.get("ask") ?? .Null).as_str() ?? ""
@@ -105,10 +105,15 @@ priv fn mcp_dispatch(line: str, calls: std.sync.Channel<McpCall>, active: std.sy
     }
     if !raw.is_str() && !raw.is_number() { return rpc_error("null", -32600, "Use a string or numeric ID.") }
     let id = raw.encode()
-    if method != "tools/call" { return mcp_inline(id, method, params) }
+    if method != "tools/call" {
+        if (active.with { pending => pending.contains(id) }) { return rpc_error(id, -32600, "Use a different request ID.") }
+        return mcp_inline(id, method, params)
+    }
+    let name = (params.get("name") ?? .Null).as_str() ?? ""
+    let status = name == "shatter_status" || (name == "shatter_ask" && ((params.get("arguments") ?? .Null).get("ask") ?? .Null).as_str() == .Some("status"))
     let reserved: i64 = active.with { mut pending =>
         if pending.contains(id) { return -32600 }
-        if pending.len() >= MCP_WORKERS { return -32000 }
+        if pending.len() >= MCP_WORKERS + (if status { 1 } else { 0 }) { return -32000 }
         pending.insert(id.clone(), false)
         0
     }
@@ -138,24 +143,40 @@ priv fn mcp_worker(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<
     }
 }
 
+priv fn mcp_line(bytes: [u8], calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>) -> str {
+    let line = std.text.from_utf8_slice(bytes) ?? { return rpc_error("null", -32700, "Send UTF-8 JSON.") }
+    if line.trim().is_empty() { return "" }
+    mcp_dispatch(line, calls, active)
+}
+
 priv fn mcp_read(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let b = std.bytes.Bytes.new()
+    let skip = false
     loop {
-        while (for i in 0..b.len() { if b.view_of()[i] == '\n' { break Option.Some(i) } } else { Option<u64>.None }) is .Some(end) {
-            if end > 8_388_608 { return shatter.exit_code("usage") }
-            let line = std.text.from_utf8_lossy(b.view_of()[0..end])
-            b.consume(end + 1)
-            if line.trim().is_empty() { continue }
-            let reply = mcp_dispatch(line, calls, active)
-            if !reply.is_empty() { mcp_write(writer, reply)? }
-        }
-        if b.len() > 8_388_608 { return shatter.exit_code("usage") }
+        let at = b.len()
         if std.sys.Stdio.read_in(mut b)? == 0 { return 0 }
+        let start: u64 = 0
+        while at < b.len() {
+            let end = std.bytes.find_byte(b.view_of(), at, b.len(), '\n')
+            if !skip && end - start > LIMIT {
+                mcp_write(writer, rpc_error("null", -32600, "Keep JSON at or below 8 MiB."))?
+                skip = true
+            }
+            if end == b.len() { break }
+            at = end + 1
+            if !skip {
+                let reply = mcp_line(b.view_of()[start..end], calls, active)
+                if !reply.is_empty() { mcp_write(writer, reply)? }
+            }
+            skip = false
+            start = at
+        }
+        if skip { b.clear() } else if start > 0 { b.consume(start) }
     }
 }
 
 pub fn mcp() -> u8 needs { World } fails { std.sys.IoError } {
-    let calls = std.sync.Channel.new<McpCall>(MCP_WORKERS)
+    let calls = std.sync.Channel.new<McpCall>(MCP_WORKERS + 1)
     defer { std.sync.Channel.release(move calls) }
     let active = std.sync.Mutex.new(Map.new<str, bool>())
     defer { let _ = std.sync.Mutex.into_inner(move active) }
@@ -166,7 +187,7 @@ pub fn mcp() -> u8 needs { World } fails { std.sys.IoError } {
     provide { std.sys.Env.Fixed(move env) } {
         scope {
             let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..MCP_WORKERS { workers.push_linear(fork { mcp_worker(calls, active, writer, closed) }) }
+            for _ in 0..=MCP_WORKERS { workers.push_linear(fork { mcp_worker(calls, active, writer, closed) }) }
             let result = try mcp_read(calls, active, writer)
             closed.store(true, .SeqCst)
             calls.close()

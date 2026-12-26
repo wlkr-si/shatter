@@ -68,8 +68,10 @@ impl Window {
         self.uploaders.confirm = false;
         self.uploaders.deleting = None;
         self.uploaders.test = None;
-        self.uploaders.profile = None;
-        self.run(
+        if self.uploaders.profile.as_ref().is_some_and(|p| p.kind != "folder") {
+            self.uploaders.profile = None;
+        }
+        self.run_quietly(
             || {
                 let profiles = ask(json!({"ask":"uploader.list"}))?;
                 let recent = ask(json!({"ask":"share.history","limit":20}))?;
@@ -414,7 +416,13 @@ fn storage(p: &Profile, k: Look, width: f32) -> El {
                 Err(why) => return s.fail(why),
             };
             tx.blur();
-            s.run(move || ask(request), |s, _| s.uploaders())
+            s.run(
+                move || ask(request),
+                |s, _| {
+                    s.uploaders.profile = None;
+                    s.uploaders()
+                },
+            )
         },
     ));
     page(width, k, p.title, actions, form)

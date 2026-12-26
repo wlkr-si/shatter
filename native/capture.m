@@ -408,9 +408,9 @@ static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL s
   return visible;
 }
 
-static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
+static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSError **error) {
   NSString *out = input[@"out"] ?: input[@"path"];
-  if (!color && !out.length) {
+  if (!color && !freeze && !out.length) {
     *error = ShatterRefusal(@"usage", @"Give an output path for the capture.");
     return nil;
   }
@@ -466,7 +466,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
   BOOL shadow = window && [input[@"shadow"] boolValue];
   dispatch_group_t group = dispatch_group_create();
   for (ShatterTile *tile in tiles) Take(tile, cursor, shadow, group);
-  if (!color && !window) [meta addEntriesFromDictionary:FrontWindow(bounds)];
+  if (!color && !window && !freeze) [meta addEntriesFromDictionary:FrontWindow(bounds)];
   if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
     *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
     return nil;
@@ -501,12 +501,33 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
     *error = ShatterRefusal(@"refused", @"Restore the window before capturing it. macOS returned an empty picture.");
     return nil;
   }
+  if (freeze) {
+    return @{@"image":CFBridgingRelease(image), @"scale":@(scale), @"origin_x":@(bounds.origin.x), @"origin_y":@(bounds.origin.y)};
+  }
   BOOL saved = WritePNG(image, out, error);
   CGImageRelease(image);
   if (!saved) return nil;
   [meta addEntriesFromDictionary:@{@"path": out, @"out": out, @"changed": @YES, @"scale": @(scale), @"pointer": @(cursor),
                                     @"shadow": @(shadow), @"x": @(bounds.origin.x), @"y": @(bounds.origin.y), @"w": @(w), @"h": @(h)}];
   return meta;
+}
+
+NSDictionary *ShatterFreeze(NSError **error) {
+  dispatch_group_t inventory = dispatch_group_create();
+  __block NSArray *targets;
+  dispatch_group_async(inventory, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *failure = nil;
+    targets = Windows(&failure)[@"windows"];
+  });
+  NSMutableDictionary *frame = [Capture(@{@"kind":@"all"}, NO, YES, error) mutableCopy];
+  if (!frame) return nil;
+  if (!dispatch_group_wait(inventory, dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC))) {
+    frame[@"windows"] = targets ?: @[];
+  }
+  CGPoint point = Pointer();
+  frame[@"x"] = @(point.x);
+  frame[@"y"] = @(point.y);
+  return frame;
 }
 
 void ShatterOpenCapture(void) {
@@ -523,9 +544,9 @@ void ShatterOpenCapture(void) {
     return @{@"changed": @YES};
   });
   ShatterRegister(@"screen.capture", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    return Capture(input, NO, error);
+    return Capture(input, NO, NO, error);
   });
   ShatterRegister(@"screen.color", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    return Capture(input, YES, error);
+    return Capture(input, YES, NO, error);
   });
 }

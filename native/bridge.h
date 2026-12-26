@@ -10,6 +10,7 @@ void ShatterEmit(NSString *event, NSDictionary *detail);
 NSError *ShatterRefusal(NSString *code, NSString *message);
 
 void ShatterOpenCapture(void);
+NSDictionary *_Nullable ShatterFreeze(NSError **error);
 void ShatterOpenImage(void);
 void ShatterOpenTools(void);
 void ShatterOpenOverlay(void);

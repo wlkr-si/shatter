@@ -37,6 +37,8 @@ static NSRect DesktopRect(NSRect r) {
 @property NSString *token;
 @property NSString *purpose;
 @property NSUInteger revision;
+@property NSTimeInterval eventTime;
+@property double drawMS;
 @end
 
 static SHFrozen *frozen;
@@ -112,6 +114,7 @@ static NSUInteger displayGeneration;
   NSMutableDictionary *reply = [@{@"open":@YES, @"front":(_panels.count ? @YES : @NO), @"selection":_selection,
     @"rect":_selection[@"rect"] ?: @{}, @"color":[self colorAt:pixel], @"scale":@(_scale),
     @"session":_token, @"revision":@(_revision), @"purpose":_purpose} mutableCopy];
+  if (_drawMS > 0) reply[@"draw_ms"] = @(_drawMS);
   if (Coordinate(input[@"x"]) && Coordinate(input[@"y"]) && ![_selection[@"dragging"] boolValue]) {
     p = NSMakePoint([input[@"x"] doubleValue], [input[@"y"] doubleValue]);
     reply[@"snap"] = Coordinates([self targetAt:p control:[input[@"option"] boolValue]]);
@@ -256,6 +259,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
   if (!_frameSource) return;
   CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext, -_desktop.origin.x, -_desktop.origin.y);
   DrawSelection(_frameSource, _desktop);
+  if (_frameSource.eventTime && !_frameSource.drawMS)
+    _frameSource.drawMS = (NSProcessInfo.processInfo.systemUptime - _frameSource.eventTime) * 1000;
 }
 - (void)pointer:(NSEvent *)e action:(NSString *)action {
   if (!_frameSource) return;
@@ -321,26 +326,22 @@ static void Present(SHFrozen *f) {
     [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingActiveAlways |
       NSTrackingMouseMoved | NSTrackingInVisibleRect owner:view userInfo:nil]];
     [base addSubview:view];
+    if (f.eventTime) {
+      NSBitmapImageRep *target = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+      if (target) [view cacheDisplayInRect:view.bounds toBitmapImageRep:target];
+      continue;
+    }
     [panel makeFirstResponder:view];
     [panel orderFrontRegardless];
     if (NSPointInRect(NSEvent.mouseLocation,screen)) key = panel;
     [panels addObject:panel];
   }
+  if (f.eventTime) return;
   f.panels = panels;
   [key ?: f.panels.firstObject makeKeyWindow];
 }
 
-static NSDictionary *Start(NSDictionary *input, NSError **error) {
-  if (frozen) {
-    *error = ShatterRefusal(@"busy", @"Finish the current selection or close the overlay first.");
-    return nil;
-  }
-  if (input[@"display_generation"] && (![input[@"display_generation"] isKindOfClass:NSNumber.class] ||
-      [input[@"display_generation"] unsignedIntegerValue] != displayGeneration)) {
-    *error = ShatterRefusal(@"conflict",@"The displays changed. Start a new selection.");
-    return nil;
-  }
-  NSString *path = input[@"path"];
+static id FileImage(NSString *path, NSError **error) {
   if (![path isKindOfClass:NSString.class] || !path.length) {
     *error = ShatterRefusal(@"usage", @"Give the frozen picture path.");
     return nil;
@@ -368,25 +369,43 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
     *error = ShatterRefusal(@"failed", @"ImageIO could not read the frozen picture.");
     return nil;
   }
-  w = CGImageGetWidth(raw);
-  h = CGImageGetHeight(raw);
+  return CFBridgingRelease(raw);
+}
+
+static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, NSError **error) {
+  if (frozen) {
+    *error = ShatterRefusal(@"busy", @"Finish the current selection or close the overlay first.");
+    return nil;
+  }
+  if (input[@"display_generation"] && (![input[@"display_generation"] isKindOfClass:NSNumber.class] ||
+      [input[@"display_generation"] unsignedIntegerValue] != displayGeneration)) {
+    *error = ShatterRefusal(@"conflict",@"The displays changed. Start a new selection.");
+    return nil;
+  }
+  NSString *path = frame ? nil : input[@"path"];
+  id image = frame ? frame[@"image"] : FileImage(path,error);
+  if (!image) return nil;
+  CGImageRef raw = (__bridge CGImageRef)image;
+  NSInteger w = CGImageGetWidth(raw), h = CGImageGetHeight(raw);
+  if (frame) {
+    NSMutableDictionary *merged = [input mutableCopy];
+    [merged addEntriesFromDictionary:frame];
+    input = merged;
+  }
   SHFrozen *f = [SHFrozen new];
   for (NSString *key in @[@"scale",@"origin_x",@"origin_y",@"x",@"y",@"front"]) {
     if (input[key] && !Coordinate(input[key])) {
-      CGImageRelease(raw);
       *error = ShatterRefusal(@"usage", @"Give valid display coordinates and scale.");
       return nil;
     }
   }
   f.scale = [(input[@"scale"] ?: @1) doubleValue];
   if (f.scale < 1 || f.scale > 8 || !isfinite(f.scale)) {
-    CGImageRelease(raw);
     *error = ShatterRefusal(@"usage", @"Use a display scale from 1 to 8.");
     return nil;
   }
   f.bounds = NSMakeRect([input[@"origin_x"] integerValue], [input[@"origin_y"] integerValue], floor(w/f.scale), floor(h/f.scale));
   if (NSIsEmptyRect(f.bounds)) {
-    CGImageRelease(raw);
     *error = ShatterRefusal(@"usage",@"The picture is smaller than one point at that scale.");
     return nil;
   }
@@ -402,13 +421,12 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
   CGColorSpaceRelease(space);
   if (!c || !f.pixels) {
     if (c) CGContextRelease(c);
-    CGImageRelease(raw);
     *error = ShatterRefusal(@"failed", @"Could not allocate the frozen frame.");
     return nil;
   }
   CGContextDrawImage(c,CGRectMake(0,0,w,h),raw);
   CGContextRelease(c);
-  f.image = CFBridgingRelease(raw);
+  f.image = image;
   NSPoint p = NSMakePoint([input[@"x"] ?: @(floor(NSMidX(f.bounds))) doubleValue],
                           [input[@"y"] ?: @(floor(NSMidY(f.bounds))) doubleValue]);
   p.x = floor(Fit(p.x,1,NSMinX(f.bounds),NSMaxX(f.bounds)));
@@ -416,6 +434,10 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
   NSRect last = NSIntersectionRect(f.bounds, Box(input[@"last"]));
   f.selection = @{@"bounds":Coordinates(f.bounds),@"rect":Coordinates([f targetAt:p control:NO]),
                   @"x":@(p.x),@"y":@(p.y),@"last":Coordinates(last)};
+  if (![input[@"front"] boolValue] && [input[@"event_time"] isKindOfClass:NSNumber.class]) {
+    f.eventTime = [input[@"event_time"] doubleValue];
+    if (f.eventTime) Present(f);
+  }
   if ([input[@"front"] boolValue]) {
     Present(f);
     if (!f.panels.count) {
@@ -542,7 +564,21 @@ void ShatterOpenOverlay(void) {
       if (frozen.screens) End(NO);
     }];
   ShatterRegisterMain(@"overlay.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    return Start(input,error);
+    return Start(input,nil,error);
+  });
+  ShatterRegister(@"overlay.freeze", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSDictionary *frame = ShatterFreeze(error);
+    if (!frame) return nil;
+    if (NSThread.isMainThread) return Start(input,frame,error);
+    __block NSDictionary *result;
+    __block NSError *failure = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      NSError *issue = nil;
+      result = Start(input,frame,&issue);
+      failure = issue;
+    });
+    if (!result) *error = failure;
+    return result;
   });
   ShatterRegisterMain(@"overlay.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return frozen ? [frozen state:input] : @{@"open":@NO,@"display_generation":@(displayGeneration)};

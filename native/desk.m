@@ -497,7 +497,11 @@ void ShatterOpenDesk(void) {
       *error = ShatterRefusal(@"usage",@"Choose a key, menu item or toast.");
       return nil;
     }
-    ShatterEmit(event,input);
+    if ([event isEqual:@"key"] && [input[@"measure"] isEqual:@YES] && ![input[@"front"] boolValue]) {
+      NSMutableDictionary *timed = [input mutableCopy];
+      timed[@"event_time"] = @(NSProcessInfo.processInfo.systemUptime);
+      ShatterEmit(event,timed);
+    } else ShatterEmit(event,input);
     return @{@"queued":@YES,@"changed":@YES,@"event":event,@"name":input[@"name"] ?: @""};
   });
   ShatterRegisterMain(@"toast.show", ^NSDictionary *(NSDictionary *input, NSError **error) {

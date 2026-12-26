@@ -31,27 +31,14 @@ priv fn start_pick(request: str) -> str needs { World } {
     if shatter.flag(state, "open") {
         return shatter.refuse("busy", "Finish the current selection or close the overlay first.")
     }
-    let frame = "${home()}/run/frozen-${std.sys.Clock.now()}.png"
-    defer { std.sys.Fs.remove(frame) ?? () }
-    let (capture, windows) = scope {
-        let inventory = fork { shatter.native.call("screen.windows", "{}") }
-        let picture = shatter.native.call("screen.capture", "{\"kind\":\"all\",\"out\":${shatter.quote(frame)}}")
-        (picture, inventory.join_ok())
+    let args = shatter.put("{}", "front", std.json.encode(shatter.flag(request, "front")))
+    if dev() && shatter.field(request, "event_time").is_number() {
+        args = shatter.put(args, "event_time", std.json.encode(shatter.field(request, "event_time")))
     }
-    if !shatter.text(capture, "error").is_empty() { return capture }
-    let pointer = shatter.native.call("screen.pointer", "{}")
-    let targets = shatter.field(windows, "windows")
-    let args = shatter.put(pointer, "windows", if targets.is_array() { std.json.encode(targets) } else { "[]" })
-    args = shatter.put(args, "front", std.json.encode(shatter.flag(request, "front")))
-    args = shatter.put(args, "path", shatter.quote(frame))
     args = shatter.put(args, "display_generation", std.json.encode(shatter.field(state, "display_generation")))
     args = shatter.put(args, "last", last)
     args = shatter.put(args, "purpose", shatter.quote(purpose))
-    args = shatter.put(args, "scale", std.json.encode(shatter.field(capture, "scale")))
-    for axis in ["x", "y"] {
-        args = shatter.put(args, "origin_$axis", std.json.encode(shatter.field(capture, axis)))
-    }
-    shatter.native.call("overlay.open", args)
+    shatter.native.call("overlay.freeze", args)
 }
 
 priv fn finish_pick(state: PickState, token: str) -> str needs { World } {

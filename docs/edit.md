@@ -38,16 +38,16 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 | `ellipse` | `x y w h`, `width`, `fill`, `dash` | An ellipse inside the box |
 | `line` | `x y x2 y2`, `width`, `dash`, `bend` | A line. `bend` is `{x, y}`, a point it curves through |
 | `arrow` | as `line`, `heads`: `end`, `start`, `both` | An arrow, tapered, head sized to the width |
-| `pen` | `points` as `[[x, y], ...]`, `width` | A smoothed freehand stroke |
+| `pen` | `points` as `[[x, y], ...]`, `width`, `dash` | A smoothed freehand stroke |
 | `marker` | `points` or `x y w h`, `width` | A highlighter that multiplies, default `#FFE600` |
-| `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `align`, `fill`, `outline` | Text, wrapped at `w` when given, on a plate when `fill` is given |
-| `callout` | as `text` with `h`, `tip` as `{x, y}` | A speech bubble pointing at `tip` |
-| `step` | `x y`, `n`, `size` | A numbered disc. `n` left out counts up from the last one |
+| `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `underline`, `align`, `fill`, `outline` | Text, wrapped at `w` when given, on a plate when `fill` is given |
+| `callout` | as `text` with optional `h`, `radius`, `tail` and a required `tip` as `{x, y}`. Set `tail:false` to hide the pointer | A speech bubble pointing at `tip` |
+| `step` | `x y`, `n`, `size`, `style`, `bold` | A disc counting from the last step when `n` is omitted. Use `decimal` (default, zero allowed), `letters`, `lower-letters`, `roman` or `lower-roman`. Letters start at 1 and continue past Z. Roman numerals take 1–3999 |
 | `redact` | `x y w h`, `color` default `#000000` | A solid cover. The way to hide something for certain |
 | `pixelate` | `x y w h`, `size` | Coarse blocks, each a single average, with slight noise |
 | `blur` | `x y w h`, `size` | A blur. For looks, not for secrets |
 | `spotlight` | `x y w h`, `radius`, `shape`: `rect`, `ellipse`, `dim` 0 to 1 | Darkens everything else. Several share one dimming |
-| `magnify` | `x y w h`, `to` as `{x, y}`, `zoom` | An enlarged copy of the area, centered on `to` |
+| `magnify` | `x y w h`, `to` as `{x, y}`, `zoom`, `width`, `shape` (`rect` or `ellipse`) | Set a positive width for a border in the mark color. An enlarged copy of the area, centered on `to` |
 | `erase` | `x y w h` | Fills the area from the colors around its edge |
 | `image` | `x y w h`, `path` | Another picture. The engine copies it in beside the original |
 | `emoji` | `x y text`, `size` | Color emoji at the top left of a square, default size `14 * unit` |

@@ -17,7 +17,7 @@ priv fn edit_snapshot(path: str, stack: str, history: bool) -> (str, str) needs 
 
 priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}") -> str needs { World } {
     let fields = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"frame\":${!exclusive && format == "bgra"}"
-    shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(doc)},$fields}", options))
+    shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${shatter.draw_document(doc)},$fields}", options))
 }
 
 priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture) -> str needs { World } fails { shatter.EditError } {

@@ -173,10 +173,10 @@ static NSColor *Contrast(NSColor *surface) {
   return light > 0.62 ? [NSColor colorWithWhite:0.09 alpha:1] : NSColor.whiteColor;
 }
 
-static void Disc(CGContextRef c, CGPoint center, CGFloat size, NSInteger n, NSColor *ink) {
-  NSString *s = [NSString stringWithFormat:@"%ld", (long)n];
+static void Disc(CGContextRef c, CGPoint center, CGFloat size, NSDictionary *m, NSColor *ink) {
+  NSString *s = m[@"label"] ?: [m[@"n"] stringValue];
   CGFloat radius = size / 2;
-  NSFont *font = [NSFont systemFontOfSize:size * (s.length == 1 ? 0.60 : MIN(0.49, 1.18 / s.length)) weight:NSFontWeightBold];
+  NSFont *font = [NSFont systemFontOfSize:size * (s.length == 1 ? 0.60 : MIN(0.49, 1.18 / s.length)) weight:[m[@"bold"] isEqual:@NO] ? NSFontWeightRegular : NSFontWeightBold];
   NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:CGRectMake(center.x - radius, center.y - radius, size, size)];
   [ink setFill];
   [circle fill];
@@ -211,6 +211,7 @@ static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
   NSColor *fill = m[@"fill"] ? Color(m[@"fill"]) : ink;
   NSMutableDictionary *attributes = [@{NSFontAttributeName:font, NSParagraphStyleAttributeName:style,
     NSForegroundColorAttributeName:bubble && !m[@"fill"] ? Contrast(ink) : ink} mutableCopy];
+  if ([m[@"underline"] boolValue]) attributes[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
   if (m[@"outline"] && ![m[@"outline"] isEqual:@NO]) {
     attributes[NSStrokeWidthAttributeName] = @(-3);
     attributes[NSStrokeColorAttributeName] = [m[@"outline"] isKindOfClass:NSString.class] ? Color(m[@"outline"]) : NSColor.whiteColor;
@@ -226,9 +227,9 @@ static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
     CGRect bounds = bubble ? CGRectUnion(r, (CGRect){ReadPoint(m[@"tip"]),{1,1}}) : r;
     CGContextBeginTransparencyLayerWithRect(c, CGRectInset(bounds, -size, -size), NULL);
     [fill setFill];
-    CGFloat rad = MIN(size * 0.43, MIN(r.size.width, r.size.height) / 2);
+    CGFloat rad = MIN(Number(m, @"radius", size * 0.43), MIN(r.size.width, r.size.height) / 2);
     NSBezierPath *p = Rounded(r, rad);
-    if (bubble) {
+    if (bubble && ![m[@"tail"] isEqual:@NO]) {
       CGPoint tip = ReadPoint(m[@"tip"]);
       CGPoint center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
       CGFloat dx = tip.x - center.x, dy = tip.y - center.y;
@@ -388,7 +389,15 @@ static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
     CGContextSetShouldAntialias(c, false);
     CGContextSetBlendMode(c, kCGBlendModeCopy);
   } else if (!lens && Number(m, @"opacity", 1) == 1) CGContextSetBlendMode(c, kCGBlendModeCopy);
-  Draw(c, image, r);
+  if (lens) {
+    NSBezierPath *edge = [m[@"shape"] isEqual:@"ellipse"] ? [NSBezierPath bezierPathWithOvalInRect:r] : [NSBezierPath bezierPathWithRect:r];
+    CGContextSaveGState(c);
+    [edge addClip];
+    Draw(c, image, r);
+    CGContextRestoreGState(c);
+    [Color(m[@"color"] ?: @"#FF3B30") setStroke];
+    Stroke(edge, Number(m, @"width", 0), nil);
+  } else Draw(c, image, r);
   CGImageRelease(image);
   return YES;
 }
@@ -478,7 +487,7 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   } else if (connector) {
     Connector(m, width);
   } else if ([kind isEqual:@"pen"] || marker) {
-    if (m[@"points"]) Stroke(Ink(m[@"points"]), width, nil);
+    if (m[@"points"]) Stroke(Ink(m[@"points"]), width, m[@"dash"]);
     else CGContextFillRect(c, r);
   } else if (emoji) {
     NSFont *font = [NSFont fontWithName:@"Apple Color Emoji" size:size] ?: [NSFont systemFontOfSize:size];
@@ -488,7 +497,7 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   } else if (label) {
     Label(c, m, size, ink);
   } else if (step) {
-    Disc(c, r.origin, size, [m[@"n"] integerValue], ink);
+    Disc(c, r.origin, size, m, ink);
   } else if (cursor) {
     Pointer(r.origin, size);
   } else if ([kind isEqual:@"image"]) {
@@ -912,7 +921,7 @@ static NSString *BadGeometry(NSDictionary *shape, BOOL backdrop) {
   }
   for (NSString *key in @[@"size",@"zoom",@"n"]) {
     double max = [key isEqual:@"size"] ? 8192 : [key isEqual:@"zoom"] ? 100 : 999999;
-    if (shape[key] && (!InRange(shape[key],0,max) || [shape[key] doubleValue] == 0)) return key;
+    if (shape[key] && (!InRange(shape[key],0,max) || (![key isEqual:@"n"] && [shape[key] doubleValue] == 0))) return key;
   }
   for (NSString *key in backdrop ? @[@"opacity",@"dim",@"shadow"] : @[@"opacity",@"dim"]) {
     if (shape[key] && !InRange(shape[key],0,1)) return key;

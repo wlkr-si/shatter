@@ -51,10 +51,11 @@ priv fn edit_field(key: str, v: std.json.Value) -> bool {
         "w" | "h" => n > 0.0 && n <= 131072.0,
         "width" | "pad" | "radius" => n >= 0.0 && n <= 32768.0,
         "size" => n > 0.0 && n <= 8192.0,
-        "n" => (v.as_u64() ?? 0) > 0 && n <= 999999.0,
+        "n" => v.as_u64().is_some() && n <= 999999.0,
+        "style" => s == "decimal" || s == "letters" || s == "lower-letters" || s == "roman" || s == "lower-roman",
         "zoom" => n > 0.0 && n <= 100.0,
         "opacity" | "dim" => n >= 0.0 && n <= 1.0,
-        "locked" | "hidden" | "bold" | "italic" | "shadow" => v.is_bool(),
+        "locked" | "hidden" | "bold" | "italic" | "underline" | "tail" | "shadow" => v.is_bool(),
         "id" | "text" | "font" | "path" | "kind" => !s.trim().is_empty(),
         "note" => !s.trim().is_empty() && s.len() <= 240,
         "fill" | "color" => hex_color(s),
@@ -118,16 +119,16 @@ priv fn mark_schema() -> Vec<MarkRule> {
         MarkRule { kind: "ellipse", fields: "x y w h width fill dash note" },
         MarkRule { kind: "line", fields: "x y x2 y2 width dash bend note", required: "x y x2 y2" },
         MarkRule { kind: "arrow", fields: "x y x2 y2 width dash bend heads note", required: "x y x2 y2" },
-        MarkRule { kind: "pen", fields: "points width", required: "points" },
+        MarkRule { kind: "pen", fields: "points width dash", required: "points" },
         MarkRule { kind: "marker", fields: "x y w h width points", alternative: "points" },
-        MarkRule { kind: "text", fields: "x y w text size font bold italic align fill outline", required: "x y text" },
-        MarkRule { kind: "callout", fields: "x y w h text size font bold italic align fill outline tip", required: "x y text tip" },
-        MarkRule { kind: "step", fields: "x y n size", required: "x y" },
+        MarkRule { kind: "text", fields: "x y w text size font bold italic underline align fill outline", required: "x y text" },
+        MarkRule { kind: "callout", fields: "x y w h text size font bold italic underline align fill outline tip tail radius", required: "x y text tip" },
+        MarkRule { kind: "step", fields: "x y n size style bold", required: "x y" },
         MarkRule { kind: "redact", fields: "x y w h" },
         MarkRule { kind: "pixelate", fields: "x y w h size" },
         MarkRule { kind: "blur", fields: "x y w h size" },
         MarkRule { kind: "spotlight", fields: "x y w h radius shape dim" },
-        MarkRule { kind: "magnify", fields: "x y w h to zoom", required: "x y w h to" },
+        MarkRule { kind: "magnify", fields: "x y w h to zoom width shape", required: "x y w h to" },
         MarkRule { kind: "erase", fields: "x y w h" },
         MarkRule { kind: "image", fields: "x y w h path", required: "x y w h path" },
         MarkRule { kind: "cursor", fields: "x y size", required: "x y" },
@@ -171,6 +172,43 @@ pub fn edit_decode(json: str) -> EditDocument fails { EditError } {
     let doc = std.json.decode<EditDocument>(json) catch { std.json.Bad { .. } => fail EditError { message: "Give a JSON edit document with a marks array." } }
     if doc.version != 1 { fail EditError { message: "Use edit version 1." } }
     doc
+}
+
+priv fn step_label(number: u64, style: str) -> str {
+    if number == 0 || number > 999999 || style.is_empty() || style == "decimal" { return "$number" }
+    let n = number
+    let result = ""
+    if style == "letters" || style == "lower-letters" {
+        let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        while n > 0 {
+            let i = (n - 1) % 26
+            result = "${alphabet[i..i + 1]}$result"
+            n = (n - 1) / 26
+        }
+    } else {
+        if n > 3999 { return "$number" }
+        let values: Vec<u64> = [1000,900,500,400,100,90,50,40,10,9,5,4,1]
+        let symbols: Vec<str> = ["M","CM","D","CD","C","XC","L","XL","X","IX","V","IV","I"]
+        for i in 0..values.len() {
+            while n >= values[i] {
+                result.push(symbols[i])
+                n -= values[i]
+            }
+        }
+    }
+    if style.starts_with("lower-") { std.text.lower(result) } else { result }
+}
+
+pub fn draw_document(doc: EditDocument) -> str {
+    if !(doc.marks.any { m => mark_text(m, "kind") == "step" && m.contains("style") }) { return std.json.encode(doc) }
+    let drawing = doc.clone()
+    for mark in mut drawing.marks {
+        if mark_text(mark, "kind") != "step" { continue }
+        let n = (mark.get("n") ?? .Null).as_u64() ?? 1
+        let label = step_label(n, mark_text(mark, "style"))
+        mark.insert("label", .Str { value: label })
+    }
+    std.json.encode(drawing)
 }
 
 priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, step: u64) {
@@ -249,7 +287,16 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
             m.insert("id", .Str { value: "m${history.next}" })
             history.next += 1
         }
-        if kind == "step" { step = (m.get("n") ?? std.json.Value.Null).as_u64() ?? (step + 1) }
+        if kind == "step" {
+            step = (m.get("n") ?? std.json.Value.Null).as_u64() ?? (step + 1)
+            let style = mark_text(m, "style")
+            if step > 999999 || (step == 0 && !style.is_empty() && style != "decimal") {
+                fail EditError { message: "Use step numbers up to 999999. Only decimal steps can start at zero." }
+            }
+            if (style == "roman" || style == "lower-roman") && step > 3999 {
+                fail EditError { message: "Use Roman step numbers from 1 to 3999." }
+            }
+        }
         mark_defaults(mut m, kind, unit, step)
     }
 }

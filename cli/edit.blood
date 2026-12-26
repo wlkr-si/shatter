@@ -19,7 +19,7 @@ priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
         if !flag.starts_with("--") || flag.len() <= 2 { return usage("Give mark fields as --field VALUE or a JSON object.") }
         let key = flag[2..flag.len()].clone()
         i += 1
-        let toggle = key == "shadow" || key == "bold" || key == "italic" || key == "locked" || key == "hidden" || key == "dash" || key == "outline"
+        let toggle = key == "shadow" || key == "bold" || key == "italic" || key == "underline" || key == "tail" || key == "locked" || key == "hidden" || key == "dash" || key == "outline"
         if toggle && (i == args.len() || args[i].starts_with("--")) {
             mark = shatter.put(mark, key, "true")
             continue

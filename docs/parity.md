@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **856 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **858 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 276 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 286 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 124 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 391 | A useful behavior or option is missing or incomplete. |
+| Gap | 383 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 36 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -154,6 +154,16 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Move | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
 | Change properties | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
 | Change stacking order | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
+| Step letter styles | Ran | `edit ID add step --x 80 --y 80 --n 4 --style roman` draws IV. File edits also displayed Z, AA, c, ix and 0. |
+| Roman step numbering | Ran | `edit ID add step --x 80 --y 80 --n 4 --style roman` draws IV. File edits also displayed Z, AA, c, ix and 0. |
+| Decimal zero | Ran | `edit ID add step --x 80 --y 80 --n 4 --style roman` draws IV. File edits also displayed Z, AA, c, ix and 0. |
+| Text underline | Ran | `edit ID add text --x 170 --y 620 --text Detail --underline`. Callout rendered with `tail:false`, `radius:4` and no explicit width or height. |
+| Callout tail toggle | Ran | `edit ID add text --x 170 --y 620 --text Detail --underline`. Callout rendered with `tail:false`, `radius:4` and no explicit width or height. |
+| Bubble radius | Ran | `edit ID add text --x 170 --y 620 --text Detail --underline`. Callout rendered with `tail:false`, `radius:4` and no explicit width or height. |
+| Automatic bubble bounds | Ran | `edit ID add text --x 170 --y 620 --text Detail --underline`. Callout rendered with `tail:false`, `radius:4` and no explicit width or height. |
+| Magnifier border controls | Ran | `edit ID apply FILE` with a magnifier using `shape:"ellipse"`, `width:7` and `color:"#166653"`. See [mark fields](edit.md). |
+| Elliptical magnifier | Ran | `edit ID apply FILE` with a magnifier using `shape:"ellipse"`, `width:7` and `color:"#166653"`. See [mark fields](edit.md). |
+| Dash-dot strokes | Ran | `edit ID apply FILE` with a pen and `dash:[8,12,1,12]`. The array gives alternating stroke and gap lengths. |
 | Undo | Ran | `edit latest undo`, `edit latest redo`. |
 | Redo | Ran | `edit latest undo`, `edit latest redo`. |
 | Crop | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
@@ -183,9 +193,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Auto-fit window preference | Gap | No matching setting found in the checked schema. |
 | Freehand arrowhead | Gap | These options are absent from the reported mark fields. |
 | Arrow corner rounding | Gap | These options are absent from the reported mark fields. |
-| Magnifier border controls | Gap | These options are absent from the reported mark fields. |
 | Editable clone stamp | Gap | These options are absent from the reported mark fields. |
-| Automatic bubble bounds | Gap | These options are absent from the reported mark fields. |
 | Legacy annotation accelerators | Gap | Export a flattened copy. Originals stay intact. |
 | Context menu parity | Gap | Export a flattened copy. Originals stay intact. |
 | Flatten into source | Gap | Export a flattened copy. Originals stay intact. |
@@ -876,14 +884,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Insert picture below | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Insert picture to the right | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Font search | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Callout tail toggle | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Step tail | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Step letter styles | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Roman step numbering | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Dotted strokes | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Dash-dot strokes | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Gradient lettering | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Text underline | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Sawtooth cut | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Favorite effects | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Classic arrow selector | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |

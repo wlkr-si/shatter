@@ -70,6 +70,8 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 
 ## Other common tasks
 
+- `edit ID add step --x 80 --y 80 --n 4 --style roman` draws IV. Styles are decimal, letters, lower-letters, roman and lower-roman. Text and callouts accept `--underline`, callouts take `--radius 8 --tail false`, and magnifiers take `--shape ellipse --width 4 --color '#006699'`. Use `edit kinds` for the fields.
+
 - `text FILE --plain --single-line` joins OCR rows and table cells with spaces. Choose `--paragraphs` instead for wrapped prose with blank lines between blocks. Both change only the returned text. The underlying lines, boxes and search index keep their layout.
 - `codes make "Fold and Grain" --size 513 --out qr.png` centers a QR on an exact square of 64 to 2048 pixels. Use `--scale` instead for a fixed module size.
 

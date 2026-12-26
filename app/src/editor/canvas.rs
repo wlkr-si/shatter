@@ -83,6 +83,9 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
 fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame) {
     tx.instant();
     let e = &mut s.editor;
+    if e.before_effects.is_some() && !e.editing_marks() && e.tool == "select" {
+        return;
+    }
     let p = frame.unmap([d.x, d.y]);
     if d.phase == Phase::Down {
         if e.tool != "hand"
@@ -235,7 +238,7 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
 pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
     let frame = Frame::new(e, w, h);
     let mut mat = el().key("canvas").role("image").label(format!("{} canvas", e.name)).size(w, h).fill(k.mat).clip_rounded(4.);
-    if let Some(image) = &e.image {
+    if let Some(image) = e.displayed() {
         mat = mat
             .child(el().key("render").absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).pixels(image))
             .child(canvas(overlay(e, frame, k)).absolute(0., 0.).size(w, h).a11y_hidden())

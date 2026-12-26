@@ -171,10 +171,10 @@ pub struct Frame {
 }
 impl Frame {
     pub fn new(e: &Editor, w: f32, h: f32) -> Self {
-        let scale = ((w - 32.) / e.size[0]).min((h - 32.) / e.size[1]).max(0.01) * e.zoom;
+        let scale = ((w - 32.) / e.size()[0]).min((h - 32.) / e.size()[1]).max(0.01) * e.zoom;
         let crop = &e.doc["crop"];
-        let pad = n(&e.doc["backdrop"], "pad");
-        let size = [e.size[0] * scale, e.size[1] * scale];
+        let pad = if e.doc["backdrop"].is_object() { e.doc["backdrop"]["pad"].as_f64().unwrap_or(64.) as f32 } else { 0. };
+        let size = [e.size()[0] * scale, e.size()[1] * scale];
         let offset = [(w - size[0]) / 2. + e.pan[0], (h - size[1]) / 2. + e.pan[1]];
         Self { scale, size, offset, origin: [n(crop, "x") - pad, n(crop, "y") - pad] }
     }

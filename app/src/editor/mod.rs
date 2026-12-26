@@ -46,7 +46,8 @@ pub struct Editor {
     doc: Value,
     revision: Option<u64>,
     image: Option<Pixels>,
-    size: Point,
+    before_effects: Option<Pixels>,
+    editing: bool,
     selected: String,
     tool: &'static str,
     color: String,
@@ -69,7 +70,8 @@ impl Default for Editor {
             doc: Value::Null,
             revision: None,
             image: None,
-            size: [1., 1.],
+            before_effects: None,
+            editing: false,
             selected: String::new(),
             tool: "select",
             color: "#FF3B30".into(),
@@ -87,6 +89,16 @@ impl Default for Editor {
     }
 }
 impl Editor {
+    fn editing_marks(&self) -> bool {
+        self.before_effects.is_some() && (self.editing || self.current().is_some() || !matches!(self.tool, "select" | "hand" | "words"))
+    }
+    fn displayed(&self) -> Option<&Pixels> {
+        if self.editing_marks() { self.before_effects.as_ref() } else { self.image.as_ref() }
+    }
+    fn size(&self) -> Point {
+        let (w, h) = self.displayed().map(Pixels::size).unwrap_or((1, 1));
+        [w as f32, h as f32]
+    }
     fn marks(&self) -> &[Value] {
         self.doc["marks"].as_array().map_or(&[], Vec::as_slice)
     }
@@ -114,7 +126,40 @@ impl Editor {
     }
 }
 
-fn edit_picture(reply: &Value) -> Reply<Pixels> {
+fn edit_picture(reply: &Value) -> Reply<(Pixels, Option<Pixels>)> {
+    let finished = read_picture(reply)?;
+    let mut doc = reply["edit"].clone();
+    if !rows(&doc, "effects").iter().any(|v| {
+        v["enabled"] != false
+            && matches!(
+                kind(v),
+                "auto-crop"
+                    | "canvas"
+                    | "crop"
+                    | "flip"
+                    | "force-proportions"
+                    | "resize"
+                    | "rotate"
+                    | "scale"
+                    | "skew"
+                    | "border"
+                    | "reflection"
+                    | "shadow"
+                    | "glow"
+                    | "outline"
+                    | "torn-edge"
+                    | "wave-edge"
+            )
+    }) {
+        return Ok((finished, None));
+    }
+    doc["effects"] = json!([]);
+    let path = line::temporary("png");
+    let rendered = ask(json!({"ask":"render","id":reply["id"],"if_revision":reply["revision"],"edit":doc,"out":path})).and_then(|v| read_picture(&v));
+    let _ = std::fs::remove_file(path);
+    Ok((finished, Some(rendered?)))
+}
+fn read_picture(reply: &Value) -> Reply<Pixels> {
     let shown = field(reply, "path");
     let path = if shown.ends_with(".png") && std::path::Path::new(shown).is_file() {
         shown.to_owned()
@@ -171,11 +216,10 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<(String, u
 }
 
 impl Editor {
-    fn load(&mut self, reply: &Value, picture: Pixels) {
+    fn load(&mut self, reply: &Value, (picture, plain): (Pixels, Option<Pixels>)) {
         self.doc = reply["edit"].clone();
         self.revision = reply["revision"].as_u64();
-        let (w, h) = picture.size();
-        self.size = [w as f32, h as f32];
+        self.before_effects = plain;
         self.image = Some(picture);
         self.undo = n(reply, "undo") > 0.;
         self.redo = n(reply, "redo") > 0.;
@@ -222,6 +266,9 @@ impl Window {
         action["id"] = json!(id);
         if action["ask"] != "edit.show" {
             action["if_revision"] = json!(self.editor.revision);
+        }
+        if matches!(field(&action, "ask"), "edit.apply" | "effect.add") {
+            self.editor.editing = false
         }
         let add = action["ask"] == "edit.add";
         let crop = action["ask"] == "edit.crop";
@@ -274,6 +321,7 @@ impl Window {
         tx.instant();
         let e = &mut self.editor;
         e.select("");
+        e.editing = tool == "select";
         e.tool = tool;
         e.color = match tool {
             "marker" => "#FFE600",
@@ -281,7 +329,7 @@ impl Window {
             _ => "#FF3B30",
         }
         .into();
-        e.width = (e.size[0].min(e.size[1]) / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
+        e.width = (e.size()[0].min(e.size()[1]) / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
         if tool == "words" && e.words.is_empty() {
             let id = e.id.clone();
             self.run(
@@ -398,7 +446,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let pane = if width >= 950. { 222. } else { 194. };
     let w = width - 82. - pane;
     let h = (height - 52. - 46. - 16. - if s.notice.is_empty() { 0. } else { 30. }).max(160.);
-    let actions = row()
+    let mut actions = row()
         .center_y()
         .gap(4.)
         .child(glyph(k, "undo", "Undo", &UNDO2, |s, _| s.edit(json!({"ask":"edit.undo"}))).opacity(if e.undo { 1. } else { 0.32 }))
@@ -412,8 +460,16 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         )))
         .child(glyph(k, "zoom-in", "Zoom in", &PLUS, |s, _| s.editor.zoom(1.25)))
         .child(button(k, "export", "Export", true, |s, tx| s.export_field(tx)).ml(12.));
+    if e.before_effects.is_some() {
+        actions = actions.child(button(k, "toggle-result", if e.editing_marks() { "Show result" } else { "Edit marks" }, false, |s, tx| {
+            tx.blur();
+            let e = &mut s.editor;
+            e.editing = !e.editing_marks();
+            e.select("");
+        }));
+    }
     let title = row().center_y().gap(12.).min_w(0.).child(label(&e.name, k.ink, 16., 600.).truncate().min_w(0.)).child(label(
-        &format!("{} × {}", e.size[0], e.size[1]),
+        &format!("{} × {}", e.size()[0], e.size()[1]),
         k.soft,
         12.,
         400.,

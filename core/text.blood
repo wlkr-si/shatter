@@ -622,6 +622,25 @@ priv fn copy_symbols(s: str) -> str {
         .replace("≠", "!=").replace("“", "\"").replace("”", "\"").replace("‘", "'").replace("’", "'")
 }
 
+priv fn copy_contact(raw: str) -> str {
+    let s = raw.replace(" @", "@").replace("@ ", "@").replace(" ://", "://").replace(": //", "://").replace(":// ", "://")
+    let out = ""
+    let run = ""
+    for token in s.split(" ") {
+        let at = run.find("@") ?? run.find("://") ?? run.len()
+        let dot = run.find_from(".", at) ?? run.len()
+        let join = at < run.len() && (token.starts_with(".") || token.starts_with("/") || run.ends_with("/") || dot + 1 == run.len())
+        if !join && !run.is_empty() {
+            out.push(run)
+            out.push(" ")
+            run = ""
+        }
+        run.push(token)
+    }
+    out.push(run)
+    out
+}
+
 priv fn copy_piece(line: ReadLine, index: u64, prefix: str, shape: str) -> CopyLine {
     let uncertain: Vec<u64> = []
     let words: Vec<str> = []
@@ -637,16 +656,12 @@ priv fn copy_piece(line: ReadLine, index: u64, prefix: str, shape: str) -> CopyL
     }
     let s = if words.is_empty() { line.text.clone() } else { std.text.join(words, " ") }
     if !line.corrected && syntax {
-        s = s.replace(". ", ".").replace(" )", ")").replace(" ,", ",")
+        if s.contains("(") || s.contains("=") { s = s.replace(". ", ".") }
+        s = s.replace(" )", ")").replace(" ,", ",")
              .replace(" ;", ";").replace("= =", "==").replace("! =", "!=").replace("> =", ">=").replace("< =", "<=")
     }
     if !line.corrected && shape != "code" && (s.contains("@") || s.contains("://") || s.contains(": //")) {
-        s = s.replace(" @", "@").replace("@ ", "@").replace(" ://", "://").replace(": //", "://").replace(":// ", "://")
-        s = s.replace(" .", ".").replace(" /", "/").replace("/ ", "/")
-        let at = std.num.max(s.find("@") ?? 0, s.find("://") ?? 0)
-        if (s.find(". ") ?? s.len()) < at || !s[at..].contains(".") || s[at..].clone().split(".").len() == 2 {
-            s = s.replace(". ", ".")
-        }
+        s = copy_contact(s)
     }
     CopyLine { line: index + 1, prefix: prefix.clone(), text: s, doubtful: uncertain }
 }
@@ -714,6 +729,22 @@ priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, mut piece
             prior = s.clone()
             pieces.push(move piece)
         }
+    }
+}
+
+priv fn copy_sections(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, mut pieces: Vec<CopyLine>) {
+    let rtl = copy_rtl(lines)
+    let section: Vec<u64> = []
+    for r in 0..rows.len() {
+        for i in rows[r] { section.push(i) }
+        if r + 1 < rows.len() {
+            if (rows[r].len() == 1) == (rows[r + 1].len() == 1) { continue }
+            let a = lines[rows[r][0]]
+            let b = lines[rows[r + 1][0]]
+            if (midline(b) - midline(a)) * 10 <= std.num.max(a.h, b.h) * 17 { continue }
+        }
+        for group in copy_columns(lines, section, rtl) { copy_prose(lines, group, rtl, mut pieces) }
+        section.clear()
     }
 }
 
@@ -800,10 +831,7 @@ pub fn word_copy(raw: str, shape: str, selected: Vec<u64> = []) -> WordCopy fail
     if !rows.is_empty() {
         if chosen == "code" { copy_code(page.lines, rows, mut pieces) }
         else if chosen == "table" { copy_table(page.lines, rows, grid, mut pieces) }
-        else {
-            let rtl = copy_rtl(page.lines)
-            for group in copy_columns(page.lines, indices, rtl) { copy_prose(page.lines, group, rtl, mut pieces) }
-        }
+        else { copy_sections(page.lines, rows, mut pieces) }
     }
     let picks: Set<u64> = Set.new()
     for row in selected { let _ = picks.insert(row) }

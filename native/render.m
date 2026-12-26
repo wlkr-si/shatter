@@ -445,7 +445,9 @@ static CGImageRef Decode(NSString *path, ShatterError error) {
                             (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
                             (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(MAX(w, h)),
                             (__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES};
-  CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+  BOOL upright = [properties[(__bridge NSString *)kCGImagePropertyOrientation] integerValue] <= 1;
+  CGImageRef image = upright ? CGImageSourceCreateImageAtIndex(source, 0, NULL)
+                             : CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
   CFRelease(source);
   if (!image) *error = ShatterRefusal(@"failed", @"The picture could not be decoded.");
   return image;
@@ -1055,8 +1057,8 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
     key = stamp;
     w = width;
     h = height;
-    base = Snapshot(decoded);
-    CGContextRelease(decoded);
+    base = [[NSData alloc] initWithBytesNoCopy:CGBitmapContextGetData(decoded) length:w * h * 4
+                           deallocator:^(void *bytes, NSUInteger length) { CGContextRelease(decoded); }];
     prefix = nil;
     previous = nil;
     depth = 0;

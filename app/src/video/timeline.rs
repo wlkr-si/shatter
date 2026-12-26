@@ -51,6 +51,16 @@ impl Movie {
         }
         self.length
     }
+    pub(super) fn section_starts(&self) -> Vec<f64> {
+        let mut starts = vec![self.original(self.from, false)];
+        for span in self.spans() {
+            let t = number(span, "at");
+            if t > self.from && t < self.to {
+                starts.push(number(span, "from"))
+            }
+        }
+        starts
+    }
     fn range(&self) -> Value {
         json!({"from":self.original(self.from,false),"to":self.original(self.to,true)})
     }

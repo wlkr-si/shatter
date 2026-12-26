@@ -186,7 +186,7 @@ Click the playhead time or either selection time to enter seconds, minutes and s
 shatter shot clip.png --page Editor --do 'press start-value' --do 'type 0.25' --do 'key enter' --do 'press timeline-in' --tree
 ```
 
-Export starts with Default. On an unedited clip, Shatter checks the selection with `video trim --lossless --dry-run` and shows the keyframe and end time. Press `video-lossless` to accept those boundaries. This can include footage before the selection. Shatter never switches to that range automatically. On an edited clip the preview keyframe refers to the rendered video. Export must encode the edits.
+Export starts with Default. On an unedited clip, Shatter checks the selection with `video trim --lossless --dry-run` and shows the keyframe and end time. Press `video-lossless` to accept those boundaries. This can include footage before the selection. Shatter never switches to that range automatically. For a saved edit, Shatter checks the exact selection with `video render --lossless --dry-run`. Trim and cut sections can be copied when each starts on a source keyframe and the ends are safe to decode. The export bar shows the source keyframes or the reason encoding is required.
 
 Press `video-purpose` to cycle through Sharing, Editing and Archiving, then back to Default. Each choice uses the explanation from `video render --for` with `--dry-run`. Editing takes a MOV path. Use MP4 for Sharing and Archiving. Enter a new absolute path in `video-out` and press `video-save`. A failed export keeps the path for correction.
 

@@ -8,7 +8,7 @@ pub(super) struct Form {
     input: TextEdit,
     purpose: usize,
     lossless: bool,
-    cut: Option<Reply<[f64; 2]>>,
+    cut: Option<Reply<String>>,
     detail: Option<Reply<String>>,
     error: String,
     pub(super) saving: Option<Instant>,
@@ -36,6 +36,7 @@ struct Clip {
     from: String,
     to: String,
     whole: bool,
+    starts: Option<Vec<f64>>,
     gif: Gif,
 }
 
@@ -48,15 +49,18 @@ impl Clip {
             from: v.from.to_string(),
             to: v.to.to_string(),
             whole: v.from == 0. && v.to == v.length,
+            starts: (v.state["edited"] == true).then(|| v.section_starts()),
             gif: v.gif,
         }
     }
-    fn render(&self, purpose: usize, out: &str, dry: bool) -> Reply<Value> {
+    fn render(&self, purpose: usize, out: &str, lossless: bool, dry: bool) -> Reply<Value> {
         let mut args = vec!["video", "render", &self.id, "--if-revision", &self.revision, "--out", out];
         if !self.whole {
             args.extend(["--from", &self.from, "--to", &self.to])
         }
-        if purpose != 0 {
+        if lossless {
+            args.push("--lossless")
+        } else if purpose != 0 {
             args.extend(["--for", PURPOSES[purpose].1])
         }
         if dry {
@@ -74,10 +78,18 @@ impl Clip {
         }
         file_command(&args)
     }
-    fn keyframe(&self) -> Reply<[f64; 2]> {
-        let data = self.trim(&line::temporary("mp4").to_string_lossy(), true, true)?;
+    fn keyframe(&self) -> Reply<String> {
+        let output = line::temporary("mp4");
+        let out = output.to_string_lossy();
+        if let Some(starts) = &self.starts {
+            self.render(0, &out, true, true).map_err(|why| why.split_once(". ").map_or(why.as_str(), |(first, _)| first).to_owned())?;
+            let times = starts.iter().map(|t| format!("{t:.2} s")).collect::<Vec<_>>().join(", ");
+            let label = if starts.len() == 1 { "Source keyframe" } else { "Source keyframes" };
+            return Ok(format!("{label} {times}"));
+        }
+        let data = self.trim(&out, true, true)?;
         let (Some(a), Some(b)) = (data["from"].as_f64(), data["to"].as_f64()) else { return Err("Keyframe unavailable".into()) };
-        Ok([a, b])
+        Ok(format!("Keyframe {a:.2} s to {b:.2} s"))
     }
 }
 
@@ -101,9 +113,10 @@ impl Window {
             elapsed: 0,
         });
         tx.focus_when_shown("video-out", true);
-        self.prepare_export()
+        self.prepare_export(tx)
     }
-    fn prepare_export(&mut self) {
+    fn prepare_export(&mut self, tx: &mut Tx) {
+        tx.instant();
         let generation = self.editor_generation();
         let Some(v) = &mut self.movie else { return };
         let clip = Clip::new(v);
@@ -133,7 +146,7 @@ impl Window {
                 } else if purpose == 0 {
                     Ok(String::new())
                 } else {
-                    clip.render(purpose, &out, true).map(|reply| field(&reply, "explanation").to_owned())
+                    clip.render(purpose, &out, false, true).map(|reply| field(&reply, "explanation").to_owned())
                 };
                 Ok((cut, detail))
             },
@@ -169,6 +182,7 @@ impl Window {
         let (op, purpose, lossless) = (form.op, form.purpose, form.lossless);
         let (from, to, at) = (v.from, v.to, v.at);
         v.player.pause();
+        tx.instant();
         tx.blur();
         form.saving = Some(Instant::now());
         form.elapsed = 0;
@@ -178,8 +192,8 @@ impl Window {
                 let result = match op {
                     "gif" => encode(&clip.path, from, to, &out, clip.gif),
                     "frame" => file_command(&["video", "frame", &clip.path, "--at", &at.to_string(), "--out", &out]),
-                    _ if lossless || (!clip.whole && purpose == 0) => clip.trim(&out, lossless, false),
-                    _ => clip.render(purpose, &out, false),
+                    _ if clip.starts.is_none() && purpose == 0 && (lossless || !clip.whole) => clip.trim(&out, lossless, false),
+                    _ => clip.render(purpose, &out, lossless, false),
                 };
                 Ok(result.map(|_| out))
             },
@@ -216,25 +230,28 @@ fn status(k: Look, text: &str, error: bool) -> El {
 }
 
 pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
-    let mut form = col().key("movie-export-form").panel(k, 1., 0.).gap(5.).w_full();
+    let mut form = col().key("movie-export-form").gap(5.).w_full();
+    if !k.reduced {
+        form = form.panel(k, 1., 0.)
+    }
     let mut settings = row().w_full().h(k.field_height()).gap(8.).center_y();
     if f.op == "gif" {
         settings = settings
             .child(
-                button(k, "gif-colors", PALETTES[v.gif.palette].0, false, |s, _| {
+                button(k, "gif-colors", PALETTES[v.gif.palette].0, false, |s, tx| {
                     if let Some(v) = &mut s.movie {
                         v.gif.palette = (v.gif.palette + 1) % PALETTES.len();
-                        s.prepare_export()
+                        s.prepare_export(tx)
                     }
                 })
                 .w(135. * k.scale)
                 .px(4.),
             )
             .child(
-                button(k, "gif-dither", if v.gif.no_dither { "Dither off" } else { "Dither on" }, false, |s, _| {
+                button(k, "gif-dither", if v.gif.no_dither { "Dither off" } else { "Dither on" }, false, |s, tx| {
                     if let Some(v) = &mut s.movie {
                         v.gif.no_dither = !v.gif.no_dither;
-                        s.prepare_export()
+                        s.prepare_export(tx)
                     }
                 })
                 .w(94. * k.scale)
@@ -242,7 +259,7 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
             );
     } else if f.op == "trim" {
         settings = settings.child(
-            button(k, "video-purpose", PURPOSES[f.purpose].0, false, |s, _| {
+            button(k, "video-purpose", PURPOSES[f.purpose].0, false, |s, tx| {
                 if let Some(form) = s.movie.as_mut().and_then(|v| v.export.as_mut()) {
                     let old = form.extension();
                     form.purpose = (form.purpose + 1) % PURPOSES.len();
@@ -250,17 +267,18 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
                     if old != form.extension() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(old)) {
                         form.input = TextEdit::new(path.with_extension(form.extension()).to_string_lossy().into_owned())
                     }
-                    s.prepare_export()
+                    s.prepare_export(tx)
                 }
             })
             .help("Export for sharing, editing or archiving")
             .w(100. * k.scale),
         );
-        if f.purpose == 0 && v.state["edited"] != true {
+        if f.purpose == 0 {
             let available = matches!(f.cut, Some(Ok(_)));
             settings = settings.child(
-                button(k, "video-lossless", "Lossless", f.lossless, |s, _| {
+                button(k, "video-lossless", "Lossless", f.lossless, |s, tx| {
                     if let Some(form) = s.movie.as_mut().and_then(|v| v.export.as_mut()) {
+                        tx.instant();
                         form.lossless = !form.lossless;
                         form.error.clear()
                     }
@@ -284,12 +302,7 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
             Some(Ok(text)) if f.purpose != 0 => status(k, text, false),
             _ if f.op == "frame" => status(k, &format!("Frame at {:.2} s", v.at), false),
             _ => match &f.cut {
-                Some(Ok([a, b])) if v.state["edited"] == true => {
-                    status(k, &format!("Edits require encoding · Preview keyframe {a:.2} s · End {b:.2} s"), false)
-                }
-                Some(Ok([a, b])) => {
-                    status(k, &format!("{} · Keyframe {a:.2} s to {b:.2} s", if f.lossless { "No re-encoding" } else { "Lossless available" }), false)
-                }
+                Some(Ok(range)) => status(k, &format!("{} · {range}", if f.lossless { "No re-encoding" } else { "Lossless available" }), false),
                 Some(Err(why)) => status(k, &format!("Encoding required · {why}"), false),
                 None => status(k, "Checking keyframes…", false),
             },
@@ -322,6 +335,7 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
             .child(button(k, "cancel-video", "Cancel", false, |s, tx| {
                 if let Some(v) = &mut s.movie {
                     v.export = None;
+                    tx.instant();
                     tx.blur()
                 }
             })),

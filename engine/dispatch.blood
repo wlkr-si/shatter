@@ -33,6 +33,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "color.convert" | "color.copy" | "ruler" | "index" | "file.hash" | "file.metadata" | "network" | "clipboard.view" | "window.inspect" => tool_request(request),
         "image.icon" | "image.beautify" | "image.clone" | "image.cutout" => tool_request(request),
         "image.combine" | "image.compare" | "image.split" | "image.resize" => tool_request(request),
+        "image.formats" => shatter.native.call(name, "{}"),
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" => picture(request),
         "clipboard.write" => cue_result(request, picture(request)),
         "keys.list" | "keys.set" | "keys.press" | "tray.state" | "tray.shot" | "tray.press" | "toast.show" | "toast.state" | "toast.shot" | "toast.press" | "toast.open" => desk(name, request),

@@ -6,6 +6,7 @@ use ui::{control, glyph, scroll};
 #[derive(Default)]
 pub struct Settings {
     fields: Vec<Setting>,
+    formats: Vec<String>,
     recording: Option<usize>,
     clash: Option<(usize, String)>,
     choices: Option<usize>,
@@ -40,6 +41,7 @@ fn title(key: &str) -> String {
         "toast" => return "Preview after capture".into(),
         "sound" => return "Sound effects".into(),
         "sound_volume" => return "Sound volume (%)".into(),
+        "optimize_png" => return "Optimize PNG size".into(),
         "update_saved_copy" => return "Update saved copies after editing".into(),
         _ => {}
     }
@@ -53,9 +55,10 @@ fn title(key: &str) -> String {
 impl Window {
     pub fn settings(&mut self) {
         self.run(
-            || Ok((ask(json!({"ask":"settings.list"}))?, ask(json!({"ask":"workflow.list"}))?, ask(json!({"ask":"uploader.list"}))?)),
-            |s, (v, workflows, profiles)| {
+            || Ok((ask(json!({"ask":"settings.list"}))?, ask(json!({"ask":"workflow.list"}))?, ask(json!({"ask":"uploader.list"}))?, ask(json!({"ask":"image.formats"}))?)),
+            |s, (v, workflows, profiles, formats)| {
                 s.settings = Settings {
+                    formats: rows(&formats, "formats").iter().filter_map(Value::as_str).map(str::to_uppercase).collect(),
                     workflows: rows(&workflows, "items"),
                     profiles: rows(&profiles, "items"),
                     active: field(&profiles, "active").into(),
@@ -210,6 +213,7 @@ fn group(key: &str) -> &'static str {
         "Recording"
     } else if key.starts_with("keep_")
         || key == "update_saved_copy"
+        || key == "optimize_png"
         || key.contains("folder")
         || key.contains("history")
         || key.contains("format")
@@ -446,6 +450,11 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
             if group(&item.key) == title {
                 body = body.child(setting_row(s, k, i, item, w))
             }
+        }
+        if title == "Files" && !s.settings.formats.is_empty() {
+            body = body.child(row().w_full().center_y().justify_between().gap(12.)
+                .child(k.label("Export formats", k.ink, 14., 400.))
+                .child(k.label(&s.settings.formats.join(", "), k.soft, 13., 400.).min_w(0.).wrap()));
         }
         if title == "Sharing" {
             body = body.child(row().w_full().center_y().justify_between().child(k.label("Default uploader", k.ink, 14., 400.)).child(menu(

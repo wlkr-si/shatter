@@ -555,20 +555,10 @@ CGContextRef ShatterApplyEffects(CGImageRef image, NSArray *effects, ShatterErro
   return NULL;
 }
 
-static NSDictionary *Write(CGImageRef image, NSString *out, ShatterError error) {
-  if (![out isKindOfClass:NSString.class] || !out.isAbsolutePath || ![out.pathExtension.lowercaseString isEqual:@"png"]) {
-    return ShatterFail(error, @"usage", @"Give an absolute output path ending in .png.");
-  }
-  NSData *data = ShatterEncodeImage(image, UTTypePNG, nil);
-  if (!data) return ShatterFail(error, @"failed", @"Could not encode the effects picture.");
-  NSError *writeError = nil;
-  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:&writeError]) {
-    *error = writeError.code == NSFileWriteFileExistsError ? ShatterRefusal(@"conflict", @"Choose a new output path.") :
-      ShatterRefusal(@"failed", @"Could not write the effects picture.");
-    return nil;
-  }
-  return @{@"path":out, @"out":out, @"w":@(CGImageGetWidth(image)), @"h":@(CGImageGetHeight(image)),
-           @"bytes":@(data.length), @"changed":@YES};
+static NSDictionary *Write(CGImageRef image, NSDictionary *input, ShatterError error) {
+  NSMutableDictionary *options = [input mutableCopy];
+  options[@"exclusive"] = @YES;
+  return ShatterWritePicture(image, options, error);
 }
 
 static NSDictionary *Apply(NSDictionary *input, ShatterError error) {
@@ -578,7 +568,7 @@ static NSDictionary *Apply(NSDictionary *input, ShatterError error) {
   if (!result) return nil;
   CGImageRef pixels = [Renderer() createCGImage:result fromRect:result.extent];
   if (!pixels) return ShatterFail(error, @"failed", @"Could not render the effects.");
-  NSDictionary *reply = Write(pixels, input[@"out"], error);
+  NSDictionary *reply = Write(pixels, input, error);
   CGImageRelease(pixels);
   return reply;
 }
@@ -639,7 +629,7 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
   CGImageRef pixels = CGBitmapContextCreateImage(canvas);
   CGContextRelease(canvas);
   if (!pixels) return nil;
-  NSMutableDictionary *reply = [Write(pixels, input[@"out"], error) mutableCopy];
+  NSMutableDictionary *reply = [Write(pixels, input, error) mutableCopy];
   CGImageRelease(pixels);
   reply[@"effects"] = @(Catalog().count);
   return reply;

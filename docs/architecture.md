@@ -47,7 +47,7 @@ The bridge opens each area once. `ShatterOpenNet` also opens the storage operati
 | --- | --- |
 | `bench.m` | `bench.sample` |
 | `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
-| `image.m` | `image.info` `image.convert` `image.thumb` `clipboard.read` `clipboard.write` |
+| `image.m` | `image.info` `image.formats` `image.convert` `image.thumb` `clipboard.read` `clipboard.write` |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` |
@@ -55,6 +55,7 @@ The bridge opens each area once. `ShatterOpenNet` also opens the storage operati
 | `text.m` | `text.read` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
 | `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
+| `animation.m` | `video.webp` `video.apng` |
 | `film.m` | `film.still` `film.render` `film.poster` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop`, event `scroll.tick` |
 | `motion.m` | `motion.film` `sound.play` `sound.render` |
@@ -99,6 +100,12 @@ Picture and movie edits stage the document, undo history and new render together
 The saved file record in `meta.json` keeps format, quality, revision and a fingerprint of the last write. The engine checks the pending edit and the file again before an atomic exchange. The next fingerprint is recorded before the exchange so a restart can recognize either side. Files opened through Finder or Services go through the same visibility rule as a path before staging.
 
 The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter` by default. The folder names in `captures` are the IDs and sort by time. `latest` works wherever an ID does.
+
+## Picture output
+
+Conversions, rendered edits and effect output share one writer. ImageIO reports available formats at runtime, and libwebp is built into the native package for WebP. `image formats` supplies the command, export menu and settings. AVIF is a still format. Unedited animated PNG, GIF and WebP files retain their frames when converted to animated PNG or WebP. The still editor flattens a marked-up picture. Movies can be exported as looping GIF, WebP or animated PNG through the movie path.
+
+`--max-kb` sets a limit in 1024-byte units, and `--max-bytes` accepts a byte count. A still tries the requested quality first, lowers it where the codec supports it, then reduces dimensions if the result still exceeds the limit. The reply gives the dimensions and the selected quality for lossy encoders. Lossless encoders preserve the pixels at the reported dimensions. `optimize_png` tries extra PNG filters and stronger compression and keeps the smallest result. It is off by default and can also be enabled with `--optimize-png`.
 
 ## Backups
 

@@ -11,6 +11,7 @@ pub fn schema() -> Vec<Setting> {
     [
         setting("default_workflow", "string", .Str { value: "" }, "Workflow for new screenshots, or leave empty to use save and copy"),
         setting("save_after_capture", "boolean", .Bool { value: true }, "Save new screenshots when no default workflow is selected"),
+        setting("optimize_png", "boolean", .Bool { value: false }, "Try extra PNG filters to save space without changing pixels"),
         setting("update_saved_copy", "boolean", .Bool { value: true }, "Keep the saved picture up to date with edits"),
         setting("copy_after_capture", "boolean", .Bool { value: true }, "Copy new screenshots when no default workflow is selected"),
         setting("save_folder", "string", .Str { value: "~/Pictures/Shatter" }, "Where to save copies"),

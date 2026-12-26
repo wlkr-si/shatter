@@ -17,11 +17,24 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             index += 1
             continue
         }
+        let flag = picture_flag(option)
+        if !flag.is_empty() && shatter.text(initial, "ask") == "share" {
+            request = shatter.put(request, flag, "true")
+            index += 1
+            continue
+        }
         if index + 1 >= args.len() { return usage("Give a value for $option.") }
         let value = args[index + 1]
+        if (option == "--max-kb" || option == "--max-bytes") && shatter.text(initial, "ask") == "share" {
+            request = picture_limit(request, option, value)
+            if !shatter.text(request, "code").is_empty() { return request }
+            index += 2
+            continue
+        }
         let field = match option {
             "--id" => "id",
             "--uploader" => "uploader",
+            "--format" | "--quality" if shatter.text(initial, "ask") == "share" => option[2..].clone(),
             "--to" if shatter.text(initial, "ask") == "share" => "to",
             "--file" => "path",
             "--input-file" => "input_path",
@@ -33,7 +46,11 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             "--method" => "method",
             _ => return usage("Use describe to see upload options."),
         }
-        if field == "timeout" || field == "choice" || field == "limit" {
+        if field == "quality" {
+            let quality = std.num.parse_f64(value) ?? -1.0
+            if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
+            request = shatter.put(request, field, "${quality / 100.0}")
+        } else if field == "timeout" || field == "choice" || field == "limit" {
             let number = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => return usage("Give a number for $option.") }
             request = shatter.put(request, field, std.json.encode(number))
         } else if field == "path" || field == "input_path" || field == "value_path" || field == "to" {

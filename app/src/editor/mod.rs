@@ -60,6 +60,8 @@ pub struct Editor {
     pan: Point,
     drag: Option<canvas::Gesture>,
     input: Option<Field>,
+    export_formats: Vec<String>,
+    export_format: String,
     words: Vec<Value>,
     picked: Vec<usize>,
     finish: finish::Finish,
@@ -87,6 +89,8 @@ impl Default for Editor {
             pan: [0., 0.],
             drag: None,
             input: None,
+            export_formats: Vec::new(),
+            export_format: String::new(),
             words: vec![],
             picked: vec![],
             finish: Default::default(),
@@ -524,8 +528,17 @@ impl Window {
         tx.blur();
         if input.key == "out" {
             let id = self.editor.id.clone();
+            let format = self.editor.export_format.clone();
             self.run(
-                move || line::file_command(&["export", &id, "--out", &value]),
+                move || {
+                    if format.is_empty() {
+                        line::file_command(&["export", &id, "--out", &value])
+                    } else {
+                        let path = std::path::Path::new(&value).with_extension(if format == "jpeg" { "jpg" } else { &format });
+                        let path = path.to_str().ok_or("Choose an output path.")?;
+                        line::file_command(&["export", &id, "--out", path, "--format", &format])
+                    }
+                },
                 |s, answer| {
                     s.editor.input = None;
                     s.notice = format!("Exported {}", field(&answer, "path"))
@@ -540,7 +553,14 @@ impl Window {
     }
 
     fn export_field(&mut self, tx: &mut Tx) {
-        self.editor.edit_field("out", None, "", tx)
+        self.editor.export_format.clear();
+        self.editor.edit_field("out", None, "", tx);
+        self.run(
+            || ask(json!({"ask":"image.formats"})),
+            |s, reply| {
+                s.editor.export_formats = rows(&reply, "formats").iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            },
+        );
     }
 }
 

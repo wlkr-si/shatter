@@ -10,11 +10,16 @@ fi
 mkdir -p "$dir"
 header=native/bridge.h
 for h in native/*.h; do if [ "$h" -nt "$header" ]; then header=$h; fi; done
-for f in native/*.m; do
-  o=$dir/$(basename "$f").o
+webp=native/vendor/libwebp-1.6.0
+for f in "$webp"/*/*.h "$webp"/src/*/*.h; do if [ "$f" -nt "$header" ]; then header=$f; fi; done
+objects=()
+for f in native/*.m "$webp"/sharpyuv/*.c "$webp"/src/{dec,dsp,enc,mux,utils}/*.c; do
+  obj=${f#native/}
+  o=$dir/${obj//\//-}.o
   if [ ! -e "$o" ] || [ "$f" -nt "$o" ] || [ "$header" -nt "$o" ] || [ "$0" -nt "$o" ]; then
-    clang -fobjc-arc -O1 -Wall -Werror -Wblock-capture-autoreleasing -Warc-unsafe-retained-assign "${flags[@]}" -c "$f" -o "$o"
+    clang -fobjc-arc -O1 -Wall -Werror -Wblock-capture-autoreleasing -Warc-unsafe-retained-assign -I"$webp" "${flags[@]}" -c "$f" -o "$o"
   fi
+  objects+=("$o")
 done
-clang "${flags[@]}" native/probe.c "$dir"/*.o -o "$dir/native" -framework AppKit -framework Foundation -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework Vision -framework Carbon -framework Security -framework QuartzCore -framework VideoToolbox -framework Accelerate -framework ApplicationServices
+clang "${flags[@]}" native/probe.c "${objects[@]}" -o "$dir/native" -lz -framework AppKit -framework Foundation -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework Vision -framework Carbon -framework Security -framework QuartzCore -framework VideoToolbox -framework Accelerate -framework ApplicationServices
 exec "$dir/native" "$@"

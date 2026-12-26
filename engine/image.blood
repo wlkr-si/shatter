@@ -1,0 +1,67 @@
+namespace shatter.engine
+
+priv fn picture_format(value: str) -> str {
+    match std.text.lower(value) {
+        "jpg" => "jpeg",
+        "tif" => "tiff",
+        "heif" => "heic",
+        name => name.clone(),
+    }
+}
+
+priv fn output_extension(path: str) -> str {
+    let names = path.split("/")
+    let base = names[names.len() - 1].split(".")
+    if base.len() > 1 { base[base.len() - 1].clone() } else { "" }
+}
+
+priv fn movie_output_format(format: str) -> bool {
+    format == "mp4" || format == "gif" || format == "webp" || format == "apng"
+}
+
+priv fn picture_encoding(base: str, source: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let input = base.clone()
+    for key in ["lossless", "max_bytes", "optimize_png"] {
+        let option = shatter.field(source, key)
+        if !option.is_null() { input = shatter.put(input, key, option.encode()) }
+    }
+    if shatter.field(input, "optimize_png").is_null() && (setting_value("optimize_png").as_bool() ?? false) {
+        input = shatter.put(input, "optimize_png", "true")
+    }
+    input
+}
+
+priv fn animation_output(meta: str, options: str, format: str) -> str needs { World } fails { std.sys.IoError } {
+    let out = shatter.text(options, "out")
+    if !out.starts_with("/") || shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) {
+        return shatter.refuse("refused", "Use the Shatter command with an absolute output path.")
+    }
+    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+    let stage = "${home()}/run/outbox/transfer-animate-${std.sys.Clock.now()}.mp4"
+    let dry = shatter.flag(options, "dry")
+    let movie = shatter.put_text("{\"mute\":true,\"dry\":$dry}", "out", stage)
+    let revision = shatter.field(options, "if_revision")
+    if !revision.is_null() { movie = shatter.put(movie, "if_revision", revision.encode()) }
+    let params = picture_encoding(shatter.put_text(shatter.put_text("{}", "out", out), "format", format), options)
+    if format != "gif" {
+        let check = shatter.native.call("image.options", params)
+        if !shatter.text(check, "code").is_empty() { return check }
+    }
+    defer { if !dry { std.sys.Fs.remove(stage) ?? () } }
+    let rendered = film_result(meta, movie, -1)
+    if !shatter.text(rendered, "code").is_empty() { return rendered }
+    if dry { return "{\"changed\":false,\"dry\":true,\"format\":${shatter.quote(format)},\"path\":${shatter.quote(out)}}" }
+    let request = if format == "gif" {
+        let budget = shatter.field(params, "max_bytes")
+        if budget.is_null() { shatter.put_text("{}", "out", out) } else { shatter.put(shatter.put_text("{}", "out", out), "max_bytes", budget.encode()) }
+    } else { params.clone() }
+    let quality = shatter.field(options, "quality")
+    if !quality.is_null() && format == "webp" { request = shatter.put(request, "quality", quality.encode()) }
+    let result = shatter.native.call("video.$format", shatter.put_text(request, "path", stage))
+    if !shatter.text(result, "code").is_empty() { return result }
+    shatter.put_text(shatter.put_text(result, "format", format), "id", shatter.text(meta, "id"))
+}
+
+priv fn animation_export(meta: str, options: str, format: str) -> str needs { World } {
+    try { animation_output(meta, options, format)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

@@ -1,5 +1,8 @@
 #import "image.h"
 #import <CommonCrypto/CommonDigest.h>
+#import "src/webp/encode.h"
+#import "src/webp/mux.h"
+#import <zlib.h>
 
 static NSString *InputPath(NSDictionary *input) {
   return input[@"path"] ?: input[@"in"] ?: input[@"source"];
@@ -13,16 +16,55 @@ static NSString *Format(NSString *extension) {
   return name;
 }
 
-static UTType *Destination(NSString *format, ShatterError error) {
-  NSDictionary *types = @{@"png": UTTypePNG, @"jpeg": UTTypeJPEG, @"heic": UTTypeHEIC,
-                          @"tiff": UTTypeTIFF, @"gif": UTTypeGIF, @"webp": UTTypeWebP};
-  UTType *type = types[format];
-  if (!type) return ShatterFail(error, @"usage", @"Choose png, jpeg, heic, tiff, gif or webp.");
-  NSArray *writers = CFBridgingRelease(CGImageDestinationCopyTypeIdentifiers());
-  if (![writers containsObject:type.identifier]) {
-    return ShatterFail(error, @"refused", [NSString stringWithFormat:@"This Mac cannot write %@ pictures.", format]);
-  }
-  return type;
+static NSDictionary *PictureTypes(void) {
+  return @{@"png": UTTypePNG.identifier, @"jpeg": UTTypeJPEG.identifier, @"heic": UTTypeHEIC.identifier,
+           @"tiff": UTTypeTIFF.identifier, @"gif": UTTypeGIF.identifier, @"webp": UTTypeWebP.identifier,
+           @"avif": @"public.avif", @"apng": UTTypePNG.identifier};
+}
+
+static NSArray *Writers(void) {
+  static NSArray *types;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ types = CFBridgingRelease(CGImageDestinationCopyTypeIdentifiers()); });
+  return types;
+}
+
+static BOOL CanWrite(NSString *format) {
+  NSString *type = PictureTypes()[format];
+  return type && ([format isEqual:@"webp"] || [Writers() containsObject:type]);
+}
+
+NSDictionary *ShatterPictureOptions(NSDictionary *input, BOOL thumb, ShatterError error) {
+  NSString *out = input[@"out"];
+  if (!ShatterPath(out)) return ShatterFail(error, @"usage", @"Give an output path.");
+  id requested = input[@"format"] ?: (out.pathExtension.length ? out.pathExtension : (thumb ? @"jpeg" : @"png"));
+  if (![requested isKindOfClass:NSString.class]) return ShatterFail(error, @"usage", @"Give a picture format.");
+  NSString *format = Format(requested);
+  if (!PictureTypes()[format]) return ShatterFail(error, @"usage", @"Run image formats for available formats.");
+  if (!CanWrite(format)) return ShatterFail(error, @"refused", [NSString stringWithFormat:@"This Mac cannot write %@ pictures.", format]);
+  NSNumber *option = input[@"quality"] ?: @0.9;
+  if (![option isKindOfClass:NSNumber.class])
+    return ShatterFail(error, @"usage", @"Give a numeric quality.");
+  double quality = option.doubleValue;
+  if (quality > 1) quality /= 100;
+  NSNumber *dimension = input[@"max"] ?: input[@"size"] ?: (thumb ? @400 : @0);
+  NSInteger limit = [dimension isKindOfClass:NSNumber.class] ? dimension.integerValue : -1;
+  if (quality < 0 || quality > 1 || !isfinite(quality) || limit < (thumb ? 1 : 0) || limit > 32768)
+    return ShatterFail(error, @"usage", @"Use quality 0 to 100 and a size between 1 and 32768.");
+  NSNumber *budget = input[@"max_bytes"];
+  if (budget && (![budget isKindOfClass:NSNumber.class] || !isfinite(budget.doubleValue) ||
+                 budget.doubleValue < 1 || budget.doubleValue > 2147483647 ||
+                 budget.doubleValue != budget.unsignedIntegerValue))
+    return ShatterFail(error, @"usage", @"Give a positive whole byte limit up to 2147483647.");
+  NSNumber *lossless = input[@"lossless"] ?: @NO, *optimize = input[@"optimize_png"] ?: @NO;
+  if (CFGetTypeID((__bridge CFTypeRef)lossless) != CFBooleanGetTypeID() ||
+      CFGetTypeID((__bridge CFTypeRef)optimize) != CFBooleanGetTypeID())
+    return ShatterFail(error, @"usage", @"Use true or false for lossless and optimize_png.");
+  if (lossless.boolValue && ![format isEqual:@"webp"])
+    return ShatterFail(error, @"usage", @"Use lossless with WebP.");
+  BOOL keep = [input[@"profile"] isEqual:@"source"] || [input[@"preserve"] boolValue];
+  return @{@"path": out, @"format": format, @"quality": @(quality), @"max": @(limit),
+           @"keep": @(keep), @"lossless": lossless, @"optimize_png": optimize, @"max_bytes": budget ?: @0};
 }
 
 static CGImageSourceRef OpenPicture(NSString *path, ShatterError error) {
@@ -76,70 +118,453 @@ static CGImageRef Decode(CGImageSourceRef source, NSInteger limit, ShatterError 
   return image;
 }
 
-static NSData *EncodePicture(CGImageRef image, UTType *type, double quality, BOOL keepProfile, ShatterError error) {
-  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+static CGImageRef Normalize(CGImageRef image, size_t w, size_t h, BOOL opaque, BOOL keepProfile, ShatterError error) {
   CGColorSpaceRef space = CGImageGetColorSpace(image);
   BOOL rgb = keepProfile && space && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB;
   space = rgb ? CGColorSpaceRetain(space) : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  BOOL opaque = [type isEqual:UTTypeJPEG];
-  CGContextRef canvas = CGBitmapContextCreate(NULL, w, h, 8, 0, space, (CGBitmapInfo)(opaque ? kCGImageAlphaNoneSkipLast : kCGImageAlphaPremultipliedLast));
+  CGContextRef canvas = CGBitmapContextCreate(NULL, w, h, 8, 0, space, kCGBitmapByteOrder32Big |
+      (opaque ? kCGImageAlphaNoneSkipLast : kCGImageAlphaPremultipliedLast));
   CGColorSpaceRelease(space);
-  if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the picture.");
+  if (!canvas) {
+    ShatterFail(error, @"failed", @"Could not allocate the picture.");
+    return NULL;
+  }
   CGRect bounds = CGRectMake(0, 0, w, h);
   if (opaque) {
     CGContextSetRGBFillColor(canvas, 1, 1, 1, 1);
     CGContextFillRect(canvas, bounds);
   }
+  CGContextSetInterpolationQuality(canvas, kCGInterpolationHigh);
   CGContextDrawImage(canvas, bounds, image);
   CGImageRef pixels = CGBitmapContextCreateImage(canvas);
   CGContextRelease(canvas);
-  NSMutableData *bytes = [NSMutableData data];
-  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)bytes, (__bridge CFStringRef)type.identifier, 1, NULL);
-  BOOL ok = NO;
-  if (dest && pixels) {
-    NSDictionary *options = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(quality)};
-    CGImageDestinationAddImage(dest, pixels, (__bridge CFDictionaryRef)options);
-    ok = CGImageDestinationFinalize(dest);
+  if (!pixels) ShatterFail(error, @"failed", @"Could not prepare the picture.");
+  return pixels;
+}
+
+static BOOL ImportWebP(CGImageRef image, WebPPicture *picture) {
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  NSMutableData *data = [NSMutableData dataWithLength:w * h * 4];
+  CGColorSpaceRef space = CGImageGetColorSpace(image);
+  CGContextRef canvas = CGBitmapContextCreate(data.mutableBytes, w, h, 8, w * 4, space,
+      kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+  if (!canvas) return NO;
+  CGContextSetBlendMode(canvas, kCGBlendModeCopy);
+  CGContextDrawImage(canvas, CGRectMake(0, 0, w, h), image);
+  CGContextRelease(canvas);
+  uint8_t *rgba = data.mutableBytes;
+  for (size_t i = 0; i < w * h * 4; i += 4) {
+    unsigned alpha = rgba[i + 3];
+    if (alpha && alpha < 255) {
+      for (size_t c = 0; c < 3; c++) rgba[i + c] = MIN(255, (rgba[i + c] * 255 + alpha / 2) / alpha);
+    }
   }
-  if (dest) CFRelease(dest);
+  picture->width = (int)w;
+  picture->height = (int)h;
+  return WebPPictureImportRGBA(picture, rgba, (int)(w * 4));
+}
+
+static NSData *WebPStill(CGImageRef image, double quality, BOOL lossless, BOOL keep, ShatterError error) {
+  WebPConfig config;
+  WebPPicture picture;
+  if (!WebPConfigInit(&config) || !WebPPictureInit(&picture)) {
+    return ShatterFail(error, @"failed", @"Could not initialize the WebP encoder.");
+  }
+  config.lossless = lossless;
+  config.quality = lossless ? 75 : quality * 100;
+  config.use_sharp_yuv = 1;
+  picture.use_argb = 1;
+  WebPMemoryWriter writer;
+  WebPMemoryWriterInit(&writer);
+  picture.writer = WebPMemoryWrite;
+  picture.custom_ptr = &writer;
+  BOOL ok = ImportWebP(image, &picture) && WebPEncode(&config, &picture);
+  NSData *data = ok ? [NSData dataWithBytes:writer.mem length:writer.size] : nil;
+  WebPPictureFree(&picture);
+  WebPMemoryWriterClear(&writer);
+  if (data && keep) {
+    NSData *icc = CFBridgingRelease(CGColorSpaceCopyICCData(CGImageGetColorSpace(image)));
+    if (icc.length) {
+      WebPData source = {data.bytes, data.length}, profile = {icc.bytes, icc.length}, output = {0};
+      WebPMux *mux = WebPMuxCreate(&source, 0);
+      if (mux && WebPMuxSetChunk(mux, "ICCP", &profile, 0) == WEBP_MUX_OK && WebPMuxAssemble(mux, &output) == WEBP_MUX_OK)
+        data = [NSData dataWithBytes:output.bytes length:output.size];
+      else data = nil;
+      WebPDataClear(&output);
+      if (mux) WebPMuxDelete(mux);
+    }
+  }
+  return data ?: ShatterFail(error, @"failed", @"Could not encode the WebP picture.");
+}
+
+static NSData *ImageIOStill(CGImageRef image, NSString *type, NSDictionary *options) {
+  NSMutableData *data = [NSMutableData data];
+  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)type, 1, NULL);
+  if (!dest) return nil;
+  CGImageDestinationAddImage(dest, image, (__bridge CFDictionaryRef)options);
+  BOOL ok = CGImageDestinationFinalize(dest);
+  CFRelease(dest);
+  return ok ? data : nil;
+}
+
+static NSData *RecompressPNG(NSData *data, CGImageRef image) {
+  const uint8_t *png = data.bytes;
+  NSUInteger start = 0, end = 0;
+  NSMutableData *stream = [NSMutableData data];
+  for (NSUInteger pos = 8; pos + 12 <= data.length;) {
+    uint32_t length;
+    memcpy(&length, png + pos, 4);
+    length = CFSwapInt32BigToHost(length);
+    if (length > data.length - pos - 12) return data;
+    if (!memcmp(png + pos + 4, "IDAT", 4)) {
+      if (end && pos != end) return data;
+      if (!start) start = pos;
+      end = pos + length + 12;
+      [stream appendBytes:png + pos + 8 length:length];
+    }
+    pos += length + 12;
+  }
+  if (!stream.length) return data;
+  uLongf rawSize = (CGImageGetWidth(image) * 4 + 1) * CGImageGetHeight(image);
+  NSMutableData *raw = [NSMutableData dataWithLength:rawSize];
+  if (uncompress(raw.mutableBytes, &rawSize, stream.bytes, stream.length) != Z_OK) return data;
+  uLongf compressedSize = compressBound(rawSize);
+  NSMutableData *compressed = [NSMutableData dataWithLength:compressedSize];
+  if (compress2(compressed.mutableBytes, &compressedSize, raw.bytes, rawSize, Z_BEST_COMPRESSION) != Z_OK ||
+      compressedSize + 12 >= end - start) return data;
+  uint32_t length = CFSwapInt32HostToBig((uint32_t)compressedSize);
+  uLong checksum = crc32(0, (const Bytef *)"IDAT", 4);
+  uint32_t crc = CFSwapInt32HostToBig((uint32_t)crc32(checksum, compressed.bytes, (uInt)compressedSize));
+  NSMutableData *result = [NSMutableData dataWithBytes:png length:start];
+  [result appendBytes:&length length:4];
+  [result appendBytes:"IDAT" length:4];
+  [result appendBytes:compressed.bytes length:compressedSize];
+  [result appendBytes:&crc length:4];
+  [result appendBytes:png + end length:data.length - end];
+  return result;
+}
+
+static NSData *EncodePicture(CGImageRef image, NSString *format, double quality, BOOL lossless,
+                             BOOL keep, BOOL optimize, ShatterError error) {
+  NSString *type = PictureTypes()[format];
+  if ([format isEqual:@"webp"] && (lossless || ![Writers() containsObject:type]))
+    return WebPStill(image, quality, lossless, keep, error);
+  NSDictionary *options = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(quality)};
+  if ([format isEqual:@"tiff"]) {
+    options = @{(__bridge NSString *)kCGImagePropertyTIFFDictionary:
+                    @{(__bridge NSString *)kCGImagePropertyTIFFCompression: @5}};
+  }
+  NSData *best = ImageIOStill(image, type, options);
+  if (optimize && [format isEqual:@"png"]) {
+    const long filters[] = {IMAGEIO_PNG_FILTER_NONE, IMAGEIO_PNG_FILTER_SUB, IMAGEIO_PNG_FILTER_UP,
+                            IMAGEIO_PNG_FILTER_AVG, IMAGEIO_PNG_FILTER_PAETH};
+    for (size_t i = 0; i < sizeof filters / sizeof *filters; i++) {
+      @autoreleasepool {
+        NSDictionary *png = @{(__bridge NSString *)kCGImagePropertyPNGCompressionFilter: @(filters[i])};
+        NSData *next = ImageIOStill(image, type, @{(__bridge NSString *)kCGImagePropertyPNGDictionary: png});
+        if (next && (!best || next.length < best.length)) best = next;
+      }
+    }
+    if (best) best = RecompressPNG(best, image);
+  }
+  return best ?: ShatterFail(error, @"failed", @"ImageIO could not encode this picture.");
+}
+
+static NSData *AtSize(CGImageRef image, size_t side, NSDictionary *options, double quality, ShatterError error) {
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  double scale = MIN(1.0, side / (double)MAX(w, h));
+  BOOL keep = [options[@"keep"] boolValue];
+  NSString *format = options[@"format"];
+  CGImageRef pixels = Normalize(image, MAX(1, lround(w * scale)), MAX(1, lround(h * scale)),
+                                [format isEqual:@"jpeg"], keep, error);
+  if (!pixels) return nil;
+  NSData *data = EncodePicture(pixels, format, quality, [options[@"lossless"] boolValue],
+                               keep, [options[@"optimize_png"] boolValue], error);
   CGImageRelease(pixels);
-  if (!ok) *error = ShatterRefusal(@"failed", @"ImageIO could not encode this picture.");
-  return ok ? bytes : nil;
+  return data;
+}
+
+static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictionary *options, ShatterError error) {
+  if (!image) return ShatterFail(error, @"failed", @"Could not read the picture pixels.");
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  size_t longest = MAX(w, h), side = longest;
+  NSString *format = options[@"format"];
+  BOOL lossless = [options[@"lossless"] boolValue] || [@[@"png", @"tiff"] containsObject:format];
+  BOOL qualityControl = !lossless && [@[@"jpeg", @"heic", @"avif", @"webp"] containsObject:format];
+  if ([format isEqual:@"webp"] && side > WEBP_MAX_DIMENSION)
+    return ShatterFail(error, @"refused", @"Choose a WebP picture up to 16383 pixels per side.");
+  NSUInteger budget = [options[@"max_bytes"] unsignedIntegerValue];
+  double quality = [options[@"quality"] doubleValue], chosen = quality;
+  NSData *bytes = AtSize(image, side, options, quality, error);
+  if (!bytes) return nil;
+  if (budget && bytes.length > budget) {
+    NSUInteger minimumSide = [@[@"heic", @"avif"] containsObject:format] ? MIN(longest, 16) : 1;
+    double lowest = qualityControl ? 0 : quality;
+    bytes = qualityControl ? AtSize(image, side, options, lowest, error) : bytes;
+    if (!bytes) return nil;
+    if (bytes.length > budget) {
+      NSUInteger low = minimumSide, high = side - 1;
+      NSData *fitting = nil;
+      for (int attempt = 0; low <= high && attempt < 10; attempt++) {
+        @autoreleasepool {
+          NSUInteger trial = attempt == 0 ? low : low + (high - low) / 2;
+          NSData *candidate = AtSize(image, trial, options, lowest, error);
+          if (!candidate) return nil;
+          if (candidate.length <= budget) {
+            fitting = candidate;
+            side = trial;
+            low = trial + 1;
+          } else {
+            if (attempt == 0) break;
+            high = trial - 1;
+          }
+        }
+      }
+      if (!fitting) return ShatterFail(error, @"refused", @"The picture cannot fit. Increase the byte limit.");
+      bytes = fitting;
+    }
+    chosen = lowest;
+    if (qualityControl) {
+      int low = 1, high = (int)floor(quality * 100);
+      while (low <= high) {
+        @autoreleasepool {
+          int trial = low + (high - low) / 2;
+          NSData *candidate = AtSize(image, side, options, trial / 100.0, error);
+          if (!candidate) return nil;
+          if (candidate.length <= budget) {
+            bytes = candidate;
+            chosen = trial / 100.0;
+            low = trial + 1;
+          } else high = trial - 1;
+        }
+      }
+    }
+  }
+  NSString *out = options[@"path"];
+  NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
+  if (!ShatterWriteImage(bytes, out, mode, error)) return nil;
+  double scale = side / (double)longest;
+  NSMutableDictionary *result = [@{@"changed": @YES, @"path": out, @"out": out, @"format": format,
+                                    @"w": @(MAX(1, lround(w * scale))), @"h": @(MAX(1, lround(h * scale))),
+                                    @"bytes": @(bytes.length), @"lossless": lossless ? @YES : @NO} mutableCopy];
+  if (qualityControl) result[@"quality"] = @(chosen * 100);
+  if ([format isEqual:@"png"]) result[@"optimize_png"] = options[@"optimize_png"];
+  if (budget) result[@"max_bytes"] = @(budget);
+  return result;
+}
+
+static NSData *AnimationData(NSString *format, NSDictionary *options, size_t w, size_t h, NSArray<NSNumber *> *stamps,
+                             NSInteger loops, ShatterAnimationFrame frameAt, NSDate *until, ShatterError error) {
+  NSUInteger count = stamps.count - 1;
+  BOOL webp = [format isEqual:@"webp"];
+  WebPAnimEncoder *encoder = NULL;
+  WebPConfig config;
+  CGImageDestinationRef dest = NULL;
+  NSMutableData *data = nil;
+  if (webp) {
+    WebPAnimEncoderOptions animation;
+    if (WebPConfigInit(&config) && WebPAnimEncoderOptionsInit(&animation)) {
+      config.lossless = [options[@"lossless"] boolValue];
+      config.quality = config.lossless ? 75 : [options[@"quality"] doubleValue] * 100;
+      config.use_sharp_yuv = 1;
+      animation.anim_params.loop_count = (int)MIN(65535, loops);
+      animation.allow_mixed = 0;
+      encoder = WebPAnimEncoderNew((int)w, (int)h, &animation);
+    }
+  } else {
+    data = [NSMutableData data];
+    dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypePNG.identifier, count, NULL);
+    if (dest) {
+      NSDictionary *properties = @{(__bridge NSString *)kCGImagePropertyPNGDictionary:
+                                      @{(__bridge NSString *)kCGImagePropertyAPNGLoopCount: @(loops)}};
+      CGImageDestinationSetProperties(dest, (__bridge CFDictionaryRef)properties);
+    }
+  }
+  BOOL ok = encoder || dest;
+  for (NSUInteger i = 0; ok && i < count; i++) {
+    @autoreleasepool {
+      if (until.timeIntervalSinceNow <= 0) {
+        ShatterFail(error, @"timeout", @"Try a shorter clip or a smaller picture.");
+        ok = NO;
+        break;
+      }
+      CGImageRef frame = frameAt(i, count, w, h, error);
+      if (!frame) { ok = NO; break; }
+      CGImageRef pixels = Normalize(frame, w, h, NO, NO, error);
+      CGImageRelease(frame);
+      if (!pixels) { ok = NO; break; }
+      if (webp) {
+        WebPPicture picture;
+        ok = WebPPictureInit(&picture);
+        if (ok) {
+          picture.use_argb = 1;
+          ok = ImportWebP(pixels, &picture) && WebPAnimEncoderAdd(encoder, &picture, stamps[i].intValue, &config);
+          WebPPictureFree(&picture);
+        }
+      } else {
+        double duration = (stamps[i + 1].intValue - stamps[i].intValue) / 1000.0;
+        NSDictionary *png = @{(__bridge NSString *)kCGImagePropertyAPNGUnclampedDelayTime: @(duration),
+                              (__bridge NSString *)kCGImagePropertyAPNGDelayTime: @(duration)};
+        CGImageDestinationAddImage(dest, pixels, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImagePropertyPNGDictionary: png});
+      }
+      CGImageRelease(pixels);
+    }
+  }
+  if (encoder) {
+    WebPData output = {0};
+    ok = ok && WebPAnimEncoderAdd(encoder, NULL, stamps.lastObject.intValue, NULL) && WebPAnimEncoderAssemble(encoder, &output);
+    if (ok) data = [NSMutableData dataWithBytes:output.bytes length:output.size];
+    WebPDataClear(&output);
+    WebPAnimEncoderDelete(encoder);
+  }
+  if (dest) {
+    ok = ok && CGImageDestinationFinalize(dest);
+    CFRelease(dest);
+  }
+  if (ok) return data;
+  if (!*error) ShatterFail(error, @"failed", @"Could not encode the animation.");
+  return nil;
+}
+
+static NSArray<NSNumber *> *ResampleTimes(NSArray<NSNumber *> *times, NSUInteger count) {
+  NSUInteger original = times.count - 1;
+  if (original == count) return times;
+  NSMutableArray *result = [NSMutableArray arrayWithCapacity:count + 1];
+  for (NSUInteger i = 0; i <= count; i++) [result addObject:times[i * original / count]];
+  return result;
+}
+
+NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, size_t w, size_t h,
+                                   NSArray<NSNumber *> *times, NSInteger loops, ShatterAnimationFrame frameAt, ShatterError error) {
+  NSString *format = options[@"format"];
+  if (![format isEqual:@"webp"] && ![format isEqual:@"apng"])
+    return ShatterFail(error, @"usage", @"Choose WebP or animated PNG.");
+  if (!w || !h || w > 8192 || h > 8192 || w * h > 12000000 || times.count < 3 || times.count > 1801)
+    return ShatterFail(error, @"refused", @"Use a shorter clip or smaller frames.");
+  NSUInteger budget = [options[@"max_bytes"] unsignedIntegerValue];
+  NSUInteger count = times.count - 1;
+  size_t originalW = w, originalH = h;
+  BOOL lossyWebP = [format isEqual:@"webp"] && ![options[@"lossless"] boolValue];
+  double quality = [options[@"quality"] doubleValue];
+  double trialQuality = quality;
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  for (int attempt = 0; attempt < 24; attempt++) {
+    @autoreleasepool {
+      if (w * h * count > 240000000) {
+        if (!budget) return ShatterFail(error, @"refused", @"Use a shorter clip, fewer frames or a smaller width.");
+      } else {
+        NSMutableDictionary *encoding = [options mutableCopy];
+        encoding[@"quality"] = @(trialQuality);
+        NSArray *stamps = ResampleTimes(times, count);
+        NSData *data = AnimationData(format, encoding, w, h, stamps, loops, frameAt, until, error);
+        if (!data) return nil;
+        if (!budget || data.length <= budget) {
+          NSString *out = options[@"path"];
+          NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
+          if (!ShatterWriteImage(data, out, mode, error)) return nil;
+          CGImageSourceRef check = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+          size_t frames = check ? CGImageSourceGetCount(check) : count;
+          if (check) CFRelease(check);
+          NSMutableDictionary *result = [@{@"changed": @YES, @"path": out, @"out": out, @"format": format,
+                                            @"w": @(w), @"h": @(h), @"bytes": @(data.length), @"frames": @(frames),
+                                            @"duration": @(times.lastObject.doubleValue / 1000.0), @"lossless": !lossyWebP ? @YES : @NO} mutableCopy];
+          if (lossyWebP) result[@"quality"] = @(trialQuality * 100);
+          if (budget) result[@"max_bytes"] = @(budget);
+          return result;
+        }
+      }
+      if (lossyWebP && trialQuality > 0.30) trialQuality = MAX(0.30, trialQuality - 0.2);
+      else if (MAX(w, h) > 320 || (count == 2 && MAX(w, h) > 1)) {
+        size_t side = MAX(w, h) * 3 / 4;
+        double scale = MAX(1, side) / (double)MAX(originalW, originalH);
+        w = MAX(1, lround(originalW * scale));
+        h = MAX(1, lround(originalH * scale));
+        trialQuality = quality;
+      } else if (count > 2) count = MAX(2, count * 2 / 3);
+      else break;
+    }
+  }
+  return ShatterFail(error, @"refused", @"The animation cannot fit. Increase the byte limit or trim the clip.");
+}
+
+static NSString *AnimationDictionary(NSString *type) {
+  if ([type isEqual:UTTypePNG.identifier]) return (__bridge NSString *)kCGImagePropertyPNGDictionary;
+  if ([type isEqual:UTTypeGIF.identifier]) return (__bridge NSString *)kCGImagePropertyGIFDictionary;
+  if ([type isEqual:UTTypeWebP.identifier]) return (__bridge NSString *)kCGImagePropertyWebPDictionary;
+  return nil;
+}
+
+static NSDictionary *WriteAnimation(CGImageSourceRef source, NSDictionary *input, NSDictionary *options,
+                                    NSUInteger count, NSString *key, ShatterError error) {
+  NSDictionary *info = PictureInfo(source, error);
+  if (!info || !ShatterPictureFits(source, error)) return nil;
+  size_t w = [info[@"w"] unsignedIntegerValue], h = [info[@"h"] unsignedIntegerValue];
+  NSInteger limit = [options[@"max"] integerValue];
+  if (limit && MAX(w, h) > limit) {
+    double scale = limit / (double)MAX(w, h);
+    w = MAX(1, lround(w * scale));
+    h = MAX(1, lround(h * scale));
+  }
+  NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyProperties(source, NULL));
+  NSInteger loops = key ? [properties[key][@"LoopCount"] integerValue] : 0;
+  if (count > 1800) return ShatterFail(error, @"refused", @"Use an animation with up to 1800 frames.");
+  NSMutableArray *times = [NSMutableArray arrayWithObject:@0];
+  int end = 0;
+  for (NSUInteger i = 0; i < MAX(2, count); i++) {
+    @autoreleasepool {
+      NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, MIN(i, count - 1), NULL));
+      if ([props[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue] *
+          [props[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue] > 134217728)
+        return ShatterFail(error, @"refused", @"Choose animation frames up to 128 megapixels.");
+      NSDictionary *timing = key ? props[key] : nil;
+      double seconds = [timing[@"UnclampedDelayTime"] ?: timing[@"DelayTime"] ?: @0.1 doubleValue];
+      end += (isfinite(seconds) && seconds > 0) ? (int)lround(MIN(60, MAX(0.001, seconds)) * 1000) : 100;
+      [times addObject:@(end)];
+    }
+  }
+  return ShatterWriteAnimation(input, options, w, h, times, MAX(0, loops),
+      ^CGImageRef(NSUInteger i, NSUInteger samples, size_t width, size_t height, ShatterError failure) {
+        if (count == 1) return Decode(source, (NSInteger)MAX(width, height), failure);
+        NSDictionary *thumb = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                                (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                                (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(MAX(width, height))};
+        CGImageRef frame = CGImageSourceCreateThumbnailAtIndex(source, i * count / samples, (__bridge CFDictionaryRef)thumb);
+        if (!frame) ShatterFail(failure, @"failed", @"ImageIO could not read an animation frame.");
+        return frame;
+      }, error);
+}
+
+NSDictionary *ShatterWritePicture(CGImageRef image, NSDictionary *input, ShatterError error) {
+  NSDictionary *options = ShatterPictureOptions(input, NO, error);
+  if (!options) return nil;
+  if ([options[@"format"] isEqual:@"apng"]) {
+    if (!image) return ShatterFail(error, @"failed", @"Could not read the picture pixels.");
+    return ShatterWriteAnimation(input, options, CGImageGetWidth(image), CGImageGetHeight(image), @[@0, @100, @200], 0,
+        ^CGImageRef(NSUInteger i, NSUInteger count, size_t w, size_t h, ShatterError failure) {
+          return CGImageRetain(image);
+        }, error);
+  }
+  return WritePixels(image, input, options, error);
 }
 
 static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, BOOL thumb, ShatterError error) {
-  NSString *out = input[@"out"];
-  if (!ShatterPath(out)) {
-    return ShatterFail(error, @"usage", @"Give an output path.");
-  }
-  NSString *format = Format(input[@"format"] ?: (out.pathExtension.length ? out.pathExtension : (thumb ? @"jpeg" : @"png")));
-  UTType *type = Destination(format, error);
-  if (!type) return nil;
-  double quality = [(input[@"quality"] ?: @0.9) doubleValue];
-  if (quality > 1) quality /= 100;
-  NSInteger limit = [(input[@"max"] ?: input[@"size"] ?: (thumb ? @400 : @0)) integerValue];
-  if (quality < 0 || quality > 1 || !isfinite(quality) || limit < (thumb ? 1 : 0) || limit > 32768) {
-    return ShatterFail(error, @"usage", @"Use quality 0 to 100 and a size between 1 and 32768.");
-  }
+  NSDictionary *options = ShatterPictureOptions(input, thumb, error);
+  if (!options) return nil;
   if ([input[@"dry"] boolValue]) {
     if (!PictureInfo(source, error)) return nil;
-    return @{@"dry": @YES, @"changed": @NO, @"format": format, @"path": out};
+    return @{@"dry": @YES, @"changed": @NO, @"format": options[@"format"], @"path": options[@"path"]};
   }
-  CGImageRef pixels = Decode(source, limit, error);
+  NSString *format = options[@"format"];
+  NSString *key = AnimationDictionary((__bridge NSString *)CGImageSourceGetType(source));
+  NSUInteger count = CGImageSourceGetCount(source);
+  if (!thumb && count && ([format isEqual:@"apng"] || ([format isEqual:@"webp"] && key && count > 1))) {
+    return WriteAnimation(source, input, options, key ? count : 1, key, error);
+  }
+  CGImageRef pixels = Decode(source, [options[@"max"] integerValue], error);
   if (!pixels) return nil;
-  BOOL keep = [input[@"profile"] isEqual:@"source"] || [input[@"preserve"] boolValue];
-  NSData *bytes = EncodePicture(pixels, type, quality, keep, error);
-  size_t w = CGImageGetWidth(pixels), h = CGImageGetHeight(pixels);
+  NSDictionary *result = WritePixels(pixels, input, options, error);
   CGImageRelease(pixels);
-  if (!bytes) return nil;
-  NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
-  NSError *cause = nil;
-  if (![bytes writeToFile:out options:mode error:&cause]) {
-    *error = cause;
-    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
-    return nil;
-  }
-  return @{@"changed": @YES, @"path": out, @"out": out, @"format": format, @"w": @(w), @"h": @(h), @"bytes": @(bytes.length)};
+  return result;
 }
 
 static NSDictionary *Convert(NSDictionary *input, BOOL thumb, ShatterError error) {
@@ -223,7 +648,11 @@ static NSDictionary *Copy(NSDictionary *input, ShatterError error) {
     CGImageRef pixels = Decode(source, 0, error);
     CFRelease(source);
     if (!pixels) return nil;
-    data = EncodePicture(pixels, UTTypePNG, 1, NO, error);
+    CGImageRef clean = Normalize(pixels, CGImageGetWidth(pixels), CGImageGetHeight(pixels), NO, NO, error);
+    if (clean) {
+      data = EncodePicture(clean, @"png", 1, NO, NO, NO, error);
+      CGImageRelease(clean);
+    }
     CGImageRelease(pixels);
     if (!data || ![item setData:data forType:NSPasteboardTypePNG]) return nil;
   }
@@ -248,6 +677,17 @@ static NSDictionary *Paste(NSDictionary *input, ShatterError error) {
 }
 
 void ShatterOpenImage(void) {
+  ShatterOpenAnimation();
+  ShatterRegister(@"image.options", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return ShatterPictureOptions(input, NO, error);
+  });
+  ShatterRegister(@"image.formats", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    NSMutableArray *formats = [NSMutableArray array];
+    for (NSString *format in @[@"png", @"jpeg", @"heic", @"tiff", @"gif", @"avif", @"webp", @"apng"]) {
+      if (CanWrite(format)) [formats addObject:format];
+    }
+    return @{@"formats": formats};
+  });
   ShatterRegister(@"image.info", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     CGImageSourceRef source = OpenPicture(InputPath(input), error);
     if (!source) return nil;

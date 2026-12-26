@@ -32,7 +32,7 @@ pub fn picture(input: str) -> str needs { World } {
         return r#"{"changed":false,"dry":true}"#
     }
     if op == "clipboard.write" { return write_clipboard(request) }
-    shatter.native.call(op, shatter.put(request, "exclusive", "true"))
+    shatter.native.call(op, picture_encoding(shatter.put(request, "exclusive", "true"), request))
 }
 
 priv fn write_clipboard(request: str) -> str needs { World } {

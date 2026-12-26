@@ -15,9 +15,9 @@ priv fn edit_snapshot(path: str, stack: str, history: bool) -> (str, str) needs 
     (saved, if history { optional_document(stack)? } else { "" })
 }
 
-priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool) -> str needs { World } {
-    let options = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"frame\":${!exclusive && format == "bgra"}"
-    shatter.native.call("render", "{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(doc)},$options}")
+priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}") -> str needs { World } {
+    let fields = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"frame\":${!exclusive && format == "bgra"}"
+    shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(doc)},$fields}", options))
 }
 
 priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture) -> str needs { World } fails { shatter.EditError } {
@@ -82,15 +82,9 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     }
     if !external && shatter.text(request, "ask") == "export" { return shatter.refuse("usage", "Use shatter export ID --out NEW_FILE.") }
     let format = std.text.lower(shatter.text(request, "format"))
-    if format.is_empty() && external {
-        let names = out.split("/")
-        let parts = names[names.len() - 1].split(".")
-        if parts.len() > 1 { format = std.text.lower(parts[parts.len() - 1]) }
-    }
+    if format.is_empty() && external { format = output_extension(out) }
     if format.is_empty() { format = "png" }
-    if format == "jpg" { format = "jpeg" }
-    let formats: Vec<str> = ["png", "bgra", "jpeg", "heic", "tiff"]
-    if !formats.contains(format) { return shatter.refuse("usage", "Choose png, jpeg, tiff, heic or bgra.") }
+    format = picture_format(format)
     let quality_field = shatter.field(request, "quality")
     let quality = if quality_field.is_null() { 0.94 } else { quality_field.as_f64() ?? -1.0 }
     if !(quality >= 0.0 && quality <= 100.0) { return shatter.refuse("usage", "Choose a quality from 0 to 100.") }
@@ -98,10 +92,24 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
         let name = if shatter.field(request, "edit").is_object() { "preview" } else { "render" }
         out = "$dir/$name.$format"
     } else if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
-    if shatter.flag(request, "dry") { return "{\"dry\":true,\"changed\":false,\"path\":${shatter.quote(out)}}" }
+    if format == "bgra" {
+        if !shatter.field(request, "max_bytes").is_null() || shatter.flag(request, "lossless") {
+            return shatter.refuse("usage", "Choose a picture format for compression options.")
+        }
+    } else {
+        let check = shatter.native.call("image.options", picture_encoding("{\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality}", request))
+        if !shatter.text(check, "code").is_empty() { return check }
+    }
+    if shatter.flag(request, "dry") { return "{\"dry\":true,\"changed\":false,\"format\":${shatter.quote(format)},\"path\":${shatter.quote(out)}}" }
     let stage = "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.$format"
     defer { std.sys.Fs.remove(stage) ?? () }
-    let result = edit_render(item.original, doc, stage, format, quality, true)
+    let from_animation = (format == "webp" || format == "apng") &&
+        (item.original.ends_with(".gif") || item.original.ends_with(".webp") || item.original.ends_with(".png")) &&
+        doc.marks.is_empty() && doc.effects.is_empty() && doc.crop.is_none() && doc.backdrop.is_none() && doc.preserve_alpha.is_none()
+    let result = if from_animation {
+        let paths = "\"path\":${shatter.quote(item.original)},\"out\":${shatter.quote(stage)}"
+        shatter.native.call("image.convert", picture_encoding("{$paths,\"quality\":$quality,\"exclusive\":true}", request))
+    } else { edit_render(item.original, doc, stage, format, quality, true, request) }
     if !shatter.text(result, "error").is_empty() { return result }
     {
         let lock = state_lock()?
@@ -230,7 +238,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         defer { std.sys.Fs.remove(stage) ?? () }
         let thumb = "$stage.jpg"
         defer { std.sys.Fs.remove(thumb) ?? () }
-        let result = edit_render(item.original, doc, stage, "png", 1.0, false)
+        let result = edit_render(item.original, doc, stage, "png", 1.0, false, "{}")
         if !shatter.text(result, "error").is_empty() { return result }
         let preview = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(stage)},\"out\":${shatter.quote(thumb)},\"max\":400}")
         if !shatter.text(preview, "error").is_empty() { return preview }

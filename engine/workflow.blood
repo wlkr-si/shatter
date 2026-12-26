@@ -26,8 +26,14 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     if name.is_empty() { return shatter.refuse("usage", "Choose a visible filename up to 240 bytes. Use %pn, %t, %y, %mo, %d, %wy, %h, %mi, %s, %ms, %ra{10}, %id or %%.") }
     let video = shatter.text(meta, "kind") == "video"
     let format = std.text.lower(shatter.field(request, "format").as_str() ?? if video { "mp4" } else { "png" })
-    let formats: Vec<str> = ["png", "jpeg", "jpg", "heic", "tiff"]
-    if (video && format != "mp4") || (!video && !formats.contains(format)) { return shatter.refuse("usage", "Use png, jpeg, heic or tiff for images and mp4 for movies.") }
+    if video && !movie_output_format(format) {
+        return shatter.refuse("usage", "Save movies as MP4, GIF, WebP or animated PNG.")
+    }
+    if !video || format == "webp" || format == "apng" {
+        let options = picture_encoding("{\"out\":${shatter.quote("picture.$format")},\"format\":${shatter.quote(format)}}", request)
+        let check = shatter.native.call("image.options", options)
+        if !shatter.text(check, "code").is_empty() { return check }
+    }
     let quality = shatter.field(request, "quality")
     if !quality.is_null() && ((quality.as_f64() ?? -1.0) < 0.0 || (quality.as_f64() ?? -1.0) > 100.0) { return shatter.refuse("usage", "Choose quality from 0 to 100.") }
     let folder = shatter.field(request, "folder").as_str() ?? capture_folder()
@@ -61,14 +67,19 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }
     let target = "\"out\":${shatter.quote(output)},\"dry\":$dry"
     let quality = (shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0
-    let result = outgoing(id, "{\"quality\":$quality,$target}")
+    let result = outgoing(id, picture_encoding("{\"quality\":$quality,$target}", request))
     if !shatter.text(result, "error").is_empty() { return result }
     if !dry {
         if staged { let _ = std.sys.Fs.copy_file_with(output, path, std.sys.CopyOptions { overwrite: .FailIfExists })? }
         let issue = record_saved(id, path, quality, result)
         if !issue.is_empty() { return issue }
     }
-    shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
+    let reply = shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
+    for key in ["quality", "lossless", "bytes", "max_bytes", "w", "h"] {
+        let value = shatter.field(result, key)
+        if !value.is_null() { reply = shatter.put(reply, key, value.encode()) }
+    }
+    reply
 }
 
 pub fn file_action(request: str) -> str needs { World } {

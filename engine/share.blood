@@ -470,7 +470,23 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     if !share_id_valid(transfer) { return shatter.refuse("usage", "Give a valid transfer ID.") }
     if !file.is_empty() && !file.starts_with("/") { return shatter.refuse("usage", "Give an absolute test file path.") }
     if !file.is_empty() && !(std.sys.Fs.lstat(file)?.kind is .File) { return shatter.refuse("refused", "Choose a regular test file.") }
-    let ext = if shatter.text(meta, "kind") == "video" { "mp4" } else { "png" }
+    let movie = shatter.text(meta, "kind") == "video"
+    let format = picture_format(shatter.field(request, "format").as_str() ?? if movie { "mp4" } else { "png" })
+    let ext = if format == "jpeg" { "jpg" } else { format.clone() }
+    let out = "${home()}/run/outbox/transfer-share-$generated.$ext"
+    let encode = picture_encoding(shatter.put_text(shatter.put_text("{}", "out", out), "format", format), request)
+    let quality = shatter.field(request, "quality")
+    if !quality.is_null() { encode = shatter.put(encode, "quality", quality.encode()) }
+    if stored {
+        if movie && !movie_output_format(format) {
+            return shatter.refuse("usage", "Share movies as MP4, GIF, animated PNG or WebP.")
+        }
+        if format == "bgra" { return shatter.refuse("usage", "Choose a picture format to share.") }
+        if !movie || format == "webp" || format == "apng" {
+            let check = shatter.native.call("image.options", encode)
+            if share_problem(check) { return check }
+        }
+    }
     let filename = if stored && !raw_name.ends_with(".$ext") { "$raw_name.$ext" } else { raw_name.clone() }
     let context = share_context(request, filename)?
     let folder = expand_dates(shatter.text(raw, "Folder"), context.stamp)
@@ -484,11 +500,15 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         if destination.is_empty() { return preview }
         return shatter.put_text(preview, "to", store_base(raw))
     }
-    let out = "${home()}/run/outbox/transfer-share-$generated.$ext"
     defer { if stored { std.sys.Fs.remove(out) ?? () } }
+    let encoding = "{}"
     if stored {
-        let made = outgoing(capture_id, shatter.put("{}", "out", shatter.quote(out)))
+        let made = outgoing(capture_id, encode)
         if share_problem(made) { return made }
+        for key in ["format", "bytes", "quality", "lossless", "max_bytes", "w", "h"] {
+            let value = shatter.field(made, key)
+            if !value.is_null() { encoding = shatter.put(encoding, key, value.encode()) }
+        }
     }
     let source = if stored { out.clone() } else { file.clone() }
     let reply = if storage { store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer)))? }
@@ -506,6 +526,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     }
     let deletion = shatter.text(reply, "deletion")
     let receipt = shatter.put(reply, "deletion", shatter.quote(""))
+    if stored { receipt = shatter.put(receipt, "encoding", encoding) }
     let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
     let receipt = shatter.put(shatter.put(receipt, "transfer", shatter.quote(transfer)), "changed", "true")
     if !destination.is_empty() {

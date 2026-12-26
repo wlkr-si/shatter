@@ -1,4 +1,4 @@
-#import "bridge.h"
+#import "image.h"
 #import <Accelerate/Accelerate.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
@@ -1039,11 +1039,7 @@ static NSDictionary *Render(NSDictionary *input, ShatterError error) {
   if (!format.length) format = @"png";
   if ([format isEqual:@"jpg"]) format = @"jpeg";
   BOOL raw = [format isEqual:@"bgra"];
-  UTType *type = @{@"png":UTTypePNG, @"jpeg":UTTypeJPEG, @"tiff":UTTypeTIFF, @"heic":UTTypeHEIC} [format];
-  if (!type && !raw) {
-    *error = ShatterRefusal(@"usage", @"Choose png, jpeg, tiff, heic or bgra.");
-    return nil;
-  }
+  if (!raw && !ShatterPictureOptions(input, NO, error)) return nil;
   CGContextRef c;
   static NSObject *lock;
   static dispatch_once_t once;
@@ -1059,25 +1055,17 @@ static NSDictionary *Render(NSDictionary *input, ShatterError error) {
   CGContextRelease(finished);
   if (!c) return nil;
   size_t w = CGBitmapContextGetWidth(c), h = CGBitmapContextGetHeight(c);
-  NSData *bytes = nil;
-  if (raw) {
-    bytes = [NSData dataWithBytesNoCopy:CGBitmapContextGetData(c) length:w * h * 4 freeWhenDone:NO];
-  } else {
-    NSMutableData *data = [NSMutableData data];
+  if (!raw) {
     CGImageRef image = CGBitmapContextCreateImage(c);
-    CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)type.identifier, 1, NULL);
-    if (dest) {
-      CGFloat quality = Number(input, @"quality", 0.94);
-      NSDictionary *options = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality:@(quality > 1 ? quality / 100 : quality)};
-      CGImageDestinationAddImage(dest, image, (__bridge CFDictionaryRef)options);
-      if (CGImageDestinationFinalize(dest)) bytes = data;
-      CFRelease(dest);
-    }
-    CGImageRelease(image);
+    CGContextRelease(c);
+    NSDictionary *reply = ShatterWritePicture(image, input, error);
+    if (image) CGImageRelease(image);
+    return reply;
   }
+  NSData *bytes = [NSData dataWithBytesNoCopy:CGBitmapContextGetData(c) length:w * h * 4 freeWhenDone:NO];
   NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
   BOOL ok;
-  if (raw && [input[@"frame"] boolValue] && ![input[@"exclusive"] boolValue] &&
+  if ([input[@"frame"] boolValue] && ![input[@"exclusive"] boolValue] &&
       [@[@"preview.bgra", @"render.bgra"] containsObject:out.lastPathComponent] &&
       [path.lastPathComponent hasPrefix:@"original."] && [path.stringByDeletingLastPathComponent isEqual:out.stringByDeletingLastPathComponent]) {
     @synchronized (lock) {

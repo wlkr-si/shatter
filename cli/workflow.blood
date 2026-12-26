@@ -6,10 +6,20 @@ pub fn file_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let request = if preview { "{\"ask\":\"name.preview\",\"pattern\":${shatter.quote(args[2])}}" } else { "{\"ask\":\"save\",\"id\":${shatter.quote(args[1])}}" }
     let i: u64 = if preview { 3 } else { 2 }
     while i < args.len() {
+        let flag = picture_flag(args[i])
+        if !flag.is_empty() {
+            request = shatter.put(request, flag, "true")
+            i += 1
+            continue
+        }
         if i + 1 == args.len() { return usage("Give a value for ${args[i]}.") }
         let value = args[i+1]
         match args[i] {
             "--folder" => { request = shatter.put_text(request, "folder", absolute(value)) }
+            "--max-kb" | "--max-bytes" => {
+                request = picture_limit(request, args[i], value)
+                if !shatter.text(request, "code").is_empty() { return request }
+            }
             "--quality" => { request = shatter.put(request, "quality", std.json.encode(std.num.parse_f64(value) ?? -1.0)) }
             "--format" | "--pattern" | "--app" | "--title" | "--id" => { request = shatter.put_text(request, args[i][2..args[i].len()], value) }
             _ => return usage("Choose --pattern, --format, --quality or --folder."),

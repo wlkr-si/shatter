@@ -4,10 +4,26 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
     let req = base.clone()
     let i = start
     while i < args.len() {
+        let flag = picture_flag(args[i])
+        if allow_out && !flag.is_empty() {
+            req = shatter.put(req, flag, "true")
+            i += 1
+            continue
+        }
         if i + 1 >= args.len() { return usage("Give ${args[i]} a value.") }
         let value = args[i + 1]
         match args[i] {
             "--out" if allow_out => { req = shatter.put_text(req, "out", absolute(value)) }
+            "--format" if allow_out => { req = shatter.put_text(req, "format", value) }
+            "--max-kb" | "--max-bytes" if allow_out => {
+                req = picture_limit(req, args[i], value)
+                if !shatter.text(req, "code").is_empty() { return req }
+            }
+            "--quality" if allow_out => {
+                let quality = std.num.parse_f64(value) ?? -1.0
+                if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
+                req = shatter.put(req, "quality", "${quality / 100.0}")
+            }
             "--effects" if allow_effects => {
                 let .List { items } = shatter.parse_json(json_input(value, "[", 262_144)) else {
                     return usage("Give --effects a JSON array, a readable JSON file or - for standard input.")

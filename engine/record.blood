@@ -15,6 +15,8 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "x" | "y" => value.as_i64().is_some(),
                 "display" | "window" => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 4294967295,
                 "codec" => (value.as_str() ?? "") == "h264" || (value.as_str() ?? "") == "hevc",
+                "quality" => (value.as_f64() ?? -1.0) >= 0.0 && (value.as_f64() ?? 101.0) <= 100.0,
+                "lossless" => value.is_bool(),
                 "at" | "from" | "to" => (value.as_f64() ?? -1.0) >= 0.0,
                 "paths" => value is .List { .. },
                 "duration" | "still" => (value.as_f64() ?? 0.0) > 0.0,
@@ -74,7 +76,9 @@ pub fn video(request: str) -> str needs { World } {
         "video.sheet" => ["path", "out", "width", "columns", "rows"],
         "video.trim" => ["path", "out", "from", "to"],
         "video.gif" => ["path", "out", "width", "fps", "max_bytes", "from", "to"],
-        _ => return shatter.refuse("usage", "Choose video info, sample, frame, sheet, trim or gif."),
+        "video.apng" => ["path", "out", "width", "fps", "max_bytes"],
+        "video.webp" => ["path", "out", "width", "fps", "max_bytes", "quality", "lossless"],
+        _ => return shatter.refuse("usage", "Choose video info, sample, frame, sheet, trim, gif, webp or apng."),
     }
     let issue = media_options(request, options)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
@@ -83,7 +87,10 @@ pub fn video(request: str) -> str needs { World } {
         let out = shatter.text(request, "out")
         if out.is_empty() { return shatter.refuse("usage", "Give a new file with --out PATH.") }
         if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output file.") }
-        if shatter.flag(request, "dry") {
+        if (op == "video.webp" || op == "video.apng") && !std.text.lower(out).ends_with(if op == "video.webp" { ".webp" } else { ".apng" }) {
+            return shatter.refuse("usage", "Match the output extension to the animation format.")
+        }
+        if shatter.flag(request, "dry") && op != "video.webp" && op != "video.apng" {
             if op != "video.sample" {
                 let info = shatter.native.call("video.info", request)
                 if !shatter.text(info, "code").is_empty() { return info }
@@ -208,7 +215,11 @@ priv fn export_recording(request: str, client: i32) -> str needs { World } {
     if (source != "record" && source != "sample") || shatter.text(item, "original") != original {
         return shatter.refuse("refused", "Choose a recording from history.")
     }
-    if !std.text.lower(out).ends_with(".$ext") { return shatter.refuse("usage", "Choose a .$ext file for this recording.") }
+    let format = picture_format(output_extension(out))
+    if ext == "mp4" && (format == "gif" || format == "webp" || format == "apng") {
+        return animation_export(item, request, format)
+    }
+    if format != ext { return shatter.refuse("usage", "Choose a .$ext file for this recording.") }
     let dry = shatter.flag(request, "dry")
     if ext == "mp4" { return film_result(item, request, client) }
     try {

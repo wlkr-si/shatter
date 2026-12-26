@@ -1,7 +1,7 @@
 use super::*;
 use rune::el;
 
-fn form(k: Look, input: &Field, emoji: bool) -> El {
+fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
     let (title, hint, verb) = match input.key {
         "text" if emoji => ("Emoji", "Emoji", "Place"),
         "path" => ("Image", "Image path", "Place"),
@@ -33,6 +33,22 @@ fn form(k: Look, input: &Field, emoji: bool) -> El {
             )
         }
         body = body.child(choices)
+    }
+    if input.key == "out" {
+        for line in e.export_formats.chunks(3) {
+            let mut choices = row().gap(4.);
+            for format in line {
+                let value = format.clone();
+                let name = format.to_uppercase();
+                let selected = e.export_format == *format;
+                choices = choices.child(control(k, &format!("export-{format}"), &name, move |s, _| {
+                    s.editor.export_format = if s.editor.export_format == value { String::new() } else { value.clone() };
+                }).a11y_selected(selected).grow(1.).min_w(0.).child(k.label(
+                    &name, if selected { k.focus } else { k.ink }, 12., 500.,
+                )));
+            }
+            body = body.child(choices);
+        }
     }
     body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(4.).child(field)).child(
         row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
@@ -217,7 +233,7 @@ fn options(e: &Editor, k: Look) -> El {
 pub fn view(e: &Editor, k: Look, pane: f32) -> El {
     let mut body = ui::scroll("inspector").w(pane).min_w(pane).max_w(pane).pl(16.).pr(24.).pt(12.).pb(16.).gap(24.);
     if let Some(input) = &e.input {
-        body = body.child(form(k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))
+        body = body.child(form(e, k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))
     } else if e.current().is_some() || e.tool != "select" {
         body = body.child(options(e, k))
     } else {

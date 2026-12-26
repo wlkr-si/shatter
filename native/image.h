@@ -43,3 +43,10 @@ static inline BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWriting
   if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
   return NO;
 }
+
+NSDictionary *ShatterPictureOptions(NSDictionary *input, BOOL thumb, ShatterError error);
+NSDictionary *ShatterWritePicture(CGImageRef image, NSDictionary *input, ShatterError error);
+typedef CGImageRef (^ShatterAnimationFrame)(NSUInteger i, NSUInteger count, size_t w, size_t h, ShatterError error);
+NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, size_t w, size_t h,
+                                   NSArray<NSNumber *> *times, NSInteger loops, ShatterAnimationFrame frameAt, ShatterError error);
+void ShatterOpenAnimation(void);

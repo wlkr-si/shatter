@@ -3,6 +3,7 @@ namespace shatter.cli
 pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let action = args.get(1) ?? ""
     let op = "${args[0]}.$action"
+    if op == "image.formats" && args.len() == 2 { return ask(r#"{"ask":"image.formats"}"#) }
     let input = "{\"ask\":${shatter.quote(op)},\"dry\":$dry}"
     let i: u64 = 2
     match op {
@@ -23,6 +24,11 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
     while i < args.len() {
         let option = args[i]
         i += 1
+        let flag = picture_flag(option)
+        if op == "image.convert" && !flag.is_empty() {
+            input = shatter.put(input, flag, "true")
+            continue
+        }
         if i >= args.len() { return usage("Give a value after $option.") }
         let value = args[i]
         match option {
@@ -35,6 +41,10 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
             "--text" if op == "clipboard.write" && shatter.text(input, "path").is_empty() => {
                 input = shatter.put_text(input, "text", value)
+            }
+            "--max-kb" | "--max-bytes" if op == "image.convert" || op == "image.thumb" => {
+                input = picture_limit(input, option, value)
+                if !shatter.text(input, "code").is_empty() { return input }
             }
             "--format" if op == "image.convert" => { input = shatter.put_text(input, "format", value) }
             "--max" | "--size" if op == "image.thumb" => {

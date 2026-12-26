@@ -79,6 +79,8 @@ Pass a capture ID to read its current visible pixels. Clipboard write, image com
 
 Preview setup with `shatter connect AGENT --dry-run`. Use `shatter connect status` to check connections or `shatter connect AGENT --remove` to undo one. MCP runs over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest","plain":true}`. Use `text ID --plain` or MCP `plain:true` to skip word geometry unless you need positions. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
 
+Use `shatter image formats --json` to list available output formats. Add `--max-kb N` to picture export, convert, save or share to set a size limit. Use `--lossless` for WebP and `video webp` or `video apng` for a movie file.
+
 ## Look without saving a capture
 
 Use `look window --app APP --find 'Save changes'` for just the matching boxes. Replace the window with `region X Y W H`, `screen`, a picture path or a capture ID. Omit `--find` for rows of `[x,y,w,h,text]`, codes, likely private fields and a temporary JPEG. `--max 640` limits the preview side. All positions stay in original pixels. For a live window, MCP takes `{"ask":"look","kind":"window","window":123,"find":"Save changes"}`. Use `id` for a library capture or `path` for an absolute file path. `--text-only` (MCP `text_only:true`) returns rows without a preview. Tabs separate distant cells. `--languages ar-SA,ja-JP` (MCP `languages:["ar-SA","ja-JP"]`) selects languages from `text languages`. An `ocr:"estimate"` result can misread or miss text, and `truncated:true` means some results were omitted. Narrow the area when the page has more text than fits.

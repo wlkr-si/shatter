@@ -120,13 +120,23 @@ priv fn effect_add(request: str) -> str needs { World } fails { std.sys.IoError 
     edit(shatter.put(req, "ask", "\"edit.effects\""))
 }
 
-priv fn effect_capture(id: str, added: Vec<Map<str, std.json.Value>>, out: str, dry: bool, sheet: bool) -> str needs { World } {
+priv fn effect_encoding(input: str, source: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let options = picture_encoding(input, source)
+    for key in ["format", "quality"] {
+        let value = shatter.field(source, key)
+        if !value.is_null() { options = shatter.put(options, key, value.encode()) }
+    }
+    options
+}
+
+priv fn effect_capture(id: str, added: Vec<Map<str, std.json.Value>>, out: str, dry: bool, sheet: bool, options: str) -> str needs { World } {
     let target = if sheet { "${home()}/run/outbox/transfer-sheet-${std.sys.Clock.now()}.png" } else { out.clone() }
-    let result = outgoing(id, "{\"append_effects\":${std.json.encode(added)},\"out\":${shatter.quote(target)},\"dry\":$dry}")
+    let render = "{\"append_effects\":${std.json.encode(added)},\"out\":${shatter.quote(target)},\"dry\":$dry}"
+    let result = outgoing(id, if sheet { render } else { effect_encoding(render, options) })
     if !sheet || !shatter.text(result, "error").is_empty() { return result }
     if dry { return shatter.put(result, "path", shatter.quote(out)) }
     defer { std.sys.Fs.remove(target) ?? () }
-    shatter.native.call("effects.sheet", "{\"path\":${shatter.quote(target)},\"out\":${shatter.quote(out)}}")
+    shatter.native.call("effects.sheet", effect_encoding("{\"path\":${shatter.quote(target)},\"out\":${shatter.quote(out)}}", options))
 }
 
 priv fn effects_execute(name: str, request: str) -> str needs { World } fails { std.sys.IoError } {
@@ -134,7 +144,7 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     let id = shatter.text(request, "id")
     if path.is_empty() == id.is_empty() { return shatter.refuse("usage", "Give one picture path or capture ID.") }
     let out = shatter.text(request, "out")
-    if !out.starts_with("/") || out.contains("\0") || !std.text.lower(out).ends_with(".png") { return shatter.refuse("usage", "Give an absolute output path ending in .png.") }
+    if !out.starts_with("/") || out.contains("\0") { return shatter.refuse("usage", "Give an absolute output path.") }
     if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) {
         return shatter.refuse("refused", "Use the Shatter command to write to this folder.")
     }
@@ -148,8 +158,11 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
         }
         effects = move items
     }
+    let options = effect_encoding(shatter.put_text("{}", "out", out), request)
+    let check = shatter.native.call("image.options", options)
+    if !shatter.text(check, "code").is_empty() { return check }
     let dry = shatter.flag(request, "dry")
-    if !id.is_empty() { return effect_capture(id, effects, out, dry, name == "effects.sheet") }
+    if !id.is_empty() { return effect_capture(id, effects, out, dry, name == "effects.sheet", options) }
     let problem = effect_file(path)?
     if !problem.is_empty() { return problem }
     let assets = effect_assets(mut effects, "", .Render)?
@@ -159,7 +172,7 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     }
     let op = if name == "effects.sheet" { "effects.sheet" } else { "effects.apply" }
     let source_path = std.sys.Fs.resolve(path)?
-    shatter.native.call(op, "{\"path\":${shatter.quote(source_path)},\"out\":${shatter.quote(out)},\"effects\":${std.json.encode(effects)}}")
+    shatter.native.call(op, shatter.put(shatter.put_text(options, "path", source_path), "effects", std.json.encode(effects)))
 }
 
 pub fn effects(name: str, request: str) -> str needs { World } {

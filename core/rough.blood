@@ -38,7 +38,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
     let watch = quote("$dir/drop")
     let fields = match name {
         "status" | "describe" | "skill" | "logs" | "settings.list" | "watch.list" | "workflow.list" |
-        "history.list" | "trash" | "edit.kinds" | "effects.list" | "effects.preset.list" |
+        "history.list" | "trash" | "edit.kinds" | "image.formats" | "effects.list" | "effects.preset.list" |
         "screen.permission" | "displays" | "windows" | "pointer" | "network" | "scroll.status" | "scroll.stop" |
         "capture.status" | "capture.stop" | "text.languages" | "record.pause" | "record.resume" | "record.stop" |
         "record.status" | "overlay.state" | "overlay.close" | "pin.list" | "sound.play" | "toast.state" |
@@ -116,6 +116,8 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "video.sample" => "{\"out\":${quote("$dir/sample.mp4")},\"duration\":1,\"fps\":4}",
         "video.frame" | "video.sheet" => "{\"path\":$video,\"out\":$out,\"width\":128}",
         "video.trim" => "{\"path\":$video,\"out\":${quote("$dir/trim.mp4")},\"from\":0,\"to\":0.25}",
+        "video.webp" => "{\"path\":$video,\"out\":${quote("$dir/preview.webp")},\"width\":96}",
+        "video.apng" => "{\"path\":$video,\"out\":${quote("$dir/preview.apng")},\"width\":96}",
         "video.gif" => "{\"path\":$video,\"out\":${quote("$dir/preview.gif")},\"width\":96}",
         "backup.check" | "backup.restore" => "{\"path\":${quote("$dir/library.tar")}}",
         "backup.make" => "{\"out\":${quote("$dir/another.tar")}}",

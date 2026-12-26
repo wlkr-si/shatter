@@ -32,7 +32,8 @@ priv fn write_saved(id: str, out: str, quality: f64, output: str) -> str needs {
     if stamp == "null" && !shatter.video_path(out) { return shatter.refuse("failed", "Check access to the saved file.") }
     let format = shatter.quote(shatter.field(output, "format").as_str() ?? "png")
     let revision = shatter.field(output, "revision").as_u64() ?? 0
-    let file = "{\"stamp\":$stamp,\"format\":$format,\"quality\":$quality,\"revision\":$revision}"
+    let file = picture_encoding("{\"stamp\":$stamp,\"format\":$format,\"quality\":$quality,\"revision\":$revision}", output)
+    if shatter.text(output, "format") != "webp" { file = shatter.put(file, "lossless", "false") }
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let path = "${home()}/captures/$id/meta.json"
@@ -98,21 +99,12 @@ priv fn replace_saved(ticket: str, meta: str) -> bool needs { World } fails { st
         revision -= 1
     }
     let format = shatter.text(file, "format")
-    let formats: Vec<str> = ["png", "jpeg", "heic", "tiff", "gif", "webp"]
-    if !formats.contains(format) { return false }
     let quality = shatter.field(file, "quality").as_f64() ?? 0.94
     let temp = "${home()}/run/outbox/transfer-saved-${std.sys.Process.pid()}-${std.sys.Clock.now()}.$format"
     defer { std.sys.Fs.remove(temp) ?? () }
-    let convert = format == "gif" || format == "webp"
-    let render = if convert { "$temp.png" } else { temp.clone() }
-    defer { if convert { std.sys.Fs.remove(render) ?? () } }
-    let options = "{\"out\":${shatter.quote(render)},\"quality\":$quality,\"if_revision\":$revision}"
+    let options = picture_encoding("{\"out\":${shatter.quote(temp)},\"quality\":$quality,\"if_revision\":$revision}", file)
     let made = render_outgoing(meta, options)
     if !shatter.text(made, "error").is_empty() { return false }
-    if convert {
-        let input = "{\"path\":${shatter.quote(render)},\"out\":${shatter.quote(temp)},\"quality\":$quality,\"exclusive\":true}"
-        if !shatter.flag(shatter.native.call("image.convert", input), "changed") { return false }
-    }
     let before = copy_stamp(path)
     let actual = shatter.field(before, "stamp").encode()
     let recovering = same_stamp(actual, shatter.field(file, "next").encode())

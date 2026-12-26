@@ -1,0 +1,16 @@
+namespace shatter.cli
+
+priv fn picture_flag(option: str) -> str {
+    match option {
+        "--lossless" => "lossless",
+        "--optimize-png" => "optimize_png",
+        _ => "",
+    }
+}
+
+priv fn picture_limit(input: str, option: str, value: str) -> str {
+    let n = std.num.parse_u64(value) ?? 0
+    let multiplier: u64 = if option == "--max-kb" { 1024 } else { 1 }
+    if n == 0 || n > 2147483647 / multiplier { return usage("Give a positive size limit.") }
+    shatter.put(input, "max_bytes", "${n * multiplier}")
+}

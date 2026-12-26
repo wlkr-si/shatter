@@ -393,6 +393,135 @@ fn font_list(edit: &TextEdit, k: Look) -> El {
     body
 }
 
+#[derive(Default, Clone)]
+pub(super) struct Review {
+    places: Vec<Value>,
+    step: usize,
+}
+
+impl Review {
+    pub(super) fn redaction(&self, color: &str) -> Option<Value> {
+        let place = self.places.get(self.step)?;
+        if place["reason"] == "Incomplete reading" {
+            return None;
+        }
+        Some(json!({"kind":"redact","color":color,"x":place["x"],"y":place["y"],"w":place["w"],"h":place["h"]}))
+    }
+
+    pub(super) fn after(&self, action: &Value, color: &str) -> Option<Self> {
+        if action["ask"] != "edit.add" || self.redaction(color)? != action["mark"] {
+            return None;
+        }
+        let mut remaining = self.clone();
+        remaining.places.remove(self.step);
+        if remaining.step == remaining.places.len() {
+            remaining.step = 0;
+        }
+        Some(remaining)
+    }
+}
+
+impl Editor {
+    pub(super) fn start_review(&mut self, reply: &Value, remaining: Option<Review>) {
+        self.select("");
+        self.review = remaining.unwrap_or_else(|| Review { places: line::items(reply, "review").to_vec(), step: 0 });
+        if !self.review.places.is_empty() {
+            self.tool = "redact";
+            self.show_place();
+        }
+    }
+
+    fn show_place(&mut self) {
+        let Some(place) = self.review.places.get(self.review.step) else { return };
+        let [w, h] = self.viewport;
+        if w <= 32. || h <= 32. {
+            return;
+        }
+        self.coast = None;
+        self.pan = [0.; 2];
+        let b = bounds(place);
+        let f = Frame::new(self, w, h);
+        let [_, _, width, height] = Bounds(f.map(b.0), f.map(b.1)).rect();
+        let fit = ((w - 32.) / width.max(1.)).min((h - 32.) / height.max(1.));
+        if fit < 1. {
+            self.zoom(fit);
+        }
+        let f = Frame::new(self, w, h);
+        let [x, y] = f.map(b.center());
+        self.pan = f.clamp_pan([w / 2. - x, h / 2. - y]);
+    }
+
+    fn step_place(&mut self, next: bool, tx: &mut Tx) {
+        let count = self.review.places.len();
+        if count > 1 {
+            self.review.step = (self.review.step + if next { 1 } else { count - 1 }) % count;
+            self.show_place();
+            tx.instant();
+        }
+    }
+}
+
+pub(super) fn outlines(e: &Editor, frame: Frame, k: Look) -> rune::Shape {
+    let mut shape = rune::Shape::new();
+    if e.tool != "redact" || e.drag.is_some() {
+        return shape;
+    }
+    for active in [false, true] {
+        for (i, place) in e.review.places.iter().enumerate() {
+            if (i == e.review.step) != active {
+                continue;
+            }
+            let b = bounds(place);
+            let [x, y, w, h] = Bounds(frame.map(b.0), frame.map(b.1)).rect();
+            let [a, b, c, d] = Bounds([x - 2., y - 2.], [x + w + 2., y + h + 2.]).corners();
+            let line = [a, b, c, d, a];
+            if active {
+                shape = shape.stroke(line, 4.5, k.page).stroke(line, 2.5, k.danger);
+            } else {
+                shape = shape.stroke(line, 2.5, k.page.alpha(0.75)).stroke(line, 1., k.ink.alpha(0.75));
+            }
+        }
+    }
+    shape
+}
+
+fn private_places(e: &Editor, k: Look, body: El) -> El {
+    let review = &e.review;
+    let Some(place) = review.places.get(review.step) else { return body };
+    let count = review.places.len();
+    let title = format!("Check {} of {count}", review.step + 1);
+    let mut header = row().w_full().center_y().child(k.label(&title, k.ink, 14., 600.).key("review-count").role("status").grow(1.));
+    if count > 1 {
+        header = header.child(glyph(k, "review-previous", "Previous place", &CHEVRONLEFT, |s, tx| s.editor.step_place(false, tx))).child(glyph(
+            k,
+            "review-next",
+            "Next place",
+            &CHEVRONRIGHT,
+            |s, tx| s.editor.step_place(true, tx),
+        ));
+    }
+    header = header.child(glyph(k, "review-done", "Finish review", &X, |s, _| s.editor.review = Review::default()));
+    let mut section = col()
+        .key("private-review")
+        .w_full()
+        .gap(6.)
+        .child(header)
+        .child(k.label(field(place, "reason"), k.danger, 13., 500.).key("review-reason").role("status").wrap().w_full());
+    if place["reason"] != "Incomplete reading" {
+        section = section.child(
+            button(k, "redact-place", "Redact this place", true, |s, _| {
+                if s.pending == 0
+                    && let Some(mark) = s.editor.review.redaction(&s.editor.color)
+                {
+                    s.edit(json!({"ask":"edit.add","mark":mark}))
+                }
+            })
+            .w_full(),
+        );
+    }
+    body.child(section)
+}
+
 fn options(e: &Editor, k: Look) -> El {
     let mark = e.current();
     let tool = mark.map(kind).unwrap_or(e.tool);
@@ -449,7 +578,9 @@ fn options(e: &Editor, k: Look) -> El {
         }
     }
     if tool == "redact" && mark.is_none() {
-        box_ = box_.child(button(k, "redact-private", "Redact private words", false, |s, _| {
+        box_ = private_places(e, k, box_);
+        box_ = box_.child(button(k, "redact-private", "Redact private words", false, |s, tx| {
+            tx.scroll_to_instant("inspector", 0., 0.);
             s.edit(json!({"ask":"edit.add","mark":{"kind":"redact","color":s.editor.color,"on":{"pattern":"private"}}}))
         }))
     }

@@ -108,6 +108,7 @@ pub struct Editor {
     redo: bool,
     earlier_copy: String,
     weak_filters: Vec<String>,
+    review: inspector::Review,
     short_side: f32,
 }
 impl Editor {
@@ -423,6 +424,7 @@ impl Editor {
         }
         self.number = None;
         self.font = None;
+        self.review = inspector::Review::default();
         self.doc = reply["edit"].clone();
         self.revision = reply["revision"].as_u64();
         self.directory = directory;
@@ -549,6 +551,7 @@ impl Window {
         }
         let add = matches!(field(&action, "ask"), "edit.add" | "edit.duplicate");
         let crop = action["ask"] == "edit.crop";
+        let remaining = self.editor.review.after(&action, &self.editor.color);
         let removing = matches!(field(&action, "ask"), "edit.remove" | "edit.clear")
             || (crop && action["crop"].is_null())
             || (action["ask"] == "edit.apply"
@@ -640,7 +643,10 @@ impl Window {
                     } else {
                         format!("Covered {covered}. Check the whole picture before sharing.")
                     };
-                    e.select("")
+                    e.start_review(&reply, None);
+                } else if same && remaining.is_some() {
+                    e.start_review(&reply, remaining);
+                    s.notice = "Redacted. Check the whole picture before sharing.".into();
                 } else if add {
                     let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
                     e.select(&new);

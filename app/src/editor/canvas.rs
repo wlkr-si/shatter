@@ -482,7 +482,7 @@ fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
 }
 
 fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
-    let mut shape = Shape::new();
+    let mut shape = inspector::outlines(e, f, k);
     if e.tool == "words" {
         for (index, item) in e.words.iter().enumerate() {
             let b = bounds(item);

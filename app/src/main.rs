@@ -52,6 +52,7 @@ struct Window {
     pending: usize,
     capture_menu: bool,
     focused: bool,
+    refresh_on_focus: bool,
 }
 
 impl Window {
@@ -277,9 +278,10 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             s.capture_menu = false;
             s.editor.cancel_drag();
         }
-        if on && s.page == "Library" {
+        if on && s.page == "Library" && s.refresh_on_focus {
             s.library()
         }
+        s.refresh_on_focus = true;
     });
     let leading = if stacked { 24. } else { leading };
     let page = match s.page {

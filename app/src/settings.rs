@@ -302,6 +302,9 @@ impl Window {
                                 why = "This setting changed elsewhere. Revert to the current value or try again.".into();
                             }
                         }
+                        if requested.starts_with("hotkey_") && why.starts_with("macOS could not register ") {
+                            why = format!("macOS couldn’t register {}.", symbols(&edit));
+                        }
                         s.settings.errors.insert(index, why);
                         return;
                     }
@@ -458,7 +461,7 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             .map(|(_, x)| x.title.as_str())
             .or_else(|| s.settings.workflows.iter().find(|w| symbols(field(w, "hotkey")) == symbols(&shortcut)).map(|w| field(w, "name")));
         if let Some(name) = taken {
-            s.settings.errors.insert(i, format!("{} in use by {name}", symbols(&shortcut)));
+            s.settings.errors.insert(i, format!("{} is in use by {name}.", symbols(&shortcut)));
             return true;
         }
     }
@@ -1302,6 +1305,8 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let mut body = col().key(format!("row-{}", item.key)).w_full().child(line);
     if let Some(why) = s.settings.errors.get(&i) {
         let message = library_text(why);
+        let shortcut = item.key.starts_with("hotkey_");
+        let action = if shortcut { "Change shortcut" } else { "Revert" };
         body = body.child(
             row()
                 .w_full()
@@ -1309,8 +1314,12 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 .gap(8.)
                 .center_y()
                 .child(k.failure(&message).key(format!("clash-{}", item.key)).min_w(0.).grow(1.).wrap_anywhere())
-                .child(button(k, &format!("revert-{}", item.key), "Revert", false, move |s, _| {
+                .child(button(k, &format!("revert-{}", item.key), action, false, move |s, tx| {
                     if let Some(item) = s.settings.fields.get_mut(i) {
+                        if shortcut {
+                            s.settings.recording = Some(i);
+                            tx.focus_when_shown(format!("setting-{}", item.key), true);
+                        }
                         item.edit = TextEdit::new(setting_text(&item.key, &item.value));
                     }
                     s.settings.errors.remove(&i);

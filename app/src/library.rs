@@ -197,6 +197,8 @@ pub struct Library {
     viewer: Option<viewer::Viewer>,
     viewer_ticket: u64,
     pub denied: bool,
+    files_only: bool,
+    shortcuts_active: bool,
     query: TextEdit,
     displayed_query: String,
     submit_query: Option<String>,
@@ -612,7 +614,13 @@ impl Window {
         self.load_library()
     }
     fn load_library(&mut self) {
-        self.run_quietly(|| ask(json!({"ask":"screen.permission"})), |s, reply| s.library.denied = reply["granted"] == false);
+        self.run_quietly(
+            || ask(json!({"ask":"screen.permission"})),
+            |s, reply| {
+                s.library.denied = reply["granted"] == false;
+                s.library.files_only = reply["restriction"].is_string();
+            },
+        );
         self.search();
         self.shared()
     }
@@ -693,6 +701,12 @@ impl Window {
                     s.library.displayed_query = query;
                     if page == "Editor" {
                         return s.open_editor();
+                    }
+                    if listing && s.library.items.is_empty() {
+                        s.dispatch(
+                            || ask(json!({"ask":"keys.list"})).is_ok_and(|reply| reply["registered"].as_u64().unwrap_or(0) > 0),
+                            |s, active| s.library.shortcuts_active = active,
+                        );
                     }
                     if s.opening && let Some(cache) = &s.cache {
                         for &i in s.library.visible.iter().take(16) {
@@ -1260,22 +1274,15 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
     }
     bar
 }
-fn permission(k: Look, leading: f32) -> El {
-    row()
-        .pl(leading)
-        .pr(24.)
-        .center_y()
-        .gap(14.)
-        .min_h(48.)
-        .w_full()
-        .child(k.label("Shatter needs Screen Recording access to capture.", k.ink, 14., 500.).min_w(0.).shrink().wrap())
-        .child(button(k, "screen-settings", "Open System Settings", true, |s, _| {
-            if !s.focused {
-                return s.fail("Bring Shatter forward to open System Settings.".into());
-            }
-            s.run(|| ask(json!({"ask":"window.permission","front":true})), |_, _| {})
-        }))
+fn screen_settings(k: Look) -> El {
+    button(k, "screen-settings", "Open System Settings", true, |s, _| {
+        if !s.focused || rune::is_headless() {
+            return s.fail("Bring Shatter forward to open System Settings.".into());
+        }
+        s.run(|| ask(json!({"ask":"window.permission","front":true})), |_, _| {})
+    })
 }
+
 fn library_alerts(mut page: El, l: &Library, k: Look, leading: f32) -> El {
     if let Some(warning) = l.prefs["startup_warning"].as_str() {
         page = page.child(
@@ -1284,7 +1291,20 @@ fn library_alerts(mut page: El, l: &Library, k: Look, leading: f32) -> El {
             ),
         );
     }
-    if l.denied { page.child(permission(k, leading)) } else { page }
+    if l.denied && !l.files_only && (!l.items.is_empty() || !l.query.text.is_empty() || !l.undo.is_empty()) {
+        page = page.child(
+            row()
+                .pl(leading)
+                .pr(24.)
+                .center_y()
+                .gap(14.)
+                .min_h(48.)
+                .w_full()
+                .child(k.status("Screen Recording is off for Shatter", 14.).min_w(0.).shrink().wrap())
+                .child(screen_settings(k)),
+        );
+    }
+    page
 }
 
 pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
@@ -1329,14 +1349,23 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     }
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {
         let page = library_alerts(col().w_full().grow(1.), l, k, leading);
-        let mut body = col().w_full().grow(1.).center().pb(52.).gap(12.).child(k.label("No captures yet", k.ink, 16., 500.));
+        let title = if l.files_only {
+            "This build works with files only"
+        } else if l.denied {
+            "Shatter needs Screen Recording access to capture."
+        } else {
+            "No captures yet"
+        };
+        let mut body = col().w_full().grow(1.).center().pb(52.).gap(12.).child(k.label(title, k.ink, 16., 500.).role("status"));
         let shortcut = field(&l.prefs, "hotkey_region");
-        if !l.denied && !shortcut.is_empty() {
+        if !l.denied && l.shortcuts_active && !shortcut.is_empty() {
             body = body.child(k.label(&settings::symbols(shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"));
         }
         let mut actions = row().center_y().gap(8.);
         if !l.denied {
             actions = actions.child(button(k, "empty-capture", "Capture", true, capture::toggle));
+        } else if !l.files_only {
+            actions = actions.child(screen_settings(k));
         }
         return page.child(body.child(actions.child(viewer::button_open(k, false))));
     }

@@ -224,6 +224,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if let Some(profile) = &u.profile {
         return storage(profile, k, width);
     }
+    let first = u.profiles.is_empty();
     let input = k
         .entry(&u.path, "uploader-path", "Uploader path")
         .spellcheck(false)
@@ -243,27 +244,34 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 }
             })
         }))
-        .child(button(k, "import-uploader", "Import", true, Window::import_profile));
+        .child(button(k, "import-uploader", "Import", !u.path.text.trim().is_empty(), Window::import_profile));
     let mut kinds = row().center_y().gap(6.).child(k.label("Storage", k.soft, 13., 500.).mr(8.));
     for (kind, title) in [("folder", "Folder"), ("sftp", "SFTP"), ("ftps", "FTP"), ("s3", "S3"), ("webdav", "WebDAV")] {
-        kinds = kinds.child(button(k, &format!("storage-{kind}"), title, false, move |s, tx| {
+        let start = first && kind == "folder" && u.path.text.trim().is_empty();
+        let label = if first && kind == "folder" { "Add folder…" } else { title };
+        kinds = kinds.child(button(k, &format!("storage-{kind}"), label, start, move |s, tx| {
             s.uploaders.profile = Some(Profile::new(kind, title));
             tx.focus_when_shown("storage-name", true)
         }))
     }
-    let mut list = col().w_full().gap(12.).child(import).child(kinds);
+    let create = button(k, "new-sxcu", "New SXCU", false, |s, tx| {
+        tx.focus_when_shown("sxcu-name", true);
+        s.uploaders.draft = Some((
+            TextEdit::new(""),
+            TextEdit::new("{\n  \"RequestURL\": \"https://\",\n  \"Body\": \"Binary\",\n  \"URL\": \"{response}\"\n}").secure(),
+        ));
+    });
+    let mut list = col().w_full().gap(12.);
+    if first {
+        let status = if s.pending > 0 { "Loading uploaders…" } else { "No uploaders yet" };
+        list = list.child(row().w_full().center_y().justify_between().child(k.status(status, 14.)).child(create)).child(kinds).child(import);
+    } else {
+        list = list.child(import).child(kinds);
+        list = list.child(row().w_full().center_y().justify_between().mt(14.).child(k.label("Your uploaders", k.ink, 16., 600.).role("heading")).child(create));
+    }
     if let Some(id) = &u.choose {
         list = list.child(chooser(k, id, u));
     }
-    list = list.child(row().w_full().center_y().justify_between().mt(14.).child(k.label("Your uploaders", k.ink, 16., 600.).role("heading")).child(
-        button(k, "new-sxcu", "New SXCU", false, |s, tx| {
-            tx.focus_when_shown("sxcu-name", true);
-            s.uploaders.draft = Some((
-                TextEdit::new(""),
-                TextEdit::new("{\n  \"RequestURL\": \"https://\",\n  \"Body\": \"Binary\",\n  \"URL\": \"{response}\"\n}").secure(),
-            ));
-        }),
-    ));
     let matches = u.directory.matches(u.profiles.iter().map(String::as_str));
     if u.profiles.len() > PAGE_SIZE || !u.directory.query.text.is_empty() {
         list = list.child(u.directory.toolbar(
@@ -336,9 +344,6 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                     })),
             )
         }
-    }
-    if u.profiles.is_empty() {
-        list = list.child(k.status(if s.pending > 0 { "Loading uploaders…" } else { "No uploaders" }, 14.))
     }
     if let Some(entry) = &s.library.selected
         && !u.destination(entry).is_empty()

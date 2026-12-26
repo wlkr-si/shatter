@@ -112,7 +112,7 @@ priv fn recognize_text(request: str) -> str needs { World } {
         }
         result = shatter.put(result, "boxes", shatter.field(matched, "boxes").encode())
         if pattern {
-            for key in ["counts", "review", "warning", "truncated"] {
+            for key in ["counts", "review", "warning", "truncated", "incomplete"] {
                 let value = shatter.field(matched, key)
                 if !value.is_null() { result = shatter.put(result, key, value.encode()) }
             }

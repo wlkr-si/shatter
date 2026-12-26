@@ -179,7 +179,9 @@ priv fn cover_box(box: PickBox, page: Reading) -> PickBox {
             }
             if word.x < end_x && word_right > x {
                 if word_bottom <= box.y { y = std.num.max(y, box.y - (box.y - word_bottom) / 2) }
+                else if word.y + word.h / 2 < box.y && word_bottom < bottom { y = box.y }
                 if word.y >= bottom { end_y = std.num.min(end_y, bottom + (word.y - bottom) / 2) }
+                else if word.y > box.y && word.y + word.h / 2 > bottom { end_y = bottom }
             }
         }
     }
@@ -187,6 +189,7 @@ priv fn cover_box(box: PickBox, page: Reading) -> PickBox {
 }
 
 pub struct EditPlacement {
+    pub incomplete: bool = false
     pub review: Vec<std.json.Value> = []
     pub counts: Map<str, u64> = Map.new()
     pub matches: Map<str, u64> = Map.new()
@@ -196,7 +199,7 @@ pub fn placement_reply(reply: str, report: EditPlacement) -> str {
     let result = reply.clone()
     if !report.counts.is_empty() { result = put(result, "counts", std.json.encode(report.counts)) }
     if !report.matches.is_empty() { result = put(result, "matches", std.json.encode(report.matches)) }
-    review_reply(result, report.review)
+    review_reply(result, report.review, report.incomplete)
 }
 
 pub fn edit_match_selector(value: std.json.Value) -> bool {
@@ -245,6 +248,7 @@ pub fn edit_place(mut doc: EditDocument, reading: str) -> EditPlacement fails { 
         let matched = placement_boxes(sorted, on.encode(), !cover)
         if !text(matched, "error").is_empty() { fail EditError { message: text(matched, "error") } }
         let boxes = std.json.decode<Vec<PickBox>>(field(matched, "boxes").encode()) ?? []
+        if flag(matched, "incomplete") { report.incomplete = true }
         if field(matched, "review") is .List { items } {
             for i in 0..items.len() { report.review.push(items[i].clone()) }
         }

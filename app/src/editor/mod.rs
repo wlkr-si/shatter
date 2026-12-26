@@ -601,13 +601,18 @@ impl Window {
                 if let Some(counts) = reply["counts"].as_object() {
                     let covered: u64 = counts.values().filter_map(Value::as_u64).sum();
                     let warning = field(&reply, "warning");
-                    s.notice = match (covered, warning.is_empty()) {
-                        (0, true) => "No private words found".into(),
-                        (0, false) => warning.into(),
-                        (1, true) => "Covered 1 private value.".into(),
-                        (1, false) => format!("Covered 1 private value. {warning}"),
-                        (_, true) => format!("Covered {covered} private values."),
-                        (_, false) => format!("Covered {covered} private values. {warning}"),
+                    s.notice = if covered == 0 {
+                        if warning.is_empty() { "No private words found".into() } else { warning.into() }
+                    } else {
+                        let values = if covered == 1 { "value" } else { "values" };
+                        let mut notice = format!("Covered {covered} private {values}.");
+                        if reply["incomplete"] == true {
+                            notice.push_str(" Incomplete reading.");
+                        } else if let Some(review) = reply["review"].as_array() {
+                            let places = if review.len() == 1 { "place" } else { "places" };
+                            notice.push_str(&format!(" Check {} {places}.", review.len()));
+                        }
+                        notice
                     };
                     e.select("")
                 } else if add {

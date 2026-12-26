@@ -851,7 +851,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | OAuth destinations | Access | Needs a separately approved provider account. No provider-specific success inferred from SXCU support. |
 | Commercial hosting | Access | Needs a separately approved provider account. No provider-specific success inferred from SXCU support. |
 | FTP | Ran | `uploader test ftp --file examples/code.png` returned a loopback receipt. Missing AllowInsecure was refused, a wrong password returned permission, and receipt deletion removed the upload. |
-| FTPS | Ran | `uploader test ftps --file examples/code.png` refused the untrusted loopback certificate and uploaded with the test CA. `remote list noauth` and `remote list noprot` stopped before login. Explicit and implicit FTPS both transferred 111499 bytes over TLS. |
+| FTPS | Ran | `uploader test ftps --file examples/code.png` refused the untrusted loopback certificate and uploaded with the test CA. `remote list explicitneed` and `remote list implicitneed` both returned a.png with TLS session reuse. Refused AUTH stopped before login. Refused PROT and plaintext data left no download. Both modes transferred 111499 bytes over TLS. |
 | S3 listing | Ran | `remote list s3` returned six entries across two signed loopback pages. The continuation token included +, / and =. |
 | Remote search | Ran | `remote list sftp --search CODE --sort size --desc --limit 1` found code.png. Search matched inside the current folder on all five servers. |
 | Sort controls | Ran | `remote list sftp Archive --sort name --offset 12 --limit 12` returned photos 13–16 of 16. Name, Kind and Size also sort in the window. |

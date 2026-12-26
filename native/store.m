@@ -279,261 +279,7 @@ static NSDictionary *FTPProfile(NSMutableDictionary *profile, NSDictionary *sour
   return @{@"spec":profile};
 }
 
-static NSDictionary *FTPListing(NSData *reply, NSDictionary *values) {
-  NSString *lines = [[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding];
-  if (!lines || [lines containsString:values[@"Password"]] || [lines containsString:ShatterEncode(values[@"Password"])])
-    return @{@"code":@"refused", @"error":@"Cannot display this FTP listing."};
-  return @{@"listing":lines};
-}
-
-@interface ShatterFTPS : NSObject <NSURLSessionStreamDelegate>
-@property(nonatomic) NSDictionary *input;
-@property(nonatomic) NSURLSession *session;
-@property(nonatomic) NSURLSessionStreamTask *control;
-@property(nonatomic) NSString *lastLine;
-@property(nonatomic) NSString *pending;
-@property(nonatomic) NSDictionary *failure;
-@property(nonatomic) NSTimeInterval deadline;
-@property(nonatomic) BOOL sent;
-@end
-
-@implementation ShatterFTPS
-- (void)URLSession:(NSURLSession *)session didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
- completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))finish {
-  SecTrustRef trust = challenge.protectionSpace.serverTrust;
-  NSString *ca = _input[@"ca"];
-  if (!trust || ![challenge.protectionSpace.authenticationMethod isEqual:NSURLAuthenticationMethodServerTrust]) {
-    finish(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
-    return;
-  }
-  if (!ca || ![_input[@"spec"][@"Host"] isEqual:@"127.0.0.1"]) {
-    if (SecTrustEvaluateWithError(trust, NULL)) finish(NSURLSessionAuthChallengePerformDefaultHandling, nil);
-    else finish(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
-    return;
-  }
-  NSString *pem = [NSString stringWithContentsOfFile:ca encoding:NSASCIIStringEncoding error:nil];
-  pem = [[pem stringByReplacingOccurrencesOfString:@"-----BEGIN CERTIFICATE-----" withString:@""]
-    stringByReplacingOccurrencesOfString:@"-----END CERTIFICATE-----" withString:@""];
-  NSData *der = pem ? [[NSData alloc] initWithBase64EncodedString:pem options:NSDataBase64DecodingIgnoreUnknownCharacters] : nil;
-  id anchor = der ? CFBridgingRelease(SecCertificateCreateWithData(NULL, (__bridge CFDataRef)der)) : nil;
-  id policy = CFBridgingRelease(SecPolicyCreateSSL(true, CFSTR("127.0.0.1")));
-  BOOL valid = anchor && SecTrustSetPolicies(trust, (__bridge CFTypeRef)policy) == errSecSuccess &&
-    SecTrustSetAnchorCertificates(trust, (__bridge CFArrayRef)@[anchor]) == errSecSuccess &&
-    SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess && SecTrustEvaluateWithError(trust, NULL);
-  if (valid) finish(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:trust]);
-  else finish(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
-}
-
-- (NSDictionary *)fail:(NSString *)code message:(NSString *)message {
-  if (!_failure) _failure = @{@"code":code, @"error":message};
-  if (!_sent) return _failure;
-  NSMutableDictionary *result = [_failure mutableCopy];
-  result[@"unconfirmed"] = @YES;
-  return result;
-}
-
-- (BOOL)ready {
-  if (ShatterTransferCancelled(_input[@"transfer"]) || ShatterFilmClientGone(_input))
-    [self fail:@"refused" message:@"The FTPS request was canceled."];
-  if (NSProcessInfo.processInfo.systemUptime >= _deadline)
-    [self fail:@"timeout" message:@"The FTPS request timed out."];
-  return !_failure;
-}
-
-- (BOOL)wait:(dispatch_semaphore_t)done {
-  while ([self ready]) {
-    if (!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))) return YES;
-  }
-  return NO;
-}
-
-- (BOOL)write:(NSData *)bytes to:(NSURLSessionStreamTask *)task {
-  if (![self ready]) return NO;
-  dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  __block BOOL ok = NO;
-  [task writeData:bytes timeout:10 completionHandler:^(NSError *error) {
-    ok = !error;
-    dispatch_semaphore_signal(done);
-  }];
-  if ([self wait:done] && ok) return YES;
-  [self fail:@"permission" message:task == _control ? @"FTPS could not verify or keep the TLS connection." : @"FTPS requires TLS on the data connection."];
-  return NO;
-}
-
-- (NSData *)read:(NSURLSessionStreamTask *)task end:(BOOL *)end {
-  if (![self ready]) return nil;
-  dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  __block NSData *bytes;
-  __block BOOL eof = NO;
-  [task readDataOfMinLength:1 maxLength:65536 timeout:(task == _control ? 0 : 10) completionHandler:^(NSData *data, BOOL closed, NSError *error) {
-    eof = closed;
-    if (!error) bytes = data ?: NSData.data;
-    dispatch_semaphore_signal(done);
-  }];
-  if (![self wait:done] || !bytes || (!bytes.length && !eof)) {
-    [self fail:@"permission" message:task == _control ? @"FTPS could not verify or keep the TLS connection." : @"FTPS requires TLS on the data connection."];
-    return nil;
-  }
-  *end = eof;
-  return bytes;
-}
-
-- (NSInteger)command:(NSString *)command {
-  if (command && ![self write:Bytes([command stringByAppendingString:@"\r\n"]) to:_control]) return 0;
-  NSString *text = _pending ?: @"";
-  _pending = nil;
-  while (text.length <= 65536) {
-    if (text.length >= 4) {
-      if ([text rangeOfString:@"^[1-5][0-9]{2}[ -]" options:NSRegularExpressionSearch].location != 0) break;
-      NSString *code = [text substringToIndex:3];
-      NSUInteger start = 0;
-      if ([text characterAtIndex:3] == '-') {
-        NSRange last = [text rangeOfString:[NSString stringWithFormat:@"\r\n%@ ",code]];
-        start = last.location == NSNotFound ? text.length : last.location + 2;
-      }
-      NSRange stop = [text rangeOfString:@"\r\n" options:0 range:NSMakeRange(start,text.length-start)];
-      if (stop.location != NSNotFound) {
-        _lastLine = [text substringWithRange:NSMakeRange(start,stop.location-start)];
-        if (NSMaxRange(stop) < text.length) {
-          if (code.integerValue != 125 && code.integerValue != 150) break;
-          _pending = [text substringFromIndex:NSMaxRange(stop)];
-        }
-        return code.integerValue;
-      }
-    }
-    BOOL end = NO;
-    NSData *chunk = [self read:_control end:&end];
-    if (!chunk || end) break;
-    text = [text stringByAppendingString:[[NSString alloc] initWithData:chunk encoding:NSISOLatin1StringEncoding]];
-  }
-  [self fail:@"permission" message:@"The FTPS server dropped TLS or sent an invalid reply."];
-  return 0;
-}
-
-- (NSInteger)passivePort {
-  NSInteger status = [self command:@"EPSV"];
-  if (status == 229) {
-    NSRange range = [_lastLine rangeOfString:@"\\(\\|\\|\\|[0-9]{1,5}\\|\\)" options:NSRegularExpressionSearch];
-    if (range.location != NSNotFound) return [_lastLine substringFromIndex:range.location+4].integerValue;
-  } else if (status >= 500 && [self command:@"PASV"] == 227) {
-    NSRange range = [_lastLine rangeOfString:@"\\(([0-9]{1,3},){5}[0-9]{1,3}\\)" options:NSRegularExpressionSearch];
-    if (range.location != NSNotFound) {
-      NSArray *parts = [[_lastLine substringWithRange:range] componentsSeparatedByString:@","];
-      NSInteger high = [parts[4] integerValue], low = [parts[5] integerValue];
-      if (high < 256 && low < 256) return high * 256 + low;
-    }
-  }
-  return 0;
-}
-
-- (NSDictionary *)transfer:(NSString *)path login:(NSDictionary *)login {
-  NSDictionary *spec = _input[@"spec"];
-  NSString *action = _input[@"action"], *file = _input[@"file"];
-  BOOL upload = [action isEqual:@"put"], list = [action isEqual:@"list"];
-  if ([self command:@"TYPE I"] != 200) return [self fail:@"failed" message:@"FTPS needs binary transfers."];
-  if (upload) {
-    NSString *folder = path.stringByDeletingLastPathComponent;
-    if ([self command:[@"CWD " stringByAppendingString:folder]] == 550) {
-      NSString *prefix = @"";
-      for (NSString *part in folder.pathComponents) {
-        if ([part isEqual:@"/"]) continue;
-        prefix = [prefix stringByAppendingFormat:@"/%@",part];
-        if ([self command:[@"CWD " stringByAppendingString:prefix]] == 550 &&
-            [self command:[@"MKD " stringByAppendingString:prefix]] / 100 != 2)
-          return [self fail:@"failed" message:@"Could not create the FTPS upload folder."];
-      }
-    }
-  }
-  NSUInteger limit = list ? 4194304 : 134217728;
-  long long expected = -1;
-  if (!upload && !list && [self command:[@"SIZE " stringByAppendingString:path]] == 213) {
-    expected = [_lastLine substringFromIndex:4].longLongValue;
-    if (expected > (long long)limit) return [self fail:@"refused" message:@"Choose a file up to 128 MB."];
-  }
-  NSInteger port = [self passivePort];
-  if (port < 1 || port > 65535) return [self fail:@"failed" message:@"The FTPS server did not offer a passive port."];
-  NSURLSessionStreamTask *data = [_session streamTaskWithHostName:spec[@"Host"] port:port];
-  [data resume];
-  [data startSecureConnection];
-  NSString *verb = list ? @"MLSD " : upload ? @"STOR " : @"RETR ";
-  NSInteger status = [self command:[verb stringByAppendingString:path]];
-  if (status != 125 && status != 150) return [self fail:@"failed" message:@"The FTPS server refused the transfer."];
-  NSMutableData *reply = NSMutableData.data;
-  if (upload) {
-    _sent = YES;
-    NSFileHandle *source = [NSFileHandle fileHandleForReadingAtPath:file];
-    NSUInteger total = 0;
-    while (YES) {
-      @autoreleasepool {
-        NSError *error = nil;
-        NSData *chunk = [source readDataUpToLength:65536 error:&error];
-        if (!source || error || total + chunk.length > limit) return [self fail:@"refused" message:@"Choose a readable file up to 128 MB."];
-        if (!chunk.length) break;
-        if (![self write:chunk to:data]) return [self fail:@"permission" message:@"FTPS requires TLS on the data connection."];
-        total += chunk.length;
-      }
-    }
-  } else {
-    BOOL end = NO;
-    while (!end) {
-      @autoreleasepool {
-        NSData *chunk = [self read:data end:&end];
-        if (!chunk) return [self fail:@"permission" message:@"FTPS requires TLS on the data connection."];
-        if (reply.length + chunk.length > limit) return [self fail:@"refused" message:@"The FTPS result is too large."];
-        [reply appendData:chunk];
-      }
-    }
-  }
-  [data closeWrite];
-  [data closeRead];
-  NSInteger final = [self command:nil];
-  if ((final != 226 && final != 250) || (expected >= 0 && (long long)reply.length != expected))
-    return [self fail:@"failed" message:@"The FTPS transfer did not finish."];
-  if (list) return FTPListing(reply, login);
-  if (!upload && ![reply writeToFile:file options:NSDataWritingWithoutOverwriting error:nil])
-    return [self fail:@"failed" message:@"Could not stage the FTPS file."];
-  return @{@"changed":@YES};
-}
-
-- (NSDictionary *)run:(NSDictionary *)input path:(NSString *)path root:(NSString *)root login:(NSDictionary *)login {
-  _input = input;
-  _deadline = NSProcessInfo.processInfo.systemUptime + [input[@"timeout"] doubleValue];
-  NSDictionary *spec = input[@"spec"];
-  NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-  config.connectionProxyDictionary = @{};
-  config.URLCredentialStorage = nil;
-  _session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
-  @try {
-    _control = [_session streamTaskWithHostName:spec[@"Host"] port:[spec[@"Port"] integerValue]];
-    BOOL upgrade = [spec[@"TLSMode"] isEqual:@"explicit"];
-    [_control resume];
-    if (!upgrade) [_control startSecureConnection];
-    if ([self command:nil] != 220) return [self fail:@"permission" message:@"The FTPS server refused the connection."];
-    if (upgrade) {
-      if ([self command:@"AUTH TLS"] != 234) return [self fail:@"permission" message:@"The server refused FTPS AUTH TLS. No login was sent."];
-      [_control startSecureConnection];
-    }
-    if ([self command:@"PBSZ 0"] != 200 || [self command:@"PROT P"] != 200)
-      return [self fail:@"permission" message:@"FTPS needs protected data (PROT P) before login. No login was sent."];
-    NSInteger status = [self command:[@"USER " stringByAppendingString:login[@"Username"]]];
-    if (status == 331) status = [self command:[@"PASS " stringByAppendingString:login[@"Password"]]];
-    if (status != 230) return [self fail:@"permission" message:@"The FTPS server refused the login."];
-    NSString *action = input[@"action"];
-    if ([action isEqual:@"rename"]) {
-      if ([self command:[@"RNFR " stringByAppendingString:path]] != 350 ||
-          [self command:[NSString stringWithFormat:@"RNTO %@/%@",root,input[@"target"]]] != 250)
-        return [self fail:@"conflict" message:@"The FTPS server refused the rename."];
-    } else if ([action isEqual:@"delete"] || [action isEqual:@"mkdir"]) {
-      NSString *verb = [action isEqual:@"delete"] ? @"DELE " : @"MKD ";
-      if ([self command:[verb stringByAppendingString:path]] / 100 != 2)
-        return [self fail:@"conflict" message:@"The FTPS server refused the file change."];
-    } else return [self transfer:path login:login];
-    return @{@"changed":@YES};
-  } @finally {
-    [_session invalidateAndCancel];
-  }
-}
-@end
+static NSDictionary *FTPCurl(NSDictionary *input, NSDictionary *values, NSArray *args, NSTimeInterval deadline, BOOL capped, ShatterError error);
 
 static NSDictionary *FTP(NSDictionary *input, ShatterError error) {
   NSDictionary *spec = input[@"spec"];
@@ -549,42 +295,58 @@ static NSDictionary *FTP(NSDictionary *input, ShatterError error) {
     return ShatterFail(error, @"usage", @"Check the FTP path.");
   }
   BOOL upload = [action isEqual:@"put"], list = [action isEqual:@"list"];
-  BOOL rename = [action isEqual:@"rename"] && [spec[@"NoOverwrite"] isEqual:@YES] && Plain(target) && ![target.pathComponents containsObject:@".."];
-  if (!list && !upload && !rename && ![action isEqual:@"get"] && ![action isEqual:@"mkdir"] && ![action isEqual:@"delete"])
-    return ShatterFail(error, @"refused", @"FTP rename needs a server that refuses replacement.");
-  if (upload) {
-    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
-    if (!file.isAbsolutePath || ![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize > 128*1024*1024)
-      return ShatterFail(error, @"refused", @"Choose a regular file up to 128 MB.");
-  }
-  if (!plain) return [[ShatterFTPS new] run:input path:path root:root login:values];
-  NSString *base = [NSString stringWithFormat:@"ftp://%@:%@/", host, spec[@"Port"]];
+  NSString *scheme = [spec[@"TLSMode"] isEqual:@"explicit"] ? @"ftp" : kind;
+  NSString *base = [NSString stringWithFormat:@"%@://%@:%@/", scheme, host, spec[@"Port"]];
   NSMutableArray *args = [@[@"-q", @"--silent", @"--config", @"-", @"--proxy", @"", @"--globoff", @"--ftp-skip-pasv-ip",
-    @"--max-time", [input[@"timeout"] stringValue], @"--max-filesize", list ? @"4194304" : @"134217728"] mutableCopy];
+    @"--max-filesize", list ? @"4194304" : @"134217728"] mutableCopy];
+  if (!plain) {
+    [args addObjectsFromArray:@[@"--ssl-reqd", @"--write-out", @"%{stderr}%{response_code} %{time_appconnect}"]];
+    if ([host isEqual:@"127.0.0.1"] && input[@"ca"]) [args addObjectsFromArray:@[@"--cacert", input[@"ca"]]];
+  }
   if (list) {
     if (![path hasSuffix:@"/"]) path = [path stringByAppendingString:@"/"];
     [args addObjectsFromArray:@[@"--request", @"MLSD"]];
   } else if (upload) {
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
+    if (!file.isAbsolutePath || ![attrs.fileType isEqual:NSFileTypeRegular] || attrs.fileSize > 128*1024*1024) {
+      return ShatterFail(error, @"refused", @"Choose a regular file up to 128 MB.");
+    }
     [args addObjectsFromArray:@[@"--ftp-create-dirs", @"--upload-file", file]];
   } else if (![action isEqual:@"get"]) {
     [args addObject:@"--head"];
-    if (rename) {
+    if ([action isEqual:@"rename"] && [spec[@"NoOverwrite"] isEqual:@YES] && Plain(target) && ![target.pathComponents containsObject:@".."]) {
       [args addObjectsFromArray:@[@"--quote", [@"RNFR " stringByAppendingString:path], @"--quote", [NSString stringWithFormat:@"RNTO %@/%@", root, target]]];
-    } else {
+    } else if ([action isEqual:@"mkdir"] || [action isEqual:@"delete"]) {
       NSString *verb = [action isEqual:@"mkdir"] ? @"MKD " : @"DELE ";
       [args addObjectsFromArray:@[@"--quote", [verb stringByAppendingString:path]]];
-    }
+    } else return ShatterFail(error, @"refused", @"FTP rename needs a server that refuses replacement.");
     path = @"/";
   }
   [args addObjectsFromArray:@[@"--url", [base stringByAppendingString:EncodePath(path)]]];
+  return FTPCurl(input, values, args, NSProcessInfo.processInfo.systemUptime + [input[@"timeout"] doubleValue], !plain, error);
+}
+
+static NSDictionary *FTPCurl(NSDictionary *input, NSDictionary *values, NSArray *args, NSTimeInterval deadline, BOOL capped, ShatterError error) {
+  NSString *action = input[@"action"], *file = input[@"file"];
+  BOOL upload = [action isEqual:@"put"], list = [action isEqual:@"list"];
+  NSDictionary *spec = input[@"spec"];
+  BOOL secure = [spec[@"Storage"] isEqual:@"ftps"], explicit = [spec[@"TLSMode"] isEqual:@"explicit"];
+  NSTimeInterval remaining = deadline - NSProcessInfo.processInfo.systemUptime;
+  if (remaining < 0.001) return ShatterFail(error, @"timeout", @"The FTP request timed out.");
+  if (ShatterTransferCancelled(input[@"transfer"]) || ShatterFilmClientGone(input))
+    return ShatterFail(error, @"refused", @"The FTP request was canceled.");
+  NSMutableArray *options = [args mutableCopy];
+  [options addObjectsFromArray:@[@"--max-time", [NSString stringWithFormat:@"%.3f",remaining]]];
+  if (capped) [options addObjectsFromArray:@[@"--tls-max", @"1.2"]];
   NSTask *task = [NSTask new];
   task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/curl"];
-  task.arguments = args;
+  task.arguments = options;
   task.environment = @{};
   NSPipe *config = NSPipe.pipe, *output = NSPipe.pipe;
   task.standardInput = config;
   task.standardOutput = output;
-  task.standardError = NSFileHandle.fileHandleWithNullDevice;
+  NSPipe *info = NSPipe.pipe;
+  task.standardError = info;
   NSString *login = [NSString stringWithFormat:@"%@:%@", values[@"Username"], values[@"Password"]];
   NSData *data = Bytes([NSString stringWithFormat:@"user = \"%@\"\n", [login stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]);
   if (![task launchAndReturnError:nil]) return ShatterFail(error, @"failed", @"Could not start system curl.");
@@ -596,7 +358,7 @@ static NSDictionary *FTP(NSDictionary *input, ShatterError error) {
     reply = [output.fileHandleForReading readDataToEndOfFileAndReturnError:nil];
     dispatch_semaphore_signal(ended);
   });
-  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + [input[@"timeout"] doubleValue] + 2;
+  NSTimeInterval until = deadline + 2;
   BOOL stopped = NO, late = NO;
   while (dispatch_semaphore_wait(ended, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))) {
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
@@ -619,6 +381,17 @@ static NSDictionary *FTP(NSDictionary *input, ShatterError error) {
   int status = late ? 28 : task.terminationStatus;
   if (!wrote || status != 0) {
     if (status == 67) return ShatterFail(error, @"permission", @"The FTP server refused the login.");
+    if (secure) {
+      NSString *metrics = [[NSString alloc] initWithData:[info.fileHandleForReading readDataToEndOfFile] encoding:NSASCIIStringEncoding];
+      BOOL beforeLogin = [metrics hasSuffix:@" 0.000000"];
+      if (status == 35 && capped && beforeLogin && (explicit ? [metrics hasPrefix:@"234 "] || [metrics hasPrefix:@"334 "] : [metrics hasPrefix:@"000 "]))
+        return FTPCurl(input, values, args, deadline, NO, error);
+      if (status == 60 || status == 77) return ShatterFail(error, @"permission", @"FTPS could not verify the server certificate.");
+      if (status == 64 && explicit && beforeLogin) return ShatterFail(error, @"permission", @"The FTPS server refused AUTH. No login was sent.");
+      if (status == 64) return ShatterFail(error, @"permission", @"The FTPS server refused PROT P for protected files.");
+      if (status == 35 && beforeLogin) return ShatterFail(error, @"permission", @"The FTPS TLS handshake failed before login.");
+      if (status == 35 || status == 13) return ShatterFail(error, @"permission", @"FTPS could not open a protected data connection.");
+    }
     if (status == 78) return ShatterFail(error, @"not-found", @"The FTP file was not found.");
     if (status == 63) return ShatterFail(error, @"refused", @"The FTP result is too large.");
     if (status == 21) return ShatterFail(error, @"conflict", @"The FTP server refused the file change.");
@@ -626,7 +399,11 @@ static NSDictionary *FTP(NSDictionary *input, ShatterError error) {
     if (upload && wrote && status != 6 && status != 7) return @{@"code":code, @"error":@"Check the FTP server before retrying.", @"unconfirmed":@YES};
     return ShatterFail(error, code, @"Check the FTP connection, folder and server permissions.");
   }
-  if (list) return FTPListing(reply, values);
+  if (list) {
+    NSString *lines = [[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding];
+    if (!lines || [lines containsString:values[@"Password"]] || [lines containsString:ShatterEncode(values[@"Password"])]) return ShatterFail(error, @"refused", @"Cannot display this FTP listing.");
+    return @{@"listing":lines};
+  }
   if ([action isEqual:@"get"] && ![reply writeToFile:file options:NSDataWritingWithoutOverwriting error:nil]) {
     return ShatterFail(error, @"failed", @"Could not stage the FTP file.");
   }

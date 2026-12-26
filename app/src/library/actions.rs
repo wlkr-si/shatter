@@ -179,6 +179,9 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
     bar
 }
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.library.viewer.is_some() {
+        return viewer::key(s, e, tx);
+    }
     let l = &mut s.library;
     if e.key == Key::Escape {
         tx.blur();

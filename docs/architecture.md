@@ -125,6 +125,8 @@ Conversions, rendered edits and effect output share one writer. ImageIO reports 
 
 `metadata strip FILE --out NEW` writes a new PNG or JPEG in the source format. It removes common photo tags and PNG descriptive chunks without decoding or recompressing the pixels. Orientation, color profiles and PNG transparency and animation are retained. For a flattened export from a capture edit, use `export`.
 
+`view FILE` finds the picture and its neighbors in filename order. It skips hidden files and symlinks. The command lists the folder of an explicitly chosen file with the caller’s access, then sends just the selected picture to the resident for `image.view.file`. The Library viewer uses this route for its fitted preview. Direct `image.view` requests use the resident’s file access.
+
 ## Backups
 
 `backup make FILE [--captures --originals|--flattened]` writes a tar archive with a versioned manifest and a digest for each file. `backup check FILE` validates the archive in a private staging directory. Restore checks paths, file types and the manifest before writing to the library. It rewrites capture and asset paths for the destination library. Before changing the library, restore writes a private journal with the identities of the incoming and live entries. Each replacement uses an atomic exchange. One final rename commits the restore and publishes replaced entries under `trash/backup-…`. After a process stop, startup rolls back an uncommitted restore or keeps the committed result before accepting requests or sweeping transfers. A file error triggers rollback. If rollback cannot finish, writes stay blocked until startup can complete recovery.

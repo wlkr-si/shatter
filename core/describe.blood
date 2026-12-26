@@ -111,6 +111,7 @@ pub fn commands() -> Vec<Command> {
         entry("compare LEFT RIGHT [--tolerance 0-255] [--skip X Y W H] [--view changes|mask|overlay|reveal|side] [--divider 0-100] [--out PNG] [--max PIXELS]", "image.compare", "Compare files or IDs by pixels, areas and words. Mask shows changes in white. Reveal takes a divider percentage, default 50. Repeat --skip to ignore boxes.", true),
         entry("split FILE|ID --folder NEW_DIR [--columns N] [--rows N]", "image.split", "Split into PNG tiles, two by two by default", true),
         entry("resize FILE|ID... --folder NEW_DIR [--pattern NAME] [--max PX | --width W --height H [--mode fit|fill|stretch] [--fill HEX]] [--format png|jpeg|webp] [--quality 0-100]", "image.resize", "Shrink to a maximum side or fit, center-crop or stretch to exact dimensions. JPEG defaults to white.", true),
+        entry("view FILE [--next|--previous] [--out PNG]", "image.view", "Browse pictures in filename order and optionally write a fitted PNG preview", true),
         entry("image formats", "image.formats", "List the picture formats this Mac can write", false),
         entry("image info PATH|ID", "image.info", "Read the oriented size, format and color profile", false),
         entry("image convert PATH|ID --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png]", "image.convert", "Export a fresh sRGB image without source metadata", true),

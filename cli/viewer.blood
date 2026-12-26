@@ -1,0 +1,26 @@
+namespace shatter.cli
+
+pub fn viewer_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() < 2 { return usage("Use view FILE [--next|--previous] [--out PNG].") }
+    let request = "{\"ask\":\"image.view.file\",\"path\":${shatter.quote(absolute(args[1]))},\"dry\":$dry}"
+    let direction = ""
+    let i: u64 = 2
+    while i < args.len() {
+        match args[i] {
+            "--next" | "--previous" if direction.is_empty() => {
+                direction = args[i][2..].clone()
+            }
+            "--out" if i + 1 < args.len() && shatter.field(request, "out").is_null() => {
+                i += 1
+                request = shatter.put_text(request, "out", absolute(args[i]))
+            }
+            _ => return usage("Use view FILE [--next|--previous] [--out PNG]."),
+        }
+        i += 1
+    }
+    if !direction.is_empty() { request = shatter.put_text(request, "direction", direction) }
+    let plan = shatter.engine.viewer_plan(request, true)
+    if !shatter.text(plan, "code").is_empty() { return plan }
+    let file = ask(shatter.put_text(request, "path", shatter.text(plan, "path")))
+    shatter.mark_outside("image.view", shatter.engine.viewer_reply(plan, file))
+}

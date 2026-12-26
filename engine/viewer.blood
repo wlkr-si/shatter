@@ -1,0 +1,77 @@
+namespace shatter.engine
+
+priv fn viewer_choice(request: str, picked: bool) -> str needs { World } fails { std.sys.IoError } {
+    let path = shatter.text(request, "path")
+    if !path.starts_with("/") || path.contains("\0") { return shatter.refuse("usage", "Give an absolute picture path.") }
+    let names = path.split("/")
+    let name = names[names.len() - 1]
+    let parent = std.path.parent(path) ?? "/"
+    let folder = std.sys.Fs.resolve(parent)?
+    let root = std.sys.Fs.resolve(home())?
+    if folder == root || folder.starts_with("$root/") {
+        return shatter.refuse("refused", "Open captures in the Library.")
+    }
+    if !picked && (shatter.guarded_path(folder) || shatter.guarded_path(parent)) {
+        return shatter.refuse("permission", "Choose the picture through shatter view.")
+    }
+    let direction = shatter.field(request, "direction").as_str() ?? "current"
+    if direction != "current" && direction != "next" && direction != "previous" {
+        return shatter.refuse("usage", "Choose current, next or previous.")
+    }
+    let formats: Vec<str> = ["png","jpg","jpeg","gif","webp","tiff","tif","heic","heif","avif","bmp","ico","icns"]
+    let pictures: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        if !(entry.kind is .File) || entry.name.starts_with(".") { continue }
+        let parts = entry.name.split(".")
+        if parts.len() < 2 || !formats.contains(std.text.lower(parts[parts.len() - 1])) { continue }
+        if pictures.len() == 8192 { return shatter.refuse("refused", "Choose a folder with at most 8192 pictures.") }
+        pictures.push("${std.text.lower(entry.name)}\0${entry.name}")
+    }
+    pictures.sort()
+    let index = for i in 0..pictures.len() {
+        if pictures[i].ends_with("\0$name") { break i }
+    } else { return shatter.refuse("not-found", "Choose a regular picture in this folder.") }
+    if direction == "next" && index + 1 == pictures.len() || direction == "previous" && index == 0 {
+        return shatter.refuse("not-found", "There is no $direction picture in this folder.")
+    }
+    let at = if direction == "next" { index + 1 } else if direction == "previous" { index - 1 } else { index }
+    let selected = pictures[at].split("\0")[1]
+    let source = if folder == "/" { "/$selected" } else { "$folder/$selected" }
+    "{\"path\":${shatter.quote(source)},\"name\":${shatter.quote(selected)},\"previous\":${at > 0},\"next\":${at + 1 < pictures.len()}}"
+}
+
+pub fn viewer_plan(request: str, picked: bool) -> str needs { World } {
+    try { viewer_choice(request, picked)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+pub fn viewer_file(request: str) -> str needs { World } {
+    let input = picture_request(request)
+    if !shatter.text(input, "code").is_empty() { return input }
+    let path = shatter.text(input, "path")
+    let check = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
+    if !shatter.text(check, "code").is_empty() { return check }
+    let out = shatter.text(request, "out")
+    if out.is_empty() { return check }
+    let problem = png_destination(out)
+    if !problem.is_empty() { return problem }
+    if shatter.flag(request, "dry") { return shatter.put(check, "dry", "true") }
+    let written = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"max\":1280,\"format\":\"png\",\"exclusive\":true}")
+    if !shatter.text(written, "code").is_empty() { return written }
+    shatter.put_text(shatter.put(check, "changed", "true"), "out", out)
+}
+
+pub fn viewer_reply(plan: str, file: str) -> str {
+    if !shatter.text(file, "code").is_empty() { return file.clone() }
+    let result = file.clone()
+    for field in ["path","name","previous","next"] {
+        result = shatter.put(result, field, shatter.field(plan, field).encode())
+    }
+    if shatter.field(result, "changed").is_null() { result = shatter.put(result, "changed", "false") }
+    result
+}
+
+pub fn viewer(request: str) -> str needs { World } {
+    let plan = viewer_plan(request, false)
+    if !shatter.text(plan, "code").is_empty() { return plan }
+    viewer_reply(plan, viewer_file(shatter.put_text(request, "path", shatter.text(plan, "path"))))
+}

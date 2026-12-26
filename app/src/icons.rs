@@ -104,6 +104,21 @@ pub static CROP: Icon = Icon {
     view: 24.,
     body: r#"<path d="M6 2v14a2 2 0 0 0 2 2h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M18 22V8a2 2 0 0 0-2-2H2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+pub static FOLDER: Icon = Icon {
+    name: "shatter-Folder",
+    view: 24.,
+    body: r#"<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+pub static CHEVRONLEFT: Icon = Icon {
+    name: "shatter-ChevronLeft",
+    view: 24.,
+    body: r#"<path d="m15 18-6-6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+pub static CHEVRONRIGHT: Icon = Icon {
+    name: "shatter-ChevronRight",
+    view: 24.,
+    body: r#"<path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 pub static CHEVRONUP: Icon = Icon {
     name: "shatter-ChevronUp",
     view: 24.,

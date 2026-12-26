@@ -1,4 +1,5 @@
 mod actions;
+mod viewer;
 use super::*;
 use chrono::{DateTime, Local};
 use line::{ask, field, rows};
@@ -83,6 +84,8 @@ impl Preview {
 }
 type Grid = Rc<Vec<(usize, usize, bool)>>;
 pub struct Library {
+    viewer: Option<viewer::Viewer>,
+    viewer_ticket: u64,
     pub denied: bool,
     shortcut: String,
     query: TextEdit,
@@ -119,6 +122,8 @@ impl Library {
     }
     pub fn new() -> Self {
         Self {
+            viewer: None,
+            viewer_ticket: 0,
             denied: false,
             shortcut: String::new(),
             query: TextEdit::new(""),
@@ -207,6 +212,7 @@ impl Library {
         tx.unclipped_flights();
     }
     pub fn leave_grid(&mut self) {
+        self.viewer = None;
         self.in_grid = false;
         self.submit_query = None;
         self.deferred = false;
@@ -950,6 +956,9 @@ fn permission(k: Look) -> El {
 }
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let l = &s.library;
+    if let Some(viewer) = &l.viewer {
+        return viewer::view(viewer, k);
+    }
     if l.large
         && let Some(pos) = l.position()
     {
@@ -971,7 +980,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
     }
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {
-        let body = col().w_full().grow(1.).center().pb(52.);
+        let body = col().w_full().grow(1.).center().pb(52.).gap(10.).child(viewer::button_open(k, false));
         return if l.denied {
             body.child(permission(k))
         } else if !l.shortcut.is_empty() {
@@ -1027,7 +1036,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     ));
     let mut page = col().key("library").grow(1.).min_h(0.).w_full();
     if k.scale > 1.35 && width < 1000. {
-        page = page.child(row().w_full().px(24.).h(56.).center_y().justify_between().child(heading).child(search));
+        page = page.child(row().w_full().px(24.).h(56.).center_y().justify_between().child(heading).child(row().gap(8.).center_y().child(viewer::button_open(k, true)).child(search)));
         let filter = filters(l, k, width);
         if l.choices.iter().any(|choices| choices.len() > 1) || !l.choices[2].is_empty() {
             page = page.child(row().px(24.).pb(8.).child(filter))
@@ -1041,7 +1050,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .center_y()
                 .justify_between()
                 .child(heading)
-                .child(row().gap(12.).center_y().child(filters(l, k, width)).child(search)),
+                .child(row().gap(12.).center_y().child(filters(l, k, width)).child(viewer::button_open(k, true)).child(search)),
         );
     }
     if l.denied {

@@ -453,8 +453,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Tile columns | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
 | Reading order | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
 | Odd-size grid | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
-| Full-screen folder viewer | Gap | Use history for imported captures. The default system viewer is separate. |
-| Adjacent file browsing | Gap | Use history for imported captures. The default system viewer is separate. |
+| Full-screen folder viewer | Gap | Library has Browse folder with a fitted preview. Full-screen mode remains open. |
+| Adjacent file browsing | Ran | `view FILE --next` and `--previous` followed filename order and skipped links, hidden files and non-pictures. The offscreen Library viewer moved both ways with arrows. |
 | Scroll to change picture | Gap | Use history for imported captures. The default system viewer is separate. |
 | Reset zoom on image change | Gap | Use history for imported captures. The default system viewer is separate. |
 

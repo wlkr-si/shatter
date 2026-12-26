@@ -436,9 +436,10 @@ priv fn edit_uploader(action: str, id: str, dry: bool) -> str needs { World } fa
     let source = if action == "uploader.restore" { trash.clone() } else { path.clone() }
     let target = if action == "uploader.restore" { path.clone() } else { trash.clone() }
     let changed = false
+    let previous = if action == "uploader.set" { active_uploader() } else { "" }
     if action == "uploader.set" {
-        if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused", "Choose a stored uploader.") }
-        changed = active_uploader() != id
+        if !id.is_empty() && !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused", "Choose a stored uploader.") }
+        changed = previous != id
         if changed && !dry {
             std.sys.Fs.write_atomic("${profile_dir()}/active.json", id)?
             size_change(["uploaders/active.json"])
@@ -453,7 +454,8 @@ priv fn edit_uploader(action: str, id: str, dry: bool) -> str needs { World } fa
             }
         } else if !std.sys.Fs.exists(target)? { return shatter.refuse("not-found", "No uploader has this ID.") }
     }
-    "{\"id\":${shatter.quote(id)},\"changed\":${changed && !dry},\"dry\":$dry}"
+    let result = "{\"id\":${shatter.quote(id)},\"changed\":${changed && !dry},\"dry\":$dry}"
+    if action == "uploader.set" { shatter.put_text(result, "previous", previous) } else { result }
 }
 
 priv fn same_reach(request: str, link: str) -> bool {
@@ -887,7 +889,8 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
         id = upload_route(if ext == "jpeg" { "jpg" } else { ext }, active_uploader())
         if id.is_empty() { return shatter.refuse("not-found", "Choose an uploader with uploader set ID.") }
     }
-    if !share_id_valid(id) { return shatter.refuse("usage", "Use a valid uploader or upload ID.") }
+    let clear = action == "uploader.set" && shatter.field(request, "id").as_str() == .Some("")
+    if !clear && !share_id_valid(id) { return shatter.refuse("usage", "Use a valid uploader or upload ID.") }
     match action {
         "uploader.import" => store_uploader(id, request)?,
         "uploader.export" | "uploader.inputs" => profile_output(id,request)?,

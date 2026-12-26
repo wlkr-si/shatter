@@ -1,6 +1,7 @@
 use super::*;
 use line::{ask, field, rows};
 use rune::el;
+use std::collections::BTreeSet;
 use ui::{control, glyph};
 
 #[derive(Default)]
@@ -10,6 +11,7 @@ pub struct Settings {
     errors: BTreeMap<usize, String>,
     options: Directory,
     undo: Option<(usize, Value)>,
+    writing: BTreeSet<usize>,
     choices: Option<usize>,
     workflows: Vec<Value>,
     profiles: Vec<Value>,
@@ -203,69 +205,93 @@ impl Window {
         let value = match item.kind.as_str() {
             "boolean" => json!(item.value != true),
             "string" => json!(item.edit.text),
-            _ => match special_value(&key, &item.edit.text).or_else(|| serde_json::from_str(&item.edit.text).ok()) {
+            "integer" | "number" => match numeric_value(&key, &item.kind, &item.edit.text) {
                 Some(value) => value,
                 None => {
                     self.settings.errors.insert(index, "Enter a number.".into());
                     return;
                 }
             },
+            _ => match serde_json::from_str(&item.edit.text) {
+                Ok(value) => value,
+                Err(_) => {
+                    self.settings.errors.insert(index, "Enter a valid value.".into());
+                    return;
+                }
+            },
         };
-        self.write_setting(index, value, tx)
+        self.write_setting(index, value, false, tx)
     }
 
     pub(super) fn undo_setting(&mut self, tx: &mut Tx) {
         if let Some((index, previous)) = self.settings.undo.clone() {
             if index == self.settings.fields.len() {
                 if let Some(id) = previous.as_str() {
-                    self.choose_uploader(id.to_owned());
+                    self.choose_uploader(id.to_owned(), true);
                 }
             } else {
-                self.write_setting(index, previous, tx);
+                self.write_setting(index, previous, true, tx);
             }
         }
     }
 
-    fn choose_uploader(&mut self, id: String) {
+    fn choose_uploader(&mut self, id: String, undo: bool) {
+        let index = self.settings.fields.len();
+        if !self.settings.writing.insert(index) {
+            return;
+        }
         self.run(
             move || Ok(ask(json!({"ask":"uploader.set","id":id}))),
-            |s, result| {
-                let i = s.settings.fields.len();
+            move |s, result| {
+                s.settings.writing.remove(&index);
                 match result {
                     Ok(reply) => {
-                        s.settings.errors.remove(&i);
-                        let id = field(&reply, "id");
-                        if id != s.settings.active {
-                            let previous = std::mem::replace(&mut s.settings.active, id.to_owned());
-                            s.settings.undo = if previous.is_empty() || s.settings.undo.as_ref().is_some_and(|(j, v)| *j == i && *v == id) {
-                                None
-                            } else {
-                                Some((i, json!(previous)))
-                            };
+                        s.settings.errors.remove(&index);
+                        s.settings.active = field(&reply, "id").into();
+                        if undo {
+                            s.settings.undo = None;
+                        } else if reply["changed"] == true {
+                            s.settings.undo = Some((index, reply["previous"].clone()));
                         }
                     }
                     Err(why) => {
-                        s.settings.errors.insert(i, why);
+                        s.settings.errors.insert(index, why);
                     }
                 }
             },
         )
     }
 
-    fn write_setting(&mut self, index: usize, value: Value, tx: &mut Tx) {
+    fn write_setting(&mut self, index: usize, value: Value, undo: bool, tx: &mut Tx) {
         let Some(item) = self.settings.fields.get(index) else { return };
+        if !self.settings.writing.insert(index) {
+            return;
+        }
         let key = item.key.clone();
         let requested = key.clone();
-        let previous = item.value.clone();
+        let expected = item.value.clone();
         let edit = item.edit.text.clone();
         tx.blur();
         self.settings.folder = None;
         self.run(
-            move || Ok(ask(json!({"ask":"settings.set","key":key,"value":value,"if_value":previous}))),
-            move |s, result| {
+            move || {
+                let result = (|| {
+                    let previous = if undo { ask(json!({"ask":"settings.get","key":key}))?["value"].clone() } else { expected };
+                    ask(json!({"ask":"settings.set","key":key,"value":value,"if_value":previous}))
+                })();
+                let current = result.is_err().then(|| ask(json!({"ask":"settings.get","key":key})).ok()).flatten();
+                Ok((result, current))
+            },
+            move |s, (result, current)| {
+                s.settings.writing.remove(&index);
+                let Some(item) = s.settings.fields.get_mut(index).filter(|item| item.key == requested) else { return };
                 let reply = match result {
                     Ok(v) => v,
                     Err(why) => {
+                        if let Some(current) = current {
+                            item.value = current["value"].clone();
+                            ui::appearance_setting(&requested, &item.value);
+                        }
                         s.settings.errors.insert(index, why);
                         return;
                     }
@@ -274,24 +300,20 @@ impl Window {
                 if let Some(actions) = reply["sound_actions"].as_array() {
                     s.settings.sound_actions = actions.clone();
                 }
-                if let Some(item) = s.settings.fields.get_mut(index)
-                    && item.key == requested
-                {
-                    if requested.starts_with("hotkey_") && item.value != reply["value"] {
-                        item.cleared = (reply["value"] == "").then(|| display(&item.value));
-                    }
-                    if item.value != reply["value"] {
-                        s.settings.undo = if s.settings.undo.as_ref().is_some_and(|(i, v)| *i == index && *v == reply["value"]) {
-                            None
-                        } else {
-                            Some((index, item.value.clone()))
-                        };
-                    }
-                    item.value = reply["value"].clone();
-                    ui::appearance_setting(&requested, &item.value);
-                    if item.edit.text == edit {
-                        item.edit = TextEdit::new(setting_text(&item.key, &item.value));
-                    }
+                let previous = &reply["previous"];
+                let next = &reply["value"];
+                if undo {
+                    s.settings.undo = None;
+                } else if previous != next {
+                    s.settings.undo = Some((index, previous.clone()));
+                }
+                if requested.starts_with("hotkey_") && previous != next {
+                    item.cleared = (next == "").then(|| display(previous));
+                }
+                item.value = next.clone();
+                ui::appearance_setting(&requested, &item.value);
+                if item.edit.text == edit {
+                    item.edit = TextEdit::new(setting_text(&item.key, &item.value));
                 }
             },
         )
@@ -440,8 +462,20 @@ fn setting_text(key: &str, value: &Value) -> String {
         .map_or_else(|| display(value), |(_, _, title)| (*title).into())
 }
 
-fn special_value(key: &str, text: &str) -> Option<Value> {
-    FRIENDLY_NUMBERS.iter().find(|(name, _, title)| *name == key && title.eq_ignore_ascii_case(text.trim())).map(|(_, number, _)| json!(number))
+fn numeric_value(key: &str, kind: &str, text: &str) -> Option<Value> {
+    let text = text.trim();
+    if let Some((_, number, _)) = FRIENDLY_NUMBERS.iter().find(|(name, _, title)| *name == key && title.eq_ignore_ascii_case(text)) {
+        return Some(json!(number));
+    }
+    let normalized = text.replace(',', ".");
+    if kind == "integer" {
+        let whole = match normalized.split_once('.') {
+            Some((whole, fraction)) if !fraction.is_empty() && fraction.bytes().all(|byte| byte == b'0') => whole,
+            _ => &normalized,
+        };
+        return whole.parse::<i64>().ok().map(|value| json!(value));
+    }
+    normalized.parse::<f64>().ok().filter(|value| value.is_finite()).map(|value| json!(value))
 }
 
 pub(super) fn refresh_values(s: &mut Window, reply: &Value) {
@@ -511,7 +545,7 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
             control(k, &format!("choose-{key}-{name}"), title, move |s, tx| {
                 s.settings.choices = None;
                 if profile {
-                    s.choose_uploader(value.clone())
+                    s.choose_uploader(value.clone(), false)
                 } else {
                     s.settings.fields[i].edit = TextEdit::new(value.clone());
                     s.save_setting(i, tx)
@@ -1057,7 +1091,7 @@ fn accent_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|setting| &mut setting.edit))
         .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx))
         .on_focus_change(move |s: &mut Window, focus, tx| {
-            if !focus && s.page == "Settings" && s.settings.fields.get(i).is_some_and(|v| v.edit.text != setting_text(&v.key, &v.value)) {
+            if !focus && s.page == "Settings" && !s.settings.errors.contains_key(&i) && s.settings.fields.get(i).is_some_and(|v| v.edit.text != setting_text(&v.key, &v.value)) {
                 s.save_setting(i, tx)
             }
         });
@@ -1219,7 +1253,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))
             .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx))
             .on_focus_change(move |s: &mut Window, focus, tx| {
-                if !focus && s.page == "Settings" && s.settings.fields.get(i).is_some_and(|v| v.edit.text != setting_text(&v.key, &v.value)) {
+                if !focus && s.page == "Settings" && !s.settings.errors.contains_key(&i) && s.settings.fields.get(i).is_some_and(|v| v.edit.text != setting_text(&v.key, &v.value)) {
                     s.save_setting(i, tx)
                 }
             });

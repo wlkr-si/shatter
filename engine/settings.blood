@@ -128,7 +128,11 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
             row = shatter.put(row, "sound_actions", cue_actions(current).encode())
         }
         if name == "settings.get" { return row }
-        if name == "settings.set" { return shatter.put(shatter.put(row, "changed", "${changed && !dry}"), "dry", "$dry") }
+        if name == "settings.set" {
+            let previous = if def.key.starts_with("hotkey_") { shatter.field(shortcuts, def.key[7..def.key.len()]) } else { effective_setting(def, stored) }
+            row = shatter.put(row, "previous", previous.encode())
+            return shatter.put(shatter.put(row, "changed", "${changed && !dry}"), "dry", "$dry")
+        }
         rows.push(std.json.decode<std.json.Value>(row) ?? .Null)
     }
     if name == "settings.get" { return shatter.refuse("usage", "Unknown setting. Run shatter settings list.") }

@@ -12,7 +12,7 @@ pub struct Workflows {
     catalog: Vec<Value>,
     draft: Option<Draft>,
     confirm: Option<String>,
-    allow: Option<String>,
+    allow: Option<Value>,
     runs: Vec<Value>,
     tracking: Option<String>,
     reading: Option<String>,
@@ -341,8 +341,8 @@ impl Window {
                 s.workflows.list = list;
                 s.workflows.catalog = commands;
                 s.workflows.show_runs(runs, s.cache.as_ref());
-                if s.workflows.list.len() <= PAGE_SIZE || s.workflows.directory.start >= s.workflows.matches().len() {
-                    s.workflows.directory = Directory::default();
+                if s.workflows.directory.start >= s.workflows.matches().len() {
+                    s.workflows.directory.start = 0;
                 }
                 s.workflow_page()
             },
@@ -885,13 +885,14 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let matches = w.matches();
     if w.list.is_empty() {
         list = list.child(k.label(if s.pending > 0 { "Loading workflows…" } else { "No workflows" }, k.soft, 14., 400.).role("status"))
-    } else if w.list.len() > PAGE_SIZE {
+    }
+    if w.list.len() > PAGE_SIZE || !w.directory.query.text.is_empty() {
         list = list.child(w.directory.toolbar(k, "workflows", matches.len(), |s| &mut s.workflows.directory, Window::workflow_page));
     }
     for index in matches.into_iter().skip(w.directory.start).take(PAGE_SIZE) {
         let entry = &w.list[index];
         let title = field(entry, "name");
-        let (run, allow) = (title.to_owned(), title.to_owned());
+        let run = title.to_owned();
         let doc = &entry["workflow"];
         let steps = doc["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
         let summary = if doc.is_object() {
@@ -936,15 +937,17 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                     ),
             );
         } else {
+            let edit = title.to_owned();
             item = item.child(button(k, &format!("edit-{title}"), "Edit", false, move |s, _| {
-                if let Some(entry) = s.workflows.list.get(index).filter(|v| v["workflow"].is_object()) {
+                if let Some(entry) = s.workflows.list.iter().find(|v| v["name"] == edit && v["workflow"].is_object()) {
                     s.workflows.draft = Some(Draft::new(entry.clone(), &s.workflows.catalog));
                 }
             }));
             if allowed {
                 item = item.child(button(k, &format!("run-{title}"), "Run…", false, move |s, _| s.workflows.confirm = Some(run.clone())))
             } else {
-                item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, _| s.workflows.allow = Some(allow.clone())))
+                let grant = entry.clone();
+                item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, _| s.workflows.allow = Some(grant.clone())))
             }
         }
         list = list.child(item);
@@ -963,13 +966,14 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             let failure = if run["state"] == "timeout" { "timed out" } else { "failed" };
             list = list.child(k.label(&format!("Last run {failure} at step {}", run["step"]), k.danger, 13., 500.).role("status"));
         }
-        if w.allow.as_deref() == Some(title) {
-            let grant = entry.clone();
+        if let Some(grant) = w.allow.as_ref().filter(|grant| grant["name"] == title) {
+            let grant = grant.clone();
+            let reviewed = grant["workflow"]["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
             let mut review = col().w_full().gap(8.).padding(12.).fill(k.mat).radius(6.);
-            if program {
+            if reviewed.iter().any(|step| step["ask"] == "program") {
                 review = review.child(k.label("Programs can use Shatter’s screen recording permission.", k.danger, 13., 500.))
             }
-            for step in steps {
+            for step in reviewed {
                 review = review.child(k.label(&step.to_string(), k.ink, 13., 400.).wrap_anywhere())
             }
             list = list.child(review.child(

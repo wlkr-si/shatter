@@ -260,7 +260,7 @@ pub(super) fn menu(k: Look, id: &str) -> El {
                             }
                             s.uploaders.profile = Some(p)
                         } else {
-                            s.uploaders.draft = Some((TextEdit::new(""), TextEdit::new(source)))
+                            s.uploaders.draft = Some((TextEdit::new(""), TextEdit::new(source).secure()))
                         }
                     },
                 )

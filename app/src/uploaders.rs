@@ -122,10 +122,8 @@ impl Window {
             },
             |s, (profiles, recent, records)| {
                 s.uploaders.profiles = rows(&profiles, "items").into_iter().filter_map(|p| p.as_str().map(str::to_owned)).collect();
-                if s.uploaders.profiles.len() <= PAGE_SIZE
-                    || s.uploaders.directory.start >= s.uploaders.directory.matches(s.uploaders.profiles.iter().map(String::as_str)).len()
-                {
-                    s.uploaders.directory = Directory::default();
+                if s.uploaders.directory.start >= s.uploaders.directory.matches(s.uploaders.profiles.iter().map(String::as_str)).len() {
+                    s.uploaders.directory.start = 0;
                 }
                 s.uploaders.stores = profiles["remote"].clone();
                 s.uploaders.active = field(&profiles, "active").into();
@@ -265,7 +263,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         }),
     ));
     let matches = u.directory.matches(u.profiles.iter().map(String::as_str));
-    if u.profiles.len() > PAGE_SIZE {
+    if u.profiles.len() > PAGE_SIZE || !u.directory.query.text.is_empty() {
         list = list.child(u.directory.toolbar(
             k,
             "uploaders",
@@ -811,26 +809,21 @@ fn public_value(key: &str, value: &str) -> bool {
                     matches!(scheme, "http" | "https") && !rest.contains(['@', '?', '#', '%', '{']) && !rest.trim_end_matches('/').contains('/')
                 })
         }
-        "Data" | "RequestBody" => false,
-        _ => {
-            let name: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
-            let sensitive = ["username", "auth", "key", "token", "secret", "pass", "pwd", "credential", "cookie", "sig", "session", "webhook", "pin"];
-            let lower = value.trim().to_ascii_lowercase();
-            !sensitive.iter().any(|word| name.contains(word))
-                && !key.contains('%')
-                && !["basic ", "bearer ", "token ", "inputbox", "prompt", "base64:"].iter().any(|word| lower.contains(word))
-                && !(value.len() >= 24 && value.bytes().any(|b| b.is_ascii_digit()))
-        }
+        "Body" => matches!(value, "None" | "Binary" | "MultipartFormData" | "FormURLEncoded" | "JSON" | "XML"),
+        "RequestMethod" => matches!(value, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD"),
+        "Storage" => matches!(value, "folder" | "sftp" | "ftp" | "ftps" | "s3" | "webdav"),
+        _ => false,
     }
 }
 
 fn draft_view(k: Look, width: f32, name: &TextEdit, source: &TextEdit) -> El {
     let mut view = source.clone().secure().revealed(true);
-    if !source.is_revealed() {
+    let reveal = source.is_revealed() && !rune::is_headless();
+    if !reveal {
         view.replace_text(mask_source(&source.text));
         view.set_selection(source.anchor, source.focus);
     }
-    let (key, label) = if source.is_revealed() { ("hide-sxcu", "Hide credentials") } else { ("reveal-sxcu", "Show credentials") };
+    let (key, label) = if reveal { ("hide-sxcu", "Hide credentials") } else { ("reveal-sxcu", "Show credentials") };
     let actions = row()
         .center_y()
         .gap(8.)
@@ -840,7 +833,7 @@ fn draft_view(k: Look, width: f32, name: &TextEdit, source: &TextEdit) -> El {
                 source.set_secure(true);
                 source.set_revealed(!source.is_revealed());
             }
-        }))
+        }).disabled(rune::is_headless()))
         .child(button(k, "format-sxcu", "Format", false, |s, _| {
             s.uploaders.hide_credentials();
             let Some((_, source)) = &s.uploaders.draft else { return };

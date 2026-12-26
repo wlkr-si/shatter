@@ -88,7 +88,8 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     if !cached && std.sys.Fs.exists(out)? { return shatter.refuse("conflict","Choose a new output file.") }
     let limit = shatter.field(request,"max_bytes")
     let bytes = limit.as_u64() ?? 0
-    let bitrate: u64 = 0
+    let bitrate = shatter.field(request,"bitrate").as_u64() ?? 0
+    if bitrate > 0 && !limit.is_null() { return shatter.refuse("usage","Choose a target bitrate or a file size limit.") }
     if !limit.is_null() {
         let sound: f64 = if audio && plan.volume > 0.0 { 104000.0 } else { 0.0 }
         let rate = (bytes.to_f64()-8192.0)*7.2/plan.duration-sound
@@ -96,13 +97,14 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
         bitrate = if rate > 100000000.0 { 100000000 } else { rate.to_u64() }
     }
     let edited = !doc.marks.is_empty()
-    let details = "\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(out)},\"edited\":$edited,\"revision\":$revision"
+    let details = "\"target_bitrate\":$bitrate,\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(out)},\"edited\":$edited,\"revision\":$revision"
     if dry { return "{\"changed\":false,\"dry\":true,\"duration\":${plan.duration},$details,\"edit\":${std.json.encode(doc)}}" }
     let stage = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}.mp4"
     defer { std.sys.Fs.remove(stage) ?? () }
     let paths = "\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)}"
     let result = if !edited && shatter.text(request,"ask") != "video.render" {
-        shatter.native.call("video.trim","{$paths,\"client\":$client}")
+        let keep = shatter.text(request,"ask") == "record.export"
+        shatter.native.call("video.trim","{$paths,\"client\":$client,\"keep_encoding\":$keep}")
     } else {
         film_draw("film.render",item,doc,plan,source,stage,bitrate,client)
     }
@@ -119,6 +121,7 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     reply = shatter.put_text(reply,"id",item.id)
     reply = shatter.put(reply,"revision","$revision")
     reply = shatter.put(reply,"edited","$edited")
+    if bitrate > 0 { reply = shatter.put(reply,"target_bitrate","$bitrate") }
     shatter.put(reply,"changed","true")
 }
 
@@ -216,7 +219,7 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
     if op == "video.render" {
         let out = shatter.text(request,"out")
         if !std.text.lower(out).ends_with(".mp4") { return shatter.refuse("usage","Give a new --out FILE.mp4.") }
-        for key in ["out","path","width","mute","max_duration","max_bytes"] { allowed.push(key.clone()) }
+        for key in ["out","path","width","mute","max_duration","max_bytes","bitrate"] { allowed.push(key.clone()) }
     } else {
         allowed.push("action")
         match action {
@@ -236,6 +239,7 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
             let valid = match key {
                 "zooms" | "mute" | "dry" => values[i].is_bool(),
                 "id" | "path" | "out" | "preset" | "idle" | "mark_id" => !(values[i].as_str() ?? "").is_empty(),
+                "bitrate" => valid_bitrate(values[i]),
                 "width" | "max_bytes" | "if_revision" => values[i].as_u64().is_some(),
                 "max_duration" => values[i].as_f64().is_some(),
                 "mark" => values[i].is_object(),

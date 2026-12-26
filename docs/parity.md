@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 623 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 624 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 255 | A useful behavior or option is missing or incomplete. |
+| Gap | 254 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -643,7 +643,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | MKV | Gap | No matching encoder choice in `describe video`. |
 | AVI | Gap | No matching encoder choice in `describe video`. |
 | Manual GPU selection | Gap | No matching encoder choice in `describe video`. |
-| Target bitrate | Gap | No matching encoder choice in `describe video`. |
+| Target bitrate | Ran | `video sample --bitrate 96000` and `--bitrate 2000000` produced 109499 and 1767981 bps at 640 × 360. `video render --bitrate 180000` gave 184691 bps. `record start --sample --codec hevc --bitrate 260000 --out FILE.mp4` preserved the encoded HEVC stream. Targets are averages. |
 | HDR tone-mapping control | Gap | No matching encoder choice in `describe video`. |
 | FFmpeg arguments | Gap | No matching encoder choice in `describe video`. |
 | Lossless trim selector | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |

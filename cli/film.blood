@@ -41,7 +41,7 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
         match key {
             "preset" | "idle" => { request = shatter.put_text(request,key,value) }
             "out" => { request = shatter.put_text(request,"out",absolute(value)) }
-            "if_revision" | "max_bytes" | "max_duration" | "width" if !edit || key == "if_revision" => {
+            "if_revision" | "max_bytes" | "bitrate" | "max_duration" | "width" if !edit || key == "if_revision" => {
                 if !shatter.parse_json(value).is_number() { return usage("Give $option a number.") }
                 request = shatter.put(request,key,value)
             }

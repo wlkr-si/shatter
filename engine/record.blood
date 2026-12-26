@@ -1,5 +1,10 @@
 namespace shatter.engine
 
+priv fn valid_bitrate(value: std.json.Value) -> bool {
+    let rate = value.as_u64() ?? 0
+    rate >= 32000 && rate <= 100000000
+}
+
 priv fn media_options(request: str, allowed: Vec<str>) -> str {
     if (std.json.decode<std.json.Value>(request) ?? .Null) is .Object { keys, values } {
         for i in 0..keys.len() {
@@ -14,6 +19,7 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "pointer" | "clicks" | "controls" | "front" | "system_audio" | "microphone" => value.is_bool(),
                 "x" | "y" => value.as_i64().is_some(),
                 "display" | "window" => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 4294967295,
+                "bitrate" => valid_bitrate(value),
                 "codec" => (value.as_str() ?? "") == "h264" || (value.as_str() ?? "") == "hevc",
                 "quality" => (value.as_f64() ?? -1.0) >= 0.0 && (value.as_f64() ?? 101.0) <= 100.0,
                 "lossless" | "shadow" | "header" | "no_times" | "random" => value.is_bool(),
@@ -125,7 +131,7 @@ pub fn video(request: str) -> str needs { World } {
     }
     let options: Vec<str> = match op {
         "video.info" => ["path"],
-        "video.sample" => ["out", "fps", "duration", "codec"],
+        "video.sample" => ["out", "fps", "duration", "codec", "bitrate"],
         "video.frame" => ["path", "out", "width", "at", "quality", "index"],
         "video.sheet" => ["path", "out", "width", "columns", "rows", "quality", "margin", "gap", "border", "shadow", "header", "no_times", "random", "seed"],
         "video.trim" => ["path", "out", "from", "to", "first", "last", "crop", "width", "height"],
@@ -176,7 +182,7 @@ pub fn video(request: str) -> str needs { World } {
 }
 
 priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs { World } {
-    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
+    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "bitrate", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let sample = shatter.text(request, "source") == "sample"
     let sound = shatter.flag(request, "system_audio") || shatter.flag(request, "microphone")
@@ -191,6 +197,7 @@ priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs {
         return shatter.refuse("usage", "Choose a display, window, area or silent sample.")
     }
     let gif = shatter.text(request, "format") == "gif"
+    if gif && !shatter.field(request, "bitrate").is_null() { return shatter.refuse("usage", "Choose a target bitrate for MP4 only.") }
     if gif && sound { return shatter.refuse("usage", "Record an MP4 for audio.") }
     if !gif && (!shatter.field(request, "colors").is_null() || !shatter.field(request, "palette").is_null() || !shatter.field(request, "dither").is_null()) {
         return shatter.refuse("usage", "Use --gif with --palette, --colors or --dither.")

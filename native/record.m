@@ -80,7 +80,7 @@ static NSDictionary *Info(AVURLAsset *movie) {
   [movie.URL getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
   return @{@"path":movie.URL.path, @"w":@(lround(fabs(size.width))), @"h":@(lround(fabs(size.height))),
            @"duration":@(CMTimeGetSeconds(movie.duration)), @"fps":@(video.nominalFrameRate),
-           @"audio_tracks":@(audio), @"codec":codec ?: @"unknown", @"bytes":bytes ?: @0};
+           @"bitrate":@(llround(MAX(0,video.estimatedDataRate))), @"audio_tracks":@(audio), @"codec":codec ?: @"unknown", @"bytes":bytes ?: @0};
 }
 
 @interface ShatterGIF : NSObject
@@ -290,11 +290,12 @@ static NSDictionary *Trim(NSDictionary *input, ShatterError error) {
   double start = [input[@"from"] doubleValue], duration = CMTimeGetSeconds(movie.duration);
   double end = input[@"to"] ? [input[@"to"] doubleValue] : duration;
   if (!(0 <= start && start < end && end <= duration)) return ShatterFail(error, @"usage", @"Choose start and end times inside the video, in seconds.");
-  AVAssetExportSession *session = [AVAssetExportSession exportSessionWithAsset:movie presetName:AVAssetExportPresetHighestQuality];
+  BOOL whole = [input[@"keep_encoding"] boolValue] && !input[@"from"] && !input[@"to"];
+  AVAssetExportSession *session = [AVAssetExportSession exportSessionWithAsset:movie presetName:whole ? AVAssetExportPresetPassthrough : AVAssetExportPresetHighestQuality];
   if (![session.supportedFileTypes containsObject:AVFileTypeMPEG4]) return ShatterFail(error, @"refused", @"This video cannot be exported to MP4.");
   session.outputURL = out;
   session.outputFileType = AVFileTypeMPEG4;
-  session.timeRange = CMTimeRangeFromTimeToTime(Seconds(start), Seconds(end));
+  if (!whole) session.timeRange = CMTimeRangeFromTimeToTime(Seconds(start), Seconds(end));
   AVMutableMetadataItem *tool = [AVMutableMetadataItem metadataItem];
   tool.identifier = AVMetadataCommonIdentifierSoftware;
   tool.value = @"Shatter";
@@ -511,11 +512,13 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
   _file = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:&cause];
   if (!_file) { *error = cause; return NO; }
   _file.movieFragmentInterval = CMTimeMake(1, 1);
+  NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps), AVVideoMaxKeyFrameIntervalKey:@(fps),
+    AVVideoAllowFrameReorderingKey:@NO} mutableCopy];
+  if (options[@"bitrate"]) compression[AVVideoAverageBitRateKey] = options[@"bitrate"];
   NSDictionary *settings = @{AVVideoCodecKey:hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
     AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
       AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2},
-    AVVideoWidthKey:@(w), AVVideoHeightKey:@(h), AVVideoCompressionPropertiesKey:@{
-      AVVideoExpectedSourceFrameRateKey:@(fps), AVVideoMaxKeyFrameIntervalKey:@(fps), AVVideoAllowFrameReorderingKey:@NO}};
+    AVVideoWidthKey:@(w), AVVideoHeightKey:@(h), AVVideoCompressionPropertiesKey:compression};
   _video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
   _video.expectsMediaDataInRealTime = live;
   _pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:_video

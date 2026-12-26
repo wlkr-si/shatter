@@ -111,7 +111,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 request = area_arguments(request, args, i, false) ?? { return usage("Use --area X Y W H in display points.") }
                 i += 4
             }
-            "--colors" | "--palette" | "--dither" | "--countdown" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
+            "--colors" | "--palette" | "--dither" | "--countdown" | "--bitrate" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
                 if i >= args.len() { return usage("Give a value after $option.") }
                 let value = args[i].clone()
                 let key = option[2..].clone().replace("-", "_")
@@ -176,6 +176,10 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
             if id.is_empty() { return shatter.refuse("not-running", "The recording stopped before there was a video to export.") }
             let saved = save_recording(id, out, false)
             if !shatter.text(saved, "code").is_empty() { return shatter.put_text(saved, "id", id) }
+            for key in ["w", "h", "duration", "fps", "codec", "bytes", "bitrate", "audio_tracks"] {
+                let value = shatter.field(saved, key)
+                if !value.is_null() { reply = shatter.put(reply, key, value.encode()) }
+            }
             return shatter.put_text(reply, "path", out)
         }
         std.time.sleep(std.time.millis(250))

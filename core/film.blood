@@ -178,8 +178,31 @@ priv fn film_timeline(doc: EditDocument, duration: f64, limit: f64, mut plan: Fi
     }
 }
 
+priv const FILM_TIME_SCALE: f64 = 600000.0
+
+priv fn film_cover_ticks(doc: EditDocument, plan: FilmPlan, duration: f64) fails { EditError } {
+    for mark in doc.marks {
+        let kind = mark_text(mark, "kind")
+        if kind != "redact" && kind != "pixelate" { continue }
+        let from = film_number(mark, "from", 0.0)
+        let to = film_number(mark, "to", duration)
+        let first = plan.duration
+        let last = 0.0
+        for span in plan.spans {
+            let start = std.num.max(from, span.from)
+            let end = std.num.min(to, span.to)
+            if start >= end { continue }
+            first = std.num.min(first, span.at + (start - span.from)/span.rate)
+            last = std.num.max(last, span.at + (end - span.from)/span.rate)
+        }
+        if first < last && std.f64.floor(first*FILM_TIME_SCALE+0.5) == std.f64.floor(last*FILM_TIME_SCALE+0.5) {
+            fail EditError { code: "refused", message: "Extend $kind ${mark_text(mark, "id")}. The covered interval is shorter than a video timestamp." }
+        }
+    }
+}
+
 pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSource, options: str) -> FilmPlan fails { EditError } {
-    if doc.marks.len() > 2000 || doc.crop.is_some() || doc.backdrop.is_some() || !doc.effects.is_empty() || doc.preserve_alpha.is_some() {
+    if doc.marks.len() > 2000 || doc.crop.is_some() || doc.outset.is_some() || doc.backdrop.is_some() || !doc.effects.is_empty() || doc.preserve_alpha.is_some() {
         fail EditError { message: "Use a video edit with up to 2000 marks." }
     }
     let plan = FilmPlan {}
@@ -222,6 +245,7 @@ pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSo
     let seconds = limit.as_f64() ?? 0.0
     if !limit.is_null() && seconds < 0.1 { fail EditError { message: "Give a duration of at least 0.1 seconds." } }
     film_timeline(doc, source.duration, seconds, mut plan)?
+    film_cover_ticks(doc, plan, source.duration)?
     plan
 }
 
@@ -255,7 +279,7 @@ priv fn film_gif_source(plan: FilmPlan, at: f64) -> f64 {
 }
 
 pub fn film_gif_covers(mut doc: EditDocument, plan: FilmPlan, fps: u64) -> bool {
-    let duration = std.f64.floor(plan.duration*600000.0+0.5)/600000.0
+    let duration = std.f64.floor(plan.duration*FILM_TIME_SCALE+0.5)/FILM_TIME_SCALE
     let ticks = std.num.max<f64>(2.0,std.f64.floor(duration*100.0+0.5))
     let frames = std.num.max<f64>(1.0,std.num.min<f64>(std.f64.floor(ticks/2.0),std.f64.floor(duration*fps.to_f64()+0.5)))
     let step = duration/frames

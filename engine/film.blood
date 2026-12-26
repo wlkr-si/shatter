@@ -177,7 +177,11 @@ priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } f
         defer { std.sys.Fs.remove(poster) ?? () }
         let shown = film_draw("film.poster",item,doc,plan,source,poster,0,-1)
         if !shatter.text(shown,"error").is_empty() { return shown }
-        let refused = publish_edit(item.id, item.saved, item.stack, history, after, poster, "")?
+        let thumb = "$poster.jpg"
+        defer { std.sys.Fs.remove(thumb) ?? () }
+        let preview = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(poster)},\"out\":${shatter.quote(thumb)},\"max\":400}")
+        if !shatter.text(preview, "code").is_empty() { return preview }
+        let refused = publish_edit(item.id, item.saved, item.stack, history, after, poster, thumb, false)?
         if !refused.is_empty() { return refused }
         std.sys.Fs.write_atomic("${home()}/run/library-edits",id) ?? ()
         size_change(["captures/$id"])

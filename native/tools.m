@@ -318,7 +318,7 @@ static NSDictionary *Colour(NSDictionary *input, ShatterError error) {
     if ([s hasPrefix:@"#"]) s = [s substringFromIndex:1];
     NSCharacterSet *other = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
     if ((s.length != 6 && s.length != 8) || [s rangeOfCharacterFromSet:other].location != NSNotFound) {
-      *error = ShatterRefusal(@"usage", @"Give a colour like #12AB34 or #12AB34FF.");
+      *error = ShatterRefusal(@"usage", @"Give a color like #12AB34 or #12AB34FF.");
       return nil;
     }
     uint32_t n = (uint32_t)strtoul(s.UTF8String, NULL, 16);

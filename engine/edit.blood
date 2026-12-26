@@ -170,7 +170,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     let meta = capture(shatter.text(request, "id"))
     if !shatter.text(meta, "error").is_empty() { return meta }
     let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else { return shatter.refuse("failed", "The capture could not be read.") }
-    if item.kind == "video" { return shatter.refuse("usage", "Choose a picture or extract a movie frame.") }
+    if item.kind == "video" { return shatter.refuse("usage", "Choose a picture or extract a video frame.") }
     let dir = "${home()}/captures/${item.id}"
     let path = "$dir/edit.json"
     let stack = "$dir/edit-history.json"

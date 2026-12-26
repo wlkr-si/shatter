@@ -47,10 +47,10 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 | `pixelate` | `x y w h`, `size` | Coarse blocks, each a single average, with slight noise |
 | `blur` | `x y w h`, `size` | A blur. For looks, not for secrets |
 | `spotlight` | `x y w h`, `radius`, `shape`: `rect`, `ellipse`, `dim` 0 to 1 | Darkens everything else. Several share one dimming |
-| `magnify` | `x y w h`, `to` as `{x, y}`, `zoom` | An enlarged copy of the area, centred on `to` |
-| `erase` | `x y w h` | Fills the area from the colours around its edge |
+| `magnify` | `x y w h`, `to` as `{x, y}`, `zoom` | An enlarged copy of the area, centered on `to` |
+| `erase` | `x y w h` | Fills the area from the colors around its edge |
 | `image` | `x y w h`, `path` | Another picture. The engine copies it in beside the original |
-| `emoji` | `x y text`, `size` | Colour emoji at the top left of a square, default size `14 * unit` |
+| `emoji` | `x y text`, `size` | Color emoji at the top left of a square, default size `14 * unit` |
 | `cut` | `y h` or `x w`, `edge` | Remove whole rows or columns and join the sides. Use `straight` (default), `torn` or `waved` |
 | `cursor` | `x y`, `size` | An arrow pointer |
 
@@ -81,7 +81,7 @@ Shatter only updates a file whose identity, size, modification time and SHA-256 
 
 ## Movies
 
-A movie uses the same version, marks, IDs, revision and undo history. Times are seconds in the original movie. The start is inclusive and the end exclusive. Visual boundaries and edits to the timeline emit a new frame even when the source holds the same picture across the boundary. A visual mark without times lasts for the whole movie. Coordinates refer to the upright original pixels before crop and zoom. A solid redact replaces those pixels before any resampling. Pixelation keeps coarse colour information. Use redact for secrets.
+A movie uses the same version, marks, IDs, revision and undo history. Times are seconds in the original movie. The start is inclusive and the end exclusive. Visual boundaries and edits to the timeline emit a new frame even when the source holds the same picture across the boundary. A visual mark without times lasts for the whole movie. Coordinates refer to the upright original pixels before crop and zoom. A solid redact replaces those pixels before any resampling. Pixelation keeps coarse color information. Use redact for secrets.
 
 ```sh
 shatter record start --sample --width 1920 --duration 20 --clicks --no-controls --wait

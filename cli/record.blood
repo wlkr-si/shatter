@@ -150,7 +150,7 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
             let reply = shatter.put(status, "changed", "true")
             if out.is_empty() { return reply }
             let id = shatter.text(std.json.encode(shatter.field(status, "capture")), "id")
-            if id.is_empty() { return shatter.refuse("not-running", "The recording stopped before there was a movie to export.") }
+            if id.is_empty() { return shatter.refuse("not-running", "The recording stopped before there was a video to export.") }
             let saved = save_recording(id, out, false)
             if !shatter.text(saved, "code").is_empty() { return shatter.put_text(saved, "id", id) }
             return shatter.put_text(reply, "path", out)

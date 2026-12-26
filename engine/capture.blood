@@ -128,7 +128,7 @@ pub fn capture_issue(request: str, kind: str) -> str {
     }
     if shatter.flag(request, "all") && shatter.field(request, "display").is_number() { return "Choose either one display or all displays." }
     if !shatter.text(request, "from").is_empty() && (shatter.flag(request, "pointer") || shatter.flag(request, "cursor")) {
-        return "A file region cannot include the live pointer."
+        return "A file area cannot include the live pointer."
     }
     ""
 }
@@ -162,12 +162,12 @@ priv fn capture_area(request: str, kind: str) -> str needs { World } {
     let rect = if kind == "last" { std.sys.Fs.read_text("${home()}/run/overlay-last.json") ?? "" }
         else if shatter.field(request, "rect").is_object() { std.json.encode(shatter.field(request, "rect")) }
         else { request.clone() }
-    if kind == "last" && rect.is_empty() { return shatter.refuse("not-found", "Capture a region or confirm an overlay selection first.") }
+    if kind == "last" && rect.is_empty() { return shatter.refuse("not-found", "Capture an area first.") }
     for key in ["x", "y", "w", "h"] {
         if shatter.field(rect, key).as_i64().is_none() { return shatter.refuse("usage", "Give x, y, w and h in global points.") }
     }
     let box = std.json.decode<shatter.PickBox>(rect) ?? shatter.PickBox {}
-    if !box.valid() { return shatter.refuse("usage", "Give a positive region width and height.") }
+    if !box.valid() { return shatter.refuse("usage", "Give a positive area width and height.") }
     shatter.put(shatter.put(request, "kind", "\"region\""), "rect", std.json.encode(box))
 }
 

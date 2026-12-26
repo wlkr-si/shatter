@@ -27,7 +27,7 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     let video = shatter.text(meta, "kind") == "video"
     let format = std.text.lower(shatter.field(request, "format").as_str() ?? if video { "mp4" } else { "png" })
     if video && !movie_output_format(format) {
-        return shatter.refuse("usage", "Save movies as MP4, GIF, WebP or animated PNG.")
+        return shatter.refuse("usage", "Save videos as MP4, GIF, WebP or animated PNG.")
     }
     if !video || format == "webp" || format == "apng" {
         let options = picture_encoding("{\"out\":${shatter.quote("picture.$format")},\"format\":${shatter.quote(format)}}", request)
@@ -61,7 +61,7 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     if guarded_save(folder) { return save_refusal() }
     let staged = shatter.guarded_path(folder)
     if staged && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
-    if std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "Choose a new output path or pattern.") }
+    if std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "There is already a file with that name in the folder. Choose another name or folder.") }
     if !dry { std.sys.Fs.make_dir_all(folder)? }
     let output = if staged { "${home()}/run/outbox/transfer-workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
     defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }

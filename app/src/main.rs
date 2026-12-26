@@ -242,7 +242,10 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         root = root.child(
             row()
                 .key("message")
-                .absolute((width - span) / 2., cx.window_height() - k.field_height() - 32.)
+                .absolute(
+                    (width - span) / 2.,
+                    cx.window_height() - k.field_height() - if s.page == "Library" && s.library.has_bar() { 72. } else { 32. },
+                )
                 .panel(k, 0.5, 1.)
                 .w(span)
                 .padding(6.)

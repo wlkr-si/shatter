@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use settings::{display, field_box, page, symbols};
+use settings::{chord_text, display, field_box, page, symbols};
 use std::collections::{BTreeMap, BTreeSet};
 use ui::{control, glyph};
 
@@ -40,7 +40,7 @@ fn name(ask: &str) -> String {
         "effect.add" => "Apply effects".into(),
         "edit.add" => "Add mark".into(),
         _ => {
-            let mut label = ask.replace(['.', '-'], " ");
+            let mut label = ask.replace("toast.", "preview.").replace("tray.", "menu.").replace(['.', '-'], " ");
             if let Some(c) = label.get_mut(..1) {
                 c.make_ascii_uppercase()
             }
@@ -189,7 +189,7 @@ impl Step {
             step[key] = if literal {
                 json!(input.text)
             } else if structured {
-                serde_json::from_str(text).map_err(|_| format!("Check the JSON in {key}."))?
+                serde_json::from_str(text).map_err(|_| format!("Check the JSON in {}.", key.replace('_', " ")))?
             } else {
                 serde_json::from_str(text).unwrap_or_else(|_| json!(input.text))
             };
@@ -217,7 +217,7 @@ impl Draft {
         let settings = reply["workflow"].clone();
         Self {
             name: TextEdit::new(field(&reply, "name")),
-            shortcut: TextEdit::new(field(&settings, "hotkey")),
+            shortcut: TextEdit::new(settings["hotkey"].as_str().filter(|v| !v.is_empty()).map(symbols).unwrap_or_default()),
             steps: rows(&settings, "steps").into_iter().map(|spec| Step::new(spec, catalog, false)).collect(),
             settings,
             search: TextEdit::new(""),
@@ -231,7 +231,7 @@ impl Draft {
         if self.shortcut.text.trim().is_empty() {
             doc.as_object_mut().unwrap().remove("hotkey");
         } else {
-            doc["hotkey"] = json!(self.shortcut.text.trim())
+            doc["hotkey"] = json!(chord_text(&self.shortcut.text))
         }
         Ok(doc)
     }
@@ -310,7 +310,8 @@ fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
 }
 fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
     let search = input(&d.search, k, "step-search", "Search steps").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.search));
-    let mut list = ui::scroll("step-options").w_full().max_h(202.).gap(2.);
+    let mut list = ui::scroll("step-options").grow(0.).w_full().gap(2.);
+    let mut shown = 0;
     let q = d.search.text.trim().to_lowercase();
     for cmd in commands {
         let op = field(cmd, "ask").to_string();
@@ -319,6 +320,7 @@ fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
         if !format!("{title} {op} {purpose} {}", field(cmd, "command")).to_lowercase().contains(&q) {
             continue;
         }
+        shown += 1;
         list = list.child(
             control(k, &format!("add-{op}"), &title, move |s, tx| {
                 let Some(d) = &mut s.workflows.draft else { return };
@@ -341,11 +343,11 @@ fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
             .gap(12.)
             .w_full()
             .justify_start()
-            .child(k.label(&title, k.ink, 13., 500.).w(175.).truncate())
+            .child(k.label(&title, k.ink, 13., 500.).w(175.).min_w(175.).truncate())
             .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate()),
         )
     }
-    col().w_full().gap(6.).child(field_box(k, w, search)).child(list)
+    col().w_full().gap(6.).child(field_box(k, w, search)).child(list.min_h((shown as f32 * (30_f32.max(17. * k.scale + 6.) + 2.)).min(202.)))
 }
 fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
     let mut body = col().gap(6.).w_full().pl(28.);

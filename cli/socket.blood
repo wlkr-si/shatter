@@ -35,7 +35,7 @@ priv fn receive(fd: std.os.Fd, patience: u64, cancelled: || -> bool) -> str need
     let b = std.bytes.Bytes.with_capacity(4096)
     let until = std.sys.Clock.now() + patience
     loop {
-        if cancelled() { return shatter.refuse("refused", "The request was cancelled.") }
+        if cancelled() { return shatter.refuse("refused", "The request was canceled.") }
         if std.sys.Clock.now() > until { return shatter.refuse("timeout", "The socket timed out. Check status before retrying.") }
         let n = try { std.sys.Net.recv(fd, mut b)? } catch {
             std.sys.IoError { kind, path } => {
@@ -56,7 +56,7 @@ pub fn talk(path: str, request: str, patience: u64) -> str needs { std.sys.Unix,
 }
 
 pub fn talk_client(path: str, request: str, patience: u64, cancelled: || -> bool) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
-    if cancelled() { return shatter.refuse("refused", "The request was cancelled.") }
+    if cancelled() { return shatter.refuse("refused", "The request was canceled.") }
     let .Ok(fd) = try std.sys.Unix.connect(path) else { return shatter.refuse("not-running", "Start Shatter with shatter up.") }
     defer std.sys.Net.close_quiet(move fd)
     try {

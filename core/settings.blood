@@ -9,15 +9,15 @@ pub fn setting(key: str, kind: str, initial: std.json.Value, meaning: str) -> Se
 
 pub fn schema() -> Vec<Setting> {
     [
-        setting("default_workflow", "string", .Str { value: "" }, "Workflow for new screenshots, or leave empty to use save and copy"),
-        setting("save_after_capture", "boolean", .Bool { value: true }, "Save new screenshots when no default workflow is selected"),
+        setting("default_workflow", "string", .Str { value: "" }, "Workflow for new captures, or leave empty to use save and copy"),
+        setting("save_after_capture", "boolean", .Bool { value: true }, "Save new captures when no default workflow is selected"),
         setting("optimize_png", "boolean", .Bool { value: false }, "Try extra PNG filters to save space without changing pixels"),
         setting("update_saved_copy", "boolean", .Bool { value: true }, "Keep the saved picture up to date with edits"),
-        setting("copy_after_capture", "boolean", .Bool { value: true }, "Copy new screenshots when no default workflow is selected"),
+        setting("copy_after_capture", "boolean", .Bool { value: true }, "Copy new captures when no default workflow is selected"),
         setting("save_folder", "string", .Str { value: "~/Pictures/Shatter" }, "Where to save copies"),
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),
-        setting("hotkey_last", "string", .Str { value: "" }, "Capture the previous selection"),
+        setting("hotkey_last", "string", .Str { value: "" }, "Capture the last area again"),
         setting("hotkey_record", "string", .Str { value: "" }, "Record an area"),
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
         setting("after_select", "string", .Str { value: "capture" }, "Choose capture or adjust when a selection is released"),

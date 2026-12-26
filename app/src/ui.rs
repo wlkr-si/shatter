@@ -44,6 +44,7 @@ impl Look {
             .press(self.ink.alpha(0.07))
             .press_motion(motion::PRESS, motion::PRESS)
             .focus_ring(2., 2., self.focus)
+            .radius(4.)
             .min_h(24.)
             .align_y(Align::Center)
             .color(self.ink)
@@ -70,6 +71,10 @@ pub fn scroll(key: &str) -> El {
 
 pub fn glyph(k: Look, key: &str, name: &str, art: &'static rune::Icon, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
     control(k, key, name, act).size(30., 30.).help(name.to_owned()).child(rune::icon(art, 16.).color(k.ink).a11y_hidden())
+}
+
+pub fn format_name(format: &str) -> String {
+    if format == "webp" { "WebP".into() } else { format.to_uppercase() }
 }
 
 pub fn undo(k: Look, key: &str, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {

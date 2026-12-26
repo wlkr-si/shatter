@@ -378,7 +378,7 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
 
 pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
     let frame = Frame::new(e, w, h);
-    let mut mat = el().key("canvas").role("image").label(format!("{} canvas", e.name)).size(w, h).fill(k.mat).clip_rounded(4.);
+    let mut mat = el().key("canvas").role("image").label(format!("{} canvas", e.name)).size(w, h).fill(k.mat).clip_rounded(6.);
     let mut picture =
         el().picture(&e.id).instant_changes().absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).a11y_hidden();
     if let Some(image) = e.displayed() {

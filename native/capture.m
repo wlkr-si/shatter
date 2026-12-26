@@ -10,7 +10,7 @@ static BOOL Resident(void) {
 NSError *ShatterLiveRestriction(void) {
   NSDictionary *env = NSProcessInfo.processInfo.environment;
   if (![env[@"SHATTER_DEV"] isEqual:@"1"] || [env[@"SHATTER_LIVE"] isEqual:@"1"]) return nil;
-  return ShatterRefusal(@"refused", @"macOS asks Shane again for every separate copy. Use a file, or the installed app.");
+  return ShatterRefusal(@"refused", @"macOS asks again for every separate copy. Use a file, or the installed app.");
 }
 
 static BOOL Allowed(void) {
@@ -511,7 +511,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
     NSDictionary *rect = input[@"rect"] ?: input;
     bounds = CGRectMake([rect[@"x"] doubleValue], [rect[@"y"] doubleValue], [rect[@"w"] doubleValue], [rect[@"h"] doubleValue]);
     if (bounds.size.width < 1 || bounds.size.height < 1 || !rect[@"x"] || !rect[@"y"]) {
-      *error = ShatterRefusal(@"usage", @"Give the region in points as x, y, width and height.");
+      *error = ShatterRefusal(@"usage", @"Give the area in points as x, y, width and height.");
       return nil;
     }
   } else if ([kind isEqual:@"screen"] || [kind isEqual:@"display"] || [kind isEqual:@"all"]) {

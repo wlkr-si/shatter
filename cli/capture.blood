@@ -140,13 +140,13 @@ priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     if kind == "region" || !coordinates.is_empty() {
         if coordinates.len() != 4 { return usage("Give capture region X Y WIDTH HEIGHT in global points.") }
-        request = area_arguments(request, coordinates, 0, true) ?? { return usage("Use whole numbers for the region.") }
+        request = area_arguments(request, coordinates, 0, true) ?? { return usage("Use whole numbers for the area.") }
     }
     request
 }
 
 priv fn publish_capture(reply: str, folder: str, patience: u64, cancelled: || -> bool, stage_output: bool) -> str needs { World } {
-    if cancelled() { return shatter.refuse("refused", "The request was cancelled.") }
+    if cancelled() { return shatter.refuse("refused", "The request was canceled.") }
     let id = shatter.text(reply, "id")
     let out = try { shatter.engine.capture_destination(folder, id)? } catch {
         std.sys.IoError { kind, .. } => return shatter.engine.file_error(kind)

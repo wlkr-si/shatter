@@ -22,7 +22,7 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let initial = "{}"
     if i < args.len() && !args[i].starts_with("--") && (action == "add" || action == "set") {
         if args[i].starts_with("{") {
-            if !shatter.parse_json(args[i]).is_object() { return usage("Give a movie mark as JSON.") }
+            if !shatter.parse_json(args[i]).is_object() { return usage("Give a video mark as JSON.") }
             initial = args[i].clone()
         } else if action == "add" {
             initial = shatter.put_text(initial,"kind",args[i])
@@ -50,7 +50,7 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 marks.push(value.clone())
             }
             _ if action == "add" || action == "set" => { fields.push(option.clone()); fields.push(value.clone()) }
-            _ => return usage("Unknown movie option $option."),
+            _ => return usage("Unknown video option $option."),
         }
     }
     if initial != "{}" || !fields.is_empty() {

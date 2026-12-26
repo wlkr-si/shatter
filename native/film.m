@@ -28,11 +28,11 @@ static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seco
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
   while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
     if (ShatterFilmClientGone(input)) {
-      ShatterFail(error, @"refused", @"The movie export was cancelled.");
+      ShatterFail(error, @"refused", @"The video export was canceled.");
       return NO;
     }
     if (until.timeIntervalSinceNow <= 0) {
-      ShatterFail(error, @"timeout", @"The movie took too long to finish.");
+      ShatterFail(error, @"timeout", @"The video took too long to finish.");
       return NO;
     }
   }
@@ -62,7 +62,7 @@ static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *in
   while (reader.status == AVAssetReaderStatusReading) {
     if (ShatterFilmClientGone(input)) {
       [reader cancelReading];
-      return ShatterFail(error, @"refused", @"The movie export was cancelled.");
+      return ShatterFail(error, @"refused", @"The video export was canceled.");
     }
     if (until.timeIntervalSinceNow < 0) {
       [reader cancelReading];
@@ -362,7 +362,7 @@ static NSDictionary *Poster(AVAsset *movie, AVAssetTrack *track, NSDictionary *p
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:30];
   @try {
     while (reader.status == AVAssetReaderStatusReading) {
-      if (until.timeIntervalSinceNow < 0) return ShatterFail(error, @"timeout", @"Try a shorter movie.");
+      if (until.timeIntervalSinceNow < 0) return ShatterFail(error, @"timeout", @"Try a shorter video.");
       @autoreleasepool {
         CMSampleBufferRef sample = [frames copyNextSampleBuffer];
         if (!sample) break;
@@ -408,7 +408,7 @@ BOOL ShatterWriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime
   if (status == noErr) status = CMSampleBufferCreateReadyWithImageBuffer(NULL,frame,format,&timing,&sample);
   if (format) CFRelease(format);
   if (status != noErr) {
-    ShatterFail(error, @"failed", @"Cannot assign the frame's time in the exported movie.");
+    ShatterFail(error, @"failed", @"Cannot assign the frame's time in the exported video.");
     return NO;
   }
   BOOL written = [input appendSampleBuffer:sample];
@@ -475,10 +475,10 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   NSError *failure = nil;
   @try {
     if (CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &pool) != kCVReturnSuccess)
-      return ShatterFail(error, @"failed", @"Cannot allocate video frames. Try a smaller movie.");
+      return ShatterFail(error, @"failed", @"Cannot allocate video frames. Try a smaller video.");
     while (!ended || !silent) @autoreleasepool {
-      if (ShatterFilmClientGone(plan)) { failure = ShatterRefusal(@"refused", @"The movie export was cancelled."); return nil; }
-      if (until.timeIntervalSinceNow < 0) { failure = ShatterRefusal(@"timeout", @"Try a shorter movie."); return nil; }
+      if (ShatterFilmClientGone(plan)) { failure = ShatterRefusal(@"refused", @"The video export was canceled."); return nil; }
+      if (until.timeIntervalSinceNow < 0) { failure = ShatterRefusal(@"timeout", @"Try a shorter video."); return nil; }
       if (writer.status != AVAssetWriterStatusWriting) { failure = writer.error; return nil; }
       BOOL advanced = NO;
       if (!silent && audio.readyForMoreMediaData) {
@@ -545,7 +545,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
         }
         CIImage *image = [film frame:held ? CMSampleBufferGetImageBuffer(held) : NULL time:t];
         if (!image || CVPixelBufferPoolCreatePixelBuffer(NULL,pool,&previous) != kCVReturnSuccess) {
-          failure = ShatterRefusal(@"failed", @"Cannot draw this frame. Try a smaller movie.");
+          failure = ShatterRefusal(@"failed", @"Cannot draw this frame. Try a smaller video.");
           return nil;
         }
         [film.context render:image toCVPixelBuffer:previous bounds:film.canvas colorSpace:NULL];
@@ -579,7 +579,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
 
 void ShatterOpenFilm(void) {
   ShatterRegister(@"film.check-client", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
+    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
     return @{};
   });
   for (NSString *op in @[@"film.still", @"film.render", @"film.poster"]) {
@@ -587,7 +587,7 @@ void ShatterOpenFilm(void) {
       AVURLAsset *movie = ShatterReadMovie(input,error);
       if (!movie) return nil;
       AVAssetTrack *video = Tracks(movie,AVMediaTypeVideo).firstObject;
-      if (!video) return ShatterFail(error, @"refused", @"Choose a readable movie.");
+      if (!video) return ShatterFail(error, @"refused", @"Choose a readable video.");
       if ([op isEqual:@"film.poster"]) return Poster(movie,video,input,error);
       return [op isEqual:@"film.still"] ? Still(movie,video,input,error) : Compose(movie,video,input,error);
     });

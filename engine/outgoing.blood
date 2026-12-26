@@ -16,14 +16,14 @@ priv fn render_outgoing(meta: str, options: str) -> str needs { World } {
     if op == "export" && shatter.text(options, "out").is_empty() { return shatter.refuse("usage", "Give a new output path.") }
     if shatter.text(meta, "kind") == "video" {
         if !shatter.field(options, "edit").is_null() || !shatter.field(options, "append_effects").is_null() || shatter.flag(options, "picture") {
-            return shatter.refuse("usage", "Choose a picture or extract a movie frame.")
+            return shatter.refuse("usage", "Choose a picture or extract a video frame.")
         }
         let out = shatter.text(options, "out")
         let format = picture_format(shatter.field(options, "format").as_str() ?? output_extension(out))
         if format == "webp" || format == "apng" || format == "gif" {
             return animation_export(meta, options, format)
         }
-        if !format.is_empty() && format != "mp4" { return shatter.refuse("usage", "Export movies as MP4, GIF, WebP or animated PNG.") }
+        if !format.is_empty() && format != "mp4" { return shatter.refuse("usage", "Export videos as MP4, GIF, WebP or animated PNG.") }
         return film_result(meta, options, -1)
     }
     let request = shatter.put(options, "id", shatter.quote(key))

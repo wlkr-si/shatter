@@ -16,7 +16,7 @@ priv fn media_extension(path: str, info: str, video: bool) -> str {
 }
 
 priv fn store_capture(path: str, request: str, target: str) -> str needs { World } fails { std.sys.IoError } {
-    if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute path to an image or movie.") }
+    if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute path to an image or video.") }
     if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused", "Choose a regular image or video file.") }
     let video = shatter.video_path(path)
     let source = shatter.text(request, "source")

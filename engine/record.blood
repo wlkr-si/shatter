@@ -34,7 +34,7 @@ pub fn join_video(request: str, client: i32) -> str needs { World } {
     let files = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []
     let out = shatter.text(request, "out")
     if files.is_empty() || files.len() > 128 || !std.text.lower(out).ends_with(".mp4") {
-        return shatter.refuse("usage", "Give 1 to 128 pictures or movies and --out FILE.mp4.")
+        return shatter.refuse("usage", "Give 1 to 128 pictures or videos and --out FILE.mp4.")
     }
     let w = shatter.field(request, "width").as_u64() ?? 1280
     let h = shatter.field(request, "height").as_u64() ?? 720
@@ -44,7 +44,7 @@ pub fn join_video(request: str, client: i32) -> str needs { World } {
     }
     try {
         for path in files {
-            if !path.starts_with("/") { return shatter.refuse("usage", "Give absolute paths to pictures or movies.") }
+            if !path.starts_with("/") { return shatter.refuse("usage", "Give absolute paths to pictures or videos.") }
             if shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path)?) { return shatter.refuse("refused", "Use the CLI to access that folder.") }
         }
         if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }

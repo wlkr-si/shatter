@@ -238,7 +238,7 @@ priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoErr
         } else {
             if shatter.field(req, "hex").is_null() {
                 for k in ["r", "g", "b"] {
-                    if option_count(req, k, 256) > 255 { return shatter.refuse("usage", "Choose a hex colour or RGB components from 0 to 255.") }
+                    if option_count(req, k, 256) > 255 { return shatter.refuse("usage", "Choose a hex color or RGB components from 0 to 255.") }
                 }
             }
             if !shatter.field(req, "hex").is_null() && !shatter.field(req, "hex").is_str() { return shatter.refuse("usage", "Give hex as text.") }
@@ -273,7 +273,7 @@ priv fn display_tool(op: str, req: str) -> str needs { World } fails { std.sys.I
         }
         let patterns: Vec<str> = ["bars","grid","gradient","red","green","blue","white","black","magenta","cyan","yellow"]
         if !halo && !patterns.contains(shatter.text(req, "pattern")) {
-            return shatter.refuse("usage", "Choose bars, grid, gradient or a solid test colour.")
+            return shatter.refuse("usage", "Choose bars, grid, gradient or a solid test color.")
         }
         if seconds < 1 || seconds > 300 || option_count(req, "display", 0) > 4294967295 {
             return shatter.refuse("usage", "Choose 1 to 300 seconds and a display ID from displays.")
@@ -509,7 +509,7 @@ priv fn copy_colour(req: str) -> str needs { World } fails { std.sys.IoError } {
     }
     if !shatter.text(sample,"error").is_empty() { return sample }
     let hex = shatter.text(sample,"hex")
-    if hex.is_empty() { return shatter.refuse("failed","The sample returned no colour.") }
+    if hex.is_empty() { return shatter.refuse("failed","The sample returned no color.") }
     let input = "{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(hex)},\"dry\":$dry}"
     if !board.is_null() { input = shatter.put(input,"pasteboard",board.encode()) }
     let result = picture(input)

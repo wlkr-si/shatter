@@ -159,7 +159,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             tx.focus_when_shown("storage-name", true)
         }))
     }
-    let mut list = col().w_full().gap(12.).child(import).child(kinds).child(k.label("Destinations", k.ink, 16., 600.).role("heading").mt(14.));
+    let mut list = col().w_full().gap(12.).child(import).child(kinds).child(k.label("Your uploaders", k.ink, 16., 600.).role("heading").mt(14.));
     for id in &u.profiles {
         let name = id.clone();
         let test = id.clone();
@@ -341,7 +341,7 @@ impl Profile {
         let mut doc = json!({"Storage":self.kind});
         let id = self.fields[0].2.text.trim();
         if id.is_empty() {
-            return Err("Name the destination.".into());
+            return Err("Name the uploader.".into());
         }
         for (key, title, edit) in self.fields.iter().skip(1) {
             let value = edit.text.trim();

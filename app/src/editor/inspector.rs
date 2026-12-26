@@ -4,8 +4,8 @@ use rune::el;
 fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
     let (title, hint, verb) = match input.key {
         "text" if emoji => ("Emoji", "Emoji", "Place"),
-        "path" => ("Image", "Image path", "Place"),
-        "out" => ("Export", "Output path", "Save"),
+        "path" => ("Picture", "Picture path", "Place"),
+        "out" => ("Export", "File path", "Export"),
         _ => ("Text", "Text", "Apply"),
     };
     let field = k
@@ -39,7 +39,7 @@ fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
             let mut choices = row().gap(4.);
             for format in line {
                 let value = format.clone();
-                let name = format.to_uppercase();
+                let name = ui::format_name(format);
                 let selected = e.export_format == *format;
                 choices = choices.child(
                     control(k, &format!("export-{format}"), &name, move |s, _| {
@@ -54,7 +54,7 @@ fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
             body = body.child(choices);
         }
     }
-    body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(4.).child(field)).child(
+    body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(6.).child(field)).child(
         row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
             tx.blur();
             s.editor.input = None

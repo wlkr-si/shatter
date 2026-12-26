@@ -30,7 +30,7 @@ const TOOLS: [(&str, &str, char, &Icon); 23] = [
     ("spotlight", "Spotlight", 'f', &FOCUS),
     ("magnify", "Magnify", 'g', &ZOOMIN),
     ("erase", "Erase", 'e', &ERASER),
-    ("image", "Image", 'j', &IMAGE),
+    ("image", "Picture", 'j', &IMAGE),
     ("crop", "Crop", 'c', &CROP),
     ("emoji", "Emoji", 'u', &SMILE),
     ("cut", "Cut", 'd', &CUT),
@@ -43,7 +43,12 @@ struct Field {
     draft: Option<Value>,
 }
 
+fn no_captures() -> bool {
+    std::fs::read_dir(line::home().join("captures")).is_ok_and(|mut entries| entries.next().is_none())
+}
+
 pub struct Editor {
+    empty: bool,
     id: String,
     name: String,
     doc: Value,
@@ -83,6 +88,7 @@ impl Default for Editor {
     fn default() -> Self {
         Self {
             id: String::new(),
+            empty: false,
             name: String::new(),
             doc: Value::Null,
             revision: None,
@@ -264,8 +270,8 @@ fn read_picture(reply: &Value) -> Reply<Picture> {
     } else {
         field(&ask(json!({"ask":"render","id":reply["id"],"if_revision":reply["revision"]}))?, "path").to_owned()
     };
-    let bytes = std::fs::read(path).map_err(|_| "Could not open the render.")?;
-    let (w, h, pixels) = rune::image::png_rgba_bytes_srgb(&bytes).ok_or("Could not decode the render.")?;
+    let bytes = std::fs::read(path).map_err(|_| "Could not open the picture.")?;
+    let (w, h, pixels) = rune::image::png_rgba_bytes_srgb(&bytes).ok_or("Could not decode the picture.")?;
     Ok(Picture::new(w, h, pixels))
 }
 
@@ -448,6 +454,10 @@ impl Window {
                 }
                 let (meta, catalog, presets) = match result {
                     Some(Ok(data)) => data,
+                    Some(Err(_)) if s.editor.id.is_empty() && no_captures() => {
+                        s.editor.empty = true;
+                        return;
+                    }
                     Some(Err(reason)) => {
                         if s.editor.id.is_empty() || !s.check_open_capture(None) {
                             s.fail(reason);
@@ -502,7 +512,7 @@ impl Window {
                         if let Some(path) = action["mark"]["path"].as_str()
                             && !std::path::Path::new(path).is_absolute()
                         {
-                            let path = std::path::absolute(path).map_err(|_| "Could not resolve the image path.")?;
+                            let path = std::path::absolute(path).map_err(|_| "Could not find the picture.")?;
                             action["mark"]["path"] = json!(path);
                         }
                         line::file_command(&["ask", &action.to_string()])?
@@ -677,7 +687,7 @@ impl Window {
                     let origin = Frame::new(e, 100., 100.).origin;
                     e.words = rows(&read, "lines").iter().flat_map(|l| rows(l, "words")).map(|w| shift(&w, origin)).collect();
                     if e.words.is_empty() {
-                        s.notice = "No words found.".into()
+                        s.notice = "No words found".into()
                     }
                 },
             )
@@ -704,7 +714,7 @@ impl Window {
                         line::file_command(&["export", &id, "--out", &value])
                     } else {
                         let path = std::path::Path::new(&value).with_extension(if format == "jpeg" { "jpg" } else { &format });
-                        let path = path.to_str().ok_or("Choose an output path.")?;
+                        let path = path.to_str().ok_or("Choose a file path.")?;
                         line::file_command(&["export", &id, "--out", path, "--format", &format])
                     }
                 },
@@ -810,7 +820,11 @@ fn palette(e: &Editor, k: Look) -> El {
 pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let e = &s.editor;
     if e.image.is_none() && (e.poster.is_none() || s.error) {
-        return col().grow(1.).w_full().center().child(button(k, "back", "Library", false, |s, _| s.go("Library")));
+        let mut empty = col().grow(1.).w_full().center().gap(14.);
+        if e.empty {
+            empty = empty.child(k.label("No captures", k.soft, 16., 500.).role("status"))
+        }
+        return empty.child(button(k, "back", "Library", false, |s, _| s.go("Library")));
     }
     let pane = if k.scale > 1.5 {
         268.

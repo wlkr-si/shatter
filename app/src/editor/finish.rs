@@ -271,7 +271,7 @@ fn effects(e: &Editor, k: Look) -> El {
         .input(&f.query, 13.)
         .key("effect-search")
         .label("Search effects")
-        .placeholder("Find an effect", k.soft)
+        .placeholder("Search effects", k.soft)
         .w_full()
         .on_edit(|s: &mut Window| &mut s.editor.finish.query);
     body = body.child(field_box(k, input));

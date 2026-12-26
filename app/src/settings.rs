@@ -31,11 +31,11 @@ pub fn display(value: &Value) -> String {
 
 fn title(key: &str) -> String {
     match key {
-        "hotkey_region" => return "Region shortcut".into(),
-        "hotkey_screen" => return "Full screen shortcut".into(),
-        "hotkey_last" => return "Last region shortcut".into(),
-        "hotkey_record" => return "Recording shortcut".into(),
-        "hotkey_text" => return "Read text shortcut".into(),
+        "hotkey_region" => return "Capture area".into(),
+        "hotkey_screen" => return "Capture screen".into(),
+        "hotkey_last" => return "Capture last area".into(),
+        "hotkey_record" => return "Record area".into(),
+        "hotkey_text" => return "Read text".into(),
         "keep_days" => return "Keep captures for".into(),
         "keep_bytes" => return "Keep up to".into(),
         "after_select" => return "When I let go".into(),
@@ -67,7 +67,7 @@ impl Window {
             },
             |s, (v, workflows, profiles, formats)| {
                 s.settings = Settings {
-                    formats: rows(&formats, "formats").iter().filter_map(Value::as_str).map(str::to_uppercase).collect(),
+                    formats: rows(&formats, "formats").iter().filter_map(Value::as_str).map(ui::format_name).collect(),
                     workflows: rows(&workflows, "items"),
                     profiles: rows(&profiles, "items"),
                     active: field(&profiles, "active").into(),
@@ -102,7 +102,7 @@ impl Window {
             _ => match serde_json::from_str(&item.edit.text) {
                 Ok(val) => val,
                 Err(_) => {
-                    self.fail(format!("Invalid {} for {}.", item.kind, item.title));
+                    self.fail(format!("Enter a number for {}.", item.title));
                     return;
                 }
             },
@@ -159,6 +159,13 @@ pub fn symbols(chord: &str) -> String {
     }
     shown.push_str(&parts.last().unwrap_or(&"").to_uppercase());
     shown
+}
+pub fn chord_text(shown: &str) -> String {
+    let mut text = shown.trim().to_owned();
+    for (mark, name) in [("⌃", "ctrl+"), ("⌥", "alt+"), ("⇧", "shift+"), ("⌘", "cmd+")] {
+        text = text.replace(mark, name)
+    }
+    text
 }
 pub fn chord(e: &KeyEvent) -> Option<String> {
     let key = match &e.key {

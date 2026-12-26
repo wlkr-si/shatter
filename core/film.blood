@@ -27,7 +27,7 @@ pub fn film_source(info: str, trace: str) -> FilmSource fails { EditError } {
         w: field(info, "w").as_u64() ?? 0, h: field(info, "h").as_u64() ?? 0,
     }
     if source.duration <= 0.0 || source.w < 2 || source.h < 2 || source.w > 32768 || source.h > 32768 || source.w * source.h > 36_000_000 {
-        fail EditError { code: "refused", message: "Choose a readable movie up to 36 megapixels." }
+        fail EditError { code: "refused", message: "Choose a readable video up to 36 megapixels." }
     }
     if trace.is_empty() { return source }
     let data = parse_json(trace)
@@ -68,7 +68,7 @@ priv fn film_fields(m: Map<str, std.json.Value>, source: FilmSource) fails { Edi
         "backdrop" => "style color colors pad radius shadow",
         "audio" => "volume",
         "size" => "width",
-        _ => fail EditError { message: "Unknown movie edit '$kind'." },
+        _ => fail EditError { message: "Unknown video edit '$kind'." },
     }
     let allowed = "id kind $fields".split(" ")
     for key in m.keys_view() {
@@ -112,7 +112,7 @@ priv fn film_fields(m: Map<str, std.json.Value>, source: FilmSource) fails { Edi
         let x = film_number(m,"x",0.0)
         let y = film_number(m,"y",0.0)
         if x < 0.0 || y < 0.0 || x + film_number(m,"w",1.0) > source.w.to_f64() || y + film_number(m,"h",1.0) > source.h.to_f64() {
-            fail EditError { message: "Keep $kind inside the original movie." }
+            fail EditError { message: "Keep $kind inside the original video." }
         }
         if kind == "crop" {
             for key in ["x","y","w","h"] {
@@ -159,7 +159,7 @@ priv fn film_timeline(doc: EditDocument, duration: f64, limit: f64, mut plan: Fi
         plan.spans.push(FilmSpan { from:a, to:b, rate, at:plan.duration })
         plan.duration += (b-a)/rate
     }
-    if plan.duration < 0.001 { fail EditError { message: "Keep part of the movie." } }
+    if plan.duration < 0.001 { fail EditError { message: "Keep part of the video." } }
     if limit > 0.0 && plan.duration > limit {
         let factor = plan.duration / limit
         for part in mut plan.spans {
@@ -172,7 +172,7 @@ priv fn film_timeline(doc: EditDocument, duration: f64, limit: f64, mut plan: Fi
 
 pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSource, options: str) -> FilmPlan fails { EditError } {
     if doc.marks.len() > 2000 || doc.crop.is_some() || doc.backdrop.is_some() || !doc.effects.is_empty() || doc.preserve_alpha.is_some() {
-        fail EditError { message: "Use a movie edit with up to 2000 marks." }
+        fail EditError { message: "Use a video edit with up to 2000 marks." }
     }
     let plan = FilmPlan {}
     let seen: Set<str> = Set.new()
@@ -182,7 +182,7 @@ pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSo
         let id = mark_text(m,"id")
         let n = mark_number(id)?
         history.next = std.num.max(history.next,n+1)
-        if !seen.insert(id.clone()) { fail EditError { message: "Duplicate movie mark $id." } }
+        if !seen.insert(id.clone()) { fail EditError { message: "Duplicate video mark $id." } }
         let kind = mark_text(m,"kind")
         match kind {
             "audio" => { plan.volume = film_number(m,"volume",1.0) }
@@ -209,7 +209,7 @@ pub fn film_gif_clip(plan: FilmPlan, request: str) -> FilmPlan fails { EditError
     let from = field(request,"from").as_f64() ?? 0.0
     let to = field(request,"to").as_f64() ?? plan.duration
     if from < 0.0 || std.num.min<f64>(to,plan.duration)-from < 0.000002 || to > plan.duration + 0.000001 {
-        fail EditError { message:"Choose start and end times inside the movie in seconds." }
+        fail EditError { message:"Choose start and end times inside the video in seconds." }
     }
     let length = std.num.min<f64>(to, plan.duration)
     let clipped = FilmPlan { width:plan.width, pointer:plan.pointer, volume:0.0, duration:length-from }
@@ -270,7 +270,7 @@ pub fn film_gif_covers(mut doc: EditDocument, plan: FilmPlan, fps: u64) -> bool 
 
 priv fn film_add(mut doc: EditDocument, json: str) fails { EditError } {
     let mark = fields_from(parse_json(json),"movie mark")?
-    if mark.contains("id") { fail EditError { message:"Leave out the mark id when adding a movie edit." } }
+    if mark.contains("id") { fail EditError { message:"Leave out the mark id when adding a video edit." } }
     doc.marks.push(mark)
 }
 
@@ -337,7 +337,7 @@ pub fn film_extend(mut doc: EditDocument, source: FilmSource, request: str, stil
     let marks = field(request,"marks")
     if marks is .List { items } {
         for i in 0..items.len() { film_add(mut doc,items[i].encode())? }
-    } else if !marks.is_null() { fail EditError { message:"Give an array of movie marks." } }
+    } else if !marks.is_null() { fail EditError { message:"Give an array of video marks." } }
     if text(request,"action") == "add" && mark.is_null() && marks.len() == 0 && preset.is_empty() && idle.is_empty() && !flag(request,"zooms") {
         fail EditError { message:"Give a mark, --preset, --zooms or --idle." }
     }

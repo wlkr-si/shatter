@@ -37,7 +37,7 @@ Ten useful keys:
 
 ## Covering private things
 
-Choose Redact and cover the whole private value with a solid block. The original stays unchanged. Pixelate leaves the average colours visible, so it is for appearance, not secrets. Blur is also for looks. Export and inspect the result before sharing; recognition can miss text.
+Choose Redact and cover the whole private value with a solid block. The original stays unchanged. Pixelate leaves the average colors visible, so it is for appearance, not secrets. Blur is also for looks. Export and inspect the result before sharing; recognition can miss text.
 
 ![A sample picture with email addresses redacted](pictures/redaction.png)
 

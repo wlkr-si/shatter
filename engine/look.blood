@@ -370,7 +370,7 @@ pub fn since_picture(request: str) -> str needs { World } {
     if !shatter.field(meta, "target").is_object() {
         if from.is_empty() { return shatter.refuse("refused", "This capture has no repeatable target. Give --from FILE or capture a window, region or screen first.") }
     } else if file != !from.is_empty() {
-        return shatter.refuse("usage", if file { "Repeat a file region with --from FILE." } else { "Use compare ID FILE for a live capture and a file." })
+        return shatter.refuse("usage", if file { "Repeat a file area with --from FILE." } else { "Use compare ID FILE for a live capture and a file." })
     }
     let issue = compare_issue(request)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }

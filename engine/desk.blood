@@ -32,7 +32,7 @@ priv fn menu_for(table: str) -> str needs { World } {
             "record-stop" => "Stop Recording",
             "text" => "Read Text from Area",
             "scroll" => "Capture Scrolling Area",
-            "scroll-stop" => "Finish Scroll Capture",
+            "scroll-stop" => "Stop Scroll Capture",
             "edit-last" => "Edit Last Capture",
             "share-last" => "Share Last Capture…",
             "library" => "Library",

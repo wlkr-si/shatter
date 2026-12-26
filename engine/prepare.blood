@@ -30,7 +30,7 @@ priv fn prepare_source(request: str, dry: bool) -> str needs { World } {
     let path = shatter.text(request, "path")
     if !path.is_empty() {
         if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this picture through the Shatter command.") }
-        if shatter.video_path(path) { return shatter.refuse("usage", "Choose a picture file or extract a movie frame.") }
+        if shatter.video_path(path) { return shatter.refuse("usage", "Choose a picture file or extract a video frame.") }
         return ingest(path, "{\"dry\":$dry}")
     }
     let capture = "{\"ask\":\"capture\",\"save\":false,\"copy\":false,\"dry\":$dry}"

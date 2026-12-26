@@ -39,7 +39,7 @@ impl Item {
     fn values(&self, i: usize) -> Vec<&str> {
         match i {
             0 => vec![field(&self.meta, "app")],
-            1 => vec![if self.meta["kind"] == "video" { "Video" } else { "Image" }],
+            1 => vec![if self.meta["kind"] == "video" { "Video" } else { "Picture" }],
             2 => self.meta["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect(),
             _ => vec![&self.day],
         }
@@ -231,6 +231,9 @@ impl Library {
         let Some(i) = index else { return false };
         self.pick(i, false, false);
         true
+    }
+    pub fn has_bar(&self) -> bool {
+        !self.picks.is_empty() || !self.undo.is_empty()
     }
     pub fn ready(&self) -> bool {
         let loaded = |img: &Image| img.is_ready() || img.error().is_some();
@@ -563,7 +566,8 @@ pub fn name(v: &Value) -> &str {
     let generated =
         filename.strip_prefix("Shatter-").and_then(|rest| rest.strip_prefix(id)).is_some_and(|suffix| matches!(suffix, "" | ".png" | ".mp4"))
             || matches!(source, "region" | "file-region" | "window" | "screen" | "display" | "all") && filename.strip_suffix(".png") == Some(source)
-            || source == "overlay" && filename == "Selection.png";
+            || source == "overlay" && filename == "Selection.png"
+            || matches!(source, "record" | "sample") && filename.starts_with("record-") && filename.ends_with(".mp4");
     if !filename.trim().is_empty() && !generated {
         return filename;
     }
@@ -574,6 +578,25 @@ pub fn name(v: &Value) -> &str {
         _ if v["kind"] == "video" => "Recording",
         _ => "Screen",
     })
+}
+
+fn captured(at: &str) -> String {
+    DateTime::parse_from_rfc3339(at).map(|at| at.with_timezone(&Local).format("%a, %b %-d, %Y %H:%M").to_string()).unwrap_or_default()
+}
+fn source(kind: &str) -> String {
+    match kind {
+        "region" | "file-region" | "overlay" => "Area".into(),
+        "screen" | "display" | "all" => "Screen".into(),
+        "record" | "sample" => "Recording".into(),
+        "stitch" => "Scroll".into(),
+        _ => {
+            let mut label = kind.replace('-', " ");
+            if let Some(first) = label.get_mut(..1) {
+                first.make_ascii_uppercase()
+            }
+            label
+        }
+    }
 }
 
 fn details(k: Look, v: &Value) -> El {
@@ -597,8 +620,8 @@ fn details(k: Look, v: &Value) -> El {
         ("Size", format!("{} × {}", v["w"], v["h"])),
         ("App", field(v, "app").to_owned()),
         ("Window", field(v, "title").to_owned()),
-        ("Captured", field(v, "at").split('.').next().unwrap_or_default().replace('T', " ")),
-        ("Source", field(v, "source").to_owned()),
+        ("Captured", captured(field(v, "at"))),
+        ("Source", source(field(v, "source"))),
         ("Saved", field(v, "saved").to_owned()),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
     ] {
@@ -608,7 +631,7 @@ fn details(k: Look, v: &Value) -> El {
     }
     if v["kind"] == "video" {
         let id = field(v, "id").to_owned();
-        pane.child(button(k, "save-video", "Save copy", true, move |s, _| {
+        pane.child(button(k, "save-video", "Save", true, move |s, _| {
             let capture = id.clone();
             s.run(move || line::file_command(&["save", &capture]), |s, response| s.notice = format!("Saved {}", field(&response, "path")))
         }))
@@ -654,7 +677,7 @@ impl Library {
 }
 
 fn preview(s: &Window, k: Look, item: &Item) -> El {
-    let panel = el().fill(k.mat).radius(5.).border(1., k.line);
+    let panel = el().fill(k.mat).radius(6.).border(1., k.line);
     let Some(cache) = &s.cache else { return panel };
     if !item.current() {
         return panel;
@@ -784,10 +807,10 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let tile = tile.child(face);
     let mut caption = row().w_full().px(3.).min_h(28.).center_y().gap(5.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.).grow(1.));
     if item.edited {
-        caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))
+        caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited").help("Edited"))
     }
     if s.library.shared.contains(id) || !field(v, "shared").is_empty() {
-        caption = caption.child(icon(&icons::ARROWUPRIGHT, 13.).color(k.soft).label("Shared"))
+        caption = caption.child(icon(&icons::ARROWUPRIGHT, 13.).color(k.soft).label("Shared").help("Shared"))
     }
     let split_caption = k.scale > 1.5;
     if video && !split_caption {
@@ -1019,6 +1042,22 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if l.denied {
         page = page.child(permission(k))
     }
+    let free = width - 48.;
+    let mut body = row().grow(1.).min_h(0.).w_full();
+    if l.visible.is_empty() {
+        if s.pending == 0 && (!l.query.text.is_empty() || !l.items.is_empty()) {
+            body = body.center().child(k.label("No matches", k.soft, 16., 500.))
+        }
+    } else {
+        body = body.child(grid(s, k, free))
+    }
+    if l.details
+        && let Some(item) = l.position().map(|pos| &l.items[l.visible[pos]])
+        && item.current()
+    {
+        body = body.child(details(k, &item.meta).absolute(width - 228., 0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
+    }
+    page = page.child(body);
     if let Some(i) = l.menu {
         let target = format!("filter-{}", ["app", "kind", "tag", "date"][i]);
         let mut choices = scroll("choices")
@@ -1039,32 +1078,24 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             });
         for (j, option) in std::iter::once(String::new()).chain(l.choices[i].iter().cloned()).enumerate() {
             let text = if j == 0 { "All" } else { &option.clone() };
-            choices = choices.child(button(k, &format!("choice-{j}"), text, l.filters[i] == option, move |s, tx| {
-                s.library.filters[i] = option.clone();
-                s.library.menu = None;
-                s.library.filter();
-                tx.scroll_to_y("captures", 0.);
-            }));
+            let active = l.filters[i] == option;
+            choices = choices.child(
+                ui::control(k, &format!("choice-{j}"), text, move |s, tx| {
+                    s.library.filters[i] = option.clone();
+                    s.library.menu = None;
+                    s.library.filter();
+                    tx.scroll_to_y("captures", 0.);
+                })
+                .w_full()
+                .justify_start()
+                .px(9.)
+                .a11y_selected(active)
+                .child(k.label(text, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate().a11y_hidden()),
+            );
         }
         page = page.child(choices)
     }
-    let free = width - 48.;
-    let mut body = row().grow(1.).min_h(0.).w_full();
-    if l.visible.is_empty() {
-        if s.pending == 0 && (!l.query.text.is_empty() || !l.items.is_empty()) {
-            body = body.center().child(k.label("No matches", k.soft, 16., 500.))
-        }
-    } else {
-        body = body.child(grid(s, k, free))
-    }
-    if l.details
-        && let Some(item) = l.position().map(|pos| &l.items[l.visible[pos]])
-        && item.current()
-    {
-        body = body.child(details(k, &item.meta).absolute(width - 228., 0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
-    }
-    page = page.child(body);
-    if !l.picks.is_empty() || !l.undo.is_empty() {
+    if l.has_bar() {
         page = page.child(actions::bar(l, k).key("selection-bar").panel(k, 0.5, 1.))
     }
     page

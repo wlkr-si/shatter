@@ -258,7 +258,7 @@ impl Window {
                 .map(|_| out)
             },
             |s, out| {
-                s.notice = format!("Saved {out}");
+                s.notice = format!("Exported {out}");
                 if let Some(v) = &mut s.movie {
                     v.export = None
                 }
@@ -390,7 +390,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             ),
         );
         if *op != "gif" || v.bytes.is_some() {
-            form = form.child(button(k, "video-save", "Save", true, Window::save_movie))
+            form = form.child(button(k, "video-save", "Export", true, Window::save_movie))
         }
         page = page.child(form.child(button(k, "cancel-video", "Cancel", false, |s, _| {
             if let Some(v) = &mut s.movie {

@@ -490,7 +490,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     if !quality.is_null() { encode = shatter.put(encode, "quality", quality.encode()) }
     if stored {
         if movie && !movie_output_format(format) {
-            return shatter.refuse("usage", "Share movies as MP4, GIF, animated PNG or WebP.")
+            return shatter.refuse("usage", "Share videos as MP4, GIF, animated PNG or WebP.")
         }
         if format == "bgra" { return shatter.refuse("usage", "Choose a picture format to share.") }
         if !movie || format == "webp" || format == "apng" {

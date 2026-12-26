@@ -337,14 +337,14 @@ static NSImage *ToastIcon(NSDictionary *control) {
   }
   [NSGraphicsContext saveGraphicsState];
   NSRect image = SHFit(_image.size,NSInsetRect(frame,4,4));
-  [[NSBezierPath bezierPathWithRoundedRect:image xRadius:5 yRadius:5] addClip];
+  [[NSBezierPath bezierPathWithRoundedRect:image xRadius:4 yRadius:4] addClip];
   [_image drawInRect:image fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
       respectFlipped:YES hints:@{NSImageHintInterpolation:@(NSImageInterpolationHigh)}];
   [NSGraphicsContext restoreGraphicsState];
   if (!self.hovered && !self.mirrorButtons) return;
   NSRect strip = [self strip];
   [[NSColor colorWithWhite:0.06 alpha:SHSolid() || SHContrast() ? 1 : .97] setFill];
-  [[NSBezierPath bezierPathWithRoundedRect:strip xRadius:5 yRadius:5] fill];
+  [[NSBezierPath bezierPathWithRoundedRect:strip xRadius:6 yRadius:6] fill];
   if (self.mirrorButtons) {
     NSUInteger i = 0;
     for (NSDictionary *control in ToastButtons()) {
@@ -407,6 +407,7 @@ static NSPanel *ToastPanel(SHToastView *view, NSRect target) {
   panel.opaque = NO;
   panel.backgroundColor = NSColor.clearColor;
   panel.hasShadow = YES;
+  panel.allowsToolTipsWhenApplicationIsInactive = YES;
   panel.hidesOnDeactivate = NO;
   panel.contentView = view;
   view.wantsLayer = YES;

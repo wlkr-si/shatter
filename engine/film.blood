@@ -27,7 +27,7 @@ priv fn film_publish(item: FilmSnapshot, stage: str, out: str, cached: bool, cli
     if !item.id.is_empty() {
         let lock = state_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
-        if !film_current(item)? { return shatter.refuse("conflict","The movie edit changed during rendering. Try again.") }
+        if !film_current(item)? { return shatter.refuse("conflict","The video edit changed during rendering. Try again.") }
         if cached {
             std.sys.Fs.rename(stage,out)?
             size_change(["captures/${item.id}"])
@@ -88,7 +88,7 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     if !limit.is_null() {
         let sound: f64 = if audio && plan.volume > 0.0 { 104000.0 } else { 0.0 }
         let rate = (bytes.to_f64()-8192.0)*7.2/plan.duration-sound
-        if rate < 32000.0 { return shatter.refuse("refused","Increase --max-bytes, mute audio or shorten the movie.") }
+        if rate < 32000.0 { return shatter.refuse("refused","Increase --max-bytes, mute audio or shorten the video.") }
         bitrate = if rate > 100000000.0 { 100000000 } else { rate.to_u64() }
     }
     let edited = !doc.marks.is_empty()
@@ -104,10 +104,10 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     }
     if !shatter.text(result,"error").is_empty() { return result }
     if bytes > 0 && std.sys.Fs.lstat(stage)?.len > bytes {
-        return shatter.refuse("refused","The movie exceeds --max-bytes. Reduce --width or raise the limit.")
+        return shatter.refuse("refused","The video exceeds --max-bytes. Reduce --width or raise the limit.")
     }
     if !shatter.field(request,"max_duration").is_null() && (shatter.field(result,"duration").as_f64() ?? 0.0) > (shatter.field(request,"max_duration").as_f64() ?? 0.0) + 0.000001 {
-        return shatter.refuse("refused","The encoded movie exceeds the duration limit. Try a shorter trim.")
+        return shatter.refuse("refused","The encoded video exceeds the duration limit. Try a shorter trim.")
     }
     let refused = film_publish(item,stage,out,cached,client)?
     if !refused.is_empty() { return refused }
@@ -123,21 +123,21 @@ priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } f
     let dir = "${home()}/captures/$id"
     let path = shatter.text(meta,"original")
     if !id.is_empty() && (!shatter.capture_id(id) || !path.starts_with("$dir/original.") || !shatter.video_path(path) || (std.path.parent(path) ?? "") != dir) {
-        return shatter.refuse("refused","Choose a movie in the library.")
+        return shatter.refuse("refused","Choose a video in the library.")
     }
     if !path.starts_with("/") || shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path)?) {
-        return shatter.refuse("refused","Use the Shatter command to read this movie.")
+        return shatter.refuse("refused","Use the Shatter command to read this video.")
     }
-    if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused","Choose a regular movie file.") }
+    if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused","Choose a regular video file.") }
     let (saved,stack) = if id.is_empty() { ("","") } else { edit_snapshot("$dir/edit.json","$dir/edit-history.json",true)? }
     let item = FilmSnapshot { id:id.clone(), dir:dir.clone(), path:path.clone(), saved:saved.clone(), stack:stack.clone() }
     let history = shatter.EditHistory {}
     if !stack.is_empty() {
-        history = std.json.decode<shatter.EditHistory>(stack) catch { std.json.Bad { .. } => return shatter.refuse("failed","The movie edit history is unreadable.") }
+        history = std.json.decode<shatter.EditHistory>(stack) catch { std.json.Bad { .. } => return shatter.refuse("failed","The video edit history is unreadable.") }
     }
     let expected = shatter.field(request,"if_revision")
-    if !expected.is_null() && expected.as_u64() != .Some(history.revision) { return shatter.refuse("conflict","The movie edit changed. Read it again.") }
-    if !saved.is_empty() && !shatter.field(saved,"marks").is_array() { return shatter.refuse("failed","The movie edit is unreadable.") }
+    if !expected.is_null() && expected.as_u64() != .Some(history.revision) { return shatter.refuse("conflict","The video edit changed. Read it again.") }
+    if !saved.is_empty() && !shatter.field(saved,"marks").is_array() { return shatter.refuse("failed","The video edit is unreadable.") }
     let doc = if saved.is_empty() { shatter.EditDocument {} } else { shatter.edit_decode(saved)? }
     let input = shatter.put_text("{}","path",path)
     let info = shatter.native.call("video.info",input)
@@ -228,7 +228,7 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
     if shatter.parse_json(request) is .Object { keys,values } {
         for i in 0..keys.len() {
             let key = keys[i]
-            if !allowed.contains(key) { return shatter.refuse("usage","Unknown movie option $key.") }
+            if !allowed.contains(key) { return shatter.refuse("usage","Unknown video option $key.") }
             let valid = match key {
                 "zooms" | "mute" | "dry" => values[i].is_bool(),
                 "id" | "path" | "out" | "preset" | "idle" | "mark_id" => !(values[i].as_str() ?? "").is_empty(),
@@ -238,14 +238,14 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
                 "marks" => values[i].is_array(),
                 _ => true,
             }
-            if !valid { return shatter.refuse("usage","Invalid movie option $key.") }
+            if !valid { return shatter.refuse("usage","Invalid video option $key.") }
         }
     }
     let input = shatter.text(request,"path")
     if !input.is_empty() && id.is_empty() { return film_result(shatter.put_text("{}","original",input),request,client) }
-    if !input.is_empty() || id.is_empty() { return shatter.refuse("usage","Choose one movie ID or file.") }
+    if !input.is_empty() || id.is_empty() { return shatter.refuse("usage","Choose one video ID or file.") }
     let item = capture(id)
     if !shatter.text(item,"error").is_empty() { return item }
-    if shatter.text(item,"kind") != "video" { return shatter.refuse("usage","Choose a movie in history.") }
+    if shatter.text(item,"kind") != "video" { return shatter.refuse("usage","Choose a video in history.") }
     film_result(item,request,if op == "video.render" { client } else { -1 })
 }

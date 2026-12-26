@@ -213,40 +213,40 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   if (NSIsEmptyRect(r)) return @[];
   NSArray *tools = @[
     @[@"select",@"Select",@"cursorarrow",@"V"], @[@"arrow",@"Arrow",@"arrow.up.right",@"R"],
-    @[@"box",@"Box",@"rectangle",@"B"], @[@"text",@"Text",@"textformat",@"T"],
-    @[@"highlight",@"Highlight",@"highlighter",@"H"], @[@"pixelate",@"Pixelate",@"square.grid.3x3.fill",@"P"],
-    @[@"cover",@"Cover",@"rectangle.fill",@"X"], @[@"undo",@"Undo",@"arrow.uturn.backward",@"⌘Z"],
-    @[@"copy",@"Copy",@"doc.on.doc",@"⌘C"], @[@"save",@"Save",@"arrow.down.to.line",@"⌘S"],
+    @[@"box",@"Rectangle",@"rectangle",@"B"], @[@"text",@"Text",@"textformat",@"T"],
+    @[@"highlight",@"Highlighter",@"highlighter",@"H"], @[@"pixelate",@"Pixelate",@"square.grid.3x3.fill",@"P"],
+    @[@"cover",@"Redact",@"rectangle.fill",@"X"], @[@"undo",@"Undo",@"arrow.uturn.backward",@"⌘Z"],
+    @[@"copy",@"Copy",@"document.on.document",@"⌘C"], @[@"save",@"Save",@"arrow.down.to.line",@"⌘S"],
     @[@"pin",@"Pin",@"pin",@"N"], @[@"share",@"Share",@"square.and.arrow.up",@"U"],
-    @[@"edit",@"Open in editor",@"pencil.and.outline",@"E"],
+    @[@"edit",@"Edit",@"pencil",@"E"],
     @[@"more",@"Selection options",@"ellipsis",@"."]
   ];
   if (dock) tools = @[@[@"capture",@"Capture",@"viewfinder",@"V"],
-    @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Colour picker",@"eyedropper",@"I"]];
+    @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Color picker",@"eyedropper",@"I"]];
   BOOL more = [s[@"more"] boolValue] && !measuring && !picking;
   if (dock && !measuring && !picking) {
     tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"D"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
       @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
-      @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Colour picker",@"eyedropper",@"I"],
+      @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Color picker",@"eyedropper",@"I"],
       @[@"more",@"Selection options",@"ellipsis",@"."]];
   }
   if (more) {
     tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"D"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
       @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"add",@"Add area",@"plus.square",@"+"],
-      @[@"remove-area",@"Previous area",@"minus.square",@"-"], @[@"joined",@"Join areas",@"square.on.square",@"J"],
+      @[@"remove-area",@"Remove area",@"minus.square",@"-"], @[@"joined",@"Join areas",@"square.on.square",@"J"],
       @[@"separate",@"Separate captures",@"rectangle.split.2x1",@"K"],
       @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"lock.open",@"]"],
       @[@"save-size",@"Save size",@"bookmark",@"G"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
-      @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Colour picker",@"eyedropper",@"I"]];
+      @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Color picker",@"eyedropper",@"I"]];
     tools = [tools arrayByAddingObject:@[@"more",@"Back",@"chevron.left",@"."]];
   }
   if (picking) tools = [tools arrayByAddingObjectsFromArray:@[
     @[@"hex",@"HEX",@"",@"1"], @[@"rgb",@"RGB",@"",@"2"],
     @[@"hsl",@"HSL",@"",@"3"], @[@"oklch",@"OKLCH",@"",@"4"],
-    @[@"copy",@"Copy colour",@"doc.on.doc",@"⌘C"]]];
+    @[@"copy",@"Copy color",@"document.on.document",@"⌘C"]]];
   if (actionOnly) {
     tools = [f.purpose isEqual:@"record"] ? @[@[@"return",@"Start recording",@"record.circle",@"↩"]] :
-      @[@[@"return",@"Copy text",@"doc.on.doc",@"↩"]];
+      @[@[@"return",@"Copy text",@"document.on.document",@"↩"]];
   }
   CGFloat cell = picking ? 44 : 29, row = 29;
   NSInteger cols = MAX(1,MIN((NSInteger)tools.count,(NSInteger)floor((screen.size.width-16)/cell)));
@@ -282,12 +282,26 @@ static NSRect BarBounds(NSArray *buttons) {
   return NSIsEmptyRect(bounds) ? bounds : NSInsetRect(bounds,-4,-4);
 }
 
-static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent) {
+static void DrawName(NSDictionary *button, NSRect bar, NSRect screen, CGFloat above) {
+  NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};
+  NSDictionary *soft = @{NSFontAttributeName:style[NSFontAttributeName],NSForegroundColorAttributeName:[NSColor colorWithWhite:1 alpha:0.6]};
+  NSString *name = button[@"label"], *key = button[@"shortcut"];
+  CGFloat first = ceil([name sizeWithAttributes:style].width), w = first+ceil([key sizeWithAttributes:soft].width)+28;
+  CGFloat x = Fit(floor(NSMidX(Box(button[@"bounds"]))-w/2),w,NSMinX(screen)+4,NSMaxX(screen)-4);
+  CGFloat y = NSMaxY(bar)+6;
+  if (y+28 > NSMaxY(screen)) y = NSMinY(bar)-above-30;
+  Plate(NSMakeRect(x,y,w,24));
+  [name drawAtPoint:NSMakePoint(x+10,y+4) withAttributes:style];
+  [key drawAtPoint:NSMakePoint(x+first+18,y+4) withAttributes:soft];
+}
+
+static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent, NSRect screen, CGFloat above) {
   if (!buttons.count) return;
   NSRect bar = BarBounds(buttons);
   Plate(bar);
   [[NSColor colorWithWhite:1 alpha:0.15] setStroke];
   [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar,0.5,0.5) xRadius:6 yRadius:6] stroke];
+  NSDictionary *named = nil;
   for (NSDictionary *b in buttons) {
     NSRect r = Box(b[@"bounds"]);
     BOOL active = [b[@"active"] boolValue], enabled = [b[@"enabled"] boolValue];
@@ -309,7 +323,9 @@ static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent) {
     NSImage *icon = [[NSImage imageWithSystemSymbolName:b[@"symbol"] accessibilityDescription:b[@"label"]] imageWithSymbolConfiguration:config];
     NSRect dest = NSMakeRect(round(NSMidX(r)-icon.size.width/2),round(NSMidY(r)-icon.size.height/2),icon.size.width,icon.size.height);
     [icon drawInRect:dest fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    if (NSPointInRect(p,r)) named = b;
   }
+  if (named) DrawName(named,bar,screen,above);
 }
 
 static CGImageRef SelectedImage(SHFrozen *f, NSRect points, NSBezierPath *mask) {
@@ -537,7 +553,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     }
   }
   if (f.barPointer) p = f.barPointer.pointValue;
-  DrawBar(buttons,p,accent);
+  DrawBar(buttons,p,accent,screen,picking ? 65 : 0);
   if (!NSPointInRect(p, screen)) return;
   if (NSPointInRect(p,bar)) {
     NSImage *arrow = NSCursor.arrowCursor.image;

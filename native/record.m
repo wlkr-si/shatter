@@ -22,7 +22,7 @@ static NSError *RecordProblem(NSError *error) {
     if (([cause.domain isEqual:AVFoundationErrorDomain] && cause.code == AVErrorDiskFull) ||
         ([cause.domain isEqual:NSCocoaErrorDomain] && cause.code == NSFileWriteOutOfSpaceError) ||
         ([cause.domain isEqual:NSPOSIXErrorDomain] && cause.code == ENOSPC))
-      return ShatterRefusal(@"failed", @"The recording disk is full. Free space and check the movie path for playable fragments.");
+      return ShatterRefusal(@"failed", @"The recording disk is full. Free space and check the video path for playable fragments.");
     if ([cause.domain isEqual:NSCocoaErrorDomain] && cause.code == NSFileWriteFileExistsError)
       return ShatterRefusal(@"conflict", @"Choose a new output file.");
   }
@@ -57,12 +57,12 @@ AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error) {
     AVURLAssetReferenceRestrictionsKey : @(AVAssetReferenceRestrictionForbidAll)
   }];
   for (AVAssetTrack *track in movie.tracks) {
-    if (!track.selfContained) return ShatterFail(error, @"refused", @"This movie takes its picture or sound from another file. Choose one that holds its own.");
+    if (!track.selfContained) return ShatterFail(error, @"refused", @"This video takes its picture or sound from another file. Choose one that holds its own.");
   }
   for (AVAssetTrack *track in movie.tracks) {
     if ([track.mediaType isEqual:AVMediaTypeVideo] && CMTIME_IS_NUMERIC(movie.duration) && movie.duration.value > 0) return movie;
   }
-  return ShatterFail(error, @"refused", @"Choose a readable movie with a video track.");
+  return ShatterFail(error, @"refused", @"Choose a readable video.");
 }
 
 static NSDictionary *Info(AVURLAsset *movie) {
@@ -191,7 +191,7 @@ static NSDictionary *Trim(NSDictionary *input, ShatterError error) {
     if (cancelled || until.timeIntervalSinceNow <= 0) {
       [session cancelExport];
       return ShatterFail(error, cancelled ? @"refused" : @"timeout",
-                         cancelled ? @"The movie export was cancelled." : @"The video operation took too long. Try a shorter clip.");
+                         cancelled ? @"The video export was canceled." : @"The video operation took too long. Try a shorter clip.");
     }
   }
   if (session.status != AVAssetExportSessionStatusCompleted) {
@@ -330,7 +330,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
       AVNumberOfChannelsKey:@(channels), AVEncoderBitRateKey:@(channels * 96000)};
   AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:settings];
   input.expectsMediaDataInRealTime = YES;
-  if (![_file canAddInput:input]) return ShatterFail(error, @"refused", @"Cannot add this audio track to the movie.");
+  if (![_file canAddInput:input]) return ShatterFail(error, @"refused", @"Cannot add this audio track to the video.");
   [_file addInput:input];
   return input;
 }
@@ -352,7 +352,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
       sourcePixelBufferAttributes:@{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
       (id)kCVPixelBufferWidthKey:@(w), (id)kCVPixelBufferHeightKey:@(h), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}}];
   if (![_file canAddInput:_video]) {
-    ShatterFail(error, @"refused", @"The movie cannot use those video settings.");
+    ShatterFail(error, @"refused", @"The video cannot use those settings.");
     return NO;
   }
   [_file addInput:_video];
@@ -447,7 +447,7 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
     }
     CVPixelBufferRef image;
     @autoreleasepool { image = DrawVideoFrame(writer, (double)i / fps, draw); }
-    if (!image) *error = ShatterRefusal(@"failed", @"Could not draw a movie frame.");
+    if (!image) *error = ShatterRefusal(@"failed", @"Could not draw a video frame.");
     BOOL ok = image && [writer append:image time:CMTimeMake(i, fps) error:error];
     if (image) CVPixelBufferRelease(image);
     if (!ok) {
@@ -495,7 +495,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
         duration = CMTimeGetSeconds(movie.duration);
         CGSize size = track.naturalSize;
         if (!(size.width > 0 && size.height > 0 && size.width * size.height <= 36000000))
-          return ShatterFail(error, @"refused", @"Choose movies up to 36 megapixels.");
+          return ShatterFail(error, @"refused", @"Choose videos up to 36 megapixels.");
         CGAffineTransform flip = CGAffineTransformMakeScale(1,-1);
         orientation = CGAffineTransformConcat(CGAffineTransformConcat(flip, track.preferredTransform), flip);
         NSError *cause = nil;
@@ -504,7 +504,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
         frames = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:
             @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}}];
         frames.alwaysCopiesSampleData = NO;
-        if (![reader canAddOutput:frames]) return ShatterFail(error, @"refused", @"Cannot decode this movie.");
+        if (![reader canAddOutput:frames]) return ShatterFail(error, @"refused", @"Cannot decode this video.");
         [reader addOutput:frames];
         if (!dry && ![reader startReading]) { *error = reader.error; return nil; }
       }
@@ -512,7 +512,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
       CMTime last = kCMTimeInvalid;
       id previous = nil;
       while (!dry) @autoreleasepool {
-        if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
+        if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
         while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
           [NSThread sleepForTimeInterval:.002];
         if (!writer.video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) {
@@ -522,7 +522,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
         CMSampleBufferRef sample = frames ? [frames copyNextSampleBuffer] : NULL;
         if (frames && !sample) {
           if (reader.status != AVAssetReaderStatusCompleted || !CMTIME_IS_VALID(last)) {
-            *error = reader.error ?: ShatterRefusal(@"failed", @"Could not read the movie frames.");
+            *error = reader.error ?: ShatterRefusal(@"failed", @"Could not read the video frames.");
             return nil;
           }
           break;
@@ -693,7 +693,7 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, dou
   int last = 0;
   *written = 0;
   for (int i = 0; i < count; i++) {
-    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
+    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
     if (until.timeIntervalSinceNow <= 0) return ShatterFail(error, @"timeout", @"Try a shorter video or smaller GIF.");
     int start = (int)llround((double)i * ticks / count);
     int end = (int)llround((double)(i + 1) * ticks / count);
@@ -864,7 +864,8 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
     self.needsDisplay = YES;
     _pauseButton.enabled = YES;
   }
-  _time.stringValue = [NSString stringWithFormat:@"%02d:%02d:%02d", elapsed / 3600, elapsed / 60 % 60, elapsed % 60];
+  _time.stringValue = elapsed < 3600 ? [NSString stringWithFormat:@"%d:%02d", elapsed / 60, elapsed % 60]
+      : [NSString stringWithFormat:@"%d:%02d:%02d", elapsed / 3600, elapsed / 60 % 60, elapsed % 60];
   if (_paused == paused) return;
   _paused = paused;
   NSString *label = paused ? @"Resume" : @"Pause";
@@ -912,6 +913,7 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible) {
     recordPanel.opaque = NO;
     recordPanel.backgroundColor = NSColor.clearColor;
     recordPanel.hasShadow = YES;
+    recordPanel.allowsToolTipsWhenApplicationIsInactive = YES;
     recordPanel.contentView = bar;
     bar.wantsLayer = YES;
     if (visible) {

@@ -33,7 +33,7 @@ Replies that can carry words from a screen, file or server begin with `outside`,
 
 Agent connections use the calling command's home and run in process. Shatter adds one entry to the agent's user settings, exchanges the settings file atomically, and retries if the agent saved a newer version. It keeps earlier bytes in its private trash until an exact restore or trash empty. Agent settings stay outside Shatter backups. Run the installed command to connect a real agent. These requests are available through the local CLI.
 
-MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling a wait closes its request socket so the resident stops waiting. A cancelled call sends no MCP reply. Closing stdin cancels outstanding calls. A capture already underway may finish in history. Shatter publishes the requested output only after the capture completes and while the caller is still waiting.
+MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling a wait closes its request socket so the resident stops waiting. A canceled call sends no MCP reply. Closing stdin cancels outstanding calls. A capture already underway may finish in history. Shatter publishes the requested output only after the capture completes and while the caller is still waiting.
 
 `video render` and MP4 `record export` stop at the next processing step when the requesting socket closes. The server stages the movie and publishes only a completed export.
 

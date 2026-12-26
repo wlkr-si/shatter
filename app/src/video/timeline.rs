@@ -352,7 +352,8 @@ fn title_bar(s: &Window, v: &Movie, k: Look, small: bool) -> El {
             .opacity(if enabled { 1. } else { 0.3 }),
         )
     }
-    for (key, label) in [("frame", if small { "Frame" } else { "Save frame…" }), ("gif", if small { "GIF" } else { "Save GIF…" }), ("trim", "Export")]
+    for (key, label) in
+        [("frame", if small { "Frame" } else { "Export frame…" }), ("gif", if small { "GIF" } else { "Export GIF…" }), ("trim", "Export")]
     {
         bar = bar.child(button(k, key, label, key == "trim", move |s, tx| s.video_output(key, tx)))
     }
@@ -360,7 +361,7 @@ fn title_bar(s: &Window, v: &Movie, k: Look, small: bool) -> El {
 }
 
 fn stage(v: &Movie, k: Look, id: &str) -> El {
-    let mut stage = el().picture(id).grow(1.).min_w(0.).h_full().fill(k.mat).clip_rounded(4.).key("movie").label("Movie").role("image");
+    let mut stage = el().picture(id).grow(1.).min_w(0.).h_full().fill(k.mat).clip_rounded(6.).key("movie").label("Video").role("image");
     if v.updating {
         return stage.center().child(k.label("Rendering…", k.soft, 13., 500.));
     }

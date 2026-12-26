@@ -101,12 +101,12 @@ impl Window {
                                 s.library.undo.retain(|id| !done.contains(id));
                                 "Restored"
                             }
-                            "save" => "Exported",
+                            "save" => "Saved",
                             _ => "Tagged",
                         };
                         s.search();
                         if let Some(why) = err {
-                            s.fail(format!("{what} {n}. {why}"))
+                            s.fail(if n == 0 { why } else { format!("{what} {n}. {why}") })
                         } else if verb != "history.remove" {
                             s.notice = format!("{what} {n}")
                         }
@@ -118,7 +118,7 @@ impl Window {
     }
 }
 const ACTIONS: [(&str, &str); 7] =
-    [("open", "Open"), ("preview", "Preview"), ("copy", "Copy"), ("tag", "Tag"), ("save", "Export"), ("join", "Join"), ("history.remove", "Trash")];
+    [("open", "Open"), ("preview", "Preview"), ("copy", "Copy"), ("tag", "Tag"), ("save", "Save"), ("join", "Join"), ("history.remove", "Trash")];
 fn applicable(l: &Library, id: &str) -> bool {
     match id {
         "join" => l.picks.len() > 1 && !l.items.iter().any(|it| l.picks.contains(it.id()) && it.meta["kind"] == "video"),

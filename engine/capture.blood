@@ -278,6 +278,10 @@ priv fn save_still(id: str, destination: str, visible: str, mut result: str) -> 
 }
 
 pub fn capture_still(request: str, front: bool = false) -> str needs { World } {
+    capture_client(request, front, { => false })
+}
+
+priv fn capture_client(request: str, front: bool, disconnected: || -> bool) -> str needs { World } {
     let kind = shatter.text(request, "kind")
     let issue = capture_issue(request, kind)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
@@ -306,7 +310,15 @@ pub fn capture_still(request: str, front: bool = false) -> str needs { World } {
         }
         return timed_control(plan)
     }
-    if delay > 0.0 { std.time.sleep(std.time.millis((delay * 1000.0).to_i64())) }
+    if delay > 0.0 {
+        let until = std.sys.Clock.now() + (delay * 1_000_000_000.0).to_u64()
+        loop {
+            if disconnected() { return shatter.refuse("refused", "The delayed capture was canceled.") }
+            let now = std.sys.Clock.now()
+            if now >= until { break }
+            std.time.sleep(std.time.nanos(std.num.min(until - now, 50_000_000)))
+        }
+    }
     capture_frame(input, "", front)
 }
 

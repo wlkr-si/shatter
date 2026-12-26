@@ -1,10 +1,24 @@
 namespace shatter.engine
 
-priv fn save_plan(request: str, meta: str) -> str needs { World } {
+priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sys.IoError } {
     let time = std.time.parse_rfc3339(shatter.text(meta, "at")) ?? std.sys.Clock.wall()
     let date = std.time.local(time) ?? std.time.utc(time)
     let pattern = shatter.field(request, "pattern").as_str() ?? "Shatter-%id"
-    let name = shatter.pattern_name(pattern, meta, date, std.sys.Clock.now())
+    let words: Vec<str> = []
+    if (try pattern.find("%rf{")) is .Ok(start) {
+        let end = pattern.find_from("}", start) ?? pattern.len()
+        let file = pattern[start+4..end].clone()
+        if end == pattern.len() || pattern[end..pattern.len()].contains("%rf{") || !file.starts_with("/") || !file.ends_with(".txt") || file.contains("/.") || shatter.guarded_path(file) || shatter.guarded_path(std.sys.Fs.resolve(file)?) {
+            return shatter.refuse("usage", "Give %rf an absolute local .txt word list outside protected folders.")
+        }
+        let lines = std.sys.Fs.read_regular_bounded_nofollow(file, 65536)?.to_str() ?? ""
+        for line in lines.lines() { if !line.trim().is_empty() { words.push(line.trim()) } }
+    }
+    let numbered = pattern.replace("%%", "").replace("%id", "").contains("%i")
+    let sequence = "${home()}/sequence"
+    let index: u64 = 1
+    if numbered && std.sys.Fs.exists(sequence)? { index = std.num.parse_u64(read_json(sequence)?) ?? 1 }
+    let name = shatter.pattern_name(pattern, meta, date, std.sys.Clock.now(), index, words)
     if name.is_empty() { return shatter.refuse("usage", "Choose a visible filename up to 240 bytes. Use %pn, %t, %y, %mo, %d, %wy, %h, %mi, %s, %ms, %ra{10}, %id or %%.") }
     let video = shatter.text(meta, "kind") == "video"
     let format = std.text.lower(shatter.field(request, "format").as_str() ?? if video { "mp4" } else { "png" })
@@ -15,13 +29,20 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } {
     let folder = shatter.field(request, "folder").as_str() ?? capture_folder()
     if dev() && folder == "~/Pictures/Shatter" { folder = "${home()}/saved" }
     if folder.starts_with("~/") { folder = "${std.sys.Env.var("HOME") ?? ""}/${folder[2..folder.len()]}" }
-    if !folder.starts_with("/") { return shatter.refuse("usage", "Choose an absolute save folder.") }
+    if !folder.starts_with("/") || folder.contains("\0") { return shatter.refuse("usage", "Choose an absolute save folder.") }
+    if numbered && shatter.text(request, "ask") == "save" && !shatter.flag(request, "dry") {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let current = std.num.parse_u64(read_json(sequence) ?? "") ?? 1
+        if current != index || index == std.u64.MAX { return shatter.refuse("busy", "The filename counter changed. Try again.") }
+        std.sys.Fs.write_atomic(sequence, "${index+1}")?
+    }
     let file = if name.ends_with(".$format") { name.clone() } else { "$name.$format" }
     "{\"name\":${shatter.quote(file)},\"path\":${shatter.quote(std.path.join(folder, file))},\"folder\":${shatter.quote(folder)},\"format\":${shatter.quote(format)}}"
 }
 
 priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sys.IoError } {
-    let plan = save_plan(request, meta)
+    let plan = save_plan(request, meta)?
     if !shatter.text(plan, "error").is_empty() || shatter.text(request, "ask") == "name.preview" { return plan }
     let id = shatter.text(meta, "id")
     let path = shatter.text(plan, "path")
@@ -255,11 +276,11 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
         if shatter.field(step, "save").is_null() { obj.push("save", .Bool { value: false }) }
         if shatter.field(step, "copy").is_null() { obj.push("copy", .Bool { value: false }) }
     }
-    let target = op.starts_with("edit.") || op.starts_with("history.") || op.starts_with("effect.") || op.starts_with("copy.")
+    let target = op.starts_with("edit.") || op.starts_with("history.") || op.starts_with("copy.")
     if !explicit && (target || op == "edit" || op == "render" || op == "export" || op == "save" || op == "share" || op == "print" || op == "reveal" || op == "open") {
         obj.push("id", .Str { value: id.clone() })
     }
-    let file = op == "text.read" || op == "codes.read" || op == "pin.open" || op == "image.info" || op == "image.convert" || op == "image.thumb" || (op == "clipboard.write" && shatter.field(step, "text").is_null())
+    let file = op == "effects.apply" || op == "effects.preview" || op == "effects.sheet" || op == "text.read" || op == "codes.read" || op == "pin.open" || op == "image.info" || op == "image.convert" || op == "image.thumb" || (op == "clipboard.write" && shatter.field(step, "text").is_null())
     if file && shatter.field(step, "path").is_null() && !explicit {
         let rendered = workflow_file(meta)
         if !shatter.text(rendered, "error").is_empty() { return rendered }

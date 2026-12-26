@@ -113,7 +113,7 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
             "--from" if args[0] == "since" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
             "--out" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
             "--view" => { request = shatter.put(request, key, shatter.quote(value)) }
-            "--max" | "--tolerance" => {
+            "--max" | "--tolerance" | "--divider" => {
                 let n: Option<u64> = try std.num.parse_u64(value)
                 let .Some(number) = n else { return usage("Give a whole number for $option.") }
                 request = shatter.put(request, key, "$number")

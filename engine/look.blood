@@ -151,7 +151,12 @@ priv fn compare_issue(request: str) -> str {
     let mode = shatter.field(request, "view")
     if !mode.is_null() {
         let choice = mode.as_str() ?? ""
-        if choice != "changes" && choice != "overlay" && choice != "side" { return "Choose changes, overlay or side." }
+        if choice != "changes" && choice != "overlay" && choice != "side" && choice != "mask" && choice != "reveal" {
+            return "Choose changes, mask, overlay, reveal or side."
+        }
+    }
+    if !shatter.field(request, "divider").is_null() && ((mode.as_str() ?? "") != "reveal" || option_count(request, "divider", 50) > 100) {
+        return "Use a divider from 0 to 100 with the reveal view."
     }
     let size = preview_size(request)
     if size == 0 || size > 2048 { return "Give a maximum side from 1 to 2048 pixels." }
@@ -191,6 +196,7 @@ priv fn compare_pictures(request: str) -> str needs { World } {
     let path = if out.is_empty() { temp.clone() } else { out.clone() }
     let tolerance = option_count(request, "tolerance", 0)
     let job = "{\"left\":${shatter.quote(left)},\"right\":${shatter.quote(right)},\"skip\":${std.json.encode(skip)},\"tolerance\":$tolerance,\"view\":${shatter.quote(mode)}}"
+    if mode == "reveal" { job = shatter.put(job, "divider", std.text.show(option_count(request, "divider", 50))) }
     if mode != "side" { job = shatter.put(job, "out", shatter.quote(path)) }
     let result = shatter.native.call("image.compare", job)
     if !shatter.reply_text(result, "error").is_empty() { return result }

@@ -143,6 +143,9 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   size_t changed = 0, count = 0;
   int tolerance = [input[@"tolerance"] intValue];
   BOOL overlay = [input[@"view"] isEqual:@"overlay"];
+  BOOL reveal = [input[@"view"] isEqual:@"reveal"];
+  BOOL monochrome = [input[@"view"] isEqual:@"mask"];
+  size_t divider = w * [input[@"divider"] unsignedIntegerValue] / 100;
   NSMutableData *mask = [input[@"skip"] count] ? [NSMutableData dataWithLength:w*h] : nil;
   uint8_t *excluded = mask.mutableBytes;
   for (NSDictionary *box in input[@"skip"]) {
@@ -173,7 +176,12 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
         cell->bottom = y+1;
       }
     }
-    if (overlay) {
+    if (reveal) {
+      if (x >= divider) memcpy(p, q, 4);
+    } else if (monochrome) {
+      p[0] = p[1] = p[2] = diff ? 255 : 0;
+      p[3] = 255;
+    } else if (overlay) {
       for (int k = 0; k < 4; k++) p[k] = (p[k]+q[k]+1)/2;
     } else {
       p[0] = diff ? 255 : 0;
@@ -188,7 +196,7 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
     Extent cell = bounds[i];
     if (cell.right) [tiles addObject:@{@"x": @(cell.x), @"y": @(cell.y), @"w": @(cell.right-cell.x), @"h": @(cell.bottom-cell.y)}];
   }
-  NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"pixels": @(count), @"tiles": tiles,
+  NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"matching": @(count - changed), @"pixels": @(count), @"tiles": tiles,
                                     @"equal": @((BOOL)(changed == 0)), @"similarity": @(count ? 1.0 - (double)changed/count : 1.0),
                                     @"w": @(w), @"h": @(h)} mutableCopy];
   if (input[@"out"]) {
@@ -359,7 +367,11 @@ static NSDictionary *Colour(NSDictionary *input, ShatterError error) {
   CGFloat saturation = light <= 0 || light >= 1 ? 0 : (value-light)/MIN(light,1-light);
   NSString *hex = [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(r*255), lround(g*255), lround(b*255)];
   if (a < 1) hex = [hex stringByAppendingFormat:@"%02lX", lround(a*255)];
-  return @{@"hex": hex, @"rgb": @[@(lround(r*255)), @(lround(g*255)), @(lround(b*255))], @"alpha": @(a),
+  NSUInteger decimal = (lround(r * 255) << 16) | (lround(g * 255) << 8) | lround(b * 255);
+  CGFloat peak = MAX(r, MAX(g, b));
+  CGFloat factor = peak > 0 ? 100 / peak : 0;
+  NSArray *cmyk = @[@((peak-r)*factor), @((peak-g)*factor), @((peak-b)*factor), @((1-peak)*100)];
+  return @{@"decimal": @(decimal), @"cmyk": cmyk, @"hex": hex, @"rgb": @[@(lround(r*255)), @(lround(g*255)), @(lround(b*255))], @"alpha": @(a),
            @"hsl": @[@(hue*360), @(saturation*100), @(light*100)], @"hsv": @[@(hue*360), @(sat*100), @(value*100)]};
 }
 

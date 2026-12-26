@@ -496,7 +496,8 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     }
     let op = if name == "effects.sheet" { "effects.sheet" } else { "effects.apply" }
     let source_path = std.sys.Fs.resolve(path)?
-    write_picture(op, shatter.put(shatter.put_text(options, "path", source_path), "effects", std.json.encode(effects)), [source_revision(source_path)])?
+    let plan = shatter.put(shatter.put_text(options, "path", source_path), "effects", std.json.encode(effects))
+    write_picture(op, plan, picture_sources(plan))?
 }
 
 priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
@@ -536,14 +537,7 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
     if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
     let stage = if staging { stage_folder(target)? } else { "" }
     defer { if staging { std.sys.Fs.remove_tree(stage) ?? () } }
-    let sources: Vec<SourceRevision> = []
-    if staging {
-        let _ = shatter.map_paths("", shatter.parse_json(sequence), false) { path, _ =>
-            let source = source_revision(path)
-            if !source.id.is_empty() { sources.push(source) }
-            path.clone()
-        }
-    }
+    let sources: Vec<SourceRevision> = if staging { picture_sources(sequence) } else { [] }
     let latest = ""
     let outputs: Vec<str> = []
     let warnings: Vec<str> = []

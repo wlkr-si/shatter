@@ -136,6 +136,18 @@ priv fn source_revision(source: str) -> SourceRevision needs { World } {
     SourceRevision { id, stamp, original, identity: reading_identity(original) }
 }
 
+priv fn picture_sources(request: str) -> Vec<SourceRevision> needs { World } {
+    let sources: Vec<SourceRevision> = []
+    let _ = shatter.map_paths("", shatter.parse_json(request), false) { path, _ =>
+        if path.starts_with("/") {
+            let source = source_revision(path)
+            if !source.id.is_empty() { sources.push(source) }
+        }
+        path.clone()
+    }
+    sources
+}
+
 priv fn check_sources(sources: Vec<SourceRevision>) -> str needs { std.sys.Fs, std.sys.Env } {
     for source in sources {
         if source.id.is_empty() { continue }

@@ -17,8 +17,9 @@ priv fn movie_input(request: str, client: i32) -> str needs { World } {
 priv fn movie_snapshot(path: str) -> FilmSnapshot needs { World } fails { std.sys.IoError } {
     let id = library_owner(std.sys.Fs.resolve(path)?)?
     let dir = "${home()}/captures/$id"
+    let revision = source_revision(id)
     let (saved, stack) = if id.is_empty() { ("", "") } else { edit_snapshot("$dir/edit.json", "$dir/edit-history.json", true)? }
-    FilmSnapshot { id, dir, path:path.clone(), saved, stack }
+    FilmSnapshot { id, dir, path:path.clone(), saved, stack, revision }
 }
 
 priv fn movie_file(request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {

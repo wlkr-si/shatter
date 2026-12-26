@@ -198,7 +198,7 @@ run/saved/       pending saved picture updates, replayed on startup
 run/clipboard.json   which captures each clipboard holds, so an edit can refresh it
 ```
 
-Picture and video edits stage the document, undo history and new render together in the outbox. Under the state lock the writer compares the original document and undo history, links the unchanged files into the staged folder and atomically swaps the two folders. A pending saved update can match the revision on either side of an interrupted swap. Startup removes the leftover outbox folder.
+Picture and video edits stage the document, undo history and new render together in the outbox. Under the state lock the writer checks the original file identity, edit document, undo history and any Library pictures used as new assets. It links the unchanged files into the staged folder and atomically swaps the two folders. Video frames, sheets and joins also check the original identity before publication, so restoring different media under an existing ID interrupts the export. A pending saved update can match the revision on either side of an interrupted swap. Startup removes the leftover outbox folder.
 
 The saved file record in `meta.json` keeps format, quality, revision and a fingerprint of the last write. The engine checks the pending edit and the file again before an atomic exchange. The next fingerprint is recorded before the exchange so a restart can recognize either side. Files opened through Finder or Services go through the same visibility rule as a path before staging.
 

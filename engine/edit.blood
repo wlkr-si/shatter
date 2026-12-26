@@ -103,7 +103,7 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
     }
 }
 
-priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.EditDocument, saved: str, stamp: str, original: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
+priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.EditDocument, saved: str, sources: Vec<SourceRevision>, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let out = shatter.text(request, "out")
     let external = !out.is_empty()
     if external && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
@@ -147,8 +147,9 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     {
         let lock = state_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
-        if stamp.is_empty() || stamp != words_stamp(dir) || original.is_empty() ||
-            original != reading_identity(item.original) || optional_document("$dir/edit.json")? != saved {
+        let stale = check_sources(sources)
+        if !stale.is_empty() { return stale }
+        if optional_document("$dir/edit.json")? != saved {
             return shatter.refuse("conflict", "The picture or edit changed while rendering. Read it again.")
         }
         if client >= 0 {
@@ -169,7 +170,7 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     shatter.put(shatter.put_text(result, "id", item.id), "changed", "true")
 }
 
-priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str, picture: bool = true, assets: str = "") -> str needs { World } fails { std.sys.IoError } {
+priv fn publish_edit(id: str, sources: Vec<SourceRevision>, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str, picture: bool = true, assets: str = "") -> str needs { World } fails { std.sys.IoError } {
     let dir = "${home()}/captures/$id"
     let records = std.json.encode(history)
     if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused", "Use a smaller edit document.") }
@@ -182,6 +183,8 @@ priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditH
     std.sys.Fs.rename(thumb, "$stage/thumb.jpg")?
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
+    let stale = check_sources(sources)
+    if !stale.is_empty() { return stale }
     let current = std.sys.Fs.lstat(dir)?
     if !(current.kind is .Dir) || optional_document("$dir/edit.json")? != saved || optional_document("$dir/edit-history.json")? != old_stack {
         return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
@@ -273,8 +276,11 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
     if action.is_empty() { action = "show" }
     let dry = shatter.flag(request, "dry")
     let expected = shatter.field(request, "if_revision")
-    let stamp = if render && !dry { words_stamp(dir) } else { "" }
-    let original = if render && !dry { reading_identity(item.original) } else { "" }
+    let sources: Vec<SourceRevision> = []
+    if !dry && (render || action != "show") {
+        sources = picture_sources(request)
+        sources.push(source_revision(item.id))
+    }
     let (saved, old_stack) = edit_snapshot(path, stack, !render || !expected.is_null() || !shatter.text(request, "out").is_empty())?
     let history = shatter.EditHistory {}
     if !old_stack.is_empty() {
@@ -308,7 +314,7 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         let problem = edit_assets(mut doc, dir, .Render, if preview { "apply" } else { "show" })?
         if !problem.is_empty() { return problem }
         let words = if !shatter.text(request, "out").is_empty() { edit_filter_words(item, dir, doc, client) } else { [] }
-        let result = edit_output(item, dir, request, doc, saved, stamp, original, client)?
+        let result = edit_output(item, dir, request, doc, saved, sources, client)?
         let edited = !doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some() || doc.outset.is_some()
         let answer = shatter.put(result, "edited", "$edited")
         if shatter.edit_redacted(doc) { answer = shatter.put(answer, "redacted", "true") }
@@ -366,7 +372,7 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         if !shatter.text(result, "error").is_empty() { return result }
         let preview = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(stage)},\"out\":${shatter.quote(thumb)},\"max\":400}")
         if !shatter.text(preview, "error").is_empty() { return preview }
-        let problem = publish_edit(item.id, saved, old_stack, history, after, stage, thumb, true, assets)?
+        let problem = publish_edit(item.id, sources, saved, old_stack, history, after, stage, thumb, true, assets)?
         if !problem.is_empty() { return problem }
         if (action == "undo" || action == "redo") && restores_covers(before, doc) {
             refresh_clipboard(item.id)

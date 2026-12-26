@@ -71,8 +71,10 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
         }
         y += dy
         offsets.push(y)
-        low = std.num.min(low, y)
-        high = std.num.max(high, y)
+        if states[i+1] != "skipped" {
+            low = std.num.min(low, y)
+            high = std.num.max(high, y)
+        }
     }
     let height = high - low + m.h - m.ignored
     let plan = if !failures.is_empty() {

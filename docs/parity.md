@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **962 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **963 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 412 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 415 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 113 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 370 | A useful behavior or option is missing or incomplete. |
+| Gap | 368 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -599,9 +599,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Seek a GIF | Ran | `video frame two.gif --at 0.15 --out frame.png`, `video sheet three.gif --columns 3 --rows 1 --out sheet.png` and `video trim three.gif --out movie.mp4`. |
 | GIF contact sheet | Ran | `video frame two.gif --at 0.15 --out frame.png`, `video sheet three.gif --columns 3 --rows 1 --out sheet.png` and `video trim three.gif --out movie.mp4`. |
 | GIF to MP4 | Ran | `video frame two.gif --at 0.15 --out frame.png`, `video sheet three.gif --columns 3 --rows 1 --out sheet.png` and `video trim three.gif --out movie.mp4`. |
-| GIF frame stepping | Gap | The CLI can seek by time. A trimmed GIF is re-encoded. |
-| Lossless GIF trim | Gap | The CLI can seek by time. A trimmed GIF is re-encoded. |
-| GIF crop | Gap | The CLI can seek by time. A trimmed GIF is re-encoded. |
+| GIF frame stepping | Ran | `video frame three.gif --index 1 --out second.png` matched the frame at 0.35 seconds exactly. A second sample used a partial update. ImageIO matched the independently composited frame. |
+| GIF crop | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --out cropped.gif` retained two frames at 350 ms each and 3 plays. |
+| Inclusive frame range | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --out cropped.gif` retained two frames at 350 ms each and 3 plays. |
+| Lossless GIF trim | Gap | The current trim re-encodes GIF frames. |
 | VP8 | Gap | No matching encoder choice in `describe video`. |
 | VP9 | Gap | No matching encoder choice in `describe video`. |
 | AV1 | Gap | No matching encoder choice in `describe video`. |

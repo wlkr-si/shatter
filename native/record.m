@@ -160,6 +160,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
   NSArray *paths = input[@"paths"];
   NSUInteger first = 0, stop = paths.count;
   size_t w = [input[@"width"] unsignedIntegerValue], h = [input[@"height"] unsignedIntegerValue];
+  CGRect crop = CGRectZero;
   NSNumber *plays = gif ? GIFPlays(gif) : input[@"plays"];
   double delay = [input[@"delay_ms"] doubleValue] / 1000;
   if (gif) {
@@ -169,8 +170,20 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
     first = GIFIndex(gif, start);
     stop = first + 1;
     while (stop < gif.starts.count && gif.starts[stop].doubleValue < end - 1e-9) stop++;
-    w = gif.width;
-    h = gif.height;
+    if (input[@"first"]) first = [input[@"first"] unsignedIntegerValue];
+    if (input[@"last"]) stop = [input[@"last"] unsignedIntegerValue] + 1;
+    if (first >= stop || stop > gif.starts.count)
+      return ShatterFail(error, @"usage", @"Choose an inclusive range of GIF frames starting at zero.");
+    if (input[@"crop"]) {
+      NSDictionary *r = input[@"crop"];
+      crop = CGRectMake([r[@"x"] doubleValue], [r[@"y"] doubleValue], [r[@"w"] doubleValue], [r[@"h"] doubleValue]);
+      if (CGRectIsEmpty(crop) || !CGRectContainsRect(CGRectMake(0, 0, gif.width, gif.height), crop))
+        return ShatterFail(error, @"usage", @"Choose a crop inside the GIF canvas.");
+    }
+    w = CGRectIsEmpty(crop) ? gif.width : crop.size.width;
+    h = CGRectIsEmpty(crop) ? gif.height : crop.size.height;
+    if ((double)gif.width * gif.height * (stop - first) > 67108864)
+      return ShatterFail(error, @"refused", @"Choose a shorter GIF segment.");
   }
   BOOL dry = [input[@"dry"] boolValue];
   NSMutableData *data = [NSMutableData data];
@@ -206,6 +219,12 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
       if (gif) {
         frame = GIFImage(gif, i, error);
         if (!frame) return nil;
+        if (!CGRectIsEmpty(crop)) {
+          CGImageRef tile = CGImageCreateWithImageInRect(frame, crop);
+          CGImageRelease(frame);
+          if (!tile) return ShatterFail(error, @"failed", @"Could not crop the GIF frame.");
+          frame = tile;
+        }
       } else {
         CGRect extent = picture.extent;
         if (!(extent.size.width > 0 && extent.size.height > 0)) return ShatterFail(error, @"refused", @"Choose a nonempty picture.");
@@ -340,6 +359,11 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
   AVAssetImageGenerator *frames = movie ? Frames(movie) : nil;
   double duration = gif ? gif.duration : CMTimeGetSeconds(movie.duration);
   double at = [input[@"at"] doubleValue];
+  if (input[@"index"]) {
+    NSUInteger index = [input[@"index"] unsignedIntegerValue];
+    if (!gif || index >= gif.starts.count) return ShatterFail(error, @"usage", @"Choose a frame in the GIF, starting at zero.");
+    at = gif.starts[index].doubleValue;
+  }
   if (!(at >= 0 && at < duration)) return ShatterFail(error, @"usage", @"Choose a frame time inside the video, in seconds.");
   int columns = sheet ? [input[@"columns"] ?: @4 intValue] : 1;
   int rows = sheet ? [input[@"rows"] ?: @3 intValue] : 1;

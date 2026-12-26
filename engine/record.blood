@@ -17,6 +17,8 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "codec" => (value.as_str() ?? "") == "h264" || (value.as_str() ?? "") == "hevc",
                 "quality" => (value.as_f64() ?? -1.0) >= 0.0 && (value.as_f64() ?? 101.0) <= 100.0,
                 "lossless" | "shadow" | "header" | "no_times" | "random" => value.is_bool(),
+                "index" | "first" | "last" => (value.as_u64() ?? 20000) < 20000,
+                "crop" => value.is_object() && value.len() == 4,
                 "seed" => value.as_u64().is_some(),
                 "border" => (value.as_u64() ?? 65) <= 64,
                 "margin" | "gap" => (value.as_u64() ?? 1025) <= 1024,
@@ -90,6 +92,9 @@ priv fn video_picture(request: str, sheet: bool) -> str needs { World } {
     if !quality.is_null() && (!jpeg || (quality.as_f64() ?? 2.0) > 1.0) { return shatter.refuse("usage", "Use quality from 0 to 1 with JPEG only.") }
     let width = shatter.field(request, "width").as_u64() ?? 0
     if width > 8192 || (sheet && width > 0 && width < 64) { return shatter.refuse("usage", "Choose a sheet tile width from 64 to 8192 or zero for original size.") }
+    if !shatter.field(request, "index").is_null() && (!shatter.field(request, "at").is_null() || !std.text.lower(shatter.text(request, "path")).ends_with(".gif")) {
+        return shatter.refuse("usage", "Use --index for GIFs instead of --at.")
+    }
     let plan = shatter.put_text(request, "encoding", if jpeg { "jpeg" } else { "png" })
     if sheet {
         let rows = shatter.field(request, "rows").as_u64() ?? 3
@@ -117,9 +122,9 @@ pub fn video(request: str) -> str needs { World } {
     let options: Vec<str> = match op {
         "video.info" => ["path"],
         "video.sample" => ["out", "fps", "duration", "codec"],
-        "video.frame" => ["path", "out", "width", "at", "quality"],
+        "video.frame" => ["path", "out", "width", "at", "quality", "index"],
         "video.sheet" => ["path", "out", "width", "columns", "rows", "quality", "margin", "gap", "border", "shadow", "header", "no_times", "random", "seed"],
-        "video.trim" => ["path", "out", "from", "to"],
+        "video.trim" => ["path", "out", "from", "to", "first", "last", "crop"],
         "video.gif" => ["path", "out", "width", "fps", "max_bytes", "from", "to"],
         "video.apng" => ["path", "out", "width", "fps", "max_bytes"],
         "video.webp" => ["path", "out", "width", "fps", "max_bytes", "quality", "lossless"],
@@ -136,9 +141,21 @@ pub fn video(request: str) -> str needs { World } {
         if (op == "video.webp" || op == "video.apng") && !std.text.lower(out).ends_with(if op == "video.webp" { ".webp" } else { ".apng" }) {
             return shatter.refuse("usage", "Match the output extension to the animation format.")
         }
-        if op == "video.trim" && std.text.lower(out).ends_with(".gif") {
-            if !std.text.lower(shatter.text(request, "path")).ends_with(".gif") { return shatter.refuse("usage", "For movie input use video gif to create a GIF.") }
-            return shatter.native.call(op, shatter.put_text(request, "format", "gif"))
+        if op == "video.trim" {
+            let crop = shatter.field(request, "crop")
+            let indexed = !shatter.field(request, "first").is_null() || !shatter.field(request, "last").is_null()
+            if (!crop.is_null() || indexed) && !std.text.lower(out).ends_with(".gif") { return shatter.refuse("usage", "Use frame numbers and crop only with GIF output.") }
+            if indexed && (!shatter.field(request, "from").is_null() || !shatter.field(request, "to").is_null()) { return shatter.refuse("usage", "Choose either frame numbers or seconds.") }
+            if !crop.is_null() {
+                for key in ["x", "y", "w", "h"] {
+                    let value = (crop.get(key) ?? .Null).as_u64() ?? 1000001
+                    if value > 1000000 || ((key == "w" || key == "h") && value == 0) { return shatter.refuse("usage", "Use a crop with x, y, w and h in whole pixels.") }
+                }
+            }
+            if std.text.lower(out).ends_with(".gif") {
+                if !std.text.lower(shatter.text(request, "path")).ends_with(".gif") { return shatter.refuse("usage", "For movie input use video gif to create a GIF.") }
+                return shatter.native.call(op, shatter.put_text(request, "format", "gif"))
+            }
         }
         if shatter.flag(request, "dry") && op != "video.webp" && op != "video.apng" {
             if op != "video.sample" {

@@ -299,7 +299,7 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     let _ = std::fs::remove_file(path);
     Ok((finished, Some(rendered?)))
 }
-fn updated_tile(reply: &Value) -> Option<(Value, Option<(u64, std::time::SystemTime)>)> {
+fn updated_tile(reply: &Value) -> Option<Value> {
     if reply["edited"] != true && reply["changed"] != true {
         return None;
     }
@@ -307,8 +307,7 @@ fn updated_tile(reply: &Value) -> Option<(Value, Option<(u64, std::time::SystemT
     if meta["edited"] != true {
         return None;
     }
-    let modified = library::stamp(std::path::Path::new(field(&meta, "thumb")));
-    Some((meta, modified))
+    Some(meta)
 }
 fn read_picture(reply: &Value) -> Reply<Picture> {
     let shown = field(reply, "path");
@@ -410,8 +409,8 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                         if editor.id == id && editor.revision == Some(revision) && s.pending == 0 && editor.drag.is_none() {
                             let input = editor.input.take();
                             editor.load(&reply, picture);
-                            if let (Some(cache), Some((meta, modified))) = (&s.cache, tile) {
-                                s.library.refresh_render(cache, meta, modified);
+                            if let (Some(cache), Some(meta)) = (&s.cache, tile) {
+                                s.library.refresh_render(cache, meta);
                             }
                             if editor.selected.is_empty() || editor.current().is_some() {
                                 editor.input = input;
@@ -615,8 +614,8 @@ impl Window {
                 let e = &mut s.editor;
                 e.load(&reply, picture);
                 e.removed = removed;
-                if let (Some(cache), Some((meta, modified))) = (&s.cache, tile) {
-                    s.library.refresh_render(cache, meta, modified);
+                if let (Some(cache), Some(meta)) = (&s.cache, tile) {
+                    s.library.refresh_render(cache, meta);
                 }
                 if add {
                     let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();

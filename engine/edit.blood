@@ -81,7 +81,7 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
         let _ = prepare_edit(mut doc, mut history, item, true)?
         let issue = edit_assets(mut doc, stage, .Save)?
         if !issue.is_empty() { return issue }
-        let render = "$stage/render.png"
+        let render = "$stage/initial.png"
         let painted = edit_render(original, doc, render, "png", 1.0, true)
         if !shatter.text(painted, "code").is_empty() { return painted }
         let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(render)},\"out\":${shatter.quote("$stage/thumb.jpg")},\"max\":400}")
@@ -93,6 +93,7 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
         let saved = std.json.encode(doc)
         std.sys.Fs.write_atomic("$stage/edit-history.json", std.json.encode(history))?
         std.sys.Fs.write_atomic("$stage/edit.json", saved)?
+        std.sys.Fs.rename(render, "$stage/render.png")?
         shatter.put(shatter.put_text("{}", "render", "$dir/render.png"), "edit", saved)
     } catch {
         std.sys.IoError { kind, .. } => file_error(kind),

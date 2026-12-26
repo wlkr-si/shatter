@@ -38,7 +38,7 @@ struct Item {
     id: Arc<str>,
     meta: Value,
     path: PathBuf,
-    modified: Option<(u64, std::time::SystemTime)>,
+    modified: Option<(u64, i64, i64)>,
     directory: Option<u64>,
     edited: bool,
     animated: bool,
@@ -59,6 +59,23 @@ fn moving(path: &Path) -> bool {
     }
 }
 
+fn has_edit(dir: &Path) -> bool {
+    ["edit.json", "edit-history.json"].iter().any(|file| {
+        !matches!(std::fs::symlink_metadata(dir.join(file)), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+fn preview_stamp(path: &Path) -> Option<(u64, i64, i64)> {
+    let info = path.symlink_metadata().ok()?;
+    info.is_file().then_some((info.ino(), info.ctime(), info.ctime_nsec()))
+}
+
+fn current_render(dir: &Path) -> bool {
+    let Ok(edit) = std::fs::symlink_metadata(dir.join("edit.json")) else { return false };
+    let Ok(render) = std::fs::symlink_metadata(dir.join("render.png")) else { return false };
+    edit.is_file() && render.is_file() && (render.ctime(), render.ctime_nsec()) >= (edit.ctime(), edit.ctime_nsec())
+}
+
 impl Item {
     fn image(&self, cache: &ImageCache, path: &Path, size: f32) -> Image {
         if self.animated && !self.edited && path != self.path { cache.file(path, size, 2.) } else { cache.file_scaled(path, size, 2.) }
@@ -68,10 +85,15 @@ impl Item {
     }
     fn current(&self) -> bool {
         let identity = field(&self.meta, "match_directory");
-        self.path
-            .parent()
-            .and_then(|dir| dir.metadata().ok())
-            .is_some_and(|info| self.directory == Some(info.ino()) && (identity.is_empty() || identity == format!("{}-{}", info.dev(), info.ino())))
+        let Some(dir) = self.path.parent() else { return false };
+        dir.symlink_metadata().ok().is_some_and(|info| {
+            info.is_dir()
+                && self.directory == Some(info.ino())
+                && (identity.is_empty() || identity == format!("{}-{}", info.dev(), info.ino()))
+                && self.edited == has_edit(dir)
+                && (!self.edited || current_render(dir))
+                && self.modified == preview_stamp(&self.path)
+        })
     }
     fn values(&self, i: usize) -> Vec<&str> {
         match i {
@@ -312,13 +334,14 @@ impl Library {
         let loaded = |img: &Image| img.is_ready() || img.error().is_some();
         self.images.borrow().iter().all(|(_, _, image)| loaded(image)) && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full))
     }
-    pub fn refresh_render(&mut self, cache: &ImageCache, meta: Value, modified: Option<(u64, std::time::SystemTime)>) {
+    pub fn refresh_render(&mut self, cache: &ImageCache, meta: Value) {
         let Some(i) = self.items.iter().position(|it| it.meta["id"] == meta["id"]) else { return };
         let item = &mut self.items[i];
-        if item.edited && item.modified == modified {
+        let path = PathBuf::from(field(&meta, "thumb"));
+        let Some(modified) = preview_stamp(&path) else { return };
+        if item.edited && item.modified == Some(modified) && item.path == path {
             return;
         }
-        let path = PathBuf::from(field(&meta, "thumb"));
         self.images.get_mut().retain(|(p, _, img)| {
             if *p == item.path || *p == path {
                 cache.evict(img.id());
@@ -334,7 +357,7 @@ impl Library {
         item.directory = path.parent().and_then(|dir| dir.metadata().ok()).map(|m| m.ino());
         item.path = path;
         item.edited = true;
-        item.modified = modified;
+        item.modified = Some(modified);
         item.meta = meta;
         if self.selected.as_ref().is_some_and(|v| v["id"] == item.meta["id"]) {
             self.selected = Some(item.meta.clone())
@@ -367,7 +390,7 @@ impl Library {
                 !matches!((old, new), (Some(a),Some(b)) if a.path == b.path && a.modified == b.modified && a.directory == b.directory)
             };
             self.images.get_mut().retain(|(path, _, image)| {
-                if path.ends_with("render.png") && stale(path) {
+                if stale(path) {
                     cache.evict(image.id());
                     return false;
                 }
@@ -455,7 +478,7 @@ pub fn watch(handle: AppHandle<Window>) {
                     for path in &event.paths {
                         let Ok(path) = path.strip_prefix(&captures) else { continue };
                         if path.components().count() <= 1
-                            || path.file_name().is_some_and(|name| matches!(name.to_str(), Some("meta.json" | "original.mp4" | "original.png")))
+                            || path.file_name().is_some_and(|name| matches!(name.to_str(), Some("meta.json" | "edit.json" | "edit-history.json" | "render.png" | "thumb.jpg" | "original.mp4" | "original.png")))
                         {
                             let _ = send.send(true);
                         } else if path.ends_with("text.json") {
@@ -622,16 +645,18 @@ impl Window {
                 let root = line::home().join("captures");
                 Ok(entries
                     .into_iter()
-                    .map_while(|meta| {
-                        if generation != current.load(Ordering::Relaxed) {
-                            return None;
-                        }
+                    .take_while(|_| generation == current.load(Ordering::Relaxed))
+                    .filter_map(|meta| {
                         let id: Arc<str> = field(&meta, "id").into();
                         let dir = root.join(id.as_ref());
-                        let directory = dir.metadata().ok().map(|info| info.ino());
+                        let info = dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?;
+                        let directory = Some(info.ino());
                         let render = dir.join("render.png");
-                        let edited = meta["edited"] == true || dir.join("edit.json").is_file() || dir.join("edit-history.json").is_file();
-                        if edited && !render.is_file() && meta["kind"] != "video" {
+                        let edited = meta["edited"] == true;
+                        if edited != has_edit(&dir) {
+                            return None;
+                        }
+                        if edited && !current_render(&dir) && meta["kind"] != "video" {
                             let _ = ask(json!({"ask":"render","id":meta["id"]}));
                         }
                         let path = if edited { render } else { dir.join("thumb.jpg") };
@@ -657,7 +682,7 @@ impl Window {
                         } else {
                             String::new()
                         };
-                        let modified = if edited { stamp(&path) } else { None };
+                        let modified = preview_stamp(&path);
                         let animated = !edited && meta["kind"] != "video" && moving(Path::new(field(&meta, "original")));
                         Some(Item { id, meta, edited, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
                     })

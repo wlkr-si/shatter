@@ -221,7 +221,7 @@ priv fn words_corrected(id: str, stamp: str) -> str needs { World } fails { std.
     defer { std.sys.Fs.close(move lock) ?? () }
     if stamp != words_stamp(dir) { return words_conflict() }
     let page = read_json("$dir/text.json") ?? ""
-    if !shatter.flag(page, "corrected") || shatter.text(page, "indexed") != (index_stamp(dir) ?? "") { return "" }
+    if !shatter.flag(page, "corrected") || !reading_matches(dir, shatter.text(page, "indexed"), index_stamp(dir) ?? "") { return "" }
     if readable_words(page) { page } else { damaged_corrections() }
 }
 
@@ -268,7 +268,7 @@ priv fn keep_word_page(revision: WordRevision, page: str, request: str) -> str n
     let indexed = index_stamp(dir)?
     let prior = read_json(file) ?? ""
     let options = shatter.text(request, "word_options")
-    let same_revision = shatter.text(prior, "indexed") == indexed
+    let same_revision = reading_matches(dir, shatter.text(prior, "indexed"), indexed)
     if same_revision && shatter.text(prior, "word_options") == options && readable_words(prior) {
         return shatter.put_text(prior, "reading", reading_identity(file))
     }
@@ -289,8 +289,12 @@ pub fn words_view(request: str) -> str needs { World } {
     let dry = shatter.flag(request, "dry")
     let source = if id.is_empty() { request.clone() } else { shatter.put_text(request, "id", id) }
     let input = if id.is_empty() { picture_request(source) } else { picture_request(shatter.put(source, "dry", "true")) }
-    if !dry && shatter.text(input, "code").is_empty() && !(std.sys.Fs.exists(shatter.text(input, "path")) ?? false) {
-        input = picture_request(source)
+    if !dir.is_empty() && shatter.text(input, "code").is_empty() {
+        let stale = has_edit(dir) && !current_render(dir)
+        if dry && stale { return words_conflict() }
+        if !dry && (stale || !(std.sys.Fs.exists(shatter.text(input, "path")) ?? false)) {
+            input = picture_request(source)
+        }
     }
     if !shatter.text(input, "code").is_empty() { return input }
     if !id.is_empty() && stamp.is_empty() { return words_conflict() }
@@ -299,7 +303,7 @@ pub fn words_view(request: str) -> str needs { World } {
     let options = word_options(query)
     let token = if dir.is_empty() { "" } else { reading_identity("$dir/text.json") }
     let prior = if token.is_empty() { "" } else { read_json("$dir/text.json") ?? "" }
-    let valid = !dir.is_empty() && shatter.text(prior, "indexed") == (index_stamp(dir) ?? "")
+    let valid = !dir.is_empty() && reading_matches(dir, shatter.text(prior, "indexed"), index_stamp(dir) ?? "")
     let page = ""
     let intact = valid && readable_words(prior)
     if valid && !intact && shatter.flag(prior, "corrected") { return damaged_corrections() }
@@ -361,7 +365,7 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
     let token = reading.as_str() ?? ""
     if !reading.is_null() && token.is_empty() { return shatter.refuse("usage", "Give a reading token from text view.") }
     if !token.is_empty() && token != reading_identity(file) { return words_conflict() }
-    if shatter.text(page, "indexed") != stamp || !readable_words(page) {
+    if !reading_matches(dir, shatter.text(page, "indexed"), stamp) || !readable_words(page) {
         return shatter.refuse("not-found", "Read the current picture with text view first.")
     }
     if !shatter.flag(page, "corrected") && shatter.text(page, "word_options").is_empty() { return words_conflict() }

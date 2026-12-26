@@ -362,7 +362,7 @@ priv fn backup_metadata(roots: BackupPaths, name: str, raw: str, portable: bool)
     let parent = std.path.parent(name) ?? ""
     let paths = BackupPaths { base: "${roots.base}/$parent", staged: "${roots.staged}/$parent" }
     if portable && name.ends_with("/text.json") && shatter.flag(raw, "corrected") && has_edit(paths.staged) {
-        if shatter.text(raw, "indexed") != index_stamp(paths.staged)? { return "{}" }
+        if !reading_matches(paths.staged, shatter.text(raw, "indexed"), index_stamp(paths.staged)?) { return "{}" }
         let edit = backup_document(read_json("${paths.staged}/edit.json")?, "The edit is unreadable.")?
         let data = std.json.encode(backup_assets(edit, paths, true, false)?)
         return shatter.put_text(raw, "indexed", "backup-${std.enc.hex_32(std.hash.blake3(data))}")
@@ -720,6 +720,21 @@ priv fn backup_snapshot(stage: str, copies: bool) -> Vec<str> needs { World } fa
         let source = "$root/$name"
         let out = "$stage/$name"
         std.sys.Fs.make_dir_all(std.path.parent(out) ?? "")?
+        if name.ends_with("/edit.json") && (try read_json(source)) is .Ok(doc) {
+            std.sys.Fs.write_atomic(out, doc)?
+            continue
+        }
+        if name.ends_with("/text.json") && (try read_json(source)) is .Ok(raw) {
+            let dir = std.path.parent(source) ?? ""
+            let stamp = index_stamp(dir) ?? ""
+            if stamp.starts_with("document-") && reading_matches(dir, shatter.text(raw, "indexed"), stamp) {
+                let snapshot = index_stamp(std.path.parent(out) ?? "") ?? ""
+                if (snapshot.split(":").get(1) ?? "") == (stamp.split(":").get(1) ?? "") && !snapshot.is_empty() {
+                    std.sys.Fs.write_atomic(out, shatter.put_text(raw, "indexed", snapshot))?
+                    continue
+                }
+            }
+        }
         std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str(out))?
     }
     paths

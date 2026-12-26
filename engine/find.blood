@@ -6,6 +6,7 @@ pub struct CatalogEntry {
     record: i64
     reading: i64
     edit: i64
+    render: i64
 }
 
 pub struct Catalog {
@@ -53,7 +54,10 @@ pub layer ResidentSearch(): Search {
     }
     fn changed(id: str) {
         std.sync.Shared.with_mutex<Changes, ()>(changes, |mut c: Changes| {
-            if id == "*" { c.reset = true } else { let _ = c.ids.insert(id.clone()) }
+            if id == "*" || c.ids.len() >= 4096 {
+                c.reset = true
+                c.ids.clear()
+            } else if !c.reset { let _ = c.ids.insert(id.clone()) }
             c.generation += 1
         })
     }
@@ -86,7 +90,18 @@ priv fn index_stamp(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoErro
     if !has_edit(dir) { return "original" }
     let edit = std.sys.Fs.lstat("$dir/edit.json")?
     if !(edit.kind is .File) { fail std.sys.IoError { kind: .Denied, path: dir.clone() } }
-    "edit-${watch_key(edit)}-${edit.modified.ns}"
+    let doc = read_json("$dir/edit.json")?
+    "document-${watch_key(edit)}:${std.enc.hex_32(std.hash.blake3(std.bytes.of_str(doc)))}"
+}
+
+priv fn reading_matches(dir: str, stored: str, stamp: str) -> bool needs { std.sys.Fs } {
+    if stamp.is_empty() { return false }
+    if stored == stamp { return true }
+    if !stamp.starts_with("document-") || !stored.starts_with("edit-") { return false }
+    let .Ok(edit) = try std.sys.Fs.lstat("$dir/edit.json") else { return false }
+    let .Ok(page) = try std.sys.Fs.lstat("$dir/text.json") else { return false }
+    edit.kind is .File && page.kind is .File && page.modified.ns >= edit.changed.ns &&
+        stored == "edit-${watch_key(edit)}-${edit.modified.ns}"
 }
 
 priv fn stored_page(path: str) -> shatter.FindPage needs { std.sys.Fs } {
@@ -96,15 +111,15 @@ priv fn stored_page(path: str) -> shatter.FindPage needs { std.sys.Fs } {
     page
 }
 
-priv fn indexed(page: shatter.FindPage, stamp: str) -> bool {
-    if page.indexed != stamp { return false }
+priv fn indexed(dir: str, page: shatter.FindPage, stamp: str) -> bool needs { std.sys.Fs } {
+    if !reading_matches(dir, page.indexed, stamp) { return false }
     if !page.index_error.is_empty() { return true }
     page.w > 0 && page.h > 0 && (page.part_version > 0 || !shatter.unspaced_script(page.text))
 }
 
 priv fn index_page(dir: str, stamp: str) -> shatter.FindPage needs { std.sys.Fs } {
     let page = stored_page("$dir/text.json")
-    if page.w > 0 && page.h > 0 && (page.indexed == stamp || (stamp == "original" && page.indexed.is_empty())) {
+    if page.w > 0 && page.h > 0 && (reading_matches(dir, page.indexed, stamp) || (stamp == "original" && page.indexed.is_empty())) {
         return page
     }
     shatter.FindPage {}
@@ -118,7 +133,7 @@ priv fn check_entry(folder: str, entry: CatalogEntry, words: bool) needs { std.s
     let dir = "$folder/${entry.item.id}"
     if changed_at(dir) != entry.folder || changed_at("$dir/meta.json") != entry.record ||
         (words && entry.reading != 0 && changed_at("$dir/text.json") != entry.reading) ||
-        (words && entry.edit != 0 && changed_at("$dir/edit.json") != entry.edit) {
+        (entry.edit != 0 && (changed_at("$dir/edit.json") != entry.edit || changed_at("$dir/render.png") != entry.render)) {
         Search.changed(entry.item.id)
     }
 }
@@ -134,27 +149,29 @@ priv fn refresh_entry(mut cache: Catalog, folder: str, id: str) needs { std.sys.
     let .Ok(original) = try std.json.decode<shatter.Capture>(raw) else { return }
     if original.id != id { return }
     let edit = changed_at("$dir/edit.json")
-    let stamp = index_stamp(dir) ?? ""
+    let reading = changed_at("$dir/text.json")
+    let stamp = if reading == 0 { "" } else { index_stamp(dir) ?? "" }
+    let render = if edit != 0 { changed_at("$dir/render.png") } else { 0 }
     let meta = visible_record(folder, raw)
     let item = if meta == raw { move original } else { std.json.decode<shatter.Capture>(meta) ?? { return } }
     let .Ok(object) = try std.json.Value.parse(meta) else { return }
     if !object.is_object() { return }
-    let reading = changed_at("$dir/text.json")
     let page = if stamp.is_empty() || reading == 0 { shatter.FindPage {} } else { index_page(dir, stamp) }
     let date = std.time.parse_rfc3339(item.at) ?? std.time.Timestamp { ns: 0 }
     let entry = shatter.search_entry(item, object.encode(), page, date, watch_key(info))
-    cache.entries.insert(id.clone(), CatalogEntry { item: move entry, folder: info.changed.ns, record, reading, edit })
+    cache.entries.insert(id.clone(), CatalogEntry { item: move entry, folder: info.changed.ns, record, reading, edit, render })
     let _ = cache.unreadable.remove(id)
 }
 
 @derive(std.Json)
-priv struct HistoryChanges { paths: Vec<str> }
+priv struct HistoryChanges { paths: Option<Vec<str>> = .None }
 
 priv fn outside_changes(folder: str, root: str, mut dirty: Changes) needs { shatter.native.Apple } {
     let reply = shatter.native.call("history.changes", "{\"folder\":${shatter.quote(folder)},\"identity\":${shatter.quote(root)}}")
-    let .Ok(batch) = try std.json.decode<HistoryChanges>(reply) else { dirty.reset = true; return }
+    let batch = std.json.decode<HistoryChanges>(reply) ?? HistoryChanges {}
+    let .Some(paths) = batch.paths else { dirty.reset = true; return }
     let prefix = "$folder/"
-    for path in batch.paths {
+    for path in paths {
         if !path.starts_with(prefix) { dirty.reset = true; return }
         let parts = path[prefix.len()..].clone().split("/")
         if parts.is_empty() || !shatter.capture_id(parts[0]) { continue }
@@ -289,7 +306,8 @@ priv fn search_records(folder: str, raw: str, limit: u64, view_kind: HistoryView
             }
             let lock = try { state_lock()? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
             defer { std.sys.Fs.close(move lock) ?? () }
-            if changed_at(folder) != cache.changed { continue }
+            let .Ok(now) = try std.sys.Fs.lstat(folder) else { continue }
+            if watch_key(now) != cache.root || now.changed.ns != cache.changed { continue }
             if Search.generation() == dirty.generation { return answer }
         }
         shatter.refuse("busy", "The library is changing. Try the search again.")
@@ -410,7 +428,7 @@ priv fn index_one(mut reader: IndexReader, folder: str, id: str, stamp: str) -> 
     if !index_enabled() || index_stamp(dir)? != stamp || watch_key(std.sys.Fs.lstat(dir)?) != identity { return "" }
     let file = "$dir/text.json"
     let prior = read_json(file) ?? ""
-    if shatter.text(prior, "indexed") == stamp && (shatter.flag(prior, "corrected") || !shatter.text(prior, "word_options").is_empty()) { return "" }
+    if reading_matches(dir, shatter.text(prior, "indexed"), stamp) && (shatter.flag(prior, "corrected") || !shatter.text(prior, "word_options").is_empty()) { return "" }
     if !code.is_empty() {
         let prior = index_page(dir, stamp)
         prior.index_error = code.clone()
@@ -460,7 +478,7 @@ pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool
         if !shatter.capture_id(id) || !index_enabled() { id = ""; continue }
         let dir = "$folder/$id"
         let stamp = index_stamp(dir) ?? ""
-        if stamp.is_empty() || indexed(stored_page("$dir/text.json"), stamp) { id = ""; continue }
+        if stamp.is_empty() || indexed(dir, stored_page("$dir/text.json"), stamp) { id = ""; continue }
         Search.report("waiting")
         let sample = shatter.native.call("text.capacity", "{}")
         std.time.sleep(std.time.millis(if older { 1200 } else { 160 }))

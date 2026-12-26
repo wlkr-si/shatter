@@ -71,7 +71,7 @@ priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
             match key {
                 "title" | "app" | "bundle" | "original" | "saved" | "shared" => result.push(key, .Str { value: "" }),
                 "name" => result.push(key, .Str { value: "Shatter-$id" }),
-                "thumb" => result.push(key, .Str { value: "$dir/render.png" }),
+                "thumb" => result.push(key, .Str { value: if current_render(dir) { "$dir/render.png" } else { "" } }),
                 "edited" | "target" | "saved_file" => {}
                 _ => result.push(key, values[i]),
             }
@@ -85,8 +85,17 @@ priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
     result.finish().encode()
 }
 
+priv fn current_render(dir: str) -> bool needs { std.sys.Fs } {
+    let .Ok(edit) = try std.sys.Fs.lstat("$dir/edit.json") else { return false }
+    let .Ok(render) = try std.sys.Fs.lstat("$dir/render.png") else { return false }
+    edit.kind is .File && render.kind is .File && render.changed.ns >= edit.changed.ns
+}
+
 priv fn has_edit(folder: str) -> bool needs { std.sys.Fs } {
-    (std.sys.Fs.exists("$folder/edit.json") ?? true) || (std.sys.Fs.exists("$folder/edit-history.json") ?? true)
+    for name in ["edit.json", "edit-history.json"] {
+        if !((try std.sys.Fs.lstat("$folder/$name")) is .Err(std.sys.IoError { kind: .NotFound, .. })) { return true }
+    }
+    false
 }
 
 pub struct HeldBack { reply: str }

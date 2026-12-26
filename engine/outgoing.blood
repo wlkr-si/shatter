@@ -113,7 +113,7 @@ priv fn library_owner(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails 
     if watch_key(std.sys.Fs.lstat(folder)?) == watch_key(std.sys.Fs.lstat(std.path.parent(path) ?? "/")?) { id } else { "" }
 }
 
-priv fn visible_path(path: str, dry: bool, client: i32 = -1) -> str needs { World } fails { HeldBack } {
+priv fn visible_path(path: str, dry: bool, client: i32 = -1, keep_video: bool = false) -> str needs { World } fails { HeldBack } {
     if !path.starts_with("/") || path.contains("\0") { return path.clone() }
     try {
         let real = std.sys.Fs.resolve(path)?
@@ -133,6 +133,7 @@ priv fn visible_path(path: str, dry: bool, client: i32 = -1) -> str needs { Worl
         if !has_edit(folder) { return path.clone() }
         let id = library_owner(real)?
         if id.is_empty() { fail HeldBack { reply: shatter.refuse("refused", "This file keeps what an edit covers. Use the capture ID. Restore it first if it is in the trash.") } }
+        if keep_video && shatter.video_path(real) { return path.clone() }
         let shown = outgoing(id, "{\"dry\":$dry}", client)
         if !shatter.text(shown, "error").is_empty() { fail HeldBack { reply: shown } }
         shatter.text(shown, "path")
@@ -151,5 +152,8 @@ pub fn visible_request(request: str, client: i32 = -1) -> str needs { World } fa
     if !parsed.is_object() { return request.clone() }
     let dry = parsed.get("dry") ?? .Bool { value: false }
     if !dry.is_bool() { fail HeldBack { reply: shatter.refuse("usage", "Set dry to true or false.") } }
-    shatter.map_paths("", parsed, false) { path, _ => visible_path(path, dry.as_bool() ?? false, client)? }?.encode()
+    let op = shatter.text(request, "ask")
+    let movie_key = if op == "video.render" || encodes_movie(request) { "path" }
+        else if op == "video.join" && shatter.flag(request, "lossless") { "paths" } else { "" }
+    shatter.map_paths("", parsed, false) { path, key => visible_path(path, dry.as_bool() ?? false, client, key == movie_key)? }?.encode()
 }

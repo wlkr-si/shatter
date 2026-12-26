@@ -297,9 +297,15 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
         }
     }
     let input = shatter.text(request,"path")
-    if !input.is_empty() && id.is_empty() { return film_result(shatter.put_text("{}","original",input),request,client) }
-    if !input.is_empty() || id.is_empty() { return shatter.refuse("usage","Choose one video ID or file.") }
-    let item = capture(id)
+    let selected = id.clone()
+    if !input.is_empty() {
+        if !id.is_empty() { return shatter.refuse("usage","Choose one video ID or file.") }
+        let resolved = std.sys.Fs.resolve(input) ?? input.clone()
+        selected = library_owner(resolved) ?? ""
+        if selected.is_empty() { return film_result(shatter.put_text("{}","original",input),request,client) }
+    }
+    if selected.is_empty() { return shatter.refuse("usage","Choose one video ID or file.") }
+    let item = capture(selected)
     if !shatter.text(item,"error").is_empty() { return item }
     if shatter.text(item,"kind") != "video" { return shatter.refuse("usage","Choose a video in history.") }
     film_result(item,request,if op == "video.render" || convert { client } else { -1 })

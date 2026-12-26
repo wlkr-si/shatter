@@ -26,9 +26,9 @@ pub fn input_key(key: str) -> bool {
     }
 }
 
-pub fn map_paths(key: str, value: std.json.Value, outputs: bool, visit: (str, bool) -> str fails E) -> std.json.Value fails E {
+pub fn map_paths(key: str, value: std.json.Value, outputs: bool, visit: (str, str) -> str fails E) -> std.json.Value fails E {
     match value {
-        .Str { value: path } if input_key(key) || (outputs && key == "out") => .Str { value: visit(path, key == "out")? },
+        .Str { value: path } if input_key(key) || (outputs && key == "out") => .Str { value: visit(path, key)? },
         .Object { keys, values } => {
             let next = std.json.object()
             for i in 0..keys.len() {

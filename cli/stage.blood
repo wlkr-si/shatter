@@ -57,7 +57,7 @@ priv fn exchange(request: str, patience: u64, cancelled: || -> bool, stage_outpu
         if std.sys.Fs.exists(outbound) ?? false { std.sys.Fs.remove_tree(outbound) ?? () }
     }
     let parsed = std.json.Value.parse(request) ?? .Null
-    let prepared = shatter.map_paths("", parsed, true) { path, output => stage_path(mut transfer, path, output)? }?.encode()
+    let prepared = shatter.map_paths("", parsed, true) { path, key => stage_path(mut transfer, path, key == "out")? }?.encode()
     if op == "record.start" && !transfer.target.is_empty() {
         return shatter.refuse("refused", "Record into Shatter history, then export the finished file to this folder.")
     }

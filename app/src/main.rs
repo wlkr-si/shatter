@@ -239,7 +239,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     } else {
         capture::button_bar(s, k)
     };
-    let base = row().key("bar").h(52.).w_full().center_y().window_drag().pl(cx.chrome_insets().leading.max(12.) + 12.).pr(24.);
+    let leading = cx.chrome_insets().leading.max(12.) + 12.;
+    let base = row().key("bar").h(52.).w_full().center_y().window_drag().pl(leading).pr(24.);
     let bar = if stacked {
         col().w_full().child(base.justify_end().child(capture)).child(tabs.w_full().h(k.field_height()).px(24.))
     } else {
@@ -260,7 +261,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     });
     let page = match s.page {
         _ if s.words.is_some() => words::view(s, s.words.as_ref().unwrap(), k, width, editor_height),
-        "Library" => library::view(s, k, cx.window_width()),
+        "Library" => library::view(s, k, width, if stacked { 24. } else { leading }, cx.system_increased_contrast()),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
         "Editor" => editor::view(s, k, width, editor_height),
         "Tools" => tools::panel(s, k, width),

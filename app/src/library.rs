@@ -1147,6 +1147,7 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
             continue;
         }
         let active = !value.is_empty();
+        let text = if active { display_text(value) } else { title.to_owned() };
         bar = bar.child(
             ui::control(k, &format!("filter-{}", title.to_lowercase()), title, move |s, tx| {
                 let l = &mut s.library;
@@ -1159,29 +1160,35 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
             .expanded(l.menu == Some(i))
             .px(8.)
             .gap(4.)
-            .max_w((width / 7.).min(160.))
+            .max_w(width.min(160.))
+            .help(text.clone())
             .fill(if active { k.focus.alpha(0.1) } else { k.mat })
-            .child(k.label(if active { value } else { title }, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate())
+            .child(k.label(&text, k.ink, 13., 500.).min_w(0.).truncate())
             .child(icon(&icons::CHEVRONDOWN, 12.).color(k.soft)),
         );
     }
     bar
 }
 fn permission(k: Look) -> El {
-    row().center().gap(14.).h(48.).w_full().child(k.label("Shatter needs Screen Recording access to capture.", k.ink, 14., 500.)).child(button(
-        k,
-        "screen-settings",
-        "Open System Settings",
-        true,
-        |s, _| {
+    row()
+        .px(24.)
+        .center()
+        .gap(14.)
+        .min_h(48.)
+        .w_full()
+        .child(k.label("Shatter needs Screen Recording access to capture.", k.ink, 14., 500.).min_w(0.).shrink().wrap())
+        .child(button(k, "screen-settings", "Open System Settings", true, |s, _| {
             if !s.focused {
                 return s.fail("Bring Shatter forward to open System Settings.".into());
             }
             s.run(|| ask(json!({"ask":"window.permission","front":true})), |_, _| {})
-        },
-    ))
+        }))
 }
-pub fn view(s: &Window, k: Look, width: f32) -> El {
+pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -> El {
+    if contrast {
+        k.line = k.soft;
+        k.soft = k.ink;
+    }
     let l = &s.library;
     if let Some(c) = &l.compare {
         return compare::view(s, k, c);
@@ -1219,14 +1226,15 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
     }
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {
-        let body = col().w_full().grow(1.).center().pb(52.).gap(10.).child(viewer::button_open(k, false));
-        return if l.denied {
-            body.child(permission(k))
-        } else if !l.shortcut.is_empty() {
-            body.child(k.label(&settings::symbols(&l.shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"))
-        } else {
-            body
-        };
+        let mut page = col().w_full().grow(1.);
+        if l.denied {
+            page = page.child(permission(k));
+        }
+        let mut body = col().w_full().grow(1.).center().pb(52.).gap(12.).child(k.label("No captures yet", k.ink, 16., 500.));
+        if !l.denied && !l.shortcut.is_empty() {
+            body = body.child(k.label(&settings::symbols(&l.shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"));
+        }
+        return page.child(body.child(viewer::button_open(k, false)));
     }
     let input = k
         .input(&l.query, 13.)
@@ -1268,35 +1276,38 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if !l.query.text.is_empty() {
         search = search.child(glyph(k, "clear-search", "Clear search", &icons::X, |s, _| {
             s.library.query = TextEdit::new("");
+            s.library.completing = false;
+            s.library.submit_query = None;
             s.search()
         }))
     }
-    let heading = row().gap(10.).center_y().child(k.label("Captures", k.ink, 21., 600.).role("heading")).child(k.label(
-        &l.visible.len().to_string(),
-        k.soft,
-        14.,
-        400.,
-    ));
+    let tools = row().center_y().gap(2.).child(list::switch(l, k)).child(viewer::button_open(k, true));
+    let mut heading = row().center_y();
+    let mut trailing = row().gap(12.).center_y();
+    if leading >= 86. {
+        heading = heading.child(tools.w(leading - 20.));
+    } else {
+        trailing = trailing.child(tools);
+    }
+    heading = heading.child(k.label("Captures", k.ink, 21., 600.).role("heading"));
+    if s.pending > 0 && l.denied {
+        heading = heading.child(k.label("Working…", k.soft, 12., 400.).pl(10.).key("working").role("status"));
+    } else if !l.items.is_empty() || s.pending == 0 {
+        heading = heading.child(k.label(&l.visible.len().to_string(), k.soft, 14., 400.).pl(10.));
+    }
     let mut page = col().key("library").grow(1.).min_h(0.).w_full();
-    if width < 910. || k.scale > 1.35 && width < 1100. {
-        page = page.child(
-            row()
-                .w_full()
-                .px(24.)
-                .h(56.)
-                .center_y()
-                .justify_between()
-                .child(heading)
-                .child(row().gap(8.).center_y().child(list::switch(l, k)).child(viewer::button_open(k, true)).child(search)),
-        );
-        let filter = filters(l, k, width);
-        if l.choices.iter().any(|choices| choices.len() > 1) || !l.choices[2].is_empty() {
-            page = page.child(row().px(24.).pb(8.).child(filter))
+    let stacked = width < 910. || k.scale > 1.35 && width < 1100.;
+    let available = if stacked { width - 48. } else { width - leading - search_width - 220. * k.scale };
+    let filter = filters(l, k, ((available - 18.) / 4.).max(72.));
+    let mut header = row().w_full().pl(if leading >= 86. { 20. } else { 24. }).pr(24.).h(52.).center_y().justify_between().child(heading);
+    if stacked {
+        header = header.child(trailing.child(search));
+        page = page.child(header);
+        if l.choices.iter().any(|choices| choices.len() > 1) || !l.choices[2].is_empty() || l.filters.iter().any(|f| !f.is_empty()) {
+            page = page.child(row().pl(leading).pb(8.).child(filter))
         }
     } else {
-        page = page.child(row().w_full().px(24.).h(50.).center_y().justify_between().child(heading).child(
-            row().gap(12.).center_y().child(filters(l, k, width)).child(list::switch(l, k)).child(viewer::button_open(k, true)).child(search),
-        ));
+        page = page.child(header.child(trailing.child(filter).child(search)));
     }
     if l.denied {
         page = page.child(permission(k))
@@ -1315,7 +1326,21 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let mut body = row().grow(1.).min_h(0.).w_full();
     if l.visible.is_empty() {
         if s.pending == 0 && (!l.query.text.is_empty() || !l.items.is_empty()) {
-            body = body.center().child(k.label("No matches", k.soft, 16., 500.))
+            body = body.center().child(col().center().gap(12.).child(k.label("No matches", k.ink, 16., 500.)).child(button(
+                k,
+                "show-all-captures",
+                "Show all captures",
+                false,
+                |s, tx| {
+                    tx.blur();
+                    tx.scroll_to_instant("captures", 0., 0.);
+                    s.library.filters = Default::default();
+                    s.library.completing = false;
+                    s.library.submit_query = None;
+                    s.library.query = TextEdit::new("");
+                    s.search()
+                },
+            )))
         }
     } else {
         let mut area = col().w(free + 48.).min_h(0.).h_full();
@@ -1352,8 +1377,9 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if l.completing && !l.suggestions.is_empty() {
         let mut popup = col()
             .key("completions")
+            .raise()
             .anchored("search-field", rune::Side::Bottom, rune::Align::End, 6.)
-            .w(search_width)
+            .w(search_width.max(248.))
             .padding(5.)
             .gap(2.)
             .fill(k.page)
@@ -1385,6 +1411,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .px(8.)
                 .justify_start()
                 .gap(6.)
+                .help(text.clone())
                 .child(k.label(&text, k.ink, 13., 500.).truncate().min_w(0.).grow(1.))
                 .child(k.label(category, k.soft, 12., 400.)),
             );
@@ -1394,7 +1421,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if let Some(i) = l.menu {
         let target = format!("filter-{}", ["app", "kind", "tag", "date"][i]);
         let mut choices = scroll("choices")
-            .w(190.)
+            .w(240.)
+            .raise()
             .grow(0.)
             .max_h(220.)
             .padding(5.)
@@ -1402,7 +1430,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             .fill(k.page)
             .border(1., k.line)
             .radius(8.)
-            .anchored(target.clone(), rune::Side::Bottom, rune::Align::Center, 6.)
+            .anchored_fit(target.clone(), rune::Side::Bottom, rune::Align::Start, 6.)
             .role("listbox")
             .focus_group()
             .focus_return(target.clone())
@@ -1431,10 +1459,13 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .justify_start()
                 .px(9.)
                 .role("option")
-                .focus_fill(k.focus.alpha(0.14))
+                .help(text.clone())
+                .focus_fill(k.focus.alpha(0.09))
                 .press_on_return()
                 .a11y_selected(active)
-                .child(k.label(&text, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate().a11y_hidden()),
+                .gap(6.)
+                .child(icon(&icons::CHECK, 14.).color(k.focus).opacity(if active { 1. } else { 0. }))
+                .child(k.label(&text, k.ink, 13., if active { 600. } else { 400. }).min_w(0.).truncate().a11y_hidden()),
             );
         }
         page = page.child(choices)

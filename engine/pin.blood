@@ -92,6 +92,11 @@ priv fn copy_pin(request: str, id: str, source: str) -> str needs { World } {
     picture(shatter.put_text(write, "path", path))
 }
 
+priv fn pin_shot(request: str) -> str needs { World } {
+    let source = source_revision(shatter.text(request, "path"))
+    try { write_picture("pin.shot", request, [source])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
 pub fn pin(raw: str, interactive: bool = false) -> str needs { World } {
     let request = if shatter.text(raw, "ask") == "pin.open" { shatter.put(raw, "interactive_keyboard", "${interactive && !dev()}") } else { raw.clone() }
     let op = shatter.text(request, "ask")
@@ -113,6 +118,7 @@ pub fn pin(raw: str, interactive: bool = false) -> str needs { World } {
         let capture_id = shatter.text(input, "id")
         if capture_id.is_empty() { return shatter.native.call(op, input) }
         let args = shatter.put(request, "path", shatter.field(input, "path").encode())
+        if op == "pin.shot" { return pin_shot(args) }
         return shatter.native.call(op, shatter.put_text(args, "source_id", capture_id))
     }
     if op == "pin.shot" || op == "pin.copy" {
@@ -133,7 +139,7 @@ pub fn pin(raw: str, interactive: bool = false) -> str needs { World } {
             let dry = shatter.flag(request, "dry")
             let file = picture_request("{\"id\":${shatter.quote(source)},\"dry\":$dry}")
             if !shatter.text(file, "error").is_empty() { return file }
-            return shatter.native.call(op, "{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,$style,\"zoom\":$zoom,\"opacity\":$opacity,\"hover\":${shatter.flag(request, "hover")},\"smooth\":$smooth,\"collapsed\":$collapsed,\"collapsed_size\":$size,\"dry\":$dry}")
+            return pin_shot("{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,$style,\"zoom\":$zoom,\"opacity\":$opacity,\"hover\":${shatter.flag(request, "hover")},\"smooth\":$smooth,\"collapsed\":$collapsed,\"collapsed_size\":$size,\"dry\":$dry}")
         }
     }
     if op == "pin.copy" { return shatter.refuse("not-found", "Use an open ID from pin list.") }

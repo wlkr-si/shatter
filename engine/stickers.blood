@@ -39,6 +39,7 @@ priv fn stickers_answer(request: str) -> str needs { World } fails { std.sys.IoE
         if !shatter.text(info, "code").is_empty() { return info }
         return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(out)}}"
     }
+    let revision = source_revision(path)
     let stage = "${home()}/run/outbox/transfer-sticker-${std.sys.Clock.now()}.png"
     defer { std.sys.Fs.remove(stage) ?? () }
     let input = "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(stage)},\"format\":\"png\",\"max\":512,\"exclusive\":true}"
@@ -46,6 +47,8 @@ priv fn stickers_answer(request: str) -> str needs { World } fails { std.sys.IoE
     if !shatter.text(saved, "code").is_empty() { return saved }
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
+    let stale = check_sources([revision])
+    if !stale.is_empty() { return stale }
     library_dir(folder)?
     if sticker_files(folder)?.len() >= 32 { return shatter.refuse("refused", "Keep at most 32 stickers in the folder.") }
     std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(out))?

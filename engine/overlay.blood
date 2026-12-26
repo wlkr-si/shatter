@@ -138,7 +138,8 @@ priv fn pick_stamp(mut state: PickState, current: str, request: str, token: str)
     let folder = pick_assets(state.session)
     try { library_dir(folder)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
     let stamp = "$folder/${std.sys.Clock.now()}.png"
-    let saved = shatter.native.call("image.convert", shatter.put(shatter.put_text(path, "out", stamp), "exclusive", "true"))
+    let plan = shatter.put(shatter.put_text(path, "out", stamp), "exclusive", "true")
+    let saved = try { write_picture("image.convert", plan, [source_revision(source)])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
     if !shatter.text(saved, "error").is_empty() { return saved }
     state.selection.commit_stroke()
     state.selection.strokes.push(shatter.PickStroke { kind: "image", x, y, x2: x+w, y2: y+h, path: stamp.clone() })

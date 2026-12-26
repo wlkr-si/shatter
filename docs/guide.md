@@ -10,7 +10,7 @@ Press **Command–Shift–2** (⇧⌘2) to freeze the screen and select an area.
 
 By default, “When I let go” is set to “Take the picture.” Keep **Command** held while releasing the selection to leave it open instead. Choose a drawing tool, then drag or click on the frozen picture. Rest the pointer on a button to see its name and key. Press Return to finish the capture. Set “When I let go” to “Let me adjust it” if you want every selection to stay open.
 
-With an area selected and the drawing bar visible, press **Shift+O** for an ellipse, **Shift+L** for a line or **Shift+F** for a pen. Click with **Shift+S** selected to number steps or **Shift+C** to place a pointer. Drag with **Shift+B** to blur. Use Redact for private details.
+With an area selected and the drawing bar visible, press **Shift+O** for an ellipse, **Shift+L** for a line or **Shift+F** for a pen. Click with **Shift+S** selected to number steps or **Shift+C** to place a pointer. Press **Shift+B** for blur, **Shift+E** for erasing or **Shift+P** for a spotlight, then drag a rectangle. For a magnifier (**Shift+G**) or a same-size copy (**Shift+D**), drag from the detail to where the copy should appear. Use Redact for private details.
 
 ![Drawing tools over a sample picture](pictures/overlay.png)
 

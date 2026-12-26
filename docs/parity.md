@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **963 option and action rows** across **4
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 421 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 425 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 113 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 362 | A useful behavior or option is missing or incomplete. |
+| Gap | 358 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -71,13 +71,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pre-capture step | Ran | Select an area. `overlay key s --shift` then two `overlay click X Y` actions saved steps 1 and 2. Shift+C placed a pointer. Undo and replacement at scale 2 kept step 1. |
 | Pointer stamp | Ran | Select an area. `overlay key s --shift` then two `overlay click X Y` actions saved steps 1 and 2. Shift+C placed a pointer. Undo and replacement at scale 2 kept step 1. |
 | Pre-capture pen | Ran | `overlay tool pen`, down, moves and up saved four points. A single click left no pen mark. Also checked scaled coordinates. |
+| Pre-capture clone | Ran | `overlay tool clone` or `magnify`, then `overlay drag 470 306 580 306`. The 72 × 48 copied patch had zero pixel error. The saved edit used zoom 1 for clone and 2 for magnify. |
+| Pre-capture magnify | Ran | `overlay tool clone` or `magnify`, then `overlay drag 470 306 580 306`. The 72 × 48 copied patch had zero pixel error. The saved edit used zoom 1 for clone and 2 for magnify. |
+| Pre-capture smart eraser | Ran | `overlay tool erase` or `spotlight` and drag a box. Two spotlights shared one dimming. With the pointer outside, a 1050 × 450 interior matched the exported pixels. |
+| Pre-capture spotlight | Ran | `overlay tool erase` or `spotlight` and drag a box. Two spotlights shared one dimming. With the pointer outside, a 1050 × 450 interior matched the exported pixels. |
 | Callout | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Picture stamp | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Clone | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Emoji | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Smart eraser | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Magnify | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Spotlight | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Remap mouse buttons | Gap | No corresponding user setting in the checked schema. |
 | Reorder selection toolbar | Gap | No corresponding user setting in the checked schema. |
 | Compact toolbar | Gap | No corresponding user setting in the checked schema. |

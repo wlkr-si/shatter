@@ -597,9 +597,20 @@ CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *ma
   [NSGraphicsContext saveGraphicsState];
   NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
   NSError *error = nil;
+  NSMutableArray *spots = nil;
   for (NSDictionary *mark in marks) {
+    if ([mark[@"kind"] isEqual:@"spotlight"]) {
+      if (!spots) spots = [NSMutableArray array];
+      [spots addObject:mark];
+    }
+  }
+  for (NSDictionary *mark in marks) {
+    BOOL spotlight = [mark[@"kind"] isEqual:@"spotlight"];
+    if (spotlight && mark != spots.firstObject) continue;
     CGContextSaveGState(c);
-    BOOL painted = Paint(c,mark,unit,&error);
+    BOOL painted = YES;
+    if (spotlight) Spotlights(c, spots);
+    else painted = Paint(c,mark,unit,&error);
     CGContextRestoreGState(c);
     if (!painted) break;
   }
@@ -612,6 +623,22 @@ CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *ma
 
 void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
   CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+  if ([mark[@"kind"] isEqual:@"magnify"]) {
+    CGRect source = Box(mark);
+    CGImageRef patch = CGImageCreateWithImageInRect(base, source);
+    if (!patch) return;
+    CGPoint to = ReadPoint(mark[@"to"]);
+    CGFloat w = source.size.width * [mark[@"zoom"] doubleValue], h = source.size.height * [mark[@"zoom"] doubleValue];
+    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+    Draw(c, patch, CGRectMake(to.x - w / 2, to.y - h / 2, w, h));
+    CGImageRelease(patch);
+    return;
+  }
+  if ([mark[@"kind"] isEqual:@"spotlight"] || [mark[@"kind"] isEqual:@"erase"]) {
+    CGContextSetRGBStrokeColor(c, 1, .23, .19, 1);
+    CGContextStrokeRectWithWidth(c, Box(mark), 2);
+    return;
+  }
   if ([mark[@"kind"] isEqual:@"pixelate"] || [mark[@"kind"] isEqual:@"blur"]) {
     CGRect r = Box(mark);
     CGImageRef patch = CGImageCreateWithImageInRect(base,r);

@@ -456,6 +456,10 @@ pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
                 "s" => return "step",
                 "c" => return "cursor",
                 "b" => return "blur",
+                "g" => return "magnify",
+                "d" => return "clone",
+                "e" => return "erase",
+                "p" => return "spotlight",
                 _ => {},
             }
         }
@@ -500,7 +504,7 @@ pub fn PickStroke.visible(m: PickStroke) -> bool {
     match m.kind {
         "" => false,
         "text" => !m.text.trim().is_empty(),
-        "arrow" | "line" => m.x != m.x2 || m.y != m.y2,
+        "arrow" | "line" | "magnify" | "clone" => m.x != m.x2 || m.y != m.y2,
         "step" | "cursor" => true,
         "pen" => m.points.len() >= 2,
         _ => m.x != m.x2 && m.y != m.y2,
@@ -541,7 +545,7 @@ pub fn Selection.choose(mut s: Selection, tool: str) -> str {
         else { let _ = s.strokes.pop() ?? PickStroke {} }
         return ""
     }
-    let tools: Vec<str> = ["select", "arrow", "rect", "text", "marker", "pixelate", "redact", "line", "ellipse", "oval", "pen", "step", "cursor", "blur"]
+    let tools: Vec<str> = ["select", "arrow", "rect", "text", "marker", "pixelate", "redact", "line", "ellipse", "oval", "pen", "step", "cursor", "blur", "magnify", "clone", "erase", "spotlight"]
     if !tools.contains(tool) { return "Choose a drawing tool from describe overlay." }
     if tool != "select" && (!s.fixed || !s.rect.valid()) { return "Select an area before drawing." }
     s.commit_stroke()
@@ -557,6 +561,14 @@ priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str
     let y2 = (m.y2 - r.y) * scale
     let unit = std.num.max<i64>(2, (std.num.min(area.w, area.h) * scale + 100) / 200)
     let width = std.num.max(unit, 3 * scale)
+    if m.kind == "magnify" || m.kind == "clone" {
+        let w = std.num.min<i64>(72, area.w)
+        let h = std.num.min<i64>(48, area.h)
+        let source = slide(PickBox { w, h }, m.x - w / 2, m.y - h / 2, area)
+        let from = "\"x\":${(source.x - r.x) * scale},\"y\":${(source.y - r.y) * scale},\"w\":${w * scale},\"h\":${h * scale}"
+        let zoom: i64 = if m.kind == "magnify" { 2 } else { 1 }
+        return "{\"kind\":\"magnify\",$from,\"to\":{\"x\":$x2,\"y\":$y2},\"zoom\":$zoom}"
+    }
     let fields = match m.kind {
         "step" => "\"x\":$x,\"y\":$y,\"n\":${m.n},\"size\":${std.num.max(unit * 11,32 * scale)}",
         "cursor" => "\"x\":$x,\"y\":$y,\"size\":${std.num.max(unit * 9,24 * scale)}",

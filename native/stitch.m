@@ -197,6 +197,42 @@ static NSData *Gradients(NSData *signature, int top, int rows, int w, int leadin
   return values;
 }
 
+static NSDictionary *DistinctMatch(NSArray *matches, const float *a, const float *b, int rows) {
+  enum { Band = 4, Bands = Columns/Band };
+  NSMutableData *indices = [NSMutableData dataWithLength:2 * rows * Bands * sizeof(uint8_t)];
+  uint8_t *one = indices.mutableBytes, *two = one + rows*Bands;
+  static const float empty[Band] = {0};
+  for (int n = 0; n < matches.count; n++) {
+    int dy = [matches[n][@"dy"] intValue];
+    for (int y = MAX(0, -dy); y < rows-MAX(0, dy); y++) {
+      for (int x = 0; x < Bands; x++) {
+        int i = (y+dy)*Bands+x, j = y*Bands+x;
+        if (!memcmp(a+i*Band, empty, sizeof(empty)) || memcmp(a+i*Band, b+j*Band, sizeof(empty))) continue;
+        one[i] = one[i] ? UINT8_MAX : n+1;
+        two[j] = two[j] ? UINT8_MAX : n+1;
+      }
+    }
+  }
+  int best = 0, runner = 0, index = 0;
+  for (int n = 0; n < matches.count; n++) {
+    int dy = [matches[n][@"dy"] intValue], votes = 0;
+    for (int y = MAX(0, -dy); y < rows-MAX(0, dy); y++) {
+      for (int x = 0; x < Bands; x++) {
+        if (one[(y+dy)*Bands+x] == n+1 && two[y*Bands+x] == n+1) {
+          votes++;
+          break;
+        }
+      }
+    }
+    if (votes > best) {
+      runner = best;
+      best = votes;
+      index = n;
+    } else runner = MAX(runner, votes);
+  }
+  return best >= MAX(6, rows/64) && best > runner*2 ? matches[index] : nil;
+}
+
 static NSArray *Matches(NSData *one, NSData *two, int rows) {
   const float *a = one.bytes, *b = two.bytes;
   NSMutableData *energy = [NSMutableData dataWithLength:2 * (rows + 1) * sizeof(double)];
@@ -222,6 +258,10 @@ static NSArray *Matches(NSData *one, NSData *two, int rows) {
   }
   [matches sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"error" ascending:YES]]];
   if (matches.count > 128) [matches removeObjectsInRange:NSMakeRange(128, matches.count - 128)];
+  if (matches.count > 1 && [matches.firstObject[@"error"] doubleValue] > 0) {
+    NSDictionary *distinct = DistinctMatch(matches, a, b, rows);
+    if (distinct) return @[distinct];
+  }
   return matches;
 }
 
@@ -269,18 +309,17 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
   int inset = h >= 96 ? 3 : 0;
   int rows = h - top - bottom - 1 - inset*2;
   NSMutableArray *pairs = [NSMutableArray array];
-  NSData *previous = nil, *lastStrip = nil;
+  NSData *previous = nil;
   for (NSData *strip in strips) {
     @autoreleasepool {
       NSData *current = Gradients(strip, top + inset, rows, w, leading, trailing);
       if (previous) {
-        NSArray *matches = [lastStrip isEqualToData:strip] ? @[@{@"dy": @0, @"error": @0}] : Matches(previous, current, rows);
+        NSArray *matches = Matches(previous, current, rows);
         int dy = [matches.firstObject[@"dy"] intValue];
         int bar = ScrollBar(margins[pairs.count], margins[pairs.count+1], h, top, bottom, dy);
         right = MAX(right, bar);
         [pairs addObject:matches];
       }
-      lastStrip = strip;
       previous = current;
     }
   }
@@ -317,10 +356,8 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   CGContextRef canvas = Bitmap((int)width, (int)total);
   if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the scroll picture.");
   uint32_t *output = CGBitmapContextGetData(canvas);
-  NSInteger start = 0, end = 0;
   for (NSUInteger i = 0; i < files.count; i++) @autoreleasepool {
     NSInteger y = [offsets[i] integerValue];
-    if (y >= start && y + height <= end) continue;
     CGContextRef context = ReadFrame(files[i], (int)w, (int)h, error);
     if (!context) {
       CGContextRelease(canvas);
@@ -339,13 +376,9 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
       for (NSInteger r = h - bottom; r < h - ignored; r++)
         memcpy(output + (r+high-low) * width, pixels + r * w, width * sizeof(uint32_t));
     }
-    NSInteger from = y < start ? y : (end + y) / 2;
-    NSInteger to = y < start ? (start + y + height) / 2 : y + height;
-    for (NSInteger r = from; r < to; r++)
+    for (NSInteger r = y; r < y + height; r++)
       memcpy(output + (top+r-low) * width + leading, pixels + (top+r-y) * w + leading,
              (width-leading-trailing) * sizeof(uint32_t));
-    start = MIN(start, y);
-    end = MAX(end, y + height);
     CGContextRelease(context);
   }
   CGImageRef image = CGBitmapContextCreateImage(canvas);

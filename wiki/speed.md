@@ -119,3 +119,51 @@ The short run uses the bundled dashboard. The longer command needs approval for 
 - Overlay time starts when a synthetic region shortcut enters the same event queue as a registered key. It stops at the end of the first selection view draw on an unordered panel. The background layer uses the frozen display image. AppKit draws the panel without showing it or taking focus. This omits hardware key delivery, compositor scheduling and display scanout.
 - Preview renders a rectangle on the 1200 × 800 dashboard to BGRA. Text uses the default Vision mode on the same file. Library open ends when the command reports the requested page. It includes launching the separate Rune helper.
 - Memory is the resident's physical footprint, including compressed pages. The window helper has a separate process. CPU is user plus system time from `proc_pid_rusage`, converted from Mach ticks. Interrupt and package-idle wakeups are separate kernel counters. They cannot be added to get a total. Bundle size uses `du -sk`.
+
+## Blood 0.0.23 trial
+
+Shatter kept its 0.0.21 pin after [#25](https://github.com/wlkr-si/shatter/issues/25). The candidate used the same Shatter source, `2bd18f9`, with the workspace pin and the `tar` lock entry updated. The package content hash was identical. Both versions built and ran as separate signed residents on the same M1 Max. The candidate made the optimized executable smaller, increased the dev executable by 30%, slowed cached dev and optimized builds, and raised idle interrupt wakeups from 6.3 to 44.2 per second.
+
+| Build measurement | Blood 0.0.21 | Blood 0.0.23 |
+| --- | ---: | ---: |
+| First dev build | 11.14 s | 8.85 s |
+| First optimized build, after dev | 7.78 s | 8.95 s |
+| Cached dev build | 2.37 s | 2.87 s |
+| Cached optimized build | 2.44 s | 2.96 s |
+| Dev executable | 8,477,640 B | 10,986,904 B |
+| Optimized executable | 4,087,784 B | 3,958,664 B |
+
+Builds used `blood build shatter.cli.main --dev` and `--opt 3` through `tools/slot`. The cached runs alternated old, new, new, old. The first-build timings are single readings on a shared Mac. The candidate's `blood check` and `blood lint core native engine cli` passed.
+
+| Signed optimized resident, median ms | Blood 0.0.21 | Blood 0.0.23 |
+| --- | ---: | ---: |
+| Status, file benchmark | 12.40 | 11.93 |
+| Region from a file | 16.17 | 14.67 |
+| Render preview | 18.38 | 15.27 |
+| Read text | 32.61 | 33.54 |
+| First selection draw, offscreen | 89.29 | 97.61 |
+| Live region to file | 49.00 | 62.59 |
+| Live window to file | 54.71 | 48.80 |
+| Live screen to file | 207.39 | 201.24 |
+
+These are pooled medians from two `bench --runs 7` and two `bench --live --runs 5` sessions per version, again alternating old, new, new, old. Other work shared the Mac. One-minute load ranged from 16.1 to 16.7 for the file runs and 9.5 to 16.2 for the live runs. The signed residents used private libraries. The live benchmark removed its screen captures on exit.
+
+The parity replay reused the file commands from [#23](https://github.com/wlkr-si/shatter/issues/23). All 77 exit codes and JSON replies matched after normalizing capture IDs, timestamps and private paths. All 25 image files, including the animated GIF, matched byte for byte. The trimmed MP4 containers differed in bytes, and all 12 decoded frames, frame timestamps and reported video properties matched.
+
+### Idle wakeups
+
+Each signed resident sat idle for five minutes with a fresh library, no window, no watched folders and no retention limits. Shatter launches with `BLOOD_THREADS=14` by default.
+
+| Five-minute idle measurement | Blood 0.0.21 | Blood 0.0.23 |
+| --- | ---: | ---: |
+| Interrupt wakes, width 14 | 1,903 | 13,247 |
+| Interrupt wakes per second, width 14 | 6.34 | 44.16 |
+| CPU time, width 14 | 118 ms | 265 ms |
+| Package-idle wakes, width 14 | 3 | 4 |
+| Interrupt wakes, width 1 | 1,902 | 15,055 |
+
+The symbolicated 0.0.21 resident sampled in `std.rt.pool_rescue_loop` at the timed wait and at `WidthController.step`, while Shatter's event and watch threads stayed blocked. Blood's pool rescue thread runs the Clotmon scheduler controller, which wakes on a timer to check for work and sample host load. On macOS the live host sampler reads CPU topology with `sysctlbyname`. The 0.0.23 rescue loop adds idle backoff for a quiet pool. [0.0.21 rescue loop](https://github.com/anomalyco/blood/blob/v0.0.21/std/rt/sync.blood#L3673-L3896), [0.0.23 backoff](https://github.com/anomalyco/blood/blob/v0.0.23/std/rt/sync.blood#L3757-L3801), [macOS telemetry](https://github.com/anomalyco/blood/blob/v0.0.23/std/sys/telemetry.blood#L522-L544).
+
+In 0.0.21 all 11 socket workers wait in the kernel's `accept`. In 0.0.23 Blood checks for cancellation inside task scopes. The symbolicated sample showed one worker polling the listening socket and ten waiting for their turn. Each wait comes back at least every 250 ms, which accounts for about 44 wakes per second across the 11 workers. [0.0.21 accept](https://github.com/anomalyco/blood/blob/v0.0.21/std/sys/net.blood#L663-L681), [0.0.23 accept turn](https://github.com/anomalyco/blood/blob/v0.0.23/std/sys/net.blood#L475-L533), [0.0.23 wait slices](https://github.com/anomalyco/blood/blob/v0.0.23/std/os/net.blood#L345-L422).
+
+`BLOOD_THREADS` sets the pool width. Width one still woke both residents, and the Blood guide exposes no setting to stop either timer. [Blood performance guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/perf.md#L38).

@@ -29,6 +29,8 @@ Read a picture with `shatter text /absolute/path.png --json`. Each line and each
 
 Use `history list`, `history search QUERY` and `history show ID` to find a capture. `history tag ID TAG` accepts --remove. `history remove ID` moves the whole capture into `trash`. Use `restore ID` to bring it back. Use latest for the newest ID in either collection.
 
+Preview permanent removal with `trash empty --older DAYS --dry-run --json`. This includes trashed uploaders and their Keychain items. Confirm with the person before using --yes. Zero days includes everything eligible.
+
 Check `screen permission`, `displays`, `windows` and `pointer` before capture. `color [X Y]` samples sRGB at global points, defaulting to the pointer. Coordinates start at the top left of the main display and can be negative.
 
 Use `capture screen` for the main display, `--display ID` for one or `--all` for all. Use `capture window` for the front window, or match with `--id ID`, `--app NAME` (or bundle ID) and `--title TEXT`. Add `--shadow` to include its shadow. `capture region X Y W H` takes global points and `capture last` repeats a region or overlay selection. Add `--from FILE` to either region command to use file pixels without screen access. A request looks like `{"ask":"capture","kind":"region","x":0,"y":0,"w":400,"h":300,"out":"/absolute/path.png"}`.

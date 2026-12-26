@@ -74,6 +74,7 @@ priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.Io
         let recording = shatter.text(state, "recording")
         let reason = if shatter.flag(state, "overlay") { "Finish the open overlay or close it with shatter overlay close." }
             else if shatter.flag(state, "scroll") { "Finish the scroll capture with shatter scroll stop." }
+            else if recording == "recording" { "A recording is in progress. Finish it with shatter record stop." }
             else if !recording.is_empty() && recording != "idle" && recording != "failed" { "Recording is $recording. Finish it with shatter record stop." }
             else if (shatter.field(state, "pins").as_u64() ?? 0) > 0 { "Close the open pins first. See shatter pin list." }
             else if (shatter.field(state, "timed").get("active") ?? .Null).as_bool() ?? false { "Finish timed capture with shatter capture stop." }

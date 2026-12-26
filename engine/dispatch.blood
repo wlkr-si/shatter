@@ -28,6 +28,7 @@ pub fn answer(request: str) -> str needs { World } {
         _ if name.starts_with("edit.") => edit(request),
         "name.preview" | "save" => file_action(request),
         "import" => ingest(shatter.text(request, "path"), request),
+        "trash.empty" => empty_trash(request),
         "history" | "history.list" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),
         "settings.list" | "settings.get" | "settings.set" | "settings.apply" => settings(request),
         "skill" => skill(),

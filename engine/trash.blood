@@ -1,0 +1,60 @@
+namespace shatter.engine
+
+priv fn purge_candidates(folder: str, days: u64) -> Vec<str> needs { World } fails { std.sys.IoError } {
+    let before = std.sys.Clock.wall().ns - days.to_i64() * 86_400_000_000_000
+    let names: Vec<str> = []
+    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder.clone() } }
+    for entry in std.sys.Fs.list(folder)? {
+        let name = entry.name
+        let file = "$folder/$name"
+        let info = std.sys.Fs.lstat(file)?
+        if info.changed.ns >= before || info.modified.ns >= before { continue }
+        if info.kind is .Dir && shatter.capture_id(name) {
+            let meta = capture_record(folder, name) ?? ""
+            let .Ok(capture) = try std.json.decode<shatter.Capture>(meta) else { continue }
+            if capture.id == name { names.push(name.clone()) }
+        }
+        if info.kind is .File && name.len() > 14 && name.starts_with("uploader-") && name.ends_with(".sxcu") {
+            if share_id_valid(name[9..name.len() - 5]) { names.push(name.clone()) }
+        }
+    }
+    names.sort()
+    names
+}
+
+priv fn purge(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let days = shatter.field(request, "older").as_u64() ?? 100001
+    let dry = shatter.flag(request, "dry")
+    if days > 100000 { return shatter.refuse("usage", "Give --older a whole number of days from 0 to 100000.") }
+    if !dry && !shatter.flag(request, "yes") { return shatter.refuse("refused", "Preview trash empty with --dry-run, then confirm permanent removal with --yes.") }
+    let folder = "${home()}/trash"
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let names = purge_candidates(folder, days)?
+    let removed: Vec<str> = []
+    if !dry {
+        for name in names {
+            let path = "$folder/$name"
+            let problem = try {
+                if shatter.capture_id(name) {
+                    std.sys.Fs.remove_tree(path)?
+                    ""
+                } else {
+                    let failure = purge_uploader(path)
+                    if failure.is_empty() { std.sys.Fs.remove(path)? }
+                    failure
+                }
+            } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+            if !problem.is_empty() {
+                let reply = shatter.put(problem, "removed", std.json.encode(removed))
+                return shatter.put(reply, "changed", "${!removed.is_empty()}")
+            }
+            removed.push(name.clone())
+        }
+    }
+    "{\"older\":$days,\"dry\":$dry,\"changed\":${!removed.is_empty()},\"count\":${names.len()},\"items\":${std.json.encode(names)},\"removed\":${std.json.encode(removed)}}"
+}
+
+pub fn empty_trash(request: str) -> str needs { World } {
+    try { purge(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

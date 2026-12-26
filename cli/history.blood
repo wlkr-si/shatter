@@ -25,6 +25,7 @@ pub fn import_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let name = args[0]
+    if name == "trash" && (args.get(1) ?? "") == "empty" { return empty_command(args, dry) }
     let act = if name == "history" { args.get(1) ?? "list" } else { name.clone() }
     if name == "history" && (act == "restore" || act == "trash") { return usage("Use shatter trash or shatter restore ID.") }
     let verb = if name == "history" { "history.$act" } else { name.clone() }
@@ -57,4 +58,20 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
         _ => return usage("Use history list, search, show, tag or remove."),
     }
     ask(request)
+}
+
+priv fn empty_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let yes = false
+    let days: Option<u64> = .None
+    let i: u64 = 2
+    while i < args.len() {
+        if args[i] == "--yes" && !yes { yes = true }
+        else if args[i] == "--older" && i + 1 < args.len() && days.is_none() {
+            i += 1
+            days = .Some(std.num.parse_u64(args[i]) ?? 100001)
+        } else { return usage("Use trash empty --older DAYS [--dry-run | --yes].") }
+        i += 1
+    }
+    let .Some(older) = days else { return usage("Choose how many days to keep with --older DAYS.") }
+    ask("{\"ask\":\"trash.empty\",\"older\":$older,\"dry\":$dry,\"yes\":$yes}")
 }

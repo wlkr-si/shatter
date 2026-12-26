@@ -30,7 +30,11 @@ pub fn picture(input: str, client: i32 = -1) -> str needs { World } {
         return r#"{"changed":false,"dry":true}"#
     }
     let native = shatter.put(request, "exclusive", "true")
-    if op == "image.convert" || op == "image.thumb" { native = shatter.put(native, "client", "$client") }
+    if op == "image.convert" || op == "image.thumb" {
+        native = shatter.put(native, "client", "$client")
+        let source = source_revision(shatter.text(request, "path"))
+        return try { write_picture(op, picture_encoding(native, request), [source])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    }
     shatter.native.call(op, picture_encoding(native, request))
 }
 

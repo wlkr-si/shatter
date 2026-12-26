@@ -449,7 +449,7 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         let dest = check_tool_path(out, false)?
         if !dest.is_empty() { return dest }
         if std.sys.Fs.exists(out)? { return output_conflict() }
-        return shatter.native.call(op, req)
+        return write_picture(op, req, [source_revision(path)])?
     }
     if op == "file.metadata.links" || op == "file.metadata.open" {
         let result = shatter.native.call("file.metadata.links", req)
@@ -675,6 +675,7 @@ priv fn single_picture(op: str, req: str) -> str needs { World } fails { std.sys
             }
         }
     } else if !ext.ends_with(".png") { return shatter.refuse("usage", "Choose a new PNG.") }
+    let revision = source_revision(path)
     let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
     if !shatter.text(info, "error").is_empty() { return info }
     let width = option_count(info, "w", 0)
@@ -692,11 +693,11 @@ priv fn single_picture(op: str, req: str) -> str needs { World } fails { std.sys
     if shatter.flag(req, "dry") { return r#"{"dry":true,"changed":false}"# }
     if op == "image.beautify" {
         let edit = r#"{"backdrop":{"kind":"gradient","pad":64,"radius":16,"shadow":0.35}}"#
-        let result = shatter.native.call("render", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"edit\":$edit,\"exclusive\":true}")
+        let result = write_picture("render", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"edit\":$edit,\"exclusive\":true}", [revision])?
         if !shatter.text(result, "error").is_empty() { return result }
         return shatter.put(result, "changed", "true")
     }
-    shatter.native.call(op, req)
+    write_picture(op, req, [revision])?
 }
 
 priv fn share_folder(req: str) -> str needs { World } fails { std.sys.IoError } {

@@ -49,6 +49,7 @@ pub fn commands() -> Vec<Command> {
         entry("trash [--limit N]", "trash", "List recoverable captures", false),
         entry("trash empty --older DAYS [--dry-run | --yes]", "trash.empty", "Permanently purge older captures, uploaders and their Keychain items", true),
         entry("restore ID", "restore", "Move a trashed capture back to the library", true),
+        entry("stitch FILES [--step PIXELS] [--out FILE.png]", "stitch", "Join overlapping pictures in scroll order and keep the page in history", true),
         entry("capture screen [--display ID|--all] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Capture the main display, one display or the full desktop", true),
         entry("capture window [--id ID|--app APP|--title TEXT] [--shadow] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Capture the first matching window even when covered", true),
         entry("capture region X Y W H [--from FILE] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Capture global points across displays or pixels in a file", true),

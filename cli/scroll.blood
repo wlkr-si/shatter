@@ -1,0 +1,20 @@
+namespace shatter.cli
+
+pub fn stitch_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let files: Vec<str> = []
+    let request = "{\"ask\":\"stitch\",\"dry\":$dry}"
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if !arg.starts_with("--") { files.push(absolute(arg)); continue }
+        if i >= args.len() || args[i].starts_with("--") { return usage("Give a value after $arg.") }
+        match arg {
+            "--out" => { request = shatter.put(request, "out", shatter.quote(absolute(args[i]))) }
+            "--step" => { request = shatter.put(request, "step", "${std.num.parse_i64(args[i]) ?? 0}") }
+            _ => return usage("Unknown stitch option $arg."),
+        }
+        i += 1
+    }
+    ask(shatter.put(request, "files", std.json.encode(files)))
+}

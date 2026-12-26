@@ -14,6 +14,7 @@ pub fn answer(request: str) -> str needs { World } {
         "pin.open" | "pin.list" | "pin.set" | "pin.shot" | "pin.close" => pin(request),
         "codes.read" | "codes.make" => codes(request),
         "text.read" | "text.languages" => read_text(request),
+        "stitch" => stitch(request),
         "capture" => capture_still(request),
         "capture.status" | "capture.stop" => timed_control(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),

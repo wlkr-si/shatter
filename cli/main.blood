@@ -44,6 +44,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "codes" => codes_command(args, dry),
         "text" => text_command(args, dry),
         "history" | "trash" | "restore" => history_command(args, dry),
+        "stitch" => stitch_command(args, dry),
         "capture" => capture_command(args, dry),
         "displays" | "windows" | "pointer" | "color" | "screen" => screen_command(args),
         "image" | "clipboard" => picture_command(args, dry),

@@ -1,0 +1,68 @@
+namespace shatter.engine
+
+priv fn scroll_options(request: str, allowed: Vec<str>) -> str {
+    if (std.json.decode<std.json.Value>(request) ?? .Null) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            if key == "ask" { continue }
+            if key == "dry" && values[i].is_bool() { continue }
+            if !allowed.contains(key) { return shatter.refuse("usage", "Unknown or invalid scroll option $key.") }
+        }
+    }
+    ""
+}
+
+priv fn stitch_destination(request: str) -> str needs { World } {
+    let out = shatter.text(request, "out")
+    if !shatter.field(request, "out").is_null() {
+        if !out.starts_with("/") || !std.text.lower(out).ends_with(".png") {
+            return shatter.refuse("usage", "Give an absolute PNG output path.")
+        }
+        if shatter.guarded_path(out) { return shatter.refuse("refused", "Send protected paths through the Shatter command.") }
+        if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output path.") }
+    }
+    ""
+}
+
+priv fn joined(files: Vec<str>, request: str, metadata: str) -> str needs { World } {
+    let input = std.json.encode(files)
+    let measured = shatter.native.call("stitch", "{\"files\":$input}")
+    if !shatter.text(measured, "code").is_empty() { return measured }
+    let plan = shatter.stitch_plan(measured, shatter.field(request, "step").as_i64() ?? 0)
+    if !shatter.text(plan, "code").is_empty() { return plan }
+    if shatter.flag(request, "dry") { return shatter.put(shatter.put(plan, "dry", "true"), "changed", "false") }
+    let path = "${home()}/run/outbox/transfer-stitch-${std.sys.Clock.now()}.png"
+    let render = shatter.put(shatter.put(plan, "files", input), "out", shatter.quote(path))
+    let result = shatter.native.call("stitch", render)
+    if !shatter.text(result, "code").is_empty() { return result }
+    defer { std.sys.Fs.remove(path) ?? () }
+    let record = ingest(path, metadata)
+    if !shatter.text(record, "code").is_empty() { return record }
+    let out = shatter.text(request, "out")
+    if !out.is_empty() {
+        try { let _ = std.sys.Fs.copy_file_with(path, out, std.sys.CopyOptions { overwrite: .FailIfExists })? } catch {
+            std.sys.IoError { kind, .. } => return shatter.put(shatter.put(file_error(kind), "id", shatter.quote(shatter.text(record, "id"))), "changed", "true")
+        }
+        record = shatter.put(record, "out", shatter.quote(out))
+    }
+    shatter.put(record, "stitch", plan)
+}
+
+pub fn stitch(request: str) -> str needs { World } {
+    let options = scroll_options(request, ["files", "step", "out"])
+    if !options.is_empty() { return options }
+    let issue = stitch_destination(request)
+    if !issue.is_empty() { return issue }
+    let files = std.json.decode<Vec<str>>(std.json.encode(shatter.field(request, "files"))) ?? []
+    if files.len() < 2 || files.len() > 256 { return shatter.refuse("usage", "Give 2 to 256 pictures in scroll order.") }
+    for path in files {
+        if !path.starts_with("/") { return shatter.refuse("usage", "Give absolute paths to the frames.") }
+        if shatter.guarded_path(path) { return shatter.refuse("refused", "Send protected paths through the Shatter command.") }
+        if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "A scroll frame was not found.") }
+    }
+    let step = shatter.field(request, "step").as_i64() ?? 0
+    if !shatter.field(request, "step").is_null() && (step == 0 || step < -8192 || step > 8192) {
+        return shatter.refuse("usage", "Give a nonzero pixel step between -8192 and 8192.")
+    }
+    joined(files, request, r#"{"source":"stitch","name":"stitch.png"}"#)
+}

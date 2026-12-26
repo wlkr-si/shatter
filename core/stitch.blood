@@ -1,0 +1,63 @@
+namespace shatter
+
+@derive(Copy, std.Json)
+priv struct Shift {
+    dy: i64
+    error: f64
+}
+
+@derive(std.Json)
+priv struct Measurements {
+    w: i64
+    h: i64
+    top: i64
+    bottom: i64
+    right: i64
+    pairs: Vec<Vec<Shift>>
+}
+
+priv fn tied(pair: Vec<Shift>) -> bool {
+    pair.len() > 1 && pair[1].error <= pair[0].error * 1.15
+}
+
+pub fn stitch_plan(measured: str, step: i64) -> str {
+    let m = std.json.decode<Measurements>(measured) catch {
+        std.json.Bad { .. } => return refuse("failed", "Could not read the frame measurements.")
+    }
+    let steady = step
+    for i in 0..m.pairs.len() {
+        let pair = m.pairs[i]
+        if pair.is_empty() || pair[0].error > 0.18 {
+            return refuse("refused", "Frames ${i+1} and ${i+2} do not line up. Scroll more slowly and include more overlap.")
+        }
+        if steady == 0 && !tied(pair) { steady = pair[0].dy }
+    }
+    let offsets: Vec<i64> = [0]
+    let y: i64 = 0
+    let low: i64 = 0
+    let high: i64 = 0
+    let ambiguous: u64 = 0
+    for i in 0..m.pairs.len() {
+        let pair = m.pairs[i]
+        let dy = pair[0].dy
+        if tied(pair) {
+            if steady == 0 { return refuse("refused", "The rows repeat. Give --step PIXELS or include a distinctive part of the page.") }
+            ambiguous += 1
+            for j in 1..pair.len() {
+                let candidate = pair[j]
+                if candidate.error > pair[0].error * 1.15 { break }
+                if (candidate.dy - steady).abs() < (dy - steady).abs() { dy = candidate.dy }
+            }
+        }
+        if dy != 0 { steady = dy }
+        y += dy
+        offsets.push(y)
+        low = std.num.min(low, y)
+        high = std.num.max(high, y)
+    }
+    let height = high - low + m.h - m.top - m.bottom
+    if height > 131072 || height * (m.w - m.right) > 134217728 {
+        return refuse("refused", "Choose a smaller area or a shorter page.")
+    }
+    "{\"w\":${m.w},\"h\":${m.h},\"top\":${m.top},\"bottom\":${m.bottom},\"right\":${m.right},\"offsets\":${std.json.encode(offsets)},\"ambiguous\":$ambiguous,\"height\":$height,\"width\":${m.w - m.right}}"
+}

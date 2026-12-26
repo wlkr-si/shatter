@@ -18,7 +18,6 @@ use motion::Motion;
 use rune::{App, AppHandle, AppSpec, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, col, row};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::os::unix::net::UnixStream;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -312,17 +311,19 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
 }
 
 fn main() {
-    if !line::isolated_home() {
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    if line::init_home(&mut args).is_none() {
         println!("{}", json!({"code":"refused","error":"Use tools/dev or set SHATTER_HOME to a separate absolute directory for this build."}));
         std::process::exit(7);
     }
     rune::set_app_id("si.wlkr.shatter.window");
-    let mut args: Vec<_> = std::env::args().skip(1).collect();
     tools::take_shot_args(&mut args);
     if !rune::is_headless() {
         let path = line::home().join("run/window.sock");
-        if UnixStream::connect(&path).is_ok() {
-            return;
+        match line::connect("window.sock") {
+            Ok(_) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+            Err(_) => {}
         }
         args.extend(["--inspect-socket".to_owned(), path.display().to_string()]);
     }

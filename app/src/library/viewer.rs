@@ -184,7 +184,7 @@ fn import(s: &mut Window, tx: &mut Tx) {
     if path.is_empty() {
         return;
     }
-    let socket = UnixStream::connect(line::home().join("run/shatter.sock")).and_then(|socket| {
+    let socket = line::connect("shatter.sock").and_then(|socket| {
         v.import_socket = Some(socket.try_clone()?);
         Ok(socket)
     });

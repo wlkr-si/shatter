@@ -1,4 +1,7 @@
 #import "bridge.h"
+#import <mach-o/dyld.h>
+#import <sys/socket.h>
+#import <sys/un.h>
 
 static NSMutableDictionary<NSString *, ShatterOp> *ops;
 static NSMutableDictionary<NSNumber *, NSData *> *replies;
@@ -210,4 +213,26 @@ bool shatter_resident(void) {
   @autoreleasepool {
     return getppid() == 1 && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"si.wlkr.shatter"];
   }
+}
+
+bool shatter_installed(void) {
+  static dispatch_once_t once;
+  static bool installed;
+  dispatch_once(&once, ^{
+    char executable[PATH_MAX], resolved[PATH_MAX];
+    uint32_t capacity = sizeof executable;
+    installed = _NSGetExecutablePath(executable, &capacity) == 0 && realpath(executable, resolved) &&
+      strcmp(resolved, "/Applications/Shatter.app/Contents/MacOS/Shatter") == 0;
+  });
+  return installed;
+}
+
+uint64_t shatter_peer_path(int32_t fd, uint8_t *out, size_t capacity) {
+  struct sockaddr_un address = {0};
+  socklen_t length = sizeof address;
+  if (getpeername(fd, (struct sockaddr *)&address, &length) != 0 || address.sun_family != AF_UNIX) return 0;
+  size_t count = strnlen(address.sun_path, sizeof address.sun_path);
+  if (count > capacity) return 0;
+  memcpy(out, address.sun_path, count);
+  return count;
 }

@@ -9,6 +9,8 @@ pub shareable extern service Apple {
     priv fn take(reply: u64, mut out: [u8]) = "shatter_take";
     pub fn codec_worker(plan: [u8]) -> u8 = "shatter_codec_worker";
     pub fn index_guard() -> bool = "shatter_index_guard";
+    pub fn installed() -> bool = "shatter_installed";
+    pub fn peer_path(fd: i32, mut out: [u8]) -> u64 = "shatter_peer_path";
     pub fn resident() -> bool = "shatter_resident";
     pub fn run() = "shatter_app_run";
     pub fn stop() = "shatter_app_stop";

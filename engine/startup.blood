@@ -1,5 +1,42 @@
 namespace shatter.engine
 
+pub fn isolated_path(path: str) -> bool {
+    path.starts_with("/") && path != "/" && !std.text.lower(path).split("/").contains(".shatter")
+}
+
+pub fn isolated_home(root: str) -> bool needs { std.sys.Fs } {
+    if !isolated_path(root) || (std.sys.Fs.resolve(root) ?? "") != root { return false }
+    for path in ["$root/run", "$root/run/shatter.sock", "$root/run/window.sock"] {
+        let .Ok(entry) = try std.sys.Fs.lstat(path) else {
+            if (std.sys.Fs.resolve(path) ?? "") != path { return false }
+            continue
+        }
+        if entry.kind is .Symlink { return false }
+    }
+    true
+}
+
+pub fn home_refusal() -> str {
+    shatter.refuse("refused", "Use tools/dev or set SHATTER_HOME to a separate absolute directory for this build.")
+}
+
+pub fn socket_home() -> bool needs { shatter.native.Apple, std.sys.Env, std.sys.Fs } {
+    shatter.native.Apple.installed() || isolated_home(home())
+}
+
+pub fn socket_peer(fd: i32, path: str) -> bool needs { shatter.native.Apple, std.sys.Fs } {
+    if shatter.native.Apple.installed() { return true }
+    let bytes: Vec<u8> = Vec.filled(104, 0)
+    let count = shatter.native.Apple.peer_path(fd, mut bytes)
+    let bound = std.text.from_utf8_lossy(bytes.view_of()[0..count])
+    if !isolated_path(bound) { return false }
+    if bound == path || (std.sys.Fs.resolve(bound) ?? "") == path { return true }
+    let folder = std.path.parent(path) ?? ""
+    let staging = std.path.parent(bound) ?? ""
+    path == "$folder/shatter.sock" && staging.starts_with("$folder/.bs") &&
+        (std.path.parent(staging) ?? "") == folder && bound == "$staging/s"
+}
+
 pub fn launch_environment() -> std.sys.EnvMap needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let env = std.sys.Env.snapshot().unset("SHATTER_NO_KEYS")
     let path = "${home()}/run/no-keys"

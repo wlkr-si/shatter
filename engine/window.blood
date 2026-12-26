@@ -112,10 +112,12 @@ priv fn receive_window(fd: std.os.Fd, patience: u64) -> str needs { std.sys.Net,
     b.to_str() ?? ""
 }
 
-priv fn exchange(path: str, request: str, patience: u64) -> str needs { std.sys.Net, std.sys.Clock } {
+priv fn exchange(path: str, request: str, patience: u64) -> str needs { World } {
+    if !socket_home() { return home_refusal() }
     try {
         let fd = provide { std.sys.Unix.Live } { std.sys.Unix.connect(path)? }
         defer std.sys.Net.close_quiet(move fd)
+        if !socket_peer(fd.borrow().raw_fd(), path) { return home_refusal() }
         std.sys.Net.set_nonblocking(fd, true)?
         if !send_window(fd, request)? { return shatter.refuse("timeout", "Shatter did not read the request.") }
         let reply = receive_window(fd, patience)?.trim()
@@ -132,7 +134,7 @@ priv fn window_flag(v: std.json.Value, key: str) -> bool { if v.get_view(key) is
 
 priv fn count(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { (x.as_f64() ?? 0.0).to_u64() } else { 0 } }
 
-priv fn rune(door: str, method: str, params: str) -> std.json.Value needs { std.sys.Net, std.sys.Clock } fails { WindowError } {
+priv fn rune(door: str, method: str, params: str) -> std.json.Value needs { World } fails { WindowError } {
     let reply = exchange(door, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":${std.json.encode(method)},\"params\":$params}", 25_000_000_000)
     if !shatter.text(reply, "code").is_empty() { fail WindowError { why: shatter.text(reply, "error"), code: shatter.text(reply, "code") } }
     let v = std.json.Value.parse(reply) ?? std.json.Value.Null
@@ -404,7 +406,7 @@ priv fn check_picture(door: str) needs { World } fails { WindowError } {
     }
 }
 
-priv fn snap(door: str, path: str) -> Picture needs { std.sys.Net, std.sys.Clock } fails { WindowError } {
+priv fn snap(door: str, path: str) -> Picture needs { World } fails { WindowError } {
     let v = rune(door, "snap", "{\"path\":${std.json.encode(path)}}")?
     Picture { path: read(v, "path"), width: count(v, "width"), height: count(v, "height") }
 }

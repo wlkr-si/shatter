@@ -171,50 +171,47 @@ priv fn index_reader() -> u8 needs { World } fails { std.sys.IoError } {
     }
 }
 
-priv fn isolated_home() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    let exe = std.sys.Process.self_path() ?? { return false }
-    if (std.sys.Fs.resolve(exe) ?? "") == INSTALLED { return true }
-    let root = std.sys.Env.var_non_empty("SHATTER_HOME") ?? { return false }
-    if !root.starts_with("/") || std.text.lower(root).split("/").contains(".shatter") { return false }
-    let base = std.sys.Fs.resolve(root) ?? { return false }
-    if base == "/" || std.text.lower(base).split("/").contains(".shatter") { return false }
-    for name in ["shatter.sock", "window.sock"] {
-        let path = "$base/run/$name"
-        if (std.sys.Fs.resolve(path) ?? "") != path { return false }
-    }
-    true
-}
-
 pub fn main() -> u8 {
     provide { std.sys.Host, shatter.native.Apple, std.tasks.PoolTasks, shatter.engine.ResidentTimer(), shatter.engine.ResidentSearch(), shatter.engine.ResidentWorkflows(), shatter.engine.ResidentNetwork() } {
         std.sys.Process.ignore_sigpipe()
         let input = std.os.args()
-        if !isolated_home() {
-            return print_reply(shatter.refuse("refused", "Use tools/dev or set SHATTER_HOME to a separate absolute directory for this build."), input.contains("--json") || input.contains("--index-reader") || input.contains("mcp"))
-        }
-        if input.len() == 2 && input[0] == "--codec-worker" { return shatter.native.Apple.codec_worker(std.bytes.of_str(input[1])) }
-        if input.len() == 1 && input[0] == "--index-reader" { return index_reader() ?? 1 }
-        let args: Vec<str> = []
-        let dry = false
-        let json = false
-        for a in input {
-            if a == "--dry-run" { dry = true }
-            else if a == "--json" { json = true }
-            else { args.push(a.clone()) }
-        }
-        if args.len() == 1 && args[0] == "mcp" && !dry { return mcp() ?? 1 }
-        if input.is_empty() && !shatter.native.Apple.resident() { return print_reply(command(["--help"], false), json) }
-        if input.is_empty() || (args.len() == 1 && args[0] == "serve") {
-            return try { serve()? } catch { std.sys.IoError { kind, .. } => print_reply(shatter.refuse("failed", "Cannot start Shatter: ${std.text.show(kind)}."), json) }
-        }
-        if !args.is_empty() && (args[0] == "window" || args[0] == "shot") {
-            let reply = window_command(args, dry, json)
-            if !json && !shatter.text(reply, "outline").is_empty() {
-                std.sys.Stdio.write_out(shatter.visible(shatter.text(reply, "outline"))) ?? ()
-                return 0
+        let env = std.sys.Env.snapshot()
+        if !shatter.native.Apple.installed() {
+            let root = std.sys.Env.var_non_empty("SHATTER_HOME") ?? ""
+            let base = std.sys.Fs.resolve(root) ?? ""
+            if !shatter.engine.isolated_path(root) || !shatter.engine.isolated_home(base) {
+                return print_reply(shatter.engine.home_refusal(), input.contains("--json") || input.contains("--index-reader") || input.contains("mcp"))
             }
-            return print_reply(reply, json)
+            env = env.set("SHATTER_HOME", base) ?? { return 7 }
+            env = env.set("SHATTER_DEV", "1") ?? { return 7 }
         }
-        print_reply(command(args, dry), json)
+        provide { std.sys.Env.Fixed(move env) } { dispatch(input) }
     }
+}
+
+priv fn dispatch(input: Vec<str>) -> u8 needs { World } {
+    if input.len() == 2 && input[0] == "--codec-worker" { return shatter.native.Apple.codec_worker(std.bytes.of_str(input[1])) }
+    if input.len() == 1 && input[0] == "--index-reader" { return index_reader() ?? 1 }
+    let args: Vec<str> = []
+    let dry = false
+    let json = false
+    for a in input {
+        if a == "--dry-run" { dry = true }
+        else if a == "--json" { json = true }
+        else { args.push(a.clone()) }
+    }
+    if args.len() == 1 && args[0] == "mcp" && !dry { return mcp() ?? 1 }
+    if input.is_empty() && !shatter.native.Apple.resident() { return print_reply(command(["--help"], false), json) }
+    if input.is_empty() || (args.len() == 1 && args[0] == "serve") {
+        return try { serve()? } catch { std.sys.IoError { kind, .. } => print_reply(shatter.refuse("failed", "Cannot start Shatter: ${std.text.show(kind)}."), json) }
+    }
+    if !args.is_empty() && (args[0] == "window" || args[0] == "shot") {
+        let reply = window_command(args, dry, json)
+        if !json && !shatter.text(reply, "outline").is_empty() {
+            std.sys.Stdio.write_out(shatter.visible(shatter.text(reply, "outline"))) ?? ()
+            return 0
+        }
+        return print_reply(reply, json)
+    }
+    print_reply(command(args, dry), json)
 }

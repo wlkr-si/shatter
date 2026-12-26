@@ -1,38 +1,92 @@
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
-pub fn isolated_home() -> bool {
-    let installed = "/Applications/Shatter.app/Contents/Helpers/Shatter Window.app/Contents/MacOS/ShatterWindow";
-    if std::env::current_exe().and_then(std::fs::canonicalize).is_ok_and(|exe| exe == std::path::Path::new(installed)) {
-        return true;
-    }
-    let Some(root) = std::env::var_os("SHATTER_HOME").map(PathBuf::from) else { return false };
-    let reserved = |path: &std::path::Path| path.iter().any(|name| name.eq_ignore_ascii_case(".shatter"));
-    if !root.is_absolute() || reserved(&root) {
-        return false;
-    }
-    let Ok(base) = root.canonicalize() else { return false };
-    if base.parent().is_none() || reserved(&base) {
-        return false;
-    }
-    ["run", "run/shatter.sock", "run/window.sock"].iter().all(|name| match base.join(name).symlink_metadata() {
-        Ok(item) => !item.is_symlink(),
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-    })
+static HOME: OnceLock<(PathBuf, bool)> = OnceLock::new();
+
+fn separate(path: &Path) -> bool {
+    path.is_absolute() && path.parent().is_some() && !path.iter().any(|name| name.eq_ignore_ascii_case(".shatter"))
 }
 
-pub fn home() -> PathBuf {
-    std::env::var_os("SHATTER_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".shatter"))
+fn plain(path: &Path) -> bool {
+    match path.symlink_metadata() {
+        Ok(item) => !item.is_symlink(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+fn safe_home(root: &Path) -> bool {
+    separate(root) && root.canonicalize().is_ok_and(|base| base == root)
+        && ["run", "run/shatter.sock", "run/window.sock"].iter().all(|name| plain(&root.join(name)))
+}
+
+pub fn init_home(args: &mut [String]) -> Option<()> {
+    let installed = "/Applications/Shatter.app/Contents/Helpers/Shatter Window.app/Contents/MacOS/ShatterWindow";
+    let installed = std::env::current_exe().and_then(std::fs::canonicalize).is_ok_and(|exe| exe == Path::new(installed));
+    let supplied = std::env::var_os("SHATTER_HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let root = if installed {
+        supplied.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".shatter")))?
+    } else {
+        let supplied = supplied.filter(|p| separate(p))?;
+        let root = supplied.canonicalize().ok()?;
+        if !safe_home(&root) { return None }
+        let run = root.join("run");
+        for i in 0..args.len() {
+            let (value, inline) = if args[i] == "--inspect-socket" {
+                (args.get(i + 1)?.as_str(), false)
+            } else if let Some(value) = args[i].strip_prefix("--inspect-socket=") {
+                (value, true)
+            } else {
+                continue;
+            };
+            let socket = Path::new(value);
+            let parent = socket.parent()?.canonicalize().ok()?;
+            let socket = parent.join(socket.file_name()?);
+            if parent != run || !plain(&socket) { return None }
+            if inline {
+                args[i] = format!("--inspect-socket={}", socket.to_str()?);
+            } else {
+                args[i + 1] = socket.to_str()?.to_owned();
+            }
+        }
+        root
+    };
+    HOME.set((root, installed)).ok()
+}
+
+pub fn home() -> &'static Path {
+    &HOME.get().expect("Shatter home is set").0
+}
+
+pub fn connect(name: &str) -> std::io::Result<UnixStream> {
+    let (home, installed) = HOME.get().expect("Shatter home is set");
+    let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    if !installed && !safe_home(home) { return Err(refused()) }
+    let path = home.join("run").join(name);
+    let socket = UnixStream::connect(&path)?;
+    if !installed {
+        let address = socket.peer_addr()?;
+        let bound = address.as_pathname().filter(|p| separate(p)).ok_or_else(refused)?;
+        let staged = name == "shatter.sock" && bound.file_name().is_some_and(|n| n == "s")
+            && bound.parent().is_some_and(|p| {
+                p.parent() == path.parent() && p.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b".bs"))
+            });
+        if !staged && bound != path && !bound.canonicalize().is_ok_and(|p| p == path) { return Err(refused()) }
+    }
+    Ok(socket)
 }
 
 pub fn ask(mut request: Value) -> Reply<Value> {
     if request["ask"] == "clipboard.write" && !rune::is_headless() {
         request["sound"] = json!(true);
     }
-    let socket = UnixStream::connect(home().join("run/shatter.sock")).map_err(|_| "Shatter is not running. Open it and try again.".to_owned())?;
+    let socket = connect("shatter.sock").map_err(|error| {
+        if error.kind() == std::io::ErrorKind::PermissionDenied { "Use a separate Shatter home for this build.".to_owned() }
+        else { "Shatter is not running. Open it and try again.".to_owned() }
+    })?;
     let timeout = Duration::from_secs(match field(&request, "ask") {
         "render" | "video.edit" => 150,
         "text.view" | "text.read" => 60,
@@ -56,7 +110,7 @@ pub fn file_command(args: &[&str]) -> Reply<Value> {
     let exe = std::env::current_exe().map_err(|_| "Cannot locate the window.")?;
     let app = exe.ancestors().nth(5).ok_or("Cannot locate the application.")?;
     let result =
-        std::process::Command::new(app.join("MacOS/Shatter")).args(args).arg("--json").output().map_err(|_| "Cannot run the Shatter command.")?;
+        std::process::Command::new(app.join("MacOS/Shatter")).args(args).arg("--json").env("SHATTER_HOME", home()).output().map_err(|_| "Cannot run the Shatter command.")?;
     decode(&result.stdout)
 }
 

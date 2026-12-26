@@ -51,14 +51,16 @@ priv fn receive(fd: std.os.Fd, patience: u64, cancelled: || -> bool) -> str need
     b.to_str() ?? ""
 }
 
-pub fn talk(path: str, request: str, patience: u64) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+pub fn talk(path: str, request: str, patience: u64) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Env, std.sys.Fs, shatter.native.Apple } {
     talk_client(path, request, patience, { => false })
 }
 
-pub fn talk_client(path: str, request: str, patience: u64, cancelled: || -> bool) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+pub fn talk_client(path: str, request: str, patience: u64, cancelled: || -> bool) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Env, std.sys.Fs, shatter.native.Apple } {
     if cancelled() { return shatter.refuse("refused", "The request was canceled.") }
+    if !shatter.engine.socket_home() { return shatter.engine.home_refusal() }
     let .Ok(fd) = try std.sys.Unix.connect(path) else { return shatter.refuse("not-running", "Start Shatter with shatter up.") }
     defer std.sys.Net.close_quiet(move fd)
+    if !shatter.engine.socket_peer(fd.borrow().raw_fd(), path) { return shatter.engine.home_refusal() }
     try {
         std.sys.Net.set_nonblocking(fd, true)?
         if !send(fd, request)? { return shatter.refuse("timeout", "Shatter did not read the request.") }

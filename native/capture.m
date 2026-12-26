@@ -9,7 +9,7 @@ static BOOL Resident(void) {
 
 NSError *ShatterLiveRestriction(void) {
   NSDictionary *env = NSProcessInfo.processInfo.environment;
-  if (![env[@"SHATTER_DEV"] isEqual:@"1"]) return nil;
+  if (shatter_installed() && ![env[@"SHATTER_DEV"] isEqual:@"1"]) return nil;
   return ShatterRefusal(@"refused", @"macOS asks again for every separate copy. Use a file, or the installed app.");
 }
 

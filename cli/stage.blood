@@ -109,6 +109,7 @@ pub fn staged_ask(request: str, patience: u64) -> str needs { World } {
 
 pub fn staged_ask_client(request: str, patience: u64, cancelled: || -> bool, stage_output: bool) -> str needs { World } {
     if cancelled() { return shatter.refuse("refused", "The request was canceled.") }
+    if !shatter.engine.socket_home() { return shatter.engine.home_refusal() }
     if !(std.sys.Fs.exists(door()) ?? false) { return shatter.refuse("not-running", "Start Shatter with shatter up.") }
     try { exchange(request, patience, cancelled, stage_output)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
 }

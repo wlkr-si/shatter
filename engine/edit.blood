@@ -29,8 +29,8 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
 }
 
-priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, keep: bool) -> str needs { World } fails { std.sys.IoError } {
-    let effects_problem = effect_assets(mut doc.effects, dir, keep)?
+priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode) -> str needs { World } fails { std.sys.IoError } {
+    let effects_problem = effect_assets(mut doc.effects, dir, mode)?
     if !effects_problem.is_empty() { return effects_problem }
     for m in mut doc.marks {
         if shatter.mark_text(m, "kind") != "image" { continue }
@@ -44,7 +44,7 @@ priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, keep: bool) -> str 
         if !source.starts_with("$dir/asset-") {
             let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
             if !shatter.text(info, "error").is_empty() { return info }
-            if keep {
+            if mode is .Save {
                 let data = std.sys.Fs.read_regular_bounded(source, 536_870_912)?
                 let hash = std.enc.hex_32(std.hash.blake3(data.view_of()))
                 let asset = "$dir/asset-$hash"
@@ -134,7 +134,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     if render {
         if preview { doc = shatter.edit_decode(std.json.encode(shatter.field(request, "edit")))? }
         prepare_edit(mut doc, mut history, item)?
-        let problem = edit_assets(mut doc, dir, false)?
+        let problem = edit_assets(mut doc, dir, .Render)?
         if !problem.is_empty() { return problem }
         return edit_output(item, dir, request, doc, saved)?
     }
@@ -150,7 +150,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
             shatter.edit_action(mut doc, mut history, action, request)?
         }
         prepare_edit(mut doc, mut history, item)?
-        let problem = edit_assets(mut doc, dir, !dry)?
+        let problem = edit_assets(mut doc, dir, if dry { .Check } else { .Save })?
         if !problem.is_empty() { return problem }
     }
     let after = std.json.encode(doc)

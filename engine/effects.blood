@@ -19,16 +19,26 @@ pub fn effect_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoErro
     ""
 }
 
-pub fn effect_assets(mut effects: Vec<Map<str, std.json.Value>>, dir: str, keep: bool) -> str needs { World } fails { std.sys.IoError } {
+@derive(Copy)
+pub enum AssetMode { Render, Check, Save }
+
+pub fn effect_assets(mut effects: Vec<Map<str, std.json.Value>>, dir: str, mode: AssetMode) -> str needs { World } fails { std.sys.IoError } {
     let problem = check_effects(effects)
     if !problem.is_empty() { return problem }
     for effect in mut effects {
         if !effect.contains("path") { continue }
+        if mode is .Render && !((effect.lookup("enabled") ?? .Null).as_bool() ?? true) { continue }
         let path = (effect.lookup("path") ?? .Null).as_str() ?? ""
-        let problem = effect_file(path)?
+        let problem = effect_file(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => {
+                let kind = shatter.mark_text(effect, "kind")
+                return shatter.refuse("not-found", "The file for $kind is missing. Choose a new image for this effect.")
+            }
+            std.sys.IoError { kind, path: at } => fail std.sys.IoError { kind, path: at },
+        }
         if !problem.is_empty() { return problem }
         let source = std.sys.Fs.resolve(path)?
-        if keep && !source.starts_with("$dir/asset-") {
+        if mode is .Save && !source.starts_with("$dir/asset-") {
             let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
             if !shatter.text(info, "error").is_empty() { return info }
             let data = std.sys.Fs.read_regular_bounded(source, 67_108_864)?
@@ -76,7 +86,7 @@ priv fn preset_save(request: str) -> str needs { World } fails { std.sys.IoError
     }
     let dry = shatter.flag(request, "dry")
     let dir = preset_dir()
-    let problem = effect_assets(mut effects, dir, !dry)?
+    let problem = effect_assets(mut effects, dir, if dry { .Check } else { .Save })?
     if !problem.is_empty() { return problem }
     let doc = "{\"name\":${shatter.quote(name)},\"effects\":${std.json.encode(effects)}}"
     if dry { return shatter.put(shatter.put(doc, "changed", "false"), "dry", "true") }
@@ -147,7 +157,7 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     if !id.is_empty() { return effect_capture(id, effects, out, dry, name == "effects.sheet") }
     let problem = effect_file(path)?
     if !problem.is_empty() { return problem }
-    let assets = effect_assets(mut effects, "", false)?
+    let assets = effect_assets(mut effects, "", .Render)?
     if !assets.is_empty() { return assets }
     if dry {
         return "{\"path\":${shatter.quote(out)},\"changed\":false,\"dry\":true}"

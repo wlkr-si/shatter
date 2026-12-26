@@ -140,7 +140,7 @@ All Displays and regions use the source of a mirrored display once when both are
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` `render.measure` |
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |
-| `text.m` | `text.read` `text.read-bounded` `text.ink` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
+| `text.m` | `text.read` `text.read-bounded` `text.ink` `text.review` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
 | `record.m` | `record.inputs` `record.setup` `record.start` `record.move` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace`, events `record.control` `record.ended` |
 | `video.m` | `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join` |
@@ -229,6 +229,8 @@ Shatter writers mark changed IDs under the state lock. A read that crossed a wri
 Use `text view PATH|ID` for the picture’s lines and codes. A library reading supplies a token for `text correct` and `text copy`. Correction changes the search index immediately. Its box stays with the line, and the reading is dropped when a picture edit is published. Use `text copy ID --pasteboard NAME` for a private copy. `text_language` and `text_scale` set the interactive Vision defaults. Scale is a percentage of the raster size and boxes always use original picture coordinates. Background indexing keeps its existing automatic language and scale so a preference change never triggers a library rescan.
 
 Given a rendered path and its reading, `shatter.engine.unread_ink(path, raw, client)` returns `boxes` in original picture pixels and `limited` without a Vision read. It measures unboxed ink on flat backgrounds, so expect misses on textured pictures and extra boxes around controls. It shares the reading slots and stops after 900 ms or on disconnect.
+
+A requested copy shape adds one ink measurement and at most one more accurate Vision request. Blood matches the measured strips to the original reading and chooses up to ten crops. Core Image and Core Graphics put them on one padded, high-contrast sheet. The same two reading slots, client cancellation, CPU retry and 40-second budget apply. Only the proposed copy can use the alternatives. The index, search, private word checks and original boxes stay on the first reading. See [copy measurements](../wiki/words.md).
 
 `text link search|translate|code TEXT` resolves the full HTTP or HTTPS address without opening it. Search and translation use the configured URL template with the selected words percent-encoded in `{query}`. Opening requires confirmation of the displayed address. MCP permits preview and refuses opening. Development builds leave browser links closed.
 

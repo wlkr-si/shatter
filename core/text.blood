@@ -519,6 +519,9 @@ pub struct WordCopy {
     pub shape: str
     pub text: str
     pub lines: Vec<CopyLine>
+    pub extra_reads: u64
+    pub unread: Vec<PickBox>
+    pub limited: bool
 }
 
 @derive(std.Json)
@@ -573,6 +576,133 @@ pub fn ink_boxes(raw: str, ink: str) -> str {
         if start >= 0 { boxes.push(PickBox { x: start, y: band.y, w: band.x + band.w - start, h: band.h }) }
     }
     "{\"boxes\":${std.json.encode(boxes)},\"limited\":${scan.limited}}"
+}
+
+@derive(std.Json)
+pub struct InkReading {
+    pub lines: Vec<ReadWord> = []
+}
+
+pub struct CopyCheck {
+    pub error: str = ""
+    pub broad: bool = false
+    pub ink: InkPage = InkPage {}
+    pub source: Vec<u64> = []
+    glyphs: Vec<GlyphCrop> = []
+    pub crops: Vec<Vec<u64>> = []
+    pub reading: InkReading = InkReading {}
+}
+
+pub fn CopyCheck.fragments(check: CopyCheck) -> Vec<u64> {
+    check.glyphs.map { glyph => glyph.strip }
+}
+
+priv fn ink_source(lines: Vec<ReadLine>, band: InkBand) -> u64 {
+    let found: u64 = 0
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if (midline(line) - band.y - band.h / 2).abs() * 2 > std.num.max(line.h, band.h) { continue }
+        if line.x >= band.x + band.w || line.x + line.w <= band.x { continue }
+        if found > 0 || line.turn != 0 || line.corrected { return std.u64.MAX }
+        found = i + 1
+    }
+    found
+}
+
+priv fn ink_neighbor(check: CopyCheck, i: u64) -> u64 {
+    let band = check.ink.bands[i]
+    let best = i
+    let distance = std.i64.MAX
+    for j in 0..check.source.len() {
+        if j == i || check.source[j] == 0 || check.source[j] == std.u64.MAX { continue }
+        let other = check.ink.bands[j]
+        if other.h * 2 < band.h || other.h > band.h * 2 || other.w < other.h || other.w > other.h * 30 { continue }
+        let gap = (other.y - band.y).abs()
+        let score = gap * 100 + (other.x - band.x).abs()
+        if score < distance {
+            distance = score
+            best = j
+        }
+    }
+    best
+}
+
+@derive(Copy)
+priv struct GlyphCrop { line: u64, offset: u64, strip: u64 }
+
+priv fn isolate_digit(page: Reading, mut check: CopyCheck, i: u64) {
+    let band = check.ink.bands[i]
+    let row = check.source[i]
+    let text = page.lines[row - 1].text
+    if text.len() > 16 || text.len() < 2 || band.spans.len() != text.len() * 2 { return }
+    for k in 0..text.len() {
+        let c = text.byte(k)
+        if c != '0' && c != '1' { continue }
+        let left = band.spans[2*k]
+        let width = band.spans[2*k + 1] - left
+        for j in 0..text.len() {
+            if text.byte(j) != c { continue }
+            let other = band.spans[2*j + 1] - band.spans[2*j]
+            let delta = if c == '0' { width - other } else { other - width }
+            if delta < 3 || delta * 5 < other || width * 2 < other { continue }
+            let anchor = ink_neighbor(check, i)
+            if anchor == i || (check.ink.bands[anchor].y - band.y).abs() > band.h / 2 { return }
+            let part = check.ink.bands.len()
+            check.glyphs.push(GlyphCrop { line: row, offset: k, strip: check.crops.len() })
+            let margin = if band.y > 0 && band.y + band.h < page.h { 1 } else { 0 }
+            check.ink.bands.push(InkBand { x: left, y: band.y - margin, w: width, h: band.h + margin * 2, spans: [] })
+            check.crops.push([anchor, part])
+            return
+        }
+    }
+}
+
+priv fn uncovered_ink(line: ReadLine, band: InkBand) -> bool {
+    if line.words.len() > 256 { return true }
+    for i in 0..band.spans.len() / 2 {
+        let left = band.spans[i * 2]
+        let right = band.spans[i * 2 + 1]
+        if !line.words.any({ word => word.x >= 0 && word.x < right && word.w > left - word.x }) { return true }
+    }
+    false
+}
+
+pub fn check_copy(raw: str, shape: str, ink: str) -> CopyCheck fails { std.json.Bad } {
+    let page = std.json.decode<Reading>(raw)?
+    let check = CopyCheck { ink: std.json.decode<InkPage>(ink)? }
+    if page.w != check.ink.w || page.h != check.ink.h { return CopyCheck { error: refuse("conflict", "The picture size changed. Read it again.") } }
+    if check.ink.bands.is_empty() { return check }
+    if page.lines.len() > 1024 { check.ink.limited = true; return check }
+    let indices = copy_indices(page.lines)?
+    let rows = copy_rows(page.lines, indices)
+    let chosen = if shape == "auto" { copy_shape(page.lines, rows, copy_grid(page.lines, rows)) } else { shape.clone() }
+    check.broad = chosen == "code" && !page.lines.any({ line => line.text.starts_with("$ ") || line.text.ends_with(" f") })
+    for band in check.ink.bands { check.source.push(ink_source(page.lines, band)) }
+    let ends: Vec<u64> = []
+    let rest: Vec<u64> = []
+    for i in 0..check.source.len() {
+        let row = check.source[i]
+        if row == std.u64.MAX { continue }
+        let band = check.ink.bands[i]
+        if row == 0 {
+            let anchor = ink_neighbor(check, i)
+            if anchor != i && band.w <= band.h * 3 { check.crops.push([anchor, i]) }
+            else { check.crops.push([i]) }
+            if check.crops.len() >= 10 { check.ink.limited = true; break }
+            continue
+        }
+        let line = page.lines[row - 1]
+        if uncovered_ink(line, band) || line.confidence < 0.8 || chosen == "code" { ends.push(i) }
+        else if copy_sensitive_word(line.text) || (chosen == "table" && line.text.len() <= 2) { rest.push(i) }
+        if chosen == "table" && check.crops.len() < 9 { isolate_digit(page, mut check, i) }
+    }
+    for group in [ends, rest] {
+        for i in group {
+            if check.crops.len() >= 10 { check.ink.limited = true; return check }
+            check.crops.push([i])
+        }
+    }
+    check
 }
 
 priv fn copy_rows(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool = false) -> Vec<Vec<u64>> {
@@ -662,26 +792,6 @@ priv fn copy_shape(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, grid: Vec<i64>) ->
 
 priv fn copy_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
-priv fn copy_number(s: str) -> str {
-    if !s.contains("O") && !s.contains("l") { return s.clone() }
-    let numeric = s.replace("O", "0").replace("l", "1")
-    let clean = numeric.replace("$", "").replace(",", "")
-    if number_run(clean).len() < 3 { return s.clone() }
-    let digits: u64 = 0
-    for i in 0..s.len() {
-        if copy_digit(s.byte(i)) { digits += 1 }
-        if s.byte(i) != 'O' && s.byte(i) != 'l' { continue }
-        let inner = i > 0 && i + 1 < s.len() && copy_digit(s.byte(i - 1)) && copy_digit(s.byte(i + 1))
-        if !inner && !(s.starts_with("$") && s.contains(".")) { return s.clone() }
-    }
-    if digits >= 2 { numeric } else { s.clone() }
-}
-
-priv fn copy_symbols(s: str) -> str {
-    s.replace("→", "->").replace("›", ">").replace("‹", "<").replace("≥", ">=").replace("≤", "<=")
-        .replace("≠", "!=").replace("“", "\"").replace("”", "\"").replace("‘", "'").replace("’", "'")
-}
-
 priv fn copy_contact(raw: str) -> str {
     let s = raw.replace(" @", "@").replace("@ ", "@").replace(" ://", "://").replace(": //", "://").replace(":// ", "://")
     let out = ""
@@ -710,20 +820,17 @@ priv fn copy_sensitive_word(s: str) -> bool {
 
 priv fn copy_piece(line: ReadLine, index: u64, prefix: str, shape: str, structured: bool = false) -> CopyLine {
     let uncertain: Vec<u64> = []
-    let words: Vec<str> = []
     let source = line.text
     let syntax = shape == "code" && !source.starts_with("$ ") && !source.contains("\"") && !source.contains("'") && !source.contains("\u{60}")
     if !line.corrected {
         for i in 0..line.words.len() {
             let word = line.words[i]
-            let part = if syntax { copy_symbols(word.text) } else if shape == "code" { word.text.clone() } else { copy_number(word.text) }
-            if structured || shape != "text" || word.confidence < 0.8 || part != word.text || copy_sensitive_word(word.text) {
+            if structured || shape != "text" || word.confidence < 0.8 || copy_sensitive_word(word.text) {
                 uncertain.push(i + 1)
             }
-            words.push(move part)
         }
     }
-    let s = if words.is_empty() { line.text.clone() } else { std.text.join(words, " ") }
+    let s = line.text.clone()
     if !line.corrected && syntax {
         if s.contains("(") || s.contains("=") { s = s.replace(". ", ".") }
         s = s.replace(" )", ")").replace(" ,", ",")
@@ -768,6 +875,10 @@ priv fn copy_address(a: str, b: str) -> bool {
 priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, structured: bool, mut pieces: Vec<CopyLine>) {
     let rows = copy_rows(lines, indices, rtl)
     let standalone = indices.len() > 1 && indices.all({ i => copy_stop(lines[i].text) })
+    let labels = indices.len() >= 3 && indices.len() < lines.len() && indices.all({ i =>
+        let word = lines[i].text
+        !word.is_empty() && word.byte(0) >= 'A' && word.byte(0) <= 'Z'
+    })
     let prior = ""
     for r in 0..rows.len() {
         let first = lines[rows[r][0]]
@@ -785,7 +896,8 @@ priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, structure
                 let label = (s.find(": ") ?? 100) < 24
                 let separated = distance * 10 > tall * 17
                 let hyphen = prior.ends_with("-") || prior.ends_with("‐") || prior.ends_with("\u{ad}")
-                if separated { piece.prefix = "\n\n" }
+                if labels { piece.prefix = "\n" }
+                else if separated { piece.prefix = "\n\n" }
                 else if copy_list(s) || label || standalone || prev.turn != 0 || first.turn != 0 { piece.prefix = "\n" }
                 else if copy_address(prior, s) { piece.prefix = "" }
                 else if hyphen && !s.is_empty() && s.byte(0) >= 'a' && s.byte(0) <= 'z' {
@@ -887,25 +999,220 @@ priv fn copy_code(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, mut pieces: Vec<Cop
     }
 }
 
-pub fn word_copy(raw: str, shape: str, selected: Vec<u64> = []) -> WordCopy fails { std.json.Bad } {
-    let page = std.json.decode<Reading>(raw)?
+priv fn crop_text(check: CopyCheck, strip: u64) -> str {
+    let result = ""
+    for word in check.reading.lines {
+        if (word.y + word.h / 2) / 72 != strip.to_i64() { continue }
+        if !result.is_empty() || word.confidence < 0.8 { return "" }
+        result = word.text.trim()
+    }
+    result
+}
+
+priv fn ink_errors(band: InkBand, text: str) -> i64 {
+    let n: i64 = 0
+    for _ in text.chars() { n += 1 }
+    let i: i64 = 0
+    let errors: i64 = 0
+    let span: u64 = 0
+    for c in text.chars() {
+        let left = (10 * i + 2) * band.w
+        let right = (10 * i + 8) * band.w
+        while span + 1 < band.spans.len() && 10 * n * (band.spans[span + 1] - band.x) <= left { span += 2 }
+        let ink = span < band.spans.len() && 10 * n * (band.spans[span] - band.x) < right
+        if ink == (c == 32) { errors += 1 }
+        i += 1
+    }
+    errors
+}
+
+priv fn code_spelling(s: str) -> str {
+    s.replace(" ", "").replace("ø", "0").replace("Ø", "0").replace("（", "(").replace("）", ")")
+        .replace("→", "->").replace("›", ">").replace("‹", "<").replace("≥", ">=").replace("≤", "<=").replace("≠", "!=")
+}
+
+priv fn better_copy(old: str, next: str, band: InkBand, shape: str) -> bool {
+    if next.is_empty() || next == old || old.len() > 256 || next.len() > 256 { return false }
+    if shape != "code" { return false }
+    let a = code_spelling(old)
+    let b = code_spelling(next)
+    if a == b {
+        if old.replace(" ", "") == next.replace(" ", "") { return ink_errors(band, next) < ink_errors(band, old) }
+        return next.replace(" ", "") == b && copy_sensitive_word(next)
+    }
+    if old.ends_with(" f") && next.ends_with(" {") && code_line(old) && a[..a.len()-1] == b[..b.len()-1] { return true }
+    if a.ends_with("O") && b.ends_with("()") && a[..a.len()-1] == b[..b.len()-2] { return true }
+    if a.contains("'") && !b.contains("'") && a.replace("'", "\"") == b && a.contains("\"") { return true }
+    if b.len() != a.len() + 1 { return false }
+    for op in ["&&", "||", "->", "=>", "==", "!=", "()", "[]", "{}"] {
+        let at = b.find(op) ?? b.len()
+        if at == b.len() { continue }
+        let skip = at + (if op == "()" || op == "[]" || op == "{}" { 1 } else { 0 })
+        if !a.is_char_boundary(skip) || a[..skip] != b[..skip] || a[skip..] != b[skip+1..] { continue }
+        if op == "()" && a.split("(").len() > a.split(")").len() { return true }
+        if ink_errors(band, next) < ink_errors(band, old) { return true }
+    }
+    false
+}
+
+priv fn missing_copy(page: Reading, check: CopyCheck, strip: u64, shape: str, grid: Vec<i64>) -> str {
+    let crop = check.crops[strip]
+    if crop.len() != 2 { return "" }
+    let band = check.ink.bands[crop[1]]
+    let owner = check.source[crop[0]]
+    let line = page.lines[owner - 1]
+    if line.corrected || band.h * 3 < line.h || band.w > band.h * 2 { return "" }
+    let text = crop_text(check, strip).replace(" ", "")
+    let prefix = line.text.replace(" ", "")
+    if !text.starts_with(prefix) {
+        for i in 0..check.crops.len() {
+            if check.crops[i].len() == 1 && check.crops[i][0] == crop[0] {
+                prefix = crop_text(check, i).replace(" ", "")
+                break
+            }
+        }
+    }
+    if prefix.is_empty() || !text.starts_with(prefix) { return "" }
+    let extra = text[prefix.len()..]
+    if extra.is_empty() || extra.len() > 2 || extra.len() * 2 != band.spans.len() { return "" }
+    if shape == "table" {
+        if !grid.any({ x => (x - band.x).abs() <= band.h }) || (midline(line) - band.y - band.h / 2).abs() > line.h / 2 { return "" }
+        for c in extra.chars() {
+            if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122) { return "" }
+        }
+        return extra.clone()
+    }
+    if shape != "code" || (midline(line) - band.y - band.h / 2).abs() > line.h * 3 { return "" }
+    if (extra == "}" || extra == "};") && page.text.contains("{") { return extra.clone() }
+    if extra == ")" && page.text.contains("(") || extra == "]" && page.text.contains("[") { return extra.clone() }
+    if extra == "0" && page.lines.any({ item => item.text.starts_with("$ ") }) { return extra.clone() }
+    ""
+}
+
+priv fn inspect_ink(mut page: Reading, check: CopyCheck, shape: str, grid: Vec<i64>, mut flags: Set<u64>, mut missed: Vec<PickBox>) {
+    for i in 0..check.source.len() {
+        let band = check.ink.bands[i]
+        let owner = check.source[i]
+        if owner == std.u64.MAX { continue }
+        let strip = check.crops.len()
+        for j in 0..check.crops.len() {
+            let crop = check.crops[j]
+            if crop[crop.len() - 1] == i { strip = j; break }
+        }
+        if owner == 0 {
+            let extra = if strip == check.crops.len() { "" } else { missing_copy(page, check, strip, shape, grid) }
+            if extra.is_empty() {
+                missed.push(PickBox { x: band.x, y: band.y, w: band.w, h: band.h })
+                let near = ink_neighbor(check, i)
+                if near != i { let _ = flags.insert(check.source[near]) }
+            } else {
+                page.lines.push(ReadLine { x: band.x, y: band.y, w: band.w, h: band.h, text: extra, confidence: 0.0, words: [] })
+            }
+        } else {
+            let line = page.lines[owner - 1]
+            if line.corrected { continue }
+            let loose = uncovered_ink(line, band)
+            if loose {
+                let _ = flags.insert(owner)
+                missed.push(PickBox { x: band.x, y: band.y, w: band.w, h: band.h })
+            }
+            if strip == check.crops.len() { continue }
+            let next = crop_text(check, strip)
+            if shape == "code" && line.text.contains(" (") {
+                for j in 0..check.crops.len() {
+                    if check.crops[j].len() == 2 && check.crops[j][0] == i {
+                        let joined = line.text.replace(" (", "(")
+                        if crop_text(check, j).starts_with(joined) { next = joined; break }
+                    }
+                }
+            }
+            if next != line.text {
+                let _ = flags.insert(owner)
+                if better_copy(line.text, next, band, shape) { page.lines[owner - 1].text = next }
+            }
+        }
+    }
+    for glyph in check.glyphs {
+        if glyph.strip >= check.crops.len() { continue }
+        let anchor = check.source[check.crops[glyph.strip][0]]
+        let context = page.lines[anchor - 1].text.replace(" ", "")
+        let text = crop_text(check, glyph.strip).replace(" ", "")
+        let line = page.lines[glyph.line - 1]
+        if line.corrected || !text.starts_with(context) || context.is_empty() || glyph.offset >= line.text.len() { continue }
+        let symbol = text[context.len()..]
+        let c = line.text.byte(glyph.offset)
+        if (c == '0' && symbol == "O") || (c == '1' && (symbol == "I" || symbol == "l")) {
+            let head = line.text[..glyph.offset]
+            let tail = line.text[glyph.offset + 1..]
+            page.lines[glyph.line - 1].text = "$head$symbol$tail"
+        }
+    }
+}
+
+priv fn fold_ink(pieces: Vec<CopyLine>, lines: Vec<ReadLine>, count: u64, flags: Set<u64>) -> Vec<CopyLine> {
+    let out: Vec<CopyLine> = []
+    let leading = ""
+    for piece in pieces {
+        if piece.line > count {
+            if out.is_empty() {
+                leading.push(piece.prefix)
+                leading.push(piece.text)
+            } else {
+                let last = out.len() - 1
+                out[last].text.push(piece.prefix)
+                out[last].text.push(piece.text)
+            }
+            continue
+        }
+        let item = piece.clone()
+        if !leading.is_empty() {
+            leading.push(item.prefix)
+            leading.push(item.text)
+            item.text = std.mem.take(mut leading)
+            item.prefix = ""
+        }
+        if flags.contains(piece.line) {
+            item.doubtful.clear()
+            for i in 0..lines[piece.line - 1].words.len() { item.doubtful.push(i + 1) }
+        }
+        out.push(move item)
+    }
+    out
+}
+
+priv fn copy_indices(lines: Vec<ReadLine>) -> Vec<u64> fails { std.json.Bad } {
     let indices: Vec<u64> = []
-    for i in 0..page.lines.len() {
-        let line = page.lines[i]
+    for i in 0..lines.len() {
+        let line = lines[i]
         if line.x < 0 || line.y < 0 || line.h < 0 || line.w < 0 || line.x > 134217728 || line.y > 134217728 ||
             line.w > 134217728 || line.h > 134217728 { fail std.json.Bad { at: 0, field: .Some("lines"), expected: "picture coordinates", found: .Number } }
         indices.push(i)
     }
+    indices
+}
+
+pub fn word_copy(raw: str, shape: str, selected: Vec<u64> = [], check: CopyCheck = CopyCheck {}) -> WordCopy fails { std.json.Bad } {
+    let page = std.json.decode<Reading>(raw)?
+    let indices = copy_indices(page.lines)?
     let rows = copy_rows(page.lines, indices)
     let grid = copy_grid(page.lines, rows)
     let suggested = copy_shape(page.lines, rows, grid)
     let chosen = if shape == "auto" { suggested.clone() } else { shape.clone() }
+    let count = page.lines.len()
+    let flags: Set<u64> = Set.new()
+    let unread: Vec<PickBox> = []
+    inspect_ink(mut page, check, chosen, grid, mut flags, mut unread)
+    if page.lines.len() > count {
+        for i in count..page.lines.len() { indices.push(i) }
+        rows = copy_rows(page.lines, indices)
+    }
     let pieces: Vec<CopyLine> = []
     if !rows.is_empty() {
         if chosen == "code" { copy_code(page.lines, rows, mut pieces) }
         else if chosen == "table" { copy_table(page.lines, rows, grid, mut pieces) }
         else { copy_sections(page.lines, rows, suggested != "text", mut pieces) }
     }
+    if !flags.is_empty() || page.lines.len() > count { pieces = fold_ink(pieces, page.lines, count, flags) }
     let picks: Set<u64> = Set.new()
     for row in selected { let _ = picks.insert(row) }
     let out = ""
@@ -926,5 +1233,5 @@ pub fn word_copy(raw: str, shape: str, selected: Vec<u64> = []) -> WordCopy fail
         } else { out.push(piece.text) }
         adjacent = true
     }
-    WordCopy { shape: chosen, suggested, lines: pieces, text: out }
+    WordCopy { shape: chosen, suggested, lines: pieces, text: out, unread, extra_reads: if check.crops.is_empty() { 0 } else { 1 }, limited: check.ink.limited }
 }

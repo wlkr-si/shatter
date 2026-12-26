@@ -138,7 +138,7 @@ static BOOL PreferCPU(VNRequest *request) {
 
 static NSDictionary *ReadCodes(NSDictionary *input, CIImage *picture, uint64_t generation, ShatterError error);
 
-typedef NS_ENUM(NSInteger, TextPass) { ReadPage, ReadBounded, ReadIndex, MeasureInk };
+typedef NS_ENUM(NSInteger, TextPass) { ReadPage, ReadBounded, ReadIndex, MeasureInk, ReadCrops };
 
 static NSData *InkRaster(CIImage *original, NSProgress *work) {
   size_t w = original.extent.size.width, h = original.extent.size.height;
@@ -219,6 +219,60 @@ static NSDictionary *InkBands(NSData *raster, size_t w, size_t h, NSProgress *wo
   return @{@"bands":bands};
 }
 
+static CGSize InkSize(CGRect rect, BOOL broad) {
+  CGFloat scale = MIN(4, MIN((broad ? 27 : 38) / rect.size.height, 1120 / rect.size.width));
+  return CGSizeMake(ceil(rect.size.width * scale * (broad ? 1.2 : 1)), round(rect.size.height * scale));
+}
+
+static CIImage *InkSheet(NSData *raster, size_t w, size_t h, NSDictionary *input) {
+  NSArray *bands = input[@"bands"], *crops = input[@"crops"];
+  BOOL broad = [input[@"broad"] boolValue];
+  if (!crops.count || crops.count > 10) return nil;
+  const size_t pitch = 72, height = pitch * crops.count;
+  size_t width = 160;
+  for (NSArray *row in crops) {
+    CGFloat end = 36;
+    if (!row.count || row.count > 2) return nil;
+    for (NSNumber *index in row) {
+      if (index.unsignedIntegerValue >= bands.count) return nil;
+      CGRect rect = ShatterRect(bands[index.unsignedIntegerValue]);
+      if (CGRectIsEmpty(rect) || !CGRectContainsRect(CGRectMake(0, 0, w, h), rect)) return nil;
+      end += InkSize(rect, broad).width + 18;
+    }
+    width = MAX(width, (size_t)end);
+  }
+  CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+  CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)raster);
+  CGImageRef page = CGImageCreate(w, h, 8, 8, w, gray, (CGBitmapInfo)kCGImageAlphaNone, provider, NULL, false, kCGRenderingIntentDefault);
+  CGDataProviderRelease(provider);
+  CGContextRef sheet = CGBitmapContextCreate(NULL, width, height, 8, 0, gray, (CGBitmapInfo)kCGImageAlphaNone);
+  CGColorSpaceRelease(gray);
+  if (!sheet || !page) { CGContextRelease(sheet); CGImageRelease(page); return nil; }
+  CGContextSetGrayFillColor(sheet, 1, 1);
+  CGContextFillRect(sheet, CGRectMake(0, 0, width, height));
+  CGContextSetInterpolationQuality(sheet, kCGInterpolationHigh);
+  for (NSUInteger i = 0; i < crops.count; i++) {
+    CGFloat x = 18;
+    BOOL fragment = [input[@"fragments"] containsObject:@(i)];
+    for (NSNumber *index in crops[i]) {
+      CGRect rect = ShatterRect(bands[index.unsignedIntegerValue]);
+      CGSize size = InkSize(rect, broad);
+      CGImageRef crop = CGImageCreateWithImageInRect(page, rect);
+      CGFloat high = size.height, wide = size.width;
+      CGFloat y = height - (i + 1) * pitch + floor((pitch - high) / 2);
+      if (crop) CGContextDrawImage(sheet, CGRectMake(x, y, wide, high), crop);
+      CGImageRelease(crop);
+      x += wide + (fragment ? 18 : 10);
+    }
+  }
+  CGImageRelease(page);
+  CGImageRef image = CGBitmapContextCreateImage(sheet);
+  CGContextRelease(sheet);
+  CIImage *result = image ? [CIImage imageWithCGImage:image] : nil;
+  CGImageRelease(image);
+  return result;
+}
+
 static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generation,
                               VNRecognizeTextRequest *request, NSProgress *work, uint64_t deadline, ShatterError error, TextPass pass) {
   if (pass == MeasureInk) {
@@ -247,6 +301,13 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   else request.automaticallyDetectsLanguage = YES;
   CIImage *original = TextPicture(input, error);
   if (!original) return nil;
+  if (pass == ReadCrops) {
+    NSData *raster = InkRaster(original, work);
+    if (!raster) return @{@"lines":@[]};
+    original = InkSheet(raster, original.extent.size.width, original.extent.size.height, input);
+    if (!original) return @{@"lines":@[]};
+    request.minimumTextHeight = 0.005;
+  }
   CGSize size = original.extent.size;
   double percent = input[@"scale"] ? [input[@"scale"] doubleValue] : 100;
   if (![input[@"scale"] isKindOfClass:NSNumber.class] && input[@"scale"]) percent = 0;
@@ -261,6 +322,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   CIImage *picture = scale == 1 ? original : [original imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
 
   if (work.cancelled) return ShatterFail(error, @"refused", @"The reading was canceled.");
+  if (pass == ReadCrops && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadline) return ShatterFail(error, @"timeout", @"The reading timed out.");
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
   NSError *cause = nil;
   if (!PerformVision(handler, request, generation, &cause)) {
@@ -284,6 +346,10 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
     if (!best.string.length) { incomplete = YES; continue; }
     NSMutableDictionary *line = Reading(best.string, result.boundingBox, size, best.confidence);
     if (!line) { incomplete = YES; continue; }
+    if (pass == ReadCrops) {
+      [lines addObject:line];
+      continue;
+    }
     CGFloat dx = (result.topRight.x - result.topLeft.x) * size.width;
     CGFloat dy = (result.topRight.y - result.topLeft.y) * size.height;
     NSInteger turn = fabs(dy) > fabs(dx) ? (dy > 0 ? 1 : 3) : (dx < 0 ? 2 : 0);
@@ -342,7 +408,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
 
 static NSDictionary *Recognize(NSDictionary *input, TextPass pass, ShatterError error) {
   BOOL background = pass == ReadIndex;
-  BOOL bounded = pass == ReadBounded || pass == MeasureInk;
+  BOOL bounded = pass == ReadBounded || pass == ReadCrops || pass == MeasureInk;
   if ([input[@"list"] boolValue]) {
     NSDictionary *accurate = ReadText(input, NO, 0, nil, nil, 0, error, ReadPage);
     if (!accurate) return nil;
@@ -515,6 +581,9 @@ void ShatterOpenText(void) {
   ShatterRegister(@"codes.make", MakeCode);
   ShatterRegister(@"text.ink", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Recognize(input, MeasureInk, error);
+  });
+  ShatterRegister(@"text.review", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return Recognize(input, ReadCrops, error);
   });
   ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Recognize(input, ReadPage, error);

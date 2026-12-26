@@ -1,0 +1,57 @@
+namespace shatter.engine
+
+priv fn outgoing_movie(meta: str, options: str) -> str needs { World } fails { std.sys.IoError } {
+    let id = shatter.text(meta, "id")
+    let dir = "${home()}/captures/$id"
+    if std.sys.Fs.exists("$dir/edit.json")? {
+        return shatter.refuse("refused", "Shatter cannot flatten a movie edit. Choose a movie without edits.")
+    }
+    let dry = shatter.flag(options, "dry")
+    let out = shatter.text(options, "out")
+    let cached = out.is_empty()
+    if cached { out = "$dir/render.mp4" }
+    let stage = if cached { "${home()}/run/render-${std.sys.Clock.now()}.mp4" } else { out.clone() }
+    defer { if cached && !dry { std.sys.Fs.remove(stage) ?? () } }
+    let path = shatter.quote(shatter.text(meta, "original"))
+    let made = video("{\"ask\":\"video.trim\",\"path\":$path,\"out\":${shatter.quote(stage)},\"dry\":$dry}")
+    if !shatter.text(made, "error").is_empty() { return made }
+    if cached && !dry { std.sys.Fs.rename(stage, out)? }
+    shatter.put(shatter.put(made, "path", shatter.quote(out)), "id", shatter.quote(id))
+}
+
+pub fn outgoing(id: str, options: str) -> str needs { World } {
+    let meta = capture(id)
+    if !shatter.text(meta, "error").is_empty() { return meta }
+    let key = shatter.text(meta, "id")
+    let op = shatter.text(options, "ask")
+    if op == "export" && shatter.text(options, "out").is_empty() { return shatter.refuse("usage", "Give a new output path.") }
+    if shatter.text(meta, "kind") == "video" {
+        if !shatter.field(options, "edit").is_null() { return shatter.refuse("refused", "Choose a picture for an edit preview.") }
+        return try { outgoing_movie(meta, options)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    }
+    let request = shatter.put(options, "id", shatter.quote(key))
+    if op != "render" && !shatter.field(options, "edit").is_null() {
+        return shatter.refuse("usage", "Save the edit before exporting.")
+    }
+    edit_result(shatter.put(request, "ask", "\"render\""))
+}
+
+pub fn picture_request(request: str) -> str needs { World } {
+    let path = shatter.text(request, "path")
+    let id = shatter.text(request, "id")
+    if id.is_empty() && path != "latest" && !shatter.capture_id(path) {
+        if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path or capture ID.") }
+        if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this file through the Shatter command.") }
+        if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "No picture at that path. Choose an existing picture file or a capture ID.") }
+        return request.clone()
+    }
+    let key = if id.is_empty() { path.clone() } else { id.clone() }
+    let file = if shatter.flag(request, "dry") {
+        edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(key)}}")
+    } else { outgoing(key, "{}") }
+    if !shatter.text(file, "error").is_empty() { return file }
+    let source = shatter.text(file, "path")
+    if shatter.video_path(source) { return shatter.refuse("usage", "Choose a picture or export a video frame.") }
+    let input = shatter.put(shatter.put(request, "path", shatter.quote(source)), "id", shatter.field(file, "id").encode())
+    shatter.put(input, "edited", shatter.field(file, "edited").encode())
+}

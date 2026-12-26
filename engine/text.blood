@@ -1,20 +1,5 @@
 namespace shatter.engine
 
-pub fn picture_request(request: str) -> str needs { World } {
-    let path = shatter.text(request, "path")
-    let id = shatter.text(request, "id")
-    if id.is_empty() && path != "latest" && !shatter.capture_id(path) {
-        if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path or capture ID.") }
-        if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this file through the Shatter command.") }
-        if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "No picture at that path. Choose an existing picture file or a capture ID.") }
-        return request.clone()
-    }
-    let meta = capture(if id.is_empty() { path.clone() } else { id.clone() })
-    if !shatter.text(meta, "error").is_empty() { return meta }
-    if shatter.text(meta, "kind") == "video" { return shatter.refuse("usage", "Choose a picture or export a video frame.") }
-    shatter.put(shatter.put(request, "path", shatter.quote(shatter.text(meta, "original"))), "id", shatter.quote(shatter.text(meta, "id")))
-}
-
 priv fn keep_reading(id: str, page: str) -> bool needs { World } fails { std.sys.IoError } {
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
@@ -49,9 +34,10 @@ pub fn read_text(request: str) -> str needs { World } {
     let id = shatter.text(input, "id")
     if id.is_empty() { return result }
     let changed = false
-    if !shatter.flag(request, "dry") {
+    if !shatter.flag(request, "dry") && !shatter.flag(input, "edited") {
         changed = try { keep_reading(id, page)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
     }
+    result = shatter.put(result, "edited", shatter.field(input, "edited").encode())
     shatter.put(shatter.put(result, "id", shatter.quote(id)), "changed", "$changed")
 }
 
@@ -66,7 +52,9 @@ pub fn codes(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "codes.read" {
         let input = picture_request(request)
         if !shatter.text(input, "error").is_empty() { return input }
-        return shatter.native.call("codes.read", input)
+        let result = shatter.native.call("codes.read", input)
+        if shatter.flag(input, "edited") { return shatter.put(result, "edited", "true") }
+        return result
     }
     let problem = png_destination(shatter.text(request, "out"))
     if !problem.is_empty() { return problem }

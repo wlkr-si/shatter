@@ -18,7 +18,7 @@ priv fn look_source(request: str) -> str needs { World } {
     let input = source.finish().encode()
     if kind.is_empty() {
         if !shatter.field(input, "path").is_null() && !shatter.field(input, "id").is_null() { return shatter.refuse("usage", "Choose one path or capture ID.") }
-        let picture = picture_request(input)
+        let picture = picture_request(shatter.put(input, "dry", "${shatter.flag(request, "dry")}"))
         if !shatter.text(picture, "error").is_empty() { return picture }
         let path = shatter.text(picture, "path")
         let problem = try { check_tool_path(path, true)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
@@ -41,7 +41,7 @@ priv fn look_source(request: str) -> str needs { World } {
 priv fn look_frame(input: str, path: str) -> str needs { World } {
     if !shatter.text(input, "kind").is_empty() { return take_picture(input, path) }
     let id = shatter.text(input, "id")
-    if !id.is_empty() { return capture(id) }
+    if !id.is_empty() && !shatter.flag(input, "edited") { return capture(id) }
     input.clone()
 }
 
@@ -97,8 +97,10 @@ pub fn look(request: str) -> str needs { World } {
     let path = shatter.field(input, "path").as_str() ?? temp
     let reading = look_read(path)
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
-    if !find.is_empty() { return shatter.text_boxes(reading, "{\"text\":${shatter.quote(find)}}") }
-    look_answer(path, frame, reading, size)
+    let result = if !find.is_empty() { shatter.text_boxes(reading, "{\"text\":${shatter.quote(find)}}") }
+        else { look_answer(path, frame, reading, size) }
+    if shatter.flag(input, "edited") { return shatter.put(result, "edited", "true") }
+    result
 }
 
 priv fn compare_issue(request: str) -> str {

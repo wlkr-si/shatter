@@ -360,18 +360,6 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
 
 }
 
-priv fn share_render(meta: str, out: str) -> str needs { World } fails { std.sys.IoError } {
-    let id = shatter.text(meta, "id")
-    let original = shatter.text(meta, "original")
-    let edit_path = "${home()}/captures/$id/edit.json"
-    let args = "{\"path\":${shatter.quote(original)},\"out\":${shatter.quote(out)}}"
-    if shatter.text(meta, "kind") == "video" {
-        if std.sys.Fs.exists(edit_path)? { return shatter.refuse("refused", "Apply or remove video edits before sharing this capture.") }
-        return shatter.native.call("video.trim", args)
-    }
-    edit("{\"ask\":\"export\",\"id\":${shatter.quote(id)},\"out\":${shatter.quote(out)},\"format\":\"png\"}")
-}
-
 priv fn receipt_warning(receipt: str, message: str) -> str {
     let existing = shatter.text(receipt, "warning")
     let warning = if existing.is_empty() { message.clone() } else { "$existing $message" }
@@ -410,7 +398,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let capture_id = shatter.text(meta, "id")
     let file = shatter.text(request, "path")
     let parts = file.split("/")
-    let raw_name = if stored { shatter.text(meta, "name") } else { parts[parts.len() - 1].clone() }
+    let raw_name = if stored { "Shatter-$capture_id" } else { parts[parts.len() - 1].clone() }
     let generated = share_id()
     let transfer = shatter.text(request, "transfer")
     if transfer.is_empty() { transfer = generated.clone() }
@@ -432,7 +420,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let out = "${home()}/run/share-$generated.$ext"
     defer { if stored { std.sys.Fs.remove(out) ?? () } }
     if stored {
-        let made = share_render(meta, out)?
+        let made = outgoing(capture_id, shatter.put("{}", "out", shatter.quote(out)))
         if share_problem(made) { return made }
     }
     let source = if stored { out.clone() } else { file.clone() }

@@ -505,20 +505,29 @@ priv fn pem_edge(line: ReadLine) -> i64 {
     0
 }
 
-priv fn private_block(page: Reading, start: u64, edge: i64, mut result: PrivateScan) -> u64 {
+priv fn private_block(page: Reading, start: u64, edge: i64, mut result: PrivateScan, mut claimed: Set<u64>) {
+    let opening = line_box(page.lines[start])
+    let last = opening
     let boxes: Vec<PickBox> = []
     let closed = false
     let i = start
     while i < page.lines.len() && i - start < 256 {
         let line = page.lines[i]
+        let box = line_box(line)
+        let gap = std.num.max(last.h, box.h)
+        if box.y - last.y - last.h > gap * 2 { break }
+        if (box.x - opening.x).abs() > gap * 2 {
+            i += 1
+            continue
+        }
         let marker = pem_edge(line)
         if i > start && marker == edge { break }
+        last = box
         if marker == 0 {
             let clean = line.text.replace(" ", "")
             if clean.len() < 4 || (line.words.len() > 4 && clean.len() < 32) ||
                 (line.text.contains(":") && !line.text.starts_with("Proc-Type:") && !line.text.starts_with("DEK-Info:")) { break }
         }
-        let box = line_box(line)
         if marker != 0 {
             if box.w >= box.h {
                 let left = std.num.max<i64>(0, box.x - box.h * 4)
@@ -531,23 +540,26 @@ priv fn private_block(page: Reading, start: u64, edge: i64, mut result: PrivateS
             }
         }
         boxes.push(box)
+        let _ = claimed.insert(i)
         i += 1
         if marker == -edge { closed = true; break }
     }
     if !closed { result.review.push(parse_json(std.json.encode(boxes[0]))) }
     result.hits.push(PrivateHit { kind: "pem", boxes })
-    i
 }
 
 priv fn private_scan_column(page: Reading, kinds: Vec<str>, mut result: PrivateScan) {
     let words: Vec<PrivateWord> = []
+    let claimed = Set.new<u64>()
     let row: u64 = 0
     let i: u64 = 0
     while i < page.lines.len() {
         let line = page.lines[i]
+        if claimed.contains(i) { i += 1; row += 3; continue }
         let edge = pem_edge(line)
         if (edge == 1 || (edge == -1 && line.h > line.w)) && kinds.contains("pem") {
-            i = private_block(page, i, edge, mut result)
+            private_block(page, i, edge, mut result, mut claimed)
+            i += 1
             row += 3
             continue
         }
@@ -597,6 +609,19 @@ priv fn turn_box(box: PickBox, w: i64, h: i64, turn: u64) -> PickBox {
     }
 }
 
+priv fn separated_field_value(label: str, text: str) -> bool {
+    let value = std.text.lower(text)
+    let first = stripped(value.split(" ").get(0) ?? "", true)
+    match secret_label(label) {
+        "cookie" => value.contains("="),
+        "password" => password_piece(first) || (!value.contains(" ") && first.len() >= 6),
+        "token" => first == "bearer" || first == "basic" || (!value.contains(" ") && credential_piece(first)),
+        "key" => key_prefix(first) || (!value.contains(" ") && credential_piece(first)),
+        _ => has_digit(first) && (id_label(label) || public_number_label(label) || label == "card" ||
+            label == "iban" || label == "ssn" || label == "host" || label == "phone"),
+    }
+}
+
 priv fn private_gutter(lines: Vec<ReadLine>) -> i64 {
     let split = gutter(lines, true)
     if split == 0 { return 0 }
@@ -605,11 +630,8 @@ priv fn private_gutter(lines: Vec<ReadLine>) -> i64 {
         let caption = if left.text.ends_with("=") { left.text[..left.text.len() - 1].trim().clone() } else { left.text.clone() }
         let names = std.text.lower(caption).split(" ")
         let label = stripped(names.get(names.len() - 1) ?? "", true).replace("с", "c")
-        if secret_label(label).is_empty() && !id_label(label) && !public_number_label(label) && label != "card" &&
-            label != "iban" && label != "ssn" && label != "host" && label != "phone" { continue }
         for right in lines {
-            if right.x >= split && !right.text.ends_with(":") && !right.text.ends_with("=") &&
-                same_row(line_box(left), line_box(right)) { return 0 }
+            if right.x >= split && same_row(line_box(left), line_box(right)) && separated_field_value(label, right.text) { return 0 }
         }
     }
     split

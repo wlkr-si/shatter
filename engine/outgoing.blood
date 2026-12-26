@@ -1,16 +1,16 @@
 namespace shatter.engine
 
-pub fn outgoing(id: str, options: str) -> str needs { World } {
+pub fn outgoing(id: str, options: str, client: i32 = -1) -> str needs { World } {
     let meta = capture(id)
     if !shatter.text(meta, "error").is_empty() { return meta }
     let key = shatter.text(meta, "id")
     if !shatter.flag(options, "dry") && !shatter.text(options, "out").is_empty() && shatter.field(options, "edit").is_null() {
         let _ = finish_copy(key, "", false)
     }
-    render_outgoing(meta, options)
+    render_outgoing(meta, options, client)
 }
 
-priv fn render_outgoing(meta: str, options: str) -> str needs { World } {
+priv fn render_outgoing(meta: str, options: str, client: i32 = -1) -> str needs { World } {
     let key = shatter.text(meta, "id")
     let op = shatter.text(options, "ask")
     if op == "export" && shatter.text(options, "out").is_empty() { return shatter.refuse("usage", "Give a new output path.") }
@@ -24,7 +24,7 @@ priv fn render_outgoing(meta: str, options: str) -> str needs { World } {
             return animation_export(meta, options, format)
         }
         if !format.is_empty() && format != "mp4" { return shatter.refuse("usage", "Export videos as MP4, GIF, WebP or animated PNG.") }
-        return film_result(meta, options, -1)
+        return film_result(meta, options, client)
     }
     let request = shatter.put(options, "id", shatter.quote(key))
     if op != "render" && !shatter.field(options, "edit").is_null() {
@@ -100,7 +100,7 @@ priv fn library_owner(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails 
     if watch_key(std.sys.Fs.lstat(folder)?) == watch_key(std.sys.Fs.lstat(std.path.parent(path) ?? "/")?) { id } else { "" }
 }
 
-priv fn visible_path(path: str, dry: bool) -> str needs { World } fails { HeldBack } {
+priv fn visible_path(path: str, dry: bool, client: i32 = -1) -> str needs { World } fails { HeldBack } {
     if !path.starts_with("/") || path.contains("\0") { return path.clone() }
     try {
         let real = std.sys.Fs.resolve(path)?
@@ -120,7 +120,7 @@ priv fn visible_path(path: str, dry: bool) -> str needs { World } fails { HeldBa
         if !has_edit(folder) { return path.clone() }
         let id = library_owner(real)?
         if id.is_empty() { fail HeldBack { reply: shatter.refuse("refused", "This file keeps what an edit covers. Use the capture ID. Restore it first if it is in the trash.") } }
-        let shown = outgoing(id, "{\"dry\":$dry}")
+        let shown = outgoing(id, "{\"dry\":$dry}", client)
         if !shatter.text(shown, "error").is_empty() { fail HeldBack { reply: shown } }
         shatter.text(shown, "path")
     } catch {
@@ -133,30 +133,30 @@ priv fn visible_path(path: str, dry: bool) -> str needs { World } fails { HeldBa
     }
 }
 
-priv fn visible_value(key: str, value: std.json.Value, dry: bool) -> std.json.Value needs { World } fails { HeldBack } {
+priv fn visible_value(key: str, value: std.json.Value, dry: bool, client: i32) -> std.json.Value needs { World } fails { HeldBack } {
     match value {
-        .Str { value: path } if shatter.input_key(key) => .Str { value: visible_path(path, dry)? },
+        .Str { value: path } if shatter.input_key(key) => .Str { value: visible_path(path, dry, client)? },
         .Object { keys, values } => {
             let next = std.json.object()
             for i in 0..keys.len() {
                 let name = keys[i]
-                next.push(name, if shatter.input_key(name) || shatter.input_group(name) { visible_value(name, values[i], dry)? } else { values[i].clone() })
+                next.push(name, if shatter.input_key(name) || shatter.input_group(name) { visible_value(name, values[i], dry, client)? } else { values[i].clone() })
             }
             next.finish()
         }
         .List { items } => {
             let list: Vec<std.json.Value> = []
-            for i in 0..items.len() { list.push(visible_value(key, items[i], dry)?) }
+            for i in 0..items.len() { list.push(visible_value(key, items[i], dry, client)?) }
             std.json.Value.parse(std.json.encode(list)) ?? .Null
         }
         _ => value.clone(),
     }
 }
 
-pub fn visible_request(request: str) -> str needs { World } fails { HeldBack } {
+pub fn visible_request(request: str, client: i32 = -1) -> str needs { World } fails { HeldBack } {
     let parsed = std.json.Value.parse(request) ?? .Null
     if !parsed.is_object() { return request.clone() }
     let dry = parsed.get("dry") ?? .Bool { value: false }
     if !dry.is_bool() { fail HeldBack { reply: shatter.refuse("usage", "Set dry to true or false.") } }
-    visible_value("", parsed, dry.as_bool() ?? false)?.encode()
+    visible_value("", parsed, dry.as_bool() ?? false, client)?.encode()
 }

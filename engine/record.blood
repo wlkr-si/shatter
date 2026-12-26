@@ -9,7 +9,11 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
     if (std.json.decode<std.json.Value>(request) ?? .Null) is .Object { keys, values } {
         for i in 0..keys.len() {
             let key = keys[i].clone()
-            if key == "ask" || key == "dry" { continue }
+            if key == "ask" { continue }
+            if key == "dry" {
+                if !values[i].is_bool() { return "Set dry to true or false." }
+                continue
+            }
             if !allowed.contains(key) { return "Unknown option $key." }
             let value = values[i].clone()
             let valid = match key {
@@ -125,11 +129,14 @@ priv fn video_picture(request: str, sheet: bool) -> str needs { World } {
     shatter.native.call(if sheet { "video.sheet" } else { "video.frame" }, plan)
 }
 
-pub fn video(request: str) -> str needs { World } {
-    let op = shatter.text(request, "ask")
-    if shatter.guarded_path(shatter.text(request, "path")) || shatter.guarded_path(shatter.text(request, "out")) {
-        return shatter.refuse("refused", "Use the CLI to access that folder.")
+pub fn video(input: str, client: i32) -> str needs { World } {
+    for field in ["path", "out"] {
+        let path = shatter.text(input, field)
+        if !path.is_empty() && (shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path) ?? path)) {
+            return shatter.refuse("refused", "Use the CLI to access that folder.")
+        }
     }
+    let op = shatter.text(input, "ask")
     let options: Vec<str> = match op {
         "video.info" => ["path"],
         "video.sample" => ["out", "fps", "duration", "codec", "bitrate"],
@@ -141,8 +148,9 @@ pub fn video(request: str) -> str needs { World } {
         "video.webp" => ["path", "out", "width", "fps", "max_bytes", "quality", "lossless"],
         _ => return shatter.refuse("usage", "Choose video info, sample, frame, sheet, trim, gif, webp or apng."),
     }
-    let issue = media_options(request, options)
+    let issue = media_options(input, options)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    let request = shatter.put(input, "client", "$client")
     if op != "video.sample" && shatter.text(request, "path").is_empty() { return shatter.refuse("usage", "Give a video path.") }
     if op != "video.info" {
         let out = shatter.text(request, "out")

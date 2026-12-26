@@ -39,6 +39,8 @@ MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling 
 
 `video render` and MP4 `record export` stop at the next processing step when the requesting socket closes. The server stages the video and publishes only a completed export.
 
+Video frames, contact sheets and GIF exports check the requesting socket before writing. A contact sheet stops between tiles. If a library video needs its edit rendered first, that render can also stop when the socket closes.
+
 `hash FILE --job ID` keeps progress in the resident until the request finishes. Status reports the current file number, bytes read and total bytes. Cancel or close the caller socket to end the read at the next checkpoint.
 
 An effects or resize batch stops between pictures when the caller disconnects. A split finishes the current native call. These requests discard the staging folder if the caller has gone before publication. A folder report stops scanning when its caller disconnects and checks again before writing the result.

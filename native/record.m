@@ -238,7 +238,8 @@ static NSData *CopyGIFRange(NSData *file, NSUInteger first, NSUInteger stop, NSU
   return nil;
 }
 
-static NSDictionary *TrimGIFBlocks(ShatterGIF *gif, NSURL *out, NSUInteger first, NSUInteger stop, BOOL dry, ShatterError error) {
+static NSDictionary *TrimGIFBlocks(ShatterGIF *gif, NSURL *out, NSUInteger first, NSUInteger stop, NSDictionary *input, ShatterError error) {
+  if (ShatterFilmClientGone(input)) return ShatterFail(error,@"refused",@"The GIF trim was canceled.");
   NSNumber *bytes = nil;
   [gif.url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
   if (!bytes || bytes.unsignedLongLongValue > 134217728) return ShatterFail(error,@"refused",@"Choose a GIF of at most 128 MiB for lossless trimming.");
@@ -252,6 +253,8 @@ static NSDictionary *TrimGIFBlocks(ShatterGIF *gif, NSURL *out, NSUInteger first
   BOOL complete = check && CGImageSourceGetCount(check) == stop-first && CGImageSourceGetStatus(check) == kCGImageStatusComplete;
   if (check) CFRelease(check);
   if (!complete) return ShatterFail(error,@"refused",@"Could not verify the trimmed GIF.");
+  if (ShatterFilmClientGone(input)) return ShatterFail(error,@"refused",@"The GIF trim was canceled.");
+  BOOL dry = [input[@"dry"] boolValue];
   if (!dry && !ShatterWriteImage(data,out.path,NSDataWritingWithoutOverwriting,error)) return nil;
   double end = stop == gif.starts.count ? gif.duration : gif.starts[stop].doubleValue;
   return @{@"changed":@((BOOL)!dry),@"dry":@(dry),@"path":out.path,@"frames":@(stop-first),@"lossless":@YES,
@@ -278,7 +281,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
     if (input[@"last"]) stop = [input[@"last"] unsignedIntegerValue] + 1;
     if (first >= stop || stop > gif.starts.count)
       return ShatterFail(error, @"usage", @"Choose an inclusive range of GIF frames starting at zero.");
-    if ([input[@"lossless"] boolValue]) return TrimGIFBlocks(gif,out,first,stop,[input[@"dry"] boolValue],error);
+    if ([input[@"lossless"] boolValue]) return TrimGIFBlocks(gif,out,first,stop,input,error);
     if (input[@"crop"]) {
       NSDictionary *r = input[@"crop"];
       crop = CGRectMake([r[@"x"] doubleValue], [r[@"y"] doubleValue], [r[@"w"] doubleValue], [r[@"h"] doubleValue]);
@@ -312,8 +315,8 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
       CGImageDestinationSetProperties(dest, (__bridge CFDictionaryRef)options);
     }
     for (NSUInteger i = first; i < stop; i++) @autoreleasepool {
-      if (until.timeIntervalSinceNow <= 0 || ShatterFilmClientGone(input))
-        return ShatterFail(error, @"timeout", @"Try a shorter GIF.");
+      if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The GIF export was canceled.");
+      if (until.timeIntervalSinceNow <= 0) return ShatterFail(error, @"timeout", @"Try a shorter GIF.");
       CIImage *picture = nil;
       if (gif) {
         double next = i+1 < gif.starts.count ? gif.starts[i+1].doubleValue : gif.duration;
@@ -360,6 +363,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
     }
     if (dest) {
       if (!CGImageDestinationFinalize(dest)) return ShatterFail(error, @"failed", @"The GIF could not be encoded.");
+      if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The GIF export was canceled.");
       if (!ShatterWriteImage(data, out.path, NSDataWritingWithoutOverwriting, error)) return nil;
     }
     return @{@"changed":@((BOOL)!dry), @"dry":@(dry), @"path":out.path, @"frames":@(stop-first), @"w":@(w), @"h":@(h),
@@ -470,6 +474,21 @@ static void Label(CGContextRef ctx, NSString *value, CGFloat x, CGFloat y, CGFlo
 }
 
 static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError error) {
+  for (NSString *key in @[@"at", @"index", @"columns", @"rows", @"width", @"gap", @"margin", @"border", @"quality", @"client"]) {
+    if (input[key] && ![input[key] isKindOfClass:NSNumber.class])
+      return ShatterFail(error, @"usage", [NSString stringWithFormat:@"Give a number for %@.", key]);
+  }
+  for (NSString *key in @[@"dry", @"no_times", @"header", @"shadow"]) {
+    if (input[key] && CFGetTypeID((__bridge CFTypeRef)input[key]) != CFBooleanGetTypeID())
+      return ShatterFail(error, @"usage", [NSString stringWithFormat:@"Give true or false for %@.", key]);
+  }
+  NSArray *fractions = input[@"fractions"];
+  if (fractions && ![fractions isKindOfClass:NSArray.class])
+    return ShatterFail(error, @"usage", @"Give a list of sample times.");
+  for (NSNumber *fraction in fractions) {
+    if (![fraction isKindOfClass:NSNumber.class] || !(fraction.doubleValue >= 0 && fraction.doubleValue < 1))
+      return ShatterFail(error, @"usage", @"Choose sample times within the clip.");
+  }
   BOOL animation = GIFPath(input);
   ShatterGIF *gif = animation ? ReadGIF(input, error) : nil;
   AVURLAsset *movie = animation ? nil : ShatterReadMovie(input, error);
@@ -492,7 +511,6 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
     return ShatterFail(error, @"usage", @"Use 1–12 rows and columns and tiles 64–8192 pixels wide.");
   int gap = [input[@"gap"] intValue], margin = [input[@"margin"] intValue], border = [input[@"border"] intValue];
   int caption = [input[@"no_times"] boolValue] ? 0 : 24, header = [input[@"header"] boolValue] ? 36 : 0;
-  NSArray *fractions = input[@"fractions"];
   NSMutableArray *times = [NSMutableArray array];
   if (gap < 0 || gap > 1024 || margin < 0 || margin > 1024 || border < 0 || border > 64 ||
       (fractions && fractions.count != (NSUInteger)(columns * rows))) return ShatterFail(error, @"usage", @"Check the sheet layout.");
@@ -506,6 +524,10 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
     [times addObject:@(t)];
   }
   for (int i = 0; i < count; i++) {
+    if (ShatterFilmClientGone(input)) {
+      if (ctx) CGContextRelease(ctx);
+      return ShatterFail(error, @"refused", @"The contact sheet or frame was canceled.");
+    }
     double t = [times[i] doubleValue];
     CGImageRef frame = gif ? GIFImage(gif, GIFIndex(gif, t), error) : CopyFrame(frames, Seconds(t), error);
     if (gif && frame && width > 0 && CGImageGetWidth(frame) > (size_t)width) {
@@ -586,9 +608,9 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
   w = (int)CGImageGetWidth(picture);
   h = (int)CGImageGetHeight(picture);
   CGImageRelease(picture);
-  NSError *cause = nil;
   if (!data) return ShatterFail(error, @"failed", @"Could not encode the picture.");
-  if (![data writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
+  if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The contact sheet or frame was canceled.");
+  if (!ShatterWriteImage(data, out.path, NSDataWritingWithoutOverwriting, error)) return nil;
   return @{@"path":out.path, @"w":@(w), @"h":@(h), @"frames":@(count), @"times":times, @"changed":@YES, @"format":jpeg ? @"jpeg" : @"png"};
 }
 

@@ -121,11 +121,11 @@ priv fn account_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
         let piece = words[i].value
         if piece.is_empty() || s.len() + piece.len() > 34 || words[i].raw.ends_with(":") { break }
         if i > start && piece.len() > 4 && words[i - 1].row == words[i].row && !decimal(piece) { break }
-        if i > start && s.len() >= 15 && words[i - 1].row != words[i].row && !decimal(piece) { break }
+        if i > start && s.len() >= 15 && !decimal(piece) && (words[i - 1].row != words[i].row || best.kind == "iban") { break }
         s.push(piece)
-        if iban_sum(s) { return PrivateMatch { kind: "iban", end: i + 1 } }
-        if s.len() >= 15 && (decimal(piece) || i == start) {
-            best = PrivateMatch { kind: if label == "iban" { "iban" } else { "" }, end: i + 1, unsure: true }
+        if iban_sum(s) { best = PrivateMatch { kind: "iban", end: i + 1 } }
+        else if s.len() >= 15 && (decimal(piece) || i == start || label == "iban") {
+            best = PrivateMatch { kind: if label == "iban" || best.kind == "iban" { "iban" } else { "" }, end: i + 1, unsure: true }
         }
     }
     best
@@ -134,12 +134,20 @@ priv fn account_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
 priv fn numeric_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str) -> PrivateMatch {
     let s = ""
     let digits = ""
+    let unsure = false
     let i = start
     while i < limit {
         let piece = stripped(words[i].raw)
         let n = number_run(piece)
+        if n.is_empty() && (label == "card" || label == "ssn" || label == "phone" || label == "tel") {
+            n = number_run(piece.replace("o", "0").replace("i", "1").replace("l", "1"))
+            if !n.is_empty() { unsure = true }
+        }
         if n.is_empty() && piece != "+" && piece != "-" { break }
-        if i > start && (piece.starts_with("+") || (words[i].row != words[i - 1].row && digits.len() >= 10)) { break }
+        if i > start && piece.starts_with("+") { break }
+        if i > start && words[i].row != words[i - 1].row && digits.len() >= 10 {
+            if n.len() > 4 || (label != "card" && (digits.len() < 12 || card_sum(digits))) { break }
+        }
         if digits.len() + n.len() > 19 { break }
         s.push(piece)
         digits.push(n)
@@ -148,9 +156,9 @@ priv fn numeric_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
     }
     let miss = PrivateMatch { end: start }
     if digits.len() < 7 || date_shape(s) { return miss }
-    if card_sum(digits) { return PrivateMatch { kind: "card", end: i } }
+    if card_sum(digits) { return PrivateMatch { kind: "card", end: i, unsure } }
     if digits.len() == 9 && (label == "ssn" || (s.len() == 11 && s.byte(3) == '-' && s.byte(6) == '-')) {
-        return PrivateMatch { kind: "ssn", end: i }
+        return PrivateMatch { kind: "ssn", end: i, unsure }
     }
     if digits.len() >= 13 && !s.starts_with("+") && (label == "card" || digits.len() >= 16 || i - start == 4) {
         return PrivateMatch { kind: if label == "card" { "card" } else { "" }, end: i, unsure: true }
@@ -159,7 +167,7 @@ priv fn numeric_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
     let dotted = s.split(".")
     let phone = dotted.len() == 3 && dotted[0].len() == 3 && dotted[1].len() == 3 && dotted[2].len() == 4
     if dotted.len() == 1 || phone {
-        let unsure = !grouped && !phone && label != "phone" && label != "tel" && label != "call"
+        if !grouped && !phone && label != "phone" && label != "tel" && label != "call" { unsure = true }
         return PrivateMatch { kind: "phone", end: i, unsure }
     }
     miss
@@ -233,8 +241,9 @@ priv fn secret_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str
     let colon = raw.find(":") ?? raw.len()
     let pos = std.num.min(eq, colon)
     let inline = if pos + 1 < raw.len() { secret_label(stripped(raw[..pos], true)) } else { "" }
-    let bearer = word.value == "bearer"
-    let kind = if bearer { "token" } else if !inline.is_empty() { inline } else { secret_label(label) }
+    let scheme = word.value == "bearer" || (word.value == "basic" && label == "authorization") ||
+        raw == "authorization:basic" || raw == "authorization:bearer"
+    let kind = if scheme { "token" } else if !inline.is_empty() { inline } else { secret_label(label) }
     let miss = PrivateMatch { end: start }
     let unsure = false
     if kind.is_empty() && start > 0 && words[start - 1].raw.ends_with(":") && label.len() <= 12 && raw.len() >= 8 {
@@ -244,7 +253,7 @@ priv fn secret_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str
         unsure = !kind.is_empty()
     }
     if kind.is_empty() || raw == "=" || raw == ":" || raw == "=>" { return miss }
-    if !bearer && inline.is_empty() && start > 0 {
+    if !scheme && inline.is_empty() && start > 0 {
         let prev = words[start - 1]
         let field = prev.raw.ends_with(":") || prev.raw.ends_with("=") || prev.raw == "=>" ||
             prev.row != word.row || word.box.x - prev.box.x - prev.box.w >= word.box.h
@@ -253,7 +262,7 @@ priv fn secret_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str
         if kind == "token" && key_prefix(stripped(raw)) { return miss }
     }
     let i = start + 1
-    if bearer && i < limit { i += 1 }
+    if scheme && i < limit { i += 1 }
     let quoted = raw.starts_with("\"") || raw.starts_with("'") || raw.contains("=\"") || raw.contains("='")
     while i < limit {
         let prev = words[i - 1]
@@ -263,6 +272,8 @@ priv fn secret_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str
         if kind == "password" && !quoted && (prev.raw.ends_with(",") || prev.raw.ends_with(";") || next.raw.contains("=")) { break }
         if quoted && (prev.raw.ends_with("\"") || prev.raw.ends_with("'") || prev.raw.ends_with("\",") || prev.raw.ends_with("',")) { break }
         if wrap {
+            if kind == "cookie" && !next.raw.contains("=") && !next.raw.ends_with(";") &&
+                !prev.raw.ends_with("=") && next.value.len() < 8 { break }
             if next.value.len() < 3 && !next.raw.ends_with(";") && kind != "password" { break }
             if (next.box.x - word.box.x).abs() > word.box.h && kind != "token" { break }
             if next.raw.contains("=") && kind != "cookie" && !next.raw.ends_with("=") { break }
@@ -275,7 +286,7 @@ priv fn secret_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str
             !(kind == "token" && prev.raw.ends_with(".")) { break }
         i += 1
     }
-    if bearer && i == start + 1 { return PrivateMatch { end: i, unsure: true } }
+    if scheme && i == start + 1 { return PrivateMatch { end: i, unsure: true } }
     PrivateMatch { kind, end: i, unsure }
 }
 
@@ -354,7 +365,7 @@ priv fn token_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str)
     best
 }
 
-priv fn private_match(words: Vec<PrivateWord>, start: u64) -> PrivateMatch {
+priv fn private_match(words: Vec<PrivateWord>, start: u64, kinds: Vec<str>) -> PrivateMatch {
     let w = words[start]
     let v = w.value
     let miss = PrivateMatch { end: start }
@@ -363,7 +374,7 @@ priv fn private_match(words: Vec<PrivateWord>, start: u64) -> PrivateMatch {
     let limit = private_window(words, start)
     let label = field_label(words, start)
     let secret = secret_match(words, start, limit, label)
-    if secret.end > start { return secret }
+    if secret.end > start && (secret.kind.is_empty() || kinds.contains(secret.kind)) { return secret }
     if w.raw.ends_with(":") && !v.contains(":") && v != "http" && v != "https" { return miss }
     if !secret_label(v).is_empty() { return miss }
     if iban_start(v) || (v.len() == 2 && start + 1 < limit && iban_start("${v}${words[start + 1].value}")) {
@@ -386,8 +397,10 @@ priv fn private_match(words: Vec<PrivateWord>, start: u64) -> PrivateMatch {
     }
     let token = token_match(words, start, limit, label)
     if token.end > start { return token }
-    if is_digit(v.byte(0)) || v.starts_with("+") { return numeric_match(words, start, limit, label) }
-    if start > 0 && words[start - 1].raw.ends_with(":") && v.len() >= 8 && has_digit(v) &&
+    if is_digit(v.byte(0)) || v.starts_with("+") || label == "card" || label == "ssn" || label == "phone" || label == "tel" {
+        return numeric_match(words, start, limit, label)
+    }
+    if start > 0 && words[start - 1].raw.ends_with(":") && !v.starts_with("$") && v.len() >= 8 && has_digit(v) &&
         (v.contains("!") || v.contains("#") || v.contains("$") || v.contains("%")) {
         return PrivateMatch { end: start + 1, unsure: true }
     }
@@ -460,11 +473,9 @@ priv fn private_scan(page: Reading, kinds: Vec<str>) -> PrivateScan {
     if page.lines.is_empty() { result.review.push(parse_json(std.json.encode(PickBox { w: page.w, h: page.h }))) }
     let start: u64 = 0
     while start < words.len() {
-        let hit = private_match(words, start)
-        if hit.end == start || (!hit.kind.is_empty() && !kinds.contains(hit.kind)) {
-            start += 1
-            continue
-        }
+        let hit = private_match(words, start, kinds)
+        if hit.end == start { start += 1; continue }
+        if !hit.kind.is_empty() && !kinds.contains(hit.kind) { start = hit.end; continue }
         let boxes: Vec<PickBox> = []
         let box = words[start].box
         for j in start + 1..hit.end {

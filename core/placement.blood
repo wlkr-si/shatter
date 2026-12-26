@@ -16,6 +16,7 @@ priv struct Placement {
     span: f64
     words: Vec<MarkBox>
     ink: Vec<MarkBox> = []
+    corners: Vec<MarkPoint> = []
 }
 
 priv fn placement_word(b: PickBox) -> MarkBox {
@@ -237,13 +238,40 @@ priv fn reserve_mark(mut place: Placement, mark: Map<str, std.json.Value>) {
     place.ink.push(box)
 }
 
+priv fn perspective_contains(corners: Vec<MarkPoint>, box: MarkBox, partial: bool = false) -> bool {
+    if corners.is_empty() { return true }
+    if partial && (!(corners.any { p => p.x > box.left }) || !(corners.any { p => p.x < box.right }) ||
+                   !(corners.any { p => p.y > box.top }) || !(corners.any { p => p.y < box.bottom })) { return false }
+    let vertices = [
+        MarkPoint { x: box.left, y: box.top }, MarkPoint { x: box.right, y: box.top },
+        MarkPoint { x: box.right, y: box.bottom }, MarkPoint { x: box.left, y: box.bottom },
+    ]
+    for i in 0..4 {
+        let a = corners[i]
+        let b = corners[(i+1)%4]
+        let count: u64 = 0
+        for point in vertices { if turn(a,b,point) >= 0.0 { count += 1 } }
+        if count < (if partial { 1 } else { 4 }) { return false }
+    }
+    true
+}
+
+priv fn perspective_corners(doc: EditDocument) -> Vec<MarkPoint> {
+    let corners: Vec<MarkPoint> = []
+    if doc.crop is .Some(crop) && crop.lookup("points") is .Some(points) && points.len() == 4 {
+        for i in 0..4 { corners.push(edit_point(points.at(i) ?? .Null)) }
+    }
+    corners
+}
+
 priv fn placement(page: Reading, doc: EditDocument) -> Placement {
     let frame = MarkBox { left: 0.0, top: 0.0, right: page.w.to_f64(), bottom: page.h.to_f64() }
     let short = std.num.min(page.w, page.h).to_f64()
     let span = short / 8.0
     let limit = margin(frame, std.num.clamp(span * 1.5, 96.0, 8192.0))
+    let corners = perspective_corners(doc)
     if doc.crop is .Some(crop) {
-        frame = clipped(frame, mark_box(crop))
+        if corners.is_empty() { frame = clipped(frame, mark_box(crop)) }
         limit = frame
     } else if doc.outset is .Some(outset) {
         frame = MarkBox {
@@ -259,7 +287,7 @@ priv fn placement(page: Reading, doc: EditDocument) -> Placement {
     for line in page.lines {
         for word in line.words { words.push(placement_word(PickBox { x: word.x, y: word.y, w: word.w, h: word.h })) }
     }
-    Placement { frame, limit, unit: std.num.max(2.0, (short / 200.0).round()), span, words }
+    Placement { frame, limit, unit: std.num.max(2.0, (short / 200.0).round()), span, words, corners }
 }
 
 priv fn outset(frame: MarkBox, page: Reading) -> Option<EditOutset> {
@@ -327,7 +355,7 @@ priv fn place_shape(mut place: Placement, mut mark: Map<str, std.json.Value>, wo
             let y = vertical * down
             let box = MarkBox { left: word.left - x, top: word.top - y, right: word.right + x, bottom: word.bottom + y }
             let ink = margin(box, stroke + shadow)
-            if !contains(place.limit, ink) || (place.ink.any { b => intersects(b, ink) }) ||
+            if !contains(place.limit, ink) || !perspective_contains(place.corners, ink) || (place.ink.any { b => intersects(b, ink) }) ||
                (place.words.any { b => !contains(word, b) && intersects(b, ink) }) { continue }
             let score = overflow(place.frame, ink) * 10.0 + 2.0 - across - down + (across - down).abs() * 0.25
             if score < best_score {
@@ -431,7 +459,7 @@ priv fn place_connector(mut place: Placement, mut mark: Map<str, std.json.Value>
                     if heads == "start" || heads == "both" { bounds = placement_union(bounds, head_bounds(start, tip, head)) }
                 }
                 bounds = margin(bounds, pad)
-                if !contains(place.limit, bounds) { continue }
+                if !contains(place.limit, bounds) || !perspective_contains(place.corners, bounds) { continue }
                 let choice = ConnectorChoice { start, tip, bounds }
                 let penalty = (fraction - 0.5).abs() + (slope.abs() - 0.45).abs() * 0.2
                 let score = connector_cost(place, words, ink, choice, pad, head, heads) + penalty

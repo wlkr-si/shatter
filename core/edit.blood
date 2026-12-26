@@ -265,25 +265,43 @@ priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, ste
     }
 }
 
+priv fn edit_point(p: std.json.Value) -> MarkPoint {
+    MarkPoint { x: (p.at(0) ?? .Null).as_f64() ?? -1.0, y: (p.at(1) ?? .Null).as_f64() ?? -1.0 }
+}
+
+priv fn turn(a: MarkPoint, b: MarkPoint, c: MarkPoint) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+priv fn check_closed_points(kind: str, points: std.json.Value) fails { EditError } {
+    if points.len() < 3 { fail EditError { message: "Give $kind at least three points." } }
+    let a = edit_point(points.at(0) ?? .Null)
+    let b = a
+    for i in 1..points.len() {
+        let c = edit_point(points.at(i) ?? .Null)
+        if turn(a, b, c) != 0.0 { return }
+        if b.x == a.x && b.y == a.y { b = c }
+    }
+    fail EditError { message: "Give $kind points that enclose an area." }
+}
+
 priv fn check_corners(crop: Map<str, std.json.Value>, w: u64, h: u64) fails { EditError } {
     check_fields(crop, "crop", "points", "points")?
     let points = crop.get("points") ?? std.json.Value.Null
     if points.len() != 4 { fail EditError { message: "Give the four crop corners starting at the top left." } }
     let corners: Vec<MarkPoint> = []
     for i in 0..4 {
-        let p = points.at(i) ?? .Null
-        let x = (p.at(0) ?? .Null).as_f64() ?? -1.0
-        let y = (p.at(1) ?? .Null).as_f64() ?? -1.0
-        if x < 0.0 || y < 0.0 || x > w.to_f64() || y > h.to_f64() {
+        let corner = edit_point(points.at(i) ?? .Null)
+        if corner.x < 0.0 || corner.y < 0.0 || corner.x > w.to_f64() || corner.y > h.to_f64() {
             fail EditError { message: "Keep each corner inside the original picture." }
         }
-        corners.push(MarkPoint { x, y })
+        corners.push(corner)
     }
     for i in 0..4 {
         let a = corners[i]
         let b = corners[(i + 1) % 4]
         let c = corners[(i + 2) % 4]
-        if (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) < 1.0 {
+        if turn(a, b, c) < 1.0 {
             fail EditError { message: "Choose four distinct corners clockwise around a convex area." }
         }
     }
@@ -323,6 +341,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
             check_fields(back, "smart padding", "kind pad", "kind")?
         } else if kind != "gradient" && kind != "solid" { fail EditError { message: "Unknown backdrop kind '$kind'." } }
     }
+    if doc.marks.len() > 2000 { fail EditError { code: "refused", message: "Use at most 2000 marks." } }
     let seen: Set<str> = Set.new()
     for m in doc.marks {
         if m.contains("id") {
@@ -334,6 +353,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
     }
     let step: u64 = 0
     let rules = mark_schema()
+    let point_count: u64 = 0
     for m in mut doc.marks {
         let kind = mark_text(m, "kind")
         let .Some(rule) = rules.find { rule => rule.kind == kind } else {
@@ -345,9 +365,17 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
         } else { rule.fields.clone() }
         let alternate = marker_points || (kind == "cut" && m.contains("x"))
         let required = if alternate { rule.alternative.clone() } else { rule.required.clone() }
+        let closed = kind == "polygon" || kind == "freeform"
+        if m.lookup("points") is .Some(points) {
+            point_count += points.len()
+            if points.len() > (if closed { 4096 } else { 16384 }) || point_count > 65536 {
+                fail EditError { code: "refused", message: "Use fewer points in the $kind mark or in the edit." }
+            }
+        }
         check_fields(m, kind, "$COMMON_MARK_FIELDS $fields", required)?
-        if (kind == "polygon" || kind == "freeform") && m.contains("points") && (m.get("points") ?? .Null).len() < 3 {
-            fail EditError { message: "Give $kind at least three points." }
+        if closed && m.lookup("points") is .Some(points) { check_closed_points(kind, points)? }
+        if (m.contains("vertical") || m.contains("colors")) && mark_text(m, "text").len() > 16384 {
+            fail EditError { code: "refused", message: "Use up to 16384 bytes of text in the $kind mark." }
         }
         if kind == "step" && !m.contains("tip") && ((m.get("tail") ?? .Null).as_bool() ?? false) {
             fail EditError { message: "Give the step tail a tip with x and y." }

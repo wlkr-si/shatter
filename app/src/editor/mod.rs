@@ -218,7 +218,9 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     let finished = read_picture(reply)?;
     let mut doc = reply["edit"].clone();
     let cuts = rows(&doc, "marks").iter().any(|m| kind(m) == "cut" && m["hidden"] != true);
-    if !cuts
+    let perspective = doc["crop"]["points"].is_array();
+    let smart_pad = doc["backdrop"]["kind"] == "smart";
+    if !cuts && !perspective && !smart_pad
         && !rows(&doc, "effects").iter().any(|v| {
             v["enabled"] != false
                 && matches!(
@@ -246,6 +248,10 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     }
     if let Some(marks) = doc["marks"].as_array_mut() {
         marks.retain(|m| kind(m) != "cut");
+    }
+    if let Some(fields) = doc.as_object_mut() {
+        if perspective { fields.remove("crop"); }
+        if smart_pad { fields.remove("backdrop"); }
     }
     doc["effects"] = json!([]);
     let path = line::temporary("png");
@@ -686,8 +692,7 @@ impl Window {
                     if e.id != id || e.revision != revision {
                         return;
                     }
-                    let origin = Frame::new(e, 100., 100.).origin;
-                    e.words = rows(&read, "lines").iter().flat_map(|l| rows(l, "words")).map(|w| shift(&w, origin)).collect();
+                    e.words = rows(&read, "lines").iter().flat_map(|l| rows(l, "words")).collect();
                     if e.words.is_empty() {
                         s.notice = "No words found".into()
                     }

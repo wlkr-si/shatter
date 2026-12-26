@@ -134,7 +134,7 @@ pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str,
         "duplicate" | "move" | "set" | "remove" | "order" => change_one(mut doc, action, request)?,
         _ => fail EditError { message: "Unknown edit action $action." },
     }
-    if doc.preserve_alpha.is_none() { doc.preserve_alpha = preserve_alpha }
+    if action != "undo" && action != "redo" && doc.preserve_alpha.is_none() { doc.preserve_alpha = preserve_alpha }
 }
 
 pub fn edit_remember(mut history: EditHistory, action: str, before: str) {
@@ -205,12 +205,20 @@ priv struct TargetMark {
 }
 
 pub fn edit_place(mut doc: EditDocument, reading: str) -> EditPlacement fails { EditError } {
-    if doc.crop is .Some(crop) && crop.contains("points") {
-        fail EditError { message: "Place marks on words before applying the perspective crop." }
-    }
     let sorted = reading_order(reading)
     let .Ok(page) = try std.json.decode<Reading>(sorted) else {
         fail EditError { code: "failed", message: "Could not read the word boxes." }
+    }
+    if doc.crop is .Some(crop) && crop.contains("points") {
+        check_corners(crop, page.w.to_u64(), page.h.to_u64())?
+        let corners = perspective_corners(doc)
+        for line in mut page.lines {
+            line.words = line.words.clone().filter { word =>
+                perspective_contains(corners, placement_word(PickBox { x: word.x, y: word.y, w: word.w, h: word.h }), true)
+            }
+        }
+        page.lines = page.lines.filter { line => !line.words.is_empty() }
+        sorted = std.json.encode(page)
     }
     let place = placement(page, doc)
     let report = EditPlacement {}

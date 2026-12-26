@@ -24,7 +24,7 @@ All positions are pixels of the original, origin at the top left, so cropping ne
 
 `edit ID pad` replaces the backdrop with `{"kind":"smart"}`. Shatter samples the most common corner color, measures uninterrupted margins in that color and extends each to match the widest. If no corners agree it uses transparency. `edit ID pad 40` (`edit.pad` with `pad:40`) brings each side up to at least 40 pixels. No pixels are removed.
 
-`edit ID crop '{"points":[[80,30],[400,30],[460,310],[20,310]]}'` straightens a four-sided area. Supply original pixel corners clockwise from the top left. Marks are painted before correction. Place text-targeted marks first and hide or remove strip cuts before applying this crop. Use `edit ID crop clear` to return to the full picture.
+`edit ID crop '{"points":[[80,30],[400,30],[460,310],[20,310]]}'` straightens a four-sided area. Supply original pixel corners clockwise from the top left. Marks are painted before correction. Hide or remove strip cuts before applying this crop. Text targeting uses original word boxes that intersect the crop. The editor shows the unwarped picture while you position marks and the straightened result for reading words. Use `edit ID crop clear` to return to the full picture.
 
 An overlay capture of an ellipse, freehand shape or joined areas sets `preserve_alpha: true`. After drawing the marks, render limits opacity within the original picture to its original opacity. This keeps transparent corners and gaps through editing. Cuts, effects and the backdrop run after this step, so a background can still fill them. Older edit documents may omit the field.
 
@@ -124,7 +124,7 @@ A replacement preview over a saved edit requires `render ID --edit DOCUMENT --or
 
 The path of an original, render, preview or thumbnail in the library means the same as the capture ID once it has an edit. This also holds for links to it and for image marks. Files left in the trash are refused.
 
-If the clipboard still holds the picture Shatter copied from this capture, an edit replaces it with the new render. Undo, remove, clear and reset leave the clipboard alone, so they cannot put a covered part back on it.
+If the clipboard still holds the picture Shatter copied from this capture, an edit replaces it with the new render. Removing covers leaves the clipboard alone. Undo and redo refresh a tracked copy when they add covers and keep every existing cover.
 
 The latest saved picture follows the edit by default. After about one second without another edit, Shatter replaces that file in one step, keeping its format, quality, creation and modification dates and Finder tags. Reset puts the original picture back. Export, copy, share, closing the editor and shutdown finish pending updates. Use `edit ID flush` to finish immediately. A pending edit reports `saved_pending:true`.
 

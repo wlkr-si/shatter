@@ -265,10 +265,17 @@ impl Frame {
     pub fn new(e: &Editor, w: f32, h: f32) -> Self {
         let scale = ((w - 32.) / e.size()[0]).min((h - 32.) / e.size()[1]).max(0.00001) * e.zoom;
         let crop = &e.doc["crop"];
-        let pad = if e.doc["backdrop"].is_object() { e.doc["backdrop"]["pad"].as_f64().unwrap_or(64.) as f32 } else { 0. };
+        let backdrop = &e.doc["backdrop"];
+        let pad = if e.tool != "words" && backdrop.is_object() && backdrop["kind"] != "smart" {
+            backdrop["pad"].as_f64().unwrap_or(64.) as f32
+        } else {
+            0.
+        };
         let size = [e.size()[0] * scale, e.size()[1] * scale];
-        let start = if crop.is_object() {
-            [n(crop, "x"), n(crop, "y")]
+        let start = if e.tool == "words" {
+            [0., 0.]
+        } else if crop["x"].is_number() {
+            [n(crop, "x").ceil(), n(crop, "y").ceil()]
         } else {
             let outset = &e.doc["outset"];
             [-n(outset, "left"), -n(outset, "top")]

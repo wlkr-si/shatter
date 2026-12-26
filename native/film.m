@@ -439,6 +439,21 @@ BOOL ShatterWriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime
   return written;
 }
 
+static NSDictionary *FilmColor(AVAssetTrack *track, BOOL deep) {
+  CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
+  NSDictionary *tags = (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(format);
+  NSString *primaries = tags[(id)kCMFormatDescriptionExtension_ColorPrimaries];
+  NSString *transfer = tags[(id)kCMFormatDescriptionExtension_TransferFunction];
+  NSString *matrix = tags[(id)kCMFormatDescriptionExtension_YCbCrMatrix];
+  if (deep && ([primaries isEqual:AVVideoColorPrimaries_ITU_R_2020] || [primaries isEqual:AVVideoColorPrimaries_P3_D65]) &&
+      ([transfer isEqual:AVVideoTransferFunction_SMPTE_ST_2084_PQ] || [transfer isEqual:AVVideoTransferFunction_ITU_R_2100_HLG] ||
+       [transfer isEqual:AVVideoTransferFunction_ITU_R_709_2]) &&
+      ([matrix isEqual:AVVideoYCbCrMatrix_ITU_R_2020] || [matrix isEqual:AVVideoYCbCrMatrix_ITU_R_709_2]))
+    return @{AVVideoColorPrimariesKey:primaries,AVVideoTransferFunctionKey:transfer,AVVideoYCbCrMatrixKey:matrix};
+  return @{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,
+           AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2};
+}
+
 static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, ShatterFilmProgress stopped, ShatterError error) {
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
@@ -460,8 +475,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   BOOL deep = pro || ([name isEqual:@"hevc"] && [plan[@"bit_depth"] intValue] >= 10);
   OSType pixel = deep ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA;
   NSMutableDictionary *settings = [@{AVVideoCodecKey:codec,AVVideoWidthKey:@(size.width),AVVideoHeightKey:@(size.height),
-      AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
-      AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2}} mutableCopy];
+      AVVideoColorPropertiesKey:FilmColor(track,deep)} mutableCopy];
   if (!pro) {
     NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
         AVVideoMaxKeyFrameIntervalKey:@(fps*2)} mutableCopy];

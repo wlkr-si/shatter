@@ -103,7 +103,8 @@ static NSDictionary *Info(AVURLAsset *movie) {
   [movie.URL getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
   return @{@"path":ShatterMoviePath(movie), @"w":@(lround(fabs(size.width))), @"h":@(lround(fabs(size.height))),
            @"duration":@(CMTimeGetSeconds(movie.duration)), @"fps":@(video.nominalFrameRate),
-           @"bit_depth":@(ComponentDepth(format)), @"alpha":@([video hasMediaCharacteristic:AVMediaCharacteristicContainsAlphaChannel]),
+           @"bit_depth":@(ComponentDepth(format)), @"hdr":@([video hasMediaCharacteristic:AVMediaCharacteristicContainsHDRVideo]),
+           @"alpha":@([video hasMediaCharacteristic:AVMediaCharacteristicContainsAlphaChannel]),
            @"bitrate":@(llround(fmin(1e12, fmax(0, video.estimatedDataRate)))), @"audio_tracks":@(audio), @"codec":codec ?: @"unknown", @"bytes":bytes ?: @0};
 }
 

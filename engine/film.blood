@@ -19,24 +19,6 @@ priv fn film_draw(op: str, item: FilmSnapshot, doc: shatter.EditDocument, plan: 
     shatter.native.call(op,"{${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events,\"client\":$client}")
 }
 
-priv fn film_save(item: FilmSnapshot, after: str, history: shatter.EditHistory, poster: str) -> str needs { World } fails { std.sys.IoError } {
-    let stack = "${item.dir}/edit-history.json"
-    let records = std.json.encode(history)
-    if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused","Use a smaller movie edit.") }
-    let lock = state_lock()?
-    defer { std.sys.Fs.close(move lock) ?? () }
-    if !film_current(item)? { return shatter.refuse("conflict","The movie edit changed. Read it again before writing.") }
-    let cached = "${item.dir}/render.mp4"
-    if std.sys.Fs.exists(cached)? { std.sys.Fs.remove(cached)? }
-    std.sys.Fs.write_atomic(stack, records)?
-    errdefer { if item.stack.is_empty() { std.sys.Fs.remove(stack) ?? () } else { std.sys.Fs.write_atomic(stack,item.stack) ?? () } }
-    let path = "${item.dir}/edit.json"
-    std.sys.Fs.write_atomic(path,after)?
-    errdefer { if item.saved.is_empty() { std.sys.Fs.remove(path) ?? () } else { std.sys.Fs.write_atomic(path,item.saved) ?? () } }
-    std.sys.Fs.rename(poster,"${item.dir}/render.png")?
-    ""
-}
-
 priv fn film_publish(item: FilmSnapshot, stage: str, out: str, cached: bool, client: i32) -> str needs { World } fails { std.sys.IoError } {
     if client >= 0 {
         let waiting = shatter.native.call("film.check-client","{\"client\":$client}")
@@ -187,7 +169,7 @@ priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } f
         defer { std.sys.Fs.remove(poster) ?? () }
         let shown = film_draw("film.poster",item,doc,plan,source,poster,0,-1)
         if !shatter.text(shown,"error").is_empty() { return shown }
-        let refused = film_save(item,after,history,poster)?
+        let refused = publish_edit(item.id, item.saved, item.stack, history, after, poster, "")?
         if !refused.is_empty() { return refused }
         std.sys.Fs.write_atomic("${home()}/run/library-edits",id) ?? ()
         size_change(["captures/$id"])

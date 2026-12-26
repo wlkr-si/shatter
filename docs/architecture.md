@@ -92,6 +92,8 @@ run/clipboard/   current clean PNG for each clipboard used by Shatter
 run/clipboard.json   which capture each clipboard holds, so an edit can refresh it
 ```
 
+Picture and movie edits stage the document, undo history and new render together in the outbox. Under the state lock the writer compares the original document and undo history, links the unchanged files into the staged folder and atomically swaps the two folders. A pending saved update can match the revision on either side of an interrupted swap. Startup removes the leftover outbox folder.
+
 The saved file record in `meta.json` keeps format, quality, revision and a fingerprint of the last write. The engine checks the pending edit and the file again before an atomic exchange. The next fingerprint is recorded before the exchange so a restart can recognize either side. Files opened through Finder or Services go through the same visibility rule as a path before staging.
 
 The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter` by default. The folder names in `captures` are the IDs and sort by time. `latest` works wherever an ID does.

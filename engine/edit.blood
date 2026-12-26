@@ -119,6 +119,35 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     shatter.put(shatter.put(result, "id", shatter.quote(item.id)), "changed", "true")
 }
 
+priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str) -> str needs { World } fails { std.sys.IoError } {
+    let dir = "${home()}/captures/$id"
+    let records = std.json.encode(history)
+    if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused", "Use a smaller edit document.") }
+    let stage = "$render.edit"
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    std.sys.Fs.write_atomic("$stage/edit-history.json", records)?
+    std.sys.Fs.write_atomic("$stage/edit.json", after)?
+    std.sys.Fs.rename(render, "$stage/render.png")?
+    if !thumb.is_empty() { std.sys.Fs.rename(thumb, "$stage/thumb.jpg")? }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document("$dir/edit.json")? != saved || optional_document("$dir/edit-history.json")? != old_stack {
+        return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
+    }
+    let caches: Vec<str> = ["png", "jpeg", "heic", "bgra", "bgra.next", "tiff", "mp4"]
+    for entry in std.sys.Fs.list(dir)? {
+        let name = entry.name
+        if !(entry.kind is .File) { return shatter.refuse("refused", "A capture must contain regular files.") }
+        if name == "edit.json" || name == "edit-history.json" || (!thumb.is_empty() && name == "thumb.jpg") { continue }
+        if caches.any({ ext => name == "render.$ext" || name == "preview.$ext" }) { continue }
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$dir/$name"), std.path.OsPath.from_str("$stage/$name"))?
+    }
+    if !thumb.is_empty() { queue_copy(id, history.revision, after, saved)? }
+    std.sys.Fs.exchange(dir, stage)?
+    ""
+}
+
 priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
     let ask = shatter.text(request, "ask")
     if ask == "edit.kinds" { return shatter.edit_mark_catalog() }
@@ -197,8 +226,6 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     if changed {
         shatter.edit_remember(mut history, action, before)
         history.revision += 1
-        let records = std.json.encode(history)
-        if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused", "Use a smaller edit document.") }
         let stage = "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.png"
         defer { std.sys.Fs.remove(stage) ?? () }
         let thumb = "$stage.jpg"
@@ -207,24 +234,8 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         if !shatter.text(result, "error").is_empty() { return result }
         let preview = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(stage)},\"out\":${shatter.quote(thumb)},\"max\":400}")
         if !shatter.text(preview, "error").is_empty() { return preview }
-        let lock = state_lock()?
-        defer { std.sys.Fs.close(move lock) ?? () }
-        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document(path)? != saved || optional_document(stack)? != old_stack {
-            return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
-        }
-        if std.sys.Fs.exists("$dir/render.png")? { std.sys.Fs.remove("$dir/render.png")? }
-        std.sys.Fs.write_atomic(stack, records)?
-        errdefer { if old_stack.is_empty() { std.sys.Fs.remove(stack) ?? () } else { std.sys.Fs.write_atomic(stack, old_stack) ?? () } }
-        queue_copy(item.id, history.revision, after)?
-        std.sys.Fs.write_atomic(path, after)?
-        errdefer { if saved.is_empty() { std.sys.Fs.remove(path) ?? () } else { std.sys.Fs.write_atomic(path, saved) ?? () } }
-        std.sys.Fs.rename(stage, "$dir/render.png")?
-        errdefer { std.sys.Fs.remove("$dir/render.png") ?? () }
-        std.sys.Fs.rename(thumb, "$dir/thumb.jpg")?
-        for format in ["png", "jpeg", "heic", "bgra", "bgra.next", "tiff"] {
-            std.sys.Fs.remove("$dir/preview.$format") ?? ()
-            if format != "png" { std.sys.Fs.remove("$dir/render.$format") ?? () }
-        }
+        let problem = publish_edit(item.id, saved, old_stack, history, after, stage, thumb)?
+        if !problem.is_empty() { return problem }
     }
     let reply = "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edited\":${!empty},\"edit\":$after,\"next\":${history.next},\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
     if shatter.edit_redacted(doc) { reply = shatter.put(reply, "redacted", "true") }

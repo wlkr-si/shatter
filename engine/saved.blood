@@ -33,7 +33,7 @@ priv fn record_saved(id: str, out: str, quality: f64, output: str) needs { World
     size_change(["captures/$id"])
 }
 
-priv fn queue_copy(id: str, revision: u64, doc: str) needs { World } fails { std.sys.IoError } {
+priv fn queue_copy(id: str, revision: u64, doc: str, saved: str) needs { World } fails { std.sys.IoError } {
     let meta = read_json("${home()}/captures/$id/meta.json")?
     if shatter.text(meta, "saved").is_empty() { return }
     if !follows_edits() || !shatter.field(meta, "saved_file").is_object() {
@@ -42,6 +42,9 @@ priv fn queue_copy(id: str, revision: u64, doc: str) needs { World } fails { std
     }
     let digest = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(doc)))
     let ticket = "{\"id\":\"$id\",\"revision\":$revision,\"digest\":\"$digest\",\"token\":\"${std.sys.Clock.now()}\"}"
+    if !saved.is_empty() && std.sys.Fs.exists(saved_ticket(id))? {
+        ticket = shatter.put_text(ticket, "previous", std.enc.hex_32(std.hash.blake3(std.bytes.of_str(saved))))
+    }
     std.sys.Fs.write_atomic(saved_ticket(id), ticket)?
     let _ = shatter.native.call("saved.schedule", ticket)
 }
@@ -74,7 +77,11 @@ priv fn replace_saved(ticket: str, meta: str) -> bool needs { World } fails { st
     let file = shatter.field(meta, "saved_file").encode()
     let revision = shatter.field(ticket, "revision").as_u64() ?? 0
     let doc = read_json("$dir/edit.json")?
-    if std.enc.hex_32(std.hash.blake3(std.bytes.of_str(doc))) != shatter.text(ticket, "digest") { return false }
+    let actual_digest = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(doc)))
+    if actual_digest != shatter.text(ticket, "digest") {
+        if revision == 0 || actual_digest != shatter.text(ticket, "previous") { return false }
+        revision -= 1
+    }
     let format = shatter.text(file, "format")
     let formats: Vec<str> = ["png", "jpeg", "heic", "tiff", "gif", "webp"]
     if !formats.contains(format) { return false }

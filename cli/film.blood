@@ -3,7 +3,7 @@ namespace shatter.cli
 pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let edit = args[1] == "edit"
     if args.len() < 3 || args[2].starts_with("--") || edit && args.len() < 4 {
-        return usage("Use video edit ID ACTION or video render ID|PATH --out FILE.mp4.")
+        return usage("Use video edit ID ACTION or video render ID|PATH --out MP4|MOV.")
     }
     let request = action_request(args,dry)
     let target = args[2]
@@ -39,9 +39,9 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let value = args[i]
         i += 1
         match key {
-            "preset" | "idle" => { request = shatter.put_text(request,key,value) }
+            "preset" | "idle" | "for" | "codec" => { request = shatter.put_text(request,key,value) }
             "out" => { request = shatter.put_text(request,"out",absolute(value)) }
-            "if_revision" | "max_bytes" | "bitrate" | "max_duration" | "width" if !edit || key == "if_revision" => {
+            "if_revision" | "quality" | "from" | "to" | "max_bytes" | "bitrate" | "max_duration" | "width" if !edit || key == "if_revision" => {
                 if !shatter.parse_json(value).is_number() { return usage("Give $option a number.") }
                 request = shatter.put(request,key,value)
             }

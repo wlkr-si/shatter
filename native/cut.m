@@ -701,7 +701,17 @@ static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
   }
   @try {
     double until = VideoClock() + [input[@"timeout"] doubleValue];
-    if (apple) {
+    NSDictionary *render = nil;
+    if (input[@"spans"]) {
+      render = ShatterConvertFilm(input, ^BOOL(double seconds, ShatterError failure) {
+        @synchronized (jobs) {
+          job[@"seconds"] = @(seconds);
+          job[@"progress"] = @(seconds / [input[@"duration"] doubleValue]);
+        }
+        return Stopped(input, job, until, failure);
+      }, error);
+      if (!render) return nil;
+    } else if (apple) {
       if (!AppleExport(input, job, until, error)) return nil;
     } else {
       NSFileHandle *file = ShatterMovieInput(input[@"path"], [input[@"demuxer"] isEqual:@"mov"], error);
@@ -722,6 +732,7 @@ static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
       if (Stopped(input, job, until, error)) return nil;
       job[@"finishing"] = @YES;
     }
+    if (render) return render;
     return @{@"codec":input[@"codec"], @"audio":input[@"audio"], @"hardware":input[@"hardware"], @"passes":@(passes),
              @"tone_map":input[@"tone_map"], @"encoder":apple ? @"apple" : @"ffmpeg", @"job":key,
              @"dry":@(dry), @"changed":@((BOOL)!dry)};

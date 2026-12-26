@@ -12,11 +12,12 @@ priv fn film_current(item: FilmSnapshot) -> bool needs { std.sys.Fs } fails { st
     item.id.is_empty() || (std.sys.Fs.lstat(item.dir)?.kind is .Dir && optional_document("${item.dir}/edit.json")? == item.saved && optional_document("${item.dir}/edit-history.json")? == item.stack)
 }
 
-priv fn film_draw(op: str, item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, stage: str, bitrate: u64, client: i32) -> str needs { World } {
+priv fn film_draw(op: str, item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, stage: str, bitrate: u64, client: i32, encoding: str = "{}") -> str needs { World } {
     let events = if plan.pointer { std.json.encode(source.events) } else { "[]" }
     let input = shatter.put(std.json.encode(plan),"marks",std.json.encode(doc.marks))
     let paths = "\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)}"
-    shatter.native.call(op,"{${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events,\"client\":$client}")
+    let settings = if encoding == "{}" { "" } else { "${encoding[1..encoding.len()-1]}," }
+    shatter.native.call(op,"{$settings${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events,\"client\":$client}")
 }
 
 priv fn film_commit(stage: str, out: str, cached: bool, client: i32) -> str needs { World } fails { std.sys.IoError } {
@@ -51,7 +52,8 @@ priv fn film_gif(item: FilmSnapshot, mut doc: shatter.EditDocument, plan: shatte
     if fps < 1 || fps > 50 || width < 1 || width > 4096 {
         return shatter.refuse("usage","Use 1–50 fps and a width of 1–4096.")
     }
-    let clip = shatter.film_gif_clip(plan,request)?
+    let clip = shatter.film_clip(plan,request)?
+    clip.volume = 0.0
     clip.width = std.num.min<u64>(clip.width,std.num.max<u64>(16,width))
     if clip.duration * fps.to_f64() > 18000.0 {
         return shatter.refuse("refused","Trim the video first or use a lower frame rate.")
@@ -88,6 +90,11 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     if !out.starts_with("/") || out.contains("\0") { return shatter.refuse("usage","Give an absolute output path.") }
     if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) { return shatter.refuse("refused","Use the Shatter command to save in this folder.") }
     if !cached && std.sys.Fs.exists(out)? { return shatter.refuse("conflict","Choose a new output file.") }
+    let op = shatter.text(request,"ask")
+    let encode = op == "video.render" || op == "video.convert"
+    let ext = if encode { std.text.lower(output_extension(out)) } else { "mp4" }
+    let encoding = if encode { shatter.film_encoding(request,source,ext) } else { "{}" }
+    if !shatter.text(encoding,"code").is_empty() { return encoding }
     let limit = shatter.field(request,"max_bytes")
     let bytes = limit.as_u64() ?? 0
     let bitrate = shatter.field(request,"bitrate").as_u64() ?? 0
@@ -100,15 +107,19 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     }
     let edited = !doc.marks.is_empty()
     let details = "\"target_bitrate\":$bitrate,\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(out)},\"edited\":$edited,\"revision\":$revision"
-    if dry { return "{\"changed\":false,\"dry\":true,\"duration\":${plan.duration},$details,\"edit\":${std.json.encode(doc)}}" }
-    let stage = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}.mp4"
+    let settings = if encode { "${encoding[1..encoding.len()-1]}," } else { "" }
+    if dry {
+        let edit = if op == "video.convert" { "" } else { ",\"edit\":${std.json.encode(doc)}" }
+        return "{$settings\"changed\":false,\"dry\":true,\"duration\":${plan.duration},$details$edit}"
+    }
+    let stage = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}.$ext"
     defer { std.sys.Fs.remove(stage) ?? () }
     let paths = "\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)}"
-    let result = if !edited && shatter.text(request,"ask") != "video.render" {
+    let result = if !edited && !encode {
         let keep = shatter.text(request,"ask") == "record.export"
         shatter.native.call("video.trim","{$paths,\"client\":$client,\"keep_encoding\":$keep}")
     } else {
-        film_draw("film.render",item,doc,plan,source,stage,bitrate,client)
+        film_draw(if op == "video.convert" { "cut.convert" } else { "film.render" },item,doc,plan,source,stage,bitrate,client,encoding)
     }
     if !shatter.text(result,"error").is_empty() { return result }
     if bytes > 0 && std.sys.Fs.lstat(stage)?.len > bytes {
@@ -119,7 +130,7 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     }
     let refused = film_publish(item,stage,out,cached,client)?
     if !refused.is_empty() { return refused }
-    let reply = shatter.put_text(result,"path",out)
+    let reply = shatter.put_text("{$settings${result[1..]}","path",out)
     reply = shatter.put_text(reply,"id",item.id)
     reply = shatter.put(reply,"revision","$revision")
     reply = shatter.put(reply,"edited","$edited")
@@ -223,10 +234,12 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
     let op = shatter.text(request,"ask")
     let action = shatter.text(request,"action")
     let allowed: Vec<str> = ["ask","dry","if_revision","id"]
-    if op == "video.render" {
-        let out = shatter.text(request,"out")
-        if !std.text.lower(out).ends_with(".mp4") { return shatter.refuse("usage","Give a new --out FILE.mp4.") }
-        for key in ["out","path","width","mute","max_duration","max_bytes","bitrate"] { allowed.push(key.clone()) }
+    let convert = op == "video.convert"
+    if op == "video.render" || convert {
+        if shatter.text(request,"out").is_empty() { return shatter.refuse("usage","Give a new MP4 or MOV file with --out.") }
+        for key in ["out","path","for","codec","quality","bitrate"] { allowed.push(key.clone()) }
+        let extra: Vec<str> = if convert { ["job","timeout","audio","preset","hardware","tone_map","two_pass"] } else { ["width","mute","max_duration","max_bytes","from","to"] }
+        for key in extra { allowed.push(key.clone()) }
     } else {
         allowed.push("action")
         match action {
@@ -245,10 +258,17 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
             if !allowed.contains(key) { return shatter.refuse("usage","Unknown video option $key.") }
             let valid = match key {
                 "zooms" | "mute" | "dry" => values[i].is_bool(),
-                "id" | "path" | "out" | "preset" | "idle" | "mark_id" => !(values[i].as_str() ?? "").is_empty(),
+                "job" => shatter.workflow_name(values[i].as_str() ?? ""),
+                "timeout" => (values[i].as_u64() ?? 0) > 0 && (values[i].as_u64() ?? 151) <= 150,
+                "audio" => (values[i].as_str() ?? "") == "none" || (values[i].as_str() ?? "") == "aac",
+                "hardware" => (values[i].as_str() ?? "") == "auto",
+                "tone_map" => (values[i].as_str() ?? "") == "off",
+                "two_pass" => values[i].as_bool() == .Some(false),
+                "quality" => (values[i].as_f64() ?? -1.0) >= 0.0 && (values[i].as_f64() ?? 101.0) <= 100.0,
+                "id" | "path" | "out" | "for" | "codec" | "preset" | "idle" | "mark_id" => !(values[i].as_str() ?? "").is_empty(),
                 "bitrate" => valid_bitrate(values[i]),
                 "width" | "max_bytes" | "if_revision" => values[i].as_u64().is_some(),
-                "max_duration" => values[i].as_f64().is_some(),
+                "from" | "to" | "max_duration" => values[i].as_f64().is_some(),
                 "mark" => values[i].is_object(),
                 "marks" => values[i].is_array(),
                 _ => true,
@@ -262,5 +282,5 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
     let item = capture(id)
     if !shatter.text(item,"error").is_empty() { return item }
     if shatter.text(item,"kind") != "video" { return shatter.refuse("usage","Choose a video in history.") }
-    film_result(item,request,if op == "video.render" { client } else { -1 })
+    film_result(item,request,if op == "video.render" || convert { client } else { -1 })
 }

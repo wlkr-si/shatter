@@ -54,7 +54,11 @@ Choose **Record Area** or **Record Screen**. Use **Record Setup** to choose the 
 
 ![Recording setup bar with MP4 selected](pictures/record-setup.png)
 
-Open the recording to play it, trim either end, cut a section or add a zoom or cover over part of the timeline. **Demo** adds a backdrop and can zoom at recorded clicks. **Pull request** prepares a smaller, muted clip. Export an MP4 or GIF.
+Open the recording to play it, trim either end, cut a section or add a zoom or cover over part of the timeline. **Demo** adds a backdrop and can zoom at recorded clicks. **Pull request** prepares a smaller, muted clip. Export an MP4, MOV or GIF.
+
+Choose **Sharing** for an H.264 MP4 that plays on most devices, **Editing** for a ProRes MOV, or **Archiving** for a high-quality HEVC MP4. Archiving is still lossy. Keep the original if you need an exact copy. Editing uses ProRes 422 for opaque video and ProRes 4444 for video with transparency.
+
+Use `video render latest --for sharing --out review.mp4` or `video convert clip.mov --for archiving --out archive.mp4`. Add `--dry-run` to see the choice first. For a smaller file, replace `--for sharing` with `--codec hevc --quality 55`. Quality runs from 0 to 100. A higher number keeps more detail. Choose `--bitrate` instead to target an average number of bits per second.
 
 ![Muted sample clip in the expanded player](pictures/player.png)
 

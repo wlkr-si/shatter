@@ -1,5 +1,6 @@
 #import "image.h"
 #import "convert.h"
+#import <VideoToolbox/VideoToolbox.h>
 #include <poll.h>
 #include <sys/socket.h>
 
@@ -23,9 +24,10 @@ BOOL ShatterFilmClientGone(NSDictionary *input) {
   return (fd.revents & POLLIN) && recv(client, &byte, 1, MSG_DONTWAIT | MSG_PEEK) == 0;
 }
 
-static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seconds, ShatterError error) {
+static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seconds, ShatterFilmProgress stopped, ShatterError error) {
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
   while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
+    if (stopped && stopped([input[@"duration"] doubleValue], error)) return NO;
     if (ShatterFilmClientGone(input)) {
       ShatterFail(error, @"refused", @"The video export was canceled.");
       return NO;
@@ -173,7 +175,8 @@ static CIColor *Color(NSString *hex) {
 
 @implementation ShatterFilm
 - (BOOL)prepare:(NSDictionary *)plan track:(AVAssetTrack *)track error:(ShatterError)error {
-  _context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO, kCIContextWorkingColorSpace:NSNull.null}];
+  _context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO, kCIContextWorkingColorSpace:NSNull.null,
+      kCIContextOutputPremultiplied:@(![plan[@"codec"] isEqual:@"prores4444"])}];
   NSMutableArray *marks = [NSMutableArray array];
   for (NSDictionary *m in plan[@"marks"]) {
     NSString *label = plan[@"overlays"][m[@"id"]];
@@ -436,7 +439,7 @@ BOOL ShatterWriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime
   return written;
 }
 
-static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, ShatterError error) {
+static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, ShatterFilmProgress stopped, ShatterError error) {
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
   NSArray *spans = plan[@"spans"];
@@ -444,27 +447,41 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   if (!spans.count || spans.count > 4001 || !ShatterMovieRate(duration, 0) || !ShatterPath(plan[@"out"])) return ShatterFail(error, @"usage", @"Choose a time range and output.");
   NSURL *out = [NSURL fileURLWithPath:plan[@"out"]];
   NSError *cause = nil;
-  AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:&cause];
+  AVFileType type = [out.pathExtension.lowercaseString isEqual:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
+  AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:out fileType:type error:&cause];
   if (!writer) { *error = cause; return nil; }
   writer.movieTimeScale = FilmTimeScale;
   CGSize size = film.canvas.size;
   int fps = MIN(120,MAX(1,lround(track.nominalFrameRate)));
-  NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
-      AVVideoMaxKeyFrameIntervalKey:@(fps*2)} mutableCopy];
-  if ([plan[@"bitrate"] doubleValue] > 0) compression[AVVideoAverageBitRateKey] = plan[@"bitrate"];
-  NSDictionary *settings = @{AVVideoCodecKey:AVVideoCodecTypeH264,AVVideoWidthKey:@(size.width),AVVideoHeightKey:@(size.height),
-      AVVideoCompressionPropertiesKey:compression, AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
-      AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2}};
+  NSString *name = plan[@"codec"] ?: @"h264";
+  AVVideoCodecType codec = @{@"h264":AVVideoCodecTypeH264, @"hevc":AVVideoCodecTypeHEVC,
+      @"prores422":AVVideoCodecTypeAppleProRes422, @"prores4444":AVVideoCodecTypeAppleProRes4444}[name];
+  BOOL pro = [name hasPrefix:@"prores"];
+  BOOL deep = pro || ([name isEqual:@"hevc"] && [plan[@"bit_depth"] intValue] >= 10);
+  OSType pixel = deep ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA;
+  NSMutableDictionary *settings = [@{AVVideoCodecKey:codec,AVVideoWidthKey:@(size.width),AVVideoHeightKey:@(size.height),
+      AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
+      AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2}} mutableCopy];
+  if (!pro) {
+    NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
+        AVVideoMaxKeyFrameIntervalKey:@(fps*2)} mutableCopy];
+    if ([plan[@"bitrate"] doubleValue] > 0) compression[AVVideoAverageBitRateKey] = plan[@"bitrate"];
+    if (plan[@"quality"]) compression[(id)kVTCompressionPropertyKey_Quality] = @([plan[@"quality"] doubleValue]/100);
+    if (deep) compression[AVVideoProfileLevelKey] = (id)kVTProfileLevel_HEVC_Main10_AutoLevel;
+    settings[AVVideoCompressionPropertiesKey] = compression;
+  }
+  if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo])
+    return ShatterFail(error, @"refused", [NSString stringWithFormat:@"Apple cannot encode %@ with these settings.",name]);
   AVAssetWriterInput *video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
   video.mediaTimeScale = FilmTimeScale;
-  NSDictionary *attrs = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
+  NSDictionary *attrs = @{(id)kCVPixelBufferPixelFormatTypeKey:@(pixel),
       (id)kCVPixelBufferWidthKey:@(size.width),(id)kCVPixelBufferHeightKey:@(size.height),(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
   if (![writer canAddInput:video]) return ShatterFail(error, @"refused", @"Choose a smaller output width.");
   [writer addInput:video];
   NSError *readError = nil;
   AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&readError];
   if (!reader) { *error = readError; return nil; }
-  AVAssetReaderTrackOutput *frames = Frames(reader,track,kCVPixelFormatType_32BGRA,error);
+  AVAssetReaderTrackOutput *frames = Frames(reader,track,pixel,error);
   if (!frames) return nil;
   AVAssetReader *audioReader = nil;
   AVAssetReaderAudioMixOutput *sound = nil;
@@ -480,7 +497,8 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
       [writer addInput:audio];
     }
   }
-  if (![writer startWriting]) { *error = writer.error; return nil; }
+  if (![writer startWriting]) return ShatterFail(error, @"refused",
+      [NSString stringWithFormat:@"Apple could not start the %@ encoder. Check the frame size and disk space.",name]);
   [writer startSessionAtSourceTime:kCMTimeZero];
   BOOL ended = NO, silent = !sound;
   NSArray<NSNumber *> *edges = VisualEdges(film.marks);
@@ -497,6 +515,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     if (CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &pool) != kCVReturnSuccess)
       return ShatterFail(error, @"failed", @"Cannot allocate video frames. Try a smaller video.");
     while (!ended || !silent) @autoreleasepool {
+      if (stopped && stopped(count ? CMTimeGetSeconds(last) : 0, &failure)) return nil;
       if (ShatterFilmClientGone(plan)) { failure = ShatterRefusal(@"refused", @"The video export was canceled."); return nil; }
       if (until.timeIntervalSinceNow < 0) { failure = ShatterRefusal(@"timeout", @"Try a shorter video."); return nil; }
       if (writer.status != AVAssetWriterStatusWriting) { failure = writer.error; return nil; }
@@ -586,7 +605,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     [writer endSessionAtSourceTime:end];
     dispatch_semaphore_t finished = dispatch_semaphore_create(0);
     [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(finished); }];
-    if (!FilmWait(finished,plan,15,error)) return nil;
+    if (!FilmWait(finished,plan,15,stopped,error)) return nil;
     if (writer.status != AVAssetWriterStatusCompleted) { *error = writer.error; return nil; }
   } @finally {
     if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
@@ -605,6 +624,12 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
            @"audio_tracks":@(Tracks(render,AVMediaTypeAudio).count),@"frames":@(count)};
 }
 
+NSDictionary *ShatterConvertFilm(NSDictionary *plan, ShatterFilmProgress stopped, ShatterError error) {
+  AVURLAsset *movie = ShatterReadMovie(plan,error);
+  if (!movie) return nil;
+  return Compose(movie,Tracks(movie,AVMediaTypeVideo).firstObject,plan,stopped,error);
+}
+
 void ShatterOpenFilm(void) {
   ShatterRegister(@"film.check-client", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
@@ -617,7 +642,7 @@ void ShatterOpenFilm(void) {
       AVAssetTrack *video = Tracks(movie,AVMediaTypeVideo).firstObject;
       if (!video) return ShatterFail(error, @"refused", @"Choose a readable video.");
       if ([op isEqual:@"film.poster"]) return Poster(movie,video,input,error);
-      return [op isEqual:@"film.still"] ? Still(movie,video,input,error) : Compose(movie,video,input,error);
+      return [op isEqual:@"film.still"] ? Still(movie,video,input,error) : Compose(movie,video,input,nil,error);
     });
   }
 }

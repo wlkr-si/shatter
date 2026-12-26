@@ -6,6 +6,10 @@ priv fn valid_bitrate(value: std.json.Value) -> bool {
 }
 
 priv fn media_options(request: str, allowed: Vec<str>) -> str {
+    if !shatter.field(request,"quality").is_null() {
+        if !shatter.field(request,"bitrate").is_null() { return "Choose a quality level or a bitrate." }
+        if shatter.text(request,"codec") == "av1" { return "Use quality with H.264 or HEVC." }
+    }
     if (std.json.decode<std.json.Value>(request) ?? .Null) is .Object { keys, values } {
         for i in 0..keys.len() {
             let key = keys[i].clone()
@@ -153,7 +157,7 @@ pub fn video(input: str, client: i32) -> str needs { World } {
     let op = shatter.text(input, "ask")
     let options: Vec<str> = match op {
         "video.info" => ["path"],
-        "video.sample" => ["out", "fps", "duration", "codec", "bitrate"],
+        "video.sample" => ["out", "fps", "duration", "codec", "bitrate", "quality"],
         "video.frame" => ["path", "out", "width", "at", "quality", "index"],
         "video.sheet" => ["path", "out", "width", "columns", "rows", "quality", "margin", "gap", "border", "shadow", "header", "no_times", "random", "seed"],
         "video.trim" => ["path", "out", "from", "to", "first", "last", "crop", "width", "height", "lossless"],
@@ -246,7 +250,7 @@ priv fn record_defaults(input: str) -> str needs { World } {
 
 priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> str needs { World } {
     let prior = if previous.is_empty() { "" } else { shatter.text(previous, "recording") }
-    let issue = media_options(input, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "bitrate", "format", "duration", "system_audio", "microphone", "microphone_id", "timer", "labels", "pointer", "clicks", "highlight", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
+    let issue = media_options(input, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "bitrate", "quality", "format", "duration", "system_audio", "microphone", "microphone_id", "timer", "labels", "pointer", "clicks", "highlight", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let request = if prior.is_empty() && setup_id.is_empty() { record_defaults(input) } else { input.clone() }
     let sample = shatter.text(request, "source") == "sample"
@@ -268,6 +272,9 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
     if coords != 0 && coords != 4 { return shatter.refuse("usage", "Give x, y, w and h for an area.") }
     if (window && (display || coords > 0)) || (sample && (window || display)) {
         return shatter.refuse("usage", "Choose a display, window, area or generated sample.")
+    }
+    if shatter.text(request,"format") != "mp4" && !shatter.field(request,"quality").is_null() {
+        return shatter.refuse("usage","Use --quality for MP4 recording only.")
     }
     if audio_only {
         if system == mic { return shatter.refuse("usage", "Choose either system sound or one microphone for M4A.") }
@@ -416,7 +423,7 @@ priv fn record_press(request: str) -> str needs { World } {
         let next = if format == "mp4" { "gif" } else if format == "gif" { "m4a" } else { "mp4" }
         plan = shatter.put_text(plan, "format", next)
         if next == "gif" {
-            plan = without_record_fields(plan, ["bitrate", "microphone_id"])
+            plan = without_record_fields(plan, ["bitrate", "quality", "microphone_id"])
             plan = shatter.put(shatter.put(plan, "system_audio", "false"), "microphone", "false")
         }
         if next == "m4a" {

@@ -74,6 +74,20 @@ static NSURL *VideoURL(NSDictionary *input, NSString *key, ShatterError error) {
   return url;
 }
 
+static unsigned ComponentDepth(CMFormatDescriptionRef format) {
+  if (!format) return 0;
+  FourCharCode codec = CMFormatDescriptionGetMediaSubType(format);
+  if (codec == kCMVideoCodecType_AppleProRes4444 || codec == kCMVideoCodecType_AppleProRes4444XQ) return 12;
+  if (codec == kCMVideoCodecType_AppleProRes422 || codec == kCMVideoCodecType_AppleProRes422HQ ||
+      codec == kCMVideoCodecType_AppleProRes422LT || codec == kCMVideoCodecType_AppleProRes422Proxy) return 10;
+  NSNumber *bits = (__bridge NSNumber *)CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_BitsPerComponent);
+  if ([bits isKindOfClass:NSNumber.class] && bits.unsignedIntValue) return bits.unsignedIntValue;
+  NSDictionary *atoms = (__bridge NSDictionary *)CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+  NSData *config = [atoms isKindOfClass:NSDictionary.class] ? atoms[@"hvcC"] : nil;
+  if ([config isKindOfClass:NSData.class] && config.length > 17) return 8 + (((const uint8_t *)config.bytes)[17] & 7);
+  return 8;
+}
+
 static NSDictionary *Info(AVURLAsset *movie) {
   AVAssetTrack *video = nil;
   int audio = 0;
@@ -89,6 +103,7 @@ static NSDictionary *Info(AVURLAsset *movie) {
   [movie.URL getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
   return @{@"path":ShatterMoviePath(movie), @"w":@(lround(fabs(size.width))), @"h":@(lround(fabs(size.height))),
            @"duration":@(CMTimeGetSeconds(movie.duration)), @"fps":@(video.nominalFrameRate),
+           @"bit_depth":@(ComponentDepth(format)), @"alpha":@([video hasMediaCharacteristic:AVMediaCharacteristicContainsAlphaChannel]),
            @"bitrate":@(llround(fmin(1e12, fmax(0, video.estimatedDataRate)))), @"audio_tracks":@(audio), @"codec":codec ?: @"unknown", @"bytes":bytes ?: @0};
 }
 
@@ -650,6 +665,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
       if (!codec) continue;
       NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps), AVVideoMaxKeyFrameIntervalKey:@(live ? MAX(1, fps / 2) : fps),
         AVVideoAllowFrameReorderingKey:@NO} mutableCopy];
+      if (options[@"quality"]) compression[(id)kVTCompressionPropertyKey_Quality] = @([options[@"quality"] doubleValue]/100);
       if (options[@"bitrate"]) compression[AVVideoAverageBitRateKey] = options[@"bitrate"];
       NSDictionary *settings = @{AVVideoCodecKey:codec,
         AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,

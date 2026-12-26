@@ -7,3 +7,6 @@ AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error);
 NSString *ShatterMoviePath(AVURLAsset *movie);
 BOOL ShatterMovieSize(double width, double height);
 BOOL ShatterMovieRate(double duration, double fps);
+
+typedef BOOL (^ShatterFilmProgress)(double seconds, ShatterError error);
+NSDictionary *ShatterConvertFilm(NSDictionary *plan, ShatterFilmProgress stopped, ShatterError error);

@@ -4,6 +4,8 @@ pub struct FilmSource {
     pub duration: f64
     pub w: u64
     pub h: u64
+    pub alpha: bool = false
+    pub bit_depth: u64 = 8
     pub events: Vec<Vec<i64>> = []
     pub burned: bool = true
     pub truncated: bool = false
@@ -24,6 +26,7 @@ pub struct FilmPlan {
 
 pub fn film_source(info: str, trace: str) -> FilmSource fails { EditError } {
     let source = FilmSource {
+        alpha: flag(info,"alpha"), bit_depth: field(info,"bit_depth").as_u64() ?? 8,
         duration: field(info, "duration").as_f64() ?? 0.0,
         w: field(info, "w").as_u64() ?? 0, h: field(info, "h").as_u64() ?? 0,
     }
@@ -135,7 +138,7 @@ priv fn film_fields(m: Map<str, std.json.Value>, source: FilmSource, mut overlay
     }
 }
 
-priv fn film_timeline(doc: EditDocument, duration: f64, limit: f64, mut plan: FilmPlan) fails { EditError } {
+priv fn film_timeline(doc: EditDocument, duration: f64, mut plan: FilmPlan) fails { EditError } {
     let edges: Vec<f64> = [0.0,duration]
     let timing: Vec<FilmSpan> = []
     let start: f64 = 0.0
@@ -169,14 +172,6 @@ priv fn film_timeline(doc: EditDocument, duration: f64, limit: f64, mut plan: Fi
         plan.duration += (b-a)/rate
     }
     if plan.duration < 0.001 { fail EditError { message: "Keep part of the video." } }
-    if limit > 0.0 && plan.duration > limit {
-        let factor = plan.duration / limit
-        for part in mut plan.spans {
-            part.rate *= factor
-            part.at = part.at / factor
-        }
-        plan.duration = limit
-    }
 }
 
 priv const FILM_TIME_SCALE: f64 = 600000.0
@@ -238,7 +233,7 @@ pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSo
             plan.overlays.insert(mark_text(m,"id"), label)
         }
     }
-    if flag(options,"mute") { plan.volume = 0.0 }
+    if flag(options,"mute") || (text(options,"ask") == "video.convert" && text(options,"audio") == "none") { plan.volume = 0.0 }
     if !field(options,"width").is_null() {
         plan.width = field(options,"width").as_u64() ?? 0
         if plan.width < 16 || plan.width > 4096 { fail EditError { message: "Choose an output width from 16 to 4096." } }
@@ -246,20 +241,31 @@ pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSo
     let limit = field(options,"max_duration")
     let seconds = limit.as_f64() ?? 0.0
     if !limit.is_null() && seconds < 0.1 { fail EditError { message: "Give a duration of at least 0.1 seconds." } }
-    film_timeline(doc, source.duration, seconds, mut plan)?
+    film_timeline(doc, source.duration, mut plan)?
+    if text(options,"ask") == "video.render" && (!field(options,"from").is_null() || !field(options,"to").is_null()) {
+        plan = film_clip(plan,options)?
+    }
+    if seconds > 0.0 && plan.duration > seconds {
+        let factor = plan.duration / seconds
+        for part in mut plan.spans {
+            part.rate *= factor
+            part.at = part.at / factor
+        }
+        plan.duration = seconds
+    }
     if plan.duration > 86400.0 { fail EditError { code: "refused", message: "Keep the finished video within 24 hours." } }
     film_cover_ticks(doc, plan, source.duration)?
     plan
 }
 
-pub fn film_gif_clip(plan: FilmPlan, request: str) -> FilmPlan fails { EditError } {
+pub fn film_clip(plan: FilmPlan, request: str) -> FilmPlan fails { EditError } {
     let from = field(request,"from").as_f64() ?? 0.0
     let to = field(request,"to").as_f64() ?? plan.duration
     if from < 0.0 || std.num.min<f64>(to,plan.duration)-from < 0.000002 || to > plan.duration + 0.000001 {
         fail EditError { message:"Choose start and end times inside the video in seconds." }
     }
     let length = std.num.min<f64>(to, plan.duration)
-    let clipped = FilmPlan { overlays:plan.overlays.clone(), width:plan.width, pointer:plan.pointer, volume:0.0, duration:length-from }
+    let clipped = FilmPlan { overlays:plan.overlays.clone(), width:plan.width, pointer:plan.pointer, volume:plan.volume, duration:length-from }
     for span in plan.spans {
         let end = span.at + (span.to-span.from)/span.rate
         let a = std.num.max<f64>(from,span.at)
@@ -388,4 +394,59 @@ pub fn film_extend(mut doc: EditDocument, source: FilmSource, request: str, stil
     if text(request,"action") == "add" && mark.is_null() && marks.len() == 0 && preset.is_empty() && idle.is_empty() && !flag(request,"zooms") {
         fail EditError { message:"Give a mark, --preset, --zooms or --idle." }
     }
+}
+
+pub fn film_encoding(request: str, source: FilmSource, ext: str) -> str {
+    let purpose = text(request,"for")
+    let converting = text(request,"ask") == "video.convert"
+    let preset = if converting { text(request,"preset") } else { "" }
+    let codec = field(request,"codec").as_str() ?? (if preset.is_empty() { "h264" } else { preset.clone() })
+    let quality = field(request,"quality")
+    let rate = !field(request,"bitrate").is_null() || !field(request,"max_bytes").is_null()
+    let options = "{}"
+    if !purpose.is_empty() {
+        if !field(request,"codec").is_null() || !preset.is_empty() || !quality.is_null() || rate {
+            return refuse("usage","Use --for on its own or choose a codec and quality or bitrate.")
+        }
+        let explanation = match purpose {
+            "editing" => {
+                if ext != "mov" { return refuse("usage","Use --out FILE.mov for editing with ProRes.") }
+                codec = if source.alpha { "prores4444" } else { "prores422" }
+                if source.alpha { "ProRes 4444 keeps transparency for editing." } else { "ProRes 422 makes each frame easy to edit." }
+            }
+            "sharing" => {
+                quality = parse_json("65")
+                "H.264 at quality 65 plays on most devices."
+            }
+            "archiving" => {
+                codec = "hevc"
+                quality = parse_json("90")
+                "HEVC at quality 90 favors fine detail."
+            }
+            _ => return refuse("usage","Choose --for sharing, editing or archiving."),
+        }
+        options = put_text(put_text(options,"for",purpose),"explanation",explanation)
+    }
+    if !preset.is_empty() && !field(request,"codec").is_null() { return refuse("usage","Choose a preset or a codec.") }
+    let pro = codec == "prores422" || codec == "prores4444"
+    if !pro && codec != "h264" && codec != "hevc" { return refuse("usage","Choose h264, hevc, prores422 or prores4444 for Apple video encoding.") }
+    if pro && ext != "mov" { return refuse("usage","Use --out FILE.mov for ProRes 422 or 4444.") }
+    if ext != "mov" && ext != "mp4" { return refuse("usage","Choose a new MP4 or MOV file for this encoder.") }
+    if pro && (rate || !quality.is_null()) { return refuse("usage","ProRes sets its own quality and bitrate. Omit quality, bitrate and size limits.") }
+    if !quality.is_null() {
+        if rate { return refuse("usage","Choose quality, bitrate or a file size limit.") }
+        options = put(options,"quality",quality.encode())
+    }
+    let bits: u64 = if codec == "prores4444" { 12 } else if pro || (codec == "hevc" && source.bit_depth >= 10) { 10 } else { 8 }
+    if converting {
+        let job = field(request,"job").as_str() ?? "convert"
+        let timeout = field(request,"timeout").as_u64() ?? 120
+        options = put(put_text(options,"job",job),"timeout","$timeout")
+        options = put_text(options,"encoder","apple")
+        options = put(options,"passes","1")
+        options = put_text(options,"hardware","auto")
+        options = put_text(options,"tone_map","off")
+        options = put_text(options,"audio",field(request,"audio").as_str() ?? "aac")
+    }
+    put(put_text(options,"codec",codec),"bit_depth","$bits")
 }

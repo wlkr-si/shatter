@@ -86,6 +86,8 @@ Check a named reference with `compare approved.png current.png --check --skip 0 
 
 Repeat `--area NAME X Y W H` up to 32 times. With `wait FILE --change` or `--still SECONDS`, only the named areas matter. Use the same `areas` object in MCP and `skip` as an array of pixel rectangles. A change in any watched area finishes the wait. Still requires all watched areas to stay quiet together.
 
+Use `video render ID|PATH --for sharing --out review.mp4` for broad playback, `--for editing --out edit.mov` for ProRes with automatic alpha, or `--for archiving --out archive.mp4` for high-quality HEVC. Add `--from SEC --to SEC` for a playback selection. The same choices work on `video convert` for the full video. Read `explanation` on a dry run. Replace `--for` with `--codec prores422|prores4444` for a specific MOV or `--codec h264|hevc` with `--quality 0-100` or `--bitrate BPS`. Recording and sample MP4 also take quality for H.264 and HEVC. Check `video info FILE` for codec, bit depth and alpha.
+
 For a lossless clip cut, use `video trim PATH --lossless --from SECONDS --to SECONDS --out FILE.mov` and read the returned interval. `video convert PATH --out FILE.webm` needs an FFmpeg already installed on the Mac. Set `ffmpeg_path` to choose it.
 
 For approved live capture, `screen permission` checks access without prompting, and `displays` and `windows` list targets. Use `capture window --app APP --no-save --no-copy` or `capture region X Y W H --no-save --no-copy` in screen points. Both flags leave the library original. Add `--around WORDS` to crop to a match. `look` and `wait` also accept a window, screen or region. Use the installed app for live work.

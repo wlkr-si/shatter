@@ -275,22 +275,51 @@ static CGImageRef Compose(NSArray<ShatterTile *> *tiles, CGRect bounds, CGFloat 
   return pixels;
 }
 
-static NSDictionary *Sample(CGImageRef pixels, CGPoint point, CGRect bounds, CGFloat scale, NSError **error) {
+static BOOL InCameraCutout(CGDirectDisplayID display, CGPoint point, CGRect bounds) {
+  if (!CGDisplayIsBuiltin(display)) return NO;
+  __block BOOL cutout = NO;
+  void (^check)(void) = ^{
+    for (NSScreen *screen in NSScreen.screens) {
+      if ([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] != display) continue;
+      NSRect left = screen.auxiliaryTopLeftArea, right = screen.auxiliaryTopRightArea;
+      CGFloat x = NSMinX(screen.frame) + point.x - CGRectGetMinX(bounds);
+      cutout = !NSIsEmptyRect(left) && !NSIsEmptyRect(right) &&
+          point.y - CGRectGetMinY(bounds) < screen.safeAreaInsets.top &&
+          x >= NSMaxX(left) && x < NSMinX(right);
+      break;
+    }
+  };
+  if (NSThread.isMainThread) check();
+  else dispatch_sync(dispatch_get_main_queue(), check);
+  return cutout;
+}
+
+static NSDictionary *Sample(CGImageRef pixels, CGPoint point, CGRect bounds, CGFloat scale, CGDirectDisplayID display,
+                            NSError **error) {
   CGRect pixel = CGRectMake(floor((point.x - bounds.origin.x) * scale), floor((point.y - bounds.origin.y) * scale), 1, 1);
   CGImageRef sample = CGImageCreateWithImageInRect(pixels, pixel);
+  if (!sample) {
+    *error = ShatterRefusal(@"refused", @"ScreenCaptureKit returned no pixel at this display point.");
+    return nil;
+  }
   uint8_t rgba[4] = {};
   CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   CGContextRef context = CGBitmapContextCreate(rgba, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
   CGColorSpaceRelease(space);
-  if (sample && context) CGContextDrawImage(context, CGRectMake(0, 0, 1, 1), sample);
+  if (!context) {
+    CGImageRelease(sample);
+    *error = ShatterRefusal(@"failed", @"Could not read the captured pixel.");
+    return nil;
+  }
+  CGContextDrawImage(context, CGRectMake(0, 0, 1, 1), sample);
   CGImageRelease(sample);
   CGContextRelease(context);
-  if (!rgba[3]) {
-    *error = ShatterRefusal(@"not-found", @"The point is outside the displays.");
+  if (rgba[3] != 255) {
+    *error = ShatterRefusal(@"refused", @"ScreenCaptureKit returned a transparent pixel at this display point.");
     return nil;
   }
   NSString *hex = [NSString stringWithFormat:@"#%02X%02X%02X", rgba[0], rgba[1], rgba[2]];
-  return @{@"x": @(point.x), @"y": @(point.y), @"display": @(At(point)), @"hex": hex, @"color": hex,
+  return @{@"x": @(point.x), @"y": @(point.y), @"display": @(display), @"hex": hex, @"color": hex,
            @"r": @(rgba[0]), @"g": @(rgba[1]), @"b": @(rgba[2])};
 }
 
@@ -422,12 +451,21 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
   CGPoint point = CGPointZero;
   if (color) {
     point = input[@"x"] && input[@"y"] ? CGPointMake([input[@"x"] doubleValue], [input[@"y"] doubleValue]) : Pointer();
+    if (!isfinite(point.x) || !isfinite(point.y)) {
+      *error = ShatterRefusal(@"usage", @"Give a finite point on a display.");
+      return nil;
+    }
     display = At(point);
-    bounds = CGRectIntersection(CGDisplayBounds(display), CGRectMake(floor(point.x) - 8, floor(point.y) - 8, 17, 17));
-    if (!display || CGRectIsEmpty(bounds)) {
+    CGRect frame = CGDisplayBounds(display);
+    if (!display || !CGRectContainsPoint(frame, point)) {
       *error = ShatterRefusal(@"not-found", @"The point is outside the displays.");
       return nil;
     }
+    if (InCameraCutout(display, point, frame)) {
+      *error = ShatterRefusal(@"refused", @"The point is in the display’s camera cutout.");
+      return nil;
+    }
+    bounds = CGRectIntersection(frame, CGRectMake(floor(point.x) - 8, floor(point.y) - 8, 17, 17));
   } else if ([kind isEqual:@"region"]) {
     NSDictionary *rect = input[@"rect"] ?: input;
     bounds = CGRectMake([rect[@"x"] doubleValue], [rect[@"y"] doubleValue], [rect[@"w"] doubleValue], [rect[@"h"] doubleValue]);
@@ -441,7 +479,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
     *error = ShatterRefusal(@"usage", @"Choose screen, window or region.");
     return nil;
   }
-  SCShareableContent *content = Content(window, error);
+  SCShareableContent *content = Content(window || color, error);
   if (!content) return nil;
   NSMutableDictionary *meta = [@{@"kind": kind, @"app": @"", @"bundle": @"", @"title": @""} mutableCopy];
   NSArray<ShatterTile *> *tiles;
@@ -453,6 +491,10 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
   } else {
     tiles = DisplayTiles(content, &bounds, display, error);
     if (!tiles) return nil;
+    if (color && !CGRectContainsPoint(tiles.firstObject.frame, point)) {
+      *error = ShatterRefusal(@"not-found", @"The display geometry changed during capture. Try again.");
+      return nil;
+    }
     if (!display && tiles.count == 1) display = At(tiles.firstObject.frame.origin);
     meta[@"display"] = @(display);
   }
@@ -491,7 +533,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
   CGImageRef image = Compose(tiles, bounds, scale, error);
   if (!image) return nil;
   if (color) {
-    NSDictionary *result = Sample(image, point, bounds, scale, error);
+    NSDictionary *result = Sample(image, point, bounds, scale, display, error);
     CGImageRelease(image);
     return result;
   }

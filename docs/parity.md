@@ -111,7 +111,7 @@ Use examples and new output paths for file work. Ask before capturing the screen
 | Color picker | Choose a color and convert color representations | [Color picker](https://getsharex.com/docs/color-picker) | `color pick FILE X Y`, `color convert '#087D3D'` or `color convert 8 125 61` for hex, RGB, HSL and HSV |
 | Mouse highlighter | Show pointer and click emphasis | [ShareX](https://getsharex.com/) | `highlight start --out preview.png` or `highlight start --front --seconds 60`, then `highlight status` or `highlight stop` |
 | Ruler | Measure screen pixels and rectangles | [Ruler](https://getsharex.com/docs/ruler) | `ruler X Y X2 Y2 --scale 2` for Retina points. Omit scale for pixels. |
-| Screen color picker | Sample and copy a screen pixel | [Screen color picker](https://getsharex.com/docs/screen-color-picker) | `color` at the pointer, `color X Y` or `color copy X Y`. A transparent screen sample returns not-found. |
+| Screen color picker | Sample and copy a screen pixel | [Screen color picker](https://getsharex.com/docs/screen-color-picker) | `color` at the pointer, `color X Y` or `color copy X Y`. Points outside the displays return not-found. The camera cutout and transparent pixels from ScreenCaptureKit return named refusals. |
 | Background remover | Remove image background | [ShareX](https://getsharex.com/) | `cutout FILE --out subject.png` uses Vision to keep foreground subjects |
 | Icon converter | Convert image to icon formats | [ShareX](https://getsharex.com/) | `icon FILE --out app.icns` or `icon FILE --out app.ico` |
 | Image beautifier | Add presentation framing and polish | [ShareX](https://getsharex.com/) | `beautify FILE --out framed.png` adds a gradient, shadow and rounded corners |

@@ -1247,8 +1247,8 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Unambiguous random text | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
 | Auto-incrementing counter | Ran | `save latest --folder DIR --pattern '%yy-%i{4}'` twice wrote 26-0001.png and 26-0002.png. Preview left the counter unchanged. |
 | Favorite by tag | Ran | `history tag latest favorite` then `history search tag:favorite` returned the marked capture. |
-| Time-zone override | Gap | Use `name preview PATTERN` to check actual supported tokens. |
-| Custom subfolder token pattern | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Time-zone override | Ran | `name.preview` with America/Chicago returned 19:02 for 01:02 UTC in January and 20:02 in July. |
+| Custom subfolder token pattern | Ran | `save ID --subfolder "%y/%mo" --time-zone UTC` wrote a 1200 × 800 PNG under year/month. `name preview` refused traversal and a symlink. |
 | Per-action sounds | Ran | Settings exposes Capture, Copy, Share and Errors when sounds are on. `sound play --action copy --dry-run` reported the cue and action mute state. The offscreen toggle persisted and reversed. Playback stays unchecked. |
 | Custom sound files | Gap | Shatter ships its own three cues. |
 | Notification fade timing | Gap | No equivalent options in the app settings returned by the resident. |

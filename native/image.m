@@ -3,6 +3,7 @@
 #import "src/webp/encode.h"
 #import "src/webp/mux.h"
 #import <zlib.h>
+#import <copyfile.h>
 #import <fcntl.h>
 #import <libkern/OSByteOrder.h>
 #import <sys/stat.h>
@@ -899,8 +900,76 @@ static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
   return @{@"format":format, @"changed":@YES, @"out":out, @"bytes":@(output.length)};
 }
 
+static NSDictionary *NameOffset(NSDictionary *input, ShatterError error) {
+  NSString *name = input[@"zone"];
+  NSNumber *seconds = input[@"seconds"];
+  if (!ShatterPath(name) || ![seconds isKindOfClass:NSNumber.class])
+    return ShatterFail(error, @"usage", @"Give an IANA time zone such as America/Chicago or UTC.");
+  NSTimeZone *zone = [NSTimeZone timeZoneWithName:name];
+  if (!zone) return ShatterFail(error, @"usage", @"Give an IANA time zone such as America/Chicago or UTC.");
+  NSDate *date = [NSDate dateWithTimeIntervalSince1970:seconds.doubleValue];
+  return @{@"seconds": @([zone secondsFromGMTForDate:date])};
+}
+
+static BOOL RelativeComponent(NSString *part) {
+  return ShatterPath(part) && [part lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 255 &&
+      ![part isEqual:@"."] && ![part isEqual:@".."] && ![part containsString:@"/"];
+}
+
+static NSDictionary *NameFolder(NSDictionary *input, ShatterError error) {
+  NSString *root = input[@"root"], *relative = input[@"relative"], *name = input[@"name"], *source = input[@"source"];
+  if (!ShatterPath(root) || ![root hasPrefix:@"/"] || !ShatterPath(relative) || !RelativeComponent(name))
+    return ShatterFail(error, @"usage", @"Give a save folder, a relative subfolder and a filename.");
+  NSArray<NSString *> *parts = [[root pathComponents] arrayByAddingObjectsFromArray:[relative componentsSeparatedByString:@"/"]];
+  for (NSUInteger i = 1; i < parts.count; i++) {
+    if (!RelativeComponent(parts[i])) return ShatterFail(error, @"usage", @"Choose a relative subfolder inside the save folder.");
+  }
+  BOOL write = ShatterPath(source);
+  int dir = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dir < 0) return ShatterFail(error, @"failed", @"Could not open the save folder.");
+  for (NSUInteger i = 1; i < parts.count; i++) {
+    const char *part = parts[i].fileSystemRepresentation;
+    int next = openat(dir, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0 && errno == ENOENT && write) {
+      if (mkdirat(dir, part, 0700) == 0 || errno == EEXIST)
+        next = openat(dir, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    int cause = errno;
+    close(dir);
+    if (next < 0) {
+      if (!write && cause == ENOENT) return @{};
+      if (cause == ELOOP || cause == ENOTDIR)
+        return ShatterFail(error, @"refused", @"The subfolder must use real directories inside the save folder.");
+      return ShatterFail(error, @"failed", @"Could not open or create the save subfolder.");
+    }
+    dir = next;
+  }
+  if (!write) {
+    close(dir);
+    return @{};
+  }
+  int original = open(source.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  NSString *temporary = [@".shatter-" stringByAppendingString:NSUUID.UUID.UUIDString];
+  int output = -1;
+  struct stat info;
+  if (original >= 0 && fstat(original, &info) == 0 && S_ISREG(info.st_mode))
+    output = openat(dir, temporary.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  BOOL copied = output >= 0 && fcopyfile(original, output, NULL, COPYFILE_DATA) == 0;
+  if (original >= 0) close(original);
+  if (output >= 0 && close(output) != 0) copied = NO;
+  BOOL published = copied && renameatx_np(dir, temporary.fileSystemRepresentation, dir, name.fileSystemRepresentation, RENAME_EXCL) == 0;
+  int cause = errno;
+  if (!published && output >= 0) unlinkat(dir, temporary.fileSystemRepresentation, 0);
+  close(dir);
+  if (published) return @{@"changed": @YES};
+  if (copied && cause == EEXIST) return ShatterFail(error, @"conflict", @"Choose a new filename.");
+  return ShatterFail(error, @"failed", @"Could not write the picture in the save subfolder.");
+}
+
 void ShatterOpenImage(void) {
   ShatterOpenAnimation();
+  ShatterRegister(@"name.offset", ^NSDictionary *(NSDictionary *input, ShatterError error) { return NameOffset(input, error); });
+  ShatterRegister(@"name.folder", ^NSDictionary *(NSDictionary *input, ShatterError error) { return NameFolder(input, error); });
   ShatterRegister(@"image.options", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return ShatterPictureOptions(input, NO, error);
   });

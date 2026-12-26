@@ -21,8 +21,10 @@ pub fn file_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if !shatter.text(request, "code").is_empty() { return request }
             }
             "--quality" => { request = shatter.put(request, "quality", std.json.encode(std.num.parse_f64(value) ?? -1.0)) }
+            "--time-zone" => { request = shatter.put_text(request, "time_zone", value) }
+            "--subfolder" => { request = shatter.put_text(request, "subfolder", value) }
             "--format" | "--pattern" | "--app" | "--title" | "--id" => { request = shatter.put_text(request, args[i][2..args[i].len()], value) }
-            _ => return usage("Choose --pattern, --format, --quality or --folder."),
+            _ => return usage("Check name preview or save in describe."),
         }
         i += 2
     }

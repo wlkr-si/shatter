@@ -58,6 +58,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `pin open FILE --hidden` rehearses a pin. `pin shot ID --hover --out pin.png` draws it and `pin close ID` closes it.
 - `workflow set NAME JSON`, `workflow check NAME` and `workflow run NAME FILE` save, check and run steps. Use request names from `describe`. Inspect required approvals before running.
 - `window show library`, `window tree` and `window press KEY` drive Shatter in the background. `shot proof.png --page library --tree` draws it offscreen. `overlay open FILE` rehearses a selection from file pixels.
+- `name preview "%y-%mo-%d" --time-zone America/Chicago --subfolder "%y/%mo"` previews a dated save path. Use the same options with `save ID`.
 - `backup make FILE --captures --originals` keeps private originals and edits. Use `--flattened` for rendered copies. Check archives with `backup check FILE`. Ask before restoring a backup, enabling retention, emptying Trash or uninstalling.
 
 ## MCP

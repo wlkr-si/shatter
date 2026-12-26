@@ -88,3 +88,15 @@ pub fn pattern_name(pattern: str, meta: str, date: std.time.DateTime, seed: u64,
     for c in name.chars() { if c < 32 || c == 127 { return "" } }
     name
 }
+
+pub fn subfolder_name(pattern: str, meta: str, date: std.time.DateTime, seed: u64, sequence: u64) -> str {
+    if pattern.is_empty() || pattern.len() > 512 || pattern.contains("%rf{") || pattern.contains("\\") || pattern.contains(":") { return "" }
+    let names: Vec<str> = []
+    for part in pattern.split("/") {
+        let name = pattern_name(part, meta, date, seed, sequence, [])
+        if name.is_empty() || names.len() >= 16 { return "" }
+        names.push(name)
+    }
+    let result = std.text.join(names, "/")
+    if result.len() <= 512 { result } else { "" }
+}

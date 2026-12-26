@@ -2,7 +2,12 @@ namespace shatter.engine
 
 priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sys.IoError } {
     let time = std.time.parse_rfc3339(shatter.text(meta, "at")) ?? std.sys.Clock.wall()
-    let date = std.time.local(time) ?? std.time.utc(time)
+    let zone = shatter.field(request, "time_zone")
+    let date = if zone.is_null() { std.time.local(time) ?? std.time.utc(time) } else {
+        let offset = shatter.native.call("name.offset", "{\"zone\":${zone.encode()},\"seconds\":${time.ns / 1000000000}}")
+        if !shatter.text(offset, "code").is_empty() { return offset }
+        std.time.at_offset(time, shatter.field(offset, "seconds").as_i64() ?? 0)
+    }
     let pattern = shatter.field(request, "pattern").as_str() ?? "Shatter-%id"
     let words: Vec<str> = []
     if (try pattern.find("%rf{")) is .Ok(start) {
@@ -14,7 +19,10 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
         let lines = std.sys.Fs.read_regular_bounded_nofollow(file, 65536)?.to_str() ?? ""
         for line in lines.lines() { if !line.trim().is_empty() { words.push(line.trim()) } }
     }
-    let numbered = pattern.replace("%%", "").replace("%id", "").contains("%i")
+    let subfolder = shatter.field(request, "subfolder")
+    let nested = subfolder.as_str() ?? ""
+    if !subfolder.is_null() && nested.is_empty() { return shatter.refuse("usage", "Give a relative subfolder pattern.") }
+    let numbered = "$pattern/$nested".replace("%%", "").replace("%id", "").contains("%i")
     let sequence = "${home()}/sequence"
     let index: u64 = 1
     if numbered && std.sys.Fs.exists(sequence)? { index = std.num.parse_u64(read_json(sequence)?) ?? 1 }
@@ -22,7 +30,10 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     let labels = if shatter.capture_id(id) && has_edit("${home()}/captures/$id") {
         shatter.put(shatter.put(meta, "app", shatter.quote("Shatter")), "title", shatter.quote(id))
     } else { meta.clone() }
-    let name = shatter.pattern_name(pattern, labels, date, std.sys.Clock.now(), index, words)
+    let seed = std.sys.Clock.now()
+    let name = shatter.pattern_name(pattern, labels, date, seed, index, words)
+    let relative = if nested.is_empty() { "" } else { shatter.subfolder_name(nested, labels, date, seed, index) }
+    if !nested.is_empty() && relative.is_empty() { return shatter.refuse("usage", "Give a relative subfolder pattern with visible names separated by /.") }
     if name.is_empty() { return shatter.refuse("usage", "Choose a visible filename up to 240 bytes. Use %pn, %t, %y, %mo, %d, %wy, %h, %mi, %s, %ms, %ra{10}, %id or %%.") }
     let video = shatter.text(meta, "kind") == "video"
     let format = std.text.lower(shatter.field(request, "format").as_str() ?? if video { "mp4" } else { "png" })
@@ -48,7 +59,22 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
         std.sys.Fs.write_atomic(sequence, "${index+1}")?
     }
     let file = if name.ends_with(".$format") { name.clone() } else { "$name.$format" }
-    "{\"name\":${shatter.quote(file)},\"path\":${shatter.quote(std.path.join(folder, file))},\"folder\":${shatter.quote(folder)},\"format\":${shatter.quote(format)}}"
+    let directory = if relative.is_empty() { folder.clone() } else { std.path.join(folder, relative) }
+    let plan = "{\"name\":${shatter.quote(file)},\"path\":${shatter.quote(std.path.join(directory, file))},\"folder\":${shatter.quote(directory)},\"format\":${shatter.quote(format)}}"
+    if relative.is_empty() { plan } else {
+        let check = check_subfolder(shatter.put_text(shatter.put_text(plan, "root", folder), "subfolder", relative), "")?
+        if !shatter.text(check, "error").is_empty() { return check }
+        shatter.put_text(shatter.put_text(plan, "root", folder), "subfolder", relative)
+    }
+}
+
+priv fn check_subfolder(plan: str, source: str) -> str needs { World } fails { std.sys.IoError } {
+    let root = shatter.text(plan, "root")
+    if guarded_save(root) { return save_refusal() }
+    let folder = std.sys.Fs.resolve(root)?
+    if shatter.guarded_path(folder) && folder != "${std.sys.Env.var("HOME") ?? ""}/Pictures/Shatter" { return save_refusal() }
+    let input = shatter.put_text(shatter.put_text(shatter.put_text("{}", "root", folder), "relative", shatter.text(plan, "subfolder")), "name", shatter.text(plan, "name"))
+    shatter.native.call("name.folder", shatter.put_text(input, "source", source))
 }
 
 priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sys.IoError } {
@@ -58,11 +84,13 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     let path = shatter.text(plan, "path")
     let dry = shatter.flag(request, "dry")
     let folder = shatter.text(plan, "folder")
-    if guarded_save(folder) { return save_refusal() }
-    let staged = shatter.guarded_path(folder)
-    if staged && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
+    let relative = shatter.text(plan, "subfolder")
+    let nested = !relative.is_empty()
+    if !nested && guarded_save(folder) { return save_refusal() }
+    let staged = nested || shatter.guarded_path(folder)
+    if staged && !nested && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
     if std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "A file with that name is already there. Choose another name.") }
-    if !dry { std.sys.Fs.make_dir_all(folder)? }
+    if !dry && !nested { std.sys.Fs.make_dir_all(folder)? }
     let output = if staged { "${home()}/run/outbox/transfer-workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
     defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }
     let target = "\"out\":${shatter.quote(output)},\"dry\":$dry"
@@ -70,7 +98,10 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     let result = outgoing(id, picture_encoding("{\"quality\":$quality,$target}", request))
     if !shatter.text(result, "error").is_empty() { return result }
     if !dry {
-        if staged { let _ = std.sys.Fs.copy_file_with(output, path, std.sys.CopyOptions { overwrite: .FailIfExists })? }
+        if nested {
+            let published = check_subfolder(plan, output)?
+            if !shatter.text(published, "error").is_empty() { return published }
+        } else if staged { let _ = std.sys.Fs.copy_file_with(output, path, std.sys.CopyOptions { overwrite: .FailIfExists })? }
         let issue = record_saved(id, path, quality, result)
         if !issue.is_empty() { return issue }
     }

@@ -37,7 +37,7 @@ priv fn recent(count: u64, errors: bool) -> Vec<str> needs { std.sys.Fs, std.sys
     let result: Vec<str> = []
     for i in 0..lines.len() {
         let line = lines[lines.len() - i - 1]
-        if line.is_empty() || (errors && (line.ends_with(" ok") || line.ends_with(" dry"))) { continue }
+        if !line.contains("Z ") || (errors && (line.ends_with(" ok") || line.ends_with(" dry"))) { continue }
         result.push(line.clone())
         if result.len() == count { break }
     }

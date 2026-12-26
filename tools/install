@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != --built ]; then tools/bundle; fi
 app=/Applications/Shatter.app
-root=$HOME/.shatter
+unset SHATTER_HOME SHATTER_LABEL SHATTER_DEV
 label=si.wlkr.shatter
 plist="$HOME/Library/LaunchAgents/$label.plist"
 link="$HOME/.local/bin/shatter"
@@ -18,7 +18,11 @@ after=$(requirement build/Shatter.app)
 printf 'Installed %s\nCandidate %s\n' "$before" "$after"
 [ -n "$after" ] && [ "$before" = "$after" ] || exit 1
 stage=$(mktemp -d /Applications/.shatter.XXXXXX)
-trap 'rm -rf "$stage"' EXIT
+keep=0
+cleanup() {
+  if [ "$keep" = 0 ]; then rm -rf "$stage"; else echo "Previous bundle kept in $stage" >&2; fi
+}
+trap cleanup EXIT
 ditto build/Shatter.app "$stage/Shatter.app"
 codesign --verify --deep --strict "$stage/Shatter.app"
 [ "$(requirement "$stage/Shatter.app")" = "$before" ]
@@ -32,9 +36,21 @@ PY
 }
 if [ -e "$plist" ]; then cp "$plist" "$stage/previous.plist"; fi
 swap
-if ! tools/job "$label" "$root" "$app" "$plist"; then
-  tools/job "$label" "$root" "$app" "$plist" down || true
+keep=1
+if "$bin" restart --json; then
+  keep=0
+else
+  code=$?
+  if [ "$code" = 5 ] || [ "$code" = 6 ]; then
+    swap
+    keep=0
+    exit "$code"
+  fi
+  if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
+    launchctl bootout "gui/$(id -u)/$label" || true
+  fi
   swap
+  keep=0
   if [ -e "$stage/previous.plist" ]; then
     cp "$stage/previous.plist" "$plist"
     launchctl bootstrap "gui/$(id -u)" "$plist"

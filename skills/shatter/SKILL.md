@@ -7,6 +7,8 @@ description: Control Shatter, the local Mac capture and markup app, by command.
 
 Start with `shatter status --json` and `shatter describe --json`. Send one request with `shatter ask '{"ask":"status"}' --json`. Use --dry-run before making changes.
 
+Use `shatter up` to start now and at login, `restart` to reload and `down` to stop and remove the login item. `logs --limit 20` shows recent actions without their arguments.
+
 Ask before capturing someone's screen, recording audio, replacing a clipboard, opening a window in front, or sharing outside the Mac. Use a sample file to try a feature. Leave privacy settings alone.
 
 Use `shatter settings list --json` for keys, kinds and defaults. Read the old value with `settings get KEY`. Check `settings apply '{"history_limit":50}' --dry-run --json` before applying several settings together. Use `settings set KEY VALUE` to restore one.

@@ -54,7 +54,7 @@ pub fn talk(path: str, request: str, patience: u64) -> str needs { std.sys.Unix,
     }
 }
 
-priv fn worker(listener: std.os.Fd) needs { shatter.engine.World } {
+priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatter.engine.World } {
     while true {
         try {
             let fd = std.sys.Net.accept(listener)?
@@ -62,7 +62,15 @@ priv fn worker(listener: std.os.Fd) needs { shatter.engine.World } {
             std.sys.Net.set_nonblocking(fd, true)?
             let line = receive(fd, 3_000_000_000)?
             if line.is_empty() { continue }
+            let status = shatter.text(line, "ask") == "status"
+            if !status { let _ = active.fetch_add(1, .SeqCst) }
+            defer { if !status { let _ = active.fetch_sub(1, .SeqCst) } }
             let reply = shatter.engine.answer(line)
+            if status {
+                let count = active.load(.SeqCst)
+                reply = shatter.put(reply, "active_requests", "$count")
+                if count > 0 { reply = shatter.put(reply, "busy", "true") }
+            }
             shatter.engine.log_reply(line, reply)
             let _ = send(fd, reply)?
         } catch { std.sys.IoError { .. } => std.time.sleep(std.time.millis(10)) }
@@ -94,12 +102,13 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     defer std.sys.Net.close_quiet(move listener)
     shatter.engine.note("start", "ok")
     let env = std.sys.Env.snapshot()
+    let active = std.sync.Atomic.new<u64>(0)
     provide { std.sys.Env.Fixed(move env) } { scope {
         let queue = fork { events() }
-        let first = fork { worker(listener) }
-        let second = fork { worker(listener) }
-        let third = fork { worker(listener) }
-        let fourth = fork { worker(listener) }
+        let first = fork { worker(listener, active) }
+        let second = fork { worker(listener, active) }
+        let third = fork { worker(listener, active) }
+        let fourth = fork { worker(listener, active) }
         shatter.native.Apple.run()
         first.join_ok()
         second.join_ok()

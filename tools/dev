@@ -5,16 +5,18 @@ cd "$(dirname "$0")/.."
 key=$(pwd -P | shasum | cut -c1-12)
 export SHATTER_HOME="${SHATTER_DEV_HOME:-$HOME/.shatter-dev/$key}"
 export SHATTER_DEV=1
-label=si.wlkr.shatter.dev.$key
-app="$PWD/build/Shatter.app"
-plist="$SHATTER_HOME/run/$label.plist"
+export SHATTER_LABEL="si.wlkr.shatter.dev.$key"
+bin="$PWD/build/Shatter.app/Contents/MacOS/Shatter"
 case "${1:-status}" in
   home) echo "$SHATTER_HOME" ;;
-  label) echo "$label" ;;
+  label) echo "$SHATTER_LABEL" ;;
   up|restart)
-    tools/bundle "${2:-}"
-    exec tools/job "$label" "$SHATTER_HOME" "$app" "$plist"
+    shift
+    if [ "${1:-}" = --dry-run ]; then exec "$bin" restart "$@"; fi
+    if [ "${1:-}" = --built ]; then tools/bundle --built; shift; else tools/bundle; fi
+    (umask 077; mkdir -p "$SHATTER_HOME")
+    exec "$bin" restart --json "$@"
     ;;
-  down) exec tools/job "$label" "$SHATTER_HOME" "$app" "$plist" down ;;
-  *) cd "$caller"; exec "$app/Contents/MacOS/Shatter" "${1:-status}" "${@:2}" ;;
+  down) exec "$bin" down --json "${@:2}" ;;
+  *) cd "$caller"; exec "$bin" "${1:-status}" "${@:2}" ;;
 esac

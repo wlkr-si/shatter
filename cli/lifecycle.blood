@@ -1,0 +1,108 @@
+namespace shatter.cli
+
+priv const LABEL: str = "si.wlkr.shatter"
+priv const INSTALLED: str = "/Applications/Shatter.app/Contents/MacOS/Shatter"
+
+priv fn process_result(program: str, move args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.run_status(std.sys.Command { program: program.clone(), args, cwd: "/", stdout: .Capture, stderr: .MergeStdout, timeout_ns: 3_000_000_000 })?
+}
+
+priv fn launchctl(move args: Vec<str>) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    process_result("/bin/launchctl", move args)?.status is .Code { code: 0 }
+}
+
+priv fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+priv fn agent_plist(label: str, exe: str, root: str, dev: bool) -> str {
+    let dev_env = if dev { "<key>SHATTER_DEV</key><string>1</string><key>SHATTER_LABEL</key><string>$label</string>" } else { "" }
+    """
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>$label</string>
+<key>ProgramArguments</key><array><string>${xml(exe)}</string><string>serve</string></array>
+<key>EnvironmentVariables</key><dict><key>SHATTER_HOME</key><string>${xml(root)}</string>$dev_env</dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>ProcessType</key><string>Interactive</string>
+<key>Umask</key><integer>63</integer>
+<key>StandardErrorPath</key><string>${xml(root)}/run/resident.stderr</string>
+</dict></plist>
+"""
+}
+
+priv fn current() -> str needs { World } { talk(door(), "{\"ask\":\"status\"}", 750_000_000) }
+
+priv fn life_reply(running: bool, login: bool, changed: bool, dry: bool) -> str {
+    "{\"running\":$running,\"login\":$login,\"changed\":$changed,\"dry\":$dry}"
+}
+
+priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {
+    let dev = shatter.engine.dev()
+    let user = std.sys.Env.var("HOME") ?? ""
+    let root = home()
+    let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    let label = if dev { std.sys.Env.var("SHATTER_LABEL") ?? "" } else { LABEL }
+    if dev {
+        if !label.starts_with("$LABEL.dev.") || label.contains("/") || label.contains("<") || root == "$user/.shatter" || !exe.ends_with("/Shatter.app/Contents/MacOS/Shatter") {
+            return shatter.refuse("refused", "Use tools/dev for this checkout.")
+        }
+    } else if exe != INSTALLED || root != "$user/.shatter" {
+        return shatter.refuse("refused", "Use the installed Shatter for login or tools/dev for a separate home.")
+    }
+    let folder = if dev { "$root/run" } else { "$user/Library/LaunchAgents" }
+    let path = "$folder/$label.plist"
+    let present = std.sys.Fs.exists(path)?
+    if present {
+        let previous = shatter.engine.read_json(path)?
+        if !previous.contains("<string>$label</string>") || !previous.contains("<string>${xml(root)}</string>") || !previous.contains("<string>${xml(exe)}</string>") {
+            return shatter.refuse("conflict", "A different login item uses this label. Leave it in place.")
+        }
+    }
+    let domain = "gui/${process_result("/usr/bin/id", ["-u"])?.stdout.trim()}"
+    let job = "$domain/$label"
+    let loaded = launchctl(["print", job.clone()])?
+    let state = current()
+    let running = shatter.flag(state, "running")
+    let down = action == "down"
+    if dry || (action == "up" && running && loaded && present) || (down && !loaded && !running && !present) {
+        return life_reply(running, !dev && present, false, dry)
+    }
+    if running && (!loaded || shatter.flag(state, "dev") != dev) {
+        return shatter.refuse("conflict", "Another resident owns this home.")
+    }
+    if shatter.flag(state, "busy") || shatter.text(state, "code") == "timeout" {
+        return shatter.refuse("busy", "Finish the current Shatter operation first.")
+    }
+    if !down {
+        for dir in [root.clone(), "$root/run", folder.clone()] {
+            if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
+            if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { return shatter.refuse("permission", "Use real directories for Shatter.") }
+        }
+        std.sys.Fs.write_atomic(path, agent_plist(label, exe, root, dev))?
+    }
+    if loaded {
+        if !launchctl(["bootout", job.clone()])? { return shatter.refuse("failed", "launchd could not stop Shatter.") }
+        let until = std.sys.Clock.now() + 6_000_000_000
+        while launchctl(["print", job.clone()])? || shatter.flag(current(), "running") {
+            if std.sys.Clock.now() > until { return shatter.refuse("timeout", "Shatter is still stopping.") }
+            std.time.sleep(std.time.millis(50))
+        }
+    }
+    if down {
+        if present { std.sys.Fs.rename(path, "$root/run/disabled.plist")? }
+        shatter.engine.note("down", "ok")
+        return life_reply(false, false, true, false)
+    }
+    if !launchctl(["bootstrap", domain, path])? { return shatter.refuse("failed", "launchd could not load Shatter. Check the login item.") }
+    let until = std.sys.Clock.now() + 8_000_000_000
+    loop {
+        let reply = current()
+        if shatter.flag(reply, "running") { return shatter.put(reply, "changed", "true") }
+        if std.sys.Clock.now() > until { return shatter.refuse("timeout", "Shatter has not answered. Check shatter logs.") }
+        std.time.sleep(std.time.millis(50))
+    }
+}
+
+pub fn lifecycle(action: str, dry: bool) -> str needs { World } {
+    try { manage(action, dry)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
+}

@@ -10,7 +10,17 @@ pub fn usage(message: str) -> str { shatter.refuse("usage", message) }
 
 pub fn ask(request: str) -> str needs { World } {
     if shatter.text(request, "ask").is_empty() { return usage("Pass an object with an ask string.") }
-    talk(door(), request, 60_000_000_000)
+    let name = shatter.text(request, "ask")
+    let patience: u64 = if name == "status" { 3_000_000_000 } else { 60_000_000_000 }
+    let reply = talk(door(), request, patience)
+    if shatter.text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() {
+        if name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
+            let ready = lifecycle("up", false)
+            if !shatter.flag(ready, "running") { return ready }
+            return talk(door(), request, patience)
+        }
+    }
+    reply
 }
 
 priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
@@ -27,6 +37,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "displays" | "windows" | "pointer" | "color" | "screen" => screen_command(args),
         "image" | "clipboard" => picture_command(args, dry),
         "settings" => settings_command(args, dry),
+        "up" | "down" | "restart" if args.len() == 1 => lifecycle(name, dry),
         "skill" if args.len() == 1 => shatter.engine.skill(),
         "logs" if args.len() == 1 => shatter.engine.logs(50),
         "logs" if args.len() == 3 && args[1] == "--limit" => shatter.engine.logs(std.num.parse_u64(args[2]) ?? 0),

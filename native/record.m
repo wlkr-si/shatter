@@ -1388,9 +1388,9 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
     button.title = title;
     if (!symbol.length) button.image = nil;
     button.imagePosition = !symbol.length ? NSNoImage : title.length ? NSImageLeading : NSImageOnly;
-    if ([key isEqual:@"start"]) button.contentTintColor = ControlTint(0xb42318,0xff938a);
+    if ([key isEqual:@"start"]) button.contentTintColor = ControlTint(0xa11d13,0xffafa7);
     else if ([@[@"system_audio",@"microphone",@"highlight"] containsObject:key]) {
-      button.contentTintColor = [item[4] boolValue] ? ControlTint(0x087d3d,0x33f282) : ControlTint(0x535353,0xc4c4c4);
+      button.contentTintColor = [item[4] boolValue] ? ControlTint(0x076d36,0x33f282) : ControlTint(0x535353,0xc4c4c4);
       button.accessibilityValue = item[4];
       button.toolTip = [NSString stringWithFormat:@"%@ · %@",item[1],[item[4] boolValue] ? @"On" : @"Off"];
     }

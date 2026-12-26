@@ -262,6 +262,59 @@ static void Change(NSView *view, Pose from, Pose to, double duration, BOOL fadeO
   [CATransaction commit];
 }
 
+@interface SHPlateButton ()
+@property NSTrackingArea *hoverArea;
+@property BOOL hovering;
+@end
+
+@implementation SHPlateButton
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_hoverArea) [self removeTrackingArea:_hoverArea];
+  _hoverArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect |
+    NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways owner:self userInfo:nil];
+  [self addTrackingArea:_hoverArea];
+}
+- (void)tint:(BOOL)pressed {
+  CALayer *layer = self.layer;
+  if (!layer) return;
+  BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua,NSAppearanceNameAqua]] isEqual:NSAppearanceNameDarkAqua];
+  CGFloat alpha = pressed ? (dark ? .11 : .08) : _hovering ? (dark ? .08 : .06) : 0;
+  NSColor *color = [NSColor colorWithWhite:dark ? 1 : 0 alpha:alpha];
+  id start = (__bridge id)(layer.presentationLayer.backgroundColor ?: layer.backgroundColor ?: [color colorWithAlphaComponent:0].CGColor);
+  layer.cornerRadius = 4;
+  Spring(layer,@"backgroundColor",start,(__bridge id)color.CGColor,.1,0);
+  layer.backgroundColor = color.CGColor;
+}
+- (void)mouseEntered:(NSEvent *)event {
+  if (!self.enabled) return;
+  _hovering = YES;
+  [self tint:self.highlighted];
+}
+- (void)mouseExited:(NSEvent *)event {
+  _hovering = NO;
+  [self tint:NO];
+}
+- (void)setHidden:(BOOL)hidden {
+  [super setHidden:hidden];
+  if (hidden) {
+    _hovering = NO;
+    [self.layer removeAnimationForKey:@"backgroundColor"];
+    self.layer.backgroundColor = nil;
+  }
+}
+- (void)highlight:(BOOL)flag {
+  [super highlight:flag];
+  [self tint:flag];
+  Pose rest = PoseFor(SHRest,NO), pressed = PoseFor(SHPressed,SHReduceMotion());
+  pressed.opacity = 1;
+  Change(self,flag ? rest : pressed,flag ? pressed : rest,.125,NO);
+}
+- (NSRect)focusRingMaskBounds { return self.bounds; }
+- (void)drawFocusRingMask { [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:4 yRadius:4] fill]; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+@end
+
 void SHAnimate(NSView *view, SHPose from, SHPose to) {
   BOOL reduced = SHReduceMotion();
   Change(view,PoseFor(from,reduced),PoseFor(to,reduced),PoseTime(from,to),NO);

@@ -512,32 +512,6 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
   return clicks[button] ?: ([button isEqual:@"left"] ? @"open" : @"none");
 }
 
-@interface SHPlateButton ()
-@property NSTrackingArea *hoverArea;
-@end
-
-@implementation SHPlateButton
-- (void)updateTrackingAreas {
-  [super updateTrackingAreas];
-  if (_hoverArea) [self removeTrackingArea:_hoverArea];
-  _hoverArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect |
-    NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways owner:self userInfo:nil];
-  [self addTrackingArea:_hoverArea];
-}
-- (void)mouseEntered:(NSEvent *)event {
-  if (!self.enabled) return;
-  self.layer.cornerRadius = 4;
-  BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua,NSAppearanceNameAqua]] isEqual:NSAppearanceNameDarkAqua];
-  self.layer.backgroundColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? .18 : .1].CGColor;
-}
-- (void)mouseExited:(NSEvent *)event { self.layer.backgroundColor = nil; }
-- (void)highlight:(BOOL)flag {
-  [super highlight:flag];
-  SHAnimate(self,flag ? SHRest : SHPressed,flag ? SHPressed : SHRest);
-}
-- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-@end
-
 @interface SHToastView : NSView <NSDraggingSource>
 @property NSImage *image;
 @property NSURL *file;
@@ -727,7 +701,6 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   if (self == preview && toast) [toast setFrame:[self panelFrame:on] display:NO];
   for (NSButton *button in self.buttons) {
     BOOL pinned = _failure || [button.identifier isEqual:@"play"];
-    if (!on) button.layer.backgroundColor = nil;
     button.hidden = !(on || pinned);
     if (on && !pinned) SHAnimate(button,SHHidden,SHRest);
   }

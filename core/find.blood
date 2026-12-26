@@ -2,6 +2,7 @@ namespace shatter
 
 pub struct FindQuery {
     terms: Vec<str> = []
+    pairs: Vec<u64> = []
     names: Vec<str> = []
     titles: Vec<str> = []
     apps: Vec<str> = []
@@ -58,7 +59,12 @@ pub fn find_query(raw: str, today: i64) -> FindQuery {
             if part.len() == 10 && part.byte(4) == '-' && part.byte(7) == '-' &&
                 (try std.time.parse_rfc3339("${part}T00:00:00Z")) is .Ok(stamp) {
                 day = std.time.days_from_civil(std.time.utc(stamp).date)
-            } else { q.terms.push(part.clone()); continue }
+            } else {
+                q.terms.push(part.clone())
+                if part.len() >= 5 { q.pairs.push(byte_pair(part, 0) | byte_pair(part, part.len() - 2)) }
+                else if part.len() == 2 || part.len() == 3 { q.pairs.push(byte_pair(part, 0)) }
+                continue
+            }
         }
         q.first = std.num.max(q.first, day)
         q.last = std.num.min(q.last, day + span - 1)
@@ -130,13 +136,24 @@ pub struct SearchEntry {
     end_tag: u64 = 0
     kind: str
     lines: Vec<SearchLine> = []
+    pairs: u64 = 0
     w: i64
     h: i64
 }
 
+priv fn byte_pair(text: str, i: u64) -> u64 {
+    let bit = (text.byte(i).to_u64() * 37 + text.byte(i + 1).to_u64()) & 63
+    1u64 << bit
+}
+
 priv fn SearchEntry.add(mut e: SearchEntry, label: str, words: Vec<FoundWord> = []) -> u64 {
     let index = e.lines.len()
-    e.lines.push(SearchLine { text: label.clone(), folded: std.text.lower(label), words: words.clone() })
+    let folded = std.text.lower(label)
+    for i in 1..folded.len() {
+        if e.pairs == std.u64.MAX { break }
+        e.pairs = e.pairs | byte_pair(folded, i - 1)
+    }
+    e.lines.push(SearchLine { text: label.clone(), folded, words: words.clone() })
     index
 }
 
@@ -248,6 +265,7 @@ priv fn SearchEntry.matches(e: SearchEntry, index: u64, pattern: str) -> bool {
 }
 
 pub fn find_hit(e: SearchEntry, q: FindQuery) -> Option<SearchHit> {
+    for pair in q.pairs { if e.pairs & pair == 0 { return .None } }
     for name in q.names { if !e.matches(e.name, name) { return .None } }
     for title in q.titles { if !e.matches(e.title, title) { return .None } }
     for app in q.apps { if !e.matches(e.app, app) && !e.matches(e.bundle, app) { return .None } }

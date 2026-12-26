@@ -88,7 +88,18 @@ priv fn atomic_target(name: str, receipt: bool) -> Option<(str, u64)> {
     .Some((leaf[1..leaf.len()].clone(), pid))
 }
 
+priv fn outbox_image(name: str) -> bool {
+    if !name.starts_with(".shatter-") || name.len() != 45 { return false }
+    let uuid = name[9..45]
+    let id = std.Uuid.parse(uuid) ?? { return false }
+    id.version() == 4 && "89AB".contains(uuid[19..20]) && std.text.upper(id.text()) == uuid
+}
+
 priv fn abandoned_file(folder: str, name: str) -> Option<str> needs { std.sys.Process } {
+    if folder == "run/outbox" {
+        if outbox_image(name) { return .Some("") }
+        return .None
+    }
     if folder == "run" {
         if name.len() != 36 || !name.starts_with("record-") ||
             !(name.ends_with(".mp4") || name.ends_with(".m4a") || name.ends_with(".gif")) { return .None }
@@ -120,7 +131,7 @@ priv fn sweep_abandoned() needs { World } {
     defer { std.sys.Fs.close(move root) ?? () }
     let removed: u64 = 0
     let rescued: u64 = 0
-    let folders = ["", "uploaders", "run"]
+    let folders = ["", "uploaders", "run", "run/outbox"]
     for i in 0..folders.len() {
         let folder = folders[i]
         let path = if folder.is_empty() { home() } else { "${home()}/$folder" }
@@ -131,8 +142,8 @@ priv fn sweep_abandoned() needs { World } {
             let name = item.name
             let .Some(leaf) = abandoned_file(folder, name) else { continue }
             let info = std.sys.Fs.lstat("$path/$name") ?? { continue }
-            if !(info.kind is .File) || leaf.is_empty() && info.len != 0 { continue }
-            let recover = !leaf.is_empty() && !finished_json(path, leaf)
+            if !(info.kind is .File) || folder == "run" && info.len != 0 { continue }
+            let recover = folder == "run/outbox" || !leaf.is_empty() && !finished_json(path, leaf)
             if shatter.native.Apple.finish_stage(root.borrow().raw_fd(), i.to_u8(), std.bytes.of_str(name), info.dev, info.inode, recover) != 0 { continue }
             if recover { rescued += 1 } else { removed += 1 }
         }

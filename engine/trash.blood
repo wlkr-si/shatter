@@ -14,7 +14,7 @@ priv fn recovered_files(folder: str, days: u64) -> Map<str, std.sys.Stat> needs 
         let name = entry.name
         if !(entry.kind is .File) || !name.starts_with("recovered.") { continue }
         let stage = name[9..name.len()].clone()
-        if atomic_target(stage, stage.starts_with(".share-")).is_none() { continue }
+        if !outbox_image(stage) && atomic_target(stage, stage.starts_with(".share-")).is_none() { continue }
         let info = std.sys.Fs.lstat("$folder/$name") ?? { continue }
         if info.changed.ns < before && recovery_file(name, info, false) { files.insert(name.clone(), info) }
     }

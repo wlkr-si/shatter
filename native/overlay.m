@@ -291,7 +291,7 @@ static void Frame(NSRect r, CGFloat width, NSColor *color) {
 
 static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   NSDictionary *s = f.selection;
-  if (!f || [s[@"dragging"] boolValue]) return @[];
+  if (!f || [s[@"dragging"] boolValue] || [s[@"hidden"] boolValue]) return @[];
   BOOL follow = [f.options[@"overlay_follow_pointer"] boolValue];
   NSPoint pointer = f.livePointer ? f.livePointer.pointValue : NSMakePoint([s[@"x"] doubleValue],[s[@"y"] doubleValue]);
   if (follow && !NSPointInRect(pointer,screen)) return @[];
@@ -344,6 +344,13 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     tools = [f.purpose isEqual:@"record"] ? @[@[@"return",@"Start recording",@"record.circle",@"↩"]] :
       @[@[@"return",@"Copy text",@"document.on.document",@"↩"]];
   }
+  NSArray *order = f.options[@"overlay_order"];
+  if (order.count) {
+    NSMutableArray *sorted = [NSMutableArray array];
+    for (NSString *key in order) for (NSArray *tool in tools) if ([tool[0] isEqual:key]) [sorted addObject:tool];
+    for (NSArray *tool in tools) if (![order containsObject:tool[0]]) [sorted addObject:tool];
+    tools = sorted;
+  }
   CGFloat row = [s[@"toolbar"] isEqual:@"compact"] ? 24 : [s[@"toolbar"] isEqual:@"large"] ? 36 : 29;
   CGFloat cell = picking ? 44 : row;
   CGFloat single = floor((screen.size.width-16)/tools.count);
@@ -375,7 +382,13 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     if ([key isEqual:@"palette"]) selected = [s[@"palette"] boolValue];
     if ([key isEqual:@"crosshair"]) selected = [s[@"crosshair"] boolValue];
     if ([key isEqual:@"loupe"]) selected = [s[picking ? @"picker_loupe" : @"loupe"][@"visible"] ?: @YES boolValue];
-    [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":tool[3],
+    NSString *alias = @{@"box":@"rect",@"cover":@"redact",@"highlight":@"marker"}[key] ?: key;
+    NSDictionary *shortcuts = f.options[@"overlay_shortcuts"];
+    NSString *other = shortcuts[key] ?: shortcuts[alias];
+    NSString *shortcut = tool[3];
+    if (other && !picking && !measuring) shortcut = [NSString stringWithFormat:@"%@ / %@",shortcut,
+      [[other stringByReplacingOccurrencesOfString:@"shift+" withString:@"⇧"] uppercaseString]];
+    [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":shortcut,
       @"bounds":Coordinates(rect),@"active":@(selected),@"enabled":@(enabled)}];
   }
   return buttons;
@@ -991,7 +1004,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   p = limited;
   _frameSource.livePointer = [NSValue valueWithPoint:p];
   [_frameSource redraw];
-  if (_frameSource.picker && Buttons(_frameSource,_desktop).count && (e.type == NSEventTypeMouseMoved || [action isEqual:@"down"])) {
+  BOOL mouse = e.type != NSEventTypeMouseMoved && e.type != NSEventTypeFlagsChanged;
+  NSArray *names = @[@"left",@"right",@"middle",@"back",@"forward"];
+  if (mouse && (e.buttonNumber < 0 || e.buttonNumber >= names.count)) return;
+  NSString *button = mouse ? names[e.buttonNumber] : nil;
+  BOOL left = [button isEqual:@"left"];
+  if (_frameSource.picker && Buttons(_frameSource,_desktop).count && (e.type == NSEventTypeMouseMoved || (left && [action isEqual:@"down"]))) {
     NSRect plate = SamplePlate(_frameSource,_desktop,BarBounds(Buttons(_frameSource,_desktop)));
     if (NSPointInRect(p,plate)) {
       if ([action isEqual:@"down"]) {
@@ -1008,7 +1026,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     return;
   }
   _frameSource.barPointer = nil;
-  if ([action isEqual:@"down"]) {
+  if (left && [action isEqual:@"down"]) {
     _barClick = NO;
     NSArray *buttons = Buttons(_frameSource,_desktop);
     if (NSPointInRect(p,BarBounds(buttons))) {
@@ -1019,15 +1037,16 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       return;
     }
   }
-  if (_barClick) {
+  if (mouse && _barClick) {
     if ([action isEqual:@"up"]) _barClick = NO;
     return;
   }
-  NSDictionary *input = @{@"session":_frameSource.token, @"action":action, @"x":@(p.x), @"y":@(p.y),
+  NSMutableDictionary *input = [@{@"session":_frameSource.token, @"action":action, @"x":@(p.x), @"y":@(p.y),
     @"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0),
     @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0),
     @"control":@((e.modifierFlags & NSEventModifierFlagControl) != 0),
-    @"command":@((e.modifierFlags & NSEventModifierFlagCommand) != 0)};
+    @"command":@((e.modifierFlags & NSEventModifierFlagCommand) != 0)} mutableCopy];
+  if (button) input[@"button"] = button;
   if ([action isEqual:@"move"]) {
     _pendingMove = input;
     if (!_moveQueued) {
@@ -1058,14 +1077,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 - (void)mouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (void)mouseDown:(NSEvent *)e { [self pointer:e action:@"down"]; }
 - (void)mouseUp:(NSEvent *)e { [self pointer:e action:@"up"]; }
-- (void)otherMouseUp:(NSEvent *)e {
-  if (e.buttonNumber == 2 && [_frameSource.selection[@"mode"] isEqual:@"ruler"]) [self sendKey:@"axis" shift:NO];
-}
-- (void)rightMouseUp:(NSEvent *)e {
-  if ([_frameSource.selection[@"mode"] isEqual:@"ruler"]) [self pointer:e action:@"remove-line"];
-  else if ([_frameSource.selection[@"dragging"] boolValue]) [self sendKey:@"delete" shift:NO];
-  else if (_frameSource.afterSelect.length) [self sendKey:@"return" shift:NO];
-}
+- (void)otherMouseDown:(NSEvent *)e { [self pointer:e action:@"down"]; }
+- (void)otherMouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }
+- (void)otherMouseUp:(NSEvent *)e { [self pointer:e action:@"up"]; }
+- (void)rightMouseDown:(NSEvent *)e { [self pointer:e action:@"down"]; }
+- (void)rightMouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }
+- (void)rightMouseUp:(NSEvent *)e { [self pointer:e action:@"up"]; }
 - (void)flagsChanged:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
   if (!_textEditor && (e.modifierFlags & NSEventModifierFlagCommand) && ([@[@"s",@"c",@"z"] containsObject:e.charactersIgnoringModifiers.lowercaseString] || (_frameSource.picker && [e.charactersIgnoringModifiers.lowercaseString isEqual:@"v"]))) {

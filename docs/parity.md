@@ -84,11 +84,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pre-capture callout | Ran | `overlay tool callout`, drag from label to tip, then `overlay type TEXT` and `overlay key return`. Use `overlay tool emoji` with a click instead of a drag. Tested through JSON on a file. The tip and star were retained as editable marks. |
 | Pre-capture emoji | Ran | `overlay tool callout`, drag from label to tip, then `overlay type TEXT` and `overlay key return`. Use `overlay tool emoji` with a click instead of a drag. Tested through JSON on a file. The tip and star were retained as editable marks. |
 | Pre-capture picture stamp | Ran | `overlay stamp FILE 730 270 260 260` and `overlay stamp ID 65 195 600 400` placed a QR image and a covered receipt. Removing the source edit did not change the stamped copy. Both stayed editable on acceptance. |
-| Remap mouse buttons | Gap | No corresponding user setting in the checked schema. |
-| Reorder selection toolbar | Gap | No corresponding user setting in the checked schema. |
+| Remap mouse buttons | Ran | With `overlay_buttons` set to `{"back":"undo","forward":"hide"}` and `overlay_allow_hide` on, `overlay click 300 317 --button forward` hid the tools, `overlay press hide` restored them and Back undid one mark. |
+| Reorder selection toolbar | Ran | `settings set overlay_order '["cover","arrow"]'` put Redact and Arrow first in `overlay state` and `overlay shot` after selection. |
 | Compact toolbar | Ran | `overlay toolbar compact` drew 24-point buttons in one row on a 400-point file. |
 | Toolbar size | Ran | `overlay toolbar large` drew 36-point controls. Backtick cycles compact, large and normal sizes. The choice lasts until the overlay closes. |
-| Alternate tool shortcuts | Gap | No corresponding user setting in the checked schema. |
+| Alternate tool shortcuts | Ran | With `overlay_shortcuts` set to `{"redact":"shift+w","rect":"w"}`, `overlay key w --shift` chose Redact, W chose Rectangle, and duplicates returned `usage`. |
 | Scroll wheel action | Ran | `overlay wheel 3` enlarged the grid. Shift changes dimming, Option changes magnification and the ruler changes tolerance. No mouse remapping. |
 | Live scroll | Ran | `scroll start --window ID` watched an independently scrolling fixture. `scroll status` reported 13 distinct frames from 13 samples. No scroll input was sent to macOS. |
 | Stop scroll | Ran | `scroll stop` added a final frame and joined 14 overlapping frames into 672 × 978. The initial frame was 672 × 432. No row match was ambiguous. |
@@ -922,17 +922,17 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Page Up one layer | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
 | Page Down one layer | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
 | Wheel to size the loupe | Ran | `overlay wheel 3` changed 13 columns to 19 in a file overlay. Hardware input is unverified. |
-| Ctrl to draw over existing shapes | Gap | No matching bindings verified in the selection tool. |
+| Ctrl to draw over existing shapes | Ran | In Select, `overlay drag 90 292 330 350 --command` drew the last tool over a redaction and returned to Select. `overlay click 300 317 --button right` removed just the new mark. |
 | Release or Insert to finish | Ran | `overlay up 230 170` after down and move produced 185 × 125. |
 | Right button or Delete during a drag | Ran | `overlay key delete` restored the previous area and its redaction. Releasing a canceled quick drag kept the overlay open. Right-click during the drag uses the same action. Physical gestures remain unchecked. |
 | Ctrl-drag reposition | Ran | `overlay key space` during a drag, move and `overlay key space-up` translated a 270 × 270 selection without resizing it. |
 | Shift-drag equal dimensions | Ran | `overlay key square` then dragged a 270 × 270 square on a file. |
-| Alt-drag preset snap | Gap | Use `overlay size saved` to recall fixed dimensions. Option targets a control in the capture overlay. |
+| Alt-drag preset snap | Ran | After `overlay size save`, `overlay drag 400 422 490 500 --option` snapped to 740 × 290 at 400,422. |
 | Click to select a mark | Ran | In the installed editor, `window click` hit the rectangle's edge. The next drag moved the existing mark. |
 | Drag a selected mark | Ran | A 19 × 20 point virtual drag moved the existing rectangle from about (508, 177) to (537, 207) in image pixels. |
 | Right-click mark removal | Gap | `window key delete` removes a selected mark. The editor does not bind mark removal to right-click. |
 | Escape or secondary click to dismiss | Ran | `overlay key escape` ended the offscreen session. A subsequent `overlay close` returned unchanged. |
-| Tab or middle click to toggle tools | Gap | `overlay tool select` switches the tool. Tab changes the release behavior during a quick drag, and there is no middle-click tool toggle. |
+| Tab or middle click to toggle tools | Ran | `overlay key tab` switched Redact to Select. `overlay click 300 300 --button middle` restored Redact. During a quick drag Tab still switched release behavior. |
 | Space for all displays | Ran | `overlay key space` captured 1200 × 800 across two simulated displays on dashboard.png. |
 | Number for one display | Ran | `overlay key 1` captured 600 × 800 at x 0. Key 3 returned `not-found` on a two-display file. |
 | Tilde for active display | Ran | `overlay move 811 261` then `overlay key tilde` captured 600 × 800 at x 600 on a two-display file. |

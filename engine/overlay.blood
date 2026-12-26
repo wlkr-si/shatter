@@ -385,8 +385,38 @@ priv fn act_pick(request: str) -> str needs { World } {
     let token = "{\"session\":${shatter.quote(state.session)},\"revision\":${state.revision}}"
     let marking = state.purpose == "" || state.purpose == "region"
     let raw = shatter.text(request, action)
+    if action == "down" || action == "up" || action == "move" && !shatter.field(request,"button").is_null() {
+        let button = shatter.field(request,"button").as_str() ?? "left"
+        let binding = shatter.pick_button(button,state.options)
+        if binding.is_empty() { return shatter.refuse("usage","Choose left, right, middle, back or forward.") }
+        if binding != "primary" {
+            if action != "up" || binding == "none" { return shatter.put(current,"changed","false") }
+            let x = shatter.field(current,"pointer_x").as_i64() ?? { return shatter.refuse("usage","Give a valid pointer position.") }
+            let y = shatter.field(current,"pointer_y").as_i64() ?? { return shatter.refuse("usage","Give a valid pointer position.") }
+            if binding == "secondary" {
+                if state.selection.mode == "ruler" { action = "remove-line" }
+                else if state.selection.dragging { action = "key"; raw = "delete" }
+                else if state.selection.mode == "capture" && state.selection.remove_mark(x,y) {
+                    return pick_update(mut state,current,request,token,false,false)
+                } else if !state.after_select.is_empty() { action = "key"; raw = "return" }
+                else { return shatter.put(current,"changed","false") }
+            } else {
+                action = "key"
+                raw = match binding {
+                    "cancel" => "escape",
+                    "toggle" if state.selection.mode == "ruler" => "axis",
+                    _ => binding.clone(),
+                }
+            }
+            pointing = action == "remove-line"
+        }
+    }
     let shape = action == "key" && (!state.selection.fixed || state.selection.more)
     let key = shatter.pick_key(std.text.ascii_lower_str(raw), if action == "key" { mods } else { shatter.PickModifiers {} }, shape)
+    if marking && action == "key" && state.selection.mode == "capture" && !state.selection.draft.label() {
+        let alternate = shatter.pick_alternate(state.options,std.text.ascii_lower_str(raw),mods.shift)
+        if !alternate.is_empty() { key = alternate; fit = false }
+    }
     if marking && action == "key" && state.selection.mode == "capture" && !state.selection.dragging && !state.selection.draft.label() {
         let number = if raw.len() == 1 { std.num.parse_u64(raw) ?? 0 } else { 0 }
         if raw == "space" || raw == "~" || raw == "tilde" || number > 0 {
@@ -432,7 +462,10 @@ priv fn act_pick(request: str) -> str needs { World } {
         if text_keys.contains(raw) { return shatter.put(current, "changed", "false") }
     }
     let axis_key = action == "key" && state.selection.mode == "ruler" && (raw == "h" || mods.shift && raw == "v")
-    if action == "wheel" {
+    if action == "key" && (key == "hide" || key == "\\") {
+        if !((state.options.get("overlay_allow_hide") ?? .Null).as_bool() ?? false) { return shatter.refuse("usage","Enable overlay_allow_hide before opening the overlay.") }
+        state.selection.hidden = !state.selection.hidden
+    } else if action == "wheel" {
         let steps = shatter.field(request, "steps").as_i64() ?? 0
         if steps == 0 || steps < -100 || steps > 100 { return shatter.refuse("usage", "Give 1 to 100 wheel steps, positive or negative.") }
         if state.selection.mode == "ruler" {
@@ -503,7 +536,7 @@ priv fn act_pick(request: str) -> str needs { World } {
     } else if action == "remove-line" {
         if state.selection.mode != "ruler" { return shatter.refuse("usage", "Choose ruler mode first.") }
         if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
-        if !state.selection.remove_line(shatter.field(request, "x").as_i64() ?? 0, shatter.field(request, "y").as_i64() ?? 0) {
+        if !state.selection.remove_line(shatter.field(current, "pointer_x").as_i64() ?? 0, shatter.field(current, "pointer_y").as_i64() ?? 0) {
             return shatter.refuse("not-found", "Choose a point on a measured line.")
         }
     } else if pointing {
@@ -514,6 +547,9 @@ priv fn act_pick(request: str) -> str needs { World } {
             return shatter.refuse("usage", "Choose a point inside the picture.")
         }
         state.selection.chosen = ""
+        if marking && action == "down" && state.selection.tool == "select" && state.selection.mode == "capture" {
+            state.selection.preset = std.json.decode<shatter.PickBox>(read_json("${home()}/overlay-size.json") ?? "{}") ?? shatter.PickBox {}
+        }
         if state.selection.pointer(action, x, y, state.snap, mods, state.after_select) {
             let reply = finish_pick(state, token, "return", request)
             if !shatter.text(reply, "error").is_empty() {
@@ -525,6 +561,10 @@ priv fn act_pick(request: str) -> str needs { World } {
         copy = state.selection.mode == "picker" && (action == "pick" || action == "up" && state.front)
     } else if action == "key" && key == "tab" && state.selection.release_gesture(state.after_select) {
         state.selection.release_tab = !state.selection.release_tab
+    } else if marking && action == "key" && (key == "tab" || key == "toggle") && state.selection.mode == "capture" {
+        let tool = if state.selection.tool == "select" { state.selection.last_tool.clone() } else { "select" }
+        let problem = state.selection.choose(tool)
+        if !problem.is_empty() { return shatter.refuse("usage",problem) }
     } else if state.selection.mode == "picker" && action == "key" && (key == "copy" || key == "return" || key == "enter") {
         copy = true
         close = key != "copy"

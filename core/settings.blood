@@ -34,6 +34,10 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
         setting("upload_routes", "object", parse_json("{}"), "Uploader IDs by lowercase extension, for example png or mp4"),
         setting("after_select", "string", .Str { value: "capture" }, "Choose capture or adjust when a selection is released"),
+        setting("overlay_buttons", "object", std.json.object().finish(), "Assign left, right, middle, back and forward to primary, secondary, toggle, undo, hide, more, cancel or none"),
+        setting("overlay_order", "array", std.json.decode<std.json.Value>("[]") ?? .Null, "List toolbar button keys in the order to show first"),
+        setting("overlay_shortcuts", "object", std.json.object().finish(), "Assign a second letter or shift+letter to each selection tool"),
+        setting("overlay_allow_hide", "boolean", .Bool { value: false }, "Let backslash hide and restore selection tools"),
         setting("overlay_follow_pointer", "boolean", .Bool { value: false }, "Show tools only on the display under the pointer"),
         setting("overlay_restrict_pointer", "boolean", .Bool { value: false }, "Keep the pointer on the starting display during selection"),
         setting("overlay_animation", "boolean", .Bool { value: true }, "Animate the opening and capture of a selection"),
@@ -79,6 +83,7 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         let mode = value.as_str() ?? ""
         if mode != "capture" && mode != "adjust" { return "Choose capture or adjust for after_select." }
     }
+    if def.key == "overlay_order" || def.key == "overlay_buttons" || def.key == "overlay_shortcuts" { return check_pick_bindings(def.key, value) }
     if def.key == "overlay_fps" && (value.as_u64() ?? 241) > 240 { return "Choose overlay_fps from 0 to 240." }
     if def.key == "sound_actions" {
         let actions: Set<str> = Set.new()

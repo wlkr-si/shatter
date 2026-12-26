@@ -210,6 +210,11 @@ pub struct Selection {
     pub picker_loupe: Loupe = Loupe {}
     pub crosshair: bool = false
     pub dim: i64 = 40
+    pub hidden: bool = false
+    pub last_tool: str = "arrow"
+    pub over: bool = false
+    pub preset: PickBox = PickBox {}
+    pub snapped: bool = false
     pub toolbar: str = "normal"
     pub untrimmed: PickBox = PickBox {}
     pub trimmed: PickBox = PickBox {}
@@ -348,6 +353,56 @@ priv fn ruler_distance(line: PickStroke, x: i64, y: i64) -> f64 {
     (px - dx*t)*(px - dx*t) + (py - dy*t)*(py - dy*t)
 }
 
+priv fn PickStroke.hit(m: PickStroke, x: i64, y: i64) -> bool {
+    if m.kind == "arrow" || m.kind == "line" { return ruler_distance(m,x,y) <= 49.0 }
+    if m.kind == "pen" {
+        for i in 1..m.points.len() {
+            let a = m.points[i-1]
+            let b = m.points[i]
+            if ruler_distance(PickStroke { x: a.x, y: a.y, x2: b.x, y2: b.y },x,y) <= 36.0 { return true }
+        }
+        return false
+    }
+    if m.kind == "magnify" || m.kind == "clone" { return span(x,m.x2) <= 36 && span(y,m.y2) <= 24 }
+    if m.kind == "step" || m.kind == "cursor" { return span(x,m.x) <= 16 && span(y,m.y) <= 16 }
+    if m.label() {
+        let w = std.num.max<i64>(24, std.text.char_count(m.text).to_i64() * 11)
+        return x >= m.x - 4 && x <= m.x + w && y >= m.y - 4 && y <= m.y + 32
+    }
+    let r = PickBox { x: std.num.min(m.x,m.x2), y: std.num.min(m.y,m.y2), w: span(m.x,m.x2), h: span(m.y,m.y2) }
+    if m.kind == "ellipse" && r.valid() {
+        let dx = (2*(x-r.x)-r.w).to_f64()/r.w.to_f64()
+        let dy = (2*(y-r.y)-r.h).to_f64()/r.h.to_f64()
+        return dx*dx + dy*dy <= 1.0
+    }
+    r.contains(x,y)
+}
+
+priv fn erase_hit(mut strokes: Vec<PickStroke>, x: i64, y: i64) -> bool {
+    let i = strokes.len()
+    while i > 0 {
+        i -= 1
+        if strokes[i].hit(x,y) {
+            let _ = strokes.remove(i) ?? PickStroke {}
+            return true
+        }
+    }
+    false
+}
+
+pub fn Selection.remove_mark(mut s: Selection, x: i64, y: i64) -> bool {
+    if s.fixed && s.rect.contains(x,y) {
+        if s.draft.visible() && s.draft.hit(x,y) { s.draft = PickStroke {}; return true }
+        if erase_hit(mut s.strokes,x,y) { return true }
+    }
+    let i = s.areas.len()
+    while i > 0 {
+        i -= 1
+        if s.areas[i].rect.contains(x,y) && erase_hit(mut s.areas[i].strokes,x,y) { return true }
+    }
+    false
+}
+
 pub fn Selection.remove_line(mut s: Selection, x: i64, y: i64) -> bool {
     if s.ruler.kind.is_empty() || !s.bounds.contains(x,y) { return false }
     let nearest = s.rulers.len()
@@ -435,6 +490,10 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         }
         return false
     }
+    if action == "down" && mods.command && s.fixed && s.tool == "select" && s.rect.contains(s.x,s.y) && !s.strokes.is_empty() {
+        s.over = true
+        s.tool = s.last_tool.clone()
+    }
     if s.tool != "select" {
         let r = s.rect
         if action == "down" && r.contains(s.x, s.y) {
@@ -464,6 +523,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
             if action == "up" {
                 s.dragging = false
                 if !s.draft.label() { s.commit_stroke() }
+                if s.over { s.over = false; s.tool = "select" }
             }
         }
         return false
@@ -484,6 +544,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
             s.fixed = true
             return false
         }
+        s.snapped = false
         begin_pick(mut s, snap)
         if s.release_gesture(after_select) {
             s.release_snap = snap
@@ -513,8 +574,15 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         s.anchor_y += s.rect.y - old.y
         s.start.x += s.rect.x - old.x
         s.start.y += s.rect.y - old.y
-    } else if s.x != prev_x || s.y != prev_y || release && !s.fixed {
+    } else if s.x != prev_x || s.y != prev_y || release && !s.fixed || mods.option && s.fixed || s.snapped {
         s.rect = reshape(s, mods.shift, mods.control)
+        s.snapped = mods.option && s.preset.valid() && s.preset.w <= b.w && s.preset.h <= b.h &&
+            s.edge_x != 0 && s.edge_y != 0 && (s.x != s.anchor_x || s.y != s.anchor_y)
+        if s.snapped {
+            let left = if s.x < s.anchor_x { s.anchor_x - s.preset.w } else { s.anchor_x }
+            let top = if s.y < s.anchor_y { s.anchor_y - s.preset.h } else { s.anchor_y }
+            s.rect = slide(PickBox { w: s.preset.w, h: s.preset.h },left,top,b)
+        }
         s.fixed = true
     }
     if action == "up" {
@@ -543,6 +611,8 @@ pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool 
             } else { s.draft = PickStroke {} }
             s.dragging = false
             s.moving = false
+            if s.over { s.over = false; s.tool = "select" }
+            s.snapped = false
             s.space = false
             s.release_tab = false
             s.release_dragged = false
@@ -688,6 +758,62 @@ pub fn Selection.type_text(mut s: Selection, content: str, change: PickText) -> 
     true
 }
 
+pub fn pick_button(button: str, options: std.json.Value) -> str {
+    let fallback = match button {
+        "left" => "primary",
+        "right" => "secondary",
+        "middle" => "toggle",
+        "back" | "forward" => "none",
+        _ => return "",
+    }
+    ((options.get("overlay_buttons") ?? .Null).get(button) ?? .Null).as_str() ?? fallback
+}
+
+priv fn drawing_tools() -> Vec<str> {
+    ["select", "arrow", "rect", "text", "marker", "pixelate", "redact", "line", "oval", "pen", "step", "cursor", "blur", "magnify", "clone", "erase", "spotlight", "callout", "emoji"]
+}
+
+pub fn check_pick_bindings(name: str, value: std.json.Value) -> str {
+    let seen: Set<str> = Set.new()
+    if name == "overlay_order" {
+        let buttons: Vec<str> = ["select","arrow","box","text","highlight","pixelate","cover","undo","copy","save","pin","share","edit","more","capture","ruler","picker","rectangle","ellipse","freehand","saved","add","remove-area","joined","separate","crosshair","loupe","geometry","fit-content","toolbar","aspect","lock","off","save-size","hex","rgb","hsl","oklch","palette"]
+        for i in 0..value.len() {
+            let key = (value.at(i) ?? .Null).as_str() ?? ""
+            if !buttons.contains(key) || !seen.insert(key) { return "Give each toolbar button key once. See overlay state." }
+        }
+        return ""
+    }
+    let .Object { keys, values } = value else { return "Give a binding object." }
+    let targets: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if !targets.insert(key.clone()) { return "Give each binding once." }
+        let binding = values[i].as_str() ?? ""
+        if name == "overlay_buttons" {
+            let buttons: Vec<str> = ["left","middle","right","back","forward"]
+            let actions: Vec<str> = ["primary","secondary","toggle","undo","hide","more","cancel","none"]
+            if !buttons.contains(key) || !actions.contains(binding) { return "Choose a mouse button and action from settings get overlay_buttons." }
+        } else {
+            let modes: Vec<str> = ["ruler","picker","rectangle","ellipse","freehand","box","highlight","cover"]
+            if !drawing_tools().contains(key) && !modes.contains(key) { return "Choose a tool from describe overlay. Use oval to draw an ellipse." }
+            let letter = if binding.starts_with("shift+") { binding[6..binding.len()].clone() } else { binding.clone() }
+            if letter.len() != 1 || !"abcdefghijklmnopqrstuvwxyz".contains(letter) || !seen.insert(binding) {
+                return "Use a different lowercase letter or shift+letter for each tool."
+            }
+        }
+    }
+    ""
+}
+
+pub fn pick_alternate(options: std.json.Value, raw: str, shift: bool) -> str {
+    let .Object { keys, values } = options.get("overlay_shortcuts") ?? .Null else { return "" }
+    let shortcut = if shift { "shift+$raw" } else { raw.clone() }
+    for i in 0..keys.len() {
+        if (values[i].as_str() ?? "") == shortcut { return pick_key(keys[i], PickModifiers {}, false) }
+    }
+    ""
+}
+
 pub fn Selection.choose(mut s: Selection, tool: str) -> str {
     if s.dragging { return "Finish dragging first." }
     if tool == "undo" {
@@ -696,12 +822,11 @@ pub fn Selection.choose(mut s: Selection, tool: str) -> str {
         else { let _ = s.strokes.pop() ?? PickStroke {} }
         return ""
     }
-    let tools: Vec<str> = ["select", "arrow", "rect", "text", "marker", "pixelate", "redact", "line", "ellipse", "oval", "pen", "step", "cursor", "blur", "magnify", "clone", "erase", "spotlight", "callout", "emoji"]
-    if !tools.contains(tool) { return "Choose a drawing tool from describe overlay." }
+    if tool != "ellipse" && !drawing_tools().contains(tool) { return "Choose a drawing tool from describe overlay." }
     if tool != "select" && (!s.fixed || !s.rect.valid()) { return "Select an area before drawing." }
     s.commit_stroke()
     s.tool = if tool == "oval" { "ellipse" } else { tool.clone() }
-    if tool != "select" { s.more = false }
+    if tool != "select" { s.more = false; s.last_tool = s.tool.clone() }
     ""
 }
 

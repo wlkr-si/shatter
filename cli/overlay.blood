@@ -38,7 +38,13 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--shift" => flags.push(",\"shift\":true"),
             "--control" => flags.push(",\"control\":true"),
             "--option" => flags.push(",\"option\":true"),
-            "--command" if action == "up" || action == "drag" || action == "click" => flags.push(",\"command\":true"),
+            "--button" if action == "down" || action == "up" || action == "drag" || action == "click" => {
+                i += 1
+                let button = args.get(i) ?? ""
+                if shatter.pick_button(button,.Null).is_empty() { return usage("Choose left, right, middle, back or forward.") }
+                flags.push(",\"button\":${shatter.quote(button)}")
+            }
+            "--command" if action == "down" || action == "up" || action == "drag" || action == "click" => flags.push(",\"command\":true"),
             "--after-select" if action == "open" => {
                 i += 1
                 let mode = args.get(i) ?? ""

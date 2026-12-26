@@ -75,6 +75,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `window show library`, `window tree` and `window press KEY` drive Shatter in the background. `shot proof.png --page library --tree` draws it offscreen. `overlay open FILE` rehearses a selection from file pixels.
 - `name preview "%y-%mo-%d" --time-zone America/Chicago --subfolder "%y/%mo"` previews a dated save path. Use the same options with `save ID`.
 - Give a file overlay `--displays '[{"x":0,"y":0,"w":600,"h":800},{"x":600,"y":0,"w":600,"h":800}]'` for two displays. `overlay key space`, `1` to `9`, or `tilde` takes all, one, or the pointer display. Inspect `overlay state` for display bounds, buttons and the current settings. Set `overlay_follow_pointer`, `overlay_restrict_pointer`, `overlay_animation` and `overlay_fps` before opening.
+- For selection tools use `settings apply '{"overlay_order":["cover","arrow"],"overlay_buttons":{"back":"undo"},"overlay_shortcuts":{"redact":"shift+w"},"overlay_allow_hide":true}'`. Try `overlay key w --shift`, `overlay press hide`, `overlay key tab` or `overlay click X Y --button middle`. Right-click removes a mark. Command draws over marks and Option snaps a drag to the size from `overlay size save`.
 - `backup make FILE --captures --originals` keeps private originals and edits. Use `--flattened` for rendered copies. Check archives with `backup check FILE`. Ask before restoring a backup, enabling retention, emptying Trash or uninstalling.
 
 ## MCP

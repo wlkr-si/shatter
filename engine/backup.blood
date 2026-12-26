@@ -534,7 +534,12 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
             if !backup_usable(originals_root, id, true, mut skipped)? { continue }
             if paths.len() > BACKUP_FILES - 3 { fail backup_invalid("Choose at most 2097152 files per backup.") }
             let issue = backup_visible(snapshot, id, dry, mut paths, mut flattened)?
-            if !issue.is_empty() { return issue }
+            if !issue.is_empty() {
+                let code = shatter.text(issue, "code")
+                if code != "refused" && code != "not-found" && code != "usage" && code != "conflict" { return shatter.put_text(issue, "id", id) }
+                let _ = skipped.ids.insert(id.clone())
+                continue
+            }
             kept += 1
         }
         paths.sort()
@@ -567,9 +572,8 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     }
     std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out)) catch {
         std.sys.IoError { kind, path } => {
-            if !local || kind is .Exists { fail std.sys.IoError { kind, path } }
-            let packed = scratch.to_str() ?? { fail std.sys.IoError { kind, path } }
-            let _ = std.sys.Fs.copy_file_with(packed, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+            if kind is .Exists { fail std.sys.IoError { kind, path } }
+            publish_copy(scratch.to_str() ?? { fail std.sys.IoError { kind, path } }, out)?
         }
     }
     reply
@@ -720,6 +724,10 @@ priv fn backup_snapshot(stage: str, copies: bool) -> Vec<str> needs { World } fa
         let source = "$root/$name"
         let out = "$stage/$name"
         std.sys.Fs.make_dir_all(std.path.parent(out) ?? "")?
+        if !(std.sys.Fs.lstat(source)?.kind is .File) {
+            std.sys.Fs.write_atomic(out, "")?
+            continue
+        }
         if name.ends_with("/edit.json") && (try read_json(source)) is .Ok(doc) {
             std.sys.Fs.write_atomic(out, doc)?
             continue
@@ -795,6 +803,19 @@ priv fn backup_capture(dir: str, cubes: Set<str>) needs { World } fails { Backup
 priv struct BackupSkipped {
     ids: Set<str> = Set.new()
     files: Set<str> = Set.new()
+    kept: Set<str> = Set.new()
+}
+
+priv fn backup_keep(index: BackupContents, stage: str, mut skipped: BackupSkipped) needs { World } fails { BackupError, std.sys.IoError } {
+    let root = home()
+    let local = BackupSkipped {}
+    for unit in index.units.keys_view() {
+        if !unit.starts_with("captures/") || skipped.ids.contains(unit[9..]) { continue }
+        let id = unit[9..].clone()
+        if shatter.text(read_json("$stage/$unit/meta.json")?, "source") != "backup" || !backup_has("$root/$unit")? { continue }
+        if shatter.text(read_json("$root/$unit/meta.json") ?? "", "source") == "backup" { continue }
+        if backup_usable(BackupPaths { base: root.clone(), staged: root.clone() }, id, true, mut local)? { let _ = skipped.kept.insert(id) }
+    }
 }
 
 priv fn backup_summary(reply: str, skipped: BackupSkipped) -> str {
@@ -866,12 +887,30 @@ priv fn backup_usable(roots: BackupPaths, id: str, portable: bool, mut skipped: 
         true
     } catch {
         shatter.EditError { .. } => false,
-        BackupError { why, strict } => { if strict { fail backup_unsafe(why) }; false },
+        BackupError { why, strict } => { if strict && !portable { fail backup_unsafe(why) }; false },
         std.sys.IoError { kind: .NotFound, .. } => false,
         e => fail e,
     }
     if !usable { let _ = skipped.ids.insert(id.clone()) }
     usable
+}
+
+priv fn backup_setting(roots: BackupPaths, name: str) -> bool needs { World } fails { std.sys.IoError } {
+    let path = "${roots.staged}/$name"
+    try {
+        let info = std.sys.Fs.lstat(path)?
+        if !(info.kind is .File) || info.len == 0 { return false }
+        backup_size(name, info.len)?
+        if name.ends_with(".json") || name.ends_with(".sxcu") {
+            let data = backup_metadata(roots, name, read_json(path)?, true)?
+            backup_size(name, data.len())?
+        }
+        true
+    } catch {
+        BackupError { .. } => false,
+        std.sys.IoError { kind: .NotFound, .. } => false,
+        e => fail e,
+    }
 }
 
 priv fn backup_filter(roots: BackupPaths, mut paths: Vec<str>, mut skipped: BackupSkipped) needs { World } fails { BackupError, std.sys.IoError } {
@@ -882,9 +921,7 @@ priv fn backup_filter(roots: BackupPaths, mut paths: Vec<str>, mut skipped: Back
             if previous == parts[1] { continue }
             previous = parts[1].clone()
             let _ = backup_usable(roots, previous, true, mut skipped)?
-        } else if std.sys.Fs.lstat("${roots.staged}/$name")?.len == 0 {
-            let _ = skipped.files.insert(name.clone())
-        }
+        } else if !backup_setting(roots, name)? { let _ = skipped.files.insert(name.clone()) }
     }
     if skipped.ids.is_empty() && skipped.files.is_empty() { return }
     paths.retain({ name =>
@@ -908,29 +945,39 @@ priv fn backup_prepare(index: BackupContents, stage: str, mut skipped: BackupSki
     }
     for name in index.units.keys_view() {
         if name.starts_with("captures/") || skipped.files.contains(name) { continue }
-        if name.starts_with("sounds/") {
-            let path = shatter.quote("$stage/$name")
-            let checked = shatter.native.call("sound.import", "{\"path\":$path,\"target\":$path,\"dry\":true}")
-            if system_problem(checked) { fail backup_invalid("The backup contains an unreadable sound.") }
-        }
-        if !name.ends_with(".json") && !name.ends_with(".sxcu") { continue }
-        let path = "$stage/$name"
-        let raw = read_json(path)?
-        let portable = backup_metadata(roots, name, raw, false)?
-        if name.ends_with(".sxcu") && portable.contains(shatter.BACKUP_REQUIRED) {
-            needs_secret.push(name[10..name.len() - 5].clone())
-        }
-        if name.starts_with("effects/") {
-            let .Ok(effects) = try std.json.decode<Vec<Map<str, std.json.Value>>>(shatter.field(portable, "effects").encode()) else {
-                fail backup_invalid("A saved effect chain is unreadable.")
+        let secret = backup_incoming(roots, name, cubes) catch {
+            BackupError { why, strict } => {
+                if strict { fail backup_unsafe(why) }
+                let _ = skipped.files.insert(name.clone())
+                continue
             }
-            backup_effects(effects, cubes)?
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
         }
-        backup_size(name, portable.len())?
-        if raw != portable { std.sys.Fs.write_atomic(path, portable)? }
+        if secret { needs_secret.push(name[10..name.len() - 5].clone()) }
     }
     needs_secret.sort()
     needs_secret
+}
+
+priv fn backup_incoming(roots: BackupPaths, name: str, cubes: Set<str>) -> bool needs { World } fails { BackupError, std.sys.IoError } {
+    let path = "${roots.staged}/$name"
+    if name.starts_with("sounds/") {
+        let sound = shatter.quote(path)
+        let checked = shatter.native.call("sound.import", "{\"path\":$sound,\"target\":$sound,\"dry\":true}")
+        if system_problem(checked) { fail backup_invalid("The backup contains an unreadable sound.") }
+    }
+    if !name.ends_with(".json") && !name.ends_with(".sxcu") { return false }
+    let raw = read_json(path)?
+    let portable = backup_metadata(roots, name, raw, false)?
+    if name.starts_with("effects/") {
+        let .Ok(effects) = try std.json.decode<Vec<Map<str, std.json.Value>>>(shatter.field(portable, "effects").encode()) else {
+            fail backup_invalid("A saved effect chain is unreadable.")
+        }
+        backup_effects(effects, cubes)?
+    }
+    backup_size(name, portable.len())?
+    if raw != portable { std.sys.Fs.write_atomic(path, portable)? }
+    name.ends_with(".sxcu") && portable.contains(shatter.BACKUP_REQUIRED)
 }
 
 @derive(std.Json)
@@ -949,14 +996,14 @@ priv struct BackupRestore {
 priv fn backup_identity(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(info) = backup_stat(path)? else { return "" }
     if info.inode == 0 { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
-    "${info.dev}-${info.inode}"
+    "${info.inode}"
 }
 
 priv fn backup_plan(stage: str, index: BackupContents, skipped: BackupSkipped) -> Vec<BackupMove> needs { World } fails { std.sys.IoError } {
     let root = home()
     let units: Vec<BackupMove> = []
     for unit in index.units.keys_view() {
-        if skipped.files.contains(unit) || (unit.starts_with("captures/") && skipped.ids.contains(unit[9..])) { continue }
+        if skipped.files.contains(unit) || (unit.starts_with("captures/") && (skipped.ids.contains(unit[9..]) || skipped.kept.contains(unit[9..]))) { continue }
         let path = "$root/$unit"
         let previous = backup_identity(path)?
         if unit.starts_with("workflows/") {
@@ -1043,6 +1090,11 @@ priv fn restore_member(item: BackupMove) -> bool {
     name != "manifest.json" && backup_member(name)
 }
 
+priv fn restore_inode(identity: str) -> str {
+    let at = identity.find("-") ?? { return identity.clone() }
+    identity[at + 1..identity.len()].clone()
+}
+
 pub fn recover_restore() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let root = home()
     let active = restore_journal()
@@ -1051,6 +1103,10 @@ pub fn recover_restore() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoErr
     let path = "$active/restore.json"
     let data = std.sys.Fs.read_regular_bounded_nofollow(path, BACKUP_JOURNAL)?
     let .Ok(plan) = try std.json.decode<BackupRestore>(data.to_str() ?? "") else { fail std.sys.IoError { kind: .Invalid, path } }
+    for item in mut plan.moves {
+        item.incoming = restore_inode(item.incoming)
+        item.previous = restore_inode(item.previous)
+    }
     if plan.token == 0 || plan.moves.is_empty() || plan.moves.len() > 2 * BACKUP_UNITS { fail std.sys.IoError { kind: .Invalid, path } }
     let names: Set<str> = Set.new()
     for item in plan.moves {
@@ -1159,8 +1215,13 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
         let place = share_place(read_json("$stage/uploaders/$active.sxcu") ?? "")
         reply = shatter.put(reply, "uploads", "{\"uploader\":${shatter.quote(active)},\"to\":${shatter.quote(place)}}")
     }
+    if restoring { backup_keep(index, stage, mut skipped)? }
     reply = backup_summary(reply, skipped)
     if !restoring { return reply }
+    let kept: Vec<str> = []
+    for id in skipped.kept.items_view() { kept.push(id.clone()) }
+    kept.sort()
+    if !kept.is_empty() { reply = shatter.put(reply, "kept_ids", std.json.encode(kept)) }
     let result = backup_restore(stage, token, index, skipped, dry, reply)?
     if shatter.flag(result, "changed") { let _ = size_recount() }
     result

@@ -284,3 +284,50 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
     if shatter.text(item,"kind") != "video" { return shatter.refuse("usage","Choose a video in history.") }
     film_result(item,request,if op == "video.render" || convert { client } else { -1 })
 }
+
+priv fn join_packets(request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    let issue = media_options(request, ["paths","out","lossless"])
+    if !issue.is_empty() { return shatter.refuse("usage","$issue A lossless join cannot resize or hold frames.") }
+    let files = std.json.decode<Vec<str>>(shatter.field(request,"paths").encode()) ?? []
+    let out = shatter.text(request,"out")
+    let ext = std.text.lower(output_extension(out))
+    if files.len() < 2 || files.len() > 128 || (ext != "mov" && ext != "mp4") {
+        return shatter.refuse("usage","Give 2 to 128 matching videos and --out FILE.mp4 or FILE.mov for a lossless join.")
+    }
+    let checked = check_tool_path(out,false)?
+    if !checked.is_empty() { return checked }
+    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict","Choose a new output file.") }
+    let snapshots: Vec<FilmSnapshot> = []
+    for path in files {
+        if shatter.movie_demuxer(output_extension(path)) != "mov" {
+            return shatter.refuse("usage","A lossless join needs MP4, MOV or M4V clips. Omit --lossless to include pictures.")
+        }
+        let problem = check_tool_path(path,!shatter.flag(request,"dry"))?
+        if !problem.is_empty() { return problem }
+        let item = movie_snapshot(path)?
+        if !item.saved.is_empty() {
+            return shatter.refuse("refused","This library clip has edit history. Export it before joining or omit --lossless.")
+        }
+        if !item.id.is_empty() { snapshots.push(item) }
+    }
+    let stage = "${home()}/run/outbox/transfer-join-${std.sys.Clock.now()}.$ext"
+    defer { std.sys.Fs.remove(stage) ?? () }
+    let input = shatter.put(shatter.put_text(request,"out",stage),"client","$client")
+    let result = shatter.native.call("cut.join",input)
+    if !shatter.text(result,"code").is_empty() { return result }
+    if !shatter.flag(request,"dry") {
+        result = shatter.put(result,"bytes","${std.sys.Fs.lstat(stage)?.len}")
+        let refused = if snapshots.is_empty() {
+            film_commit(stage,out,false,client)?
+        } else {
+            let lock = state_lock()?
+            defer { std.sys.Fs.close(move lock) ?? () }
+            for item in snapshots {
+                if !film_current(item)? { return shatter.refuse("conflict","A clip changed during the join. Try again.") }
+            }
+            film_commit(stage,out,false,client)?
+        }
+        if !refused.is_empty() { return refused }
+    }
+    shatter.put_text(result,"path",out)
+}

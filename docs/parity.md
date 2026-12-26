@@ -608,7 +608,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Generated AVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
 | Generated HEVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
 | Frame rate | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
-| Video properties | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
+| Video properties | Ran | `video info FILE` read avc1 at 8 bits, hvc1 at 10 bits, ProRes apcn at 10 bits and ap4h at 12 bits with alpha after `video render FILE --for editing --out edit.mov`. |
 | Silent MP4 conversion | Ran | `video render FILE --mute --width 320 --out export.mp4`. |
 | Width limit | Ran | `video render FILE --mute --width 320 --out export.mp4`. |
 | Trim video | Ran | `video trim FILE --from 0.5 --to 1.5 --out trim.mp4`. |
@@ -643,10 +643,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | MKV | Ran | `ffprobe covered.mkv` found VP9 and Vorbis. All 144 decoded frames kept the cover black. |
 | AVI | Ran | `ffprobe covered.avi` found XVID and MP3. All 144 decoded frames kept the cover black. |
 | Manual GPU selection | Ran | `video convert latest --hardware hardware --out covered-hw.mp4` used VideoToolbox. `--hardware software` used libx264. macOS picks the physical encoder. |
-| Target bitrate | Ran | `video sample --bitrate 96000` and `--bitrate 2000000` produced 109499 and 1767981 bps at 640 × 360. `video render --bitrate 180000` gave 184691 bps. `record start --sample --codec hevc --bitrate 260000 --out FILE.mp4` preserved the encoded HEVC stream. Targets are averages. |
+| Target bitrate | Ran | `video sample --bitrate 96000` and `--bitrate 2000000` produced 109499 and 1767981 bps at 640 × 360. `video render --bitrate 180000` gave 184691 bps. `record start --sample --codec hevc --bitrate 260000 --out FILE.mp4` preserved the encoded HEVC stream. Targets are averages. `video convert FILE --codec hevc --bitrate 180000 --out clip.mp4` wrote 60,415 bytes. Choosing `--quality 15` or `90` instead wrote 22,588 or 152,631 bytes. |
 | HDR tone-mapping control | Ran | `video convert hdr.mp4 --tone-map hable --out hable.mp4` converted HEVC BT.2020 PQ to H.264 BT.709 primaries, matrix and transfer per FFprobe. |
 | FFmpeg arguments | Ran | `video convert latest --args '["-cpu-used","5"]' --two-pass --out covered.mkv` wrote VP9. `-i` was refused and `workflow check` required approval. |
-| Lossless trim selector | Ran | `video trim rotated.mov --lossless --from 2.4 --to 5 --out cut.mov` kept 2–5 s and 90° rotation. MP4 and MOV each matched 73 source video and 2 × 143 audio packet digests. A saved cover rendered before trimming. In the window, `shot --page Editor --do "press trim" --do "press video-lossless"` offered 2.00–4.50 s for a 2.40–4.50 s selection. After `press video-save`, all 30 video packet digests matched the source. |
+| Lossless trim selector | Ran | `video trim rotated.mov --lossless --from 2.4 --to 5 --out cut.mov` kept 2–5 s and 90° rotation. MP4 and MOV each matched 73 source video and 2 × 143 audio packet digests. A saved cover rendered before trimming. In the window, `shot --page Editor --do "press trim" --do "press video-lossless"` offered 2.00–4.50 s for a 2.40–4.50 s selection. After `press video-save`, all 30 video packet digests matched the source. `video join last.mp4 first.mp4 --lossless --out swap.mp4` kept all 24 video and 92 audio packets in the requested order. |
 | Keyframe seek | Ran | `video keyframes rotated.mov` returned 0, 2 and 4 seconds, matching the sync packets in FFprobe. |
 | Twelve-frame scrub preview | Ran | `shot FILE --page Editor --do "wait Playhead"` showed twelve samples across the timeline of a generated video. Two `press timeline-in` steps centered twelve samples on a typed 3.00 s playhead at 4×. |
 | Play | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play"` changed Play to Pause on a silent sample. |

@@ -245,7 +245,8 @@ static NSDictionary *WriteMovie(AVAssetExportSession *session, NSDictionary *inp
     if (Stopped(input, job, until, error)) { [session cancelExport]; return nil; }
   }
   if (session.status != AVAssetExportSessionStatusCompleted)
-    return ShatterFail(error, @"failed", @"Apple could not export this video. Check the tracks and free disk space.");
+    return input[@"paths"] ? ShatterFail(error, @"refused", @"Apple could not keep these samples together. Check disk space or omit --lossless.") :
+        ShatterFail(error, @"failed", @"Apple could not export this video. Check the tracks and free disk space.");
   return @{};
 }
 
@@ -447,6 +448,99 @@ static BOOL SimpleCutTrack(AVAssetTrack *track) {
   return YES;
 }
 
+static BOOL CopyContainer(NSArray<AVAssetTrack *> *tracks, AVFileType type, ShatterError error) {
+  if ([type isEqual:AVFileTypeQuickTimeMovie]) return YES;
+  for (AVAssetTrack *track in tracks) {
+    for (id entry in track.formatDescriptions) {
+      FourCharCode codec = CMFormatDescriptionGetMediaSubType((__bridge CMFormatDescriptionRef)entry);
+      if (codec == kCMVideoCodecType_AppleProRes422 || codec == kCMVideoCodecType_AppleProRes422HQ ||
+          codec == kCMVideoCodecType_AppleProRes422LT || codec == kCMVideoCodecType_AppleProRes422Proxy ||
+          codec == kCMVideoCodecType_AppleProRes4444 || codec == kCMVideoCodecType_AppleProRes4444XQ) {
+        ShatterFail(error, @"refused", @"Use MOV to keep the original ProRes samples.");
+        return NO;
+      }
+      if (codec == kAudioFormatLinearPCM) {
+        ShatterFail(error, @"refused", @"Use MOV to keep uncompressed audio.");
+        return NO;
+      }
+    }
+  }
+  return YES;
+}
+
+static NSDictionary *JoinPackets(NSDictionary *input, ShatterError error) {
+  AVFileType type = [[input[@"out"] pathExtension].lowercaseString isEqual:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
+  AVMutableComposition *composition = [AVMutableComposition composition];
+  NSMutableArray<AVMutableCompositionTrack *> *destinations = [NSMutableArray array];
+  NSMutableArray *sources = [NSMutableArray array];
+  NSArray<AVAssetTrack *> *first = nil;
+  CMTime at = kCMTimeZero;
+  double until = VideoClock() + 120;
+  double frames = 0;
+  uint64_t bytes = 0;
+  for (NSString *path in input[@"paths"]) @autoreleasepool {
+    if (Stopped(input, nil, until, error)) return nil;
+    AVURLAsset *movie = ShatterReadMovie(@{@"path":path}, error);
+    if (!movie) return nil;
+    [sources addObject:movie];
+    NSNumber *size = nil;
+    if (![movie.URL getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || (bytes += size.unsignedLongLongValue) > 32ULL * 1024 * 1024 * 1024)
+      return ShatterFail(error, @"refused", @"Choose clips totaling at most 32 GiB.");
+    NSMutableArray<AVAssetTrack *> *tracks = [NSMutableArray array];
+    for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:AVMediaTypeVideo]) [tracks addObject:track];
+    if (tracks.count != 1) return ShatterFail(error, @"refused", @"A lossless join needs one video track per clip.");
+    for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:AVMediaTypeAudio]) [tracks addObject:track];
+    if (!CopyContainer(tracks,type,error)) return nil;
+    if (first && first.count != tracks.count)
+      return ShatterFail(error, @"refused", @"A lossless join needs the same number of audio tracks in each clip.");
+    if (!first) first = tracks;
+    CMTime end = CMTimeAdd(at, movie.duration);
+    frames += ceil(CMTimeGetSeconds(movie.duration) * tracks.firstObject.nominalFrameRate);
+    if (!ShatterMovieRate(CMTimeGetSeconds(end), 0) || frames > ShatterFrameLimit)
+      return ShatterFail(error, @"refused", @"Keep the joined video within 24 hours and 10 million frames.");
+    for (NSUInteger i = 0; i < tracks.count; ++i) {
+      AVAssetTrack *track = tracks[i], *reference = first[i];
+      if (!SimpleCutTrack(track) || track.formatDescriptions.count != 1)
+        return ShatterFail(error, @"refused", @"A retimed track or a format change needs a rendered join.");
+      if (!i && (!CGSizeEqualToSize(track.naturalSize,reference.naturalSize) ||
+                 !CGAffineTransformEqualToTransform(track.preferredTransform,reference.preferredTransform)))
+        return ShatterFail(error, @"refused", @"A lossless join needs matching dimensions and rotation.");
+      if (!CMFormatDescriptionEqual((__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject,
+                                    (__bridge CMFormatDescriptionRef)reference.formatDescriptions.firstObject))
+        return ShatterFail(error, @"refused", i ? @"A lossless join needs matching audio formats." :
+            @"A lossless join needs matching video codecs and encoder settings.");
+      if (i == destinations.count) {
+        AVMutableCompositionTrack *dest = [composition addMutableTrackWithMediaType:track.mediaType preferredTrackID:kCMPersistentTrackID_Invalid];
+        if (!dest) return ShatterFail(error, @"refused", @"Apple could not prepare a track for this join.");
+        dest.preferredTransform = track.preferredTransform;
+        [destinations addObject:dest];
+      }
+      CMTimeRange range = CMTimeRangeGetIntersection(CMTimeRangeMake(kCMTimeZero,movie.duration),track.timeRange);
+      NSError *cause = nil;
+      if (!CMTIMERANGE_IS_VALID(range) || CMTIMERANGE_IS_EMPTY(range) ||
+          ![destinations[i] insertTimeRange:range ofTrack:track atTime:CMTimeAdd(at,range.start) error:&cause])
+        return ShatterFail(error, @"refused", @"Apple cannot join these tracks without encoding them.");
+    }
+    at = end;
+  }
+  AVAssetExportSession *session = [AVAssetExportSession exportSessionWithAsset:composition presetName:AVAssetExportPresetPassthrough];
+  if (![session.supportedFileTypes containsObject:type])
+    return ShatterFail(error, @"refused", @"The selected container cannot keep all tracks. Try MOV.");
+  session.outputURL = [NSURL fileURLWithPath:input[@"out"]];
+  session.outputFileType = type;
+  BOOL dry = [input[@"dry"] boolValue];
+  if (!WriteMovie(session,input,nil,until,error)) return nil;
+  if (!dry) {
+    AVURLAsset *result = ShatterReadMovie(@{@"path":input[@"out"]}, error);
+    if (!result) return nil;
+    if (AudioCount(result) != first.count - 1 || fabs(CMTimeGetSeconds(CMTimeSubtract(result.duration,at))) > .002)
+      return ShatterFail(error, @"refused", @"This join would change the duration or lose an audio track.");
+    at = result.duration;
+  }
+  return @{@"dry":@(dry),@"changed":@((BOOL)!dry),@"lossless":@YES,@"clips":@(sources.count),
+           @"duration":@(CMTimeGetSeconds(at)),@"audio_tracks":@(first.count-1)};
+}
+
 static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
   AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
@@ -482,6 +576,7 @@ static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
   if (!CMTIME_IS_NUMERIC(end)) return nil;
   AVFileType type = [[input[@"out"] pathExtension].lowercaseString isEqual:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
   BOOL dry = [input[@"dry"] boolValue];
+  if (!CopyContainer(tracks,type,error)) return nil;
   if (!dry) {
     if (!CopyCut(movie, tracks, type, start, end, input, until, error)) return nil;
     AVURLAsset *output = ShatterReadMovie(@{@"path":input[@"out"]}, error);
@@ -766,6 +861,7 @@ static NSDictionary *Tags(NSDictionary *input, ShatterError error) {
 
 void ShatterOpenCut(void) {
   jobs = [NSMutableDictionary dictionary];
+  ShatterRegister(@"cut.join", ^NSDictionary *(NSDictionary *input, ShatterError error) { return JoinPackets(input,error); });
   ShatterRegister(@"video.keyframes", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Cut(input, YES, error); });
   ShatterRegister(@"video.cut", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Cut(input, NO, error); });
   ShatterRegister(@"cut.convert", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Convert(input, error); });

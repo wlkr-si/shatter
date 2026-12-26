@@ -55,8 +55,11 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
 }
 
 pub fn join_video(request: str, client: i32) -> str needs { World } {
+    if shatter.flag(request,"lossless") {
+        return try { join_packets(request,client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    }
     let gif = std.text.lower(shatter.text(request, "out")).ends_with(".gif")
-    let allowed: Vec<str> = if gif { ["paths", "out", "width", "height", "delay_ms", "plays"] } else { ["paths", "out", "width", "height", "still"] }
+    let allowed: Vec<str> = if gif { ["paths", "out", "width", "height", "delay_ms", "plays"] } else { ["paths", "out", "width", "height", "still", "lossless"] }
     let issue = media_options(request, allowed)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let files = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []

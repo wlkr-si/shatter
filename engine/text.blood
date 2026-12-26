@@ -210,7 +210,14 @@ priv fn words_corrected(id: str, stamp: str) -> str needs { World } fails { std.
 priv fn words_conflict() -> str { shatter.refuse("conflict", "The picture or reading changed. Open Words again.") }
 
 priv fn link_preview(url: str) -> str needs { World } {
-    shatter.native.call("link.open", "{\"url\":${shatter.quote(url)},\"preview\":true}")
+    let checked = shatter.native.call("link.open", "{\"url\":${shatter.quote(url)},\"preview\":true}")
+    let exact = shatter.text(checked, "url")
+    if exact.is_empty() { return checked }
+    let start: u64 = if std.text.ascii_lower_str(exact).starts_with("https://") { 8 } else { 7 }
+    let rest = exact[start..]
+    let end = std.num.min(rest.find("/") ?? rest.len(), std.num.min(rest.find("?") ?? rest.len(), rest.find("#") ?? rest.len()))
+    if rest[..end].contains("%") { return shatter.refuse("refused", "Use a host name without percent escapes.") }
+    checked
 }
 
 priv fn decoded_codes(input: str) -> str needs { World } {
@@ -223,7 +230,7 @@ priv fn decoded_codes(input: str) -> str needs { World } {
         let value = shatter.text(code, "text")
         if value.len() > 8192 || !std.text.ascii_lower_str(value).starts_with("http") { items.push(code); continue }
         let url = shatter.text(link_preview(value), "url")
-        items.push(if url.is_empty() { code.clone() } else { shatter.put_text(code, "url", url) })
+        items.push(if url.is_empty() || url.len() > 8192 { code.clone() } else { shatter.put_text(code, "url", url) })
     }
     shatter.put(raw, "codes", "[${std.text.join(items,",")}]")
 }

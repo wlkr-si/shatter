@@ -599,6 +599,8 @@ priv fn share_folder(req: str) -> str needs { World } fails { std.sys.IoError } 
         let path = std.path.join(root, name)
         let info = std.sys.Fs.lstat(path)?
         if !(info.kind is .File) { return shatter.refuse("conflict", "The folder changed. Check the files again.") }
+        let shown = visible_path(path, true) catch { HeldBack { reply } => return reply }
+        if shown != path { return shatter.refuse("refused", "Send an edited capture by its ID.") }
         let input = "{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(path)},\"dry\":true}"
         let check = uploader_request(input)
         if share_problem(check) { return check }

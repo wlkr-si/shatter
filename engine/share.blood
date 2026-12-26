@@ -11,6 +11,7 @@ priv struct ShareContext {
     pub response: bool = false
     pub deletion: bool = false
     pub stamp: u64 = 0
+    pub private: Vec<str> = []
 }
 
 priv fn expand_dates(raw: str, stamp: u64) -> str {
@@ -380,13 +381,20 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
             for i in 0..keys.len() { query = shatter.put(query, keys[i], std.json.encode(values[i])) }
         }
     }
-    let args = "{\"url\":${shatter.quote(url)},\"method\":${shatter.quote(spec.method)},\"timeout\":$timeout,\"id\":${shatter.quote(transfer)},\"headers\":$headers,\"parameters\":$query,\"fields\":$fields,\"body\":${shatter.quote(spec.body)},\"fileField\":${shatter.quote(spec.file_field)},\"filename\":${shatter.quote(context.filename)},\"file\":${shatter.quote(file)},\"data\":${shatter.quote(data)}}"
+    let secrets: Vec<str> = []
+    let answers = context.answers.clone()
+    for name in context.private {
+        let given = shatter.field(context.answers, name).as_str() ?? context.prompt
+        if !given.is_empty() { secrets.push(given.clone()) }
+        answers = shatter.put_text(answers, name, "[redacted]")
+    }
+    let args = "{\"private\":${std.json.encode(secrets)},\"url\":${shatter.quote(url)},\"method\":${shatter.quote(spec.method)},\"timeout\":$timeout,\"id\":${shatter.quote(transfer)},\"headers\":$headers,\"parameters\":$query,\"fields\":$fields,\"body\":${shatter.quote(spec.body)},\"fileField\":${shatter.quote(spec.file_field)},\"filename\":${shatter.quote(context.filename)},\"file\":${shatter.quote(file)},\"data\":${shatter.quote(data)}}"
     let result = shatter.native.call("net.send", args)
     if share_problem(result) { return result }
     let status = shatter.field(result, "status").as_u64() ?? 0
     let response = ShareContext {
         input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
-        names: context.names.clone(), answers: context.answers.clone(), prompt: context.prompt.clone(), reply: result.clone(), response: true, stamp: context.stamp,
+        names: context.names.clone(), answers: answers.clone(), prompt: context.prompt.clone(), reply: result.clone(), response: true, stamp: context.stamp,
     }
     if status < 200 || status >= 300 {
         let reason = if spec.error.is_empty() { "" } else { share_template(spec.error, spec, response) ?? "" }
@@ -430,7 +438,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     }
     let private_response = ShareContext {
         input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
-        names: context.names.clone(), answers: context.answers.clone(), prompt: context.prompt.clone(), reply: result.clone(), response: true, deletion: true, stamp: context.stamp,
+        names: context.names.clone(), answers: answers.clone(), prompt: context.prompt.clone(), reply: result.clone(), response: true, deletion: true, stamp: context.stamp,
     }
     let deletion = share_template(spec.deletion, spec, private_response) catch {
         shatter.SxcuError { .. } => { warnings.push("The deletion link expression failed."); "" },
@@ -533,7 +541,8 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         let value = shatter.field(context.answers,input.name)
         if input.choices.is_empty() {
             if !value.is_null() && !value.is_str() { return shatter.refuse("usage","Give a text answer.") }
-            if value.is_null() && input.initial.is_empty() && context.prompt.is_empty() {
+            if input.private { context.private.push(input.name.clone()) }
+            if value.is_null() && !input.optional && context.prompt.is_empty() {
                 return shatter.refuse("usage","Supply the named input ${shatter.quote(input.name)} with --answers-stdin.")
             }
         } else if option_count(context.answers,input.name,context.choice) >= input.choices.len() {
@@ -783,6 +792,8 @@ priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { 
         if !share_id_valid(fallback) || fallback == id { return shatter.refuse("usage", "Choose a different fallback uploader.") }
         let check = share_run(fallback, shatter.put(input, "dry", "true"), stored)?
         if share_problem(check) { return check }
+        let shared = shared_answer(original, secondary, input) catch { shatter.SxcuError { .. } => return shatter.refuse("usage", "Check the uploader prompts.") }
+        if !shared.is_empty() { return shatter.refuse("refused", "Both uploaders ask for ${shatter.quote(shared)}. Send to the fallback separately, so one answer does not reach both hosts.") }
     }
     let dry = shatter.flag(input, "dry")
     let attempts: u64 = 0
@@ -805,7 +816,7 @@ priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { 
         if !offline && !shatter.flag(result, "rejected") { break }
         if shatter.flag(input,"pre_copy") && !shatter.flag(result,"retracted") { input = shatter.put(input,"pre_copy","false") }
         if attempts <= retries && (offline || option_count(result, "status", 0) == 429) {
-            std.time.sleep(std.time.millis(wait))
+            if !retry_wait(shatter.text(input, "transfer"), wait) { return shatter.put(shatter.refuse("refused", "The upload was canceled before the next attempt."), "attempts", "$attempts") }
             wait *= 2
         } else if target == id && !fallback.is_empty() {
             target = fallback.clone()
@@ -821,6 +832,45 @@ priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { 
     shatter.put(result, "attempts", "$attempts")
 }
 
+priv fn text_inputs(raw: str) -> Vec<shatter.UploadInput> fails { shatter.SxcuError } {
+    let found: Vec<shatter.UploadInput> = []
+    if !shatter.text(raw, "Storage").is_empty() { return found }
+    let names: Map<str,str> = Map.new()
+    for input in shatter.uploader_inputs(shatter.sxcu_read(raw)?, mut names)? {
+        if input.choices.is_empty() { found.push(input.clone()) }
+    }
+    found
+}
+
+priv fn shared_answer(first: str, second: str, request: str) -> str fails { shatter.SxcuError } {
+    let answers = std.json.encode(shatter.field(request, "answers"))
+    let one = !shatter.text(request, "value_path").is_empty()
+    let before = text_inputs(first)?
+    for input in text_inputs(second)? {
+        let named = !shatter.field(answers, input.name).is_null()
+        for other in before {
+            if !(if named { input.name == other.name } else { one }) { continue }
+            if input.private || other.private || input.label != input.name { return input.name.clone() }
+        }
+    }
+    ""
+}
+
+priv fn retry_wait(id: str, wait: i64) -> bool needs { World } {
+    let tag = "{\"id\":${shatter.quote(id)},\"total\":0,\"waiting\":true}"
+    if id.is_empty() || share_problem(shatter.native.call("secret.sftp-start", tag)) {
+        std.time.sleep(std.time.millis(wait))
+        return true
+    }
+    defer { let _ = shatter.native.call("secret.sftp-end", tag) }
+    let until = std.sys.Clock.now() + wait.to_u64() * 1_000_000
+    while std.sys.Clock.now() < until {
+        std.time.sleep(std.time.millis(25))
+        if shatter.flag(shatter.native.call("net.status", tag), "cancelled") { return false }
+    }
+    true
+}
+
 priv fn share_tree(req: str, disconnected: || -> bool) -> str needs { World } {
     try { send_tree(req, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
@@ -834,6 +884,7 @@ priv fn send_tree(req: str, disconnected: || -> bool) -> str needs { World } fai
     if share_problem(listing) { return listing }
     let items = shatter.field(listing, "items")
     if items.len() == 0 || items.len() > 100 { return shatter.refuse("usage", "Choose a folder of 1 to 100 visible regular files.") }
+    if (shatter.field(listing, "bytes").as_u64() ?? std.u64.MAX) > 2_147_483_648 { return shatter.refuse("refused", "Choose a folder of up to 2 GiB.") }
     let given = shatter.text(req, "uploader")
     let default_id = active_uploader()
     let until = std.sys.Clock.now() + 110_000_000_000
@@ -847,11 +898,13 @@ priv fn send_tree(req: str, disconnected: || -> bool) -> str needs { World } fai
         let parts = name.split(".")
         let id = if given.is_empty() { upload_route(parts[parts.len()-1], default_id) } else { shatter.text(req, "uploader") }
         if !share_id_valid(id) { return shatter.refuse("usage", "Choose an uploader or configure a route for each extension.") }
+        let shown = visible_path(path, true) catch { HeldBack { reply } => return reply }
+        if shown != path { return shatter.refuse("refused", "Send an edited capture by its ID.") }
         let check = shatter.native.call("net.snapshot", shatter.put_text("{}", "path", path))
         if share_problem(check) { return check }
         stats.push(std.sys.Fs.lstat(path)?)
         let input = "{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(path)},\"dry\":true}"
-        for key in ["retries","fallback","timeout","answers"] {
+        for key in ["retries","fallback","timeout","answers","choice","value_path"] {
             let value = shatter.field(req, key)
             if !value.is_null() { input = shatter.put(input, key, value.encode()) }
         }
@@ -873,7 +926,7 @@ priv fn send_tree(req: str, disconnected: || -> bool) -> str needs { World } fai
         let parts = path.split("/")
         let copy = "$stage/${parts[parts.len()-1]}"
         let id = shatter.text(plan[i], "id")
-        let result = shatter.native.call("net.snapshot", shatter.put_text(shatter.put_text("{}", "path", path), "out", copy))
+        let result = shatter.native.call("net.snapshot", shatter.put(shatter.put_text(shatter.put_text("{}", "path", path), "out", copy), "size", "${stats[i].len}"))
         if (try std.sys.Fs.lstat(path)) != .Ok(stats[i]) || disconnected() { result = shatter.refuse("conflict", "The file changed or the caller left.") }
         for target in [id.clone(), shatter.text(plan[i], "fallback")] {
             if !target.is_empty() && (try read_json(profile(target))) != .Ok(specs.get(target) ?? "") {

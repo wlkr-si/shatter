@@ -17,6 +17,10 @@ Tried on 2026-12-25 against a signed development build in its own home, with mad
 | A backup with a huge thumbnail | Accepted | Refused above 4096 pixels a side |
 | A sandboxed app calling a Shatter service with a path it cannot read | Nothing asked the person first | The four services are marked `NSRestricted`, so macOS asks before a sandboxed app can use one |
 | An agent with MCP and no shell approving its own workflow | It could run any program as the person | `workflow.allow` is refused over MCP. The window and the command still offer it |
+| An agent with MCP pressing Allow in the window for the person | The window sent the approval as if the person had pressed it | Requests from MCP cannot press Allow this version or Open, or click while either is showing. MCP also refuses `front` on shares |
+| A password typed into an uploader prompt | A host could echo it into the receipt, and a fallback with the same prompt received it | Prompts named like a credential are masked in the window, left out of replies and receipts, and never sent to two hosts |
+| A folder upload over a copied capture folder | The original under the edit was sent | Refused |
+| An uploader template with 250,000 separators | Ten seconds of processor time | 0.08 seconds |
 | Words from a picture, title, code or server that read like instructions | Nothing marked them | These replies start with `outside`, MCP says the same in its instructions and tool description, and so does the skill |
 | A window title with 400 letters, a leading dot or dash, or control characters in a `%t` name | Saving was refused, so a page could block it | Cleaned and shortened |
 | A web page calling the development mock host | Any page could send it requests | Requests with an `Origin` or another `Host` get 403 |

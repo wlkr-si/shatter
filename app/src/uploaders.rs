@@ -161,8 +161,7 @@ impl Window {
         self.run(
             move || ask(json!({"ask":"uploader.inputs","id":profile})),
             move |s, v| {
-                s.uploaders.prompts =
-                    rows(&v, "items").into_iter().map(|item| Prompt { edit: TextEdit::new(field(&item, "initial")), choice: 0, item }).collect();
+                s.uploaders.prompts = rows(&v, "items").into_iter().map(Prompt::new).collect();
                 s.uploaders.test = test.then(|| (id, TextEdit::new("")));
                 s.uploaders.confirm = !test;
             },
@@ -513,6 +512,14 @@ struct Prompt {
     choice: usize,
 }
 
+impl Prompt {
+    fn new(item: Value) -> Self {
+        let edit = TextEdit::new(field(&item, "initial"));
+        let edit = if item["private"] == true { edit.secure() } else { edit };
+        Self { item, edit, choice: 0 }
+    }
+}
+
 impl Uploaders {
     fn destination(&self, entry: &Value) -> &str {
         if field(entry, "kind") == "video" { &self.movie } else { &self.picture }
@@ -520,6 +527,9 @@ impl Uploaders {
     fn answers(&self) -> Value {
         let mut answers = json!({});
         for prompt in &self.prompts {
+            if prompt.item["optional"] == true && prompt.edit.text.is_empty() && field(&prompt.item, "initial").is_empty() {
+                continue;
+            }
             answers[field(&prompt.item, "name")] =
                 if rows(&prompt.item, "choices").is_empty() { json!(prompt.edit.text) } else { json!(prompt.choice) };
         }

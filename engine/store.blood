@@ -301,7 +301,7 @@ priv fn http_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
                 _ => "failed",
             }
             let refusal = shatter.refuse(code, "Storage returned HTTP $status for $method.")
-            if method != "PUT" || !(status == 408 || status == 502 || status == 504) { return refusal }
+            if method != "PUT" || !(status == 408 || status == 500 || status == 502 || status == 504) { return refusal }
             return shatter.put(shatter.put(shatter.put(refusal, "unconfirmed", "true"), "stamp", shatter.quote(shatter.text(reply, "stamp"))), "expires", std.json.encode(shatter.field(reply, "expires")))
         }
         if final { return reply }

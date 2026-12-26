@@ -267,7 +267,20 @@ priv fn chord(text: str) -> str fails { WindowError } {
     out
 }
 
-priv fn act(door: str, step: Step) needs { World } fails { WindowError } {
+priv fn leave_to_person(door: str, step: Step) needs { World } fails { WindowError } {
+    let held: Vec<str> = ["confirm-allow", "after-open"]
+    let s = screen(door)?
+    if !s.parts.any({ p => held.contains(p.key) }) { return }
+    match step {
+        .Show { .. } | .Scroll { .. } | .Wait { .. } | .Type { .. } => return,
+        .Press { target } => if !held.contains(s.seek(target)?.key) { return },
+        _ => {}
+    }
+    fail WindowError { why: "Ask the person to make this choice in the Shatter window.", code: "refused" }
+}
+
+priv fn act(door: str, step: Step, agent: bool = false) needs { World } fails { WindowError } {
+    if agent { leave_to_person(door, step)? }
     match step {
         .Pointer { event } => input(door, event)?,
         .Show { page } => press(door, "tab-${page_named(page)?}")?,
@@ -471,6 +484,7 @@ priv struct Shoot {
     steps: Vec<str>
     tree: bool
     replace: bool
+    agent: bool
 }
 
 priv fn actions(shot: Shoot) -> Vec<Step> fails { WindowError } {
@@ -506,7 +520,7 @@ priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs {
         std.time.sleep(std.time.millis(10))
     }
     settle(door)
-    for step in steps { act(door, step)? }
+    for step in steps { act(door, step, shot.agent)? }
     let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { snap(door, shot.path)? }
     (picture, if shot.tree { seen(door)? } else { "" })
 }
@@ -600,7 +614,7 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
                 return shatter.refuse("usage", "Give a size like 1120x760 (minimum 720x500) and a scale from 0.5 to 4, up to 32 megapixels.")
             }
             let steps = std.json.decode<Vec<str>>(std.json.encode(shatter.field(request, "steps"))) ?? []
-            let shot = Shoot { path, page, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace }
+            let shot = Shoot { path, page, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace, agent: shatter.flag(request, "agent") }
             let actions = actions(shot)?
             if dry { return unchanged }
             let (pic, outline) = offscreen(shot, actions)?
@@ -614,7 +628,7 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
             let action = name[7..name.len()]
             let step = Step.read("$action $value")?
             if dry { return unchanged }
-            act(door, step)?
+            act(door, step, shatter.flag(request, "agent"))?
             let now = look_at_window()
             now.changed = action != "wait"
             std.json.encode(now)

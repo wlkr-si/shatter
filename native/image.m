@@ -1012,7 +1012,7 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
         return ShatterFail(error, @"failed", @"Could not attach the picture as a file.");
       }
     }
-    [board clearContents];
+    NSInteger change = [board clearContents];
     if (![board writeObjects:@[item]]) {
       if (file) [files removeItemAtURL:file error:nil];
       return ShatterFail(error, @"busy", @"The clipboard changed. Try copying again.");
@@ -1024,7 +1024,7 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
         if ([[NSUUID alloc] initWithUUIDString:[base substringFromIndex:8]]) unlink(old.fileSystemRepresentation);
       }
     }
-    return @{@"changed": @YES, @"kind": png ? @"image" : @"text", @"change": @(board.changeCount)};
+    return @{@"changed": @YES, @"kind": png ? @"image" : @"text", @"change": @(change)};
   }
 }
 

@@ -33,7 +33,12 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str 
             if op == "workflow.allow" {
                 return rpc_error(id, -32602, "Ask the person to review and allow this workflow in the Shatter window or a terminal. It can run programs or send files.")
             }
-            ask_client(args.encode(), cancelled, true)
+            if (op == "uploader.test" || op.starts_with("share")) && shatter.flag(args.encode(), "front") {
+                return rpc_error(id, -32602, "Ask the person to open the link. Return its address instead.")
+            }
+            let request = args.encode()
+            if op == "shot" || op.starts_with("window.") { request = shatter.put(request, "agent", "true") }
+            ask_client(request, cancelled, true)
         }
         _ => return rpc_error(id, -32602, "Use a tool from tools/list."),
     }

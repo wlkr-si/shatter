@@ -198,10 +198,10 @@ static BOOL CredentialKey(NSString *key) {
   NSString *name = [[key.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]
     componentsJoinedByString:@""];
   for (NSString *hint in @[@"authorization", @"apikey", @"token", @"secret", @"password", @"passwd", @"credential",
-                            @"cookie", @"signature", @"session", @"webhook", @"accesskey", @"privatekey"]) {
+                            @"cookie", @"signature", @"session", @"webhook", @"accesskey", @"privatekey", @"passphrase", @"passcode"]) {
     if ([name containsString:hint]) return YES;
   }
-  return NO;
+  return [@[@"pass", @"auth", @"pin", @"pwd"] containsObject:name];
 }
 
 BOOL ShatterCredentialValue(NSString *value) {
@@ -271,9 +271,14 @@ static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar sto
         } else if (delimiter == ':' && [calls containsObject:name]) {
           NSMutableString *call = [NSMutableString stringWithString:[value substringWithRange:NSMakeRange(at, next - at + 1)]];
           next++;
+          BOOL label = [name isEqual:@"inputbox"] || [name isEqual:@"prompt"];
+          BOOL guard = protect || [name isEqual:@"base64"];
           while (next < value.length) {
-            NSString *arg = SealTemplate(value, &next, end, protect || [name isEqual:@"base64"], seals, depth + 1, error);
+            NSUInteger from = next;
+            NSString *arg = SealTemplate(value, &next, end, guard && !label, seals, depth + 1, error);
             if (!arg) return nil;
+            if (label && CredentialKey([value substringWithRange:NSMakeRange(from, next - from)])) guard = YES;
+            label = NO;
             [call appendString:arg];
             if (next == value.length) break;
             unichar separator = [value characterAtIndex:next++];
@@ -839,6 +844,14 @@ static NSDictionary *Send(NSDictionary *input, ShatterError error) {
   NSString *contentType = nil;
   NSData *body = RequestBody(input, fields, &contentType, used, resolvedOrigin, error);
   if (!body) return nil;
+  for (id entry in input[@"private"]) {
+    NSString *answer = String(entry);
+    if (answer.length >= 4) {
+      [used addObject:answer];
+      [used addObject:PercentEncode(answer) ?: answer];
+    }
+    Remember(used, answer ?: @"");
+  }
   if (body.length && [method isEqual:@"GET"]) return Reject(error, @"usage", @"GET uploads require a body-free configuration.");
   if (body.length > MaxUpload) return Reject(error, @"refused", @"The upload body exceeds 128 MB.");
   double seconds = [input[@"timeout"] isKindOfClass:NSNumber.class] ? [input[@"timeout"] doubleValue] : 30;
@@ -1053,6 +1066,7 @@ void ShatterOpenNet(void) {
     NSString *identifier = String(input[@"id"]);
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
     NSProgress *pipe = [NSProgress discreteProgressWithTotalUnitCount:[input[@"total"] longLongValue]];
+    if ([input[@"waiting"] isEqual:@YES]) pipe.kind = @"waiting";
     [TransferLock lock];
     BOOL busy = TransferBusy(identifier);
     if (!busy) Pipes[identifier] = pipe;
@@ -1077,7 +1091,8 @@ void ShatterOpenNet(void) {
   ShatterRegister(@"net.snapshot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     int source = open([String(input[@"path"]) fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC);
     struct stat info;
-    BOOL ok = source >= 0 && !fstat(source, &info) && S_ISREG(info.st_mode) && info.st_nlink == 1;
+    BOOL ok = source >= 0 && !fstat(source, &info) && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
+      (!input[@"size"] || info.st_size == [input[@"size"] longLongValue]);
     if (ok && input[@"out"]) {
       int output = open([String(input[@"out"]) fileSystemRepresentation], O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
       ok = output >= 0 && !fcopyfile(source, output, NULL, COPYFILE_DATA);
@@ -1117,6 +1132,7 @@ void ShatterOpenNet(void) {
     NSURLSessionTask *task = Transfers[identifier];
     NSProgress *pipe = Pipes[identifier];
     [TransferLock unlock];
+    if (pipe.kind) return @{@"id":identifier, @"waiting":@YES, @"cancelled":@(pipe.cancelled)};
     if (pipe) return @{@"id":identifier, @"storage":@"sftp", @"total":@(pipe.totalUnitCount), @"cancelled":@(pipe.cancelled)};
     if (!task) return Reject(error, @"not-found", @"No transfer is running with this ID.");
     return @{@"id": identifier, @"sent": @(task.countOfBytesSent), @"total": @(task.countOfBytesExpectedToSend),

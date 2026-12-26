@@ -65,6 +65,10 @@ priv fn recognize_text(request: str) -> str needs { World } {
         try { words_corrected(id, stamp)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
     }
     if !shatter.text(saved, "code").is_empty() { return saved }
+    if !saved.is_empty() && shatter.text(saved, "word_options") != word_options(query) {
+        saved = words_view(shatter.put_text(source, "ask", "text.view"))
+        if !shatter.text(saved, "error").is_empty() { return saved }
+    }
     let raw = if saved.is_empty() { shatter.native.call("text.read", shatter.put(query, "accurate", "$accurate")) } else { saved.clone() }
     if !shatter.text(raw, "error").is_empty() { return raw }
     let matched = "{}"
@@ -78,10 +82,18 @@ priv fn recognize_text(request: str) -> str needs { World } {
                 matched = shatter.text_boxes(raw, on.encode())
                 if !shatter.text(matched, "error").is_empty() { return matched }
             }
-            if shatter.field(matched, "boxes").len() == 0 { return shatter.text_miss(raw, shatter.text(on.encode(), "text")) }
+            if shatter.field(matched, "boxes").len() == 0 {
+                let miss = shatter.text_miss(raw, shatter.text(on.encode(), "text"))
+                if !dir.is_empty() && words_stamp(dir) != stamp { return words_conflict() }
+                return miss
+            }
         }
     }
-    let page = shatter.reading_order(raw, prose && identity.is_empty())
+    let page = if saved.is_empty() || prose { shatter.reading_order(raw, prose && identity.is_empty()) }
+        else {
+            let .Ok(reading) = try std.json.decode<shatter.Reading>(saved) else { return words_conflict() }
+            std.json.encode(reading)
+        }
     if !shatter.text(page, "error").is_empty() { return page }
     let result = if shatter.flag(request, "plain") {
         let source = std.json.Value.parse(page) ?? .Null
@@ -105,11 +117,11 @@ priv fn recognize_text(request: str) -> str needs { World } {
         result = shatter.put_text(result, "text", shatter.text(shatter.reading_order(raw, true), "text"))
     }
     if id.is_empty() { return result }
-    if !dir.is_empty() && words_stamp(dir) != stamp { return words_conflict() }
     let changed = false
     if !identity.is_empty() && saved.is_empty() {
         changed = try { keep_reading(input, identity, page)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
     }
+    if !dir.is_empty() && words_stamp(dir) != stamp { return words_conflict() }
     result = shatter.put(result, "edited", shatter.field(input, "edited").encode())
     if shatter.flag(input, "redacted") { result = shatter.put(result, "redacted", "true") }
     shatter.put(shatter.put(result, "id", shatter.quote(id)), "changed", "$changed")
@@ -122,9 +134,13 @@ pub fn png_destination(out: str) -> str needs { std.sys.Fs } {
 
 pub fn codes(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "codes.read" {
-        let input = picture_request(request)
+        let owner = word_capture(request)
+        let dir = "${home()}/captures/$owner"
+        let stamp = if owner.is_empty() { "" } else { words_stamp(dir) }
+        let input = picture_request(if owner.is_empty() { request.clone() } else { shatter.put_text(request, "id", owner) })
         if !shatter.text(input, "error").is_empty() { return input }
         let result = decoded_codes(input)
+        if !owner.is_empty() && (stamp.is_empty() || stamp != words_stamp(dir)) { return words_conflict() }
         if shatter.flag(input, "edited") { return shatter.put(result, "edited", "true") }
         return result
     }
@@ -205,14 +221,18 @@ priv fn decoded_codes(input: str) -> str needs { World } {
     for i in 0..codes.len() {
         let code = (codes.at(i) ?? .Null).encode()
         let value = shatter.text(code, "text")
-        if value.is_empty() { items.push(code); continue }
+        if value.len() > 8192 || !std.text.ascii_lower_str(value).starts_with("http") { items.push(code); continue }
         let url = shatter.text(link_preview(value), "url")
         items.push(if url.is_empty() { code.clone() } else { shatter.put_text(code, "url", url) })
     }
     shatter.put(raw, "codes", "[${std.text.join(items,",")}]")
 }
 
-priv struct WordRevision { dir: str, stamp: str }
+priv fn word_options(query: str) -> str {
+    "2:${shatter.field(query,"languages").encode()}:${shatter.field(query,"scale").encode()}"
+}
+
+priv struct WordRevision { dir: str, stamp: str, token: str }
 
 priv fn keep_word_page(revision: WordRevision, page: str, request: str) -> str needs { World } fails { std.sys.IoError } {
     let lock = state_lock()?
@@ -224,9 +244,11 @@ priv fn keep_word_page(revision: WordRevision, page: str, request: str) -> str n
     let prior = read_json(file) ?? ""
     let options = shatter.text(request, "word_options")
     let same_revision = shatter.text(prior, "indexed") == indexed
-    if same_revision && (shatter.flag(prior, "corrected") || (shatter.text(prior, "word_options") == options && shatter.field(prior, "lines").is_array())) {
+    if same_revision && shatter.text(prior, "word_options") == options && shatter.field(prior, "lines").is_array() {
         return shatter.put_text(prior, "reading", reading_identity(file))
     }
+    if same_revision && !shatter.text(prior, "word_options").is_empty() && revision.token != reading_identity(file) { return words_conflict() }
+    if page.is_empty() { return words_conflict() }
     if shatter.flag(request, "dry") { return page.clone() }
     let next = shatter.put_text(shatter.put_text(page, "indexed", indexed), "word_options", options)
     if next.len() > 8_380_000 { return shatter.refuse("refused", "Choose a picture with fewer words.") }
@@ -249,23 +271,23 @@ pub fn words_view(request: str) -> str needs { World } {
     if !id.is_empty() && stamp.is_empty() { return words_conflict() }
     let path = shatter.text(input, "path")
     let query = text_preferences(shatter.put(shatter.put(shatter.put(input, "list", "false"), "accurate", "true"), "parts", "true"))
-    let options = "${shatter.field(query,"languages").encode()}:${shatter.field(query,"scale").encode()}"
-    let page = if dir.is_empty() { "" } else {
-        let prior = read_json("$dir/text.json") ?? ""
-        if shatter.text(prior, "indexed") == (index_stamp(dir) ?? "") &&
-            (shatter.flag(prior, "corrected") || (shatter.text(prior, "word_options") == options && shatter.field(prior, "lines").is_array())) { prior } else { "" }
-    }
-    if page.is_empty() {
+    let options = word_options(query)
+    let token = if dir.is_empty() { "" } else { reading_identity("$dir/text.json") }
+    let prior = if token.is_empty() { "" } else { read_json("$dir/text.json") ?? "" }
+    let valid = !dir.is_empty() && shatter.text(prior, "indexed") == (index_stamp(dir) ?? "")
+    let page = ""
+    if !valid || shatter.text(prior, "word_options") != options || !shatter.field(prior, "lines").is_array() {
         let raw = shatter.native.call("text.read", query)
         if !shatter.text(raw, "code").is_empty() { return raw }
         page = shatter.reading_order(raw)
         if !shatter.text(page, "code").is_empty() { return page }
+        if valid && shatter.flag(prior, "corrected") { page = shatter.reread_words(page, prior) }
         let decoded = decoded_codes(input)
         if !shatter.text(decoded, "code").is_empty() { return decoded }
         page = shatter.put(page, "codes", shatter.field(decoded, "codes").encode())
     }
     if !dir.is_empty() {
-        page = try { keep_word_page(WordRevision { dir: dir.clone(), stamp: stamp.clone() }, page, shatter.put_text(request, "word_options", options))? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+        page = try { keep_word_page(WordRevision { dir: dir.clone(), stamp: stamp.clone(), token }, page, shatter.put_text(request, "word_options", options))? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
         if !shatter.text(page, "code").is_empty() { return page }
     }
     let public = shatter.put(page, "original_lines", "null")
@@ -309,22 +331,22 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
             if !start.is_null() || !end.is_null() || !picks.is_array() || picks.len() == 0 || picks.len() > count {
                 return shatter.refuse("usage", "Choose line numbers or one range from text view.")
             }
-            let selected: Vec<str> = []
+            let selected: Vec<u64> = []
             let previous: u64 = 0
             for i in 0..picks.len() {
                 let row = (picks.at(i) ?? .Null).as_u64() ?? 0
                 if row <= previous || row > count { return shatter.refuse("usage", "Give increasing line numbers from text view.") }
-                selected.push(words_line(page,row))
+                selected.push(row)
                 previous = row
             }
-            text = std.text.join(selected, "\n")
+            text = shatter.selected_words(page, selected)
         } else if !start.is_null() || !end.is_null() {
             let first = start.as_u64() ?? 0
             let last = if end.is_null() { first } else { end.as_u64() ?? 0 }
             if first < 1 || last < first || last > count { return shatter.refuse("usage", "Choose a line or a range from text view.") }
-            let lines: Vec<str> = []
-            for row in first..last + 1 { lines.push(words_line(page,row)) }
-            text = std.text.join(lines, "\n")
+            let lines: Vec<u64> = []
+            for row in first..last + 1 { lines.push(row) }
+            text = shatter.selected_words(page, lines)
         }
         if text.is_empty() { return shatter.refuse("not-found", "There are no words to copy.") }
         return words_clipboard(request, text)
@@ -332,7 +354,7 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
     let row = shatter.field(request, "line").as_u64() ?? 0
     let restore = shatter.field(request, "restore")
     let value = shatter.field(request, "text")
-    let replacement = (value.as_str() ?? "").trim()
+    let replacement = value.as_str() ?? ""
     if !restore.is_null() && !restore.is_bool() { return shatter.refuse("usage", "Set restore to true or false.") }
     let undo = restore.as_bool() ?? false
     if undo && !value.is_null() { return shatter.refuse("usage", "Choose a correction or restore the reading.") }
@@ -352,7 +374,7 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
     } else { .None }
     let corrected = shatter.correct_line(page, row, replacement, original)
     if !shatter.text(corrected, "code").is_empty() { return corrected }
-    let next = shatter.put_text(shatter.put(corrected, "corrected", "true"), "indexed", stamp)
+    let next = shatter.put_text(shatter.put_text(corrected, "word_options", shatter.text(page, "word_options")), "indexed", stamp)
     let next = shatter.put(next, "codes", shatter.field(page, "codes").encode())
     let prior = if before.is_null() { shatter.field(page, "lines").at(row - 1) ?? .Null } else { before.clone() }
     let saved = shatter.put(originals, line_key, if effective_restore { "null" } else { prior.encode() })

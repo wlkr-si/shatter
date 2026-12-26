@@ -23,7 +23,12 @@ pub fn picture(request: str) -> str needs { World } {
     if shatter.flag(request, "dry") && op.starts_with("clipboard.") {
         return r#"{"changed":false,"dry":true}"#
     }
+    if op == "clipboard.write" { return write_clipboard(request) }
     shatter.native.call(op, shatter.put(request, "exclusive", "true"))
+}
+
+priv fn write_clipboard(request: str) -> str needs { World } {
+    shatter.native.call("clipboard.write", shatter.put(request, "file_cache", shatter.quote("${home()}/run/clipboard")))
 }
 
 pub fn screen_query(request: str) -> str needs { World } {
@@ -209,7 +214,7 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
     }
     if copy {
         let board = shatter.quote(shatter.text(request, "pasteboard"))
-        let receipt = shatter.native.call("clipboard.write", "{\"path\":$original,\"pasteboard\":$board}")
+        let receipt = write_clipboard("{\"path\":$original,\"pasteboard\":$board}")
         if !shatter.text(receipt, "error").is_empty() { return receipt }
     }
     shatter.put(result, "copied", "$copy")

@@ -1,4 +1,5 @@
 #import "bridge.h"
+#import <CommonCrypto/CommonDigest.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -176,10 +177,56 @@ static NSPasteboard *Board(NSDictionary *input) {
   return NSPasteboard.generalPasteboard;
 }
 
+static NSURL *ClipboardFolder(NSString *root, NSPasteboard *board) {
+  NSData *name = [board.name dataUsingEncoding:NSUTF8StringEncoding];
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(name.bytes, (CC_LONG)name.length, digest);
+  NSMutableString *key = [NSMutableString stringWithCapacity:sizeof digest * 2];
+  for (size_t i = 0; i < sizeof digest; i++) [key appendFormat:@"%02x", digest[i]];
+  return [[NSURL fileURLWithPath:root isDirectory:YES] URLByAppendingPathComponent:key isDirectory:YES];
+}
+
+static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDictionary *input, NSError **error) {
+  NSPasteboard *board = Board(input);
+  NSString *root = input[@"file_cache"];
+  NSURL *folder = root.length ? ClipboardFolder(root, board) : nil;
+  NSFileManager *files = NSFileManager.defaultManager;
+  @synchronized (NSPasteboard.class) {
+    NSURL *file = nil;
+    if (folder && png) {
+      if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:error])
+        return nil;
+      NSString *name = [NSString stringWithFormat:@"Shatter-%@.png", NSUUID.UUID.UUIDString];
+      file = [folder URLByAppendingPathComponent:name isDirectory:NO];
+      if (![png writeToURL:file options:NSDataWritingAtomic error:error]) return nil;
+      if (![item setString:file.absoluteString forType:NSPasteboardTypeFileURL]) {
+        [files removeItemAtURL:file error:nil];
+        *error = ShatterRefusal(@"failed", @"Could not attach the picture as a file.");
+        return nil;
+      }
+    }
+    [board clearContents];
+    if (![board writeObjects:@[item]]) {
+      if (file) [files removeItemAtURL:file error:nil];
+      *error = ShatterRefusal(@"busy", @"The clipboard changed. Try copying again.");
+      return nil;
+    }
+    if (folder) {
+      for (NSURL *old in [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil]) {
+        NSString *base = old.lastPathComponent.stringByDeletingPathExtension;
+        if (![base hasPrefix:@"Shatter-"] || ![old.pathExtension isEqual:@"png"] || [old isEqual:file]) continue;
+        if ([[NSUUID alloc] initWithUUIDString:[base substringFromIndex:8]]) unlink(old.fileSystemRepresentation);
+      }
+    }
+    return @{@"changed": @YES, @"kind": png ? @"image" : @"text", @"change": @(board.changeCount)};
+  }
+}
+
 static NSDictionary *Copy(NSDictionary *input, NSError **error) {
   NSPasteboardItem *item = [NSPasteboardItem new];
   NSString *text = input[@"text"];
   NSString *path = InputPath(input);
+  NSData *data = nil;
   if (text) {
     if (![item setString:text forType:NSPasteboardTypeString]) return nil;
   } else {
@@ -188,17 +235,11 @@ static NSDictionary *Copy(NSDictionary *input, NSError **error) {
     CGImageRef pixels = Decode(source, 0, error);
     CFRelease(source);
     if (!pixels) return nil;
-    NSData *data = EncodePicture(pixels, UTTypePNG, 1, NO, error);
+    data = EncodePicture(pixels, UTTypePNG, 1, NO, error);
     CGImageRelease(pixels);
     if (!data || ![item setData:data forType:NSPasteboardTypePNG]) return nil;
   }
-  NSPasteboard *board = Board(input);
-  [board clearContents];
-  if (![board writeObjects:@[item]]) {
-    *error = ShatterRefusal(@"busy", @"The clipboard changed. Try copying again.");
-    return nil;
-  }
-  return @{@"changed": @YES, @"kind": text ? @"text" : @"image", @"change": @(board.changeCount)};
+  return WriteClipboard(item, data, input, error);
 }
 
 static NSDictionary *Paste(NSDictionary *input, NSError **error) {

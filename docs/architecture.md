@@ -67,6 +67,7 @@ captures/20261225-213012-4f2a/
   thumb.jpg
 workflows/  uploaders/  effects/  trash/
 run/shatter.sock  run/window.sock  run/shatter.log
+run/clipboard/   current clean PNG for each clipboard used by Shatter
 ```
 
 The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter` by default. The folder names in `captures` are the IDs and sort by time. `latest` works wherever an ID does.

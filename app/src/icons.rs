@@ -154,6 +154,11 @@ pub static CHECK: Icon = Icon {
     view: 24.,
     body: r#"<path d="M20 6 9 17l-5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+pub static COPY: Icon = Icon {
+    name: "shatter-Copy",
+    view: 24.,
+    body: r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 pub static RECTANGLEHORIZONTAL: Icon = Icon {
     name: "shatter-RectangleHorizontal",
     view: 24.,

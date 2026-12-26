@@ -985,7 +985,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 03 Capture choices | Ran | `tray state` and `tray shot FILE` showed area, screen and last selection. No capture performed. |
 | 04 Send choices | Ran | `system share ID` enumerated eight installed services. The Uploaders confirmation showed Upload and Cancel without making a request. |
 | 05 Send clipboard image | Ran | A named pasteboard image went through `clipboard read --out FILE` and `uploader test ID --file FILE`. The loopback receiver got the exact PNG. |
-| 06 Tools collection | Ran | `tray shot FILE --menu tools` listed text, pointer highlight and display test. `tray press text FILE` opened the text selection offscreen. |
+| 06 Tools collection | Ran | `tray shot FILE --menu tools` listed Open Tools, text, pointer highlight and display test. `tray press text FILE` opened the text selection offscreen. The Tools page is tracked in #48. |
 | 07 Color conversion | Ran | `color convert '#087D3D'`. |
 | 08 Display eyedropper | Ran | `color X Y` read an opaque screen point on the installed app. Transparent screen pixels returned a named refusal. |
 | 09 Video export | Ran | `video render FILE --mute --width 320 --out export.mp4` on generated frames. |
@@ -998,8 +998,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 16 S3 profile | Access | Provider setup requires account access. No credentials used. |
 | 17 Uploader profile | Ran | `uploader show json34` and `uploader test json34 --file sample.png` used loopback. |
 | 18 General preferences | Ran | `settings list` and `settings get after_select` read local settings. |
-| 19 Theme view | Ran | `shot FILE --page Settings --theme light --size 720x500` drew the light theme and exposed the Appearance settings. |
-| 20 Alternate theme view | Ran | `settings set appearance dark` and `shot FILE --page Settings --size 1120x760` drew the dark theme at the saved appearance. |
+| 19 Theme view | Ran | `shot FILE --page Settings --size 1120x3670 --scale 1` drew all groups in light compact mode, including Theme. |
+| 20 Alternate theme view | Ran | `settings set appearance dark` and `shot FILE --page Settings --size 1120x4400 --scale 1` drew all groups in dark roomy mode. |
 | 21 Notification settings | Ran | `settings apply '{"toast":false,"sound":false}'` kept file runs quiet. |
 | 22 Image settings | Ran | `image formats` listed encoders. Per-format settings are compared above. |
 | 23 Capture defaults | Ran | `settings apply '{"copy_after_capture":false,"save_after_capture":false}'` in development. |
@@ -1143,7 +1143,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 38](https://x.com/ShareX/status/1920392978343833909) | Ran | Read via `metadata` and re-encode via `image convert` |
 | [Post 39](https://x.com/ShareX/status/1918243985883029785) | Pending | Scrollbar contrast needs a visual check on the dark Library while scrolling. |
 | [Post 40](https://x.com/ShareX/status/1868484159284392302) | Note | Obsolete profile syntax |
-| [Post 41](https://x.com/ShareX/status/1809810873847828676) | Ran | `sound render --action ACTION WAV` wrote a separate result for capture, copy, share and error. The four selections returned custom, confirm, refuse and refuse in the sample. |
+| [Post 41](https://x.com/ShareX/status/1809810873847828676) | Ran | `sound render --action ACTION WAV` wrote a separate result for capture, copy, share and error. The four selections returned custom, confirm, refuse and refuse in the sample. Choosing None muted the error cue without writing a file. |
 | [Post 42](https://x.com/ShareX/status/1739498279048536202) | Pending | The installed app joined 14 frames from a self-scrolling window by command. The interactive scrolling controls still need a hand. |
 | [Post 43](https://x.com/ShareX/status/1739156529612198280) | Pending | `codes make` and `codes read` ran by command. A dedicated QR-controls window was not exercised. |
 | [Post 44](https://x.com/ShareX/status/1738778687363833873) | Pending | Capture options were verified by command. A matching recorder preferences screen remains unchecked. |
@@ -1258,7 +1258,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Always-on-top library switch | Pending | `settings set library_on_top true` followed by `shot` and reset to false worked offscreen. Check level changes and preserved focus on the installed app. |
 | UI spacing | Ran | `shot FILE --page Settings` drew compact at 720 points and roomy at 1120 points. `tray state` reported the respective menu spacing. |
 | Cross-platform browser extension | Gap | No equivalent options in the app settings returned by the resident. |
-| Hidden tools in menu | Ran | `settings set tray_hidden '["monitor"]'` removed Test Display from the Tools submenu. |
+| Hidden tools in menu | Ran | `settings set tray_hidden '["monitor"]'` removed Test Display from the Tools submenu. A generated recording kept Stop Recording first even when its key was in the hidden list. |
 | Secondary uploader | Ran | `uploader test dead --file examples/code.png --fallback binary` returned HTTP 201 on attempt 2. A timeout on /slow stayed unconfirmed after one request. |
 | Route by extension | Ran | `settings set upload_routes '{"png":"binary"}'` routed both .png and nested .PNG to binary in a recursive share. |
 | Pre-copy predicted URL | Ran | `uploader test predict --file examples/code.png --pre-copy --pasteboard shatter40-final-crash` retracted its link after a forced restart. A later copy of the same URL survived. `--timeout 1` also retracted an unchanged link. |

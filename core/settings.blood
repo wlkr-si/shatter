@@ -16,6 +16,12 @@ pub fn sound_cue(action: str) -> str {
     }
 }
 
+pub fn cue_setting(key: str) -> str {
+    if !key.starts_with("sound_") { return "" }
+    let action = key[6..key.len()].clone()
+    if sound_cue(action).is_empty() { "" } else { action }
+}
+
 priv fn editor_keys() -> std.json.Value {
     parse_json(r#"{
         "select":["v"],"hand":["h"],"arrow":["a"],"line":["l"],"rect":["r"],"ellipse":["o"],
@@ -294,9 +300,9 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
             if sound_cue(action).is_empty() || !actions.insert(action) { return "Choose capture, copy, share or error once each." }
         }
     }
-    if def.key.starts_with("sound_") && !sound_cue(def.key[6..def.key.len()]).is_empty() {
-        let choices: Vec<str> = ["default", "shutter", "confirm", "refuse", "custom"]
-        if !choices.contains(value.as_str() ?? "") { return "Choose default, shutter, confirm, refuse or custom." }
+    if !cue_setting(def.key).is_empty() {
+        let choices: Vec<str> = ["none", "default", "shutter", "confirm", "refuse", "custom"]
+        if !choices.contains(value.as_str() ?? "") { return "Choose none, default, shutter, confirm, refuse or custom." }
     }
     if def.key == "sound_volume" && (value.as_u64() ?? 101) > 100 { return "Choose sound_volume from 0 to 100." }
     if def.key == "keep_days" && (value.as_u64() ?? 36501) > 36500 { return "Choose keep_days from 0 to 36500." }

@@ -35,19 +35,19 @@ pub fn sound(op: str, request: str) -> str needs { World } {
     let name = if by_action {
         if selected == "default" || selected == "custom" { shatter.sound_cue(action) } else { selected.clone() }
     } else if shatter.field(request, "name").is_null() && op == "sound.play" { "shutter" } else { shatter.text(request, "name") }
-    if name != "shutter" && name != "confirm" && name != "refuse" { return shatter.refuse("usage", "Choose shutter, confirm or refuse.") }
+    if name != "shutter" && name != "confirm" && name != "refuse" && !(by_action && name == "none") { return shatter.refuse("usage", "Choose shutter, confirm or refuse.") }
     let out = shatter.text(request, "out")
     if op == "sound.render" && (!out.starts_with("/") || !out.ends_with(".wav")) { return shatter.refuse("usage", "Give a new WAV path ending in .wav.") }
     let dry = shatter.flag(request, "dry")
     if dry && !by_action { return r#"{"changed":false,"dry":true}"# }
     let muted = ""
+    if by_action {
+        let actions = std.json.decode<Vec<str>>(setting_value("sound_actions").encode()) ?? []
+        if selected == "none" || !actions.contains(action) { muted = "action" }
+    }
     let volume = setting_value("sound_volume")
     if op == "sound.play" {
         if !(setting_value("sound").as_bool() ?? false) { muted = "disabled" }
-        else if by_action {
-            let actions = std.json.decode<Vec<str>>(setting_value("sound_actions").encode()) ?? []
-            if !actions.contains(action) { muted = "action" }
-        }
         if muted.is_empty() && (volume.as_u64() ?? 0) == 0 { muted = "volume" }
         if !dry && muted.is_empty() && dev() { muted = "development" }
     }

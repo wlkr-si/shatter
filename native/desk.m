@@ -57,7 +57,7 @@ static NSArray *TrayItems(void) {
   NSArray *hidden = deskOptions[@"tray_hidden"];
   for (__strong NSDictionary *item in menuItems) {
     NSString *name = item[@"name"];
-    if (name && [hidden containsObject:name]) continue;
+    if (name && ![item[@"stop"] boolValue] && [hidden containsObject:name]) continue;
     NSArray *children = item[@"displays"] ? DisplayMenu() : item[@"children"];
     if (children) {
       children = MenuChildren(children,hidden);
@@ -361,10 +361,13 @@ static NSDictionary *TrayState(void) {
   }
   NSMutableArray *choices = [NSMutableArray array];
   for (NSDictionary *item in menuItems) {
-    if (!item[@"name"]) continue;
+    if (!item[@"name"] || [item[@"stop"] boolValue]) continue;
     [choices addObject:@{@"name":item[@"name"],@"title":item[@"title"]}];
-    if (item[@"displays"]) [choices addObjectsFromArray:DisplayMenu()];
-    else if (item[@"children"]) [choices addObjectsFromArray:item[@"children"]];
+    NSArray *children = item[@"displays"] ? DisplayMenu() : item[@"children"];
+    if (item[@"displays"] && children.count < 2) continue;
+    for (NSDictionary *child in children) {
+      [choices addObject:@{@"name":child[@"name"],@"title":child[@"title"],@"child":@YES}];
+    }
   }
   return @{@"visible":@(statusItem != nil),@"items":items,@"actions":actions,@"choices":choices,
     @"hidden":deskOptions[@"tray_hidden"] ?: @[],@"spacing":Roomy() ? @"roomy" : @"compact"};

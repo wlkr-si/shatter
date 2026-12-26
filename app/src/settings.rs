@@ -18,12 +18,16 @@ pub struct Settings {
     menu_items: Vec<Value>,
     displays: Vec<(String, String)>,
     pointer: Option<&'static str>,
+    accent_open: bool,
+    sound_actions: Vec<Value>,
 }
 struct Setting {
     key: String,
     kind: String,
     title: String,
     meaning: String,
+    group: &'static str,
+    order: usize,
     value: Value,
     cleared: Option<String>,
     edit: TextEdit,
@@ -33,44 +37,92 @@ pub fn display(value: &Value) -> String {
     value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string())
 }
 
-fn title(key: &str) -> String {
-    match key {
-        "hotkey_region" => return "Capture area".into(),
-        "hotkey_screen" => return "Capture screen".into(),
-        "hotkey_last" => return "Capture last area".into(),
-        "hotkey_record" => return "Record area".into(),
-        "hotkey_text" => return "Read text".into(),
-        "keep_days" => return "Keep captures for".into(),
-        "keep_bytes" => return "Keep up to".into(),
-        "after_select" => return "When I let go".into(),
-        "index_text" => return "Read words and codes for search".into(),
-        "toast_corner" => return "Corner".into(),
-        "toast_display" => return "Display".into(),
-        "toast_size" => return "Preview size".into(),
-        "toast_seconds" => return "Show for (seconds)".into(),
-        "toast_fade_ms" => return "Fade (milliseconds)".into(),
-        "toast_clicks" => return "Pointer actions".into(),
-        "toast_buttons" => return "Preview buttons".into(),
-        "tray_hidden" => return "Visible menu items".into(),
-        "ui_spacing" => return "Spacing".into(),
-        "sound_capture" => return "Capture sound".into(),
-        "sound_copy" => return "Copy sound".into(),
-        "sound_share" => return "Share sound".into(),
-        "sound_error" => return "Error sound".into(),
-        "toast" => return "Preview after capture".into(),
-        "sound" => return "Sound effects".into(),
-        "sound_actions" => return "Play sounds for".into(),
-        "sound_volume" => return "Sound volume (%)".into(),
-        "optimize_png" => return "Optimize PNG size".into(),
-        "update_saved_copy" => return "Update saved copies after editing".into(),
-        _ => {}
-    }
-    let mut name = key.replace('_', " ");
-    if let Some(first) = name.get_mut(0..1) {
-        first.make_ascii_uppercase()
-    }
-    name
-}
+const SETTINGS: &[(&str, &str, &str)] = &[
+    ("default_workflow", "Default workflow", "After capture"),
+    ("ask_after_capture", "Ask what to do with new captures", "After capture"),
+    ("save_after_capture", "Save new captures", "After capture"),
+    ("copy_after_capture", "Copy new captures", "After capture"),
+    ("save_folder", "Save folder", "After capture"),
+    ("update_saved_copy", "Update saved copies after editing", "After capture"),
+    ("optimize_png", "Optimize PNG size", "After capture"),
+    ("toast", "Show a corner preview", "After capture"),
+    ("toast_corner", "Preview corner", "After capture"),
+    ("toast_display", "Preview display", "After capture"),
+    ("toast_size", "Preview size", "After capture"),
+    ("toast_seconds", "Preview duration (seconds)", "After capture"),
+    ("toast_fade_ms", "Preview fade (milliseconds)", "After capture"),
+    ("toast_buttons", "Preview buttons", "After capture"),
+    ("toast_clicks", "Preview click actions", "After capture"),
+    ("after_select", "When I let go", "Selection"),
+    ("hotkey_region", "Capture area shortcut", "Selection"),
+    ("hotkey_screen", "Capture screen shortcut", "Selection"),
+    ("hotkey_last", "Capture last area shortcut", "Selection"),
+    ("overlay_buttons", "Selection mouse buttons", "Selection"),
+    ("overlay_order", "Selection toolbar order", "Selection"),
+    ("overlay_shortcuts", "Selection tool shortcuts", "Selection"),
+    ("overlay_allow_hide", "Allow hiding selection tools", "Selection"),
+    ("overlay_follow_pointer", "Show tools on the pointer display", "Selection"),
+    ("overlay_restrict_pointer", "Keep pointer on the selection display", "Selection"),
+    ("overlay_animation", "Animate selection", "Selection"),
+    ("overlay_format_template", "Color picker copy format", "Selection"),
+    ("overlay_info_template", "Color picker readout", "Selection"),
+    ("overlay_sliders", "Color picker sliders", "Selection"),
+    ("hotkey_record", "Record area shortcut", "Recording"),
+    ("record_area", "Default recording area", "Recording"),
+    ("record_system_audio", "Include system audio", "Recording"),
+    ("record_microphone", "Include microphone", "Recording"),
+    ("record_fps", "Frame rate (fps)", "Recording"),
+    ("record_format", "Recording format", "Recording"),
+    ("record_countdown", "Countdown (seconds)", "Recording"),
+    ("record_timer", "Show elapsed time", "Recording"),
+    ("record_labels", "Show recording button names", "Recording"),
+    ("record_highlight", "Highlight the pointer in recordings", "Recording"),
+    ("hide_desktop_icons", "Hide desktop icons in captures", "Recording"),
+    ("auto_grow_canvas", "Grow canvas to fit marks", "Editor"),
+    ("editor_shortcuts", "Editor shortcuts", "Editor"),
+    ("editor_edge", "Toolbar edge", "Editor"),
+    ("editor_groups", "Toolbar groups", "Editor"),
+    ("editor_compact", "Use smaller tools", "Editor"),
+    ("editor_locked", "Lock the toolbar", "Editor"),
+    ("editor_right_delete", "Right-click to remove a mark", "Editor"),
+    ("editor_auto_fit", "Fit pictures when opened", "Editor"),
+    ("hotkey_text", "Read text shortcut", "Words"),
+    ("text_language", "Recognition language", "Words"),
+    ("text_scale", "Reading scale (%)", "Words"),
+    ("text_auto_copy", "Copy words when opened", "Words"),
+    ("text_search_url", "Search address", "Words"),
+    ("text_translate_url", "Translation address", "Words"),
+    ("text_close_after_search", "Close Words after searching", "Words"),
+    ("index_text", "Read words and codes for search", "Words"),
+    ("library_view", "Library view", "Library"),
+    ("library_columns", "List columns", "Library"),
+    ("library_click", "Click a capture to", "Library"),
+    ("library_title", "Capture title position", "Library"),
+    ("library_preview", "Show a preview pane", "Library"),
+    ("library_scrollbar", "Scroll bar width", "Library"),
+    ("library_animation", "Play animated previews", "Library"),
+    ("viewer_keep_zoom", "Keep zoom between pictures", "Library"),
+    ("library_on_top", "Keep the library window on top", "Library"),
+    ("keep_days", "Keep captures for", "Library"),
+    ("keep_bytes", "Keep up to", "Library"),
+    ("after_upload", "After uploading", "Uploads"),
+    ("upload_routes", "Uploaders by file type", "Uploads"),
+    ("tray_hidden", "Visible menu items", "Menu"),
+    ("sound", "Play sound effects", "Sounds"),
+    ("sound_volume", "Sound volume (%)", "Sounds"),
+    ("sound_capture", "Capture sound", "Sounds"),
+    ("sound_copy", "Copy sound", "Sounds"),
+    ("sound_share", "Share sound", "Sounds"),
+    ("sound_error", "Error sound", "Sounds"),
+    ("sound_actions", "Actions that play a sound", "Sounds"),
+    ("appearance", "Theme", "Appearance"),
+    ("accent", "Accent", "Appearance"),
+    ("ui_spacing", "Spacing", "Appearance"),
+    ("ffmpeg_path", "FFmpeg program", "Advanced"),
+    ("highlight_on_login", "Highlight pointer at login", "Advanced"),
+    ("overlay_fps", "Selection redraw limit (fps)", "Advanced"),
+    ("history_limit", "Default history result count", "Advanced"),
+];
 
 impl Window {
     pub fn settings(&mut self) {
@@ -96,23 +148,34 @@ impl Window {
                     displays: rows(&displays, "displays").iter().map(|d| (d["id"].to_string(), field(d, "name").to_owned())).collect(),
                     ..Default::default()
                 };
-                s.settings.fields = rows(&v, "settings")
+                let fields = rows(&v, "settings");
+                if let Some(actions) = fields.iter().find(|item| item["key"] == "sound_actions") {
+                    s.settings.sound_actions = rows(&actions["value"], "value");
+                }
+                s.settings.fields = fields
                     .into_iter()
-                    .filter(|item| item["key"] != "history_limit")
+                    .filter(|item| item["key"] != "sound_actions")
                     .map(|item| {
                         let key = field(&item, "key").to_owned();
                         let value = item["value"].clone();
+                        let meaning = field(&item, "meaning").to_owned();
+                        let info = SETTINGS.iter().enumerate().find(|(_, (name, _, _))| *name == key);
+                        let (order, title, group) =
+                            info.map_or((SETTINGS.len(), meaning.as_str(), "Advanced"), |(order, (_, title, group))| (order, *title, *group));
                         Setting {
-                            title: title(&key),
+                            title: title.to_owned(),
                             key,
-                            meaning: field(&item, "meaning").to_owned(),
+                            meaning,
+                            group,
+                            order,
                             kind: field(&item, "kind").to_owned(),
                             cleared: None,
                             edit: TextEdit::new(display(&value)),
                             value,
                         }
                     })
-                    .collect()
+                    .collect();
+                s.settings.fields.sort_by_key(|field| field.order);
             },
         )
     }
@@ -145,6 +208,9 @@ impl Window {
                     Err(why) => return s.fail(why),
                 };
                 s.settings.clash = None;
+                if let Some(actions) = reply["sound_actions"].as_array() {
+                    s.settings.sound_actions = actions.clone();
+                }
                 if let Some(item) = s.settings.fields.get_mut(index)
                     && item.key == requested
                 {
@@ -250,38 +316,6 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     s.save_setting(i, tx);
     true
 }
-fn group(key: &str) -> &'static str {
-    if matches!(key, "appearance" | "accent" | "ui_spacing") {
-        "Appearance"
-    } else if key == "toast" || key.starts_with("toast_") {
-        "Preview"
-    } else if key == "sound" || key.starts_with("sound_") {
-        "Sounds"
-    } else if key.starts_with("tray_") {
-        "Menu"
-    } else if key.starts_with("overlay_") {
-        "Selection"
-    } else if key.starts_with("library_") || key.starts_with("viewer_") {
-        "Library"
-    } else if key.starts_with("hotkey_") {
-        "Shortcuts"
-    } else if key.contains("record") || key.starts_with("gif_") {
-        "Recording"
-    } else if key.starts_with("keep_")
-        || key == "update_saved_copy"
-        || key == "optimize_png"
-        || key.contains("folder")
-        || key.contains("history")
-        || key.contains("format")
-        || key.contains("pattern")
-    {
-        "Files"
-    } else if key.contains("upload") || key.contains("share") {
-        "Sharing"
-    } else {
-        "After capture"
-    }
-}
 fn choices<'a>(s: &'a Window, key: &str) -> Vec<(&'a str, &'a str)> {
     match key {
         "after_select" => vec![("capture", "Take the picture"), ("adjust", "Let me adjust it")],
@@ -317,7 +351,7 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     let names = choices(s, key);
     let shown =
         names.iter().find(|(value, _)| *value == active).map_or(if profile && active.is_empty() { "None" } else { active }, |(_, title)| *title);
-    let label = format!("{}, {shown}", title(key));
+    let label = format!("{}, {shown}", if profile { "Default uploader" } else { &s.settings.fields[i].title });
     let open = s.settings.choices == Some(i);
     let choices = col().gap(4.).w(w).child(
         control(k, &format!("setting-{key}"), &label, move |s, _| s.settings.choices = if open { None } else { Some(i) })
@@ -432,18 +466,18 @@ fn disclosure(k: Look, key: &str, label: &str, open: bool, i: usize, w: f32) -> 
 fn select_many(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let hidden = item.key == "tray_hidden";
     let open = s.settings.choices == Some(i);
-    let items: Vec<(&str, &str)> = if hidden {
-        s.settings.menu_items.iter().map(|row| (field(row, "name"), field(row, "title"))).collect()
+    let items: Vec<(&str, &str, bool)> = if hidden {
+        s.settings.menu_items.iter().map(|row| (field(row, "name"), field(row, "title"), row["child"] == true)).collect()
     } else {
-        vec![("edit", "Edit"), ("copy", "Copy"), ("pin", "Pin"), ("close", "Close")]
+        vec![("edit", "Edit", false), ("copy", "Copy", false), ("pin", "Pin", false), ("close", "Close", false)]
     };
     let current = item.value.as_array().map(Vec::as_slice).unwrap_or_default();
-    let count = items.iter().filter(|(key, _)| hidden != current.iter().any(|v| v == *key)).count();
+    let count = items.iter().filter(|(key, _, _)| hidden != current.iter().any(|v| v == *key)).count();
     let label = format!("{count} of {} shown", items.len());
     let mut list = col().w(w).gap(4.).child(disclosure(k, &format!("setting-{}", item.key), &label, open, i, w));
     if open {
         let mut panel = col().w_full().gap(3.).panel(k, 0.5, 0.);
-        for (key, label) in items {
+        for (key, label, child) in items {
             let selected = hidden != current.iter().any(|v| v == key);
             let option = key.to_owned();
             panel = panel.child(
@@ -461,7 +495,8 @@ fn select_many(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 .role("switch")
                 .checked(selected)
                 .justify_between()
-                .px(9.)
+                .pl(if child { 24. } else { 9. })
+                .pr(9.)
                 .child(k.label(label, k.ink, 13., 500.).min_w(0.).truncate())
                 .child(k.label(if selected { "✓" } else { "" }, k.focus, 13., 600.)),
             )
@@ -516,11 +551,12 @@ fn pointer_actions(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El 
 }
 
 fn sound_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
-    let tones = [("default", "Default"), ("shutter", "Shutter"), ("confirm", "Confirm"), ("refuse", "Refuse"), ("custom", "Custom file")];
-    let current = item.value.as_str().unwrap_or("default");
+    let tones =
+        [("none", "None"), ("default", "Default"), ("shutter", "Shutter"), ("confirm", "Confirm"), ("refuse", "Refuse"), ("custom", "Custom file")];
+    let action = item.key.trim_start_matches("sound_").to_owned();
+    let current = if s.settings.sound_actions.iter().any(|v| v == &action) { item.value.as_str().unwrap_or("default") } else { "none" };
     let label = tones.iter().find(|(tone, _)| *tone == current).map_or("Default", |(_, label)| *label);
     let key = &item.key;
-    let action = key.trim_start_matches("sound_").to_owned();
     let open = s.settings.choices == Some(i);
     let mut list = col().w(w).gap(4.).child(disclosure(k, &format!("setting-{key}"), label, open, i, w));
     if open {
@@ -547,8 +583,14 @@ fn sound_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                         if let Ok(Some(path)) = choice {
                             let key = format!("sound_{action}");
                             s.run(
-                                move || line::file_command(&["sound", "import", &action, &path.to_string_lossy()]),
-                                move |s, _| {
+                                move || {
+                                    line::file_command(&["sound", "import", &action, &path.to_string_lossy()])?;
+                                    ask(json!({"ask":"settings.get","key":format!("sound_{action}")}))
+                                },
+                                move |s, reply| {
+                                    if let Some(actions) = reply["sound_actions"].as_array() {
+                                        s.settings.sound_actions = actions.clone();
+                                    }
                                     if let Some(item) = s.settings.fields.get_mut(i).filter(|item| item.key == key) {
                                         item.value = json!("custom");
                                         item.edit = TextEdit::new("custom");
@@ -563,6 +605,53 @@ fn sound_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             .w_full(),
         );
         list = list.child(panel)
+    }
+    list
+}
+
+fn accent_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
+    let open = s.settings.accent_open;
+    let input = k
+        .input(&item.edit, 13.)
+        .w_full()
+        .key("setting-accent")
+        .label("Accent")
+        .placeholder("Default", k.soft)
+        .spellcheck(false)
+        .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|setting| &mut setting.edit))
+        .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx))
+        .on_focus_change(move |s: &mut Window, focus, tx| {
+            if !focus && s.page == "Settings" && s.settings.fields.get(i).is_some_and(|v| v.edit.text != display(&v.value)) {
+                s.save_setting(i, tx)
+            }
+        });
+    let swatch = control(k, "accent-swatches", "Choose accent", move |s, _| s.settings.accent_open = !open)
+        .size(24., 24.)
+        .help("Choose accent")
+        .child(el().size(12., 12.).radius(3.).fill(k.focus));
+    let mut list = col().w(w).gap(4.).child(field_box(k, w, row().w_full().center_y().gap(4.).child(swatch).child(input)));
+    if open {
+        let mut palette = row().w_full().gap(8.).panel(k, 0.5, 0.);
+        for (name, value, color) in [
+            ("Default", "", "#087D3D"),
+            ("Blue", "#2467BC", "#2467BC"),
+            ("Violet", "#6F54C8", "#6F54C8"),
+            ("Rose", "#BF4773", "#BF4773"),
+            ("Amber", "#AA6B13", "#AA6B13"),
+        ] {
+            palette = palette.child(
+                control(k, &format!("accent-{}", name.to_lowercase()), name, move |s, tx| {
+                    s.settings.accent_open = false;
+                    s.settings.fields[i].edit = TextEdit::new(value);
+                    s.save_setting(i, tx)
+                })
+                .size(30., 28.)
+                .help(name)
+                .a11y_selected(item.value == value)
+                .child(el().size(16., 16.).radius(3.).fill(rune::hex(color).unwrap())),
+            );
+        }
+        list = list.child(palette);
     }
     list
 }
@@ -583,26 +672,8 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                     .child(el().size(16., 16.).radius(8.).fill(if on { k.page } else { rune::Color::WHITE })),
             ),
         )
-    } else if item.key == "sound_actions" {
-        tail = tail.flex_wrap().justify_end();
-        for (action, title) in [("capture", "Capture"), ("copy", "Copy"), ("share", "Share"), ("error", "Errors")] {
-            let enabled = item.value.as_array().is_some_and(|v| v.iter().any(|value| value == action));
-            tail = tail.child(
-                button(k, &format!("sound-action-{action}"), title, enabled, move |s, tx| {
-                    let item = &mut s.settings.fields[i];
-                    let mut actions = item.value.as_array().cloned().unwrap_or_default();
-                    if actions.iter().any(|value| value == action) {
-                        actions.retain(|value| value != action);
-                    } else {
-                        actions.push(json!(action));
-                    }
-                    item.edit = TextEdit::new(json!(actions).to_string());
-                    s.save_setting(i, tx)
-                })
-                .role("switch")
-                .checked(enabled),
-            )
-        }
+    } else if item.key == "accent" {
+        tail = tail.child(accent_options(s, k, i, item, w))
     } else if item.key == "tray_hidden" || item.key == "toast_buttons" {
         tail = tail.child(select_many(s, k, i, item, w))
     } else if item.key == "toast_clicks" {
@@ -690,11 +761,6 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                     s.save_setting(i, tx)
                 }
             });
-        let field = if item.key == "accent" {
-            row().w_full().center_y().gap(8.).child(el().size(12., 12.).radius(3.).fill(k.focus)).child(field)
-        } else {
-            field
-        };
         tail = tail.child(field_box(k, if item.kind == "integer" { 100. } else { w }, field))
     }
     row()
@@ -709,7 +775,6 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
 pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
     let mut list = col().w_full().gap(12. + k.space());
     let sound = s.settings.fields.iter().any(|field| field.key == "sound" && field.value == true);
-    let toast = s.settings.fields.iter().any(|field| field.key == "toast" && field.value == true);
     let w = (width * (0.35 + (k.scale - 1.) * 0.08)).min(330.);
     let query = s.settings.search.text.trim().to_lowercase();
     let search = field_box(
@@ -722,18 +787,19 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
             .placeholder("Search settings", k.soft)
             .on_edit(|s: &mut Window| &mut s.settings.search),
     );
-    for title in ["Appearance", "After capture", "Preview", "Sounds", "Menu", "Shortcuts", "Selection", "Library", "Files", "Sharing", "Recording"] {
+    for title in ["After capture", "Selection", "Recording", "Editor", "Words", "Library", "Uploads", "Menu", "Sounds", "Appearance", "Advanced"] {
         let group_matches = title.to_lowercase().contains(&query);
         let fields = s.settings.fields.iter().enumerate().filter(|(_, item)| {
-            group(&item.key) == title
-                && ((!query.is_empty() || title != "Sounds" || sound || item.key == "sound")
-                    && (!query.is_empty() || title != "Preview" || toast || item.key == "toast"))
+            item.group == title
+                && (!query.is_empty() || title != "Sounds" || sound || item.key == "sound")
                 && (group_matches
                     || item.title.to_lowercase().contains(&query)
                     || item.meaning.to_lowercase().contains(&query)
                     || item.key.contains(&query))
         });
-        let extras = group_matches && matches!(title, "Files" | "Sharing");
+        let show_formats = (query.is_empty() || "export formats".contains(&query)) && title == "After capture";
+        let show_uploader = (group_matches || "default uploader".contains(&query)) && title == "Uploads";
+        let extras = show_formats || show_uploader;
         let mut fields = fields.peekable();
         if !extras && fields.peek().is_none() {
             continue;
@@ -742,7 +808,7 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
         for (i, item) in fields {
             body = body.child(setting_row(s, k, i, item, w));
         }
-        if title == "Files" && extras && !s.settings.formats.is_empty() {
+        if show_formats && !s.settings.formats.is_empty() {
             body = body.child(
                 row()
                     .w_full()
@@ -753,7 +819,7 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
                     .child(k.label(&s.settings.formats.join(", "), k.soft, 13., 400.).min_w(0.).wrap()),
             );
         }
-        if title == "Sharing" && extras {
+        if show_uploader {
             body = body.child(row().w_full().center_y().justify_between().child(setting_label(k, "Default uploader")).child(menu(
                 s,
                 k,

@@ -17,6 +17,13 @@ pub fn setting_value(key: str) -> std.json.Value needs { std.sys.Fs, std.sys.Env
     .Null
 }
 
+priv fn cue_actions(stored: std.json.Value) -> std.json.Value {
+    let value = stored.get("sound_actions") ?? .Null
+    if value.is_array() { return value }
+    let .Some(def) = shatter.find_setting("sound_actions") else { return .Null }
+    def.initial
+}
+
 priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoError } {
     let name = shatter.text(request, "ask")
     let key = shatter.text(request, "key")
@@ -37,6 +44,7 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
     }
     let .Object { keys, values } = edits else { return shatter.refuse("usage", "Give settings apply an object of keys and values.") }
     let seen: Set<str> = Set.new()
+    let enable_cues: Vec<str> = []
     for i in 0..keys.len() {
         if !seen.insert(keys[i].clone()) { return shatter.refuse("usage", "Give each setting once.") }
         let .Some(def) = shatter.find_setting(keys[i]) else { return shatter.refuse("usage", "Unknown setting. Run shatter settings list.") }
@@ -46,11 +54,22 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
             let doc = ready_workflow(values[i].as_str() ?? "")?
             if !shatter.text(doc, "error").is_empty() { return doc }
         }
+        let cue = shatter.cue_setting(keys[i])
+        if !cue.is_empty() && (values[i].as_str() ?? "") != "none" { enable_cues.push(cue) }
         let previous = stored.get(keys[i]) ?? def.initial.clone()
         if std.json.encode(previous) != std.json.encode(values[i]) {
             changed = true
             if shatter.desk_setting(keys[i]) { desk_changed = true }
             next = shatter.put(next, keys[i], std.json.encode(values[i]))
+        }
+    }
+    if !enable_cues.is_empty() && !seen.contains("sound_actions") {
+        let active = std.json.decode<Vec<str>>(cue_actions(stored).encode()) ?? []
+        let before = active.len()
+        for cue in enable_cues { if !active.contains(cue) { active.push(cue.clone()) } }
+        if active.len() != before {
+            changed = true
+            next = shatter.put(next, "sound_actions", std.json.encode(active))
         }
     }
     if changed {
@@ -73,12 +92,16 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
             if (edits.get("keep_days") ?? .Null).is_number() || (edits.get("keep_bytes") ?? .Null).is_number() { shatter.native.Apple.watch_changed() }
         }
     }
+    let current = if dry { stored.clone() } else { std.json.decode<std.json.Value>(next) ?? .Null }
     for def in shatter.schema() {
         if name == "settings.get" || name == "settings.set" {
             if key != def.key { continue }
         }
-        let value = if dry { stored.get(def.key) ?? def.initial.clone() } else { (std.json.decode<std.json.Value>(next) ?? .Null).get(def.key) ?? def.initial.clone() }
+        let value = current.get(def.key) ?? def.initial.clone()
         let row = shatter.put(std.json.encode(def), "value", std.json.encode(value))
+        if name != "settings.list" && !shatter.cue_setting(def.key).is_empty() {
+            row = shatter.put(row, "sound_actions", cue_actions(current).encode())
+        }
         if name == "settings.get" { return row }
         if name == "settings.set" { return shatter.put(shatter.put(row, "changed", "${changed && !dry}"), "dry", "$dry") }
         rows.push(std.json.decode<std.json.Value>(row) ?? .Null)

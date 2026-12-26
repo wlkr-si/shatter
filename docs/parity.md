@@ -150,10 +150,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Inspect backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Preview restore | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Goal-based after-capture chooser | Gap | No equivalent per-user choices established. |
-| Animated thumbnails across all previews | Gap | No equivalent per-user choices established. |
-| Task display modes | Gap | No equivalent per-user choices established. |
+| Animated thumbnails across all previews | Ran | `settings set library_animation true` and headless shots of a ten-frame GIF at 1.3 and 1.8 s changed the tile. With `--prefer reduce-motion` both shots had identical bytes. |
+| Task display modes | Ran | `shot --do "press show-list"` switched six example pictures to rows. Both views rendered at 720 and 1120 points in both themes. |
 | Preview placement | Gap | No equivalent per-user choices established. |
-| Scrollbar width | Gap | No equivalent per-user choices established. |
+| Scrollbar width | Ran | `settings set library_scrollbar 9` showed the Scroll captures slider in the narrow list. Zero restores the default. |
 | Toast monitor preference | Gap | No equivalent per-user choices established. |
 
 ## Editor and keyboard actions
@@ -433,7 +433,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Side by side | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
 | Overlay | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
 | Highlight differences | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
-| Live draggable comparison divider | Gap | The command writes a static view. |
+| Live draggable comparison divider | Ran | `shot --size 720x540 --do "press compare" --do "drag 360 320 470 320"` on two selected pictures moved the split to 66%. |
 | PNG | Ran | `image convert FILE --out clean.png`, `--out converted.jpg --quality 80`, or `--out converted.webp --lossless`. |
 | JPEG quality | Ran | `image convert FILE --out clean.png`, `--out converted.jpg --quality 80`, or `--out converted.webp --lossless`. |
 | Lossless WebP | Ran | `image convert FILE --out clean.png`, `--out converted.jpg --quality 80`, or `--out converted.webp --lossless`. |
@@ -453,10 +453,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Tile columns | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
 | Reading order | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
 | Odd-size grid | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
-| Full-screen folder viewer | Gap | Library has Browse folder with a fitted preview. Full-screen mode remains open. |
+| Full-screen folder viewer | Pending | `shot` opened dashboard.png fitted to the viewer and exposed Toggle full screen. Check entry and exit in a live window. |
 | Adjacent file browsing | Ran | `view FILE --next` and `--previous` followed filename order and skipped links, hidden files and non-pictures. The offscreen Library viewer moved both ways with arrows. |
-| Scroll to change picture | Gap | Use history for imported captures. The default system viewer is separate. |
-| Reset zoom on image change | Gap | Use history for imported captures. The default system viewer is separate. |
+| Scroll to change picture | Ran | `shot` on examples/code.png with `--do "scroll 150"` advanced to dashboard.png. |
+| Reset zoom on image change | Ran | `shot --do "press zoom-in" --do "scroll 150"` reset to 100% by default and kept 125% with `viewer_keep_zoom`. |
 
 ## Read, search and translate
 
@@ -1231,14 +1231,14 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | BMP bit depth | Ran | `image convert FILE --out FILE.bmp --bmp-depth BITS` produced BMP headers at 1, 4, 8, 16, 24 and 32 bits in file. |
 | Auto-switch PNG to JPEG | Ran | `save ID --jpeg-above-kb 1` saved JPEG and `--jpeg-above-kb 1024` saved PNG for the same capture. file confirmed both. |
 | GIF quantizer control | Ran | Movie GIF export and generated GIF recording accept `--palette adaptive` for sampled median cut or `gray` for grayscale with `--colors 2..256`. No still GIF encoder controls claimed. |
-| Column widths | Gap | The CLI supports search, tagging and capture details. |
-| Dedicated favorite button | Gap | The CLI supports search, tagging and capture details. |
+| Column widths | Ran | `shot --do "press columns" --do "press column-source"` added Source. `--do "drag 287 167 342 167"` saved Name at 230 points from 175. |
+| Dedicated favorite button | Ran | `shot --do "press favorite-ID"` added the favorite tag in `history show` and changed the button to Remove favorite. |
 | Rename source file | Ran | `history rename latest Review.png` renamed the saved picture only. An occupied name conflicted. After edit and flush its bytes matched the render. |
-| History autocomplete | Gap | The CLI supports search, tagging and capture details. |
+| History autocomplete | Ran | `history complete tag:de` returned design. `shot --do "press search" --do "type se" --do "press complete-0"` narrowed to settings.png. |
 | Bulk link copy | Ran | `history links ID ID --pasteboard shatter-41` copied both confirmed loopback links. The private board returned two lines. |
-| Thumbnail click mapping | Gap | The CLI supports search, tagging and capture details. |
-| Thumbnail title location | Gap | The CLI supports search, tagging and capture details. |
-| Automatic preview visibility | Gap | The CLI supports search, tagging and capture details. |
+| Thumbnail click mapping | Ran | `settings set library_click preview` then `shot --do "press capture-ID"` opened the preview with a Close preview button. |
+| Thumbnail title location | Ran | `settings set library_title above` and `shot` placed the name above each picture. Below remains the default. |
+| Automatic preview visibility | Ran | `settings set library_preview true` then `shot --do "press select-ID"` showed a preview beside the grid at both sizes. |
 | Two-digit year token | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
 | Random words | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
 | Random emoji | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
@@ -1255,7 +1255,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Toast button sizing | Gap | No equivalent options in the app settings returned by the resident. |
 | Pointer-specific toast actions | Gap | No equivalent options in the app settings returned by the resident. |
 | Toast placement | Gap | No equivalent options in the app settings returned by the resident. |
-| Always-on-top library switch | Gap | No equivalent options in the app settings returned by the resident. |
+| Always-on-top library switch | Pending | `settings set library_on_top true` followed by `shot` and reset to false worked offscreen. Check level changes and preserved focus on the installed app. |
 | UI spacing | Gap | No equivalent options in the app settings returned by the resident. |
 | Cross-platform browser extension | Gap | No equivalent options in the app settings returned by the resident. |
 | Hidden tools in menu | Gap | No equivalent options in the app settings returned by the resident. |

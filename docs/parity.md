@@ -1164,7 +1164,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 59](https://x.com/ShareX/status/1300199776126996481) | Note | Community gallery |
 | [Post 60](https://x.com/ShareX/status/1295347012775358465) | Access | Verify paste into another application |
 | [Post 61](https://x.com/ShareX/status/1289192041398726659) | Ran | `effects preset pack` and `effects preset unpack` moved a lookup table and two pictures between isolated homes. The renders matched byte for byte. |
-| [Post 62](https://x.com/ShareX/status/1288114777181437956) | Gap | Gradient preset editor |
+| [Post 62](https://x.com/ShareX/status/1288114777181437956) | Ran | `shot --page Editor` opened a named gradient preset, added a fourth stop at 65%, and showed its controls offscreen. |
 | [Post 63](https://x.com/ShareX/status/1285734759251968001) | Ran | Draw text via `effects apply` |
 | [Post 64](https://x.com/ShareX/status/1239899819910541313) | Ran | Repair via `overlay tool erase`. Use opaque redaction for secrets. |
 | [Post 65](https://x.com/ShareX/status/1207023568854360066) | Ran | `effects apply FILE` used `scatter-images` with seed 71 and six placements. The packed preset produced the same pixels in another home. |

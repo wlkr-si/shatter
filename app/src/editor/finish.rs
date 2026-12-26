@@ -172,7 +172,7 @@ fn save_field(s: &mut Window, i: usize, kind: &str, tx: &mut Tx) {
             Ok(n) if n.is_number() => n,
             _ => return s.fail("Enter a number.".into()),
         },
-        "curve" | "stops" | "weights" | "colors" | "area" => match serde_json::from_str::<Value>(edit.text.trim()) {
+        "curve" | "weights" | "colors" | "area" => match serde_json::from_str::<Value>(edit.text.trim()) {
             Ok(values) if values.is_array() => values,
             _ => return s.fail("Enter a JSON list.".into()),
         },
@@ -187,6 +187,91 @@ fn save_field(s: &mut Window, i: usize, kind: &str, tx: &mut Tx) {
     tx.blur();
     set_effects(s, effects)
 }
+fn set_stops(s: &mut Window, i: usize, stops: &[Value]) {
+    let mut effects = rows(&s.editor.doc, "effects");
+    let Some(effect) = effects.get_mut(i) else { return };
+    effect["stops"] = json!(stops);
+    set_effects(s, effects)
+}
+fn gradient_stops(e: &Editor, k: Look, i: usize, value: &Value) -> El {
+    let mut body = col().gap(3.).w_full().child(k.label("Stops", k.soft, 12., 500.));
+    let Some(stops) = value.as_array() else { return body };
+    for (j, stop) in stops.iter().enumerate() {
+        let position = stop[0].as_f64().unwrap_or_default();
+        let color = stop[1].as_str().unwrap_or("#000000");
+        let fixed = j == 0 || j + 1 == stops.len();
+        let mut line = row().w_full().center_y().gap(4.);
+        for (part, title, text) in [(0, "Position", format!("{}", (position * 1_000_000.).round() / 10_000.)), (1, "Color", color.to_owned())] {
+            let key = format!("stop-{i}-{j}-{part}");
+            if part == 0 && fixed {
+                line = line.child(k.label(&format!("{text}%"), k.soft, 12., 500.).w(46.));
+                continue;
+            }
+            if let Some((active, input)) = &e.finish.field
+                && *active == key
+            {
+                let next = stops.clone();
+                line = line.child(field_box(k, k.input(input, 12.)
+                    .key("stop-value")
+                    .label(title)
+                    .w_full()
+                    .on_edit_opt(|s: &mut Window| s.editor.finish.field.as_mut().map(|(_, f)| f))
+                    .on_submit(move |s: &mut Window, tx| {
+                        let Some((_, input)) = &s.editor.finish.field else { return };
+                        let text = input.text.trim();
+                        let mut updated = next.clone();
+                        let value = if part == 0 {
+                            let Some(percent) = text.trim_end_matches('%').parse::<f64>().ok().filter(|v| v.is_finite()) else {
+                                return s.fail("Enter a position from 0 to 100%.".into());
+                            };
+                            json!(percent / 100.)
+                        } else { json!(text) };
+                        updated[j][part] = value;
+                        if part == 0 {
+                            updated.sort_by(|a, b| a[0].as_f64().unwrap_or_default().total_cmp(&b[0].as_f64().unwrap_or_default()));
+                        }
+                        tx.blur();
+                        set_stops(s, i, &updated)
+                    })));
+            } else {
+                let key_for_press = key.clone();
+                let display = if part == 0 { format!("{text}%") } else { text.clone() };
+                let mut control = control(k, &key, title, move |s, tx| {
+                    s.editor.finish.field = Some((key_for_press.clone(), TextEdit::new(&text)));
+                    tx.focus_when_shown("stop-value", true)
+                }).justify_start().gap(5.).help(title);
+                if part == 1 {
+                    control = control.child(row().size(12., 12.).radius(3.).fill(rune::hex(color).unwrap_or(k.mat)))
+                        .grow(1.).min_w(0.);
+                } else {
+                    control = control.w(46.);
+                }
+                line = line.child(control.child(k.label(&display, k.ink, 12., 500.).truncate().min_w(0.)));
+            }
+        }
+        if !fixed {
+            let next = stops.clone();
+            line = line.child(glyph(k, &format!("stop-remove-{i}-{j}"), "Remove stop", &X, move |s, _| {
+                let mut updated = next.clone();
+                updated.remove(j);
+                set_stops(s, i, &updated)
+            }).w(24.));
+        }
+        body = body.child(line);
+    }
+    if stops.len() < 16 {
+        let stops = stops.clone();
+        body = body.child(button(k, &format!("stop-add-{i}"), "Add stop", false, move |s, _| {
+            let gap = |pair: &[Value]| pair[1][0].as_f64().unwrap_or_default() - pair[0][0].as_f64().unwrap_or_default();
+            let Some((j, pair)) = stops.windows(2).enumerate().max_by(|(_, a), (_, b)| gap(a).total_cmp(&gap(b))) else { return };
+            let middle = pair[0][0].as_f64().unwrap_or_default() + gap(pair) / 2.;
+            let mut next = stops.clone();
+            next.insert(j + 1, json!([middle, pair[0][1]]));
+            set_stops(s, i, &next)
+        }));
+    }
+    body
+}
 fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
     let mut body = col().gap(3.).w_full();
     let Some(spec) = e.finish.catalog.iter().find(|x| x["kind"] == effect["kind"]).and_then(|x| x["settings"].as_object()) else { return body };
@@ -196,6 +281,10 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
         }
         let kind = field(setting, "kind").to_owned();
         let value = effect.get(key).unwrap_or(&setting["default"]);
+        if kind == "stops" {
+            body = body.child(gradient_stops(e, k, i, value));
+            continue;
+        }
         let text = settings::display(value);
         let name = key.clone();
         let title = key.replace(['_', '-'], " ");
@@ -476,11 +565,11 @@ fn presets(e: &Editor, k: Look) -> El {
             .child(control(k, &format!("preset-favorite-{name}"), if favorite { "Remove favorite" } else { "Favorite" }, move |s, _| {
                 refresh_presets(s, Some(json!({"ask":"effects.preset.favorite","name":star_name,"favorite":!favorite})))
             }).w(24.).child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.soft }, 14., 500.)))
-            .child(button(k, &format!("preset-rename-{name}"), "Rename", false, move |s, tx| {
+            .child(glyph(k, &format!("preset-rename-{name}"), "Rename", &PENLINE, move |s, tx| {
                 s.editor.finish.preset_rename = Some(rename.clone());
                 s.editor.finish.name = TextEdit::new(&rename);
                 tx.focus_when_shown("preset-name", true)
-            })));
+            }).w(24.)));
     }
     let input = k
         .input(&e.finish.name, 13.)

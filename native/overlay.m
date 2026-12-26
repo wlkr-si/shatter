@@ -1183,14 +1183,10 @@ void ShatterOpenOverlay(void) {
   ShatterRegister(@"overlay.freeze", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSDictionary *frame = ShatterFreeze(error);
     if (!frame) return nil;
-    if (NSThread.isMainThread) return Start(input,frame,error);
     __block NSDictionary *result;
     __block NSError *failure = nil;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      NSError *issue = nil;
-      result = Start(input,frame,&issue);
-      failure = issue;
-    });
+    if (!ShatterMain(^{ result = Start(input,frame,&failure); }))
+      failure = ShatterRefusal(@"failed", @"Could not open the frozen selection.");
     if (!result) *error = failure;
     return result;
   });
@@ -1223,8 +1219,10 @@ void ShatterOpenOverlay(void) {
         reply[@"lift"] = f.token;
       }
     };
-    if (NSThread.isMainThread) lift();
-    else dispatch_sync(dispatch_get_main_queue(),lift);
+    if (!ShatterMain(lift)) {
+      *error = ShatterRefusal(@"failed", @"Could not finish the selection.");
+      return nil;
+    }
     if (!reply) { *error = problem; return nil; }
     if (!WritePick(bitmap,group[@"out"],error)) return nil;
     return reply;

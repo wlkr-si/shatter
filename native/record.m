@@ -404,10 +404,11 @@ static CVPixelBufferRef DrawVideoFrame(ShatterWriter *writer, double t, SHFrame 
     CVPixelBufferRelease(frame);
     return NULL;
   }
-  draw(ctx,t);
+  BOOL drawn = draw(ctx,t);
   CGContextRelease(ctx);
   CVPixelBufferUnlockBaseAddress(frame, 0);
-  return frame;
+  if (!drawn) CVPixelBufferRelease(frame);
+  return drawn ? frame : NULL;
 }
 
 static SHFrame DrawSample = ^(CGContextRef ctx, double t) {
@@ -423,6 +424,7 @@ static SHFrame DrawSample = ^(CGContextRef ctx, double t) {
   CGContextFillEllipseInRect(ctx, CGRectMake(300 + 75 * sin(t * M_PI / 2), 160 + 75 * cos(t * M_PI / 2), 40, 40));
   Label(ctx, @"SHATTER", 25, 316, 17);
   Label(ctx, [NSString stringWithFormat:@"%06.2f s", t], 508, 24, 20);
+  return YES;
 };
 
 NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterError error) {
@@ -445,6 +447,7 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
     }
     CVPixelBufferRef image;
     @autoreleasepool { image = DrawVideoFrame(writer, (double)i / fps, draw); }
+    if (!image) *error = ShatterRefusal(@"failed", @"Could not draw a movie frame.");
     BOOL ok = image && [writer append:image time:CMTimeMake(i, fps) error:error];
     if (image) CVPixelBufferRelease(image);
     if (!ok) {
@@ -600,6 +603,7 @@ static NSDictionary *TrimGIF(NSDictionary *input, ShatterError error) {
         CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
         CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
         CGContextDrawImage(ctx, CGRectMake(0, h - gif.height, gif.width, gif.height), image);
+        return YES;
       }) : NULL;
       if (image) CGImageRelease(image);
       BOOL ok = frame && [writer append:frame time:Seconds(MAX(0, gif.starts[i].doubleValue - start)) error:error];
@@ -891,7 +895,7 @@ static ShatterRecordBar *bar;
 
 static CGWindowID StartBar(NSString *identifier, BOOL visible) {
   __block CGWindowID number;
-  dispatch_sync(dispatch_get_main_queue(), ^{
+  if (!ShatterMain(^{
     [recordPanel orderOut:nil];
     bar = [[ShatterRecordBar alloc] initWithSession:identifier];
     NSRect desktop = NSScreen.mainScreen.visibleFrame;
@@ -915,7 +919,7 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible) {
       [recordPanel orderFrontRegardless];
     }
     number = (CGWindowID)recordPanel.windowNumber;
-  });
+  })) return 0;
   return number;
 }
 
@@ -1008,7 +1012,9 @@ static ShatterRecording *current;
     *error = MicrophonePermission();
     return nil;
   }
-  CGWindowID panel = [_options[@"controls"] ?: @YES boolValue] ? StartBar(_identifier, YES) : 0;
+  BOOL controls = [_options[@"controls"] ?: @YES boolValue];
+  CGWindowID panel = controls ? StartBar(_identifier, YES) : 0;
+  if (controls && !panel) return ShatterFail(error, @"failed", @"Could not create the recording controls.");
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block SCShareableContent *content;
   __block NSError *failure;
@@ -1051,7 +1057,8 @@ static ShatterRecording *current;
     for (SCWindow *item in content.windows) {
       if (panel && item.windowID == panel) control = item;
     }
-    if (!_canShow && panel && !control) dispatch_sync(dispatch_get_main_queue(), ^{ [recordPanel orderOut:nil]; });
+    if (!_canShow && panel && !control && !ShatterMain(^{ [recordPanel orderOut:nil]; }))
+      return ShatterFail(error, @"failed", @"Could not hide the recording controls.");
     for (SCDisplay *screen in content.displays) {
       if (display && screen.displayID != display) continue;
       if (area && !CGRectContainsRect(screen.frame, region)) continue;
@@ -1390,6 +1397,10 @@ static ShatterRecording *current;
   if (!_url) return nil;
   if (_fps < 1 || _fps > 120 || _limit < 0 || !isfinite(_limit))
     return ShatterFail(error, @"usage", @"Use 1–120 fps and a positive duration.");
+  for (NSString *key in @[@"controls", @"system_audio", @"microphone"]) {
+    if (options[key] && ![options[key] isKindOfClass:NSNumber.class])
+      return ShatterFail(error, @"usage", @"Use true or false for recording controls and audio.");
+  }
   __block BOOL reserved = NO;
   dispatch_sync(recorderQueue, ^{
     if (!current && ![lastRecording[@"state"] isEqual:@"saving"]) {
@@ -1402,21 +1413,23 @@ static ShatterRecording *current;
   BOOL ready = NO;
   __block NSDictionary *reply;
   @try {
-    if ([options[@"system_audio"] boolValue] || [options[@"microphone"] boolValue])
-      dispatch_sync(dispatch_get_main_queue(), ^{ ShatterMuteCues(YES); });
-    ready = [self prepare:options error:error];
+    BOOL audio = [options[@"system_audio"] boolValue] || [options[@"microphone"] boolValue];
+    if (audio && !ShatterMain(^{ ShatterMuteCues(YES); }))
+      *error = ShatterRefusal(@"failed", @"Could not silence recording cues.");
+    else ready = [self prepare:options error:error];
   } @finally {
     dispatch_sync(recorderQueue, ^{
-      if (!ready || self->_stopRequested || self->_startupFailure) {
+      if (ready && !self->_stopRequested && !self->_startupFailure) {
+        self->_starting = NO;
+        reply = [self activate];
+      }
+      if (!reply) {
         [self stopStream];
         self.stream = nil;
         if (self.writer.file.status == AVAssetWriterStatusWriting) [self.writer.file cancelWriting];
         CloseBar();
         if (self->_stopRequested) lastRecording = @{@"state":@"idle", @"recording":self.identifier};
         current = nil;
-      } else {
-        self->_starting = NO;
-        reply = [self activate];
       }
     });
   }
@@ -1471,13 +1484,20 @@ static ShatterRecording *current;
   _started = NSProcessInfo.processInfo.systemUptime;
   BOOL controls = [_options[@"controls"] ?: @YES boolValue];
   _canShow = _canShow && controls;
-  if (!_canShow && NSApp && controls) StartBar(_identifier, NO);
+  if (!_canShow && NSApp && controls && !StartBar(_identifier, NO)) {
+    _startupFailure = ShatterRefusal(@"failed", @"Could not create the recording controls.");
+    return nil;
+  }
   if (controls) ShatterAfter(DISPATCH_TIME_NOW, ^{
     if ([bar.session isEqual:self.identifier]) [bar showTime:0 paused:NO];
   });
   _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, recorderQueue);
   dispatch_source_set_timer(_timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / (_fps * 2), NSEC_PER_MSEC);
-  dispatch_source_set_event_handler(_timer, ^{ @autoreleasepool { [self tick]; } });
+  dispatch_source_set_event_handler(_timer, ^{
+    @autoreleasepool {
+      if (!ShatterCallback(^{ [self tick]; })) [self end:ShatterRefusal(@"failed", @"Could not process the recording frame.")];
+    }
+  });
   dispatch_resume(_timer);
   return [self state:YES];
 }

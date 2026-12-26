@@ -386,7 +386,9 @@ static void DrawFlight(CGContextRef c, NSRect bounds, id picture, NSRect start, 
   [CATransaction commit];
 }
 
-static SHFrame SelectionScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced, NSDictionary *area) {
+typedef void (^SHScene)(CGContextRef context, double seconds);
+
+static SHScene SelectionScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced, NSDictionary *area) {
   NSRect rect = [area isKindOfClass:NSDictionary.class] ? ShatterRect(area) : NSMakeRect(24,68,462,184);
   NSRect source = NSMakeRect(rect.origin.x,NSHeight(bounds)-NSMaxY(rect),NSWidth(rect),NSHeight(rect));
   NSRect target = Corner(bounds,SHToastSize(rect.size));
@@ -420,7 +422,7 @@ static SHFrame SelectionScene(NSRect bounds, NSImage *image, NSString *moment, B
   };
 }
 
-static SHFrame RecordScene(NSRect bounds, BOOL reduced) {
+static SHScene RecordScene(NSRect bounds, BOOL reduced) {
   id starting = CFBridgingRelease(SHRecordPicture(@"starting"));
   id recording = CFBridgingRelease(SHRecordPicture(@"recording"));
   id paused = CFBridgingRelease(SHRecordPicture(@"paused"));
@@ -434,7 +436,7 @@ static SHFrame RecordScene(NSRect bounds, BOOL reduced) {
   };
 }
 
-static SHFrame PinScene(NSRect bounds, NSImage *image, BOOL reduced) {
+static SHScene PinScene(NSRect bounds, NSImage *image, BOOL reduced) {
   NSRect frame = SHFit(image.size,NSInsetRect(bounds,74,40));
   id pin = FilmPicture(frame.size,^{ SHDrawPin(image,(NSRect){NSZeroPoint,frame.size}); });
   if (!pin) return nil;
@@ -448,7 +450,7 @@ static SHFrame PinScene(NSRect bounds, NSImage *image, BOOL reduced) {
   };
 }
 
-static SHFrame ToastScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced) {
+static SHScene ToastScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced) {
   NSSize size = SHToastSize(image.size);
   NSRect frame = Corner(bounds,size);
   id card = FilmPicture(size,^{ SHDrawToast(image,NO); });
@@ -488,11 +490,6 @@ static SHFrame ToastScene(NSRect bounds, NSImage *image, NSString *moment, BOOL 
   };
 }
 
-static void OnMain(void (^work)(void)) {
-  if (NSThread.isMainThread) work();
-  else dispatch_sync(dispatch_get_main_queue(),work);
-}
-
 static BOOL Strip(NSString *out, NSSize size, int count, int fps, SHFrame draw, ShatterError error) {
   int columns = ceil(sqrt(count*size.height/size.width));
   int rows = (count+columns-1)/columns;
@@ -507,7 +504,11 @@ static BOOL Strip(NSString *out, NSSize size, int count, int fps, SHFrame draw, 
     int x = (i%columns)*(w+2), y = (rows-1-i/columns)*(h+22);
     CGContextRef frame = Canvas(size);
     if (!frame) { CGContextRelease(sheet); return ShatterFail(error,@"failed",@"Could not allocate a film frame."); }
-    draw(frame,(double)i/fps);
+    if (!draw(frame,(double)i/fps)) {
+      CGContextRelease(frame);
+      CGContextRelease(sheet);
+      return ShatterFail(error,@"failed",@"Could not draw the requested controls.");
+    }
     CGImageRef image = CGBitmapContextCreateImage(frame);
     CGContextRelease(frame);
     CGContextSetInterpolationQuality(sheet,kCGInterpolationHigh);
@@ -555,9 +556,9 @@ static NSDictionary *Film(NSDictionary *input, ShatterError error) {
   source = [source imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
   id raster = CFBridgingRelease([[CIContext context] createCGImage:source fromRect:source.extent]);
   if (!raster) return ShatterFail(error,@"failed",@"Could not read this picture.");
-  __block SHFrame scene;
+  __block SHScene scene;
   __block BOOL reduced;
-  OnMain(^{
+  BOOL ready = ShatterMain(^{
     reduced = [input[@"reduce_motion"] isEqual:@YES] || SHReduceMotion();
     NSImage *image = [[NSImage alloc] initWithCGImage:(__bridge CGImageRef)raster size:source.extent.size];
     if (record) scene = RecordScene(bounds,reduced);
@@ -565,11 +566,11 @@ static NSDictionary *Film(NSDictionary *input, ShatterError error) {
     else if (overlay) scene = SelectionScene(bounds,image,moment,reduced,input[@"area"]);
     else scene = ToastScene(bounds,image,moment,reduced);
   });
-  if (!scene) return ShatterFail(error,@"failed",@"Could not draw the requested controls.");
+  if (!ready || !scene) return ShatterFail(error,@"failed",@"Could not draw the requested controls.");
   SHFrame draw = ^(CGContextRef c, double t) {
     CGContextSetRGBFillColor(c,.89,.90,.91,1);
     CGContextFillRect(c,bounds);
-    OnMain(^{ @autoreleasepool { scene(c,t); } });
+    return ShatterMain(^{ @autoreleasepool { scene(c,t); } });
   };
   if ([out.pathExtension isEqual:@"mp4"]) {
     NSDictionary *options = @{@"out":out,@"fps":@(fps),@"duration":@(nextafter(seconds,0))};

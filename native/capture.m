@@ -39,9 +39,14 @@ static dispatch_group_t Refresh(void) {
         completionHandler:^(SCShareableContent *content, NSError *error) {
       @synchronized (SCShareableContent.class) {
         if (loading == group) {
-          snapshot = content;
-          updated = NSProcessInfo.processInfo.systemUptime;
-          loadError = error;
+          if (!ShatterCallback(^{
+            snapshot = content;
+            updated = NSProcessInfo.processInfo.systemUptime;
+            loadError = error;
+          })) {
+            snapshot = nil;
+            loadError = ShatterRefusal(@"failed", @"Could not refresh the display list.");
+          }
           loading = nil;
         }
       }
@@ -237,8 +242,10 @@ static void RegisterInventory(void) {
 static void Take(ShatterTile *tile, BOOL cursor, BOOL shadow, dispatch_group_t group) {
   dispatch_group_enter(group);
   void (^finish)(CGImageRef, NSError *) = ^(CGImageRef image, NSError *failure) {
-    tile.pixels = image ? CGImageRetain(image) : NULL;
-    tile.failure = failure;
+    if (!ShatterCallback(^{
+      tile.pixels = image ? CGImageRetain(image) : NULL;
+      tile.failure = failure;
+    })) tile.failure = ShatterRefusal(@"failed", @"Could not read the captured picture.");
     dispatch_group_leave(group);
   };
   NSInteger width = lround(tile.frame.size.width * tile.scale);
@@ -259,7 +266,9 @@ static void Take(ShatterTile *tile, BOOL cursor, BOOL shadow, dispatch_group_t g
     }
     [SCScreenshotManager captureScreenshotWithFilter:tile.filter configuration:config
         completionHandler:^(SCScreenshotOutput *result, NSError *failure) {
-      finish(result.sdrImage, failure);
+      __block CGImageRef image = NULL;
+      if (ShatterCallback(^{ image = result.sdrImage; })) finish(image, failure);
+      else finish(NULL, ShatterRefusal(@"failed", @"Could not read the captured picture."));
     }];
   } else {
     SCStreamConfiguration *config = [SCStreamConfiguration new];
@@ -306,8 +315,8 @@ static CGImageRef Compose(NSArray<ShatterTile *> *tiles, CGRect bounds, CGFloat 
   return pixels;
 }
 
-static BOOL InCameraCutout(CGDirectDisplayID display, CGPoint point, CGRect bounds) {
-  if (!CGDisplayIsBuiltin(display)) return NO;
+static NSError *CheckPoint(CGDirectDisplayID display, CGPoint point, CGRect bounds) {
+  if (!CGDisplayIsBuiltin(display)) return nil;
   __block BOOL cutout = NO;
   void (^check)(void) = ^{
     for (NSScreen *screen in NSScreen.screens) {
@@ -320,9 +329,8 @@ static BOOL InCameraCutout(CGDirectDisplayID display, CGPoint point, CGRect boun
       break;
     }
   };
-  if (NSThread.isMainThread) check();
-  else dispatch_sync(dispatch_get_main_queue(), check);
-  return cutout;
+  if (!ShatterMain(check)) return ShatterRefusal(@"failed", @"Could not check the display shape.");
+  return cutout ? ShatterRefusal(@"refused", @"The point is in the display’s camera cutout.") : nil;
 }
 
 static NSDictionary *Sample(CGImageRef pixels, CGPoint point, CGRect bounds, CGFloat scale, CGDirectDisplayID display,
@@ -497,10 +505,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
       *error = ShatterRefusal(@"not-found", @"The point is outside the displays.");
       return nil;
     }
-    if (InCameraCutout(display, point, frame)) {
-      *error = ShatterRefusal(@"refused", @"The point is in the display’s camera cutout.");
-      return nil;
-    }
+    if ((*error = CheckPoint(display, point, frame))) return nil;
     bounds = CGRectIntersection(frame, CGRectMake(floor(point.x) - 8, floor(point.y) - 8, 17, 17));
   } else if ([kind isEqual:@"region"]) {
     NSDictionary *rect = input[@"rect"] ?: input;

@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 613 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
-| Pending | 15 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 259 | A useful behavior or option is missing or incomplete. |
+| Ran | 618 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 260 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -186,12 +186,12 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Clone rectangle | Ran | `clone FILE 25 25 50 50 95 95 --out clone.png` creates a separate file. |
 | Redact matching words | Ran | `edit latest add redact --on-pattern email`. Visually review OCR matches. |
 | Pan | Ran | In the installed editor, zoom in, send `window key h`, then `window drag`. The capture viewport moved. A before-and-after comparison found 1,684,230 changed pixels. |
-| Cursor zoom | Pending | `window key cmd+=` zoomed to 125%. The exact anchored wheel gesture remains unchecked. |
+| Cursor zoom | Ran | A virtual Control-wheel over a marker enlarged it from 53 to 67 pixels. Its center stayed at the same pixel in the installed editor. |
 | Fit | Ran | `window key cmd+0` restored Fit in the installed editor. |
 | Tool selection | Ran | `window key b` followed by a virtual drag created one editable rectangle. `window press tool-crop` selected the crop tool. |
 | Cancel | Ran | Escape with Pan selected kept the editor open and canceled the tool. A second Escape returned to Library. |
 | Confirm crop | Ran | `window press tool-crop` and a virtual drag saved a 229.6 × 168.4 pixel crop. `window key cmd+z` removed it. |
-| Clear selection | Pending | Escape exercised the editor's cancel route. A separate readback still needs to verify an active mark becomes unselected. |
+| Clear selection | Ran | After `window press layer-m1`, the Remove action and mark options were visible. `window key escape` hid both while leaving the rectangle in Layers. |
 | Smart padding | Gap | No matching setting found in the checked schema. |
 | Auto-grow canvas | Gap | No matching setting found in the checked schema. |
 | Draggable editor toolbar | Gap | No matching setting found in the checked schema. |
@@ -937,8 +937,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Number for one display | Gap | `capture screen --display ID` ran on the installed app. The selection overlay does not bind number keys to displays. |
 | Tilde for active display | Gap | `pointer` followed by `capture screen --display ID` ran on the installed app. The selection overlay has no tilde binding for this action. |
 | Return or double click for several areas | Ran | Two offscreen selections joined on virtual Return into one 430 × 180 capture with the alpha mask retained. Physical double-click remains unchecked. |
-| Middle-button pan | Pending | The Pan tool and virtual drag moved the installed editor's viewport. Middle-button pan remains unchecked. |
-| Ctrl-wheel anchored zoom | Pending | The installed editor's Command zoom worked. A physical modifier-wheel test is still needed for its anchor. |
+| Middle-button pan | Gap | A virtual middle-button drag moved the test marker zero pixels. The Pan tool and a primary drag moved the viewport. |
+| Ctrl-wheel anchored zoom | Ran | A virtual Control-wheel on the installed editor kept the test marker centered at (1517, 848) as it grew from 53 to 67 pixels. No physical wheel input was sent. |
 | Ctrl+plus to enlarge | Ran | The installed editor's `window key cmd+=` enlarged the image to 125%. |
 | Ctrl+minus to shrink | Ran | The installed editor accepted `window key cmd+-` and zoomed down. |
 | Ctrl+0 reset | Ran | The installed editor's `window key cmd+0` restored Fit. |
@@ -981,7 +981,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
 | 01 Library | Ran | `tray press library` opened the installed Library with foreground focus preserved. The accessibility tree reported the Library and its synthetic tile. |
-| 02 Context actions | Pending | Library selection and editing ran. Opening the tile's secondary-click menu remains unchecked. |
+| 02 Context actions | Ran | A virtual secondary click on the synthetic Library tile opened its menu. Selecting Tag from that offscreen menu opened the Tag name field. |
 | 03 Capture choices | Ran | `tray state` and `tray shot FILE` showed area, screen and last selection. No capture performed. |
 | 04 Send choices | Ran | `system share ID` enumerated eight installed services. The Uploaders confirmation showed Upload and Cancel without making a request. |
 | 05 Send clipboard image | Ran | A named pasteboard image went through `clipboard read --out FILE` and `uploader test ID --file FILE`. The loopback receiver got the exact PNG. |
@@ -1004,7 +1004,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 22 Image settings | Ran | `image formats` listed encoders. Per-format settings are compared above. |
 | 23 Capture defaults | Ran | `settings apply '{"copy_after_capture":false,"save_after_capture":false}'` in development. |
 | 24 Selection behavior | Ran | `overlay open FILE --after-select adjust` kept the selected rectangle adjustable. |
-| 25 Recording defaults | Pending | Display, window, region, GIF and system audio settings ran by command. The ShareX recording defaults screen has no matched installed readback. |
+| 25 Recording defaults | Ran | `record start --sample --duration 1 --no-controls --wait` used default size 640 × 360, 30 fps and H.264 with no audio. The legacy preferences screen has no matched readback. |
 | 26 Recording details | Ran | Live `record status` reported active, paused and idle states, duration and frame counts. A separately rendered control image showed the active controls. |
 | 27 Shortcut table | Ran | `keys list` was inspected in development with no registrations. |
 | 28 Capture log | Ran | `history list` and `history search tag:demo`. |
@@ -1134,7 +1134,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 29](https://x.com/ShareX/status/2041953520706875831) | Ran | Platform glyph via `edit ID add emoji`. No Windows artwork. |
 | [Post 30](https://x.com/ShareX/status/1972233757844525370) | Ran | Spotlight via `overlay tool spotlight` |
 | [Post 31](https://x.com/ShareX/status/1954367725108609092) | Gap | Import an entire image directory at once |
-| [Post 32](https://x.com/ShareX/status/1948417914949763484) | Pending | The Library and a synthetic tile were exercised. A secondary-click menu on the tile still needs verification. |
+| [Post 32](https://x.com/ShareX/status/1948417914949763484) | Ran | A virtual secondary click and offscreen menu selection opened the Tag name field on a synthetic Library tile. |
 | [Post 33](https://x.com/ShareX/status/1944475051455369299) | Ran | Favorite via `history tag latest favorite` |
 | [Post 34](https://x.com/ShareX/status/1942946957145563286) | Gap | Free editing of history metadata. Storage migration is product-specific. |
 | [Post 35](https://x.com/ShareX/status/1938432188464152825) | Note | Distribution packaging |

@@ -17,7 +17,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use ui::{glyph, scroll};
 
@@ -229,7 +229,15 @@ pub struct Library {
     preview: RefCell<Option<Preview>>,
     generation: Arc<AtomicU64>,
 }
+fn screen_access(reply: Value) -> Option<(bool, bool)> {
+    Some((!reply["granted"].as_bool()?, reply["restriction"].is_string()))
+}
+
 impl Library {
+    fn set_screen_access(&mut self, (denied, files_only): (bool, bool)) {
+        self.denied = denied;
+        self.files_only = files_only;
+    }
     pub fn picture(&self) -> Option<&Value> {
         self.selected.as_ref().or_else(|| self.visible.first().map(|&i| &self.items[i].meta))
     }
@@ -516,7 +524,21 @@ pub fn watch(handle: AppHandle<Window>) {
             (now.timestamp() / 60, now.date_naive(), now.offset().local_minus_utc())
         };
         let mut time = clock();
+        let mut last_screen = None;
+        let mut next_screen_check = None;
         loop {
+            let now = Instant::now();
+            if next_screen_check.is_none() || (next_screen_check.is_some_and(|next| now >= next) && handle.is_visible()) {
+                next_screen_check = Some(now + Duration::from_secs(2));
+                let access = line::connect("shatter.sock")
+                    .ok()
+                    .and_then(|socket| line::ask_on(socket, json!({"ask":"screen.permission"}), Duration::from_millis(750)).ok())
+                    .and_then(screen_access);
+                if let Some(access) = access && last_screen != Some(access) {
+                    last_screen = Some(access);
+                    handle.update(move |s, _| s.library.set_screen_access(access));
+                }
+            }
             std::thread::sleep(Duration::from_millis(550));
             let (rescanned, text_changed) = events.try_iter().fold((false, false), |(files, text), file| (files || file, text || !file));
             let next = modified();
@@ -632,13 +654,16 @@ impl Window {
         self.load_library()
     }
     fn load_library(&mut self) {
-        self.run_quietly(
-            || ask(json!({"ask":"screen.permission"})),
-            |s, reply| {
-                s.library.denied = reply["granted"] == false;
-                s.library.files_only = reply["restriction"].is_string();
-            },
-        );
+        if rune::is_headless() {
+            self.run_quietly(
+                || ask(json!({"ask":"screen.permission"})),
+                |s, reply| {
+                    if let Some(access) = screen_access(reply) {
+                        s.library.set_screen_access(access);
+                    }
+                },
+            );
+        }
         self.search();
         self.shared()
     }

@@ -14,6 +14,8 @@ priv struct Measurements {
     bottom: i64
     right: i64
     ignored: i64
+    left_sidebar: i64
+    right_sidebar: i64
     pairs: Vec<Vec<Shift>>
 }
 
@@ -60,5 +62,5 @@ pub fn stitch_plan(measured: str, step: i64) -> str {
     if height > 131072 || height * (m.w - m.right) > 134217728 {
         return refuse("refused", "Choose a smaller area or a shorter page.")
     }
-    "{\"w\":${m.w},\"h\":${m.h},\"top\":${m.top},\"bottom\":${m.bottom},\"right\":${m.right},\"ignored\":${m.ignored},\"offsets\":${std.json.encode(offsets)},\"ambiguous\":$ambiguous,\"height\":$height,\"width\":${m.w - m.right}}"
+    "{\"w\":${m.w},\"h\":${m.h},\"top\":${m.top},\"bottom\":${m.bottom},\"right\":${m.right},\"ignored\":${m.ignored},\"left_sidebar\":${m.left_sidebar},\"right_sidebar\":${m.right_sidebar},\"offsets\":${std.json.encode(offsets)},\"ambiguous\":$ambiguous,\"height\":$height,\"width\":${m.w - m.right}}"
 }

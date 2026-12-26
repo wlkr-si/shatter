@@ -45,11 +45,10 @@ static CGContextRef ReadFrame(NSString *path, int w, int h, ShatterError error) 
 static NSData *Signature(Frame f) {
   NSMutableData *data = [NSMutableData dataWithLength:f.h * Columns * sizeof(float)];
   float *row = data.mutableBytes;
-  int width = f.w - MIN(Gutter, f.w / 12);
   for (int y = 0; y < f.h; y++, row += Columns) {
     const uint8_t *p = (const uint8_t *)(f.pixels + y * f.w);
     for (int i = 0; i < Columns; i++) {
-      int start = i * width / Columns, end = MAX(start + 1, (i + 1) * width / Columns);
+      int start = i * f.w / Columns, end = MAX(start + 1, (i + 1) * f.w / Columns);
       int sum = 0;
       for (int x = start; x < end; x++) sum += 3 * p[x*4] + 5 * p[x*4+1] + 2 * p[x*4+2] + p[x*4+3];
       row[i] = (float)sum / (10 * (end - start));
@@ -102,6 +101,56 @@ static BOOL Contrast(uint32_t a, uint32_t b) {
   return NO;
 }
 
+static int SameSide(Frame current, const uint32_t *first, int limit, int ignored, BOOL right) {
+  for (int y = 0; y < current.h - ignored && limit; y++) {
+    int start = y * current.w + (right ? current.w-1 : 0);
+    for (int x = 0; x < limit; x++) {
+      int i = right ? start-x : start+x;
+      if (current.pixels[i] != first[i]) {
+        limit = x;
+        break;
+      }
+    }
+  }
+  return limit;
+}
+
+static int Sidebar(Frame first, int limit, int top, int bottom, BOOL right) {
+  if (limit < 8 || limit >= first.w / 2) return 0;
+  int detail = 0;
+  for (int x = 1; x <= limit; x++) {
+    int i = right ? first.w-x : x;
+    int edge = 0;
+    for (int y = top; y < first.h-bottom; y++) {
+      const uint32_t *row = first.pixels + y * first.w;
+      edge += Contrast(row[i], row[i-1]);
+      if (x < limit && y > top) detail += Contrast(row[i], row[i-first.w]);
+    }
+    if (detail >= 12 && edge * 4 >= (first.h-top-bottom) * 3) return x;
+  }
+  return 0;
+}
+
+static void DrawSidebar(Frame frame, int top, int height, uint32_t *output, int width, int rows, int x, int count) {
+  if (!count) return;
+  const uint32_t *fill = NULL;
+  int fewest = count;
+  for (int y = height-1; y >= 0; y--) {
+    const uint32_t *row = frame.pixels + (top+y) * frame.w + x;
+    int changes = 0;
+    for (int i = 1; i < count && changes < fewest; i++) changes += row[i] != row[i-1];
+    if (changes < fewest) {
+      fewest = changes;
+      fill = row;
+    }
+    if (!fewest) break;
+  }
+  for (int y = 0; y < rows; y++) {
+    const uint32_t *row = y < height ? frame.pixels + (top+y) * frame.w + x : fill;
+    memcpy(output + (top+y) * width + x, row, count * sizeof(uint32_t));
+  }
+}
+
 static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int dy) {
   const uint32_t *a = one.bytes, *b = two.bytes;
   int w = (int)(one.length / sizeof(uint32_t)) / h;
@@ -133,10 +182,18 @@ static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int d
   return w - last;
 }
 
-static NSData *Gradients(NSData *signature, int top, int rows) {
+static NSData *Gradients(NSData *signature, int top, int rows, int w, int leading, int trailing) {
   const float *first = (const float *)signature.bytes + top * Columns;
   NSMutableData *values = [NSMutableData dataWithLength:rows * Columns * sizeof(float)];
   vDSP_vsub(first, 1, first + Columns, 1, values.mutableBytes, 1, rows * Columns);
+  if (leading || trailing) {
+    int left = (leading * Columns + w-1) / w, rightEdge = (w-trailing) * Columns / w;
+    float *data = values.mutableBytes;
+    for (int y = 0; y < rows; y++) {
+      memset(data + y*Columns, 0, left * sizeof(float));
+      memset(data + y*Columns + rightEdge, 0, (Columns-rightEdge) * sizeof(float));
+    }
+  }
   return values;
 }
 
@@ -170,7 +227,8 @@ static NSArray *Matches(NSData *one, NSData *two, int rows) {
 
 static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
   NSMutableArray<NSData *> *strips = [NSMutableArray array];
-  int w = 0, h = 0, top = 0, bottom = 0, right = 0;
+  int w = 0, h = 0, top = 0, bottom = 0, right = 0, leading = 0, trailing = 0;
+  NSData *reference = nil;
   NSMutableArray<NSData *> *margins = [NSMutableArray array];
   for (NSString *path in files) @autoreleasepool {
     CGContextRef context = ReadFrame(path, w, h, error);
@@ -183,10 +241,14 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
         return ShatterFail(error, @"refused", @"Use fewer frames or a smaller scroll area.");
       }
       top = bottom = h / 3;
+      leading = trailing = w / 2;
+      reference = [NSData dataWithBytes:CGBitmapContextGetData(context) length:w*h*sizeof(uint32_t)];
     }
     Frame current = {w, h, CGBitmapContextGetData(context)};
     NSData *strip = Signature(current);
     if (strips.count) {
+      leading = SameSide(current, reference.bytes, leading, ignored, NO);
+      trailing = SameSide(current, reference.bytes, trailing, ignored, YES);
       const float *a = strips.firstObject.bytes, *b = strip.bytes;
       for (int y = 0; y < top; y++) if (Different(a + y*Columns, b + y*Columns)) top = y;
       for (int n = 0; n < bottom; n++) {
@@ -201,13 +263,16 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
   top = FixedEdge(strips.firstObject.bytes, h, top, NO);
   bottom = MAX(ignored, FixedEdge(strips.firstObject.bytes, h, bottom, YES));
   if (ignored && h - top - bottom < 32) return ShatterFail(error, @"usage", @"Leave at least 32 rows after ignoring the bottom edge.");
+  Frame first = {w, h, reference.bytes};
+  leading = Sidebar(first, leading, top, bottom, NO);
+  trailing = Sidebar(first, trailing, top, bottom, YES);
   int inset = h >= 96 ? 3 : 0;
   int rows = h - top - bottom - 1 - inset*2;
   NSMutableArray *pairs = [NSMutableArray array];
   NSData *previous = nil, *lastStrip = nil;
   for (NSData *strip in strips) {
     @autoreleasepool {
-      NSData *current = Gradients(strip, top + inset, rows);
+      NSData *current = Gradients(strip, top + inset, rows, w, leading, trailing);
       if (previous) {
         NSArray *matches = [lastStrip isEqualToData:strip] ? @[@{@"dy": @0, @"error": @0}] : Matches(previous, current, rows);
         int dy = [matches.firstObject[@"dy"] intValue];
@@ -219,7 +284,8 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
       previous = current;
     }
   }
-  return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"ignored": @(ignored), @"pairs": pairs};
+  return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"ignored": @(ignored),
+           @"left_sidebar": @(leading), @"right_sidebar": @(trailing), @"pairs": pairs};
 }
 
 static NSDictionary *Join(NSDictionary *input, ShatterError error) {
@@ -228,9 +294,11 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   NSInteger w = [input[@"w"] integerValue], h = [input[@"h"] integerValue];
   NSInteger top = [input[@"top"] integerValue], bottom = [input[@"bottom"] integerValue], right = [input[@"right"] integerValue];
   NSInteger ignored = [input[@"ignored"] integerValue];
+  NSInteger leading = [input[@"left_sidebar"] integerValue], trailing = [input[@"right_sidebar"] integerValue];
   if (![offsets isKindOfClass:NSArray.class] || offsets.count != files.count || !out.isAbsolutePath ||
       w < 32 || w > 16384 || h < 32 || h > 8192 || top < 0 || bottom < 0 || top >= h || bottom >= h ||
-      top + bottom >= h || ignored < 0 || ignored > bottom || right < 0 || right >= w) {
+      top + bottom >= h || ignored < 0 || ignored > bottom || right < 0 || right >= w ||
+      leading < 0 || trailing < 0 || leading > w/2 || trailing > w/2 || leading + trailing >= w - right) {
     return ShatterFail(error, @"usage", @"Give the measured dimensions, offsets and a PNG destination.");
   }
   NSInteger height = h - top - bottom, width = w - right;
@@ -260,6 +328,10 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
     }
     const uint32_t *pixels = CGBitmapContextGetData(context);
     if (y == low) {
+      Frame source = {(int)w, (int)h, pixels};
+      int bodyRows = (int)(height + high - low);
+      DrawSidebar(source, top, height, output, width, bodyRows, 0, leading);
+      DrawSidebar(source, top, height, output, width, bodyRows, width-trailing, trailing);
       for (NSInteger r = 0; r < top; r++)
         memcpy(output + r * width, pixels + r * w, width * sizeof(uint32_t));
     }
@@ -270,7 +342,8 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
     NSInteger from = y < start ? y : (end + y) / 2;
     NSInteger to = y < start ? (start + y + height) / 2 : y + height;
     for (NSInteger r = from; r < to; r++)
-      memcpy(output + (top+r-low) * width, pixels + (top+r-y) * w, width * sizeof(uint32_t));
+      memcpy(output + (top+r-low) * width + leading, pixels + (top+r-y) * w + leading,
+             (width-leading-trailing) * sizeof(uint32_t));
     start = MIN(start, y);
     end = MAX(end, y + height);
     CGContextRelease(context);

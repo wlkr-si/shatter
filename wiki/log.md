@@ -15,3 +15,4 @@
 - 2026-12-26 04:00 Wrote the list of known gaps. New building stops at 05:00, reviews at 05:20, then the final install.
 - 2026-12-26 [#15](https://github.com/wlkr-si/shatter/issues/15) checked the command catalog with sample files, fixed keyboard focus and recording-control output paths, and refreshed the guide figures. The pass used a signed development resident with screen capture disabled.
 - 2026-12-26 05:55 Night run finished. 32 issues closed, #34 stays open for the remaining ShareX options. Test checkouts, homes, Keychain items and build output removed. Final install is f1c40b6.
+- 2026-12-26 08:20 Second wave started for the remaining Gap rows. See [second-wave.md](second-wave.md). Removed the development override that allowed live capture.

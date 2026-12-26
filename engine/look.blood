@@ -180,6 +180,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64) 
     let path = "$dir/frame.png"
     let small = "$dir/small.png"
     let previous = "$dir/previous.png"
+    let first = "$dir/first.png"
     let frames: u64 = 0
     let reads: u64 = 0
     let quiet: u64 = 0
@@ -190,7 +191,8 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64) 
     if !shatter.text(source, "error").is_empty() { return source }
     let file = shatter.text(source, "path")
     while timer.elapsed_ns() < limit {
-        if frames > 0 { std.sys.Fs.remove(path)? }
+        if mode == "change" && frames == 1 { std.sys.Fs.rename(path, first)? }
+        else if frames > 0 { std.sys.Fs.remove(path)? }
         if file.is_empty() {
             let frame = take_picture(source, path)
             if shatter.text(frame, "code") == "failed" && shatter.text(source, "from").is_empty() && timer.elapsed_ns() + 150_000_000 < limit {
@@ -216,7 +218,13 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64) 
                 if !shatter.text(result, "error").is_empty() { return result }
                 boxes = shatter.field(result, "boxes").encode()
                 matched = (boxes != "[]") == (mode == "until")
-            } else if mode == "change" { matched = frames > 1 }
+            } else if mode == "change" && frames > 1 {
+                let delta = shatter.native.call("image.compare", "{\"left\":${shatter.quote(first)},\"right\":${shatter.quote(path)}}")
+                if !shatter.reply_text(delta, "error").is_empty() { return delta }
+                let tiles = std.json.decode<Vec<shatter.PickBox>>(shatter.field(delta, "tiles").encode()) ?? []
+                boxes = std.json.encode(shatter.changed_areas(tiles))
+                matched = !tiles.is_empty()
+            }
         } else if mode == "still" { matched = timer.elapsed_ns() - quiet >= still }
         if matched || timer.elapsed_ns() >= limit { break }
         let pause = std.num.min(limit - std.num.min(timer.elapsed_ns(), limit), 250_000_000)
@@ -224,9 +232,13 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64) 
     }
     let elapsed = timer.elapsed_ns()
     let answer = "{\"condition\":\"$mode\",\"frames\":$frames,\"reads\":$reads,\"ms\":${elapsed / 1_000_000},\"boxes\":$boxes}"
+    if shatter.flag(input, "edited") { answer = shatter.put(answer, "edited", "true") }
     if !matched || elapsed > limit {
         return shatter.put(shatter.put(answer, "code", "\"timeout\""), "error", "\"The condition was not met before the timeout.\"")
     }
+    let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
+    if !shatter.text(info, "error").is_empty() { return info }
+    for key in ["w", "h"] { answer = shatter.put(answer, key, shatter.field(info, key).encode()) }
     look_preview(path, size, answer)
 }
 

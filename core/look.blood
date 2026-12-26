@@ -86,29 +86,38 @@ priv fn changed_words(page: Reading, areas: Vec<PickBox>, skip: Vec<PickBox>) ->
     words
 }
 
+priv fn nearby_word(word: ReadWord, fresh: Vec<ReadWord>, used: Set<u64>, exact: bool) -> u64 {
+    let box = word_box(word)
+    let best = fresh.len()
+    let score = std.i64.MAX
+    for i in 0..fresh.len() {
+        if used.contains(i) || (exact && word.text != fresh[i].text) { continue }
+        let other = word_box(fresh[i])
+        if !same_row(box, other) || !boxes_touch(box, other, if exact { box.h * 10 } else { 4 }) { continue }
+        let delta = (box.x - other.x).abs() + (box.y - other.y).abs()
+        if delta < score { score = delta; best = i }
+    }
+    best
+}
+
 pub fn compare_words(before: Reading, after: Reading, areas: Vec<PickBox>, skip: Vec<PickBox>) -> str {
     let old = changed_words(before, areas, skip)
     let fresh = changed_words(after, areas, skip)
     let used = Set.new<u64>()
+    let unmatched: Vec<u64> = []
     let added: Vec<str> = []
     let removed: Vec<str> = []
     let changed: Vec<str> = []
-    for word in old {
-        let box = word_box(word)
-        let best = fresh.len()
-        let score = std.i64.MAX
-        for i in 0..fresh.len() {
-            if used.contains(i) { continue }
-            let other = word_box(fresh[i])
-            if !same_row(box, other) || !boxes_touch(box, other, 4) { continue }
-            let delta = (box.x - other.x).abs() + (box.y - other.y).abs()
-            if delta < score { score = delta; best = i }
-        }
-        if best == fresh.len() { removed.push(word.text.clone()); continue }
+    for i in 0..old.len() {
+        let best = nearby_word(old[i], fresh, used, true)
+        if best == fresh.len() { unmatched.push(i) }
+        else { let _ = used.insert(best) }
+    }
+    for i in unmatched {
+        let best = nearby_word(old[i], fresh, used, false)
+        if best == fresh.len() { removed.push(old[i].text.clone()); continue }
         let _ = used.insert(best)
-        if word.text != fresh[best].text {
-            changed.push("{\"from\":${quote(word.text)},\"to\":${quote(fresh[best].text)}}")
-        }
+        changed.push("{\"from\":${quote(old[i].text)},\"to\":${quote(fresh[best].text)}}")
     }
     for i in 0..fresh.len() {
         if !used.contains(i) { added.push(fresh[i].text.clone()) }

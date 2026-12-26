@@ -123,6 +123,19 @@ The candidate with the retry completed 300 accurate background readings in 640.0
 
 I also captured 320 × 180 regions from the dashboard file, changing the origin each time. After 10 warm-up captures, I made another 200 with a 0.9 second pause. The original resident went from 47,432,616 to 70,583,304 bytes. With the reader the resident went from 20,890,344 to 20,923,112 bytes, **32,768 bytes more**. At the first check after the burst 197 of 210 pages had finished. I waited for the backlog and checked all 210 accurate pages and their file modes. These measurements exclude the separate process while it is working.
 
+I repeated the 200 captures seven seconds apart in separate libraries. The two runs overlapped. The reader build here predates the retry for a killed child. Each row starts after the same ten-picture warm-up.
+
+| Resident | Bytes after 10 | Bytes after 210 | Change in bytes |
+| --- | ---: | ---: | ---: |
+| Before isolation | 50,136,048 | 91,620,456 | +41,484,408 |
+| With reader | 17,580,776 | 16,843,496 | -737,280 |
+
+All 210 pages in each library used accurate recognition. The earlier resident still had 21,741,568 bytes of owned unmapped memory after allocator pressure relief. I saw none in the resident with the reader. Near picture 170 its separate child used 51,970,912 bytes, including 4,390,912 owned unmapped. A busy reader still costs memory until it exits. The small negative change in the resident is normal variation.
+
+### Mixed run with the reader
+
+I used seed 221225 on the code in f1c40b6 for 1,200 seconds. It completed 372 batches, 7,613 requests, 2,976 cases over 197 catalog requests, 29 killed clients and 4 loopback uploads. The peak was 54,838,400 bytes. After the two planned restarts the resident kept one PID. After warm-up it used 18 to 21 descriptors as readers started and stopped. After the first 64 batches, the next four complete groups of 64 had minimum footprints of 42,943,592, 46,793,856, 43,828,352 and 44,205,208 bytes. Two samples about fifteen minutes apart showed no entry for the untagged owned unmapped regions that grew before the change. This run does not establish three hours of stability.
+
 ### Crash reports from other development instances
 
 All times are Central. The three December 25 reports predate their respective builds picking up 9ac1a8e, which keeps errors alive across native autorelease pools.

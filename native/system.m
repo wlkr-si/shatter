@@ -83,12 +83,12 @@ static BOOL QueueServiceImage(NSPasteboard *board, NSString *action) {
 @implementation ShatterFileDrop
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
   __block BOOL files = NO;
-  ShatterCallback(^{ files = PastedFiles(sender.draggingPasteboard).count > 0; });
+  ShatterBoardEvent(^{ files = PastedFiles(sender.draggingPasteboard).count > 0; });
   return files ? NSDragOperationCopy : NSDragOperationNone;
 }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
   __block BOOL queued = NO;
-  ShatterCallback(^{ queued = QueueFiles(PastedFiles(sender.draggingPasteboard), @"import"); });
+  ShatterBoardEvent(^{ queued = QueueFiles(PastedFiles(sender.draggingPasteboard), @"import"); });
   return queued;
 }
 - (void)mouseDown:(NSEvent *)event { [self.superview mouseDown:event]; }
@@ -137,7 +137,7 @@ void ShatterSystemTray(NSView *view) {
 - (void)shatterService:(NSPasteboard *)board userData:(NSString *)action error:(NSString **)error {
   NSString *chosen = action ?: @"import";
   __block BOOL queued = NO;
-  ShatterCallback(^{ queued = QueueFiles(PastedFiles(board), chosen) || QueueServiceImage(board, chosen); });
+  ShatterBoardEvent(^{ queued = QueueFiles(PastedFiles(board), chosen) || QueueServiceImage(board, chosen); });
   if (!queued && error) *error = @"Choose a picture or up to 32 files.";
 }
 @end

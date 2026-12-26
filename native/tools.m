@@ -1470,28 +1470,6 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
   return @{@"change":@(change), @"items":formats, @"types":shown, @"truncated":truncated ? @YES : @NO};
 }
 
-static NSDictionary *ClipboardView(NSDictionary *input, ShatterError error) {
-  static dispatch_semaphore_t slot;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{ slot = dispatch_semaphore_create(1); });
-  if (dispatch_semaphore_wait(slot, DISPATCH_TIME_NOW)) return ShatterFail(error, @"busy", @"Waiting for the clipboard owner.");
-  dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  __block NSDictionary *reply = nil;
-  __block NSError *failure = nil;
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    @autoreleasepool {
-      if (!ShatterCallback(^{ reply = ClipboardTool(input, NO, &failure); }))
-        failure = ShatterRefusal(@"failed", @"The clipboard format could not be read.");
-      dispatch_semaphore_signal(slot);
-      dispatch_semaphore_signal(done);
-    }
-  });
-  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 750 * NSEC_PER_MSEC)))
-    return ShatterFail(error, @"timeout", @"The clipboard owner did not answer.");
-  *error = failure;
-  return reply;
-}
-
 static BOOL MetadataAddress(NSURL *url) {
   return url.host.length && [@[@"http", @"https"] containsObject:url.scheme.lowercaseString] && !url.user && !url.password;
 }
@@ -1653,11 +1631,15 @@ void ShatterOpenTools(void) {
              @"created": @(attrs.fileCreationDate.timeIntervalSince1970), @"image": Printable(info ?: @{})};
   });
   ShatterRegister(@"file.metadata.links", ^NSDictionary *(NSDictionary *input, ShatterError error) { return PictureLinks(input, error); });
-  ShatterRegister(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardView(input, error); });
+  ShatterRegister(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return ShatterBoardAccess(YES, error, ^NSDictionary *(ShatterError failure) {
+      return ClipboardTool(input, NO, failure);
+    });
+  });
   ShatterRegister(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    @synchronized (NSPasteboard.class) {
-      return ClipboardTool(input, YES, error);
-    }
+    return ShatterBoardAccess(NO, error, ^NSDictionary *(ShatterError failure) {
+      return ClipboardTool(input, YES, failure);
+    });
   });
   ShatterRegister(@"image.combine", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Combine(input, error); });
   ShatterRegister(@"image.split", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Split(input, error); });

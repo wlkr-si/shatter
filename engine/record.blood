@@ -364,7 +364,7 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
         options = shatter.put_text(options, "discarded", shatter.text(previous, "discarded"))
     }
     if sample && !gif { options = shatter.put(options, "sample_width", "$sample_width") }
-    if gif { options = shatter.put(options, "gif_out", shatter.quote(path)) }
+    if gif { options = shatter.put_text(options, "gif_out", path) }
     options = shatter.put_text(options, "out", if audio_only { path.clone() } else { "$stage.mp4" })
     shatter.native.call("record.start", options)
 }
@@ -561,17 +561,17 @@ pub fn recorded(event: str) needs { World } {
     let capture = if discard { discard_take(path, input) } else { ingest(path, input) }
     let result = shatter.put(event, "changed", "false")
     if shatter.text(capture, "id").is_empty() {
-        result = shatter.put(result, "state", shatter.quote("failed"))
-        result = shatter.put(result, "code", shatter.quote(shatter.text(capture, "code")))
+        result = shatter.put_text(result, "state", "failed")
+        result = shatter.put_text(result, "code", shatter.text(capture, "code"))
         let issue = shatter.text(capture, "error")
         result = shatter.put_text(result, "error", "$issue The take remains at the reported path.")
     } else {
         let issue = shatter.text(event, "completion_error")
-        if issue.is_empty() { result = shatter.put(result, "state", shatter.quote("idle")) }
+        if issue.is_empty() { result = shatter.put_text(result, "state", "idle") }
         else {
-            result = shatter.put(result, "state", shatter.quote("failed"))
-            result = shatter.put(result, "code", shatter.quote(shatter.text(event, "completion_code")))
-            result = shatter.put(result, "error", shatter.quote("$issue The movie is in history as ${shatter.text(capture, "id")}."))
+            result = shatter.put_text(result, "state", "failed")
+            result = shatter.put_text(result, "code", shatter.text(event, "completion_code"))
+            result = shatter.put_text(result, "error", "$issue The movie is in history as ${shatter.text(capture, "id")}.")
         }
         if discard {
             let id = shatter.text(capture, "id")
@@ -595,7 +595,7 @@ pub fn recorded(event: str) needs { World } {
         }
         result = shatter.put(result, "capture", capture)
         if shatter.flag(event, "temporary") {
-            result = shatter.put(result, "path", shatter.quote(shatter.text(capture, "original")))
+            result = shatter.put_text(result, "path", shatter.text(capture, "original"))
             clear_stage(path)
         }
         if movie != path { clear_stage(movie) }

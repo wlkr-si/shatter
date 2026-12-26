@@ -416,12 +416,12 @@ pub fn film_encoding(request: str, source: FilmSource, ext: str) -> str {
                 if source.alpha { "ProRes 4444 keeps transparency for editing." } else { "ProRes 422 makes each frame easy to edit." }
             }
             "sharing" => {
-                quality = parse_json("65")
+                quality = std.json.Value.from_u64(65)
                 "H.264 at quality 65 plays on most devices."
             }
             "archiving" => {
                 codec = "hevc"
-                quality = parse_json("90")
+                quality = std.json.Value.from_u64(90)
                 "HEVC at quality 90 favors fine detail."
             }
             _ => return refuse("usage","Choose --for sharing, editing or archiving."),

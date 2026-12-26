@@ -32,10 +32,6 @@ priv fn extra_valid(args: Vec<str>) -> bool {
     true
 }
 
-priv fn push_args(mut args: Vec<str>, values: Vec<str>) {
-    for value in values { args.push(value.clone()) }
-}
-
 pub fn movie_plan(request: str, ext: str, demuxer: str) -> str {
     let strip = text(request, "ask") == "file.metadata.strip"
     if demuxer.is_empty() { return refuse("usage", "Choose an MP4, M4V, MOV, MKV, WebM, AVI, ASF or WMV file.") }
@@ -114,7 +110,7 @@ pub fn movie_plan(request: str, ext: str, demuxer: str) -> str {
         ((apple_codec && (ext == "mov" || ext == "mp4") && audio == "aac") || ext == "m4a" || (strip && (ext == "mp4" || ext == "mov")))
     let args: Vec<str> = ["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-sn", "-dn", "-threads", "3"]
     if strip {
-        push_args(mut args, ["-map", "0:V", "-map", "0:a?", "-c", "copy"])
+        args.append_move(["-map", "0:V", "-map", "0:a?", "-c", "copy"])
     } else {
         if codec != "audio" {
             let encoder = match codec {
@@ -126,15 +122,15 @@ pub fn movie_plan(request: str, ext: str, demuxer: str) -> str {
                 "h264" | "hevc" => "${codec}_videotoolbox",
                 _ => "mpeg4",
             }
-            push_args(mut args, ["-map", "0:V:0", "-c:v", encoder, "-b:v", "2500000"])
-            if codec == "xvid" { push_args(mut args, ["-vtag", "XVID"]) }
-            if codec == "hevc" && ext != "mkv" { push_args(mut args, ["-tag:v", "hvc1"]) }
-            if codec == "av1" { push_args(mut args, ["-preset", "10", "-svtav1-params", "lp=3"]) }
-            if codec == "vp8" || codec == "vp9" { push_args(mut args, ["-deadline", "good", "-cpu-used", "4"]) }
-            if mode == "auto" && apple_codec { push_args(mut args, ["-allow_sw", "1"]) }
+            args.append_move(["-map", "0:V:0", "-c:v", encoder, "-b:v", "2500000"])
+            if codec == "xvid" { args.append_move(["-vtag", "XVID"]) }
+            if codec == "hevc" && ext != "mkv" { args.append_move(["-tag:v", "hvc1"]) }
+            if codec == "av1" { args.append_move(["-preset", "10", "-svtav1-params", "lp=3"]) }
+            if codec == "vp8" || codec == "vp9" { args.append_move(["-deadline", "good", "-cpu-used", "4"]) }
+            if mode == "auto" && apple_codec { args.append_move(["-allow_sw", "1"]) }
             if tone != "off" {
                 let filter = "scale=out_transfer=linear:out_primaries=bt709,format=gbrpf32le,tonemap=tonemap=$tone:desat=0,scale=out_transfer=bt709:out_color_matrix=bt709,format=yuv420p"
-                push_args(mut args, ["-vf", filter, "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709"])
+                args.append_move(["-vf", filter, "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709"])
             }
         }
         if audio != "none" {
@@ -145,10 +141,10 @@ pub fn movie_plan(request: str, ext: str, demuxer: str) -> str {
                 "vorbis" => "vorbis",
                 _ => return refuse("usage", "Choose AAC, MP3, Opus, Vorbis or none."),
             }
-            push_args(mut args, ["-map", if codec == "audio" { "0:a:0" } else { "0:a?" }, "-c:a", encoder, "-b:a", "128000"])
-            if audio == "vorbis" { push_args(mut args, ["-strict", "experimental", "-ac", "2"]) }
+            args.append_move(["-map", if codec == "audio" { "0:a:0" } else { "0:a?" }, "-c:a", encoder, "-b:a", "128000"])
+            if audio == "vorbis" { args.append_move(["-strict", "experimental", "-ac", "2"]) }
         }
-        push_args(mut args, extra)
+        args.append_move(move extra)
     }
     let mux = match ext {
         "mkv" => "matroska",
@@ -163,11 +159,13 @@ pub fn movie_plan(request: str, ext: str, demuxer: str) -> str {
     for (key, value) in [("codec",codec),("audio",audio),("hardware",mode),("tone_map",tone),("job",job),("mux",mux),("demuxer",demuxer.clone())] {
         options.push(key, .Str { value: value.clone() })
     }
-    let plan = options.finish().encode()
-    plan = put(plan, "apple", "$apple")
-    plan = put(plan, "passes", "$passes")
-    plan = put(plan, "timeout", "$timeout")
-    put(plan, "arguments", std.json.encode(args))
+    options.push("apple", .Bool { value: apple })
+    options.push("passes", std.json.Value.from_u64(passes))
+    options.push("timeout", std.json.Value.from_u64(timeout))
+    let arguments = std.buf.new<std.json.Value>()
+    for arg in args { arguments.push(.Str { value: arg.clone() }) }
+    options.push("arguments", .List { items: move arguments })
+    options.finish().encode()
 }
 
 pub fn frame_request(request: str) -> str {

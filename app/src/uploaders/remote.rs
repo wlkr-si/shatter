@@ -528,13 +528,13 @@ pub(super) fn view(b: &Browser, k: Look, width: f32) -> El {
                 }
             }))
             .child(button(k, "remote-save", "Download", true, move |s, tx| edit(s, tx, "download", &file)));
-        let mut preview = rune::el().w_full().h((width * 0.45).min(440.)).clip_rounded(6.).fill(k.mat).border(1., k.soft);
+        let mut preview = rune::el().w_full().h((width * 0.45).min(440.) - 2.).clip_rounded(5.).fill(k.mat);
         if image.error().is_some() {
             preview = preview.center().child(k.label("Preview unavailable", k.danger, 14., 500.).role("status"));
         } else {
             preview = preview.pixels_fit(image.pixels(), SurfaceFit::Fit);
         }
-        body = body.child(bar).child(preview);
+        body = body.child(bar).child(col().w_full().padding(1.).radius(6.).fill(k.soft).child(preview));
     } else {
         body = body.child(search(b, k));
         if !b.listing.is_null() {

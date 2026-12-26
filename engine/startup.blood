@@ -12,7 +12,22 @@ pub fn sweep_transfers() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoErr
         }
     }
     if std.sys.Fs.exists("$root/clipboard.json")? { std.sys.Fs.remove("$root/clipboard.json")? }
+    let imports: Vec<str> = []
     for item in std.sys.Fs.list(root)? {
-        if item.name.starts_with("import-") && shatter.capture_id(item.name[7..]) { std.sys.Fs.remove_tree("$root/${item.name}")? }
+        if item.name.starts_with("import-") && shatter.capture_id(item.name[7..]) {
+            imports.push(item.name[7..].clone())
+        }
     }
+    let seen = "${home()}/watch-seen"
+    if !imports.is_empty() && std.sys.Fs.exists(seen)? {
+        for item in std.sys.Fs.list(seen)? {
+            if !(item.kind is .File) || item.name.ends_with(".failed") { continue }
+            let path = "$seen/${item.name}"
+            let id = read_json(path)?
+            if imports.contains(id) && !std.sys.Fs.exists("${home()}/captures/$id")? && !std.sys.Fs.exists("${home()}/trash/$id")? {
+                std.sys.Fs.remove(path)?
+            }
+        }
+    }
+    for id in imports { std.sys.Fs.remove_tree("$root/import-$id")? }
 }

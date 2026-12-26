@@ -21,17 +21,19 @@ hotkeys, menu bar, overlay, pins ────────┘                    
 
 Long requests must not hold up short ones. The server reads each request on its own task. Screen, render and record work runs beside it, and engine state is behind one lock held only for state. A wait releases its request slot when the socket closes after an in-flight frame or read finishes. Vision readers retry within the wait deadline when both reading slots are busy.
 
+Timed captures, scrolling and recording each have one active session. Start with `capture screen --every SECONDS --limit COUNT`, `scroll start` or `record start`. Use the same command family with `status` or `stop`. Timers send session IDs with their ticks. Recording controls use the recording ID. A late event must never control a later session.
+
 While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
 
 ## Requests
 
-One line of JSON with `ask`, answered by one line of JSON. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
+The command sends one line of JSON with `ask` and receives one line of JSON. `answer` in `engine/dispatch.blood` checks library paths with `visible_request` before dispatch. `core/protocol.blood` owns JSON field access and refusal codes. `cli/arguments.blood` owns command arguments, including file paths and areas. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
 
 ## The native door
 
 `native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker waits for a configuration change. It wakes every 1.5 seconds with watched folders, or every minute for enabled retention or a failed size recount. With none of those, it waits indefinitely. No Blood callbacks, no pointers in Blood. Pixels never cross the door. Operations read and write files by path. For the live overlay, ScreenCaptureKit passes its frozen image directly to AppKit inside the native call.
 
-Each file registers its operations in one function named in `bridge.h`. Operations run on the caller's thread and may block it; `ShatterRegisterMain` runs one on the main thread. Rectangles for the screen are global points with the origin at the top left of the main display. Rectangles inside an image are pixels with the origin at the top left. Screen and region frames keep the display IDs, intersecting bounds and scales that produced their pixels. Wait and since refuse to cross a change in that layout. Window waits follow the same window ID and process when it moves.
+The bridge opens each area once. `ShatterOpenNet` also opens the storage operations declared in `store.h`. `ShatterRegister` runs on the caller's thread and `ShatterRegisterMain` dispatches to the main thread. Rectangles for the screen are global points with the origin at the top left of the main display. Rectangles inside an image are pixels with the origin at the top left. Screen and region frames keep the display IDs, intersecting bounds and scales that produced their pixels. Wait and since refuse to cross a change in that layout. Window waits follow the same window ID and process when it moves.
 
 | File | Operations |
 | --- | --- |
@@ -39,18 +41,18 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.convert` `image.thumb` `clipboard.read` `clipboard.write` |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
-| `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, event `overlay.done` |
+| `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` |
 | `effects.m` | `effects.apply` `effects.list` `effects.sheet` |
 | `text.m` | `text.read` `codes.read` `codes.make` |
-| `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, event `pin.closed` |
-| `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.trace` `video.info` `video.gif` `video.trim` `video.frame`, event `record.ended` |
-| `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` |
+| `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
+| `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet`, events `record.control` `record.ended` |
+| `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop`, event `scroll.tick` |
 | `motion.m` | `sound.play` `sound.render` |
-| `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `key` `tray` `toast` |
-| `system.m` | `system.pick` `system.release` `system.share` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |
-| `store.m` | `secret.store-http` `secret.store-trash` and storage profile validation through `secret.import` |
-| `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.status` `net.cancel` `net.regex` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many` |
+| `desk.m` | `keys.check` `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `desk.press` `toast.show` `toast.state` `toast.shot` `toast.press` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `desk.ready` `key` `tray` `toast` |
+| `system.m` | `system.pick` `system.release` `system.share` `system.space` `system.sizes` `system.size-update` `system.workflow-uses` `system.trash` `system.stop` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |
+| `store.m` | `secret.store-http` `secret.store-trash` |
+| `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.status` `net.cancel` `net.regex` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many`, event `share.progress` |
 
 `secret.import` reads an SXCU or storage profile from a file or a pipe and returns a profile with origin-bound Keychain references for detected credentials. `net.send` resolves the references in Objective-C and filters the resolved credentials from the reply before Blood sees it. The protected copy is stored in `uploaders/ID.sxcu`. Receipts keep public links, HTTP status and the capture ID. Deletion links are protected separately in Keychain. A private journal tracks keys until a profile or receipt adopts them. Trash empty calls `purge_uploader(path)` before removing a trashed uploader.
 

@@ -40,30 +40,6 @@ priv fn stage_path(mut transfer: Transfer, value: str, output: bool) -> str need
     staged
 }
 
-priv fn stage_value(mut transfer: Transfer, key: str, value: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    if value is .Str { value: path } {
-        if key == "out" || shatter.input_key(key) {
-            return .Str { value: stage_path(mut transfer, path, key == "out")? }
-        }
-    }
-    if value is .Object { keys, values } {
-        let next = std.json.object()
-        for i in 0..keys.len() {
-            let k = keys[i]
-            if k == "out" || shatter.input_key(k) || shatter.input_group(k) {
-                next.push(k, stage_value(mut transfer, k, values[i])?)
-            } else { next.push(k, values[i]) }
-        }
-        return next.finish()
-    }
-    if value is .List { items } {
-        let list: Vec<std.json.Value> = []
-        for i in 0..items.len() { list.push(stage_value(mut transfer, key, items[i])?) }
-        return std.json.Value.parse(std.json.encode(list)) ?? .Null
-    }
-    value.clone()
-}
-
 priv fn exchange(request: str, patience: u64, cancelled: || -> bool, stage_output: bool) -> str needs { World } fails { std.sys.IoError } {
     let tag = "transfer-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
     let root = "${home()}/run"
@@ -81,7 +57,7 @@ priv fn exchange(request: str, patience: u64, cancelled: || -> bool, stage_outpu
         if std.sys.Fs.exists(outbound) ?? false { std.sys.Fs.remove_tree(outbound) ?? () }
     }
     let parsed = std.json.Value.parse(request) ?? .Null
-    let prepared = stage_value(mut transfer, "", parsed)?.encode()
+    let prepared = shatter.map_paths("", parsed, true) { path, output => stage_path(mut transfer, path, output)? }?.encode()
     if op == "record.start" && !transfer.target.is_empty() {
         return shatter.refuse("refused", "Record into Shatter history, then export the finished file to this folder.")
     }

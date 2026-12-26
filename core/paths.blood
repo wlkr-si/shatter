@@ -25,3 +25,25 @@ pub fn input_key(key: str) -> bool {
         _ => false,
     }
 }
+
+pub fn map_paths(key: str, value: std.json.Value, outputs: bool, visit: (str, bool) -> str fails E) -> std.json.Value fails E {
+    match value {
+        .Str { value: path } if input_key(key) || (outputs && key == "out") => .Str { value: visit(path, key == "out")? },
+        .Object { keys, values } => {
+            let next = std.json.object()
+            for i in 0..keys.len() {
+                let name = keys[i]
+                if input_key(name) || input_group(name) || (outputs && name == "out") {
+                    next.push(name, map_paths(name, values[i], outputs, visit)?)
+                } else { next.push(name, values[i]) }
+            }
+            next.finish()
+        }
+        .List { items } => {
+            let list = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { list.push(map_paths(key, items[i], outputs, visit)?) }
+            .List { items: move list }
+        }
+        _ => value.clone(),
+    }
+}

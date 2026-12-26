@@ -146,30 +146,10 @@ priv fn visible_path(path: str, dry: bool, client: i32 = -1) -> str needs { Worl
     }
 }
 
-priv fn visible_value(key: str, value: std.json.Value, dry: bool, client: i32) -> std.json.Value needs { World } fails { HeldBack } {
-    match value {
-        .Str { value: path } if shatter.input_key(key) => .Str { value: visible_path(path, dry, client)? },
-        .Object { keys, values } => {
-            let next = std.json.object()
-            for i in 0..keys.len() {
-                let name = keys[i]
-                next.push(name, if shatter.input_key(name) || shatter.input_group(name) { visible_value(name, values[i], dry, client)? } else { values[i].clone() })
-            }
-            next.finish()
-        }
-        .List { items } => {
-            let list: Vec<std.json.Value> = []
-            for i in 0..items.len() { list.push(visible_value(key, items[i], dry, client)?) }
-            std.json.Value.parse(std.json.encode(list)) ?? .Null
-        }
-        _ => value.clone(),
-    }
-}
-
 pub fn visible_request(request: str, client: i32 = -1) -> str needs { World } fails { HeldBack } {
     let parsed = std.json.Value.parse(request) ?? .Null
     if !parsed.is_object() { return request.clone() }
     let dry = parsed.get("dry") ?? .Bool { value: false }
     if !dry.is_bool() { fail HeldBack { reply: shatter.refuse("usage", "Set dry to true or false.") } }
-    visible_value("", parsed, dry.as_bool() ?? false, client)?.encode()
+    shatter.map_paths("", parsed, false) { path, _ => visible_path(path, dry.as_bool() ?? false, client)? }?.encode()
 }

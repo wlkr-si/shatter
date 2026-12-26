@@ -20,20 +20,10 @@ priv fn same_stamp(a: str, b: str) -> bool {
     true
 }
 
-priv fn saved_format(out: str) -> str {
-    let parts = std.text.lower(out).split(".")
-    let ext = parts[parts.len()-1]
-    match ext {
-        "jpg" => "jpeg",
-        "tif" => "tiff",
-        "heif" => "heic",
-        _ => ext.clone(),
-    }
-}
-
-priv fn record_saved(id: str, out: str, quality: f64, revision: u64) needs { World } fails { std.sys.IoError } {
+priv fn record_saved(id: str, out: str, quality: f64, output: str) needs { World } fails { std.sys.IoError } {
     let stamp = if shatter.video_path(out) { "null" } else { shatter.field(copy_stamp(out), "stamp").encode() }
-    let format = shatter.quote(saved_format(out))
+    let format = shatter.quote(shatter.field(output, "format").as_str() ?? "png")
+    let revision = shatter.field(output, "revision").as_u64() ?? 0
     let file = "{\"stamp\":$stamp,\"format\":$format,\"quality\":$quality,\"revision\":$revision}"
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
@@ -85,14 +75,21 @@ priv fn replace_saved(ticket: str, meta: str) -> bool needs { World } fails { st
     let doc = read_json("$dir/edit.json")?
     if std.enc.hex_32(std.hash.blake3(std.bytes.of_str(doc))) != shatter.text(ticket, "digest") { return false }
     let format = shatter.text(file, "format")
-    let formats: Vec<str> = ["png", "jpeg", "heic", "tiff"]
+    let formats: Vec<str> = ["png", "jpeg", "heic", "tiff", "gif", "webp"]
     if !formats.contains(format) { return false }
     let quality = shatter.field(file, "quality").as_f64() ?? 0.94
     let temp = "${home()}/run/outbox/transfer-saved-${std.sys.Process.pid()}-${std.sys.Clock.now()}.$format"
     defer { std.sys.Fs.remove(temp) ?? () }
-    let options = "{\"id\":\"$id\",\"ask\":\"render\",\"out\":${shatter.quote(temp)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"if_revision\":$revision}"
+    let convert = format == "gif" || format == "webp"
+    let render = if convert { "$temp.png" } else { temp.clone() }
+    defer { if convert { std.sys.Fs.remove(render) ?? () } }
+    let options = "{\"out\":${shatter.quote(render)},\"quality\":$quality,\"if_revision\":$revision}"
     let made = render_outgoing(meta, options)
     if !shatter.text(made, "error").is_empty() { return false }
+    if convert {
+        let input = "{\"path\":${shatter.quote(render)},\"out\":${shatter.quote(temp)},\"quality\":$quality,\"exclusive\":true}"
+        if !shatter.flag(shatter.native.call("image.convert", input), "changed") { return false }
+    }
     let before = copy_stamp(path)
     let actual = shatter.field(before, "stamp").encode()
     let recovering = same_stamp(actual, shatter.field(file, "next").encode())

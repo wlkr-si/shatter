@@ -36,18 +36,29 @@ impl Window {
                 }
             }
             "copy" => {
-                let id = ids[0].clone();
-                self.run(
-                    move || {
-                        let v = ask(json!({"ask":"history.show","id":id}))?;
-                        let render = ask(json!({"ask":"render","id":id}))?;
-                        if v["kind"] == "video" {
-                            return ask(json!({"ask":"clipboard.write","text":render["path"]}));
+                let count = ids.len();
+                let pending = Arc::new(());
+                if let Some((handle, _)) = &self.worker {
+                    let handle = handle.clone();
+                    let weak = Arc::downgrade(&pending);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(500));
+                        if weak.strong_count() > 0 {
+                            handle.update(move |s, _| {
+                                if weak.upgrade().is_some() && s.page == "Library" && s.notice.is_empty() {
+                                    s.notice = if count == 1 { "Copying…".into() } else { format!("Copying {count} captures…") };
+                                }
+                            });
                         }
-                        ask(json!({"ask":"clipboard.write","path":render["path"]}))
-                    },
-                    |s, _| s.notice = "Copied".into(),
-                )
+                    });
+                }
+                self.request(json!({"ask":"clipboard.write","paths":ids}), move |s, result| {
+                    drop(pending);
+                    match result {
+                        Ok(_) => s.notice = if count == 1 { "Copied".into() } else { format!("Copied {count} captures") },
+                        Err(message) => s.fail(message),
+                    }
+                })
             }
             "tag" => {
                 l.tag = Some(TextEdit::new(""));
@@ -177,7 +188,7 @@ fn applicable(l: &Library, id: &str) -> bool {
         "links" => l.picks.iter().any(|id| l.shared.contains(id)),
         "compare" => l.picks.len() == 2 && l.picks.iter().all(|id| l.index(id).is_some_and(|i| l.items[i].meta["kind"] != "video")),
         "join" => l.picks.len() > 1 && !l.items.iter().any(|it| l.picks.contains(it.id()) && it.meta["kind"] == "video"),
-        "open" | "copy" | "preview" => l.picks.len() == 1,
+        "open" | "preview" => l.picks.len() == 1,
         _ => true,
     }
 }
@@ -340,7 +351,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         Key::Command('a') => l.picks = l.visible.iter().map(|&i| l.items[i].id().into()).collect(),
-        Key::Command('c') if l.picks.len() == 1 => s.library_action("copy", tx),
+        Key::Command('c') if !l.picks.is_empty() => s.library_action("copy", tx),
         Key::Delete | Key::Backspace if !l.picks.is_empty() => s.library_action("history.remove", tx),
         _ => return false,
     }

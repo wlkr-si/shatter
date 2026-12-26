@@ -111,7 +111,7 @@ pub fn ask(mut request: Value) -> Reply<Value> {
         }
     }
     let timeout = Duration::from_secs(match field(&request, "ask") {
-        "render" | "video.edit" => 150,
+        "render" | "video.edit" | "clipboard.write" | "clipboard.drag" => 150,
         "text.view" | "text.read" => 60,
         _ => 12,
     });

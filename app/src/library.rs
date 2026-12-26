@@ -188,6 +188,7 @@ type Grid = Rc<Vec<(usize, usize, bool)>>;
 pub struct Library {
     pub(super) prefs: Value,
     prefs_generation: u64,
+    drop_files: RefCell<Option<DropFiles>>,
     compare: Option<compare::Compare>,
     choose_columns: bool,
     bar: [f32; 3],
@@ -1027,6 +1028,88 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
     }
     panel
 }
+#[derive(PartialEq)]
+struct DropSource {
+    id: String,
+    directory: u64,
+    edit: Option<(u64, i64, i64)>,
+}
+
+struct DropFiles {
+    sources: Arc<Vec<DropSource>>,
+    paths: Vec<String>,
+}
+
+fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
+    let l = &s.library;
+    let picked = l.picks.contains(id);
+    let mut sources = Vec::new();
+    for item in l.visible.iter().map(|&i| &l.items[i]) {
+        if !(if picked { l.picks.contains(item.id()) } else { item.id() == id }) {
+            continue;
+        }
+        let dir = item.path.parent()?;
+        let directory = dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?.ino();
+        let edit = preview_stamp(&dir.join("edit.json"));
+        if has_edit(dir) != edit.is_some() {
+            return None;
+        }
+        sources.push(DropSource { id: item.id().to_owned(), directory, edit });
+    }
+    let sources = Arc::new(sources);
+    let (handle, _) = s.worker.as_ref()?;
+    let handle = handle.clone();
+    let mut staged = l.drop_files.borrow_mut();
+    let paths = if staged.as_ref().is_some_and(|d| d.sources == sources) {
+        let ready = staged.take()?;
+        if ready.paths.is_empty() {
+            *staged = Some(ready);
+            return None;
+        }
+        ready.paths
+    } else {
+        let token = sources.clone();
+        let (send, receive) = std::sync::mpsc::sync_channel(0);
+        std::thread::spawn(move || {
+            let ids: Vec<_> = token.iter().map(|source| &source.id).collect();
+            let result = ask(json!({"ask":"clipboard.drag","paths":ids})).map(|v| line::strings(&v, "files").map(str::to_owned).collect::<Vec<_>>());
+            if let Err(err) = send.send(result) {
+                handle.update(move |s, _| {
+                    let Some(waiting) = s.library.drop_files.get_mut().as_mut().filter(|d| Arc::ptr_eq(&d.sources, &token)) else { return };
+                    match err.0 {
+                        Ok(files) => {
+                            waiting.paths = files;
+                            s.notice = "Ready. Drag again to drop the files.".into();
+                        }
+                        Err(message) => {
+                            s.library.drop_files.take();
+                            s.fail(message)
+                        }
+                    }
+                });
+            }
+        });
+        match receive.recv_timeout(Duration::from_millis(100)) {
+            Ok(Ok(paths)) => paths,
+            Ok(Err(message)) => {
+                s.worker.as_ref()?.0.update(move |s, _| s.fail(message));
+                return None;
+            }
+            Err(_) => {
+                *staged = Some(DropFiles { sources, paths: vec![] });
+                s.worker.as_ref()?.0.update(|s, _| {
+                    if s.library.drop_files.borrow().as_ref().is_some_and(|d| d.paths.is_empty()) { s.notice = "Preparing files…".into() }
+                });
+                return None;
+            }
+        }
+    };
+    if paths.is_empty() || paths.iter().any(|p| !Path::new(p).is_file()) {
+        return None;
+    }
+    Some(paths.into_iter().fold(DragItem::new().text(""), |item, path| item.file(path)))
+}
+
 fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) -> El {
     let item = &s.library.items[i];
     let v = &item.meta;
@@ -1039,8 +1122,6 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
     let (key_id, toggle_id, range_id, menu_id, select_id, details_id) =
         (open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone());
     let video = v["kind"] == "video";
-    let ext = if video { "mp4" } else { "png" };
-    let filename = format!("{id}.{ext}");
     let list = columns.is_some();
     let height = (w - 6.) * 0.59 + 6.;
     let tile = el()
@@ -1084,13 +1165,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) 
                 actions::menu(s, i, p, tx)
             }
         })
-        .drag_out(move |_: &Window| {
-            let capture = drag_id.clone();
-            Some(DragItem::new().promise(&filename, move |destination| {
-                let reply = ask(json!({"ask":"render","id":capture.as_ref()})).map_err(std::io::Error::other)?;
-                std::fs::copy(field(&reply, "path"), destination).map(|_| ())
-            }))
-        });
+        .drag_out(move |s: &Window| library_drag(s, &drag_id));
     let mut face = el()
         .key("tile-picture")
         .absolute(0., 0.)

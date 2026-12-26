@@ -4,8 +4,8 @@ On 26 December 2026 this pass recorded **858 option and action rows** across **4
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 289 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
-| Pending | 124 | A command or a related interaction needs a check, often on the signed installed app. |
+| Ran | 323 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Pending | 90 | A command or a related interaction needs a check, often on the signed installed app. |
 | Gap | 380 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 36 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -58,15 +58,15 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Dismiss selection | Ran | `overlay close`. |
 | Quick release | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
 | Invert release | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
-| Nudge region | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
 | Constrain proportions | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
 | Move during drag | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
-| Switch selection and markup | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
-| Pre-capture box | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
-| Text | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
-| Highlighter | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
-| Pixelation | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
-| Solid cover | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
+| Nudge region | Ran | `overlay key right` moved an offscreen selection from x=35 to x=36. |
+| Switch selection and markup | Ran | `overlay tool box` then `overlay tool select` on a file. |
+| Pre-capture box | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
+| Highlighter | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
+| Pixelation | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
+| Solid cover | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
+| Pre-capture text | Pending | `overlay tool text` then place the label. |
 | Pre-capture ellipse mark | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Line | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Pen | Gap | Finish with the image editor. The selection tools cover a smaller set. |
@@ -121,8 +121,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Input path | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
 | Output extension | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
 | Hide console window | Windows | Win32 process visibility flags apply to Windows executables. |
-| Copy file path | Pending | `copy path FILE` and `copy folder FILE` affect the general clipboard. |
-| Copy containing folder | Pending | `copy path FILE` and `copy folder FILE` affect the general clipboard. |
+| Copy file path | Ran | `copy path FILE --pasteboard NAME` and `copy folder FILE --pasteboard NAME`. Read back both paths with `clipboard read --pasteboard NAME`. |
+| Copy containing folder | Ran | `copy path FILE --pasteboard NAME` and `copy folder FILE --pasteboard NAME`. Read back both paths with `clipboard read --pasteboard NAME`. |
 | Explorer selection | Windows | Explorer is the Windows shell. The Finder command is `reveal FILE --front`. |
 | Before-upload confirmation | Pending | `window press share` previews the destination, then `window press send-share` sends it. |
 | Local sharing | Ran | `share latest --to DIR` wrote a rendered file and receipt. |
@@ -476,9 +476,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Generate Aztec | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
 | Generate PDF417 | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
 | Code 128 round trip | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
-| Scan desktop | Pending | Capture first, then `codes read ID`. No desktop scan or multi-code fixture. |
-| Scan selected region | Pending | Capture first, then `codes read ID`. No desktop scan or multi-code fixture. |
-| Multiple results | Pending | Capture first, then `codes read ID`. No desktop scan or multi-code fixture. |
+| Scan desktop | Pending | Capture first, then `codes read ID`. No desktop scan. |
+| Scan selected region | Pending | Capture first, then `codes read ID`. No desktop scan. |
+| Multiple results | Ran | `combine A.png B.png --gap 36 --fill '#FFFFFF' --out pair.png`, then `codes read pair.png` returned two QR payloads and their separate boxes. |
 | Seed QR from clipboard | Gap | The command needs explicit text and leaves decoded links inert. |
 | Fit QR to live preview | Gap | The command needs explicit text and leaves decoded links inert. |
 | Click a decoded link | Gap | The command needs explicit text and leaves decoded links inert. |
@@ -727,7 +727,6 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Folder preview | Ran | `share folder DIR --uploader localdemo --dry-run`. Up to 100 visible regular files, no recursion. |
 | Upload folder | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
 | Upload clipboard image | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
-| Upload text | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
 | Upload from URL | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
 | Drag and drop | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
 | Watch directory | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
@@ -738,9 +737,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Link lookup | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
 | Copy URL | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
 | QR of URL | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
-| Cancel transfer | Pending | `share status ID`, `share cancel ID`, `share delete ID --yes`. No deletion request made. |
-| Progress by transfer ID | Pending | `share status ID`, `share cancel ID`, `share delete ID --yes`. No deletion request made. |
-| Send deletion request | Pending | `share status ID`, `share cancel ID`, `share delete ID --yes`. No deletion request made. |
+| Cancel transfer | Ran | `uploader test slow34 --input-file FILE --transfer parity34slow` against `/slow`. `share status parity34slow` reported 32 bytes sent. `share cancel parity34slow` stopped the wait with exit 7. |
+| Progress by transfer ID | Ran | `uploader test slow34 --input-file FILE --transfer parity34slow` against `/slow`. `share status parity34slow` reported 32 bytes sent. `share cancel parity34slow` stopped the wait with exit 7. |
+| Send deletion request | Pending | `share delete ID --yes`. No deletion request made. |
 | SXCU import | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
 | Profile name | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
 | Image destination | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
@@ -756,32 +755,33 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Filename argument | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
 | JSON array path | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
 | Thumbnail URL | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
-| Version | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| Text destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| File destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| Shortener destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| Link destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| GET | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| PATCH | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| DELETE | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| Query parameters | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| Custom headers | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| No body | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| Form encoding | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| JSON body | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| XML body | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
-| Response text | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Response URL | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| XML lookup | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Regex | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Input text | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Random choice | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Selection | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Input prompt | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Output prompt | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Base64 | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Error mapping | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
-| Deletion link | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Version | Ran | `uploader test json34 --file sample.png` on `/json` returned a URL extracted from the reply. `uploader show json34` retained version 18.0.0. |
+| File destination | Ran | `uploader test json34 --file sample.png` on `/json` returned a URL extracted from the reply. `uploader show json34` retained version 18.0.0. |
+| PATCH | Ran | `uploader test json34 --file sample.png` on `/json` returned a URL extracted from the reply. `uploader show json34` retained version 18.0.0. |
+| JSON body | Ran | `uploader test json34 --file sample.png` on `/json` returned a URL extracted from the reply. `uploader show json34` retained version 18.0.0. |
+| Regex | Ran | `uploader test json34 --file sample.png` on `/json` returned a URL extracted from the reply. `uploader show json34` retained version 18.0.0. |
+| Custom headers | Ran | `uploader show json34` preserved X-Demo. The fixture did not check its value on the wire. |
+| Text destination | Ran | `uploader test form34 --input-file FILE` posted spaces, punctuation and accented text to `/form` and returned the response URL as text. |
+| Upload text | Ran | `uploader test form34 --input-file FILE` posted spaces, punctuation and accented text to `/form` and returned the response URL as text. |
+| Form encoding | Ran | `uploader test form34 --input-file FILE` posted spaces, punctuation and accented text to `/form` and returned the response URL as text. |
+| Response text | Ran | `uploader test form34 --input-file FILE` posted spaces, punctuation and accented text to `/form` and returned the response URL as text. |
+| Input text | Ran | `uploader test form34 --input-file FILE` posted spaces, punctuation and accented text to `/form` and returned the response URL as text. |
+| GET | Ran | `uploader test query34 --input-file FILE` sent the same text via `/query` and reported the final URL after a redirect. |
+| Query parameters | Ran | `uploader test query34 --input-file FILE` sent the same text via `/query` and reported the final URL after a redirect. |
+| No body | Ran | `uploader test query34 --input-file FILE` sent the same text via `/query` and reported the final URL after a redirect. |
+| Response URL | Ran | `uploader test query34 --input-file FILE` sent the same text via `/query` and reported the final URL after a redirect. |
+| XML body | Ran | `uploader test xml34 --file sample.png` sent the filename in XML to `/xml` and extracted the file URL with XPath. |
+| XML lookup | Ran | `uploader test xml34 --file sample.png` sent the filename in XML to `/xml` and extracted the file URL with XPath. |
+| Shortener destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md). No deletion requests. |
+| Link destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md). No deletion requests. |
+| DELETE | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md). No deletion requests. |
+| Random choice | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
+| Selection | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
+| Input prompt | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
+| Output prompt | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
+| Base64 | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
+| Error mapping | Ran | `uploader test error34 --file sample.png` on `/error` surfaced the mock refusal from JSON and HTTP 422. |
+| Deletion link | Pending | No deletion link stored or used. |
 | Full JSONPath queries | Gap | Use keys and array indices. Requests take explicit choices and return results. |
 | Interactive prompt windows | Gap | Use keys and array indices. Requests take explicit choices and return results. |
 | Recursive folder upload | Gap | Use keys and array indices. Requests take explicit choices and return results. |

@@ -49,6 +49,16 @@ struct Field {
     draft: Option<Value>,
 }
 
+pub(super) fn caption(mut raw: &str) -> String {
+    let mut text = String::new();
+    while !raw.is_empty() {
+        let (part, rest) = raw.split_at(raw.floor_char_boundary(raw.len().min(256)));
+        text.push_str(&library::display_text(part));
+        raw = rest;
+    }
+    text
+}
+
 fn no_captures() -> bool {
     std::fs::read_dir(line::home().join("captures")).is_ok_and(|mut entries| entries.next().is_none())
 }
@@ -69,6 +79,7 @@ pub struct Editor {
     palette: Palette,
     turns: u8,
     font: Option<TextEdit>,
+    number: Option<(&'static str, TextEdit)>,
     cut_columns: bool,
     cut_edge: &'static str,
     color: String,
@@ -112,6 +123,7 @@ impl Default for Editor {
             palette: Palette::default(),
             turns: 0,
             font: None,
+            number: None,
             cut_columns: false,
             cut_edge: "straight",
             color: "#FF3B30".into(),
@@ -165,6 +177,7 @@ impl Editor {
     fn select(&mut self, id: &str) {
         self.cancel_drag();
         self.tool = "select";
+        self.number = None;
         self.font = None;
         self.palette.dismiss();
         self.input = None;
@@ -172,16 +185,20 @@ impl Editor {
         self.picked.clear()
     }
     fn edit_field(&mut self, key: &'static str, draft: Option<Value>, text: &str, tx: &mut Tx) {
+        self.number = None;
         self.font = None;
         self.palette.hidden = false;
+        tx.scroll_to_instant("inspector", 0., 0.);
         self.input = Some(Field { key, draft, edit: TextEdit::new(text.to_owned()) });
         tx.focus_when_shown(format!("edit-{key}"), true)
     }
+    fn max_zoom(&self) -> f32 {
+        let [w, h] = if self.viewport == [0.; 2] { [720., 500.] } else { self.viewport };
+        (self.zoom / Frame::new(self, w, h).scale).max(8.)
+    }
     fn zoom(&mut self, factor: f32) {
         self.coast = None;
-        let [w, h] = if self.viewport == [0.; 2] { [720., 500.] } else { self.viewport };
-        let fit = Frame::new(self, w, h).scale / self.zoom;
-        self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.25, (1. / fit).max(8.)) };
+        self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.1, self.max_zoom()) };
         if self.zoom <= 1. {
             self.pan = [0., 0.]
         }
@@ -413,6 +430,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
 
 impl Editor {
     fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>)) {
+        self.number = None;
         self.font = None;
         self.doc = reply["edit"].clone();
         self.revision = reply["revision"].as_u64();
@@ -463,7 +481,7 @@ impl Window {
         let active = self.editor_generation.clone();
         let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
         if let Some(meta) = self.library.picture() {
-            self.editor.name = library::display_text(library::name(meta));
+            self.editor.name = caption(library::name(meta));
             self.editor.poster_size = [n(meta, "w").max(1.), n(meta, "h").max(1.)];
             self.editor.poster = self.cache.as_ref().and_then(|cache| self.library.poster(cache));
             self.editor.id = id.clone();
@@ -510,7 +528,7 @@ impl Window {
                 s.editor.palette.fit = s.editor.palette.on("editor_auto_fit");
                 s.editor.finish.catalog = rows(&catalog, "items");
                 s.editor.finish.presets = rows(&presets, "items");
-                s.editor.name = library::display_text(library::name(&meta));
+                s.editor.name = caption(library::name(&meta));
                 s.editor.width = (n(&meta, "w").min(n(&meta, "h")) / 200.).round().max(2.);
                 s.library.selected = Some(meta);
                 s.edit(json!({"ask":"edit.show"}))
@@ -680,7 +698,7 @@ impl Window {
 
     fn patch_mark(&mut self, changes: Value) {
         let e = &mut self.editor;
-        if (changes["color"].is_string() || changes["width"].is_number())
+        if (changes["color"].is_string() || changes["width"].is_number() || changes["size"].is_number() || changes["zoom"].is_number())
             && let Some(m) = e.style()
         {
             let next = preview(m, changes.clone());
@@ -701,6 +719,7 @@ impl Window {
         let e = &mut self.editor;
         e.select("");
         e.editing = tool == "select";
+        tx.scroll_to_instant("inspector", 0., 0.);
         e.tool = tool;
         e.color = match tool {
             "marker" => "#FFE600",
@@ -851,7 +870,7 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Escape => {
             tx.blur();
-            if s.editor.font.take().is_some() || s.editor.input.take().is_some() {
+            if s.editor.number.take().is_some() || s.editor.font.take().is_some() || s.editor.input.take().is_some() {
                 return true;
             }
             if s.editor.drag.is_some() || s.editor.tool != "select" || !s.editor.selected.is_empty() {
@@ -870,7 +889,7 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.go("Editor")
             }
         }
-        Key::Left | Key::Right | Key::Up | Key::Down if s.editor.current().is_some() => {
+        Key::Left | Key::Right | Key::Up | Key::Down if s.editor.current().is_some_and(|m| m["locked"] != true) => {
             let step = if event.mods.shift { 10 } else { 1 };
             let (mut dx, mut dy) = match event.key {
                 Key::Left => (-step, 0),
@@ -898,16 +917,16 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         return empty.child(button(k, "back", "Library", false, |s, _| s.go("Library")));
     }
     let pane: f32 = if k.scale > 1.5 {
-        268.
-    } else if width >= 950. {
-        222.
+        322.
+    } else if width >= 950. || k.scale > 1.1 {
+        256.
     } else {
-        194.
+        228.
     };
     let pane = if e.palette.hidden {
         0.
     } else if matches!(e.palette.panel, Some(Panel::Layout | Panel::Keys)) {
-        pane.max(260_f32)
+        pane.max(288_f32)
     } else {
         pane
     };
@@ -924,24 +943,27 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let mut actions = row()
         .center_y()
         .gap(4.)
-        .child(glyph(k, "undo", "Undo", &UNDO2, |s, _| s.edit(json!({"ask":"edit.undo"}))).help(e.palette.help("undo", "Undo")).opacity(if e.undo {
-            1.
-        } else {
-            0.32
-        }))
-        .child(glyph(k, "redo", "Redo", &REDO2, |s, _| s.edit(json!({"ask":"edit.redo"}))).help(e.palette.help("redo", "Redo")).opacity(if e.redo {
-            1.
-        } else {
-            0.32
-        }))
+        .child(
+            glyph(k, "undo", "Undo", &UNDO2, |s, _| s.edit(json!({"ask":"edit.undo"})))
+                .help(e.palette.help("undo", "Undo"))
+                .disabled(!e.undo)
+                .opacity(if e.undo { 1. } else { 0.32 }),
+        )
+        .child(
+            glyph(k, "redo", "Redo", &REDO2, |s, _| s.edit(json!({"ask":"edit.redo"})))
+                .help(e.palette.help("redo", "Redo"))
+                .disabled(!e.redo)
+                .opacity(if e.redo { 1. } else { 0.32 }),
+        )
         .child(glyph(k, "zoom-out", "Zoom out", &MINUS, |s, _| s.editor.zoom(0.8)).help(e.palette.help("zoom-out", "Zoom out")).ml(12.))
-        .child(control(k, "fit", "Fit", |s, _| s.editor.zoom(0.)).w(50.).child(k.label(
-            &if e.zoom == 1. { "Fit".to_owned() } else { format!("{:.0}%", e.zoom * 100.) },
-            k.ink,
-            13.,
-            500.,
-        )))
+        .child(inspector::number(e, k, "view", "Zoom", (e.zoom * 100.).round(), 10., 100. * e.max_zoom()))
         .child(glyph(k, "zoom-in", "Zoom in", &PLUS, |s, _| s.editor.zoom(1.25)).help(e.palette.help("zoom-in", "Zoom in")))
+        .child(
+            control(k, "fit", "Fit", |s, _| s.editor.zoom(0.))
+                .w(36. * k.scale)
+                .help(e.palette.help("fit", "Fit picture"))
+                .child(k.label("Fit", k.ink, 13., 500.)),
+        )
         .child(glyph(k, "editor-menu", "Editor menu", &tools::MORE, |s, tx| s.show_menu(Panel::Actions, tx)))
         .child(button(k, "export", "Export", true, |s, tx| s.export_field(tx)).ml(12.));
     if e.before_effects.is_some() {
@@ -954,20 +976,16 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     }
     let title = row()
         .center_y()
-        .gap(12.)
+        .gap(10.)
         .min_w(0.)
-        .child(
-            k.label(&e.name, k.ink, 16., 600.)
-                .help(e.name.clone())
-                .truncate()
-                .min_w(0.)
-                .max_w(width - if e.before_effects.is_some() { 576. } else { 466. }),
-        )
-        .child(k.label(&format!("{} × {}", e.size()[0], e.size()[1]), k.soft, 12., 400.));
+        .grow(1.)
+        .child(k.label(&e.name, k.ink, 16., 600.).help(e.name.clone()).truncate().min_w(0.).shrink_by(1.))
+        .child(inspector::measure(k, &format!("{} × {}", e.size()[0], e.size()[1]), k.soft).shrink_by(0.));
+    let actions = actions.shrink_by(0.);
     let toolbar = if stacked {
         col().px(24.).w_full().h(toolbar_height).justify_between().child(title).child(actions)
     } else {
-        row().px(24.).center_y().justify_between().w_full().h(toolbar_height).child(title).child(actions)
+        row().px(24.).center_y().gap(16.).w_full().h(toolbar_height).child(title).child(actions)
     };
     let mut page = col().key("editor").w_full().grow(1.);
     if !e.palette.hidden {

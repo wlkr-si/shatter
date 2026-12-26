@@ -73,9 +73,21 @@ fn add_picture(s: &mut Window, path: &str) {
     s.editor.finish.page = "Effects";
     s.edit(json!({"ask":"edit.apply","edit":doc}))
 }
+pub(super) fn adjust(s: &mut Window, key: &str, value: f32) {
+    let mut bg = background(&s.editor);
+    bg[key] = if key == "shadow" {
+        json!(value as f64 / 100.)
+    } else if value.fract() == 0. {
+        json!(value as u64)
+    } else {
+        json!(value)
+    };
+    set_background(s, bg)
+}
+
 fn backdrop(e: &Editor, k: Look) -> El {
     let bg = background(e);
-    let mut swatches = row().w_full().max_w(164.).justify_between();
+    let mut swatches = row().w_full().justify_between();
     for (title, a, b) in [
         ("Mist", "#E6E8EB", "#E6E8EB"),
         ("Ink", "#202328", "#202328"),
@@ -101,36 +113,22 @@ fn backdrop(e: &Editor, k: Look) -> El {
                 set_background(s, v)
             })
             .size(24., 24.)
-            .radius(6.)
+            .radius(5.)
             .a11y_selected(active)
             .help(title)
-            .border(if active { 2. } else { 1. }, if active { k.focus } else { k.line })
-            .gradient(rune::hex(a).unwrap(), rune::hex(b).unwrap()),
+            .border(1.5, if active { k.ink } else { rune::Color::TRANSPARENT })
+            .child(inspector::swatch(k, a, b)),
         )
     }
-    let mut panel = col().w_full().gap(7.).child(swatches);
+    let mut panel = col().w_full().gap(8.).child(swatches);
     for (key, name, fallback, step, max) in
-        [("pad", "Padding", 64., 8., 2048.), ("radius", "Corners", 12., 4., 512.), ("shadow", "Shadow", 0.4, 0.1, 1.)]
+        [("pad", "Padding", 64., 8., 2048.), ("radius", "Corners", 12., 4., 512.), ("shadow", "Shadow", 0.4, 10., 100.)]
     {
-        let value = bg[key].as_f64().unwrap_or(fallback);
-        let adjust = move |sign: f64| {
-            move |s: &mut Window, _: &mut Tx| {
-                let mut v = background(&s.editor);
-                let next = (value + step * sign).clamp(0., max);
-                v[key] = if key == "shadow" { json!((next * 100.).round() / 100.) } else { json!(next as u64) };
-                set_background(s, v)
-            }
-        };
-        let text = if key == "shadow" { format!("{:.0}%", value * 100.) } else { format!("{value:.0}") };
-        panel = panel.child(
-            row().center_y().w_full().justify_between().child(k.label(name, k.soft, 13., 400.)).child(
-                row()
-                    .center_y()
-                    .child(glyph(k, &format!("{key}-less"), &format!("Decrease {name}"), &MINUS, adjust(-1.)).w(24.))
-                    .child(k.label(&text, k.ink, 13., 500.))
-                    .child(glyph(k, &format!("{key}-more"), &format!("Increase {name}"), &PLUS, adjust(1.)).w(24.)),
-            ),
-        )
+        if bg["kind"] == "smart" && key != "pad" {
+            continue;
+        }
+        let value = bg[key].as_f64().unwrap_or(fallback) as f32;
+        panel = panel.child(inspector::stepper(e, k, key, name, if key == "shadow" { value * 100. } else { value }, step, max));
     }
     if let Some(path) = &e.finish.picture {
         let input = k
@@ -153,7 +151,7 @@ fn backdrop(e: &Editor, k: Look) -> El {
             })
         }))
     }
-    let mut footer = row().gap(6.).child(button(k, "backdrop-picture", "Picture…", false, |s, tx| {
+    let mut footer = row().w_full().flex_wrap().gap(6.).child(button(k, "backdrop-picture", "Picture…", false, |s, tx| {
         s.editor.finish.picture = Some(TextEdit::new(""));
         tx.focus_when_shown("backdrop-path", false)
     }));
@@ -324,7 +322,8 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
                 .w_full()
                 .justify_between()
                 .gap(6.)
-                .child(k.label(&title, k.soft, 12., 400.))
+                .help(format!("{title} · {shown}"))
+                .child(k.label(&title, k.soft, 12., 400.).truncate().min_w(0.))
                 .child(k.label(&shown, k.ink, 12., 500.).truncate().min_w(0.)),
             )
         }
@@ -363,6 +362,7 @@ fn effects(e: &Editor, k: Look) -> El {
             .grow(1.)
             .min_w(0.)
             .justify_start()
+            .help(title.clone())
             .child(k.label(&title, if on { k.focus } else { k.ink }, 13., 500.).truncate().min_w(0.)),
         );
         for (id, name, icon, at) in [
@@ -383,7 +383,7 @@ fn effects(e: &Editor, k: Look) -> El {
                         }
                         set_effects(s, list)
                     })
-                    .w(21.),
+                    .w(24.),
                 )
             }
         }
@@ -402,15 +402,24 @@ fn effects(e: &Editor, k: Look) -> El {
     let mut choices = col().w_full().gap(5.);
     let mut submit = None;
     let search = f.query.text.trim().to_lowercase();
-    let mut matches: Vec<_> = f.catalog.iter().filter_map(|spec| {
-        let key = kind(spec);
-        let title = key.replace('-', " ");
-        let score = if key == search || title == search { 0 }
-            else if key.starts_with(&search) || title.starts_with(&search) { 1 }
-            else if key.contains(&search) || title.contains(&search) { 2 }
-            else { return None };
-        Some((score, spec))
-    }).collect();
+    let mut matches: Vec<_> = f
+        .catalog
+        .iter()
+        .filter_map(|spec| {
+            let key = kind(spec);
+            let title = key.replace('-', " ");
+            let score = if key == search || title == search {
+                0
+            } else if key.starts_with(&search) || title.starts_with(&search) {
+                1
+            } else if key.contains(&search) || title.contains(&search) {
+                2
+            } else {
+                return None;
+            };
+            Some((score, spec))
+        })
+        .collect();
     matches.sort_by_key(|(rank, spec)| (*rank, kind(spec)));
     let groups = if search.is_empty() {
         e.finish.catalog.iter().map(|v| field(v, "group")).collect::<std::collections::BTreeSet<_>>()
@@ -443,11 +452,12 @@ fn effects(e: &Editor, k: Look) -> El {
             }
             choices = choices.child(
                 control(k, &format!("add-{key}"), &title, move |s, tx| add_effect(s, tx, &key, is_file))
-                .w_full()
-                .justify_start()
-                .gap(6.)
-                .child(rune::icon(&PLUS, 13.).color(k.soft))
-                .child(k.label(&capitalize(&title), k.ink, 13., 400.)),
+                    .w_full()
+                    .justify_start()
+                    .gap(6.)
+                    .child(rune::icon(&PLUS, 13.).color(k.soft))
+                    .help(capitalize(&title))
+                    .child(k.label(&capitalize(&title), k.ink, 13., 400.).truncate().min_w(0.)),
             )
         }
     }
@@ -540,36 +550,53 @@ fn presets(e: &Editor, k: Look) -> El {
         "recent" => "Recent",
         _ => "Favorites first",
     };
-    let mut body = col().w_full().gap(8.)
-        .child(field_box(k, search))
-        .child(button(k, "preset-sort", sort, false, |s, _| {
-            s.editor.finish.preset_sort = match s.editor.finish.preset_sort {
-                "name" => "recent",
-                "recent" => "favorite",
-                _ => "name",
-            };
-            refresh_presets(s, None)
-        }));
+    let mut body = col().w_full().gap(8.).child(field_box(k, search)).child(button(k, "preset-sort", sort, false, |s, _| {
+        s.editor.finish.preset_sort = match s.editor.finish.preset_sort {
+            "name" => "recent",
+            "recent" => "favorite",
+            _ => "name",
+        };
+        refresh_presets(s, None)
+    }));
+    if e.finish.presets.is_empty() {
+        body = body.child(k.label(if e.finish.preset_query.text.is_empty() { "No presets" } else { "No matches" }, k.soft, 13., 400.).role("status"));
+    }
     for entry in &e.finish.presets {
         let name = entry.as_str().unwrap_or_else(|| field(entry, "name"));
         let preset = name.to_owned();
         let star_name = preset.clone();
         let rename = preset.clone();
         let favorite = entry["favorite"] == true;
-        body = body.child(row().w_full().center_y().gap(3.)
-            .child(control(k, &format!("preset-{name}"), name, move |s, _| s.edit(json!({"ask":"effect.add","preset":preset})))
-                .grow(1.)
-                .min_w(0.)
-                .justify_start()
-                .child(k.label(name, k.ink, 13., 500.).truncate().min_w(0.)))
-            .child(control(k, &format!("preset-favorite-{name}"), if favorite { "Remove favorite" } else { "Favorite" }, move |s, _| {
-                refresh_presets(s, Some(json!({"ask":"effects.preset.favorite","name":star_name,"favorite":!favorite})))
-            }).w(24.).child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.soft }, 14., 500.)))
-            .child(glyph(k, &format!("preset-rename-{name}"), "Rename", &PENLINE, move |s, tx| {
-                s.editor.finish.preset_rename = Some(rename.clone());
-                s.editor.finish.name = TextEdit::new(&rename);
-                tx.focus_when_shown("preset-name", true)
-            }).w(24.)));
+        body = body.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(3.)
+                .child(
+                    control(k, &format!("preset-{name}"), name, move |s, _| s.edit(json!({"ask":"effect.add","preset":preset})))
+                        .grow(1.)
+                        .min_w(0.)
+                        .justify_start()
+                        .help(name.to_owned())
+                        .child(k.label(name, k.ink, 13., 500.).truncate().min_w(0.)),
+                )
+                .child(
+                    control(k, &format!("preset-favorite-{name}"), if favorite { "Remove favorite" } else { "Favorite" }, move |s, _| {
+                        refresh_presets(s, Some(json!({"ask":"effects.preset.favorite","name":star_name,"favorite":!favorite})))
+                    })
+                    .help(if favorite { "Remove favorite" } else { "Favorite" })
+                    .w(24.)
+                    .child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.soft }, 14., 500.)),
+                )
+                .child(
+                    glyph(k, &format!("preset-rename-{name}"), "Rename", &PENLINE, move |s, tx| {
+                        s.editor.finish.preset_rename = Some(rename.clone());
+                        s.editor.finish.name = TextEdit::new(&rename);
+                        tx.focus_when_shown("preset-name", true)
+                    })
+                    .w(24.),
+                ),
+        );
     }
     let input = k
         .input(&e.finish.name, 13.)
@@ -579,8 +606,13 @@ fn presets(e: &Editor, k: Look) -> El {
         .placeholder("Preset name", k.soft)
         .on_edit(|s: &mut Window| &mut s.editor.finish.name)
         .on_submit(save_preset);
-    let mut actions = row().gap(6.).child(button(k, "save-preset",
-        if e.finish.preset_rename.is_some() { "Rename preset" } else { "Save effects" }, false, save_preset));
+    let mut actions = row().gap(6.).flex_wrap().w_full().child(button(
+        k,
+        "save-preset",
+        if e.finish.preset_rename.is_some() { "Rename" } else { "Save effects" },
+        false,
+        save_preset,
+    ));
     if e.finish.preset_rename.is_some() {
         actions = actions.child(button(k, "cancel-preset-rename", "Cancel", false, |s, tx| {
             s.editor.finish.preset_rename = None;
@@ -591,10 +623,7 @@ fn presets(e: &Editor, k: Look) -> El {
     body.child(field_box(k, input)).child(actions)
 }
 pub(super) fn view(e: &Editor, k: Look) -> El {
-    let mut tabs = row().w_full().flex_wrap().gap(8.);
-    if k.scale <= 1.5 {
-        tabs = tabs.justify_between();
-    }
+    let mut tabs = row().key("finish-tabs").w_full().gap(2.).padding(2.).radius(6.).fill(k.mat);
     for title in ["Backdrop", "Effects", "Presets"] {
         let active = e.finish.page == title;
         let tab = control(k, &title.to_lowercase(), title, move |s, tx| {
@@ -602,11 +631,18 @@ pub(super) fn view(e: &Editor, k: Look) -> El {
             s.editor.finish.picture = None;
             s.editor.finish.field = None;
             tx.scroll_to_y("inspector", 0.);
-            if title == "Presets" { refresh_presets(s, None) }
+            if title == "Presets" {
+                refresh_presets(s, None)
+            }
         })
         .a11y_selected(active)
-        .child(k.label(title, if active { k.ink } else { k.soft }, 12., if active { 600. } else { 400. }).a11y_hidden());
-        tabs = tabs.child(tab.shrink_by(0.))
+        .w(0.)
+        .grow(if title == "Backdrop" { 1.28 } else { 1. })
+        .radius(4.)
+        .fill(if active { k.page } else { rune::Color::TRANSPARENT })
+        .border(1., if active { k.line } else { rune::Color::TRANSPARENT })
+        .child(k.label(title, if active { k.ink } else { k.soft }, 12., 500.).a11y_hidden());
+        tabs = tabs.child(tab)
     }
     col().w_full().gap(8.).child(tabs).child(match e.finish.page {
         "Effects" => effects(e, k),

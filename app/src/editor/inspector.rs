@@ -8,18 +8,27 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
         "out" => ("Export", "File path", "Export"),
         _ => ("Text", "Text", "Apply"),
     };
-    let text_input = k
-        .input(&input.edit, 13.)
+    let multiline = input.key == "text" && !emoji;
+    let text_input =
+        if multiline { rune::text_input(&input.edit, k.text(13., 400.)).color(k.ink).min_h(46.).no_focus_ring() } else { k.input(&input.edit, 13.) };
+    let text_input = text_input
         .key(format!("edit-{}", input.key))
         .label(hint)
         .w_full()
         .spellcheck(false)
         .placeholder(hint, k.soft)
         .on_edit_opt(|s: &mut Window| s.editor.input.as_mut().map(|f| &mut f.edit))
+        .on_key_preview(|s: &mut Window, event, tx| {
+            if event.key != Key::Enter || event.mods.shift {
+                return false;
+            }
+            s.submit(tx);
+            true
+        })
         .on_submit(|s: &mut Window, tx| s.submit(tx));
-    let mut body = col().w_full().gap(10.).key(format!("form-{}", input.key)).panel(k, 1., 0.).child(k.label(title, k.ink, 14., 600.));
+    let mut body = col().w_full().gap(8.).key(format!("form-{}", input.key)).panel(k, 1., 0.).child(k.label(title, k.ink, 14., 600.));
     if emoji {
-        let mut choices = row().gap(2.);
+        let mut choices = row().w_full().justify_between();
         for (i, text) in ["👍", "👀", "✅", "🔥", "⚠️"].into_iter().enumerate() {
             choices = choices.child(
                 control(k, &format!("emoji-{i}"), text, move |s, tx| {
@@ -28,7 +37,8 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
                         s.submit(tx)
                     }
                 })
-                .w(30.)
+                .w(32.)
+                .fill(k.mat)
                 .child(k.label(text, k.ink, 18., 400.)),
             )
         }
@@ -52,6 +62,7 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
                         }
                     })
                     .grow(1.)
+                    .h(58.)
                     .min_w(0.)
                     .help(name.to_owned())
                     .child(col().center().gap(3.).min_w(0.).child(image).child(k.label(name, k.ink, 11., 400.).truncate().min_w(0.))),
@@ -62,7 +73,7 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
     }
     if input.key == "out" {
         for line in e.export_formats.chunks(3) {
-            let mut choices = row().gap(4.);
+            let mut choices = row().w_full().gap(4.);
             for format in line {
                 let value = format.clone();
                 let name = ui::format_name(format);
@@ -72,21 +83,33 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
                         s.editor.export_format = if s.editor.export_format == value { String::new() } else { value.clone() };
                     })
                     .a11y_selected(selected)
+                    .fill(if selected { k.focus.alpha(0.12) } else { k.mat })
+                    .w(0.)
                     .grow(1.)
                     .min_w(0.)
-                    .child(k.label(&name, if selected { k.focus } else { k.ink }, 12., 500.)),
+                    .child(k.label(&name, k.ink, 12., 500.)),
                 );
             }
             body = body.child(choices);
         }
     }
-    let body = body
-        .w_full()
-        .child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(6.).child(text_input))
-        .child(row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
-            tx.blur();
-            s.editor.input = None
-        })));
+    let field = if multiline {
+        ui::scroll("mark-text").min_h(76.).max_h(76.).py(6.).clip_rounded(6.).focus_ring_for("edit-text", 2., 1., k.focus)
+    } else {
+        row().h(k.field_height()).center_y()
+    };
+    let body = body.w_full().child(field.fill(k.mat).border(1., k.line).w_full().px(8.).radius(6.).child(text_input)).child(
+        row().w_full().flex_wrap().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(
+            k,
+            "cancel",
+            "Cancel",
+            false,
+            |s, tx| {
+                tx.blur();
+                s.editor.input = None
+            },
+        )),
+    );
     if input.key == "path" && !input.edit.text.trim().is_empty() {
         body.child(button(k, "save-sticker", "Save sticker", false, |s, tx| s.save_sticker(tx)))
     } else {
@@ -96,7 +119,7 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
 
 fn colors(e: &Editor, k: Look) -> El {
     let active = e.style().map(|m| field(m, "color")).unwrap_or(&e.color);
-    let mut bar = row().w_full().gap(2.);
+    let mut bar = row().key("mark-colors").w_full().justify_between();
     for (name, value) in [
         ("Red", "#FF3B30"),
         ("Amber", "#FF9500"),
@@ -112,17 +135,108 @@ fn colors(e: &Editor, k: Look) -> El {
                 if s.editor.current().is_some() { s.patch_mark(json!({"color":value})) } else { s.editor.color = value.into() }
             })
             .help(name)
-            .min_w(19.)
-            .max_w(24.)
-            .grow(1.)
-            .h(24.)
-            .radius(11.)
+            .size(24., 24.)
+            .radius(5.)
             .a11y_selected(on)
             .border(1.5, if on { k.ink } else { rune::Color::TRANSPARENT })
-            .child(el().size(15., 15.).radius(8.).fill(rune::hex(value).unwrap()).border(1., k.ink.alpha(0.45))),
+            .child(swatch(k, value, value)),
         );
     }
     bar
+}
+
+pub(super) fn measure(k: Look, text: &str, color: rune::Color) -> El {
+    k.label(text, color, 12., 400.).spans(vec![rune::Span::new(0, text.len()).mono()])
+}
+
+fn set_number(s: &mut Window, key: &'static str, value: f32) {
+    match key {
+        "view" => s.editor.zoom(value / 100. / s.editor.zoom),
+        "shadow" | "pad" | "radius" => finish::adjust(s, key, value),
+        _ if s.editor.current().is_some() => s.patch_mark(json!({(key):value})),
+        _ => s.editor.width = value,
+    }
+}
+
+pub(super) fn number(e: &Editor, k: Look, key: &'static str, title: &'static str, value: f32, min: f32, max: f32) -> El {
+    let suffix = match key {
+        "shadow" | "view" => "%",
+        "zoom" => "×",
+        _ => "",
+    };
+    let width = 58. * k.scale;
+    let text = format!("{}", (value * 1000.).round() / 1000.);
+    let display = format!("{text}{suffix}");
+    if let Some((active, field)) = &e.number
+        && *active == key
+    {
+        return k
+            .input(field, 13.)
+            .key(format!("edit-{key}"))
+            .label(title)
+            .w(width)
+            .align(rune::Align::Center)
+            .spellcheck(false)
+            .fill(k.mat)
+            .on_edit_opt(move |s: &mut Window| s.editor.number.as_mut().filter(|(id, _)| *id == key).map(|(_, edit)| edit))
+            .on_focus_change(move |s: &mut Window, focus, _| {
+                if !focus && s.editor.number.as_ref().is_some_and(|(id, _)| *id == key) {
+                    s.editor.number = None;
+                }
+            })
+            .on_submit(move |s: &mut Window, tx| {
+                let Some((_, edit)) = &s.editor.number else { return };
+                let raw = edit.text.trim();
+                let next = raw.strip_suffix(suffix).unwrap_or(raw).trim().parse::<f32>();
+                let Some(next) = next.ok().filter(|v| v.is_finite() && (min..=max).contains(v)) else {
+                    return s.fail(format!("Enter a value from {min} to {max:.2}."));
+                };
+                s.editor.number = None;
+                tx.blur();
+                if next != value {
+                    set_number(s, key, next)
+                }
+            });
+    }
+    control(k, &format!("{key}-value"), &format!("{title} {display}"), move |s, tx| {
+        let mut edit = TextEdit::new(&text);
+        edit.set_selection(0, edit.text.len());
+        s.editor.number = Some((key, edit));
+        tx.focus_when_shown(format!("edit-{key}"), true)
+    })
+    .help(format!("Edit {title} · {display}"))
+    .w(width)
+    .h(k.field_height() - 4.)
+    .fill(k.mat)
+    .border(1., k.line)
+    .child(measure(k, &display, k.ink).a11y_hidden())
+}
+
+pub(super) fn stepper(e: &Editor, k: Look, key: &'static str, title: &'static str, value: f32, step: f32, max: f32) -> El {
+    let backdrop = matches!(key, "pad" | "radius" | "shadow");
+    let min = if matches!(key, "zoom" | "size") { 0.01 } else { 0. };
+    let adjust = |up: bool| {
+        let id = if backdrop { format!("{key}-{}", if up { "more" } else { "less" }) } else { (if up { "thicker" } else { "thinner" }).to_owned() };
+        let next = (value + if up { step } else { -step }).clamp(if backdrop { 0. } else { 1. }, max);
+        let disabled = if up { value >= max } else { value <= if backdrop { 0. } else { 1. } };
+        glyph(
+            k,
+            &id,
+            &format!("{} {}", if up { "Increase" } else { "Decrease" }, title.to_lowercase()),
+            if up { &PLUS } else { &MINUS },
+            move |s, _| set_number(s, key, next),
+        )
+        .size(26., 28.)
+        .disabled(disabled)
+        .opacity(if disabled { 0.35 } else { 1. })
+    };
+    row()
+        .key(format!("number-{key}"))
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(k.label(title, k.ink, 13., 400.))
+        .child(row().gap(2.).center_y().child(adjust(false)).child(number(e, k, key, title, value, min, max)).child(adjust(true)))
 }
 
 fn control_size(e: &Editor, k: Look, key: &'static str) -> El {
@@ -134,26 +248,16 @@ fn control_size(e: &Editor, k: Look, key: &'static str) -> El {
             _ => n(m, key),
         })
         .unwrap_or(e.width);
-    let title = match key {
-        "size" => "Size",
-        "zoom" => "Zoom",
-        _ => "Width",
+    let (title, step, limit) = match key {
+        "size" => ("Size", 2., 8192.),
+        "zoom" => ("Zoom", 1., 100.),
+        _ => ("Width", 1., 32768.),
     };
-    let limit = if key == "zoom" { 100. } else { 512. };
-    let adjust = move |up: bool| {
-        move |s: &mut Window, _: &mut Tx| {
-            let step = if key == "size" { 2. } else { 1. };
-            let next = (value + if up { step } else { -step }).clamp(1., limit);
-            if s.editor.current().is_some() { s.patch_mark(json!({(key):next})) } else { s.editor.width = next }
-        }
-    };
-    row().w_full().center_y().justify_between().child(k.label(title, k.soft, 13., 400.)).child(
-        row()
-            .center_y()
-            .child(glyph(k, "thinner", "Decrease", &MINUS, adjust(false)))
-            .child(k.label(&format!("{value:.0}"), k.ink, 13., 500.))
-            .child(glyph(k, "thicker", "Increase", &PLUS, adjust(true))),
-    )
+    stepper(e, k, key, title, value, step, limit)
+}
+
+pub(super) fn swatch(k: Look, a: &str, b: &str) -> El {
+    el().size(18., 18.).radius(3.).border(1., k.ink.alpha(0.22)).gradient(rune::hex(a).unwrap(), rune::hex(b).unwrap()).a11y_hidden()
 }
 
 fn toggle(k: Look, key: &'static str, title: &str, on: bool) -> El {
@@ -170,7 +274,7 @@ fn toggle(k: Look, key: &'static str, title: &str, on: bool) -> El {
         .checked(on)
         .grow(1.)
         .fill(if on { k.focus.alpha(0.12) } else { k.mat })
-        .child(k.label(title, if on { k.focus } else { k.ink }, 12., 500.).a11y_hidden())
+        .child(k.label(title, k.ink, 12., 500.).a11y_hidden())
 }
 
 fn finish(m: &Value, k: Look) -> El {
@@ -215,7 +319,7 @@ fn arrow_sample(value: &str, color: rune::Color) -> El {
 }
 
 fn arrow_choices(m: &Value, k: Look, key: &'static str, choices: &[(&'static str, &str)]) -> El {
-    let mut line = row().gap(4.).w_full();
+    let mut line = row().key(format!("arrow-{key}")).gap(4.).w_full();
     for &(value, title) in choices {
         let selected = m[key].as_str().unwrap_or(if key == "head" { "filled" } else { "tapered" }) == value;
         line = line.child(
@@ -278,7 +382,10 @@ fn options(e: &Editor, k: Look) -> El {
     let mark = e.current();
     let tool = mark.map(kind).unwrap_or(e.tool);
     let title = TOOLS.iter().find(|t| t.0 == tool).map_or(tool, |t| t.1);
-    let mut box_ = col().w_full().gap(12.).child(k.label(title, k.ink, 15., 600.).role("heading"));
+    let mut box_ = col().w_full().gap(8.).child(k.label(title, k.ink, 15., 600.).role("heading"));
+    if mark.is_some_and(|m| m["locked"] == true) {
+        return box_.child(button(k, "lock", "Unlock layer", false, |s, _| s.patch_mark(json!({"locked":false}))));
+    }
     if tool == "words" {
         let words = e.selection();
         if !words.is_empty() {
@@ -288,27 +395,34 @@ fn options(e: &Editor, k: Look) -> El {
     }
     if tool == "cut" {
         if mark.is_none() {
-            let mut axes = row().gap(4.);
+            let mut axes = row().key("cut-axis").w_full().gap(4.);
             for (columns, title) in [(false, "Rows"), (true, "Columns")] {
-                axes = axes.child(button(k, &format!("cut-{}", title.to_lowercase()), title, e.cut_columns == columns, move |s, _| {
-                    s.editor.cut_columns = columns
-                }))
+                axes = axes.child(
+                    button(k, &format!("cut-{}", title.to_lowercase()), title, e.cut_columns == columns, move |s, _| s.editor.cut_columns = columns)
+                        .w(0.)
+                        .grow(1.)
+                        .a11y_selected(e.cut_columns == columns),
+                )
             }
             box_ = box_.child(axes)
         }
         let edge = mark.map(|m| m["edge"].as_str().unwrap_or("straight")).unwrap_or(e.cut_edge);
-        let mut edges = row().gap(3.);
-        for (id, name) in [("straight", "Straight"), ("torn", "Torn"), ("waved", "Waved")] {
-            edges = edges.child(
-                button(k, &format!("edge-{id}"), name, edge == id, move |s, _| {
-                    if s.editor.current().is_some() { s.patch_mark(json!({"edge":id})) } else { s.editor.cut_edge = id }
-                })
-                .px(4.),
-            )
+        for pair in [[("straight", "Straight"), ("torn", "Torn")], [("waved", "Waved"), ("sawtooth", "Sawtooth")]] {
+            let mut edges = row().key(format!("edges-{}", pair[0].0)).w_full().gap(4.);
+            for (id, title) in pair {
+                edges = edges.child(
+                    control(k, &format!("edge-{id}"), title, move |s, _| {
+                        if s.editor.current().is_some() { s.patch_mark(json!({"edge":id})) } else { s.editor.cut_edge = id }
+                    })
+                    .w(0.)
+                    .grow(1.)
+                    .a11y_selected(edge == id)
+                    .fill(if edge == id { k.focus.alpha(0.14) } else { k.mat })
+                    .child(k.label(title, k.ink, 12., 500.)),
+                );
+            }
+            box_ = box_.child(edges);
         }
-        box_ = box_.child(edges).child(button(k, "edge-sawtooth", "Sawtooth", edge == "sawtooth", |s, _| {
-            if s.editor.current().is_some() { s.patch_mark(json!({"edge":"sawtooth"})) } else { s.editor.cut_edge = "sawtooth" }
-        }));
     }
     if tool == "crop" && e.doc["crop"].is_object() {
         box_ = box_.child(button(k, "uncrop", "Remove crop", false, |s, _| s.edit(json!({"ask":"edit.crop","crop":null}))))
@@ -359,7 +473,7 @@ fn options(e: &Editor, k: Look) -> El {
                 | "text"
                 | "callout"
         ) {
-            box_ = box_.child(finish(m, k));
+            box_ = box_.child(finish(m, k).key("mark-style"));
         }
         if tool == "arrow" {
             box_ = box_.child(arrow_choices(m, k, "style", &[("tapered", "Tapered"), ("classic", "Classic")])).child(arrow_choices(
@@ -380,6 +494,7 @@ fn options(e: &Editor, k: Look) -> El {
                 .fill(k.mat)
                 .justify_between()
                 .px(8.)
+                .help(name.to_owned())
                 .child(k.label(name, k.ink, 13., 400.).truncate().min_w(0.))
                 .child(rune::icon(&CHEVRONDOWN, 13.).color(k.soft)),
             );
@@ -388,16 +503,23 @@ fn options(e: &Editor, k: Look) -> El {
             let text = field(m, "text").to_owned();
             box_ = box_.child(button(k, "change-text", "Edit text", false, move |s, tx| s.editor.edit_field("text", None, &text, tx)))
         }
-        let locked = m["locked"] == true;
+        let first = e.marks().first() == mark;
+        let last = e.marks().last() == mark;
         let actions = row()
-            .gap(4.)
-            .child(glyph(k, "raise", "Move up", &CHEVRONUP, |s, _| s.edit(json!({"ask":"edit.order","mark_id":s.editor.selected,"index":"up"}))))
-            .child(glyph(k, "lower", "Move down", &CHEVRONDOWN, |s, _| {
-                s.edit(json!({"ask":"edit.order","mark_id":s.editor.selected,"index":"down"}))
-            }))
-            .child(glyph(k, "lock", if locked { "Unlock" } else { "Lock" }, if locked { &LOCK } else { &LOCKOPEN }, move |s, _| {
-                s.patch_mark(json!({"locked":!locked}))
-            }))
+            .key("layer-actions")
+            .w_full()
+            .justify_between()
+            .child(
+                glyph(k, "raise", "Move up", &CHEVRONUP, |s, _| s.edit(json!({"ask":"edit.order","mark_id":s.editor.selected,"index":"up"})))
+                    .disabled(last)
+                    .opacity(if last { 0.35 } else { 1. }),
+            )
+            .child(
+                glyph(k, "lower", "Move down", &CHEVRONDOWN, |s, _| s.edit(json!({"ask":"edit.order","mark_id":s.editor.selected,"index":"down"})))
+                    .disabled(first)
+                    .opacity(if first { 0.35 } else { 1. }),
+            )
+            .child(glyph(k, "lock", "Lock", &LOCKOPEN, move |s, _| s.patch_mark(json!({"locked":true}))))
             .child(
                 glyph(k, "duplicate", "Duplicate", &COPY, |s, _| s.edit(json!({"ask":"edit.duplicate","mark_id":s.editor.selected})))
                     .help(e.palette.help("duplicate", "Duplicate")),
@@ -408,13 +530,25 @@ fn options(e: &Editor, k: Look) -> El {
     box_
 }
 
-pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32) -> El {
+pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32, height: f32) -> El {
     if let Some(panel) = tools::inspector(e, k, pane) {
         return panel;
     }
-    let mut body = ui::scroll("inspector").w(pane).min_w(pane).max_w(pane).pl(16.).pr(24.).pt(12.).pb(16.).gap(24.);
+    let mut body = col()
+        .key("inspector")
+        .shrink()
+        .scroll(rune::ScrollSpec::default())
+        .scroll_edge_fade(10.)
+        .w(pane)
+        .min_w(pane)
+        .max_w(pane)
+        .pl(16.)
+        .pr(24.)
+        .pt(6.)
+        .pb(10.)
+        .gap(10.);
     if let Some(edit) = &e.font {
-        return body.child(font_list(edit, k));
+        return body.grow(1.).child(font_list(edit, k));
     }
     if e.removed && e.undo {
         body = body.child(ui::undo(k, "undo-remove", |s, _| s.edit(json!({"ask":"edit.undo"}))));
@@ -426,59 +560,93 @@ pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32) -> El {
     } else {
         body = body.child(finish::view(e, k).key("picture-options"))
     }
-    let mut stack = col().key("layers").gap(4.).w_full().child(
-        row().w_full().center_y().justify_between().child(k.label("Layers", k.ink, 14., 600.).role("heading")).child(k.label(
-            &e.marks().len().to_string(),
-            k.soft,
-            12.,
-            400.,
-        )),
-    );
-    for m in e.marks().iter().rev() {
-        let id = field(m, "id").to_owned();
-        let tool = kind(m);
-        let Some((_, name, art)) = TOOLS.iter().find(|t| t.0 == tool) else { continue };
-        let hidden = m["hidden"] == true;
-        let on = e.selected == id;
-        let title = if m["text"].is_string() { field(m, "text") } else { name };
-        let select = id.clone();
-        let show = id.clone();
-        let item = control(k, &format!("layer-{id}"), &format!("{name} {id}"), move |s, tx| {
-            tx.blur();
-            s.editor.select(&select)
-        })
-        .a11y_selected(on)
-        .grow(1.)
-        .min_w(0.)
-        .pl(6.)
-        .gap(6.)
-        .justify_start()
-        .child(rune::icon(*art, 14.).color(if on { k.focus } else { k.soft }).a11y_hidden())
-        .child(k.label(title, k.ink, 13., 400.).truncate().min_w(0.).a11y_hidden());
-        let eye =
-            glyph(k, &format!("visible-{id}"), if hidden { "Show layer" } else { "Hide layer" }, if hidden { &EYEOFF } else { &EYE }, move |s, _| {
-                s.edit(json!({"ask":"edit.set","mark_id":show,"mark":{"hidden":!hidden}}))
-            });
-        stack = stack.child(
-            row()
-                .key(format!("row-{id}"))
+    let count = e.marks().len();
+    let head = row().w_full().center_y().justify_between().child(k.label("Layers", k.ink, 14., 600.).role("heading")).child(measure(
+        k,
+        &count.to_string(),
+        k.soft,
+    ));
+    let mut list = ui::scroll("layer-list").w_full().gap(2.).pb(8.);
+    if count > 80 {
+        let h = k.field_height();
+        list = list.child(
+            col()
                 .w_full()
-                .center_y()
-                .radius(6.)
-                .fill(if on { k.ink.alpha(0.07) } else { rune::Color::TRANSPARENT })
-                .child(item)
-                .child(eye),
+                .key("layer-rows")
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    count,
+                    h,
+                    |s: &Window, i| std::borrow::Cow::Borrowed(s.editor.marks().iter().rev().nth(i).map_or("", |m| field(m, "id"))),
+                    move |s: &Window, i| s.editor.marks().iter().rev().nth(i).map_or_else(el, |m| col().w_full().h(h).child(layer(&s.editor, k, m))),
+                )
+                .virtual_rows_version((e.revision, count, h.to_bits()))
+                .virtual_overscan(0.25, 0.1),
         );
+    } else {
+        for mark in e.marks().iter().rev() {
+            list = list.child(layer(e, k, mark));
+        }
     }
-    body.child(
-        stack.child(
-            control(k, "original", "Original", |s, _| s.editor.select(""))
-                .w_full()
-                .justify_start()
-                .gap(6.)
-                .pl(6.)
-                .child(rune::icon(&IMAGE, 14.).color(k.soft))
-                .child(k.label("Original", k.soft, 13., 400.)),
-        ),
-    )
+    list = list.child(
+        control(k, "original", "Original", |s, tx| {
+            tx.blur();
+            tx.scroll_to_instant("inspector", 0., 0.);
+            s.editor.select("")
+        })
+        .w_full()
+        .justify_start()
+        .gap(6.)
+        .pl(6.)
+        .child(rune::icon(&IMAGE, 14.).color(k.soft))
+        .child(k.label("Original", k.soft, 13., 400.)),
+    );
+    let layers = col().key("layers").w_full().grow(1.).min_h(0.).gap(6.).pl(16.).pr(24.).child(head).child(list);
+    let reserve = if count == 0 { 74. } else { 114. };
+    col().w(pane).min_w(pane).max_w(pane).h(height).gap(6.).child(body.max_h((height - reserve).max(90.))).child(layers)
+}
+
+fn layer(e: &Editor, k: Look, m: &Value) -> El {
+    let id = field(m, "id");
+    let Some(&(_, name, art)) = TOOLS.iter().find(|t| t.0 == kind(m)) else { return el() };
+    let hidden = m["hidden"] == true;
+    let locked = m["locked"] == true;
+    let on = e.selected == id;
+    let title = caption(m["text"].as_str().unwrap_or(name));
+    let select = id.to_owned();
+    let show = select.clone();
+    let label = format!("{name} {id}");
+    let mut item = control(k, &format!("layer-{id}"), &label, move |s, tx| {
+        tx.blur();
+        tx.scroll_to_instant("inspector", 0., 0.);
+        s.editor.select(&select);
+        tx.scroll_into_view(format!("row-{select}"));
+    })
+    .help(if title == name { label } else { format!("{label} · {title}") })
+    .a11y_selected(on)
+    .grow(1.)
+    .min_w(0.)
+    .px(6.)
+    .gap(6.)
+    .justify_start()
+    .child(rune::icon(art, 14.).color(if on { k.focus } else { k.soft }).a11y_hidden())
+    .child(k.label(&title, if hidden { k.soft } else { k.ink }, 13., if on { 500. } else { 400. }).truncate().min_w(0.).grow(1.).a11y_hidden());
+    if locked {
+        item = item.child(rune::icon(&LOCK, 12.).color(k.soft).label("Locked"));
+    }
+    item = item.child(measure(k, id, if on { k.ink } else { k.soft }).shrink_by(0.));
+    let action = if hidden { "Show" } else { "Hide" };
+    let eye = glyph(k, &format!("visible-{id}"), &format!("{action} layer {id}"), if hidden { &EYEOFF } else { &EYE }, move |s, _| {
+        s.edit(json!({"ask":"edit.set","mark_id":show,"mark":{"hidden":!hidden}}))
+    })
+    .disabled(locked)
+    .opacity(if locked { 0.35 } else { 1. });
+    row()
+        .key(format!("row-{id}"))
+        .w_full()
+        .center_y()
+        .radius(6.)
+        .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
+        .child(item)
+        .child(eye)
 }

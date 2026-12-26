@@ -4,7 +4,7 @@ use rune::{Color, Drag, Phase, Shape, canvas, el};
 pub enum Operation {
     Draw,
     Move(Value),
-    Resize(Value, usize),
+    Resize(Value, usize, Point),
     Pan(Point),
     Words,
 }
@@ -72,7 +72,7 @@ fn snap(e: &Editor, f: Frame, source: Bounds, skip: &str) -> (Point, [Option<f32
                 }
                 for from in anchors(source, i) {
                     let offset = to - from;
-                    if offset.abs() < distance[i] {
+                    if offset.abs() < distance[i] || (offset.abs() == distance[i] && guide[i].is_none()) {
                         distance[i] = offset.abs();
                         shift[i] = offset;
                         guide[i] = Some(to);
@@ -139,6 +139,25 @@ fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
     m
 }
 
+fn targets(m: &Value, frame: Frame) -> Vec<Point> {
+    let mut targets = handles(m, frame).into_iter().map(|p| frame.map(p)).collect::<Vec<_>>();
+    if targets.len() >= 4 {
+        let b = frame.bounds(m);
+        let [_, _, w, h] = b.rect();
+        if w.min(h) * frame.scale < 20. {
+            let [cx, cy] = b.center();
+            let x = w.max(20. / frame.scale) * 0.5;
+            let y = h.max(20. / frame.scale) * 0.5;
+            let rotation = Rotation::new(m, b);
+            let expanded = Bounds([cx - x, cy - y], [cx + x, cy + y]);
+            for (target, corner) in targets.iter_mut().zip(expanded.corners()) {
+                *target = frame.map(rotation.apply(corner));
+            }
+        }
+    }
+    targets
+}
+
 fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Option<Operation> {
     if tx.button() == rune::PointerButton::Middle {
         return Some(Operation::Pan(frame.clamp_pan(e.pan)));
@@ -150,11 +169,21 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
     match e.tool {
         "select" => {
             if let Some(m) = e.current().filter(|m| m["locked"] != true && m["hidden"] != true)
-                && let Some(i) = handles(m, frame).iter().position(|q| (p[0] - q[0]).hypot(p[1] - q[1]) * frame.scale < 8.)
+                && let Some((i, _)) = targets(m, frame)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, q)| (i, (d.x - q[0]).hypot(d.y - q[1])))
+                    .filter(|(_, distance)| *distance <= 8.)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
             {
-                return Some(Operation::Resize(m.clone(), i));
+                return Some(Operation::Resize(m.clone(), i, frame.map(handles(m, frame)[i])));
+            }
+            if !Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]).contains([d.x, d.y], 5.) {
+                e.selected.clear();
+                return (e.zoom > 1.).then(|| Operation::Pan(frame.clamp_pan(e.pan)));
             }
             let found = e.marks().iter().rev().find(|m| hit(m, p, 5. / frame.scale, frame)).cloned();
+            tx.scroll_to_instant("inspector", 0., 0.);
             e.selected = found.as_ref().map(|m| field(m, "id").to_owned()).unwrap_or_default();
             if let Some(m) = found {
                 if d.clicks >= 2 && matches!(kind(&m), "emoji" | "text" | "callout") {
@@ -184,10 +213,8 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
     let snapping = !d.press_mods().alt && !tx.mods().cmd;
     if d.phase == Phase::Down {
         e.coast = None;
-        if e.tool != "hand"
-            && e.zoom <= 1.
-            && !Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]).contains([d.x, d.y], 6.)
-        {
+        let inside = Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]).contains([d.x, d.y], 0.);
+        if !inside && !matches!(e.tool, "select" | "hand") && tx.button() != rune::PointerButton::Middle {
             return;
         }
         let Some(op) = start(e, p, d, frame, tx) else { return };
@@ -204,6 +231,9 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
     if d.cancelled() {
         return;
     }
+    if let Operation::Resize(_, _, origin) = &g.op {
+        p = frame.unmap([origin[0] + d.dx, origin[1] + d.dy]);
+    }
     let mut delta = [p[0] - g.start[0], p[1] - g.start[1]];
     let moved = d.dx.hypot(d.dy) > 2.;
     g.guides = [None; 2];
@@ -214,7 +244,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
                 let translate = |q: Point| std::array::from_fn(|i| q[i] + delta[i]);
                 Some((Bounds(translate(a), translate(b)), field(m, "id")))
             }
-            Operation::Resize(m, _) if kind(m) != "cut" => Some((Bounds(p, p), field(m, "id"))),
+            Operation::Resize(m, _, _) if kind(m) != "cut" => Some((Bounds(p, p), field(m, "id"))),
             Operation::Draw if matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "triangle" | "star" | "polygon" | "crop") => {
                 Some((Bounds(p, p), ""))
             }
@@ -235,7 +265,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
     }
     g.mark = match &g.op {
         Operation::Move(m) => shift(m, delta),
-        Operation::Resize(m, i) => preview(m, resize(m, *i, p)),
+        Operation::Resize(m, i, _) => preview(m, resize(m, *i, p)),
         Operation::Draw => {
             if matches!(e.tool, "pen" | "marker" | "freeform") && g.path.last() != Some(&p) {
                 g.path.push(p)
@@ -271,7 +301,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
     }
     let action = match g.op {
         Operation::Move(_) if moved => json!({"ask":"edit.move","mark_id":e.selected,"dx":delta[0],"dy":delta[1]}),
-        Operation::Resize(m, i) if moved => json!({"ask":"edit.set","mark_id":e.selected,"mark":resize(&m,i,p)}),
+        Operation::Resize(m, i, _) if moved => json!({"ask":"edit.set","mark_id":e.selected,"mark":resize(&m,i,p)}),
         Operation::Draw => {
             if !moved && !matches!(e.tool, "emoji" | "step" | "cursor" | "text" | "callout") {
                 return;
@@ -425,8 +455,7 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
             let [a, b, c, d] = b.corners().map(|p| f.map(rotation.apply(p)));
             shape = shape.stroke([a, b, c, d, a], 2.5, Color::WHITE).stroke([a, b, c, d, a], 1., k.focus);
         }
-        for point in handles(m, f) {
-            let [x, y] = f.map(point);
+        for [x, y] in targets(m, f) {
             shape = shape.rounded_rect([x - 4., y - 4., 8., 8.], 2., k.focus).rounded_rect([x - 2.5, y - 2.5, 5., 5.], 1., Color::WHITE);
         }
     }
@@ -457,6 +486,13 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
             }
         }
         mat = mat
+            .child(
+                el().absolute(frame.offset[0] - 1., frame.offset[1] - 1.)
+                    .size(frame.size[0] + 2., frame.size[1] + 2.)
+                    .border(1., k.ink.alpha(0.28))
+                    .a11y_hidden()
+                    .inert(),
+            )
             .child(picture)
             .child(canvas(overlay(e, frame, k)).absolute(0., 0.).size(w, h).a11y_hidden())
             .on_layout_tx(|s: &mut Window, [_, _, w, h], tx| {

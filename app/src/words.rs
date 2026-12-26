@@ -448,14 +448,24 @@ fn qr_copy(s: &mut Window) {
 }
 
 fn qr_view(q: &Qr, k: Look) -> El {
-    let input = k
-        .input(&q.edit, 14.)
+    let input = rune::text_input(&q.edit, k.text(14., 400.))
+        .color(k.ink)
+        .min_h(50.)
+        .no_focus_ring()
         .key("words-qr-text")
         .label("QR code text")
         .placeholder("QR code text", k.soft)
         .w_full()
         .spellcheck(false)
         .on_edit_opt(|s: &mut Window| s.words.as_mut()?.qr.as_mut().map(|q| &mut q.edit))
+        .on_key_preview(|s: &mut Window, event, tx| {
+            if event.key != Key::Enter || event.mods.shift {
+                return false;
+            }
+            tx.blur();
+            qr_preview(s, 0);
+            true
+        })
         .on_submit(|s, tx| {
             tx.blur();
             qr_preview(s, 0);
@@ -485,9 +495,23 @@ fn qr_view(q: &Qr, k: Look) -> El {
                 .gap(8.)
                 .w_full()
                 .center_y()
-                .child(row().grow(1.).min_w(0.).h(k.field_height()).px(8.).center_y().fill(k.mat).radius(6.).border(1., k.line).child(input))
+                .child(
+                    scroll("words-qr-scroll")
+                        .h(78. * k.scale)
+                        .px(8.)
+                        .py(6.)
+                        .fill(k.mat)
+                        .clip_rounded(6.)
+                        .border(1., k.line)
+                        .focus_ring_for("words-qr-text", 2., 1., k.focus)
+                        .child(input),
+                )
                 .child(button(k, "words-qr-make", "Make code", true, |s, _| qr_preview(s, 0)).disabled(q.edit.text.trim().is_empty()))
-                .child(button(k, "words-qr-copy", "Copy QR", false, |s, _| qr_copy(s)).disabled(q.pixels.is_none() || q.value != q.edit.text)),
+                .child(
+                    button(k, "words-qr-copy", "Copy QR", false, |s, _| qr_copy(s))
+                        .disabled(q.pixels.is_none() || q.value != q.edit.text)
+                        .opacity(if q.pixels.is_none() || q.value != q.edit.text { 0.45 } else { 1. }),
+                ),
         )
         .child(preview)
 }
@@ -522,6 +546,9 @@ fn picture(w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
         let [x, y, width, height] = bounds(line, fit);
         let picked = w.picked.binary_search(&i).is_ok();
         if readings.len() > 128 {
+            if height < 4. && !picked {
+                continue;
+            }
             let (x, y, r, b) = (x - 1., y - 1., x + width + 1., y + height + 1.);
             boxes = boxes.rounded_rect([x, y, r - x, b - y], 3., k.focus.alpha(if picked { 0.26 } else { 0.07 })).stroke(
                 [[x, y], [r, y], [r, b], [x, b], [x, y]],
@@ -602,15 +629,17 @@ fn transcript_row(w: &Words, page: &Value, k: Look, i: usize) -> El {
             return correction_view(change, w.pending, k);
         }
         let text = field(line, "text");
+        let display = if text.is_empty() { "Empty line".to_owned() } else { editor::caption(text) };
         let selected = w.picked.binary_search(&i).is_ok();
-        let button = control(k, &format!("words-line-{}", i + 1), if text.is_empty() { "Empty line" } else { text }, move |s, _| pick(s, i))
+        let button = control(k, &format!("words-line-{}", i + 1), &display, move |s, _| pick(s, i))
+            .help(display.clone())
             .grow(1.)
             .min_w(0.)
             .justify_start()
             .px(8.)
             .fill(k.focus.alpha(if selected { 0.12 } else { 0. }))
             .a11y_selected(selected)
-            .child(k.label(if text.is_empty() { "Empty line" } else { text }, if text.is_empty() { k.soft } else { k.ink }, 13., 400.).truncate());
+            .child(k.label(&display, if text.is_empty() { k.soft } else { k.ink }, 13., 400.).truncate().min_w(0.));
         let mut entry = row().gap(2.).w_full().center_y().child(button);
         if line["corrected"] == true {
             entry = entry.child(k.label("Corrected", k.soft, 11., 500.)).child(
@@ -646,7 +675,8 @@ fn transcript_row(w: &Words, page: &Value, k: Look, i: usize) -> El {
             .min_h(k.field_height())
             .justify_start()
             .px(8.)
-            .child(k.label(text, k.focus, 13., 500.).truncate());
+            .help(text.to_owned())
+            .child(k.label(text, k.focus, 13., 500.).truncate().min_w(0.));
         }
     }
     el()
@@ -714,6 +744,7 @@ pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
             let empty = w.selection().trim().is_empty();
             actions = actions.child(
                 button(k, "words-copy", if !w.picked.is_empty() { "Copy selection" } else { "Copy all" }, false, |s, _| copy(s))
+                    .min_w(114. * k.scale)
                     .disabled(empty)
                     .opacity(if empty { 0.45 } else { 1. }),
             );
@@ -749,16 +780,15 @@ pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
         .gap(10.)
         .child(glyph(k, "words-close", "Close Words", &icons::X, close))
         .child(k.label(heading, k.ink, 17., 600.).role("heading"))
-        .child(k.label(&w.name, k.soft, 13., 400.).truncate().min_w(0.));
-    let panel = col()
-        .key("words")
-        .w_full()
-        .min_h(0.)
-        .grow(1.)
-        .px(24.)
-        .pb(20.)
-        .gap(10.)
-        .child(row().key("words-toolbar").w_full().center_y().gap(8.).child(title).child(actions));
+        .child(k.label(&w.name, k.soft, 13., 400.).truncate().min_w(0.).help(w.name.clone()));
+    let panel = col().key("words").w_full().min_h(0.).grow(1.).px(24.).pb(20.).gap(10.).child(
+        (if k.scale > 1.2 && width < 650. * k.scale { col() } else { row().center_y() })
+            .key("words-toolbar")
+            .w_full()
+            .gap(8.)
+            .child(title)
+            .child(actions),
+    );
     if current && let Some(q) = &w.qr {
         return panel.child(qr_view(q, k));
     }
@@ -779,7 +809,7 @@ pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
     let stacked = width < 900. || k.scale > 1.35;
     let usable_width = (width - 48.).max(200.);
     let side = (usable_width * 0.37).clamp(300., 440.);
-    let height = (height - 117.).max(150.);
+    let height = (height - 87. - k.field_height()).max(150.);
     let mut list = col().key("words-transcript").fill(k.page).border(1., k.line).radius(6.).min_h(0.);
     if !items(page, "lines").is_empty() {
         list = list.child(k.label("Recognized text", k.soft, 12., 600.).role("heading").px(16.).pt(10.).pb(4.));

@@ -15,7 +15,7 @@ macro_rules! art {
     };
 }
 art!(MORE, "M3 12h2m6 0h2m6 0h2");
-art!(GRIP, "M5 8h14M5 12h14M5 16h14");
+art!(GRIP, "M5 9h1m5 0h1m5 0h1M5 15h1m5 0h1m5 0h1");
 art!(GROUP, "M3 3h9v6H3zM3 15h9v6H3zM15 18h4V6m-3 3 3-3 3 3");
 art!(SPLIT, "M3 3h9v6H3zM3 15h9v6H3zM18 4v16m-3-3 3 3 3-3M15 7l3-3 3 3");
 art!(TRIANGLE, "M12 3 22 21H2Z");
@@ -176,9 +176,9 @@ pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let actions = || TOOLS.iter().map(|t| t.0).chain(ACTIONS.iter().map(|a| a.0));
-    let action = actions().find(|id| p.keys(id).iter().any(|v| v == &key)).or_else(|| {
-        (key == "cmd+shift+=" && p.keys("zoom-in").iter().any(|v| v == "cmd+=")).then_some("zoom-in")
-    });
+    let action = actions()
+        .find(|id| p.keys(id).iter().any(|v| v == &key))
+        .or_else(|| (key == "cmd+shift+=" && p.keys("zoom-in").iter().any(|v| v == "cmd+=")).then_some("zoom-in"));
     if let Some(id) = action {
         s.editor_action(id, tx);
         true
@@ -223,6 +223,9 @@ impl Window {
         }
     }
     fn editor_action(&mut self, id: &'static str, tx: &mut Tx) {
+        if !applicable(&self.editor, id) {
+            return;
+        }
         let e = &mut self.editor;
         e.palette.dismiss();
         if TOOLS.iter().any(|t| t.0 == id) {
@@ -336,7 +339,7 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
     let p = &e.palette;
     let panel = p.panel?;
     let mut items = vec![];
-    let width = (220. * k.scale).min(w - 20.);
+    let width = (246. * k.scale).min(w - 20.);
     let mut menu = ui::scroll("editor-choices")
         .on_key(|_: &mut Window, key, tx| {
             match key.key {
@@ -352,7 +355,7 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
         .padding(5.)
         .fill(k.page)
         .clip_rounded(8.)
-        .border(1., k.line)
+        .border(1., k.ink.alpha(0.20))
         .on_any_press(|s: &mut Window, _, at, _| {
             if at.x < 0. || at.y < 0. || at.x > at.w || at.y > at.h {
                 s.editor.palette.dismiss();
@@ -383,7 +386,7 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
         }
         _ => return None,
     }
-    let line = (23. * k.scale).max(26.);
+    let line = (23. * k.scale).max(28.) + k.space();
     let separators = items.iter().filter(|item| item.3).count();
     let height = (items.len() as f32 * line + 12. + separators as f32 * 9.).min(h - 112.);
     menu = menu.h(height);
@@ -403,6 +406,8 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
         menu = menu.child(
             control(k, &key, title, move |s, tx| s.editor_action(id, tx))
                 .role("menuitem")
+                .help(p.help(id, title))
+                .a11y_selected(id == e.tool)
                 .w_full()
                 .h(line)
                 .min_h(line)
@@ -430,8 +435,9 @@ fn rail(e: &Editor, k: Look, w: f32, h: f32, columns: usize, side: f32, area: Po
     let mut buttons = vec![];
     let locked = p.on("editor_locked");
     let mut grip = glyph(k, "arrange-tools", "Arrange tools", if locked { &LOCK } else { &GRIP }, |s, tx| s.show_menu(Panel::Layout, tx))
-        .size(if vertical { w - 20. } else { side }, if vertical { 22. } else { side })
-        .opacity(0.72);
+        .size(if vertical { w - 20. } else { side }, if vertical { 26. } else { side })
+        .fill(k.mat)
+        .help(if locked { "Arrange tools" } else { "Arrange tools or drag to an edge" });
     if !locked {
         grip = grip.on_drag(move |s: &mut Window, d, tx| {
             tx.instant();
@@ -513,11 +519,17 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
     let p = &e.palette;
     let side = if p.on("editor_compact") { 24. } else { 30. };
     let vertical = matches!(p.edge(), "left" | "right");
-    let cols = if vertical { 2 } else { ((width - 48.) / (side + 2.)).floor().max(1.) as usize };
+    let cols = if vertical {
+        if 34. + (side + 2.) * p.groups.len() as f32 <= h { 1 } else { 2 }
+    } else {
+        let cap = ((width - 48.) / (side + 2.)).floor().max(1.) as usize;
+        let count = p.groups.len() + 1;
+        count.div_ceil(count.div_ceil(cap))
+    };
     let depth = if p.hidden {
         0.
     } else if vertical {
-        2. * side + 22.
+        cols as f32 * (side + 2.) + 18.
     } else {
         12. + (side + 2.) * (p.groups.len() + 1).div_ceil(cols) as f32
     };
@@ -570,7 +582,7 @@ pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, heig
             .child(glyph(k, "show-tools", "Show tools", &GRIP, |s, _| s.editor.palette.hidden = false).fill(k.page).absolute(10., 10.));
     }
     let rail = rail(e, k, if vertical { depth } else { width }, if vertical { h } else { depth }, cols, side, [width, height]);
-    let inspector = inspector::view(e, s.cache.as_ref(), k, pane);
+    let inspector = inspector::view(e, s.cache.as_ref(), k, pane, ch);
     let band = row().w_full().pl(inset).h(ch);
     work = match p.edge() {
         "top" => work.child(rail).child(band.child(canvas).child(inspector)),
@@ -629,7 +641,7 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
     if keys {
         body = body.child(button(k, "reset-keys", "Reset shortcuts", false, |s, _| s.configure(json!({"editor_shortcuts":{}}))));
         for (id, title) in TOOLS.iter().map(|t| (t.0, t.1)).chain(ACTIONS.iter().copied()) {
-            let mut line = row().center_y().w_full().gap(4.).child(k.label(title, k.ink, 13., 400.).min_w(0.).grow(1.).truncate());
+            let mut line = row().center_y().w_full().gap(4.).child(k.label(title, k.ink, 13., 400.).help(title).min_w(0.).grow(1.).truncate());
             for slot in 0..2 {
                 let recording = p.recording == Some((id, slot));
                 let key = p.keys(id).get(slot).and_then(Value::as_str).map(symbols);
@@ -639,9 +651,10 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
                         tx.blur();
                         s.editor.palette.recording = (!recording).then_some((id, slot))
                     })
-                    .w(53.)
+                    .w(58. * k.scale.min(1.3))
+                    .help(format!("{title} · {label}"))
                     .fill(if recording { k.focus.alpha(0.14) } else { k.mat })
-                    .child(k.label(label, if recording { k.focus } else { k.ink }, 12., 500.)),
+                    .child(k.label(label, k.ink, 12., 500.).min_w(0.).truncate()),
                 );
             }
             body = body.child(line);
@@ -679,7 +692,7 @@ pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
                     .grow(1.)
                     .a11y_selected(p.edge() == id)
                     .fill(if p.edge() == id { k.focus.alpha(0.12) } else { k.mat })
-                    .child(k.label(title, if p.edge() == id { k.focus } else { k.ink }, 13., 500.)),
+                    .child(k.label(title, k.ink, 13., 500.)),
             );
         }
         body = body.child(edges).child(button(k, "reset-tools", "Reset toolbar", false, |s, _| {

@@ -531,11 +531,13 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     backup_budget(roots.staged, paths)?
     let kept: u64 = 0
     let flattened: u64 = 0
+    let revisions: Vec<SourceRevision> = []
     if copies && !originals {
         let originals_root = BackupPaths { base: source.clone(), staged: source.clone() }
         for id in capture_ids("$source/captures")? {
             if !backup_usable(originals_root, id, true, mut skipped)? { continue }
             if paths.len() > BACKUP_FILES - 3 { fail backup_invalid("Choose at most 2097152 files per backup.") }
+            let revision = if dry { SourceRevision {} } else { source_revision(id) }
             let issue = backup_visible(snapshot, id, dry, mut paths, mut flattened)?
             if !issue.is_empty() {
                 let code = shatter.text(issue, "code")
@@ -543,6 +545,7 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
                 let _ = skipped.ids.insert(id.clone())
                 continue
             }
+            if !dry { revisions.push(revision) }
             kept += 1
         }
         paths.sort()
@@ -572,6 +575,20 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     if !(info.kind is .File) || info.len < tail.len() || info.len % 512 != 0 ||
         !std.bytes.eq(std.sys.Fs.read_exact_at(check, info.len - tail.len(), tail.len())?.view_of(), tail.view_of()) {
         return shatter.refuse("failed", "Could not read the finished backup manifest. Check free space and try again.")
+    }
+    if !revisions.is_empty() {
+        let generation = Search.generation()
+        let stale = check_sources(revisions)
+        if !stale.is_empty() { return stale }
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        if Search.generation() != generation {
+            return shatter.refuse("conflict", "The library changed while checking the finished backup. Try again.")
+        }
+        let staged = scratch.to_str() ?? { fail std.sys.IoError { kind: .Invalid, path: out.clone() } }
+        let moved = move_copy(staged, out)
+        if system_problem(moved) { return moved }
+        return reply
     }
     std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out)) catch {
         std.sys.IoError { kind, path } => {

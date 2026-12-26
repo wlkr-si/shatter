@@ -59,6 +59,10 @@ The defaults are `record_area` (an empty array or four display coordinates), `re
 
 When paused, drag the fixed-size area or use `record move X Y` on the same display. The recorder keeps its writer, discards stale video buffers after moving and subtracts the pause from the recording clock. Generated areas use a 640 × 360 display. The optional pointer halo is drawn into output frames, so it follows drags even when Shatter windows are filtered out.
 
+The recorder times each sound input in its own PCM sample rate against the same host clock as the picture. After a gap it writes silence up to the returning sample. It trims overlaps and ignores late screen frames. A still screen keeps its last picture. A different frame size or lost source ends the take with a reason. Read `system_silence_ms` and `microphone_silence_ms` in `record status` for the duration of the silence Shatter added.
+
+`record start --dry-run` reports the time limit in seconds. MP4 and M4A run up to 24 hours, with video limited to 10 million frames rounded down to whole seconds at the requested rate. GIF runs up to one hour. To fit the GIF writer's 18,000 frame ceiling the final rate can drop, to at most five frames per second for an hour. If conversion fails, Shatter keeps the MP4 and reports the problem.
+
 For MP4 and GIF, Blood gives the writer an ordered list of video encoders. Before writing frames it tries the requested codec first, then the next compatible choice. Check `requested_codec`, `encoder` and `fallback`. Once writing starts, a failure ends the take.
 
 `record start --audio-only` records system sound, or one microphone with `--microphone`. Live M4A uses a system audio tap or the selected microphone through AVFoundation. It creates no screen stream, movie frames or pointer trace. Stop saves the AAC file in `save_folder` and reports `path`. The CLI can also copy it to `--out FILE.m4a`. With `--sample`, all selected sound inputs use generated samples, without opening a device. After an interrupted write or failed save, `record status` lists staged files under `unfinished_files`. A recording interrupted before its first fragment may be unreadable.

@@ -303,6 +303,12 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
     if (shatter.field(request, "fps").as_u64() ?? 30) > 120 || (shatter.field(request, "gif_fps").as_u64() ?? 15) > 50 || (shatter.field(request, "width").as_u64() ?? 960) > 4096 {
         return shatter.refuse("usage", "Use up to 120 fps, 50 GIF fps and a GIF width up to 4096.")
     }
+    let fps = shatter.field(request, "fps").as_u64() ?? 30
+    let maximum = if gif { 3600u64 } else if audio_only { 86400u64 } else { std.num.min(86400u64, 10000000u64 / fps) }
+    let duration = shatter.field(request, "duration").as_f64() ?? maximum.to_f64()
+    if duration > maximum.to_f64() {
+        return shatter.refuse("usage", "Choose a recording of up to $maximum seconds at this frame rate and format.")
+    }
     let sample_width = shatter.field(request, "width").as_u64() ?? 640
     if sample && !gif && (sample_width < 32 || sample_width % 32 != 0) { return shatter.refuse("usage", "Give a sample width divisible by 32, up to 4096.") }
     if sample && coords > 0 {
@@ -315,7 +321,7 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
         }
     }
     if gif && shatter.field(request, "gif_fps").is_null() {
-        let rate = std.num.min(shatter.field(request, "fps").as_u64() ?? 30, 15)
+        let rate = std.num.min(fps, 15)
         request = shatter.put(request, "gif_fps", "$rate")
     }
     let interactive = !sample && shatter.flag(request, "front") && (shatter.field(request, "controls").as_bool() ?? true)
@@ -345,9 +351,10 @@ priv fn begin_recording(input: str, setup_id: str = "", previous: str = "") -> s
     if shatter.flag(request, "dry") {
         let rate = if audio_only { 0 } else { shatter.field(request, if gif { "gif_fps" } else { "fps" }).as_u64() ?? 30 }
         let audio = "\"microphone\":${!device.is_empty() || shatter.flag(request, "microphone")},\"system_audio\":$system,\"selected_input\":${!device.is_empty()}"
-        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,\"hide_desktop_icons\":$hide,\"highlight\":$highlight,\"fps\":$rate,\"timer\":${shatter.flag(request, "timer")},\"labels\":${shatter.flag(request, "labels")},\"format\":\"$ext\",\"encoders\":${std.json.encode(encoders)},$audio}"
+        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,\"hide_desktop_icons\":$hide,\"highlight\":$highlight,\"fps\":$rate,\"limit\":$duration,\"timer\":${shatter.flag(request, "timer")},\"labels\":${shatter.flag(request, "labels")},\"format\":\"$ext\",\"encoders\":${std.json.encode(encoders)},$audio}"
     }
     let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
+    if shatter.field(request, "duration").is_null() { options = shatter.put(options, "duration", "$maximum") }
     options = shatter.put_text(options, "format", ext)
     options = shatter.put(options, "encoders", std.json.encode(encoders))
     options = shatter.put(options, "system_audio", "$system")

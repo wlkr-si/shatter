@@ -263,7 +263,7 @@ pub fn commands() -> Vec<Command> {
         entry("record stop [--out FILE] [--wait]", "record.stop", "Finish the recording and optionally save an extra copy", true),
         entry("record export ID --out FILE", "record.export", "Save a copy of a finished recording from history", true),
         entry("record shot PNG [--theme light|dark]", "record.shot", "Picture setup or active controls and read their keys, names and options", true),
-        entry("record status", "record.status", "Read elapsed time, state, the last capture and any unfinished recording files", false),
+        entry("record status", "record.status", "Read elapsed time, limit, inserted silence in milliseconds, state, the last capture and unfinished recording files", false),
         entry("video edit ID show", "video.edit", "Read original dimensions, pointer and click counts, marks, timeline and revision", false),
         entry("video edit ID add [KIND --field VALUE ... | JSON] [--mark JSON] [--preset demo|pr] [--idle speed|cut] [--zooms] [--if-revision N]", "video.edit", "Add timed shapes, arrows, lettering, steps, pen, emoji, cursor, redact or pixelate, or edit trim, cut, speed, zoom, pointer, backdrop, crop, audio or size", true),
         entry("video edit ID set MARK_ID (JSON | --field VALUE ...) [--if-revision N]", "video.edit", "Change a video mark, including an automatic zoom", true),

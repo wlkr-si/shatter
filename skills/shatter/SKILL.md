@@ -48,7 +48,7 @@ shatter share delete RECEIPT --yes
 
 Pass the returned `next_before` ID to `history list --before` to read the next page.
 
-Use the returned capture ID so another capture cannot change the target. `latest` picks the newest one. `displays` and `windows` list live targets. Regions use screen points. Add `--from FILE` for a region in image pixels. Capture normally runs after-capture actions. Both negative flags keep the library original. Use `--app Shatter` for its own window. Development residents require `SHATTER_LIVE=1 tools/dev up` for live capture.
+Use the returned capture ID so another capture cannot change the target. `latest` picks the newest one. `displays` and `windows` list live targets. Areas use screen points. Add `--from FILE` for an area in picture pixels. Capture normally runs after-capture actions. Both negative flags keep the library original. Use `--app Shatter` for its own window. Development residents require `SHATTER_LIVE=1 tools/dev up` for live capture.
 
 Export writes fresh pixels. Check the result visually before sharing because OCR can miss words. Use `clipboard write finished.png --pasteboard NAME` for a private copy. Omit the named board only with clipboard approval.
 
@@ -67,8 +67,8 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 ## Other common tasks
 
 - `window film ID --duration 8` records the open Shatter window even when covered. Use its numeric `window.id` from status. It returns a silent recording in history, without a pointer, at up to 10 snapshots per second.
-- `video join intro.png clip.mp4 end.png --still 3 --width 1440 --height 900 --out cut.mp4` fits pictures and movies in order into a silent MP4. Each picture holds for three seconds by default.
-- `video render latest --preset demo --mark '{"kind":"redact","x":48,"y":40,"w":355,"h":115}' --out demo.mp4` finishes the generated movie in one pass. Use original pixels and seconds. Use `--preset pr` for a quiet, smaller copy with still parts sped up, or `--idle cut` to skip them. Review quiet scenes first. Add `--max-bytes N` or `--max-duration SEC` for hard limits.
+- `video join intro.png clip.mp4 end.png --still 3 --width 1440 --height 900 --out cut.mp4` fits pictures and videos in order into a silent MP4. Each picture holds for three seconds by default.
+- `video render latest --preset demo --mark '{"kind":"redact","x":48,"y":40,"w":355,"h":115}' --out demo.mp4` finishes the generated video in one pass. Use original pixels and seconds. Use `--preset pr` for a quiet, smaller copy with still parts sped up, or `--idle cut` to skip them. Review quiet scenes first. Add `--max-bytes N` or `--max-duration SEC` for hard limits.
 - `video edit ID add --preset demo` saves editable zooms. Read `video edit ID show --json` for mark IDs and revision, then `video edit ID set m3 --x 500 --if-revision 1`, `video edit ID remove m3` or `video edit ID undo`. Use `video edit ID add redact --x 10 --y 10 --w 100 --h 40 --from 0 --to 2` for a timed solid cover. Export and share the ID to use its saved edit.
 - `record start --sample --width 1920 --clicks --duration 20 --wait --no-controls` makes a silent 1080p recording with synthetic pointer events. The private events stay beside the original.
 - `record start --area X Y W H --duration 5 --no-controls --gif --width 320 --out clip.gif` records a short silent GIF. Use `--sample` instead of the area to try it without taking a screen recording. Over MCP, use `{"ask":"record.start","window":123,"duration":5,"controls":false,"pointer":false}` and read the finished path with `{"ask":"record.status"}`.
@@ -82,7 +82,7 @@ Pass a capture ID to read its current visible pixels. Clipboard write, image com
 
 Preview setup with `shatter connect AGENT --dry-run`. Use `shatter connect status` to check connections or `shatter connect AGENT --remove` to undo one. MCP runs over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest","plain":true}`. Use `text ID --plain` or MCP `plain:true` to skip word geometry unless you need positions. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
 
-Use `shatter image formats --json` to list available output formats. Add `--max-kb N` to picture export, convert, save or share to set a size limit. Use `--lossless` for WebP and `video webp` or `video apng` for a movie file.
+Use `shatter image formats --json` to list available output formats. Add `--max-kb N` to picture export, convert, save or share to set a size limit. Use `--lossless` for WebP and `video webp` or `video apng` for a video file.
 
 ## Look without saving a capture
 

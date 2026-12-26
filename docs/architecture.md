@@ -27,7 +27,7 @@ While a recording starts, status reports `starting`. Stop cancels that start and
 
 ## Requests
 
-The command sends one line of JSON with `ask` and receives one line of JSON. An incomplete line is discarded. The client requires a JSON object reply. `answer_client` in `engine/dispatch.blood` checks library paths with `visible_request` before dispatch, including waits. Edited GIFs first check for a library movie to render with its edit plan. `core/protocol.blood` owns JSON field access and refusal codes. `cli/arguments.blood` owns command arguments, including file paths and areas. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
+The command sends one line of JSON with `ask` and receives one line of JSON. An incomplete line is discarded. The client requires a JSON object reply. `answer_client` in `engine/dispatch.blood` checks library paths with `visible_request` before dispatch, including waits. Edited GIFs first check for a library video to render with its edit plan. `core/protocol.blood` owns JSON field access and refusal codes. `cli/arguments.blood` owns command arguments, including file paths and areas. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
 
 Replies that can carry words from a screen, file or server begin with `outside`, added by `core/outside.blood` as the reply leaves the socket. The command prints control and bidirectional characters as `\u` escapes through `visible`.
 
@@ -35,7 +35,7 @@ Agent connections use the calling command's home and run in process. Shatter add
 
 MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling a wait closes its request socket so the resident stops waiting. A canceled call sends no MCP reply. Closing stdin cancels outstanding calls. A capture already underway may finish in history. Shatter publishes the requested output only after the capture completes and while the caller is still waiting.
 
-`video render` and MP4 `record export` stop at the next processing step when the requesting socket closes. The server stages the movie and publishes only a completed export.
+`video render` and MP4 `record export` stop at the next processing step when the requesting socket closes. The server stages the video and publishes only a completed export.
 
 ## The native door
 
@@ -97,7 +97,7 @@ run/clipboard/   current clean PNG for each clipboard used by Shatter
 run/clipboard.json   which capture each clipboard holds, so an edit can refresh it
 ```
 
-Picture and movie edits stage the document, undo history and new render together in the outbox. Under the state lock the writer compares the original document and undo history, links the unchanged files into the staged folder and atomically swaps the two folders. A pending saved update can match the revision on either side of an interrupted swap. Startup removes the leftover outbox folder.
+Picture and video edits stage the document, undo history and new render together in the outbox. Under the state lock the writer compares the original document and undo history, links the unchanged files into the staged folder and atomically swaps the two folders. A pending saved update can match the revision on either side of an interrupted swap. Startup removes the leftover outbox folder.
 
 The saved file record in `meta.json` keeps format, quality, revision and a fingerprint of the last write. The engine checks the pending edit and the file again before an atomic exchange. The next fingerprint is recorded before the exchange so a restart can recognize either side. Files opened through Finder or Services go through the same visibility rule as a path before staging.
 
@@ -107,13 +107,13 @@ The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter
 
 `index_text` defaults to on. One worker takes new captures first, then older ones at a slower pace. It waits for requests, capture events, workflows and recording to finish and checks CPU activity, thermal state and Low Power Mode before starting Vision. It sleeps on a channel when there is no work. `status.indexing` reports starting, waiting, reading, idle or off. Turning the setting off cancels the current Vision request and keeps completed readings. The worker retries when disk space returns. An unreadable picture gets a failure marker for its current edit so restarts do not keep reading the same picture.
 
-Pictures with edits are rendered to a private transfer file. Movies supply one frame, using the movie compositor for edited posters. Before writing, the worker checks the capture directory and edit identity again under the state lock.
+Pictures with edits are rendered to a private transfer file. Videos supply one frame, using the video compositor for edited posters. Before writing, the worker checks the capture directory and edit identity again under the state lock.
 
 `history.search` matches the visible history record and words from `text.json`. The resident keeps a disposable in-memory copy, refreshing changed entries before ranking the next query. Publishing an edit leaves the earlier reading out of the new directory. An edited capture accepts only a reading tied to its current edit file. Source labels stay hidden. The window shows the matching line and word boxes in rendered pixel coordinates only while the capture directory still matches the search result. Exact matches inside unspaced Japanese and Chinese text use character boxes.
 
 ## Picture output
 
-Conversions, rendered edits and effect output share one writer. ImageIO reports available formats at runtime, and libwebp is built into the native package for WebP. `image formats` supplies the command, export menu and settings. AVIF is a still format. Unedited animated PNG, GIF and WebP files retain their frames when converted to animated PNG or WebP. The still editor flattens a marked-up picture. Movies can be exported as looping GIF, WebP or animated PNG through the movie path.
+Conversions, rendered edits and effect output share one writer. ImageIO reports available formats at runtime, and libwebp is built into the native package for WebP. `image formats` supplies the command, export menu and settings. AVIF is a still format. Unedited animated PNG, GIF and WebP files retain their frames when converted to animated PNG or WebP. The still editor flattens a marked-up picture. Videos can be exported as looping GIF, WebP or animated PNG through the video path.
 
 `--max-kb` sets a limit in 1024-byte units, and `--max-bytes` accepts a byte count. A still tries the requested quality first, lowers it where the codec supports it, then reduces dimensions if the result still exceeds the limit. The reply gives the dimensions and the selected quality for lossy encoders. Lossless encoders preserve the pixels at the reported dimensions. `optimize_png` tries extra PNG filters and stronger compression and keeps the smallest result. It is off by default and can also be enabled with `--optimize-png`.
 
@@ -121,7 +121,7 @@ Conversions, rendered edits and effect output share one writer. ImageIO reports 
 
 `backup make FILE [--captures --originals|--flattened]` writes a tar archive with a versioned manifest and a digest for each file. `backup check FILE` validates the archive in a private staging directory. Restore checks paths, file types and the manifest before writing to the library. It rewrites capture and asset paths for the destination library. Before changing the library, restore writes a private journal with the identities of the incoming and live entries. Each replacement uses an atomic exchange. One final rename commits the restore and publishes replaced entries under `trash/backup-…`. After a process stop, startup rolls back an uncommitted restore or keeps the committed result before accepting requests or sweeping transfers. A file error triggers rollback. If rollback cannot finish, writes stay blocked until startup can complete recovery.
 
-Backups include settings, workflows, uploader profiles and effect presets with their assets. Captures need one of two choices, and `--captures` alone is refused because each choice loses something the other keeps. `--captures --flattened` writes PNG pictures, MP4 movies and fresh thumbnails. The reply says how many captures had edits, in `flattened` and in `note`. Animated images become a single frame. Edited movies go through the same compositor as export. `--captures --originals` is for the person's own library and can be edited after a restore. It includes original media and metadata, indexed text, thumbnails, private recording events and edit history. Cached renders, save paths, share links, transfer receipts and workflow approvals stay out of the archive. A profile that needs credentials is listed under `credentials_needed`. Import the original profile again with the same uploader ID to enter the credentials.
+Backups include settings, workflows, uploader profiles and effect presets with their assets. Captures need one of two choices, and `--captures` alone is refused because each choice loses something the other keeps. `--captures --flattened` writes PNG pictures, MP4 videos and fresh thumbnails. The reply says how many captures had edits, in `flattened` and in `note`. Animated images become a single frame. Edited videos go through the same compositor as export. `--captures --originals` is for the person's own library and can be edited after a restore. It includes original media and metadata, indexed text, thumbnails, private recording events and edit history. Cached renders, save paths, share links, transfer receipts and workflow approvals stay out of the archive. A profile that needs credentials is listed under `credentials_needed`. Import the original profile again with the same uploader ID to enter the credentials.
 
 ## Retention and removal
 

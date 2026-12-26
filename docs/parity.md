@@ -125,7 +125,7 @@ Use examples and new output paths for file work. Ask before capturing the screen
 | Image watermark | Place a text or image watermark | [ShareX](https://getsharex.com/) | `effects apply FILE --effects JSON --out result.png` with watermark-text or watermark-image |
 | Animated GIF maker and trimmer | Make or trim an animated GIF | [ShareX](https://getsharex.com/) | `video trim FILE --from 1 --to 4 --out clip.mp4` then `video gif clip.mp4 --out clip.gif` for video sources |
 | Video converter and trimmer | Convert video or trim its timeline | [ShareX](https://getsharex.com/) | `video trim FILE --out export.mp4` converts supported video to MP4. Set --from and --to to trim. |
-| Video player and thumbnailer | Play a video or extract a thumbnail | [ShareX](https://getsharex.com/) | `video frame FILE --out frame.png` or `video sheet FILE --out sheet.png` for thumbnails. Open the movie in a Mac video player for playback. |
+| Video player and thumbnailer | Play a video or extract a thumbnail | [ShareX](https://getsharex.com/) | `video frame FILE --out frame.png` or `video sheet FILE --out sheet.png` for thumbnails. Open the video in a Mac video player for playback. |
 | Hash checker | Calculate or compare file hashes | [Hash checker](https://getsharex.com/docs/hash-checker) | `hash FILE` and `hash FILE --check SHA256` |
 | Index folder | Build an index of files in a folder | [ShareX](https://getsharex.com/) | `index DIR --recursive` returns relative names and byte counts. It skips hidden entries and links, and refuses protected roots and paths through links. |
 | Metadata | Inspect file metadata | [ShareX](https://getsharex.com/) | `metadata FILE` for dates, size and image properties. `image convert FILE --out clean.png` writes fresh pixels. |
@@ -179,4 +179,4 @@ ShareX's command-line page says any hotkey action can be invoked, but points to 
 3. **Capture automation.** Use the named shortcuts in `keys list`, timed captures and workflow hotkeys. The ShareX command-line guide points to a source enum for the full hotkey list. This inventory covers only public documentation.
 4. **File actions.** The Mac uses Finder, the default app and the default printer. The command accepts the workflow and task forms above. Windows installer and registry switches have no Mac equivalent.
 5. **Settings.** The settings schema is available through `settings list`. Region and editor bindings are fixed. Most recording and tool choices are per command.
-6. **Media.** Shatter exports supported movies to MP4 or GIF. The default Mac app handles playback. Effect presets use ordered JSON because the public guide does not specify the .sxie format.
+6. **Media.** Shatter exports supported videos to MP4 or GIF. The default Mac app handles playback. Effect presets use ordered JSON because the public guide does not specify the .sxie format.

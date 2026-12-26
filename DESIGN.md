@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Shatter
-description: The Mac window for a capture, from the library to the finished picture.
+description: Everything a person sees in Shatter, from the frozen screen to the finished picture.
 colors:
   primary: "#010101"
   surface-page: "#ffffff"
@@ -17,8 +17,10 @@ typography:
   mono:
     fontFamily: Geist Mono
 rounded:
+  sm: 3px
   md: 4px
   lg: 6px
+  xl: 8px
 spacing:
   gutter: 24px
   gutter-sm: 16px
@@ -69,6 +71,50 @@ Use the same critically damped spring in the shutter and the window. Divide 9.25
 - Open panels and menus from their control at 95% over 160 ms. Leave at 96% over 100 ms. Give a removal one line of undo.
 - Draw, resize, pan and magnify directly with the hand. Snap within four points of an edge or center and show a one-point guide. Hold Command to bypass snapping. Option at press also bypasses snapping. Stop a glide at the boundary or the next touch.
 - With Reduce Motion, use Rune’s in-place fades of at most 180 ms. Skip travel, scale and inertial panning. Stop requesting frames at rest.
+
+### On the screen
+
+The selection, its buttons, the preview, pins and the recording control are drawn in `native/` with the system font, so they feel part of the Mac. The selection and the preview stay dark over any picture. The recording control and the menu follow the system appearance.
+
+| Part | Value |
+| --- | --- |
+| Accent | `#33F282`, the dark theme's focus ring |
+| Plate | White 0.035 at 96%, 6 px corners, solid with Reduce Transparency or Increase Contrast |
+| Buttons on a plate | 29 by 29, symbols at 14 pt medium, 4 px corners when active |
+| Preview | 8 px corners, a 4 px edge around the picture and four 32 by 28 buttons on hover |
+| Recording control | 200 by 44, 6 px corners, time at 14 pt medium |
+
+Every button without words shows its name on hover, with its key when it has one. Draw the name beside the buttons over a frozen screen, because macOS shows no tooltips there.
+
+Corners are 3 px for color swatches, 4 px inside a control, 6 px for controls, pictures and plates, and 8 px for menus, notices and the preview.
+
+Keep menus above everything else on the page and notices clear of the buttons below them.
+
+## Words
+
+Use American spelling and one name for each thing. Command, request and setting names keep their own spelling, such as `region`, `toast` and `cover`.
+
+| Say | For | Instead of |
+| --- | --- | --- |
+| Capture | Anything Shatter keeps in the Library | Screenshot, item |
+| Area | The part of the screen someone selects | Region |
+| Screen | One whole display | Full screen |
+| Picture | A still capture or a file placed on one | Image |
+| Video | A moving capture or file | Movie |
+| Recording | A video made by Shatter | |
+| Redact | A solid cover that hides what is under it | Cover, black out |
+| Preview | The card in the corner after a capture, and the large view on Space | Toast |
+| Uploader | A folder, server or site that receives captures | Destination |
+| Workflow | Saved steps | Task |
+| Shortcut | Keys, shown as ⌃⌥⇧⌘ and the key in that order | Hotkey |
+| Save | Write to the save folder | |
+| Export | Write to a path the person gives | Save as |
+| Share | Send to an uploader or the Mac's share menu | |
+| Trash | Where removed captures go | Delete |
+
+Name a menu item by its action and thing, such as Capture Area, Record Screen or Stop Recording. Menus on the Mac use title case. The window uses sentence case. Labels and notices of a few words take no period, and full sentences do.
+
+Show a length as `0:04`, with hours only from one hour up. The video page uses seconds to two places because people cut there. Show sizes as `1200 × 800`.
 
 ## Do's and Don'ts
 

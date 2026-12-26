@@ -576,7 +576,7 @@ pub fn name(v: &Value) -> &str {
         "screen" | "display" | "all" => "Screen",
         "window" => "Window",
         _ if v["kind"] == "video" => "Recording",
-        _ => "Screen",
+        _ => "Picture",
     })
 }
 

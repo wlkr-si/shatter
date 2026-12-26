@@ -61,7 +61,7 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     if guarded_save(folder) { return save_refusal() }
     let staged = shatter.guarded_path(folder)
     if staged && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
-    if std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "There is already a file with that name in the folder. Choose another name or folder.") }
+    if std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "A file with that name is already there. Choose another name.") }
     if !dry { std.sys.Fs.make_dir_all(folder)? }
     let output = if staged { "${home()}/run/outbox/transfer-workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
     defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }

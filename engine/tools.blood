@@ -31,7 +31,7 @@ priv fn batch_name(request: str, fallback: str, i: u64, label: str, format: str,
     shatter.put_text("{}", "name", "$name.$ext")
 }
 
-priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request, "dry")
     let out = shatter.text(request, "out")
     let folder = shatter.text(request, "folder")
@@ -71,6 +71,7 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
     let outputs: Vec<str> = []
     let names: Set<str> = Set.new()
     for i in 0..paths.len() {
+        if disconnected() { return shatter.refuse("refused", "The picture request was canceled.") }
         let path = paths[i].clone()
         let label = std.path.file_name(path) ?? ""
         if path == "latest" || shatter.capture_id(path) {
@@ -122,10 +123,10 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
     if dry && resize { return shatter.put(r#"{"dry":true,"changed":false}"#, "paths", std.json.encode(outputs)) }
     if dry { return r#"{"dry":true,"changed":false}"# }
     if compare { return compare_pictures(shatter.put(shatter.put(request, "left", shatter.quote(paths[0])), "right", shatter.quote(paths[1]))) }
-    picture_folder(op, request, paths, tiles)?
+    picture_folder(op, request, paths, tiles, disconnected)?
 }
 
-priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>) -> str needs { World } fails { std.sys.IoError } {
+priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let folder = shatter.text(request, "folder")
     let target = std.sys.Fs.resolve(folder)?
     if shatter.guarded_path(target) { return shatter.refuse("refused", "Choose an output folder outside protected locations.") }
@@ -135,6 +136,7 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>) 
     let items: Vec<str> = []
     if op == "image.resize" {
         for i in 0..paths.len() {
+            if disconnected() { return shatter.refuse("refused", "The resize batch was canceled.") }
             let name = shatter.text(tiles[i], "name")
             let plan = shatter.put_text(tiles[i], "out", "$stage/$name")
             let reply = if shatter.text(plan, "ask") == "image.thumb" { picture(plan) } else {
@@ -156,14 +158,19 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>) 
         if !shatter.text(result, "error").is_empty() { return result }
         items = tiles.clone()
     }
+    if disconnected() { return shatter.refuse("refused", "The picture batch was canceled.") }
     let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")
     if !shatter.text(moved, "error").is_empty() { return moved }
     "{\"changed\":true,\"items\":[${std.text.join(items, ",")}]}"
 }
 
 pub fn tool_request(request: str) -> str needs { World } {
+    tool_request_client(request, { => false })
+}
+
+pub fn tool_request_client(request: str, disconnected: || -> bool) -> str needs { World } {
     let op = shatter.text(request, "ask")
-    try { run_tool(op, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    try { run_tool(op, request, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn measure(req: str) -> str {
@@ -182,7 +189,7 @@ priv fn measure(req: str) -> str {
     "{\"dx\":$dx,\"dy\":$dy,\"w\":${dx.abs()},\"h\":${dy.abs()},\"area\":${(dx*dy).abs()},\"distance\":$distance,\"degrees\":$angle,\"scale\":$scale}"
 }
 
-priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn folder_index(req: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let folder = shatter.text(req, "folder")
     let problem = check_tool_path(folder, false)?
     if !problem.is_empty() { return problem }
@@ -247,6 +254,7 @@ priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } 
         let dir = std.path.join(root, prefix)
         if shatter.guarded_path(dir) || std.sys.Fs.resolve(dir)? != std.path.normalize(dir) { continue }
         for entry in std.sys.Fs.list(dir)? {
+            if disconnected() { return shatter.refuse("refused", "The folder report was canceled.") }
             if entry.name == "." || entry.name == ".." { continue }
             let dot = entry.name.starts_with(".")
             let name = "$prefix${entry.name}"
@@ -293,6 +301,7 @@ priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } 
             return preview
         }
     }
+    if disconnected() { return shatter.refuse("refused", "The folder report was canceled.") }
     report_result(shatter.put_text(summary, "format", format), out, source, shatter.flag(req, "dry"))
 }
 
@@ -310,11 +319,11 @@ priv fn inspect_window(request: str) -> str needs { World } {
     shatter.refuse("not-found", "Choose an open window ID from windows.")
 }
 
-priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     if op == "image.icon" || op == "image.beautify" || op == "image.cutout" || op == "image.clone" {
         return single_picture(op, req)?
     }
-    if op.starts_with("image.") { return picture_tools(op, req)? }
+    if op.starts_with("image.") { return picture_tools(op, req, disconnected)? }
     if op == "color.copy" { return copy_colour(req)? }
     if op == "share.fetch" { return share_fetch(req)? }
     if op == "share.browse" { return browse_storage(req)? }
@@ -323,7 +332,7 @@ priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoErr
     if op == "monitor" || op == "highlight" { return display_tool(op, req)? }
     if op == "ruler" { return measure(req) }
     if op == "window.inspect" { return inspect_window(req) }
-    if op == "index" { return folder_index(req)? }
+    if op == "index" { return folder_index(req, disconnected)? }
     if op == "network" || op == "clipboard.view" {
         if !shatter.field(req, "pasteboard").is_null() && shatter.text(req, "pasteboard").trim().is_empty() {
             return shatter.refuse("usage", "Choose a named pasteboard or omit it.")
@@ -729,7 +738,7 @@ priv fn copy_colour(req: str) -> str needs { World } fails { std.sys.IoError } {
     let board = shatter.field(req,"pasteboard")
     if !board.is_null() && shatter.text(req,"pasteboard").trim().is_empty() { return shatter.refuse("usage","Give a private pasteboard name or omit it.") }
     let sample = if !shatter.field(req,"path").is_null() {
-        run_tool("color.convert",req)?
+        run_tool("color.convert", req, { => false })?
     } else {
         let x = shatter.field(req,"x")
         let y = shatter.field(req,"y")

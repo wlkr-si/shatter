@@ -41,6 +41,8 @@ MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling 
 
 `hash FILE --job ID` keeps progress in the resident until the request finishes. Status reports the current file number, bytes read and total bytes. Cancel or close the caller socket to end the read at the next checkpoint.
 
+An effects or resize batch stops between pictures when the caller disconnects. A split finishes the current native call. These requests discard the staging folder if the caller has gone before publication. A folder report stops scanning when its caller disconnects and checks again before writing the result.
+
 ## The native door
 
 `native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker waits for a configuration change. It wakes every 1.5 seconds with watched folders, or every minute for enabled retention or a failed size recount. With none of those, it waits indefinitely. No Blood callbacks, no pointers in Blood. Pixels never cross the door. Operations read and write files by path. For the live overlay, ScreenCaptureKit passes its frozen image directly to AppKit inside the native call.

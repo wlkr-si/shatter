@@ -175,7 +175,7 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     shatter.native.call(op, shatter.put(shatter.put_text(options, "path", source_path), "effects", std.json.encode(effects)))
 }
 
-priv fn effects_batch(request: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let paths = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []
     if paths.is_empty() || paths.len() > 128 { return shatter.refuse("usage", "Give one to 128 pictures.") }
     let folder = shatter.text(request, "folder")
@@ -202,6 +202,7 @@ priv fn effects_batch(request: str) -> str needs { World } fails { std.sys.IoErr
         base = shatter.put(base, "effects", "$prefix{\"kind\":\"background\",\"color\":\"$color\"}]")
     }
     let dry = shatter.flag(request, "dry")
+    if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
     let stage = std.path.join(parent, ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
     if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
     defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
@@ -209,6 +210,7 @@ priv fn effects_batch(request: str) -> str needs { World } fails { std.sys.IoErr
     let outputs: Vec<str> = []
     let names: Set<str> = Set.new()
     for i in 0..paths.len() {
+        if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
         let path = paths[i].clone()
         if path == "latest" && !latest.is_empty() { path = latest.clone() }
         let id = path == "latest" || shatter.capture_id(path)
@@ -238,16 +240,17 @@ priv fn effects_batch(request: str) -> str needs { World } fails { std.sys.IoErr
         outputs.push("$folder/$name")
     }
     if !dry {
+        if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
         let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")
         if !shatter.text(moved, "error").is_empty() { return moved }
     }
     "{\"changed\":${!dry},\"dry\":$dry,\"count\":${outputs.len()},\"paths\":${std.json.encode(outputs)}}"
 }
 
-pub fn effects(name: str, request: str) -> str needs { World } {
+pub fn effects(name: str, request: str, disconnected: || -> bool) -> str needs { World } {
     try {
         match name {
-            "effects.batch" => effects_batch(request)?,
+            "effects.batch" => effects_batch(request, disconnected)?,
             "effects.list" => shatter.native.call(name, "{}"),
             "effects.preview" | "effects.apply" | "effects.sheet" => effects_execute(name, request)?,
             "effects.preset.list" => presets()?,

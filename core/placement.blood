@@ -339,12 +339,13 @@ priv fn connector_cost(place: Placement, words: Vec<MarkBox>, ink: Vec<MarkBox>,
     let behind_tip = blend(b, a, t)
     let ahead_of_start = blend(a, b, t)
     let head_width = width + head * 0.44
+    let cost = overflow(place.frame, choice.bounds) * 100.0
     for block in ink {
         if crossing(a, b, margin(block, width)) > 0.0 ||
            (heads != "start" && crossing(b, behind_tip, margin(block, head_width)) > 0.0) ||
            ((heads == "start" || heads == "both") && crossing(a, ahead_of_start, margin(block, head_width)) > 0.0) { return 1.0e12 }
+        cost += crossing(a, b, margin(block, std.num.max(head_width, width * 4.0))) * dist * 2.0
     }
-    let cost = overflow(place.frame, choice.bounds) * 100.0
     for word in words {
         let touched = crossing(a, b, margin(word, width)) +
             (if heads == "start" { 0.0 } else { crossing(b, behind_tip, margin(word, head_width)) }) +

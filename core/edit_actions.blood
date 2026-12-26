@@ -148,12 +148,12 @@ priv fn cover_box(box: PickBox, page: Reading) -> PickBox {
             let word_right = word.x + word.w
             let word_bottom = word.y + word.h
             if word.y < end_y && word_bottom > y {
-                if word_right <= box.x { x = std.num.max(x, word_right) }
-                if word.x >= right { end_x = std.num.min(end_x, word.x) }
+                if word_right <= box.x { x = std.num.max(x, box.x - (box.x - word_right) / 2) }
+                if word.x >= right { end_x = std.num.min(end_x, right + (word.x - right) / 2) }
             }
             if word.x < end_x && word_right > x {
-                if word_bottom <= box.y { y = std.num.max(y, word_bottom) }
-                if word.y >= bottom { end_y = std.num.min(end_y, word.y) }
+                if word_bottom <= box.y { y = std.num.max(y, box.y - (box.y - word_bottom) / 2) }
+                if word.y >= bottom { end_y = std.num.min(end_y, bottom + (word.y - bottom) / 2) }
             }
         }
     }

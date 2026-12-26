@@ -63,13 +63,29 @@ static NSDictionary *ReadText(NSDictionary *input, NSError **error) {
     NSString *word;
     while ([scanner scanUpToCharactersFromSet:spaces intoString:&word]) {
       NSRange range = NSMakeRange(scanner.scanLocation - word.length, word.length);
-      VNRectangleObservation *bounds = [best boundingBoxForRange:range error:nil];
-      NSDictionary *item = Reading(word, bounds ? bounds.boundingBox : result.boundingBox, size, best.confidence);
-      if (item) [words addObject:item];
+      NSUInteger start = range.location;
+      NSCharacterSet *alnum = NSCharacterSet.alphanumericCharacterSet;
+      for (NSUInteger i = start + 1; i <= NSMaxRange(range); i++) {
+        if (i < NSMaxRange(range)) {
+          if (![alnum characterIsMember:[best.string characterAtIndex:i - 1]] ||
+              ![alnum characterIsMember:[best.string characterAtIndex:i]]) continue;
+          VNRectangleObservation *before = [best boundingBoxForRange:NSMakeRange(i - 1, 1) error:nil];
+          VNRectangleObservation *after = [best boundingBoxForRange:NSMakeRange(i, 1) error:nil];
+          if (!before || !after) continue;
+          CGFloat gap = (CGRectGetMinX(after.boundingBox) - CGRectGetMaxX(before.boundingBox)) * size.width;
+          if (gap < result.boundingBox.size.height * size.height * 0.33) continue;
+        }
+        NSRange part = NSMakeRange(start, i - start);
+        VNRectangleObservation *bounds = [best boundingBoxForRange:part error:nil];
+        NSDictionary *item = Reading([best.string substringWithRange:part], bounds ? bounds.boundingBox : result.boundingBox, size, best.confidence);
+        if (item) [words addObject:item];
+        start = i;
+      }
     }
     line[@"words"] = words;
+    line[@"text"] = [[words valueForKey:@"text"] componentsJoinedByString:@" "];
     [lines addObject:line];
-    [strings addObject:best.string];
+    [strings addObject:line[@"text"]];
   }
   return @{@"w": @(size.width), @"h": @(size.height), @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]};
 }

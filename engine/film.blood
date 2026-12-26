@@ -311,6 +311,16 @@ pub fn video_edit(request: str, client: i32) -> str needs { World } {
     film_result(item,request,if op == "video.render" || convert { client } else { -1 })
 }
 
+priv fn publish_join(snapshots: Vec<FilmSnapshot>, stage: str, out: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    if snapshots.is_empty() { return film_commit(stage,out,false,client)? }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    for item in snapshots {
+        if !film_current(item)? { return shatter.refuse("conflict","A clip changed during the join. Try again.") }
+    }
+    film_commit(stage,out,false,client)?
+}
+
 priv fn join_packets(request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let issue = media_options(request, ["paths","out","lossless"])
     if !issue.is_empty() { return shatter.refuse("usage","$issue A lossless join cannot resize or hold frames.") }
@@ -343,16 +353,7 @@ priv fn join_packets(request: str, client: i32) -> str needs { World } fails { s
     if !shatter.text(result,"code").is_empty() { return result }
     if !shatter.flag(request,"dry") {
         result = shatter.put(result,"bytes","${std.sys.Fs.lstat(stage)?.len}")
-        let refused = if snapshots.is_empty() {
-            film_commit(stage,out,false,client)?
-        } else {
-            let lock = state_lock()?
-            defer { std.sys.Fs.close(move lock) ?? () }
-            for item in snapshots {
-                if !film_current(item)? { return shatter.refuse("conflict","A clip changed during the join. Try again.") }
-            }
-            film_commit(stage,out,false,client)?
-        }
+        let refused = publish_join(snapshots,stage,out,client)?
         if !refused.is_empty() { return refused }
     }
     shatter.put_text(result,"path",out)

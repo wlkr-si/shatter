@@ -81,9 +81,16 @@ pub fn join_video(request: str, client: i32) -> str needs { World } {
         return shatter.refuse("usage", "Use even sides from 16 to 4096, up to 9 megapixels, and hold each picture for 0.01 to 600 seconds.")
     }
     try {
+        let snapshots: Vec<FilmSnapshot> = []
         for path in files {
             if !path.starts_with("/") { return shatter.refuse("usage", "Give absolute paths to pictures or videos.") }
             if shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path)?) { return shatter.refuse("refused", "Use the CLI to access that folder.") }
+            let item = movie_snapshot(path)?
+            if item.id.is_empty() { continue }
+            if !item.saved.is_empty() && !path.starts_with("${item.dir}/render.") {
+                return shatter.refuse("conflict", "A clip changed before the join. Try again.")
+            }
+            snapshots.push(item)
         }
         if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }
         if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
@@ -98,9 +105,8 @@ pub fn join_video(request: str, client: i32) -> str needs { World } {
         let reply = shatter.native.call("video.join", plan)
         if !shatter.text(reply, "code").is_empty() { return reply }
         if !dry {
-            let waiting = shatter.native.call("film.check-client", "{\"client\":$client}")
-            if !shatter.text(waiting, "code").is_empty() { return waiting }
-            let _ = std.sys.Fs.copy_file_with(stage, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+            let refused = publish_join(snapshots,stage,out,client)?
+            if !refused.is_empty() { return refused }
         }
         shatter.put_text(reply, "path", out)
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }

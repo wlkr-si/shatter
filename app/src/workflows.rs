@@ -1,102 +1,287 @@
 use super::*;
 use line::{ask, field, rows};
 use rune::{TextStyle, text_input};
-use settings::{field_box, page};
-use ui::glyph;
+use settings::{display, field_box, page, symbols};
+use std::collections::{BTreeMap, BTreeSet};
+use ui::{control, glyph};
 
 #[derive(Default)]
 pub struct Workflows {
     list: Vec<Value>,
+    catalog: Vec<Value>,
     draft: Option<Draft>,
     confirm: Option<String>,
+    allow: Option<String>,
 }
-
 struct Draft {
     name: TextEdit,
     shortcut: TextEdit,
     settings: Value,
     steps: Vec<Step>,
+    search: TextEdit,
+    choosing: bool,
 }
-
 struct Step {
     spec: Value,
-    pattern: TextEdit,
+    fields: BTreeMap<String, TextEdit>,
+    conditions: BTreeMap<String, TextEdit>,
+    expanded: bool,
+    conditional: bool,
 }
-
-const CHOICES: [(&str, &str); 5] =
-    [("save", "Save file"), ("copy.path", "Copy path"), ("text.read", "Read text"), ("redact", "Redact email"), ("pin.open", "Pin")];
-
-impl Step {
-    fn from(spec: Value) -> Self {
-        let pattern = TextEdit::new(field(&spec, "pattern"));
-        Self { spec, pattern }
+fn name(ask: &str) -> String {
+    match ask {
+        "save" => "Save file".into(),
+        "clipboard.write" => "Copy to clipboard".into(),
+        "copy.path" => "Copy path".into(),
+        "text.read" => "Read text".into(),
+        "program" => "Run program".into(),
+        "pin.open" => "Pin".into(),
+        "history.tag" => "Tag".into(),
+        "effect.add" => "Apply effects".into(),
+        "edit.add" => "Add mark".into(),
+        _ => {
+            let mut label = ask.replace(['.', '-'], " ");
+            if let Some(c) = label.get_mut(..1) {
+                c.make_ascii_uppercase()
+            }
+            label
+        }
     }
-    fn encode(&self) -> Value {
+}
+fn catalog() -> Reply<Vec<Value>> {
+    let mut commands = rows(&ask(json!({"ask":"describe"}))?, "commands");
+    let mut seen = BTreeSet::new();
+    commands.retain(|v| {
+        let op = field(v, "ask");
+        !op.is_empty()
+            && !op.starts_with("workflow.")
+            && !op.starts_with("watch.")
+            && !op.starts_with("install")
+            && !op.starts_with("uninstall")
+            && !matches!(op, "up" | "down" | "restart" | "serve" | "keys.press" | "tray.press" | "trash.empty" | "native")
+            && seen.insert(op.to_owned())
+    });
+    commands.push(json!({"ask":"program","command":"program --timeout SEC","purpose":"Run a local program"}));
+    commands.sort_by_key(|v| match field(v, "ask") {
+        "save" => 0,
+        "clipboard.write" => 1,
+        "text.read" => 2,
+        "effect.add" => 3,
+        "share" => 4,
+        "history.tag" => 5,
+        "pin.open" => 6,
+        "copy.path" => 7,
+        "edit.add" => 8,
+        _ => 9,
+    });
+    Ok(commands)
+}
+fn fields(spec: &Value, catalog: &[Value]) -> BTreeMap<String, TextEdit> {
+    let op = field(spec, "ask");
+    let usage = catalog.iter().find(|x| x["ask"] == op).map_or("", |x| field(x, "command"));
+    let mut keys = BTreeSet::new();
+    for flag in usage.split("--").skip(1) {
+        let raw = flag.split(|c: char| !c.is_alphanumeric() && c != '-').next().unwrap_or_default();
+        let key = match raw {
+            "file" => "path",
+            "input-file" => "input_path",
+            "value-file" => "value_path",
+            "field" | "workflow" | "dry-run" | "on-pattern" | "on-text" | "" => continue,
+            other => other,
+        };
+        keys.insert(key.replace('-', "_"));
+    }
+    let extra = match op {
+        "program" => "program args",
+        "capture" => "kind x y w h",
+        "history.tag" => "tag",
+        "history.search" => "query",
+        "edit.add" => "mark",
+        "edit.apply" => "edit",
+        "edit.set" => "mark_id mark",
+        "edit.remove" => "mark_id",
+        "edit.move" => "mark_id dx dy",
+        "edit.order" => "mark_id order",
+        "edit.crop" => "crop",
+        "settings.get" => "key",
+        "settings.set" => "key value",
+        "settings.apply" => "values",
+        "keys.set" => "keys",
+        "uploader.import" => "path",
+        "image.compare" => "left right",
+        "image.combine" | "image.resize" | "stitch" => "paths",
+        "codes.make" => "text",
+        "color.convert" => "color",
+        "import" | "image.split" | "image.icon" | "image.beautify" | "image.cutout" | "file.hash" | "file.metadata" | "share.folder" | "index" => {
+            "path"
+        }
+        "video.info" | "video.frame" | "video.trim" | "video.sheet" | "video.gif" => "path",
+        "effects.preset.show" | "effects.preset.save" => "name",
+        "window.press" | "window.type" | "window.key" | "window.wait" => "value",
+        "window.show" => "page",
+        _ if usage.contains(" ID")
+            && !matches!(op, "save" | "export" | "share" | "open" | "reveal" | "print")
+            && !op.starts_with("edit.")
+            && !op.starts_with("history.")
+            && !op.starts_with("copy.")
+            && !op.starts_with("effect") =>
+        {
+            "id"
+        }
+        _ => "",
+    };
+    keys.extend(extra.split_whitespace().map(str::to_owned));
+    if let Some(map) = spec.as_object() {
+        keys.extend(map.keys().filter(|k| !matches!(k.as_str(), "ask" | "when")).cloned())
+    }
+    keys.into_iter()
+        .map(|key| {
+            let value = spec.get(&key).map(display).unwrap_or_default();
+            (key, TextEdit::new(value))
+        })
+        .collect()
+}
+impl Step {
+    fn new(spec: Value, catalog: &[Value], expanded: bool) -> Self {
+        let conditions = ["app", "bundle", "kind", "source", "tag", "uploaded"]
+            .into_iter()
+            .map(|key| (key.to_owned(), TextEdit::new(spec["when"].get(key).map(display).unwrap_or_default())))
+            .collect();
+        let conditional = spec["when"].is_object();
+        Self { fields: fields(&spec, catalog), spec, conditions, expanded, conditional }
+    }
+    fn encode(&self) -> Reply<Value> {
         let mut step = self.spec.clone();
-        if step["ask"] == "save" {
-            if self.pattern.text.is_empty() {
-                if let Some(fields) = step.as_object_mut() {
-                    fields.remove("pattern");
-                }
+        for (key, input) in &self.fields {
+            let text = input.text.trim();
+            if self.spec.get(key).is_some_and(|v| display(v) == input.text) {
+                continue;
+            }
+            if text.is_empty() {
+                step.as_object_mut().unwrap().remove(key);
+                continue;
+            }
+            let structured = matches!(
+                key.as_str(),
+                "args" | "effects" | "mark" | "edit" | "crop" | "paths" | "keys" | "values" | "value" | "rect" | "area" | "skip"
+            );
+            let literal = matches!(
+                key.as_str(),
+                "text"
+                    | "pattern"
+                    | "tag"
+                    | "program"
+                    | "name"
+                    | "app"
+                    | "title"
+                    | "path"
+                    | "out"
+                    | "folder"
+                    | "pasteboard"
+                    | "preset"
+                    | "uploader"
+                    | "format"
+                    | "kind"
+                    | "id"
+                    | "key"
+                    | "query"
+            );
+            step[key] = if literal {
+                json!(input.text)
+            } else if structured {
+                serde_json::from_str(text).map_err(|_| format!("Check the JSON in {key}."))?
             } else {
-                step["pattern"] = json!(self.pattern.text);
+                serde_json::from_str(text).unwrap_or_else(|_| json!(input.text))
+            };
+        }
+        let mut when = json!({});
+        if self.conditional {
+            for (key, val) in &self.conditions {
+                let text = val.text.trim();
+                if !text.is_empty() {
+                    when[key] =
+                        if key == "uploaded" { json!(text.parse::<bool>().map_err(|_| "Use true or false for uploaded.")?) } else { json!(text) }
+                }
             }
         }
-        step
-    }
-    fn title(&self) -> &str {
-        if self.spec["ask"] == "edit.add" && self.spec["mark"]["on"]["pattern"] == "email" {
-            return "Redact email";
+        if when == json!({}) {
+            step.as_object_mut().unwrap().remove("when");
+        } else {
+            step["when"] = when
         }
-        let name = field(&self.spec, "ask");
-        CHOICES.iter().find(|(id, _)| *id == name).map_or(name, |(_, title)| *title)
+        Ok(step)
     }
 }
-
 impl Draft {
-    fn from(reply: Value) -> Self {
+    fn new(reply: Value, catalog: &[Value]) -> Self {
         let settings = reply["workflow"].clone();
         Self {
             name: TextEdit::new(field(&reply, "name")),
             shortcut: TextEdit::new(field(&settings, "hotkey")),
-            steps: rows(&settings, "steps").into_iter().map(Step::from).collect(),
+            steps: rows(&settings, "steps").into_iter().map(|spec| Step::new(spec, catalog, false)).collect(),
             settings,
+            search: TextEdit::new(""),
+            choosing: false,
         }
     }
-    fn encode(&self) -> Value {
+    fn encode(&self) -> Reply<Value> {
         let mut doc = self.settings.clone();
-        doc["steps"] = json!(self.steps.iter().map(Step::encode).collect::<Vec<_>>());
-        if self.shortcut.text.is_empty() {
-            if let Some(fields) = doc.as_object_mut() {
-                fields.remove("hotkey");
-            }
+        doc["steps"] = json!(self.steps.iter().map(Step::encode).collect::<Reply<Vec<_>>>()?);
+        if self.shortcut.text.trim().is_empty() {
+            doc.as_object_mut().unwrap().remove("hotkey");
         } else {
             doc["hotkey"] = json!(self.shortcut.text.trim())
         }
-        doc
+        Ok(doc)
     }
 }
-
 impl Window {
     pub fn workflows(&mut self) {
         self.workflows.confirm = None;
-        self.run(|| ask(json!({"ask":"workflow.list"})), |s, v| s.workflows.list = rows(&v, "items"));
+        self.workflows.allow = None;
+        self.run(
+            || {
+                let mut list = rows(&ask(json!({"ask":"workflow.list"}))?, "items");
+                for row in &mut list {
+                    if let Ok(doc) = ask(json!({"ask":"workflow.show","name":row["name"]})) {
+                        *row = doc
+                    }
+                }
+                Ok((list, catalog()?))
+            },
+            |s, (list, commands)| {
+                s.workflows.list = list;
+                s.workflows.catalog = commands
+            },
+        )
     }
-    fn load_workflow(&mut self, name: String) {
-        self.run(move || ask(json!({"ask":"workflow.show","name":name})), |s, v| s.workflows.draft = Some(Draft::from(v)))
+    fn allow_workflow(&mut self, entry: Value) {
+        let name = field(&entry, "name").to_owned();
+        self.run(
+            move || {
+                let current = ask(json!({"ask":"workflow.show","name":name}))?;
+                if current["workflow"] != entry["workflow"] {
+                    return Err("The workflow changed. Review its steps again.".into());
+                }
+                ask(json!({"ask":"workflow.allow","name":name,"yes":true}))
+            },
+            |s, _| s.workflows(),
+        )
     }
     fn save_workflow(&mut self, tx: &mut Tx, check: bool) {
-        let Some(draft) = &self.workflows.draft else { return };
-        let name = draft.name.text.trim().to_owned();
+        let Some(d) = self.workflows.draft.as_ref() else { return };
+        let name = d.name.text.trim().to_owned();
         if name.is_empty() {
             tx.focus("workflow-name", true);
             return;
         }
+        let doc = match d.encode() {
+            Ok(v) => v,
+            Err(why) => return self.fail(why),
+        };
         tx.blur();
-        let doc = draft.encode();
-        let action = if check { "workflow.check" } else { "workflow.set" };
         self.run(
-            move || ask(json!({"ask":action,"name":name,"workflow":doc})),
+            move || ask(json!({"ask":if check{"workflow.check"}else{"workflow.set"},"name":name,"workflow":doc})),
             move |s, _| {
                 if check {
                     s.notice = "Valid workflow".into()
@@ -118,14 +303,7 @@ impl Window {
             },
         )
     }
-    fn change_steps(&mut self, tx: &mut Tx, f: impl FnOnce(&mut Vec<Step>)) {
-        tx.blur();
-        if let Some(d) = self.workflows.draft.as_mut() {
-            f(&mut d.steps)
-        }
-    }
 }
-
 fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
     text_input(edit, TextStyle::new(13., 400.))
         .key(key.to_owned())
@@ -136,52 +314,206 @@ fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
         .placeholder(title.to_owned(), k.soft)
         .spellcheck(false)
 }
-
-fn edit(d: &Draft, k: Look, width: f32) -> El {
+fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
+    let search = input(&d.search, k, "step-search", "Search steps").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.search));
+    let mut list = ui::scroll("step-options").w_full().max_h(202.).gap(2.);
+    let q = d.search.text.trim().to_lowercase();
+    for cmd in commands {
+        let op = field(cmd, "ask").to_string();
+        let title = name(&op);
+        let purpose = field(cmd, "purpose");
+        if !format!("{title} {op} {purpose} {}", field(cmd, "command")).to_lowercase().contains(&q) {
+            continue;
+        }
+        list = list.child(
+            control(k, &format!("add-{op}"), &title, move |s, tx| {
+                let Some(d) = &mut s.workflows.draft else { return };
+                let spec = match op.as_str() {
+                    "save" => json!({"ask":op,"pattern":"Shatter-%id"}),
+                    "edit.add" => json!({"ask":op,"mark":{"kind":"redact","on":{"pattern":"email"}}}),
+                    "program" => json!({"ask":op,"args":[]}),
+                    _ => json!({"ask":op}),
+                };
+                for step in &mut d.steps {
+                    step.expanded = false
+                }
+                d.steps.push(Step::new(spec, &s.workflows.catalog, true));
+                d.choosing = false;
+                d.search = TextEdit::new("");
+                tx.blur();
+                tx.scroll_into_view(format!("step-{}", d.steps.len() - 1))
+            })
+            .px(8.)
+            .gap(12.)
+            .w_full()
+            .justify_start()
+            .child(label(&title, k.ink, 13., 500.).w(175.).truncate())
+            .child(label(purpose, k.soft, 13., 400.).min_w(0.).truncate()),
+        )
+    }
+    col().w_full().gap(6.).child(field_box(k, w, search)).child(list)
+}
+fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
+    let mut body = col().gap(6.).w_full().pl(28.);
+    for is_condition in [false, true] {
+        if is_condition {
+            body = body.child(button(
+                k,
+                &format!("when-{i}"),
+                if step.conditional { "Remove conditions" } else { "Add conditions" },
+                false,
+                move |s, _| {
+                    if let Some(item) = s.workflows.draft.as_mut().and_then(|d| d.steps.get_mut(i)) {
+                        item.conditional = !item.conditional
+                    }
+                },
+            ));
+            if !step.conditional {
+                continue;
+            }
+        }
+        let edits = if is_condition { &step.conditions } else { &step.fields };
+        for (key, value) in edits {
+            let control_key = if is_condition { format!("when-{key}-{i}") } else { format!("{key}-{i}") };
+            let field = key.clone();
+            let mut title = key.replace('_', " ");
+            if let Some(first) = title.get_mut(0..1) {
+                first.make_ascii_uppercase()
+            }
+            if matches!(
+                key.as_str(),
+                "uploaded"
+                    | "remove"
+                    | "hidden"
+                    | "click_through"
+                    | "front"
+                    | "yes"
+                    | "pointer"
+                    | "shadow"
+                    | "save"
+                    | "copy"
+                    | "no_pointer"
+                    | "gif"
+                    | "clicks"
+                    | "all"
+                    | "hover"
+                    | "wait"
+                    | "no_controls"
+                    | "microphone"
+                    | "system_audio"
+            ) {
+                let state = match value.text.as_str() {
+                    "true" => "Yes",
+                    "false" => "No",
+                    _ => {
+                        if is_condition {
+                            "Any"
+                        } else {
+                            "Default"
+                        }
+                    }
+                };
+                body = body.child(row().w_full().gap(12.).center_y().child(label(&title, k.soft, 13., 400.).w(128.)).child(button(
+                    k,
+                    &control_key,
+                    state,
+                    false,
+                    move |s, _| {
+                        let Some(item) = s.workflows.draft.as_mut().and_then(|d| d.steps.get_mut(i)) else { return };
+                        let values = if is_condition { &mut item.conditions } else { &mut item.fields };
+                        if let Some(edit) = values.get_mut(&field) {
+                            *edit = TextEdit::new(match edit.text.as_str() {
+                                "true" => "false",
+                                "false" => "",
+                                _ => "true",
+                            })
+                        }
+                    },
+                )));
+                continue;
+            }
+            let hint = match key.as_str() {
+                "uploaded" => "true or false",
+                "args" | "effects" => "JSON array",
+                "mark" | "crop" | "edit" | "values" => "JSON object",
+                "pattern" => "Filename pattern",
+                _ => "",
+            };
+            let text = input(value, k, &control_key, hint).on_edit_opt(move |s: &mut Window| {
+                let item = s.workflows.draft.as_mut()?.steps.get_mut(i)?;
+                if is_condition { item.conditions.get_mut(&field) } else { item.fields.get_mut(&field) }
+            });
+            body =
+                body.child(row().center_y().gap(12.).child(label(&title, k.soft, 13., 400.).w(128.).truncate()).child(field_box(k, w - 168., text)));
+        }
+    }
+    body
+}
+fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
     let w = (width - 72.).min(740.);
-    let name = input(&d.name, k, "workflow-name", "Name").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.name));
+    let title = input(&d.name, k, "workflow-name", "Name").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.name));
     let shortcut =
         input(&d.shortcut, k, "workflow-hotkey", "Shortcut").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.shortcut));
-    let mut body = col().w_full().gap(12.).child(row().gap(12.).child(field_box(k, w - 232., name)).child(field_box(k, 220., shortcut)));
-    let mut choices = row().gap(8.).center_y();
-    for (id, title) in CHOICES {
-        choices = choices.child(button(k, &format!("add-{id}"), title, false, move |s, tx| {
-            let spec = match id {
-                "redact" => json!({"ask":"edit.add","mark":{"kind":"redact","on":{"pattern":"email"}}}),
-                "save" => json!({"ask":"save","pattern":"Shatter-%id"}),
-                _ => json!({"ask":id}),
-            };
-            s.change_steps(tx, |steps| steps.push(Step::from(spec)));
-        }));
+    let mut body = col().w_full().gap(12.).child(row().gap(12.).child(field_box(k, w - 232., title)).child(field_box(k, 220., shortcut)));
+    body = body.child(row().w_full().center_y().justify_between().child(label("Steps", k.ink, 16., 600.)).child(button(
+        k,
+        "add-step",
+        if d.choosing { "Done" } else { "Add step" },
+        false,
+        |s, tx| {
+            if let Some(d) = &mut s.workflows.draft {
+                d.choosing = !d.choosing;
+                if d.choosing {
+                    tx.focus_when_shown("step-search", true)
+                }
+            }
+        },
+    )));
+    if d.choosing {
+        body = body.child(picker(d, commands, k, w))
     }
-    body = body.child(row().w_full().mt(12.).center_y().justify_between().child(label("Steps", k.ink, 16., 600.)).child(choices));
     for (i, step) in d.steps.iter().enumerate() {
-        let mut actions = row().center_y().gap(4.);
-        if i > 0 {
-            actions = actions.child(glyph(k, &format!("up-{i}"), "Move up", &icons::CHEVRONUP, move |s, tx| s.change_steps(tx, |v| v.swap(i, i - 1))))
-        }
-        if i + 1 < d.steps.len() {
-            actions =
-                actions.child(glyph(k, &format!("down-{i}"), "Move down", &icons::CHEVRONDOWN, move |s, tx| s.change_steps(tx, |v| v.swap(i, i + 1))))
-        }
-        actions = actions.child(glyph(k, &format!("remove-{i}"), "Remove step", &icons::X, move |s, tx| {
-            s.change_steps(tx, |v| {
-                v.remove(i);
+        let title = name(field(&step.spec, "ask"));
+        let mut header = row().w_full().gap(4.).center_y().child(
+            control(k, &format!("step-{i}"), &title, move |s, tx| {
+                tx.blur();
+                if let Some(d) = &mut s.workflows.draft {
+                    d.steps[i].expanded = !d.steps[i].expanded
+                }
             })
-        }));
-        let mut item = row()
-            .gap(10.)
-            .center_y()
             .grow(1.)
             .min_w(0.)
-            .child(label(&(i + 1).to_string(), k.soft, 13., 500.).w(20.))
-            .child(label(step.title(), k.ink, 14., 500.).w(130.).truncate());
-        if step.spec["ask"] == "save" {
-            let edit = input(&step.pattern, k, &format!("pattern-{i}"), "Filename pattern")
-                .on_edit_opt(move |s: &mut Window| s.workflows.draft.as_mut()?.steps.get_mut(i).map(|x| &mut x.pattern));
-            item = item.child(field_box(k, w - 310., edit));
+            .gap(12.)
+            .justify_start()
+            .child(label(&(i + 1).to_string(), k.soft, 13., 500.))
+            .child(label(&title, k.ink, 14., 500.))
+            .child(rune::icon(if step.expanded { &icons::CHEVRONUP } else { &icons::CHEVRONDOWN }, 12.).color(k.soft)),
+        );
+        if step.conditional {
+            header = header.child(label("Conditional", k.soft, 12., 500.))
         }
-        body = body.child(row().w_full().h(36.).center_y().child(item).child(actions));
+        for (key, label, art, target) in [
+            ("up", "Move up", &icons::CHEVRONUP, i.checked_sub(1)),
+            ("down", "Move down", &icons::CHEVRONDOWN, (i + 1 < d.steps.len()).then_some(i + 1)),
+            ("remove", "Remove step", &icons::X, Some(i)),
+        ] {
+            if let Some(target) = target {
+                header = header.child(glyph(k, &format!("{key}-{i}"), label, art, move |s, tx| {
+                    tx.blur();
+                    if let Some(d) = &mut s.workflows.draft {
+                        if target == i {
+                            d.steps.remove(i);
+                        } else {
+                            d.steps.swap(i, target)
+                        }
+                    }
+                }))
+            }
+        }
+        body = body.child(header);
+        if step.expanded {
+            body = body.child(step_form(step, k, i, w))
+        }
     }
     let actions = row()
         .gap(8.)
@@ -194,50 +526,80 @@ fn edit(d: &Draft, k: Look, width: f32) -> El {
         .child(button(k, "workflow-save", "Save", true, |s, tx| s.save_workflow(tx, false)));
     page(width, k, "Workflow", actions, body)
 }
-
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let w = &s.workflows;
     if let Some(d) = &w.draft {
-        return edit(d, k, width);
+        return edit(d, &w.catalog, k, width);
     }
-    let header = row().gap(8.).child(button(k, "new-workflow", "New workflow", true, |s, tx| {
+    let header = button(k, "new-workflow", "New workflow", true, |s, tx| {
         s.workflows.confirm = None;
-        s.workflows.draft = Some(Draft::from(json!({"workflow":{"steps":[]}})));
-        tx.focus("workflow-name", true)
-    }));
-    let mut list = col().gap(8.).w_full();
+        s.workflows.allow = None;
+        s.workflows.draft = Some(Draft::new(json!({"workflow":{"steps":[]}}), &s.workflows.catalog));
+        tx.focus_when_shown("workflow-name", true)
+    });
+    let mut list = col().gap(10.).w_full();
     if w.list.is_empty() {
         list = list.child(label("No workflows", k.soft, 14., 400.))
     }
     for entry in &w.list {
-        let name = field(entry, "name");
-        let edit = name.to_owned();
-        let run = name.to_owned();
-        let count = entry["steps"].as_u64().unwrap_or(0);
-        let detail = format!("{count} {}", if count == 1 { "step" } else { "steps" });
-        let mut item = row()
-            .w_full()
-            .center_y()
-            .h(44.)
-            .gap(12.)
-            .child(label(name, k.ink, 14., 500.).min_w(0.).grow(1.).truncate())
-            .child(label(field(entry, "hotkey"), k.soft, 13., 400.))
-            .child(label(&detail, k.soft, 13., 400.).w(66.));
-        if w.confirm.as_deref() == Some(name) {
+        let title = field(entry, "name");
+        let (edit, run, allow) = (entry.clone(), title.to_owned(), title.to_owned());
+        let doc = &entry["workflow"];
+        let steps = rows(doc, "steps");
+        let summary = steps.iter().map(|v| name(field(v, "ask"))).collect::<Vec<_>>().join("  →  ");
+        let program = steps.iter().any(|v| v["ask"] == "program");
+        let allowed = entry["allowed"] == true;
+        let mut item = row().w_full().center_y().min_h(52.).gap(12.).child(
+            col()
+                .min_w(0.)
+                .grow(1.)
+                .gap(4.)
+                .child(label(title, k.ink, 14., 600.).truncate().min_w(0.).help(title.to_string()))
+                .child(label(&summary, k.soft, 13., 400.).truncate().min_w(0.).help(summary.clone())),
+        );
+        if !field(doc, "hotkey").is_empty() {
+            item = item.child(label(&symbols(field(doc, "hotkey")), k.soft, 13., 500.))
+        }
+        if program {
+            item = item.child(label(if allowed { "Program allowed" } else { "Program blocked" }, if allowed { k.soft } else { k.danger }, 12., 500.))
+        }
+        if w.confirm.as_deref() == Some(title) {
             let target = s.library.selected.as_ref().map_or("latest", |v| field(v, "name"));
             item = item.child(button(k, "cancel-run", "Cancel", false, |s, _| s.workflows.confirm = None)).child(
-                button(k, "confirm-run", &format!("Run on {target}"), true, move |s, _| s.run_workflow(run.clone())).max_w(240.).clip_rounded(6.),
+                button(k, "confirm-run", &format!("Run on {target}"), true, move |s, _| s.run_workflow(run.clone())).max_w(210.).clip_rounded(6.),
             );
         } else {
-            item = item.child(button(k, &format!("edit-{name}"), "Edit", false, move |s, _| s.load_workflow(edit.clone()))).child(button(
-                k,
-                &format!("run-{name}"),
-                "Run…",
-                false,
-                move |s, _| s.workflows.confirm = Some(run.clone()),
-            ));
+            item = item.child(button(k, &format!("edit-{title}"), "Edit", false, move |s, _| {
+                s.workflows.draft = Some(Draft::new(edit.clone(), &s.workflows.catalog))
+            }));
+            if allowed {
+                item = item.child(button(k, &format!("run-{title}"), "Run…", false, move |s, _| s.workflows.confirm = Some(run.clone())))
+            } else if doc.is_object() {
+                item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, _| s.workflows.allow = Some(allow.clone())))
+            } else {
+                item = item.child(label("Unreadable", k.danger, 13., 500.))
+            }
         }
         list = list.child(item);
+        if w.allow.as_deref() == Some(title) {
+            let grant = entry.clone();
+            let mut review = col().w_full().gap(8.).padding(12.).fill(k.mat).radius(6.);
+            if program {
+                review = review.child(label("Programs can use Shatter’s screen recording permission.", k.danger, 13., 500.))
+            }
+            for step in &steps {
+                review = review.child(label(&step.to_string(), k.ink, 13., 400.).wrap())
+            }
+            list = list.child(review.child(
+                row().gap(6.).child(button(k, "cancel-allow", "Cancel", false, |s, _| s.workflows.allow = None)).child(button(
+                    k,
+                    "confirm-allow",
+                    "Allow this version",
+                    true,
+                    move |s, _| s.allow_workflow(grant.clone()),
+                )),
+            ))
+        }
     }
     page(width, k, "Workflows", header, list)
 }

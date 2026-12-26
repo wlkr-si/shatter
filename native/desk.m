@@ -205,26 +205,118 @@ static NSDictionary *TrayShot(NSString *out, NSError **error) {
   return @{@"path":out,@"items":menuItems ?: @[],@"changed":@YES};
 }
 
+static NSArray<NSDictionary *> *ToastButtons(void) {
+  return @[@{@"key":@"edit",@"title":@"Edit",@"symbol":@"pencil"},
+           @{@"key":@"copy",@"title":@"Copy",@"symbol":@"document.on.document"},
+           @{@"key":@"pin",@"title":@"Pin",@"symbol":@"pin"},
+           @{@"key":@"close",@"title":@"Close",@"symbol":@"xmark"}];
+}
+
 @interface SHToastView : NSView <NSDraggingSource>
 @property NSImage *image;
 @property NSURL *file;
 @property NSString *captureID;
 @property BOOL dragging;
+@property BOOL hovered;
+@property BOOL mirrorButtons;
+@property NSArray<NSButton *> *buttons;
+@property NSUInteger expiry;
+@property NSString *token;
+- (void)expireLater;
 @end
+
+static SHToastView *preview;
+
+static BOOL CloseToast(void) {
+  if (!preview) return NO;
+  [toast orderOut:nil];
+  toast = nil;
+  preview = nil;
+  return YES;
+}
+
+static NSImage *ToastIcon(NSDictionary *control) {
+  NSImage *image = [NSImage imageWithSystemSymbolName:control[@"symbol"] accessibilityDescription:control[@"title"]];
+  return [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
+}
 
 @implementation SHToastView
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (NSRect)strip {
+  return NSMakeRect(floor((self.bounds.size.width-128)/2),NSMaxY(self.bounds)-32,128,28);
+}
+- (void)loadButtons {
+  NSMutableArray *buttons = [NSMutableArray array];
+  NSRect strip = [self strip];
+  for (NSDictionary *control in ToastButtons()) {
+    NSButton *button = [NSButton buttonWithImage:ToastIcon(control) target:self action:@selector(choose:)];
+    button.bordered = NO;
+    button.contentTintColor = NSColor.whiteColor;
+    button.identifier = control[@"key"];
+    button.toolTip = control[@"title"];
+    button.accessibilityIdentifier = control[@"key"];
+    button.accessibilityLabel = control[@"title"];
+    button.frame = NSMakeRect(NSMinX(strip)+32*buttons.count,NSMinY(strip),32,28);
+    button.hidden = YES;
+    [self addSubview:button];
+    [buttons addObject:button];
+  }
+  self.buttons = buttons;
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+    options:NSTrackingMouseEnteredAndExited | NSTrackingInVisibleRect | NSTrackingActiveAlways owner:self userInfo:nil]];
+}
+- (void)expireLater {
+  NSUInteger expiry = ++self.expiry;
+  __weak SHToastView *view = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+    SHToastView *current = view;
+    if (current && preview == current && toast && expiry == current.expiry && !current.hovered && !current.dragging) CloseToast();
+  });
+}
+- (void)hover:(BOOL)on {
+  self.hovered = on;
+  for (NSButton *button in self.buttons) button.hidden = !on;
+  self.needsDisplay = YES;
+  if (!on) [self expireLater];
+}
+- (void)mouseEntered:(NSEvent *)event { [self hover:YES]; }
+- (void)mouseExited:(NSEvent *)event { [self hover:NO]; }
+- (void)choose:(NSButton *)button {
+  NSString *name = button.identifier;
+  if ([name isEqual:@"close"]) {
+    if (preview == self) CloseToast();
+    return;
+  }
+  ShatterEmit(@"toast",@{@"name":name,@"id":_captureID,@"path":_file.path,@"front":@YES});
+}
 - (void)drawRect:(NSRect)dirty {
   NSRect frame = self.bounds;
   [[NSColor colorWithWhite:0.045 alpha:1] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:frame xRadius:8 yRadius:8] fill];
   [NSGraphicsContext saveGraphicsState];
   NSRect image = NSInsetRect(frame,4,4);
+  CGFloat ratio = MIN(image.size.width/_image.size.width,image.size.height/_image.size.height);
+  NSSize fitted = NSMakeSize(round(_image.size.width*ratio),round(_image.size.height*ratio));
+  image = NSMakeRect(floor(NSMidX(image)-fitted.width/2),floor(NSMidY(image)-fitted.height/2),fitted.width,fitted.height);
   [[NSBezierPath bezierPathWithRoundedRect:image xRadius:5 yRadius:5] addClip];
   [_image drawInRect:image fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
       respectFlipped:YES hints:@{NSImageHintInterpolation:@(NSImageInterpolationHigh)}];
   [NSGraphicsContext restoreGraphicsState];
+  if (!self.hovered && !self.mirrorButtons) return;
+  NSRect strip = [self strip];
+  [[NSColor colorWithWhite:0.06 alpha:0.97] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:strip xRadius:5 yRadius:5] fill];
+  if (self.mirrorButtons) {
+    NSUInteger i = 0;
+    for (NSDictionary *control in ToastButtons()) {
+      NSImage *icon = [ToastIcon(control) imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+      CGFloat x = NSMinX(strip)+32*i+16-icon.size.width/2;
+      i++;
+      [icon drawInRect:NSMakeRect(x,NSMidY(strip)-icon.size.height/2,icon.size.width,icon.size.height)
+        fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    }
+  }
 }
 - (void)mouseDown:(NSEvent *)e { _dragging = NO; }
 - (void)mouseDragged:(NSEvent *)e {
@@ -239,16 +331,27 @@ static NSDictionary *TrayShot(NSString *out, NSError **error) {
 }
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
   _dragging = NO;
-  [self.window orderOut:nil];
-  if (toast == self.window) toast = nil;
+  if (preview == self && op != NSDragOperationNone) CloseToast();
+  else [self expireLater];
 }
 - (void)mouseUp:(NSEvent *)e {
   if (_dragging) return;
-  ShatterEmit(@"toast",@{@"id":_captureID,@"path":_file.path,@"front":@YES});
-  [self.window orderOut:nil];
-  if (toast == self.window) toast = nil;
+  ShatterEmit(@"toast",@{@"name":@"edit",@"id":_captureID,@"path":_file.path,@"front":@YES});
 }
 @end
+
+static NSDictionary *ToastState(void) {
+  return @{@"open":@(preview != nil),@"visible":@(toast.visible),@"hover":@(preview.hovered),
+           @"id":preview.captureID ?: @"",@"file":preview.file.path ?: @"",
+           @"session":preview.token ?: @"",@"buttons":ToastButtons()};
+}
+
+static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, NSError **error) {
+  view.mirrorButtons = hover;
+  BOOL written = SaveDeskPicture(out,view.bounds.size,^{ [view drawRect:view.bounds]; },error);
+  view.mirrorButtons = NO;
+  return written;
+}
 
 static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
   NSString *path = input[@"path"];
@@ -258,21 +361,22 @@ static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
     return nil;
   }
   CGFloat scale = MIN(208/image.size.width,136/image.size.height);
-  NSSize size = NSMakeSize(MAX(1,round(image.size.width*scale))+8,MAX(1,round(image.size.height*scale))+8);
+  NSSize size = NSMakeSize(MAX(144,round(image.size.width*scale)+8),MAX(56,round(image.size.height*scale)+8));
   SHToastView *view = [[SHToastView alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
   view.image = image;
   view.captureID = input[@"id"] ?: @"";
   view.file = [NSURL fileURLWithPath:path];
-  view.accessibilityLabel = @"Open capture";
-  view.accessibilityIdentifier = @"toast.open";
-  view.accessibilityRole = NSAccessibilityButtonRole;
-  view.accessibilityElement = YES;
+  view.token = NSUUID.UUID.UUIDString;
+  [view loadButtons];
   NSString *out = [input[@"out"] isKindOfClass:NSString.class] ? input[@"out"] : nil;
-  if (out.length && !SaveDeskPicture(out,size,^{ [view drawRect:view.bounds]; },error)) return nil;
+  if (out.length && !ToastShot(view,out,[input[@"hover"] boolValue],error)) return nil;
   BOOL visible = [input[@"front"] isEqual:@YES];
   BOOL animated = visible && [input[@"from"] isKindOfClass:NSDictionary.class] && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  if (visible || !out.length) {
+    CloseToast();
+    preview = view;
+  }
   if (visible) {
-    [toast orderOut:nil];
     NSDictionary *from = animated ? input[@"from"] : nil;
     for (NSString *key in @[@"x",@"y",@"w",@"h"]) {
       if (![from[key] isKindOfClass:NSNumber.class] || fabs([from[key] doubleValue]) > 65536) from = nil;
@@ -322,15 +426,10 @@ static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
     } else {
       [panel orderFrontRegardless];
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-      if (toast == panel && !view.dragging) {
-        [panel orderOut:nil];
-        toast = nil;
-      }
-    });
+    [view expireLater];
   }
-  return @{@"changed":(visible || out.length ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),
-    @"file":path,@"path":out ?: @"",@"id":view.captureID,@"action":@"toast.open",@"drag":@"copy"};
+  return @{@"changed":@YES,@"open":@(preview == view),@"visible":@(visible),@"animated":@(animated),
+    @"file":path,@"path":out ?: @"",@"id":view.captureID,@"buttons":ToastButtons(),@"drag":@"copy"};
 }
 
 void ShatterOpenDesk(void) {
@@ -385,6 +484,26 @@ void ShatterOpenDesk(void) {
   });
   ShatterRegisterMain(@"toast.show", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return ShowToast(input,error);
+  });
+  ShatterRegisterMain(@"toast.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return ToastState();
+  });
+  ShatterRegisterMain(@"toast.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (!preview) {
+      *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
+      return nil;
+    }
+    NSString *out = input[@"out"];
+    if (!ToastShot(preview,out,[input[@"hover"] boolValue] || preview.hovered,error)) return nil;
+    return @{@"path":out,@"changed":@YES,@"buttons":ToastButtons()};
+  });
+  ShatterRegisterMain(@"toast.press", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if ([input[@"name"] isEqual:@"close"]) return @{@"changed":@(CloseToast()),@"open":@NO};
+    if (!preview) {
+      *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
+      return nil;
+    }
+    return ToastState();
   });
   ShatterRegisterMain(@"sound.play", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSString *file = @"/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Shutter.aif";

@@ -74,18 +74,54 @@ priv fn key_status() -> str needs { World } {
     shatter.put(shatter.put(live, "keys", keys), "development", "${dev()}")
 }
 
+priv fn toast_action(name: str, source: str, request: str) -> str needs { World } {
+    let id = shatter.text(source, "id")
+    let file = shatter.text(source, if shatter.text(source, "file").is_empty() { "path" } else { "file" })
+    let front = shatter.flag(request, "front")
+    if name == "edit" {
+        if !id.is_empty() { return open_capture_editor(id, front) }
+        let item = ingest(file, r#"{"source":"import"}"#)
+        if !shatter.text(item, "error").is_empty() { return item }
+        return open_capture_editor(shatter.text(item, "id"), front)
+    }
+    if name == "pin" {
+        let args = "{\"ask\":\"pin.open\",\"hidden\":${!front}}"
+        if !id.is_empty() { return pin(shatter.put(args, "id", shatter.quote(id))) }
+        return pin(shatter.put(args, "path", shatter.quote(file)))
+    }
+    let path = file.clone()
+    if !id.is_empty() {
+        let edited = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(id)}}")
+        if !shatter.text(edited, "error").is_empty() { return edited }
+        path = shatter.text(edited, "path")
+        if !(std.sys.Fs.exists(path) ?? false) {
+            let rendered = edit("{\"ask\":\"render\",\"id\":${shatter.quote(id)}}")
+            if !shatter.text(rendered, "error").is_empty() { return rendered }
+            path = shatter.text(rendered, "path")
+        }
+    }
+    let args = "{\"ask\":\"clipboard.write\",\"path\":${shatter.quote(path)}}"
+    picture(shatter.put(args, "pasteboard", std.json.encode(shatter.field(request, "pasteboard"))))
+}
+
 pub fn desk(name: str, request: str) -> str needs { World } {
     if name == "keys.list" { return key_status() }
     if name == "keys.set" { return replace_keys(request) }
-    if name == "tray.state" { return shatter.native.call(name, "{}") }
+    if name == "tray.state" || name == "toast.state" { return shatter.native.call(name, "{}") }
+    let input = if name == "toast.show" { picture_request(request) } else { request.clone() }
+    if !shatter.text(input, "error").is_empty() { return input }
     if name == "toast.open" || name == "toast.show" {
-        let file = shatter.text(request, "path")
+        let file = shatter.text(input, "path")
         if !file.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path.") }
         let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(file)}}")
         if !shatter.text(info, "error").is_empty() { return info }
     }
-    if name == "tray.shot" || (name == "toast.show" && !shatter.field(request, "out").is_null()) {
+    if name == "tray.shot" || name == "toast.shot" || (name == "toast.show" && !shatter.field(request, "out").is_null()) {
         if !shatter.text(request, "out").starts_with("/") { return shatter.refuse("usage", "Give an absolute PNG output path.") }
+    }
+    let action = shatter.text(request, "name")
+    if name == "toast.press" && action != "edit" && action != "copy" && action != "pin" && action != "close" {
+        return shatter.refuse("not-found", "Choose edit, copy, pin or close.")
     }
     if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
     match name {
@@ -109,7 +145,12 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             let kind = if name == "tray.press" { "tray" } else { "key" }
             shatter.native.call("desk.press", shatter.put(request, "kind", shatter.quote(kind)))
         }
-        "tray.shot" | "toast.show" | "sound.play" => shatter.native.call(name, request),
+        "tray.shot" | "toast.show" | "toast.shot" | "sound.play" => shatter.native.call(name, input),
+        "toast.press" => {
+            let source = shatter.native.call(name, request)
+            if action == "close" || !shatter.text(source, "error").is_empty() { return source }
+            toast_action(action, source, request)
+        }
         "toast.open" => {
             if !shatter.flag(request, "front") { return shatter.refuse("refused", "Use --front to open the capture.") }
             shatter.native.call("open.path", request)
@@ -136,8 +177,8 @@ priv fn desk_action(input: str) -> str needs { World } {
         let _ = menu_for(table)
         return result
     }
-    if event == "toast" { return desk("toast.open", input) }
     let name = shatter.text(input, "name")
+    if event == "toast" { return toast_action(name, input, input) }
     if name.starts_with("workflow.") {
         let key = shatter.quote(name[9..name.len()])
         return answer("{\"ask\":\"workflow.run\",\"name\":$key}")

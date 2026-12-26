@@ -77,11 +77,19 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let front = args.contains("--front")
     let request = "{\"ask\":${shatter.quote(op)},\"dry\":$dry,\"front\":$front}"
     let values: Vec<str> = []
-    for i in 2..args.len() {
-        if args[i] != "--front" { values.push(args[i].clone()) }
+    let index: u64 = 2
+    while index < args.len() {
+        let value = args[index]
+        if value == "--hover" && (op == "toast.show" || op == "toast.shot") { request = shatter.put(request, "hover", "true") }
+        else if value == "--pasteboard" && op == "toast.press" {
+            index += 1
+            if index == args.len() { return usage("Give --pasteboard a name.") }
+            request = shatter.put(request, "pasteboard", shatter.quote(args[index]))
+        } else if value != "--front" { values.push(value.clone()) }
+        index += 1
     }
     match op {
-        "keys.list" | "tray.state" | "sound.play" if values.is_empty() => ask(request),
+        "keys.list" | "tray.state" | "toast.state" | "sound.play" if values.is_empty() => ask(request),
         "keys.set" if values.len() == 1 => {
             let table = std.json.decode<std.json.Value>(values[0]) ?? .Null
             if !table.is_object() { return usage("Give keys set an object of names and shortcuts.") }
@@ -94,11 +102,14 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
             ask(shatter.put(request, "name", shatter.quote(values[0])))
         }
-        "tray.shot" if values.len() == 1 => ask(shatter.put(request, "out", shatter.quote(absolute(values[0])))),
+        "toast.press" if values.len() == 1 => ask(shatter.put(request, "name", shatter.quote(values[0]))),
+        "tray.shot" | "toast.shot" if values.len() == 1 => ask(shatter.put(request, "out", shatter.quote(absolute(values[0])))),
         "toast.show" | "toast.open" if values.len() == 1 || (op == "toast.show" && values.len() == 3 && values[1] == "--out") => {
             if values.len() == 3 { request = shatter.put(request, "out", shatter.quote(absolute(values[2]))) }
-            ask(shatter.put(request, "path", shatter.quote(absolute(values[0]))))
+            let value = values[0]
+            let path = if op == "toast.show" && (value == "latest" || shatter.capture_id(value)) { value.clone() } else { absolute(value) }
+            ask(shatter.put(request, "path", shatter.quote(path)))
         }
-        _ => usage("Use keys list|set|press, tray state|shot|press, toast show|open or sound play."),
+        _ => usage("Use keys list|set|press, tray state|shot|press, toast state|show|shot|press|open or sound play."),
     }
 }

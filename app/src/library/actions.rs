@@ -137,7 +137,9 @@ pub(super) fn menu(s: &mut Window, i: usize, p: PointerPress, tx: &mut Tx) {
         }
     }
     tx.popup_menu(menu, p, |s: &mut Window, picked, tx| {
-        if let Some(id) = picked {
+        if s.page == "Library"
+            && let Some(id) = picked
+        {
             s.library_action(id, tx)
         }
     })
@@ -221,6 +223,10 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
                     }
                 }
             });
+            if pos == Some(to) && tx.key_repeat() {
+                tx.live_only();
+                return true;
+            }
             let i = l.visible[to];
             l.pick(i, e.mods.shift, false);
             tx.focus_when_shown(format!("capture-{}", l.items[i].id()), true);

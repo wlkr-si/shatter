@@ -33,10 +33,23 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 request = shatter.put_text(request, "query", args[at])
                 at += 1
             }
-            if args.len() > at {
-                if args.len() != at + 2 || args[at] != "--limit" { return usage("Use --limit COUNT.") }
-                let count = std.num.parse_u64(args[at + 1]) ?? 0
-                request = shatter.put(request, "limit", "$count")
+            let limit = false
+            let before = false
+            while at < args.len() {
+                if at + 1 == args.len() { return usage("Give a value for ${args[at]}.") }
+                match args[at] {
+                    "--limit" if !limit => {
+                        limit = true
+                        let count = std.num.parse_u64(args[at + 1]) ?? 0
+                        request = shatter.put(request, "limit", "$count")
+                    }
+                    "--before" if act == "list" && !before && shatter.capture_id(args[at + 1]) => {
+                        before = true
+                        request = shatter.put_text(request, "before", args[at + 1])
+                    }
+                    _ => return usage(if act == "list" { "Use --limit COUNT and --before ID." } else { "Use --limit COUNT." }),
+                }
+                at += 2
             }
         }
         "show" | "remove" | "restore" => {

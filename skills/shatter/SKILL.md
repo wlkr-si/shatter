@@ -41,9 +41,12 @@ shatter edit ID undo
 shatter export ID --out finished.png
 shatter compare original.png finished.png --out diff.png
 shatter history search 'app:Safari some words today'
+shatter history list --limit 1000
 shatter share ID --to FOLDER
 shatter share delete RECEIPT --yes
 ```
+
+Pass the returned `next_before` ID to `history list --before` to read the next page.
 
 Use the returned capture ID so another capture cannot change the target. `latest` picks the newest one. `displays` and `windows` list live targets. Regions use screen points. Add `--from FILE` for a region in image pixels. Capture normally runs after-capture actions. Both negative flags keep the library original. Use `--app Shatter` for its own window. Development residents require `SHATTER_LIVE=1 tools/dev up` for live capture.
 

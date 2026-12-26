@@ -37,12 +37,21 @@ priv fn records(folder: str, request: str) -> str needs { World } fails { std.sy
     let limit = shatter.field(request, "limit").as_u64() ?? (setting_value("history_limit").as_u64() ?? 100)
     if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a limit from 1 to 1000.") }
     if !query.is_empty() {
+        if !shatter.text(request, "before").is_empty() { return shatter.refuse("usage", "The cursor is for history list.") }
         if shatter.text(request, "ask") == "trash" { return shatter.refuse("usage", "Restore a capture before searching its contents.") }
         return search_records(folder, query, limit)
     }
+    let before = shatter.text(request, "before")
+    if !before.is_empty() && (!shatter.capture_id(before) || shatter.text(request, "ask") == "trash") {
+        return shatter.refuse("usage", "Use a capture ID as the history list cursor.")
+    }
     let items: Vec<std.json.Value> = []
     let unreadable: Vec<str> = []
+    let previous = ""
+    let next_before = ""
     for id in capture_ids(folder)? {
+        if !before.is_empty() && !(std.Ord.cmp(id, before) is std.Ordering.Less) { continue }
+        if items.len() == limit { next_before = previous.clone(); break }
         if !(record_folder(folder, id) ?? false) { unreadable.push(id.clone()); continue }
         let meta = read_json("$folder/$id/meta.json") ?? ""
         let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else {
@@ -51,10 +60,13 @@ priv fn records(folder: str, request: str) -> str needs { World } fails { std.sy
         }
         if item.id != id { unreadable.push(id.clone()); continue }
         items.push(std.json.decode<std.json.Value>(visible_record(folder, meta)) ?? .Null)
-        if items.len() == limit { break }
+        previous = id.clone()
     }
     let json = std.json.encode(items)
-    "{\"items\":$json,\"captures\":$json,\"count\":${items.len()},\"unreadable\":${std.json.encode(unreadable)}}"
+    if next_before.is_empty() {
+        return "{\"items\":$json,\"captures\":$json,\"count\":${items.len()},\"unreadable\":${std.json.encode(unreadable)}}"
+    }
+    "{\"items\":$json,\"captures\":$json,\"count\":${items.len()},\"unreadable\":${std.json.encode(unreadable)},\"next_before\":${shatter.quote(next_before)}}"
 }
 
 priv fn move_capture(folder: str, target: str, id: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {

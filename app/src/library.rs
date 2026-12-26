@@ -5,7 +5,7 @@ use line::{ask, field, rows};
 use rune::{DragItem, Image, Mods, SurfaceFit, Transition, el, icon};
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     rc::Rc,
@@ -96,6 +96,7 @@ pub struct Library {
     choices: [Vec<String>; 4],
     menu: Option<usize>,
     visible: Vec<usize>,
+    positions: HashMap<String, usize>,
     columns: Cell<usize>,
     layout: RefCell<Grid>,
     layout_version: u64,
@@ -131,6 +132,7 @@ impl Library {
             choices: Default::default(),
             menu: None,
             visible: vec![],
+            positions: HashMap::new(),
             columns: Cell::new(1),
             layout: RefCell::default(),
             layout_version: 0,
@@ -172,14 +174,15 @@ impl Library {
             .filter(|(_, item)| self.filters.iter().enumerate().all(|(i, f)| f.is_empty() || item.values(i).contains(&f.as_str())))
             .map(|(i, _)| i)
             .collect();
-        let ids: BTreeSet<_> = self.visible.iter().map(|&i| self.items[i].id()).collect();
-        self.picks.retain(|id| ids.contains(id.as_str()));
-        if let Some(v) = &self.selected {
-            self.selected = self.visible.iter().find(|&&i| self.items[i].meta["id"] == v["id"]).map(|&i| self.items[i].meta.clone());
-        }
-        if self.selected.is_none() {
+        self.positions.clear();
+        self.positions.extend(self.visible.iter().enumerate().map(|(pos, &i)| (self.items[i].id().to_owned(), pos)));
+        self.picks.retain(|id| self.positions.contains_key(id));
+        if let Some(pos) = self.position() {
+            self.selected = Some(self.items[self.visible[pos]].meta.clone());
+        } else {
+            self.selected = None;
             self.details = false;
-            self.large = false
+            self.end_preview();
         }
         if self.picks.is_empty() {
             self.tag = None;
@@ -213,7 +216,7 @@ impl Library {
     }
     fn position(&self) -> Option<usize> {
         let id = field(self.selected.as_ref()?, "id");
-        self.visible.iter().position(|&i| self.items[i].id() == id)
+        self.positions.get(id).copied()
     }
     pub fn adjacent(&mut self, next: bool, only_images: bool) -> bool {
         let Some(pos) = self.position() else { return false };
@@ -304,6 +307,14 @@ impl Library {
         }
         self.filter()
     }
+    fn index(&self, id: &str) -> Option<usize> {
+        self.positions.get(id).map(|&pos| self.visible[pos])
+    }
+    fn pick_id(&mut self, id: &str, extend: bool, toggle: bool) {
+        if let Some(i) = self.index(id) {
+            self.pick(i, extend, toggle);
+        }
+    }
     fn pick(&mut self, i: usize, extend: bool, toggle: bool) {
         let Some(item) = self.items.get(i) else { return };
         let id = item.id().to_owned();
@@ -311,10 +322,7 @@ impl Library {
         if !toggle {
             self.picks.clear()
         }
-        if extend
-            && let Some(start) = self.visible.iter().position(|&j| self.items[j].id() == self.anchor)
-            && let Some(end) = self.visible.iter().position(|&j| i == j)
-        {
+        if extend && let (Some(&start), Some(&end)) = (self.positions.get(&self.anchor), self.positions.get(&id)) {
             for &j in &self.visible[start.min(end)..=start.max(end)] {
                 self.picks.insert(self.items[j].id().into());
             }
@@ -436,14 +444,27 @@ impl Window {
         let query = self.library.query.text.clone();
         let current = self.library.generation.clone();
         let generation = current.fetch_add(1, Ordering::Relaxed) + 1;
-        let request = json!({"ask":if query.trim().is_empty(){"history.list"}else{"history.search"},"query":query.trim(),"limit":1000});
+        let listing = query.trim().is_empty();
+        let mut request = json!({"ask":if listing {"history.list"} else {"history.search"},"query":query.trim(),"limit":1000});
         self.run(
             move || {
-                if generation != current.load(Ordering::Relaxed) {
-                    return Ok(Vec::new());
+                let mut entries = Vec::new();
+                loop {
+                    if generation != current.load(Ordering::Relaxed) {
+                        return Ok(Vec::new());
+                    }
+                    let mut answer = ask(request.clone())?;
+                    let Value::Array(page) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
+                    entries.extend(page);
+                    let before = field(&answer, "next_before");
+                    if !listing || before.is_empty() {
+                        break;
+                    }
+                    if request["before"].as_str().is_some_and(|last| last <= before) {
+                        return Err("Cannot continue the capture list.".into());
+                    }
+                    request["before"] = json!(before);
                 }
-                let mut answer = ask(request)?;
-                let Value::Array(entries) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
                 let root = line::home().join("captures");
                 Ok(entries
                     .into_iter()
@@ -504,6 +525,9 @@ impl Window {
         }
     }
     fn open_capture(&mut self, i: usize) {
+        if self.page != "Library" {
+            return;
+        }
         self.library.pick(i, false, false);
         self.go("Editor")
     }
@@ -659,6 +683,9 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let selected = s.library.picks.contains(id);
     let title = name(v);
     let drag_id = id.to_owned();
+    let open_id: Rc<str> = id.into();
+    let (key_id, toggle_id, range_id, menu_id, select_id, details_id) =
+        (open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone());
     let video = v["kind"] == "video";
     let ext = if video { "mp4" } else { "png" };
     let filename = format!("{id}.{ext}");
@@ -675,19 +702,27 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .clip_rounded(6.)
         .fill(k.mat)
         .border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line })
-        .on_press(move |s: &mut Window| s.open_capture(i))
+        .on_press(move |s: &mut Window| {
+            if let Some(i) = s.library.index(&open_id) {
+                s.open_capture(i)
+            }
+        })
         .on_key(move |s: &mut Window, event, tx| {
             if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down | Key::Enter) || matches!(&event.key, Key::Text(t) if t == " ") {
-                if s.library.selected.as_ref().is_none_or(|meta| meta["id"] != s.library.items[i].meta["id"]) {
-                    s.library.pick(i, false, false);
+                if !tx.key_repeat() && s.library.selected.as_ref().is_none_or(|meta| field(meta, "id") != key_id.as_ref()) {
+                    s.library.pick_id(&key_id, false, false);
                 }
                 return actions::key(s, event, tx);
             }
             false
         })
-        .on_press_with(Mods::CMD, move |s: &mut Window| s.library.pick(i, false, true))
-        .on_press_with(Mods::SHIFT, move |s: &mut Window| s.library.pick(i, true, false))
-        .on_secondary_press(move |s: &mut Window, p, tx| actions::menu(s, i, p, tx))
+        .on_press_with(Mods::CMD, move |s: &mut Window| s.library.pick_id(&toggle_id, false, true))
+        .on_press_with(Mods::SHIFT, move |s: &mut Window| s.library.pick_id(&range_id, true, false))
+        .on_secondary_press(move |s: &mut Window, p, tx| {
+            if let Some(i) = s.library.index(&menu_id) {
+                actions::menu(s, i, p, tx)
+            }
+        })
         .drag_out(move |_: &Window| {
             let capture = drag_id.clone();
             Some(DragItem::new().promise(&filename, move |destination| {
@@ -710,7 +745,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         caption = caption.child(k.label(&item.duration, k.soft, 12., 500.))
     }
     let opacity = if s.library.picks.is_empty() { 0. } else { 1. };
-    let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick(i, false, true))
+    let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick_id(&select_id, false, true))
         .absolute(8., 8.)
         .size(26., 26.)
         .fill(k.page)
@@ -718,8 +753,10 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .child(if selected { icon(&icons::CHECK, 15.).color(k.focus) } else { icon(&icons::CIRCLE, 12.).color(k.soft) })
         .group_opacity(opacity, 1.);
     let details = glyph(k, &format!("details-{id}"), &format!("Details for {title}"), &icons::INFO, move |s, _| {
-        s.library.pick(i, false, false);
-        s.library.details = true
+        if let Some(i) = s.library.index(&details_id) {
+            s.library.pick(i, false, false);
+            s.library.details = true;
+        }
     })
     .absolute(w - 34., 8.)
     .size(26., 26.)
@@ -837,8 +874,9 @@ fn permission(k: Look) -> El {
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let l = &s.library;
     if l.large
-        && let Some(it) = l.items.iter().find(|it| l.selected.as_ref().is_some_and(|v| it.meta["id"] == v["id"]))
+        && let Some(pos) = l.position()
     {
+        let it = &l.items[l.visible[pos]];
         return col()
             .key("large-preview")
             .w_full()

@@ -123,6 +123,7 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
     let offsets: Vec<i64> = [0]
     let failures: Vec<Vec<u64>> = []
     let repeating = false
+    let gaps_blocked = false
     let states: Vec<str> = ["joined"]
     let y: i64 = 0
     let start: u64 = 0
@@ -149,6 +150,11 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
             ambiguous += 1
         } else if hint == 0 || (failed && numbers.is_empty()) {
             if failures.is_empty() { repeating = !failed }
+            let unplaced = !failures.is_empty() && (i == start || (states[i] != "skipped" && offsets[i] == offsets[i-1]))
+            let covered = !(m.covered.get(i) ?? []).is_empty() || !(m.covered.get(i+1) ?? []).is_empty()
+            if !pair.is_empty() || unplaced || covered {
+                gaps_blocked = true
+            }
             clear_stretches(m, frames, offsets, states, start, i+1, mut stretches, mut missing)
             start = i+1
             y = 0
@@ -203,7 +209,9 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
         }
     }
     if mode == "gaps" { height += 36 * (stretches.len().to_i64()-1) }
-    let plan = if !missing.is_empty() && mode.is_empty() && failures.is_empty() {
+    let plan = if mode == "gaps" && gaps_blocked {
+        refuse("refused", "Some stretches may show the same rows. Align them first or save separate stretches.")
+    } else if !missing.is_empty() && mode.is_empty() && failures.is_empty() {
         refuse("refused", "${missing[0]}. Save a partial capture or scroll again.")
     } else if !failures.is_empty() && mode.is_empty() {
         let first = failures[0][0]
@@ -228,6 +236,7 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
         plan = put(plan, "usable_top", "${m.top}")
         plan = put(plan, "covered", std.json.encode(m.covered))
         if !mode.is_empty() { plan = put_text(plan, "partial", mode) }
+        if gaps_blocked { plan = put(plan, "gaps_blocked", "true") }
     }
     plan = put(plan, "failed_pairs", std.json.encode(failures))
     plan = put(plan, "frame_states", std.json.encode(states))

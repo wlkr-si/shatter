@@ -1181,6 +1181,7 @@ static NSColor *FrameColor(NSString *state) {
     for (NSArray *choices in input[@"suggestions"]) [self.steps addObject:choices.firstObject ?: @0];
   }
   self.buttons[1].hidden = !self.aligning;
+  self.buttons[4].enabled = ![input[@"gaps_blocked"] boolValue];
   self.buttons[2].hidden = !failed;
   self.buttons[2].frame = self.repairing ? NSMakeRect(382,14,80,26) : NSMakeRect(218,344,76,24);
   for (NSUInteger i = 3; i < self.buttons.count; i++) self.buttons[i].hidden = i < 6 ? !self.repairing : !self.aligning;

@@ -128,18 +128,23 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     let edited = !doc.marks.is_empty()
     let details = "\"target_bitrate\":$bitrate,\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(out)},\"edited\":$edited,\"revision\":$revision"
     let settings = if encode { "${encoding[1..encoding.len()-1]}," } else { "" }
+    let stage = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}.$ext"
+    let writer = if shatter.text(encoding,"codec").starts_with("prores") { shatter.put_text(encoding,"destination",out) } else { encoding.clone() }
     if dry {
+        if !shatter.field(writer,"destination").is_null() {
+            let budget = film_draw("film.prores-budget",item,doc,plan,source,stage,bitrate,client,writer)
+            if !shatter.text(budget,"code").is_empty() { return budget }
+        }
         let edit = if op == "video.convert" { "" } else { ",\"edit\":${std.json.encode(doc)}" }
         return "{$settings\"changed\":false,\"dry\":true,\"duration\":${plan.duration},$details$edit}"
     }
-    let stage = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}.$ext"
     defer { std.sys.Fs.remove(stage) ?? () }
     let paths = "\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)}"
     let result = if !edited && !encode {
         let keep = shatter.text(request,"ask") == "record.export"
         shatter.native.call("video.trim","{$paths,\"client\":$client,\"keep_encoding\":$keep}")
     } else {
-        film_draw(if op == "video.convert" { "cut.convert" } else { "film.render" },item,doc,plan,source,stage,bitrate,client,encoding)
+        film_draw(if op == "video.convert" { "cut.convert" } else { "film.render" },item,doc,plan,source,stage,bitrate,client,writer)
     }
     if !shatter.text(result,"error").is_empty() { return result }
     if bytes > 0 && std.sys.Fs.lstat(stage)?.len > bytes {

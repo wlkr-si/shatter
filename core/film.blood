@@ -5,6 +5,7 @@ pub struct FilmSource {
     pub w: u64
     pub h: u64
     pub alpha: bool = false
+    pub hdr: bool = false
     pub bit_depth: u64 = 8
     pub events: Vec<Vec<i64>> = []
     pub burned: bool = true
@@ -26,7 +27,7 @@ pub struct FilmPlan {
 
 pub fn film_source(info: str, trace: str) -> FilmSource fails { EditError } {
     let source = FilmSource {
-        alpha: flag(info,"alpha"), bit_depth: field(info,"bit_depth").as_u64() ?? 8,
+        alpha: flag(info,"alpha"), hdr: flag(info,"hdr"), bit_depth: field(info,"bit_depth").as_u64() ?? 8,
         duration: field(info, "duration").as_f64() ?? 0.0,
         w: field(info, "w").as_u64() ?? 0, h: field(info, "h").as_u64() ?? 0,
     }
@@ -438,6 +439,13 @@ pub fn film_encoding(request: str, source: FilmSource, ext: str) -> str {
         options = put(options,"quality",quality.encode())
     }
     let bits: u64 = if codec == "prores4444" { 12 } else if pro || (codec == "hevc" && source.bit_depth >= 10) { 10 } else { 8 }
+    let sdr = source.hdr && bits == 8 && (!purpose.is_empty() || !field(request,"codec").is_null() || !preset.is_empty())
+    if sdr {
+        options = put_text(options,"tone_map","system")
+        if purpose == "sharing" {
+            options = put_text(options,"explanation","H.264 at quality 65 converts HDR to standard range for sharing.")
+        }
+    }
     if converting {
         let job = field(request,"job").as_str() ?? "convert"
         let timeout = field(request,"timeout").as_u64() ?? 120
@@ -445,7 +453,7 @@ pub fn film_encoding(request: str, source: FilmSource, ext: str) -> str {
         options = put_text(options,"encoder","apple")
         options = put(options,"passes","1")
         options = put_text(options,"hardware","auto")
-        options = put_text(options,"tone_map","off")
+        if !sdr { options = put_text(options,"tone_map","off") }
         options = put_text(options,"audio",field(request,"audio").as_str() ?? "aac")
     }
     put(put_text(options,"codec",codec),"bit_depth","$bits")

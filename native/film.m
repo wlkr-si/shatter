@@ -3,6 +3,8 @@
 #import <VideoToolbox/VideoToolbox.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 
 extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha);
 
@@ -158,6 +160,8 @@ static CIColor *Color(NSString *hex) {
 
 @interface ShatterFilm : NSObject
 @property CIContext *context;
+@property CGFloat sdrHeadroom;
+@property BOOL straightAlpha;
 @property CGRect crop;
 @property CGRect canvas;
 @property CGRect inset;
@@ -175,8 +179,18 @@ static CIColor *Color(NSString *hex) {
 
 @implementation ShatterFilm
 - (BOOL)prepare:(NSDictionary *)plan track:(AVAssetTrack *)track error:(ShatterError)error {
-  _context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO, kCIContextWorkingColorSpace:NSNull.null,
-      kCIContextOutputPremultiplied:@(![plan[@"codec"] isEqual:@"prores4444"])}];
+  CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
+  NSString *alpha = (__bridge NSString *)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_AlphaChannelMode);
+  _straightAlpha = [plan[@"codec"] isEqual:@"prores4444"] &&
+      ![alpha isEqual:(__bridge NSString *)kCMFormatDescriptionAlphaChannelMode_PremultipliedAlpha];
+  if ([plan[@"tone_map"] isEqual:@"system"]) {
+    NSString *transfer = (__bridge NSString *)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_TransferFunction);
+    _sdrHeadroom = [transfer isEqual:AVVideoTransferFunction_ITU_R_2100_HLG] ? 12 : 50;
+  }
+  NSMutableDictionary *contextOptions = [@{kCIContextCacheIntermediates:@NO,
+      kCIContextOutputPremultiplied:@(!_straightAlpha)} mutableCopy];
+  if (!_sdrHeadroom) contextOptions[kCIContextWorkingColorSpace] = NSNull.null;
+  _context = [CIContext contextWithOptions:contextOptions];
   NSMutableArray *marks = [NSMutableArray array];
   for (NSDictionary *m in plan[@"marks"]) {
     NSString *label = plan[@"overlays"][m[@"id"]];
@@ -282,7 +296,10 @@ static CIColor *Color(NSString *hex) {
 
 - (CIImage *)frame:(CVPixelBufferRef)pixel time:(double)t {
   if (!pixel) return [[CIImage imageWithColor:CIColor.blackColor] imageByCroppingToRect:_canvas];
-  CIImage *image = [[CIImage imageWithCVPixelBuffer:pixel] imageByApplyingTransform:_orientation];
+  CIImage *image = [CIImage imageWithCVPixelBuffer:pixel];
+  if (_sdrHeadroom) image = [image imageByApplyingFilter:@"CIToneMapHeadroom"
+      withInputParameters:@{@"inputSourceHeadroom":@(_sdrHeadroom),@"inputTargetHeadroom":@1}];
+  image = [image imageByApplyingTransform:_orientation];
   CGRect view = _crop;
   NSMutableArray *labels = [NSMutableArray array];
   for (NSDictionary *m in _marks) {
@@ -454,36 +471,84 @@ static NSDictionary *FilmColor(AVAssetTrack *track, BOOL deep) {
            AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2};
 }
 
+static BOOL ProResSpace(NSDictionary *plan, CGSize size, AVAssetTrack *track, ShatterError error) {
+  double fps = track.nominalFrameRate > 0 ? track.nominalFrameRate : 30;
+  double frames = [plan[@"marks"] count] * 2;
+  for (NSDictionary *span in plan[@"spans"])
+    frames += 2 + ceil(([span[@"to"] doubleValue] - [span[@"from"] doubleValue]) * fps);
+  double bytesPerPixel = [plan[@"codec"] isEqual:@"prores4444"] ? 2 : 1;
+  double bytes = 1048576 + frames * size.width * size.height * bytesPerPixel + [plan[@"duration"] doubleValue] * 16000;
+  if (bytes > ShatterMovieByteLimit) {
+    ShatterFail(error, @"refused", @"The estimated ProRes export exceeds 32 GiB. Shorten the clip or reduce its width.");
+    return NO;
+  }
+  NSString *stage = [plan[@"out"] stringByDeletingLastPathComponent];
+  NSString *destination = [plan[@"destination"] stringByDeletingLastPathComponent] ?: stage;
+  for (NSString *folder in @[stage, destination]) {
+    struct statfs space;
+    if (statfs(folder.fileSystemRepresentation, &space) != 0) {
+      ShatterFail(error, @"failed", @"Could not measure free space for this ProRes export. Choose an existing folder.");
+      return NO;
+    }
+    if ((double)space.f_bavail * space.f_bsize < bytes) {
+      ShatterFail(error, @"refused", @"There is not enough free space for ProRes. Free space or shorten the clip.");
+      return NO;
+    }
+  }
+  return YES;
+}
+
 static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, ShatterFilmProgress stopped, ShatterError error) {
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
   NSArray *spans = plan[@"spans"];
   double duration = [plan[@"duration"] doubleValue];
   if (!spans.count || spans.count > 4001 || !ShatterMovieRate(duration, 0) || !ShatterPath(plan[@"out"])) return ShatterFail(error, @"usage", @"Choose a time range and output.");
+  NSString *name = plan[@"codec"] ?: @"h264";
+  BOOL pro = [name hasPrefix:@"prores"];
+  CGSize size = film.canvas.size;
+  if (pro && !ProResSpace(plan,size,track,error)) return nil;
+  if ([plan[@"dry"] boolValue]) return @{};
   NSURL *out = [NSURL fileURLWithPath:plan[@"out"]];
   NSError *cause = nil;
   AVFileType type = [out.pathExtension.lowercaseString isEqual:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
   AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:out fileType:type error:&cause];
   if (!writer) { *error = cause; return nil; }
   writer.movieTimeScale = FilmTimeScale;
-  CGSize size = film.canvas.size;
   int fps = MIN(120,MAX(1,lround(track.nominalFrameRate)));
-  NSString *name = plan[@"codec"] ?: @"h264";
   AVVideoCodecType codec = @{@"h264":AVVideoCodecTypeH264, @"hevc":AVVideoCodecTypeHEVC,
       @"prores422":AVVideoCodecTypeAppleProRes422, @"prores4444":AVVideoCodecTypeAppleProRes4444}[name];
-  BOOL pro = [name hasPrefix:@"prores"];
   BOOL deep = pro || ([name isEqual:@"hevc"] && [plan[@"bit_depth"] intValue] >= 10);
   OSType pixel = deep ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA;
+  OSType readPixel = film.sdrHeadroom ? kCVPixelFormatType_64RGBAHalf : pixel;
+  NSDictionary *colors = FilmColor(track,deep);
   NSMutableDictionary *settings = [@{AVVideoCodecKey:codec,AVVideoWidthKey:@(size.width),AVVideoHeightKey:@(size.height),
-      AVVideoColorPropertiesKey:FilmColor(track,deep)} mutableCopy];
+      AVVideoColorPropertiesKey:colors} mutableCopy];
+  NSMutableDictionary *compression = [NSMutableDictionary dictionary];
+  CFStringRef alphaMode = NULL;
+  if ([name isEqual:@"prores4444"]) {
+    alphaMode = film.straightAlpha ? kCVImageBufferAlphaChannelMode_StraightAlpha : kCVImageBufferAlphaChannelMode_PremultipliedAlpha;
+    compression[(id)kVTCompressionPropertyKey_AlphaChannelMode] = (__bridge NSString *)alphaMode;
+  }
   if (!pro) {
-    NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
-        AVVideoMaxKeyFrameIntervalKey:@(fps*2)} mutableCopy];
+    [compression addEntriesFromDictionary:@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
+        AVVideoMaxKeyFrameIntervalKey:@(fps*2)}];
     if ([plan[@"bitrate"] doubleValue] > 0) compression[AVVideoAverageBitRateKey] = plan[@"bitrate"];
     if (plan[@"quality"]) compression[(id)kVTCompressionPropertyKey_Quality] = @([plan[@"quality"] doubleValue]/100);
     if (deep) compression[AVVideoProfileLevelKey] = (id)kVTProfileLevel_HEVC_Main10_AutoLevel;
-    settings[AVVideoCompressionPropertiesKey] = compression;
   }
+  NSData *mastering = nil, *light = nil;
+  NSString *transfer = colors[AVVideoTransferFunctionKey];
+  if ([transfer isEqual:AVVideoTransferFunction_SMPTE_ST_2084_PQ] || [transfer isEqual:AVVideoTransferFunction_ITU_R_2100_HLG]) {
+    CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
+    id masterTag = (__bridge id)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_MasteringDisplayColorVolume);
+    id lightTag = (__bridge id)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_ContentLightLevelInfo);
+    if ([masterTag isKindOfClass:NSData.class] && [masterTag length] == 24) mastering = masterTag;
+    if ([lightTag isKindOfClass:NSData.class] && [lightTag length] == 4) light = lightTag;
+    if (mastering) compression[(id)kVTCompressionPropertyKey_MasteringDisplayColorVolume] = mastering;
+    if (light) compression[(id)kVTCompressionPropertyKey_ContentLightLevelInfo] = light;
+  }
+  if (compression.count) settings[AVVideoCompressionPropertiesKey] = compression;
   if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo])
     return ShatterFail(error, @"refused", [NSString stringWithFormat:@"Apple cannot encode %@ with these settings.",name]);
   AVAssetWriterInput *video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
@@ -495,7 +560,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   NSError *readError = nil;
   AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&readError];
   if (!reader) { *error = readError; return nil; }
-  AVAssetReaderTrackOutput *frames = Frames(reader,track,pixel,error);
+  AVAssetReaderTrackOutput *frames = Frames(reader,track,readPixel,error);
   if (!frames) return nil;
   AVAssetReader *audioReader = nil;
   AVAssetReaderAudioMixOutput *sound = nil;
@@ -525,6 +590,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
   CVPixelBufferPoolRef pool = NULL;
   NSError *failure = nil;
+  CGColorSpaceRef outputColor = film.sdrHeadroom ? CGColorSpaceCreateWithName(kCGColorSpaceITUR_709) : NULL;
   @try {
     if (CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &pool) != kCVReturnSuccess)
       return ShatterFail(error, @"failed", @"Cannot allocate video frames. Try a smaller video.");
@@ -609,9 +675,18 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
           failure = ShatterRefusal(@"failed", @"Cannot draw this frame. Try a smaller video.");
           return nil;
         }
-        [film.context render:image toCVPixelBuffer:previous bounds:film.canvas colorSpace:NULL];
+        [film.context render:image toCVPixelBuffer:previous bounds:film.canvas colorSpace:outputColor];
+        if (alphaMode) CVBufferSetAttachment(previous,kCVImageBufferAlphaChannelModeKey,alphaMode,kCVAttachmentMode_ShouldPropagate);
+        if (mastering) CVBufferSetAttachment(previous,kCVImageBufferMasteringDisplayColorVolumeKey,(__bridge CFDataRef)mastering,kCVAttachmentMode_ShouldPropagate);
+        if (light) CVBufferSetAttachment(previous,kCVImageBufferContentLightLevelInfoKey,(__bridge CFDataRef)light,kCVAttachmentMode_ShouldPropagate);
         last = stamp;
         count++;
+        struct stat file;
+        if (pro && count % 16 == 0 && stat(out.fileSystemRepresentation, &file) == 0 &&
+            (uint64_t)file.st_size > ShatterMovieByteLimit) {
+          failure = ShatterRefusal(@"refused", @"The ProRes export exceeds 32 GiB. Shorten the clip or reduce its width.");
+          return nil;
+        }
       }
       if (!advanced) [NSThread sleepForTimeInterval:.001];
     }
@@ -629,10 +704,13 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     if (pending) CFRelease(pending);
     if (previous) CVPixelBufferRelease(previous);
     if (pool) CVPixelBufferPoolRelease(pool);
+    if (outputColor) CGColorSpaceRelease(outputColor);
     if (failure) *error = failure;
   }
   NSNumber *bytes = nil;
   if (![out getResourceValue:&bytes forKey:NSURLFileSizeKey error:&cause]) { *error = cause; return nil; }
+  if (pro && bytes.unsignedLongLongValue > ShatterMovieByteLimit)
+    return ShatterFail(error, @"refused", @"The ProRes export exceeds 32 GiB. Shorten the clip or reduce its width.");
   AVAsset *render = [AVURLAsset URLAssetWithURL:out options:@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES}];
   return @{@"w":@(size.width),@"h":@(size.height),@"bytes":bytes,@"duration":@(CMTimeGetSeconds(render.duration)),
            @"audio_tracks":@(Tracks(render,AVMediaTypeAudio).count),@"frames":@(count)};
@@ -649,13 +727,18 @@ void ShatterOpenFilm(void) {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
     return @{};
   });
-  for (NSString *op in @[@"film.still", @"film.render", @"film.poster"]) {
+  for (NSString *op in @[@"film.still", @"film.render", @"film.poster", @"film.prores-budget"]) {
     ShatterRegister(op, ^NSDictionary *(NSDictionary *input, ShatterError error) {
       AVURLAsset *movie = ShatterReadMovie(input,error);
       if (!movie) return nil;
       AVAssetTrack *video = Tracks(movie,AVMediaTypeVideo).firstObject;
       if (!video) return ShatterFail(error, @"refused", @"Choose a readable video.");
       if ([op isEqual:@"film.poster"]) return Poster(movie,video,input,error);
+      if ([op isEqual:@"film.prores-budget"]) {
+        NSMutableDictionary *budget = input.mutableCopy;
+        budget[@"dry"] = @YES;
+        return Compose(movie,video,budget,nil,error);
+      }
       return [op isEqual:@"film.still"] ? Still(movie,video,input,error) : Compose(movie,video,input,nil,error);
     });
   }

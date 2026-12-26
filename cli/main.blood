@@ -189,6 +189,7 @@ pub fn main() -> u8 {
 }
 
 priv fn dispatch(input: Vec<str>) -> u8 needs { World } {
+    if input.len() == 1 && input[0] == "--pasteboard-writer" { return shatter.native.Apple.board_writer() }
     if input.len() == 2 && input[0] == "--codec-worker" { return shatter.native.Apple.codec_worker(std.bytes.of_str(input[1])) }
     if input.len() == 1 && input[0] == "--index-reader" { return index_reader() ?? 1 }
     let args: Vec<str> = []

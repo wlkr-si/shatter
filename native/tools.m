@@ -1403,14 +1403,7 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
   NSString *type = ShatterPath(input[@"type"]) ? input[@"type"] : nil;
   if (!clear && !type && matched) return @{@"change":@(change), @"unchanged":@YES};
   NSArray *declared = board.types ?: @[];
-  if (clear) {
-    if ([input[@"dry"] boolValue]) return @{@"changed":@NO, @"dry":@YES, @"would_change":(declared.count ? @YES : @NO)};
-    if (board.changeCount != change) {
-      ShatterFail(error, @"conflict", @"The clipboard changed. Review it before clearing.");
-      return nil;
-    }
-    return @{@"changed":(declared.count ? @YES : @NO), @"change":@(declared.count ? [board clearContents] : change)};
-  }
+  if (clear) return @{@"changed":@NO, @"dry":@YES, @"would_change":(declared.count ? @YES : @NO)};
   NSArray<NSPasteboardItem *> *items = board.pasteboardItems ?: @[];
   if (ShatterPrivateBoard(board, items)) {
     if (type) return ShatterFail(error, @"refused", @"This clipboard is private.");
@@ -1467,7 +1460,9 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
   NSArray *shown = ClipboardTypes(declared);
   if (shown.count < declared.count) truncated = YES;
   if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
-  return @{@"change":@(change), @"items":formats, @"types":shown, @"truncated":truncated ? @YES : @NO};
+  BOOL automatic = NO;
+  if (@available(macOS 15.4, *)) automatic = board.accessBehavior == NSPasteboardAccessBehaviorAlwaysAllow;
+  return @{@"change":@(change), @"automatic":@(automatic), @"items":formats, @"types":shown, @"truncated":truncated ? @YES : @NO};
 }
 
 static BOOL MetadataAddress(NSURL *url) {
@@ -1637,7 +1632,8 @@ void ShatterOpenTools(void) {
     });
   });
   ShatterRegister(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return ShatterBoardAccess(NO, error, ^NSDictionary *(ShatterError failure) {
+    if (![input[@"dry"] boolValue]) return ShatterWriteBoard(input, nil, YES, error);
+    return ShatterBoardAccess(YES, error, ^NSDictionary *(ShatterError failure) {
       return ClipboardTool(input, YES, failure);
     });
   });

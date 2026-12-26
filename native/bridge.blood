@@ -7,6 +7,7 @@ pub shareable extern service Apple {
     pub fn watch_changed() = "shatter_watch_changed";
     priv fn size(reply: u64) -> u64 = "shatter_size";
     priv fn take(reply: u64, mut out: [u8]) = "shatter_take";
+    pub fn board_writer() -> u8 = "shatter_board_writer";
     pub fn codec_worker(plan: [u8]) -> u8 = "shatter_codec_worker";
     pub fn index_guard() -> bool = "shatter_index_guard";
     pub fn development() -> bool = "shatter_development";

@@ -244,7 +244,11 @@ priv fn finish_still(record: str, request: str, front: bool = false) -> str need
     if copy {
         let board = shatter.quote(shatter.text(request, "pasteboard"))
         let receipt = write_clipboard("{\"path\":$visible,\"id\":${shatter.quote(id)},\"pasteboard\":$board}")
-        if !shatter.text(receipt, "error").is_empty() { return receipt }
+        if !shatter.text(receipt, "error").is_empty() {
+            result = shatter.put_text(result, "error", shatter.text(receipt, "error"))
+            result = shatter.put_text(result, "code", shatter.text(receipt, "code"))
+            return shatter.put(shatter.put(result, "copy_failed", "true"), "copied", "false")
+        }
     }
     shatter.put(result, "copied", "$copy")
 }

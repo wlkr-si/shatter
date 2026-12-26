@@ -284,12 +284,19 @@ fn clipboard_read(s: &mut Window) {
                 if s.tools.clipboard.confirming {
                     s.fail("The clipboard changed. Review it before clearing.".to_owned());
                 }
-                s.tools.clipboard.reply = reply;
-                s.tools.clipboard.format = Value::Null;
-                s.tools.clipboard.confirming = false;
-                let first = &s.tools.clipboard.reply["items"][0];
-                if let (Some(item), Some(typ)) = (first["item"].as_u64(), first["types"][0].as_str()) {
-                    clipboard_format(s, item, &typ.to_owned());
+                let c = &mut s.tools.clipboard;
+                let item = c.format["item"].as_u64().unwrap_or(0);
+                let typ = c.format["type"].as_str().map(str::to_owned);
+                c.reply = reply;
+                c.format = Value::Null;
+                c.confirming = false;
+                if c.reply["automatic"] == true {
+                    let formats = &c.reply["items"][item as usize]["types"];
+                    if let Some(typ) = typ.filter(|t| formats.as_array().is_some_and(|a| a.iter().any(|v| v == t.as_str()))) {
+                        clipboard_format(s, item, &typ);
+                    } else if let Some(typ) = c.reply["items"][0]["types"][0].as_str().map(str::to_owned) {
+                        clipboard_format(s, 0, &typ);
+                    }
                 }
             }
         },

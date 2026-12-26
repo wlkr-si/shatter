@@ -169,7 +169,7 @@ pub fn commands() -> Vec<Command> {
         entry("tray press NAME [FILE] [--front]", "tray.press", "Run a menu action", true),
         entry("overlay film FILE|ID --out PNG|MP4 [--area X Y W H] [--moment capture|freeze|drag|release|pin|record] [--theme light|dark] [--fps 60|120] [--reduce-motion]", "overlay.film", "Draw every frame of a capture, pin or recording control offscreen. Use theme with the recording moment.", true),
         entry("toast film FILE|ID --out PNG|MP4 [--moment settle|hover|press|drag|edit|close|ignore] [--fps 60|120] [--reduce-motion]", "toast.film", "Draw the preview or its handoff to the editor offscreen", true),
-        entry("toast show FILE|ID [--failed-save] [--out PNG] [--hover] [--layout] [--front]", "toast.show", "Prepare an offscreen preview. With --out write a PNG without keeping an active preview. A failed save needs a capture ID.", true),
+        entry("toast show FILE|ID [--failed-save|--failed-copy] [--out PNG] [--hover] [--layout] [--front]", "toast.show", "Prepare an offscreen preview. With --out write a PNG without keeping an active preview. A failed save or copy needs a capture ID.", true),
         entry("toast state", "toast.state", "Read the capture preview and its buttons", false),
         entry("toast shot PNG [--hover] [--layout]", "toast.shot", "Picture the current capture preview", true),
         entry("toast press (edit|copy|pin|play|open-capture|close | --button left|right|middle|back|forward) [--front] [--pasteboard NAME]", "toast.press", "Press a capture preview button", true),

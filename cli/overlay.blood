@@ -160,6 +160,7 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if index == args.len() { return usage("Give a submenu or pointer button.") }
             request = shatter.put_text(request, if value == "--menu" { "menu" } else { "button" }, args[index])
         }
+        else if value == "--failed-copy" && op == "toast.show" { request = shatter.put(request, "failed_copy", "true") }
         else if value == "--failed-save" && op == "toast.show" { request = shatter.put(request, "failed_save", "true") }
         else if value == "--pasteboard" && op == "toast.press" {
             index += 1

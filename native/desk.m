@@ -498,7 +498,8 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 @property NSURL *file;
 @property NSString *captureID;
 @property BOOL dragging;
-@property BOOL failedSave;
+@property BOOL failure;
+@property BOOL failedCopy;
 @property NSNumber *duration;
 @property BOOL hovered;
 @property BOOL mirrorButtons;
@@ -571,7 +572,8 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   return NSMakeRect(floor((self.bounds.size.width-wide)/2),NSMaxY(self.bounds)-high-4,wide,high);
 }
 - (NSArray<NSDictionary *> *)controls {
-  if (_failedSave) return @[@{@"key":@"open-capture",@"title":@"Open Capture"}];
+  if (_failedCopy) return @[@{@"key":@"copy",@"title":@"Copy"}];
+  if (_failure) return @[@{@"key":@"open-capture",@"title":@"Open Capture"}];
   if (_duration) return @[@{@"key":@"play",@"title":@"Play Video",@"symbol":@"play.fill"},
                           @{@"key":@"close",@"title":@"Close",@"symbol":@"xmark"}];
   NSArray *all = ToastButtons();
@@ -584,10 +586,10 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   return buttons;
 }
 - (NSString *)click:(NSString *)button {
-  return _failedSave ? @"none" : ToastClick(_options[@"toast_clicks"],button);
+  return _failure ? @"none" : ToastClick(_options[@"toast_clicks"],button);
 }
 - (NSDictionary *)details {
-  NSMutableDictionary *details = [@{@"kind":_failedSave ? @"failed-save" : _duration ? @"video" : @"picture",
+  NSMutableDictionary *details = [@{@"kind":_failedCopy ? @"failed-copy" : _failure ? @"failed-save" : _duration ? @"video" : @"picture",
     @"buttons":[self controls],@"id":_captureID ?: @"",@"file":_file.path ?: @"",@"session":_token ?: @""} mutableCopy];
   if (_duration) {
     details[@"duration"] = _duration;
@@ -604,13 +606,13 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   details[@"fade_ms"] = _options[@"toast_fade_ms"] ?: @100;
   details[@"rect"] = @{@"x":@(NSMinX(_target)-NSMinX(_displayFrame)),@"y":@(NSMaxY(_displayFrame)-NSMaxY(_target)),
     @"w":@(NSWidth(_target)),@"h":@(NSHeight(_target))};
-  if (_failedSave) details[@"message"] = @"Couldn’t save capture.";
+  if (_failure) details[@"message"] = _failedCopy ? @"Not copied" : @"Couldn’t save capture.";
   else details[@"drag"] = @"copy";
   return details;
 }
 - (NSRect)boundsForControl:(NSString *)key index:(NSUInteger)index {
   NSRect frame = self.bounds;
-  if (_failedSave) return NSMakeRect(NSMaxX(frame)-106,9,97,28);
+  if (_failure) return NSMakeRect(NSMaxX(frame)-(_failedCopy ? 74 : 106),9,_failedCopy ? 65 : 97,28);
   if (_duration) {
     if ([key isEqual:@"play"]) return NSMakeRect(NSMidX(frame)-19,NSMidY(frame)-19,38,38);
     return NSMakeRect(NSMaxX(frame)-29,7,22,22);
@@ -622,7 +624,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   NSMutableArray *buttons = [NSMutableArray array];
   for (NSDictionary *control in [self controls]) {
     NSButton *button = [[SHToastButton alloc] initWithFrame:[self boundsForControl:control[@"key"] index:buttons.count]];
-    if (!_failedSave && !_duration) button.image = ToastIcon(control,_controlScale);
+    if (!_failure && !_duration) button.image = ToastIcon(control,_controlScale);
     else button.title = @"";
     button.imagePosition = NSImageOnly;
     button.target = self;
@@ -634,7 +636,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
     button.accessibilityIdentifier = control[@"key"];
     button.accessibilityLabel = control[@"title"];
     button.wantsLayer = YES;
-    button.hidden = !_failedSave && ![control[@"key"] isEqual:@"play"];
+    button.hidden = !_failure && ![control[@"key"] isEqual:@"play"];
     [self addSubview:button];
     [buttons addObject:button];
   }
@@ -648,7 +650,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   NSUInteger seconds = [_options[@"toast_seconds"] unsignedIntegerValue];
   if (!_options[@"toast_seconds"]) seconds = 4;
   if (!seconds || self.hovered || self.dragging) return;
-  expiry = [NSTimer scheduledTimerWithTimeInterval:(_failedSave && seconds == 4 ? 8 : seconds) repeats:NO block:^(NSTimer *timer) {
+  expiry = [NSTimer scheduledTimerWithTimeInterval:(_failure && seconds == 4 ? 8 : seconds) repeats:NO block:^(NSTimer *timer) {
     ShatterCallback(^{ if (timer == expiry) CloseToast(); });
   }];
 }
@@ -656,7 +658,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   if (on && self == preview) CancelExpiry();
   self.hovered = on;
   for (NSButton *button in self.buttons) {
-    BOOL pinned = _failedSave || [button.identifier isEqual:@"play"];
+    BOOL pinned = _failure || [button.identifier isEqual:@"play"];
     button.hidden = !(on || pinned);
     if (on && !pinned) SHAnimate(button,SHHidden,SHRest);
   }
@@ -683,8 +685,8 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
     [NSColor.whiteColor setStroke];
     [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,.5,.5) xRadius:8 yRadius:8] stroke];
   }
-  if (_failedSave) {
-    NSRect action = [self boundsForControl:@"open-capture" index:0];
+  if (_failure) {
+    NSRect action = [self boundsForControl:[self controls].firstObject[@"key"] index:0];
     [[NSColor colorWithWhite:.17 alpha:1] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:action xRadius:4 yRadius:4] fill];
     NSDictionary *text = @{NSForegroundColorAttributeName:NSColor.whiteColor,
@@ -693,7 +695,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
     [title drawAtPoint:NSMakePoint(NSMidX(action)-[title sizeWithAttributes:text].width/2,NSMinY(action)+6) withAttributes:text];
     NSDictionary *danger = @{NSForegroundColorAttributeName:[NSColor colorWithSRGBRed:1 green:.58 blue:.54 alpha:1],
       NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]};
-    [@"Couldn’t save capture." drawAtPoint:NSMakePoint(12,15) withAttributes:danger];
+    [(_failedCopy ? @"Not copied" : @"Couldn’t save capture.") drawAtPoint:NSMakePoint(12,15) withAttributes:danger];
     return;
   }
   [NSGraphicsContext saveGraphicsState];
@@ -846,23 +848,25 @@ void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
 static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"];
   NSString *poster = [input[@"poster"] isKindOfClass:NSString.class] ? input[@"poster"] : nil;
-  BOOL failedSave = [input[@"failed_save"] isEqual:@YES];
+  BOOL failedCopy = [input[@"failed_copy"] isEqual:@YES];
+  BOOL failure = failedCopy || [input[@"failed_save"] isEqual:@YES];
   NSImage *image = nil;
   if (poster) {
     NSData *data = [NSData dataWithContentsOfFile:poster];
     if (data) image = [[NSImage alloc] initWithData:data];
   } else if (path.length) image = [[NSImage alloc] initWithContentsOfFile:path];
-  if (!failedSave && (!image || image.size.width <= 0 || image.size.height <= 0))
+  if (!failure && (!image || image.size.width <= 0 || image.size.height <= 0))
     return ShatterFail(error,@"not-found",@"Give the path of a readable picture or video.");
-  NSSize size = failedSave ? NSMakeSize(272,46) : ToastSize(image);
+  NSSize size = failure ? NSMakeSize(failedCopy ? 174 : 272,46) : ToastSize(image);
   SHToastView *view = [[SHToastView alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
   view.image = image;
   view.options = deskOptions;
   view.controlScale = ToastScale();
-  view.failedSave = failedSave;
+  view.failure = failure;
+  view.failedCopy = failedCopy;
   if (poster && [input[@"duration"] isKindOfClass:NSNumber.class]) view.duration = input[@"duration"];
   view.captureID = input[@"id"] ?: @"";
-  if (!failedSave) view.file = [NSURL fileURLWithPath:path];
+  if (!failure) view.file = [NSURL fileURLWithPath:path];
   NSString *home = NSProcessInfo.processInfo.environment[@"SHATTER_HOME"];
   view.ephemeral = [input[@"ephemeral"] isEqual:@YES] && home.length &&
     [path.stringByDeletingLastPathComponent isEqual:[home stringByAppendingPathComponent:@"run/inbox"]] &&

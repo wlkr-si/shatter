@@ -49,6 +49,7 @@ static inline BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWriting
 }
 
 NSPasteboard *ShatterBoard(NSDictionary *input);
+NSDictionary *ShatterWriteBoard(NSDictionary *input, NSData *png, BOOL clear, ShatterError error);
 NSDictionary *ShatterBoardAccess(BOOL read, ShatterError error, NSDictionary *(^work)(ShatterError));
 BOOL ShatterPrivateBoard(NSPasteboard *board, NSArray<NSPasteboardItem *> *items);
 BOOL ShatterRGBA(CGImageRef image, CGColorSpaceRef space, void *pixels, size_t stride);

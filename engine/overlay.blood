@@ -254,6 +254,10 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: s
         }
         if !shatter.text(action, "error").is_empty() {
             let failed = pick_failure(action, id)
+            if exit == "copy" {
+                failed = shatter.put(shatter.put(failed, "copy_failed", "true"), "copied", "false")
+                if front { announce_capture(failed, rect, "") }
+            }
             if front && exit == "save" { announce_capture(shatter.put(failed, "save_failed", "true"), rect, "") }
             return failed
         }

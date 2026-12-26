@@ -163,14 +163,20 @@ priv fn toast_media(request: str) -> str needs { World } {
         else if path.starts_with("/") { library_owner(std.sys.Fs.resolve(path) ?? path) ?? "" }
         else { "" }
     let media = shatter.put(shatter.put(request, "poster", "null"), "duration", "null")
-    let failure = shatter.field(request, "failed_save")
-    if !failure.is_null() && !failure.is_bool() { return shatter.refuse("usage", "Use true or false for failed_save.") }
+    for key in ["failed_save", "failed_copy"] {
+        let failure = shatter.field(request, key)
+        if !failure.is_null() && !failure.is_bool() { return shatter.refuse("usage", "Use true or false for $key.") }
+    }
+    let failed = shatter.flag(request, "failed_save") || shatter.flag(request, "failed_copy")
+    if shatter.flag(request, "failed_save") && shatter.flag(request, "failed_copy") {
+        return shatter.refuse("usage", "Choose one failed preview action.")
+    }
     if !key.is_empty() {
         let item = capture(key)
         if !shatter.text(item, "error").is_empty() { return item }
         let id = shatter.text(item, "id")
         media = shatter.put_text(media, "id", id)
-        if shatter.flag(request, "failed_save") { return shatter.put_text(media, "path", "") }
+        if failed { return shatter.put_text(media, "path", "") }
         if shatter.text(item, "kind") == "video" {
             let file = if has_edit("${home()}/captures/$id") { outgoing(id, shatter.put("{}", "dry", "${shatter.flag(request, "dry")}")) } else { item.clone() }
             if !shatter.text(file, "error").is_empty() { return file }
@@ -179,7 +185,7 @@ priv fn toast_media(request: str) -> str needs { World } {
             return shatter.put_text(media, "path", source)
         }
     }
-    if shatter.flag(request, "failed_save") { return shatter.refuse("usage", "Choose a capture ID for a failed save preview.") }
+    if failed { return shatter.refuse("usage", "Choose a capture ID for a failed save or copy preview.") }
     if shatter.video_path(path) {
         if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute video path.") }
         if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this file through the Shatter command.") }
@@ -192,7 +198,7 @@ priv fn preview_capture(request: str) -> str needs { World } {
     let input = toast_media(request)
     if !shatter.text(input, "error").is_empty() { return input }
     let dry = shatter.flag(request, "dry")
-    if shatter.flag(input, "failed_save") {
+    if shatter.flag(input, "failed_save") || shatter.flag(input, "failed_copy") {
         if dry { return r#"{"changed":false,"dry":true}"# }
         return show_toast(input)
     }
@@ -282,13 +288,15 @@ pub fn announce_capture(receipt: str, rect: str, lift: str, human: bool = true) 
     let id = shatter.text(receipt, "id")
     if id.is_empty() { return }
     let failed_save = shatter.flag(receipt, "save_failed")
+    let failed_copy = shatter.flag(receipt, "copy_failed")
+    let failed = failed_save || failed_copy
     if !shatter.text(receipt, "run").is_empty() { return }
-    if !failed_save && !shatter.text(receipt, "error").is_empty() { return }
-    if human && !failed_save && shatter.text(receipt, "kind") != "video" { play_cue("capture") }
+    if !failed && !shatter.text(receipt, "error").is_empty() { return }
+    if human && !failed && shatter.text(receipt, "kind") != "video" { play_cue("capture") }
     if setting_value("toast").as_bool() ?? true {
-        let transition = if failed_save { "" } else { lift.clone() }
+        let transition = if failed { "" } else { lift.clone() }
         let display = shatter.field(receipt, "display").encode()
-        let input = "{\"id\":${shatter.quote(id)},\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(transition)},\"failed_save\":$failed_save,\"capture_display\":$display}"
+        let input = "{\"id\":${shatter.quote(id)},\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(transition)},\"failed_save\":$failed_save,\"failed_copy\":$failed_copy,\"capture_display\":$display}"
         let _ = preview_capture(input)
     }
 }

@@ -2,6 +2,8 @@
 #import <ImageIO/ImageIO.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <VideoToolbox/VideoToolbox.h>
+#import <stdatomic.h>
 
 static BOOL Resident(void) {
   return NSApp && shatter_resident();
@@ -239,10 +241,76 @@ static void RegisterInventory(void) {
 }
 @end
 
-static void Take(ShatterTile *tile, BOOL cursor, BOOL shadow, dispatch_group_t group) {
+@interface ShatterFrame : NSObject <SCStreamOutput, SCStreamDelegate>
+@property(nonatomic) SCStream *stream;
+@property(nonatomic, copy) void (^finish)(CGImageRef, NSError *);
+@end
+
+@implementation ShatterFrame
+- (void)end:(CGImageRef)image error:(NSError *)failure {
+  void (^finish)(CGImageRef, NSError *) = nil;
+  @synchronized (self) {
+    finish = _finish;
+    _finish = nil;
+  }
+  if (!finish) return;
+  finish(image, failure);
+  [_stream stopCaptureWithCompletionHandler:^(NSError *error) { self.stream = nil; }];
+}
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
+  if (type != SCStreamOutputTypeScreen || !CMSampleBufferIsValid(sample)) return;
+  NSArray *notes = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+  if ([notes.firstObject[SCStreamFrameInfoStatus] integerValue] != SCFrameStatusComplete) return;
+  CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
+  CGImageRef image = NULL;
+  if (buffer) VTCreateCGImageFromCVPixelBuffer(buffer, NULL, &image);
+  [self end:image error:image ? nil : ShatterRefusal(@"failed", @"Could not read the captured picture.")];
+  CGImageRelease(image);
+}
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error { [self end:NULL error:error]; }
+@end
+
+static void TakeFrame(SCContentFilter *filter, SCStreamConfiguration *config, void (^finish)(CGImageRef, NSError *)) {
+  ShatterFrame *frame = [ShatterFrame new];
+  frame.finish = finish;
+  config.pixelFormat = kCVPixelFormatType_32BGRA;
+  config.queueDepth = 3;
+  SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:frame];
+  frame.stream = stream;
+  NSError *cause = nil;
+  if (![stream addStreamOutput:frame type:SCStreamOutputTypeScreen sampleHandlerQueue:dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0) error:&cause]) {
+    [frame end:NULL error:cause];
+    return;
+  }
+  [stream startCaptureWithCompletionHandler:^(NSError *error) { if (error) [frame end:NULL error:error]; }];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [frame end:NULL error:ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.")];
+  });
+}
+
+static BOOL Empty(CGImageRef image) {
+  if (!image) return NO;
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  BOOL empty = YES;
+  for (int i = 0; i < 9 && empty; ++i) {
+    uint8_t rgba[4] = {};
+    CGImageRef sample = CGImageCreateWithImageInRect(image, CGRectMake((w - 1) * (i % 3 + 1) / 4, (h - 1) * (i / 3 + 1) / 4, 1, 1));
+    CGContextRef pixel = CGBitmapContextCreate(rgba, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    if (sample && pixel) CGContextDrawImage(pixel, CGRectMake(0, 0, 1, 1), sample);
+    empty = sample && pixel && rgba[3] == 0;
+    CGContextRelease(pixel);
+    CGImageRelease(sample);
+  }
+  CGColorSpaceRelease(space);
+  return empty;
+}
+
+static void Take(ShatterTile *tile, NSUInteger way, BOOL cursor, BOOL shadow, dispatch_group_t group) {
   dispatch_group_enter(group);
   void (^finish)(CGImageRef, NSError *) = ^(CGImageRef image, NSError *failure) {
     if (!ShatterCallback(^{
+      CGImageRelease(tile.pixels);
       tile.pixels = image ? CGImageRetain(image) : NULL;
       tile.failure = failure;
     })) tile.failure = ShatterRefusal(@"failed", @"Could not read the captured picture.");
@@ -251,42 +319,45 @@ static void Take(ShatterTile *tile, BOOL cursor, BOOL shadow, dispatch_group_t g
   NSInteger width = lround(tile.frame.size.width * tile.scale);
   NSInteger height = lround(tile.frame.size.height * tile.scale);
   if (@available(macOS 26.0, *)) {
-    SCScreenshotConfiguration *config = [SCScreenshotConfiguration new];
-    config.dynamicRange = SCScreenshotDynamicRangeSDR;
-    config.displayIntent = SCScreenshotDisplayIntentLocal;
-    config.showsCursor = cursor;
-    if (tile.window) {
-      config.ignoreShadows = !shadow;
-      config.ignoreClipping = YES;
-      config.includeChildWindows = NO;
-    } else {
-      config.sourceRect = tile.source;
-      config.width = width;
-      config.height = height;
+    if (way == 0) {
+      SCScreenshotConfiguration *config = [SCScreenshotConfiguration new];
+      config.dynamicRange = SCScreenshotDynamicRangeSDR;
+      config.displayIntent = SCScreenshotDisplayIntentLocal;
+      config.showsCursor = cursor;
+      if (tile.window) {
+        config.ignoreShadows = !shadow;
+        config.ignoreClipping = YES;
+        config.includeChildWindows = NO;
+      } else {
+        config.sourceRect = tile.source;
+        config.width = width;
+        config.height = height;
+      }
+      [SCScreenshotManager captureScreenshotWithFilter:tile.filter configuration:config
+          completionHandler:^(SCScreenshotOutput *result, NSError *failure) {
+        __block CGImageRef image = NULL;
+        if (ShatterCallback(^{ image = result.sdrImage; })) finish(image, failure);
+        else finish(NULL, ShatterRefusal(@"failed", @"Could not read the captured picture."));
+      }];
+      return;
     }
-    [SCScreenshotManager captureScreenshotWithFilter:tile.filter configuration:config
-        completionHandler:^(SCScreenshotOutput *result, NSError *failure) {
-      __block CGImageRef image = NULL;
-      if (ShatterCallback(^{ image = result.sdrImage; })) finish(image, failure);
-      else finish(NULL, ShatterRefusal(@"failed", @"Could not read the captured picture."));
-    }];
-  } else {
-    SCStreamConfiguration *config = [SCStreamConfiguration new];
-    config.captureResolution = SCCaptureResolutionBest;
-    config.showsCursor = cursor;
-    config.scalesToFit = NO;
-    CGFloat margin = tile.window && shadow ? 64 * tile.scale : 0;
-    config.width = width + 2 * margin;
-    config.height = height + 2 * margin;
-    if (tile.window) {
-      config.ignoreShadowsSingleWindow = !shadow;
-      config.ignoreGlobalClipSingleWindow = YES;
-      config.shouldBeOpaque = NO;
-    } else {
-      config.sourceRect = tile.source;
-    }
-    [SCScreenshotManager captureImageWithFilter:tile.filter configuration:config completionHandler:finish];
   }
+  SCStreamConfiguration *config = [SCStreamConfiguration new];
+  config.captureResolution = SCCaptureResolutionBest;
+  config.showsCursor = cursor;
+  config.scalesToFit = NO;
+  CGFloat margin = tile.window && shadow ? 64 * tile.scale : 0;
+  config.width = width + 2 * margin;
+  config.height = height + 2 * margin;
+  if (tile.window) {
+    config.ignoreShadowsSingleWindow = !shadow;
+    config.ignoreGlobalClipSingleWindow = YES;
+    config.shouldBeOpaque = NO;
+  } else {
+    config.sourceRect = tile.source;
+  }
+  if (way == 2) TakeFrame(tile.filter, config, finish);
+  else [SCScreenshotManager captureImageWithFilter:tile.filter configuration:config completionHandler:finish];
 }
 
 static CGImageRef Compose(NSArray<ShatterTile *> *tiles, CGRect bounds, CGFloat scale, ShatterError error) {
@@ -570,12 +641,37 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   }
   BOOL cursor = !color && [(input[@"pointer"] ?: input[@"cursor"]) boolValue];
   BOOL shadow = window && [input[@"shadow"] boolValue];
+  static atomic_uint preferred;
+  static _Atomic(double) chosen;
+  if (atomic_load(&preferred) && NSProcessInfo.processInfo.systemUptime - atomic_load(&chosen) > 600) atomic_store(&preferred, 0);
+  NSUInteger way = window ? 0 : atomic_load(&preferred);
   dispatch_group_t group = dispatch_group_create();
-  for (ShatterTile *tile in tiles) Take(tile, cursor, shadow, group);
+  for (ShatterTile *tile in tiles) Take(tile, way, cursor, shadow, group);
   if (!color && !window && !freeze) [meta addEntriesFromDictionary:FrontWindow(bounds)];
   if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
     *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
     return nil;
+  }
+  if (!window) {
+    for (NSUInteger tried = 0; tried < 3; ++tried) {
+      NSMutableArray *blank = [NSMutableArray array];
+      for (ShatterTile *tile in tiles) if (Empty(tile.pixels) || (tried && !tile.pixels)) [blank addObject:tile];
+      if (!blank.count) break;
+      if (tried == 2) {
+        *error = ShatterRefusal(@"failed", @"macOS returned an empty picture of the display. Nothing was saved. Try again.");
+        return nil;
+      }
+      way = (way + 1) % 3;
+      for (ShatterTile *tile in blank) Take(tile, way, cursor, shadow, group);
+      if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
+        *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
+        return nil;
+      }
+      if (tiles.firstObject.pixels && !Empty(tiles.firstObject.pixels)) {
+        atomic_store(&preferred, (unsigned)way);
+        atomic_store(&chosen, NSProcessInfo.processInfo.systemUptime);
+      }
+    }
   }
   if (!Allowed()) {
     *error = ShatterLiveRestriction() ?: ScreenError(nil);

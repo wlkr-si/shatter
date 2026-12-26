@@ -34,7 +34,13 @@ pub fn read_text(request: str) -> str needs { World } {
     if !shatter.text(raw, "error").is_empty() { return raw }
     let page = shatter.reading_order(raw)
     if !shatter.text(page, "error").is_empty() { return page }
-    let result = page.clone()
+    let result = if shatter.flag(request, "plain") {
+        let source = std.json.Value.parse(page) ?? .Null
+        let summary = std.json.object()
+        for key in ["w", "h", "text", "recognition"] { summary.push(key, source.get(key) ?? .Null) }
+        summary.push("line_count", std.json.Value.from_u64((source.get("lines") ?? .Null).len()))
+        summary.finish().encode()
+    } else { page.clone() }
     if shatter.field(request, "on").is_object() {
         let matched = shatter.text_boxes(page, std.json.encode(shatter.field(request, "on")))
         if !shatter.text(matched, "error").is_empty() { return matched }

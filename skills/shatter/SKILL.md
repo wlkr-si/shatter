@@ -51,7 +51,7 @@ Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and 
 - `share fetch URL_FILE --uploader ID --name sample.png --dry-run` checks a direct public HTTPS link in a file. Only with approval use --yes to send up to 32 MiB unchanged, including metadata. Redirects are refused.
 - `history remove ID` moves a capture to the trash. `restore ID` brings it back.
 
-For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest"}`. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
+For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest","plain":true}`. Use `text --plain` or MCP `plain:true` to skip word geometry unless you need positions. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
 
 ## Look without saving a capture
 

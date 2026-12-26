@@ -12,8 +12,8 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let req = "{\"ask\":\"text.read\",\"path\":${shatter.quote(picture_source(args[start]))},\"dry\":$dry}"
     let i = start + 1
     while i < args.len() {
-        if args[i] == "--accurate" {
-            req = shatter.put(req, "accurate", "true")
+        if args[i] == "--accurate" || args[i] == "--plain" {
+            req = shatter.put(req, if args[i] == "--plain" { "plain" } else { "accurate" }, "true")
             i += 1
             continue
         }
@@ -25,7 +25,7 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 let key = if args[i] == "--on-text" { "text" } else { "pattern" }
                 req = shatter.put(req, "on", shatter.put("{}", key, shatter.quote(args[i + 1])))
             }
-            _ => { return usage("Use --accurate, --languages, --on-text or --on-pattern.") }
+            _ => { return usage("Use --accurate, --plain, --languages, --on-text or --on-pattern.") }
         }
         i += 2
     }

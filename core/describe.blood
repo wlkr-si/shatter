@@ -169,7 +169,7 @@ pub fn commands() -> Vec<Command> {
         entry("pin close ID", "pin.close", "Close a pin", true),
         entry("codes read PATH|ID", "codes.read", "Read barcodes with their pixel boxes", false),
         entry("codes make TEXT --out PNG [--kind qr|code128|aztec|pdf417] [--scale 1-16]", "codes.make", "Make a barcode as a new PNG", true),
-        entry("text PATH|ID [--accurate] [--languages en-US,fr-FR] [--on-text WORDS | --on-pattern KIND]", "text.read", "Read words and boxes, indexing text for a capture ID", true),
+        entry("text PATH|ID [--plain] [--accurate] [--languages en-US,fr-FR] [--on-text WORDS | --on-pattern KIND]", "text.read", "Read text and boxes, or omit word geometry with --plain. IDs are indexed in history.", true),
         entry("text languages", "text.languages", "List supported recognition languages", false),
         entry("mcp", "", "Serve tools over standard input and output", false),
         entry("up", "", "Start now and at login", true),
@@ -214,7 +214,7 @@ pub fn describe_topic(topic: str) -> str {
         "prepare" => r#"{"ask":"prepare","path":"/absolute/sample.png","redact":"email","arrow":"Title","step":"Review","out":"/absolute/finished.png"}"#,
         "capture" | "capture region" => r#"{"ask":"capture","kind":"region","x":0,"y":0,"w":400,"h":300,"save":false,"copy":false}"#,
         "capture window" => r#"{"ask":"capture","kind":"window","app":"Finder","save":false,"copy":false}"#,
-        "text" | "text.read" => r#"{"ask":"text.read","id":"latest","accurate":true}"#,
+        "text" | "text.read" => r#"{"ask":"text.read","id":"latest","accurate":true,"plain":true}"#,
         _ => "",
     }
     if example.is_empty() { result } else { put(result, "example", example) }

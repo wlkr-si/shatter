@@ -212,9 +212,9 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   if (dock) r = screen;
   if (NSIsEmptyRect(r)) return @[];
   NSArray *tools = @[
-    @[@"select",@"Select",@"cursorarrow",@"V"], @[@"arrow",@"Arrow",@"arrow.up.right",@"R"],
-    @[@"box",@"Rectangle",@"rectangle",@"B"], @[@"text",@"Text",@"textformat",@"T"],
-    @[@"highlight",@"Highlighter",@"highlighter",@"H"], @[@"pixelate",@"Pixelate",@"square.grid.3x3.fill",@"P"],
+    @[@"select",@"Select",@"cursorarrow",@"V"], @[@"arrow",@"Arrow",@"arrow.up.right",@"A"],
+    @[@"box",@"Rectangle",@"rectangle",@"R"], @[@"text",@"Text",@"textformat",@"T"],
+    @[@"highlight",@"Highlighter",@"highlighter",@"M"], @[@"pixelate",@"Pixelate",@"square.grid.3x3.fill",@"I"],
     @[@"cover",@"Redact",@"rectangle.fill",@"X"], @[@"undo",@"Undo",@"arrow.uturn.backward",@"⌘Z"],
     @[@"copy",@"Copy",@"document.on.document",@"⌘C"], @[@"save",@"Save",@"arrow.down.to.line",@"⌘S"],
     @[@"pin",@"Pin",@"pin",@"N"], @[@"share",@"Share",@"square.and.arrow.up",@"U"],
@@ -222,22 +222,22 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     @[@"more",@"Selection options",@"ellipsis",@"."]
   ];
   if (dock) tools = @[@[@"capture",@"Capture",@"viewfinder",@"V"],
-    @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Color picker",@"eyedropper",@"I"]];
+    @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"eyedropper",@"⇧I"]];
   BOOL more = [s[@"more"] boolValue] && !measuring && !picking;
   if (dock && !measuring && !picking) {
-    tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"D"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
+    tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"R"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
       @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
-      @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Color picker",@"eyedropper",@"I"],
+      @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"eyedropper",@"⇧I"],
       @[@"more",@"Selection options",@"ellipsis",@"."]];
   }
   if (more) {
-    tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"D"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
+    tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"R"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
       @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"add",@"Add area",@"plus.square",@"+"],
       @[@"remove-area",@"Remove area",@"minus.square",@"-"], @[@"joined",@"Join areas",@"square.on.square",@"J"],
       @[@"separate",@"Separate captures",@"rectangle.split.2x1",@"K"],
-      @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"lock.open",@"]"],
+      @[@"aspect",@"Lock aspect ratio",@"aspectratio",@"⇧A"], @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"lock.open",@"]"],
       @[@"save-size",@"Save size",@"bookmark",@"G"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
-      @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Color picker",@"eyedropper",@"I"]];
+      @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"eyedropper",@"⇧I"]];
     tools = [tools arrayByAddingObject:@[@"more",@"Back",@"chevron.left",@"."]];
   }
   if (picking) tools = [tools arrayByAddingObjectsFromArray:@[
@@ -269,7 +269,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     if ([key isEqual:@"remove-area"]) enabled = [s[@"areas"] count] > 0;
     BOOL locked = !NSIsEmptyRect(Box(s[@"size"]));
     BOOL selected = [active isEqual:key] || [key isEqual:s[@"shape"] ?: @"rectangle"] ||
-      [key isEqual:s[@"combine"] ?: @"joined"] || ([key isEqual:@"lock"] && locked);
+      [key isEqual:s[@"combine"] ?: @"joined"] || ([key isEqual:@"lock"] && locked) || ([key isEqual:@"aspect"] && [s[@"aspect"] boolValue]);
     [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":tool[3],
       @"bounds":Coordinates(rect),@"active":@(selected),@"enabled":@(enabled)}];
   }

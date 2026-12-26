@@ -399,7 +399,7 @@ pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {
         "space" => s.space = true,
         "space-up" => s.space = false,
         "square" | "s" => s.square = !s.square,
-        "aspect" | "a" => {
+        "aspect" => {
             s.aspect = !s.aspect
             s.ratio = if s.rect.valid() { s.rect } else { s.bounds }
         }
@@ -425,7 +425,12 @@ pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {
     true
 }
 
-pub fn pick_key(key: str) -> str {
+pub fn pick_key(key: str, shift: bool, shape: bool) -> str {
+    if shift {
+        if key == "a" { return "aspect" }
+        if key == "m" { return "ruler" }
+        if key == "i" { return "picker" }
+    }
     match key {
         "o" => "ellipse",
         "f" => "freehand",
@@ -439,18 +444,18 @@ pub fn pick_key(key: str) -> str {
         "g" => "save-size",
         "y" => "saved",
         "." => "more",
-        "m" => "ruler",
-        "i" => "picker",
         "1" => "hex",
         "2" => "rgb",
         "3" => "hsl",
         "4" => "oklch",
         "v" => "select",
-        "r" => "arrow",
+        "a" => "arrow",
+        "r" if shape => "rectangle",
+        "r" => "rect",
         "b" | "box" => "rect",
         "t" => "text",
-        "h" | "highlight" => "marker",
-        "p" => "pixelate",
+        "m" | "h" | "highlight" => "marker",
+        "i" | "p" => "pixelate",
         "x" | "cover" => "redact",
         "z" | "cmd+z" => "undo",
         "cmd+c" => "copy",

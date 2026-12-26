@@ -31,7 +31,7 @@ Ten useful keys:
 7. **Delete** moves selected captures to Trash.
 8. **Escape** closes the large preview or clears the selection.
 9. **Command–Z** undoes an edit; **Shift–Command–Z** redoes it.
-10. In the editor, **A** chooses Arrow, **X** chooses Redact and **T** chooses Text.
+10. In the selection and the editor, **V** selects, **A** chooses Arrow, **R** Rectangle, **T** Text, **M** Highlighter, **I** Pixelate and **X** Redact. In the selection, **⇧A** locks the aspect ratio, **⇧M** opens Ruler and **⇧I** opens Color Picker.
 
 ![The editor with two sample email addresses covered](pictures/editor.png)
 

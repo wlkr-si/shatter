@@ -40,21 +40,23 @@ static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seco
   return YES;
 }
 
-static AVAssetReaderTrackOutput *Frames(AVAssetReader *reader, AVAssetTrack *track, OSType type, ShatterError error) {
+AVAssetReaderTrackOutput *ShatterReadFrames(AVAsset *movie, AVAssetTrack *track, OSType type, BOOL dry, AVAssetReader **source, ShatterError error) {
+  NSError *cause = nil;
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
+  if (!reader) { *error = cause; return nil; }
   NSDictionary *format = @{(id)kCVPixelBufferPixelFormatTypeKey:@(type), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
   AVAssetReaderTrackOutput *frames = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:format];
   frames.alwaysCopiesSampleData = NO;
   if (![reader canAddOutput:frames]) return ShatterFail(error, @"refused", @"Cannot decode this video.");
   [reader addOutput:frames];
-  if (![reader startReading]) { *error = reader.error; return nil; }
+  if (!dry && ![reader startReading]) { *error = reader.error; return nil; }
+  *source = reader;
   return frames;
 }
 
 static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *input, ShatterError error) {
-  NSError *cause = nil;
-  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
-  if (!reader) { *error = cause; return nil; }
-  AVAssetReaderTrackOutput *frames = Frames(reader, video, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, error);
+  AVAssetReader *reader = nil;
+  AVAssetReaderTrackOutput *frames = ShatterReadFrames(movie, video, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, NO, &reader, error);
   if (!frames) return nil;
   NSMutableArray *ranges = [NSMutableArray array];
   NSUInteger count = 0;
@@ -374,10 +376,8 @@ static NSDictionary *Poster(AVAsset *movie, AVAssetTrack *track, NSDictionary *p
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
   double first = [plan[@"spans"][0][@"from"] doubleValue];
-  NSError *cause = nil;
-  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
-  if (!reader) { *error = cause; return nil; }
-  AVAssetReaderTrackOutput *frames = Frames(reader, track, kCVPixelFormatType_32BGRA, error);
+  AVAssetReader *reader = nil;
+  AVAssetReaderTrackOutput *frames = ShatterReadFrames(movie, track, kCVPixelFormatType_32BGRA, NO, &reader, error);
   if (!frames) return nil;
   CMSampleBufferRef held = NULL;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:30];
@@ -479,6 +479,45 @@ static BOOL ProResSpace(NSDictionary *plan, CGSize size, AVAssetTrack *track, Sh
   return YES;
 }
 
+static NSDictionary *VideoSettings(ShatterFilm *film, AVAssetTrack *track, NSDictionary *plan, NSString *name,
+                                   int fps, BOOL deep, NSMutableDictionary *tags) {
+  CGSize size = film.canvas.size;
+  AVVideoCodecType codec = @{@"h264":AVVideoCodecTypeH264, @"hevc":AVVideoCodecTypeHEVC,
+      @"prores422":AVVideoCodecTypeAppleProRes422, @"prores4444":AVVideoCodecTypeAppleProRes4444}[name];
+  NSDictionary *colors = FilmColor(track,deep);
+  NSMutableDictionary *settings = [@{AVVideoCodecKey:codec,AVVideoWidthKey:@(size.width),AVVideoHeightKey:@(size.height),
+      AVVideoColorPropertiesKey:colors} mutableCopy];
+  NSMutableDictionary *compression = [NSMutableDictionary dictionary];
+  if ([name isEqual:@"prores4444"]) {
+    CFStringRef alphaMode = film.straightAlpha ? kCVImageBufferAlphaChannelMode_StraightAlpha : kCVImageBufferAlphaChannelMode_PremultipliedAlpha;
+    compression[(id)kVTCompressionPropertyKey_AlphaChannelMode] = (__bridge NSString *)alphaMode;
+    tags[(id)kCVImageBufferAlphaChannelModeKey] = (__bridge NSString *)alphaMode;
+  }
+  if (![name hasPrefix:@"prores"]) {
+    [compression addEntriesFromDictionary:@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
+        AVVideoMaxKeyFrameIntervalKey:@(fps*2)}];
+    if ([plan[@"bitrate"] doubleValue] > 0) compression[AVVideoAverageBitRateKey] = plan[@"bitrate"];
+    if (plan[@"quality"]) compression[(id)kVTCompressionPropertyKey_Quality] = @([plan[@"quality"] doubleValue]/100);
+    if (deep) compression[AVVideoProfileLevelKey] = (id)kVTProfileLevel_HEVC_Main10_AutoLevel;
+  }
+  NSString *transfer = colors[AVVideoTransferFunctionKey];
+  if ([transfer isEqual:AVVideoTransferFunction_SMPTE_ST_2084_PQ] || [transfer isEqual:AVVideoTransferFunction_ITU_R_2100_HLG]) {
+    CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
+    id masterTag = (__bridge id)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_MasteringDisplayColorVolume);
+    id lightTag = (__bridge id)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_ContentLightLevelInfo);
+    if ([masterTag isKindOfClass:NSData.class] && [masterTag length] == 24) {
+      tags[(id)kCVImageBufferMasteringDisplayColorVolumeKey] = masterTag;
+      compression[(id)kVTCompressionPropertyKey_MasteringDisplayColorVolume] = masterTag;
+    }
+    if ([lightTag isKindOfClass:NSData.class] && [lightTag length] == 4) {
+      tags[(id)kCVImageBufferContentLightLevelInfoKey] = lightTag;
+      compression[(id)kVTCompressionPropertyKey_ContentLightLevelInfo] = lightTag;
+    }
+  }
+  if (compression.count) settings[AVVideoCompressionPropertiesKey] = compression;
+  return settings;
+}
+
 static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, ShatterFilmProgress stopped, ShatterError error) {
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
@@ -497,39 +536,11 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   if (!writer) { *error = cause; return nil; }
   writer.movieTimeScale = FilmTimeScale;
   int fps = MIN(120,MAX(1,lround(track.nominalFrameRate)));
-  AVVideoCodecType codec = @{@"h264":AVVideoCodecTypeH264, @"hevc":AVVideoCodecTypeHEVC,
-      @"prores422":AVVideoCodecTypeAppleProRes422, @"prores4444":AVVideoCodecTypeAppleProRes4444}[name];
   BOOL deep = pro || ([name isEqual:@"hevc"] && [plan[@"bit_depth"] intValue] >= 10);
   OSType pixel = deep ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA;
   OSType readPixel = film.sdrHeadroom ? kCVPixelFormatType_64RGBAHalf : pixel;
-  NSDictionary *colors = FilmColor(track,deep);
-  NSMutableDictionary *settings = [@{AVVideoCodecKey:codec,AVVideoWidthKey:@(size.width),AVVideoHeightKey:@(size.height),
-      AVVideoColorPropertiesKey:colors} mutableCopy];
-  NSMutableDictionary *compression = [NSMutableDictionary dictionary];
-  CFStringRef alphaMode = NULL;
-  if ([name isEqual:@"prores4444"]) {
-    alphaMode = film.straightAlpha ? kCVImageBufferAlphaChannelMode_StraightAlpha : kCVImageBufferAlphaChannelMode_PremultipliedAlpha;
-    compression[(id)kVTCompressionPropertyKey_AlphaChannelMode] = (__bridge NSString *)alphaMode;
-  }
-  if (!pro) {
-    [compression addEntriesFromDictionary:@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
-        AVVideoMaxKeyFrameIntervalKey:@(fps*2)}];
-    if ([plan[@"bitrate"] doubleValue] > 0) compression[AVVideoAverageBitRateKey] = plan[@"bitrate"];
-    if (plan[@"quality"]) compression[(id)kVTCompressionPropertyKey_Quality] = @([plan[@"quality"] doubleValue]/100);
-    if (deep) compression[AVVideoProfileLevelKey] = (id)kVTProfileLevel_HEVC_Main10_AutoLevel;
-  }
-  NSData *mastering = nil, *light = nil;
-  NSString *transfer = colors[AVVideoTransferFunctionKey];
-  if ([transfer isEqual:AVVideoTransferFunction_SMPTE_ST_2084_PQ] || [transfer isEqual:AVVideoTransferFunction_ITU_R_2100_HLG]) {
-    CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)track.formatDescriptions.firstObject;
-    id masterTag = (__bridge id)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_MasteringDisplayColorVolume);
-    id lightTag = (__bridge id)CMFormatDescriptionGetExtension(format,kCMFormatDescriptionExtension_ContentLightLevelInfo);
-    if ([masterTag isKindOfClass:NSData.class] && [masterTag length] == 24) mastering = masterTag;
-    if ([lightTag isKindOfClass:NSData.class] && [lightTag length] == 4) light = lightTag;
-    if (mastering) compression[(id)kVTCompressionPropertyKey_MasteringDisplayColorVolume] = mastering;
-    if (light) compression[(id)kVTCompressionPropertyKey_ContentLightLevelInfo] = light;
-  }
-  if (compression.count) settings[AVVideoCompressionPropertiesKey] = compression;
+  NSMutableDictionary *tags = [NSMutableDictionary dictionary];
+  NSDictionary *settings = VideoSettings(film,track,plan,name,fps,deep,tags);
   if (![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo])
     return ShatterFail(error, @"refused", [NSString stringWithFormat:@"Apple cannot encode %@ with these settings.",name]);
   AVAssetWriterInput *video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
@@ -538,10 +549,8 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
       (id)kCVPixelBufferWidthKey:@(size.width),(id)kCVPixelBufferHeightKey:@(size.height),(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
   if (![writer canAddInput:video]) return ShatterFail(error, @"refused", @"Choose a smaller output width.");
   [writer addInput:video];
-  NSError *readError = nil;
-  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&readError];
-  if (!reader) { *error = readError; return nil; }
-  AVAssetReaderTrackOutput *frames = Frames(reader,track,readPixel,error);
+  AVAssetReader *reader = nil;
+  AVAssetReaderTrackOutput *frames = ShatterReadFrames(movie, track, readPixel, NO, &reader, error);
   if (!frames) return nil;
   AVAssetReader *audioReader = nil;
   AVAssetReaderAudioMixOutput *sound = nil;
@@ -657,9 +666,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
           return nil;
         }
         [film.context render:image toCVPixelBuffer:previous bounds:film.canvas colorSpace:outputColor];
-        if (alphaMode) CVBufferSetAttachment(previous,kCVImageBufferAlphaChannelModeKey,alphaMode,kCVAttachmentMode_ShouldPropagate);
-        if (mastering) CVBufferSetAttachment(previous,kCVImageBufferMasteringDisplayColorVolumeKey,(__bridge CFDataRef)mastering,kCVAttachmentMode_ShouldPropagate);
-        if (light) CVBufferSetAttachment(previous,kCVImageBufferContentLightLevelInfoKey,(__bridge CFDataRef)light,kCVAttachmentMode_ShouldPropagate);
+        if (tags.count) CVBufferSetAttachments(previous,(__bridge CFDictionaryRef)tags,kCVAttachmentMode_ShouldPropagate);
         last = stamp;
         count++;
         struct stat file;

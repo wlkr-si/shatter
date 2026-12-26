@@ -652,6 +652,15 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
   return NO;
 }
 
+- (BOOL)waitUntil:(NSDate *)until client:(NSDictionary *)input timeout:(NSString *)message error:(ShatterError)error {
+  while (!_video.readyForMoreMediaData && _file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0 && !(input && ShatterFilmClientGone(input)))
+    [NSThread sleepForTimeInterval:.002];
+  if (input && ShatterFilmClientGone(input)) *error = ShatterRefusal(@"refused", @"The video export was canceled.");
+  else if (!_video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) *error = _file.error ?: ShatterRefusal(@"timeout", message);
+  else return YES;
+  return NO;
+}
+
 - (BOOL)append:(CVPixelBufferRef)image time:(CMTime)time error:(ShatterError)error {
   if ([_pixels appendPixelBuffer:image withPresentationTime:time]) return YES;
   *error = _file.error ?: ShatterRefusal(@"failed", @"Could not write the video frame.");
@@ -724,14 +733,7 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
   if (![writer open:out width:size.width height:size.height fps:fps options:input live:NO error:error]) return nil;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
   for (int i = 0; i < ceil(duration * fps); i++) {
-    while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0 && !ShatterFilmClientGone(input))
-      [NSThread sleepForTimeInterval:.002];
-    if (ShatterFilmClientGone(input)) {
-      [writer.file cancelWriting];
-      return ShatterFail(error, @"refused", @"The video export was canceled.");
-    }
-    if (!writer.video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) {
-      *error = writer.file.error ?: ShatterRefusal(@"timeout", @"Timed out waiting for the video encoder.");
+    if (![writer waitUntil:until client:input timeout:@"Timed out waiting for the video encoder." error:error]) {
       [writer.file cancelWriting];
       return nil;
     }
@@ -788,27 +790,15 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
           return ShatterFail(error, @"refused", @"Choose videos up to 36 megapixels.");
         CGAffineTransform flip = CGAffineTransformMakeScale(1,-1);
         orientation = CGAffineTransformConcat(CGAffineTransformConcat(flip, track.preferredTransform), flip);
-        NSError *cause = nil;
-        reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
-        if (!reader) { *error = cause; return nil; }
-        frames = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:
-            @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}}];
-        frames.alwaysCopiesSampleData = NO;
-        if (![reader canAddOutput:frames]) return ShatterFail(error, @"refused", @"Cannot decode this video.");
-        [reader addOutput:frames];
-        if (!dry && ![reader startReading]) { *error = reader.error; return nil; }
+        frames = ShatterReadFrames(movie, track, kCVPixelFormatType_32BGRA, dry, &reader, error);
+        if (!frames) return nil;
       }
       if (!(duration > 0 && at + duration <= 3600)) return ShatterFail(error, @"usage", @"Join up to one hour at a time.");
       CMTime last = kCMTimeInvalid;
       id previous = nil;
       while (!dry) @autoreleasepool {
         if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
-        while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
-          [NSThread sleepForTimeInterval:.002];
-        if (!writer.video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) {
-          *error = writer.file.error ?: ShatterRefusal(@"timeout", @"Try fewer clips.");
-          return nil;
-        }
+        if (![writer waitUntil:until client:nil timeout:@"Try fewer clips." error:error]) return nil;
         CMSampleBufferRef sample = frames ? [frames copyNextSampleBuffer] : NULL;
         if (frames && !sample) {
           if (reader.status != AVAssetReaderStatusCompleted || !CMTIME_IS_VALID(last)) {
@@ -881,10 +871,7 @@ static NSDictionary *TrimGIF(NSDictionary *input, ShatterError error) {
   if (![writer open:out width:w height:h fps:fps options:@{} live:NO error:error]) return nil;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
   for (size_t i = GIFIndex(gif, start); i < gif.starts.count && gif.starts[i].doubleValue < end - 1e-9; i++) {
-    while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
-      [NSThread sleepForTimeInterval:.002];
-    if (!writer.video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) {
-      *error = writer.file.error ?: ShatterRefusal(@"timeout", @"Try a shorter GIF segment.");
+    if (![writer waitUntil:until client:nil timeout:@"Try a shorter GIF segment." error:error]) {
       [writer.file cancelWriting];
       return nil;
     }

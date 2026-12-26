@@ -7,6 +7,7 @@ enum { ShatterFrameLimit = 10000000, ShatterMovieSeconds = 86400, ShatterTrackLi
 
 AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error);
 NSArray<AVAssetTrack *> *ShatterTracks(AVAsset *movie, AVMediaType type);
+AVAssetReaderTrackOutput *ShatterReadFrames(AVAsset *movie, AVAssetTrack *track, OSType type, BOOL dry, AVAssetReader **source, ShatterError error);
 BOOL ShatterWriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, ShatterError error);
 NSString *ShatterMoviePath(AVURLAsset *movie);
 BOOL ShatterMovieSize(double width, double height);

@@ -115,6 +115,7 @@ fn fields(spec: &Value, catalog: &[Value]) -> BTreeMap<String, TextEdit> {
         "import" | "image.split" | "image.icon" | "image.beautify" | "image.cutout" | "file.hash" | "file.metadata" | "share.folder" | "index" => {
             "path"
         }
+        "file.metadata.strip" => "path",
         "video.info" | "video.frame" | "video.trim" | "video.sheet" | "video.gif" => "path",
         "effects.preset.show" | "effects.preset.save" => "name",
         "window.press" | "window.type" | "window.key" | "window.wait" => "value",

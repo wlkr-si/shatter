@@ -86,6 +86,10 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "network" if args.len() == 1 => ask(r#"{"ask":"network"}"#),
         "clipboard" => tool_flags(args, 2, r#"{"ask":"clipboard.view"}"#, ["--pasteboard"]),
         "inspect" if args.len() == 2 => ask("{\"ask\":\"window.inspect\",\"id\":${std.num.parse_u64(args[1]) ?? 0}}"),
+        "metadata" if args.len() >= 3 && args[1] == "strip" => {
+            let input = "{\"ask\":\"file.metadata.strip\",\"dry\":$dry,\"path\":${shatter.quote(absolute(args[2]))}}"
+            tool_flags(args, 3, input, ["--out"])
+        }
         "hash" | "metadata" if args.len() >= 2 => {
             let input = "{\"ask\":\"file.$verb\",\"path\":${shatter.quote(absolute(args[1]))}}"
             if verb == "hash" { return tool_flags(args, 2, input, ["--check","--compare"]) }

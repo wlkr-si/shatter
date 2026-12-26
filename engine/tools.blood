@@ -343,6 +343,13 @@ priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoErr
     let path = shatter.text(req, "path")
     let issue = check_tool_path(path, true)?
     if !issue.is_empty() { return issue }
+    if op == "file.metadata.strip" {
+        let out = shatter.text(req, "out")
+        let dest = check_tool_path(out, false)?
+        if !dest.is_empty() { return dest }
+        if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+        return shatter.native.call(op, req)
+    }
     if op == "file.metadata" {
         let query = std.text.lower(shatter.text(req, "find").trim())
         if !shatter.field(req, "find").is_null() && (query.is_empty() || query.len() > 512) {

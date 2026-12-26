@@ -51,7 +51,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | --- | --- |
 | `bench.m` | `bench.sample` |
 | `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
-| `image.m` | `image.info` `image.formats` `image.convert` `image.thumb` `clipboard.read` `clipboard.write` |
+| `image.m` | `image.info` `image.formats` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.write` |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` |
@@ -118,6 +118,8 @@ Pictures with edits are rendered to a private transfer file. Videos supply one f
 Conversions, rendered edits and effect output share one writer. ImageIO reports available formats at runtime, and libwebp is built into the native package for WebP. `image formats` supplies the command, export menu and settings. AVIF is a still format. Unedited animated PNG, GIF and WebP files retain their frames when converted to animated PNG or WebP. The still editor flattens a marked-up picture. Videos can be exported as looping GIF, WebP or animated PNG through the video path.
 
 `--max-kb` sets a limit in 1024-byte units, and `--max-bytes` accepts a byte count. A still tries the requested quality first, lowers it where the codec supports it, then reduces dimensions if the result still exceeds the limit. The reply gives the dimensions and the selected quality for lossy encoders. Lossless encoders preserve the pixels at the reported dimensions. `optimize_png` tries extra PNG filters and stronger compression and keeps the smallest result. It is off by default and can also be enabled with `--optimize-png`.
+
+`metadata strip FILE --out NEW` writes a new PNG or JPEG in the source format. It removes common photo tags and PNG descriptive chunks without decoding or recompressing the pixels. Orientation, color profiles and PNG transparency and animation are retained. For a flattened export from a capture edit, use `export`.
 
 ## Backups
 

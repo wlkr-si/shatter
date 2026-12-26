@@ -3,6 +3,10 @@
 #import "src/webp/encode.h"
 #import "src/webp/mux.h"
 #import <zlib.h>
+#import <fcntl.h>
+#import <libkern/OSByteOrder.h>
+#import <sys/stat.h>
+#import <unistd.h>
 
 static NSString *InputPath(NSDictionary *input) {
   return input[@"path"] ?: input[@"in"] ?: input[@"source"];
@@ -676,6 +680,127 @@ static NSDictionary *Paste(NSDictionary *input, ShatterError error) {
   return ShatterFail(error, @"not-found", @"The clipboard has no matching picture or text.");
 }
 
+static NSData *MetadataSource(NSString *path, ShatterError error) {
+  if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
+    return ShatterFail(error, @"usage", @"Give an absolute picture path.");
+  }
+  int fd = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) {
+    if (errno == ENOENT) return ShatterFail(error, @"not-found", @"The picture was not found.");
+    if (errno == EACCES || errno == EPERM) return ShatterFail(error, @"permission", @"Check access to the picture.");
+    return ShatterFail(error, @"refused", @"Choose a readable regular picture file.");
+  }
+  NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+  struct stat before, after;
+  if (fstat(fd, &before) || !S_ISREG(before.st_mode)) {
+    return ShatterFail(error, @"refused", @"Choose a regular picture file.");
+  }
+  if (before.st_size > 128 * 1024 * 1024) {
+    return ShatterFail(error, @"refused", @"Choose a picture file up to 128 MiB.");
+  }
+  NSError *cause = nil;
+  NSData *source = [file readDataUpToLength:(NSUInteger)before.st_size + 1 error:&cause];
+  if (!source || fstat(fd, &after)) return ShatterFail(error, @"failed", @"Could not read the picture file.");
+  if (source.length != (NSUInteger)before.st_size || before.st_size != after.st_size ||
+      before.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec || before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec) {
+    return ShatterFail(error, @"conflict", @"The picture changed while Shatter was reading it.");
+  }
+  return source;
+}
+
+static void AppendPNGOrientation(NSMutableData *data, uint8_t orientation) {
+  uint8_t chunk[] = {0,0,0,26, 'e','X','I','f', 'I','I',42,0, 8,0,0,0,
+    1,0, 0x12,1, 3,0, 1,0,0,0, orientation,0,0,0, 0,0,0,0, 0,0,0,0};
+  OSWriteBigInt32(chunk, sizeof(chunk) - 4, (uint32_t)crc32(0, chunk + 4, sizeof(chunk) - 8));
+  [data appendBytes:chunk length:sizeof(chunk)];
+}
+
+static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError error) {
+  const uint8_t *bytes = source.bytes;
+  const char *keep[] = {"IHDR", "PLTE", "IDAT", "IEND", "tRNS", "sBIT", "sRGB", "gAMA", "cHRM",
+    "iCCP", "bKGD", "cICP", "mDCv", "cLLi", "sTER", "acTL", "fcTL", "fdAT"};
+  if (source.length < 8 || memcmp(bytes, "\x89PNG\r\n\x1a\n", 8)) {
+    return ShatterFail(error, @"usage", @"Choose a valid PNG file.");
+  }
+  NSMutableData *output = [NSMutableData data];
+  [output appendBytes:bytes length:8];
+  BOOL imageData = NO;
+  for (NSUInteger pos = 8; source.length - pos >= 12;) {
+    uint32_t length = OSReadBigInt32(bytes, pos);
+    if (length > source.length - pos - 12) break;
+    const uint8_t *tag = bytes + pos + 4;
+    BOOL copy = NO;
+    for (NSUInteger i = 0; i < sizeof(keep) / sizeof(keep[0]); i++) {
+      if (!memcmp(tag, keep[i], 4)) { copy = YES; break; }
+    }
+    if (!copy && !(tag[0] & 0x20)) return ShatterFail(error, @"refused", @"The PNG has an unknown critical chunk.");
+    if (!imageData && !memcmp(tag, "IDAT", 4)) {
+      if (orientation > 1 && orientation <= 8) AppendPNGOrientation(output, (uint8_t)orientation);
+      imageData = YES;
+    }
+    if (copy) {
+      if (crc32(0, tag, length + 4) != OSReadBigInt32(tag, length + 4)) {
+        return ShatterFail(error, @"failed", @"The PNG has a damaged image chunk.");
+      }
+      [output appendBytes:bytes + pos length:(NSUInteger)length + 12];
+    }
+    if (!memcmp(tag, "IEND", 4)) {
+      if (imageData && length == 0) return output;
+      break;
+    }
+    pos += (NSUInteger)length + 12;
+  }
+  return ShatterFail(error, @"failed", @"The PNG did not end with a complete picture.");
+}
+
+static NSData *StripJPEG(CGImageSourceRef source, NSUInteger orientation, ShatterError error) {
+  NSMutableData *data = [NSMutableData data];
+  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypeJPEG.identifier, 1, NULL);
+  if (!dest) return ShatterFail(error, @"refused", @"This Mac could not open the lossless JPEG writer.");
+  CGMutableImageMetadataRef tags = CGImageMetadataCreateMutable();
+  if (orientation > 1 && orientation <= 8) {
+    NSString *value = @(orientation).stringValue;
+    CGImageMetadataSetValueWithPath(tags, NULL, CFSTR("tiff:Orientation"), (__bridge CFStringRef)value);
+  }
+  NSDictionary *options = @{(__bridge NSString *)kCGImageDestinationMetadata: (__bridge id)tags,
+    (__bridge NSString *)kCGImageMetadataShouldExcludeGPS: @YES, (__bridge NSString *)kCGImageMetadataShouldExcludeXMP: @YES};
+  CFErrorRef cause = NULL;
+  BOOL copied = CGImageDestinationCopyImageSource(dest, source, (__bridge CFDictionaryRef)options, &cause);
+  if (cause) CFRelease(cause);
+  CFRelease(tags);
+  CFRelease(dest);
+  return copied ? data : ShatterFail(error, @"failed", @"Could not copy the JPEG without re-encoding.");
+}
+
+static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
+  NSString *out = input[@"out"];
+  if (![out isKindOfClass:NSString.class] || !out.isAbsolutePath) return ShatterFail(error, @"usage", @"Give a new output path.");
+  NSData *inputData = MetadataSource(InputPath(input), error);
+  if (!inputData) return nil;
+  CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)inputData, NULL);
+  if (!source) return ShatterFail(error, @"usage", @"Choose a readable PNG or JPEG picture.");
+  NSString *type = (__bridge NSString *)CGImageSourceGetType(source);
+  BOOL png = [type isEqual:UTTypePNG.identifier], jpeg = [type isEqual:UTTypeJPEG.identifier];
+  NSString *format = Format(out.pathExtension);
+  NSData *output = nil;
+  if ((!png && !jpeg) || (jpeg && CGImageSourceGetCount(source) != 1)) {
+    ShatterFail(error, @"refused", @"Lossless tag removal accepts PNG and single-picture JPEG.");
+  } else if (!(png ? [format isEqual:@"png"] : [format isEqual:@"jpeg"])) {
+    ShatterFail(error, @"usage", @"Match the output extension to the picture format.");
+  } else if (CGImageSourceGetStatus(source) != kCGImageStatusComplete) {
+    ShatterFail(error, @"failed", @"Choose a complete picture file.");
+  } else {
+    NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    NSUInteger orientation = [props[(__bridge NSString *)kCGImagePropertyOrientation] unsignedIntegerValue];
+    output = png ? StripPNG(inputData, orientation, error) : StripJPEG(source, orientation, error);
+  }
+  CFRelease(source);
+  if (!output) return nil;
+  if ([input[@"dry"] boolValue]) return @{@"format":format, @"changed":@NO, @"dry":@YES};
+  if (!ShatterWriteImage(output, out, NSDataWritingWithoutOverwriting, error)) return nil;
+  return @{@"format":format, @"changed":@YES, @"out":out, @"bytes":@(output.length)};
+}
+
 void ShatterOpenImage(void) {
   ShatterOpenAnimation();
   ShatterRegister(@"image.options", ^NSDictionary *(NSDictionary *input, ShatterError error) {
@@ -698,6 +823,9 @@ void ShatterOpenImage(void) {
   });
   ShatterRegister(@"image.convert", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Convert(input, NO, error);
+  });
+  ShatterRegister(@"file.metadata.strip", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return StripMetadata(input, error);
   });
   ShatterRegister(@"image.thumb", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Convert(input, YES, error);

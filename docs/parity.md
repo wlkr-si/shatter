@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 547 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 548 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 75 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 274 | A useful behavior or option is missing or incomplete. |
+| Gap | 273 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -715,7 +715,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | AVI and ASF tags | Gap | Shatter reports basic properties on supported movies. |
 | Matroska tags | Gap | Shatter reports basic properties on supported movies. |
 | Open metadata links | Gap | Tag values are data. Shatter does not launch embedded addresses. |
-| Lossless tag removal | Gap | No in-place modification of originals. |
+| Lossless tag removal | Ran | `metadata strip FILE --out NEW.png` or `NEW.jpg` removed author, GPS, XMP and comments. PNG chunks and JPEG scans matched byte for byte. A two-frame APNG kept both frames and their timing. |
 | Container-specific video tag removal | Gap | No in-place modification of originals. |
 | Clipboard formats | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read text | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |

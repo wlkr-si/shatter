@@ -371,29 +371,59 @@ priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoErr
         if query.is_empty() { return result }
         return shatter.find_metadata(result, query)
     }
-    let expected = std.text.lower(shatter.text(req, "check"))
-    if op == "file.hash" && !shatter.field(req, "check").is_null() {
-        if expected.len() != 64 { return shatter.refuse("usage", "Give a 64-digit SHA-256 digest.") }
+    shatter.native.call(op, req)
+}
+
+pub fn hash_request(op: str, request: str, client: i32) -> str needs { World } {
+    try { run_hash(op, request, client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn run_hash(op: str, req: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    if op != "file.hash" {
+        let id = shatter.text(req, "id")
+        if !share_id_valid(id) { return shatter.refuse("usage", "Give a hash job ID.") }
+        return shatter.native.call(op, shatter.put_text(shatter.put("{}", "dry", std.json.encode(shatter.flag(req, "dry"))), "job", id))
+    }
+    let job = shatter.field(req, "job")
+    if !job.is_null() && !share_id_valid(job.as_str() ?? "") { return shatter.refuse("usage", "Give a valid hash job ID.") }
+    let selected = shatter.field(req, "algorithm")
+    let algorithm = if selected.is_null() { "sha256" } else { std.text.lower(selected.as_str() ?? "") }
+    let digits: u64 = match algorithm {
+        "crc32" => 8,
+        "md5" => 32,
+        "sha1" => 40,
+        "sha256" => 64,
+        "sha384" => 96,
+        "sha512" => 128,
+        _ => return shatter.refuse("usage", "Choose a checksum algorithm from describe hash."),
+    }
+    let check = shatter.field(req, "check")
+    let compare = !shatter.field(req, "right").is_null()
+    if compare && !check.is_null() { return shatter.refuse("usage", "Choose a digest or a second file.") }
+    let expected = std.text.lower(check.as_str() ?? "")
+    if !check.is_null() {
+        if expected.len() != digits { return shatter.refuse("usage", "Give a $digits-digit $algorithm digest.") }
         for c in expected.chars() {
             if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return shatter.refuse("usage", "Give a hexadecimal digest.") }
         }
     }
-    let other = ""
-    if op == "file.hash" && !shatter.field(req, "right").is_null() {
-        if !expected.is_empty() { return shatter.refuse("usage", "Choose a digest or a second file.") }
-        let right = shatter.text(req, "right")
-        let problem = check_tool_path(right, true)?
-        if !problem.is_empty() { return problem }
-        other = shatter.native.call(op, shatter.put_text("{}", "path", right))
-        if !shatter.text(other, "error").is_empty() { return other }
-        expected = shatter.text(other, "sha256")
+    let issue = check_tool_path(shatter.text(req, "path"), true)?
+    if !issue.is_empty() { return issue }
+    if compare {
+        let other = check_tool_path(shatter.text(req, "right"), true)?
+        if !other.is_empty() { return other }
     }
-    let reply = shatter.native.call(op, req)
-    if op == "file.hash" && !expected.is_empty() && shatter.text(reply, "error").is_empty() {
-        if !other.is_empty() { reply = shatter.put(reply, "right", other) }
-        return shatter.put(reply, "match", std.json.encode(expected == shatter.text(reply, "sha256")))
+    let input = shatter.put(shatter.put_text(req, "algorithm", algorithm), "client", "$client")
+    let reply = shatter.native.call(op, input)
+    if !shatter.text(reply, "error").is_empty() { return reply }
+    let left = shatter.text(reply, algorithm)
+    if compare {
+        let right = shatter.field(reply, "right").encode()
+        let same = left == shatter.text(right, algorithm) && shatter.field(reply, "bytes").encode() == shatter.field(right, "bytes").encode()
+        return shatter.put(reply, "match", std.json.encode(same))
     }
-    reply
+    if check.is_null() { return reply }
+    shatter.put(reply, "match", std.json.encode(expected == left))
 }
 
 priv fn monitor_issue(req: str) -> str {

@@ -84,6 +84,7 @@ fn fields(spec: &Value, catalog: &[Value]) -> BTreeMap<String, TextEdit> {
         let raw = flag.split(|c: char| !c.is_alphanumeric() && c != '-').next().unwrap_or_default();
         let key = match raw {
             "file" => "path",
+            "compare" => "right",
             "input-file" => "input_path",
             "value-file" => "value_path",
             "field" | "workflow" | "dry-run" | "on-pattern" | "on-text" | "" => continue,
@@ -169,6 +170,10 @@ impl Step {
             let literal = matches!(
                 key.as_str(),
                 "text"
+                    | "check"
+                    | "algorithm"
+                    | "job"
+                    | "right"
                     | "pattern"
                     | "tag"
                     | "program"

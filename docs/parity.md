@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 555 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 562 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 73 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 268 | A useful behavior or option is missing or incomplete. |
+| Gap | 261 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -678,13 +678,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Hash one file | Ran | `hash FILE` then `hash FILE --check SHA256` against an independent digest. |
 | Check reference digest | Ran | `hash FILE` then `hash FILE --check SHA256` against an independent digest. |
 | Two-file hash comparison | Ran | `hash FILE --compare OTHER` matched a renamed copy and rejected a different picture with `match:false`. |
-| CRC-32 | Gap | Only synchronous SHA-256 is exposed. |
-| MD5 | Gap | Only synchronous SHA-256 is exposed. |
-| SHA-1 | Gap | Only synchronous SHA-256 is exposed. |
-| SHA-384 | Gap | Only synchronous SHA-256 is exposed. |
-| SHA-512 | Gap | Only synchronous SHA-256 is exposed. |
-| Hash progress | Gap | Only synchronous SHA-256 is exposed. |
-| Hash cancellation | Gap | Only synchronous SHA-256 is exposed. |
+| CRC-32 | Ran | `hash FILE --algorithm crc32 --check HEX` matched the independent digest of the bytes `abc` (352441c2…). |
+| MD5 | Ran | `hash FILE --algorithm md5 --check HEX` matched the independent digest of the bytes `abc` (90015098…). |
+| SHA-1 | Ran | `hash FILE --algorithm sha1 --check HEX` matched the independent digest of the bytes `abc` (a9993e36…). |
+| SHA-384 | Ran | `hash FILE --algorithm sha384 --check HEX` matched the independent digest of the bytes `abc` (cb00753f…). |
+| SHA-512 | Ran | `hash FILE --algorithm sha512 --check HEX` matched the independent digest of the bytes `abc` (ddaf35a1…). |
+| Hash progress | Ran | `hash FILE --job Check` and `hash status Check` reported byte progress and file count while the job ran. |
+| Hash cancellation | Ran | `hash cancel Check` ended a running hash with exit 7. A disconnected caller also cleared its job. |
 | Recursive index | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
 | Relative names | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
 | File sizes | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |

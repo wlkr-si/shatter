@@ -7,6 +7,7 @@
 #import <sys/attr.h>
 #import <sys/xattr.h>
 #import <unistd.h>
+#import <zlib.h>
 #import <ifaddrs.h>
 #import <net/if.h>
 #import <net/if_mib.h>
@@ -258,7 +259,109 @@ static NSDictionary *Exchange(NSDictionary *input, ShatterError error) {
   return @{@"changed":@YES};
 }
 
-static NSDictionary *Digest(NSString *path, BOOL stamp, ShatterError error) {
+typedef NS_ENUM(uint8_t, ChecksumKind) { ChecksumCRC32, ChecksumMD5, ChecksumSHA1, ChecksumSHA256, ChecksumSHA384, ChecksumSHA512 };
+
+typedef union {
+  uint32_t crc;
+  CC_MD5_CTX md5;
+  CC_SHA1_CTX sha1;
+  CC_SHA256_CTX sha256;
+  CC_SHA512_CTX sha512;
+} ChecksumContext;
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static void ChecksumStart(ChecksumContext *ctx, ChecksumKind kind) {
+  switch (kind) {
+    case ChecksumCRC32: ctx->crc = (uint32_t)crc32(0, NULL, 0); break;
+    case ChecksumMD5: CC_MD5_Init(&ctx->md5); break;
+    case ChecksumSHA1: CC_SHA1_Init(&ctx->sha1); break;
+    case ChecksumSHA256: CC_SHA256_Init(&ctx->sha256); break;
+    case ChecksumSHA384: CC_SHA384_Init(&ctx->sha512); break;
+    case ChecksumSHA512: CC_SHA512_Init(&ctx->sha512); break;
+  }
+}
+
+static void ChecksumAdd(ChecksumContext *ctx, ChecksumKind kind, const uint8_t *bytes, CC_LONG count) {
+  switch (kind) {
+    case ChecksumCRC32: ctx->crc = (uint32_t)crc32(ctx->crc, bytes, count); break;
+    case ChecksumMD5: CC_MD5_Update(&ctx->md5, bytes, count); break;
+    case ChecksumSHA1: CC_SHA1_Update(&ctx->sha1, bytes, count); break;
+    case ChecksumSHA256: CC_SHA256_Update(&ctx->sha256, bytes, count); break;
+    case ChecksumSHA384: CC_SHA384_Update(&ctx->sha512, bytes, count); break;
+    case ChecksumSHA512: CC_SHA512_Update(&ctx->sha512, bytes, count); break;
+  }
+}
+
+static NSString *ChecksumFinish(ChecksumContext *ctx, ChecksumKind kind) {
+  uint8_t bytes[CC_SHA512_DIGEST_LENGTH];
+  NSUInteger length = 0;
+  switch (kind) {
+    case ChecksumCRC32: OSWriteBigInt32(bytes, 0, ctx->crc); length = 4; break;
+    case ChecksumMD5: CC_MD5_Final(bytes, &ctx->md5); length = CC_MD5_DIGEST_LENGTH; break;
+    case ChecksumSHA1: CC_SHA1_Final(bytes, &ctx->sha1); length = CC_SHA1_DIGEST_LENGTH; break;
+    case ChecksumSHA256: CC_SHA256_Final(bytes, &ctx->sha256); length = CC_SHA256_DIGEST_LENGTH; break;
+    case ChecksumSHA384: CC_SHA384_Final(bytes, &ctx->sha512); length = CC_SHA384_DIGEST_LENGTH; break;
+    case ChecksumSHA512: CC_SHA512_Final(bytes, &ctx->sha512); length = CC_SHA512_DIGEST_LENGTH; break;
+  }
+  const char digits[] = "0123456789abcdef";
+  char hex[CC_SHA512_DIGEST_LENGTH * 2 + 1];
+  for (NSUInteger i = 0; i < length; i++) {
+    hex[2 * i] = digits[bytes[i] >> 4];
+    hex[2 * i + 1] = digits[bytes[i] & 15];
+  }
+  hex[2 * length] = '\0';
+  return @(hex);
+}
+#pragma clang diagnostic pop
+
+@interface ShatterHashJob : NSObject
+@property NSUInteger file;
+@property NSUInteger files;
+@property uint64_t bytes;
+@property uint64_t total;
+@property BOOL cancelled;
+@end
+@implementation ShatterHashJob
+@end
+
+static NSLock *HashLock;
+static NSMutableDictionary<NSString *, ShatterHashJob *> *HashJobs;
+extern BOOL ShatterFilmClientGone(NSDictionary *input);
+
+static BOOL HashCheckpoint(ShatterHashJob *job, NSDictionary *input, NSUInteger file, uint64_t bytes, uint64_t total) {
+  if (job) {
+    [HashLock lock];
+    job.file = file;
+    job.bytes = bytes;
+    job.total = total;
+    BOOL cancelled = job.cancelled;
+    [HashLock unlock];
+    if (cancelled) return NO;
+  }
+  return !ShatterFilmClientGone(input);
+}
+
+static NSDictionary *HashControl(NSDictionary *input, BOOL cancel, ShatterError error) {
+  NSString *name = input[@"job"];
+  if (![name isKindOfClass:NSString.class] || !name.length) return ShatterFail(error, @"usage", @"Give the hash job ID.");
+  [HashLock lock];
+  ShatterHashJob *job = HashJobs[name];
+  BOOL changed = cancel && job && !job.cancelled && ![input[@"dry"] boolValue];
+  if (changed) job.cancelled = YES;
+  NSDictionary *status = job ? @{@"job":name, @"state":job.cancelled ? @"cancelling" : @"running",
+    @"file":@(job.file), @"files":@(job.files), @"bytes":@(job.bytes), @"total":@(job.total)} : @{@"job":name, @"state":@"idle"};
+  [HashLock unlock];
+  if (!cancel) return status;
+  NSMutableDictionary *reply = [status mutableCopy];
+  reply[@"changed"] = @(changed);
+  if ([input[@"dry"] boolValue]) reply[@"dry"] = @YES;
+  return reply;
+}
+
+static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *algorithm, BOOL stamp,
+                            ShatterHashJob *job, NSUInteger file, ShatterError error) {
+  NSString *path = input[file == 2 ? @"right" : @"path"];
   if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
     *error = ShatterRefusal(@"usage", @"Give an absolute file path.");
     return nil;
@@ -277,20 +380,26 @@ static NSDictionary *Digest(NSString *path, BOOL stamp, ShatterError error) {
     *error = ShatterRefusal(@"usage", @"Choose a regular file.");
     return nil;
   }
-  CC_SHA256_CTX ctx;
-  CC_SHA256_Init(&ctx);
-  uint8_t block[32768], digest[CC_SHA256_DIGEST_LENGTH];
-  uint64_t bytes = 0, length = before.st_size;
+  ChecksumContext ctx;
+  ChecksumStart(&ctx, kind);
+  uint8_t block[32768];
+  uint64_t bytes = 0, length = before.st_size, next = 0;
   while (bytes < length) {
+    if (bytes >= next) {
+      if (!HashCheckpoint(job, input, file, bytes, length)) {
+        close(fd);
+        return ShatterFail(error, @"refused", @"The hash was canceled.");
+      }
+      next = bytes + 1024 * 1024;
+    }
     ssize_t n = read(fd, block, MIN(sizeof(block), length - bytes));
     if (n < 0 && errno == EINTR) continue;
     if (n < 0) {
       close(fd);
-      *error = ShatterRefusal(@"failed", @"Could not read the file to the end.");
-      return nil;
+      return ShatterFail(error, @"failed", @"Could not read the file to the end.");
     }
     if (n == 0) break;
-    CC_SHA256_Update(&ctx, block, (CC_LONG)n);
+    ChecksumAdd(&ctx, kind, block, (CC_LONG)n);
     bytes += n;
   }
   int status = fstat(fd, &after);
@@ -305,9 +414,8 @@ static NSDictionary *Digest(NSString *path, BOOL stamp, ShatterError error) {
     *error = ShatterRefusal(@"conflict", @"The file changed while Shatter was hashing it.");
     return nil;
   }
-  CC_SHA256_Final(digest, &ctx);
-  NSMutableString *hex = [NSMutableString string];
-  for (size_t i = 0; i < sizeof(digest); i++) [hex appendFormat:@"%02x", digest[i]];
+  if (!HashCheckpoint(job, input, file, bytes, length)) return ShatterFail(error, @"refused", @"The hash was canceled.");
+  NSString *hex = ChecksumFinish(&ctx, kind);
   if (stamp) {
     if (before.st_nlink != 1 || ![Instant(before.st_ctimespec) isEqual:Instant(after.st_ctimespec)]) {
       *error = ShatterRefusal(@"conflict", @"The saved copy changed or has another link.");
@@ -316,7 +424,56 @@ static NSDictionary *Digest(NSString *path, BOOL stamp, ShatterError error) {
     return @{@"stamp":@{@"sha256":hex, @"bytes":@(bytes), @"modified":Instant(after.st_mtimespec),
                         @"identity":Identity(after)}, @"ctime":Instant(after.st_ctimespec)};
   }
-  return @{@"sha256": hex, @"bytes": @(bytes)};
+  return @{algorithm: hex, @"bytes": @(bytes)};
+}
+
+static NSDictionary *HashFiles(NSDictionary *input, ShatterError error) {
+  NSString *algorithm = input[@"algorithm"] ?: @"sha256";
+  NSNumber *selected = [algorithm isEqual:@"sha256"] ? @(ChecksumSHA256) :
+    @{@"crc32":@(ChecksumCRC32), @"md5":@(ChecksumMD5), @"sha1":@(ChecksumSHA1),
+      @"sha384":@(ChecksumSHA384), @"sha512":@(ChecksumSHA512)}[algorithm];
+  if (!selected) return ShatterFail(error, @"usage", @"Choose a checksum algorithm from describe hash.");
+  ChecksumKind kind = selected.unsignedCharValue;
+  NSString *name = input[@"job"];
+  if (name && (![name isKindOfClass:NSString.class] || !name.length || name.length > 80)) {
+    return ShatterFail(error, @"usage", @"Give a hash job ID up to 80 characters.");
+  }
+  BOOL compare = [input[@"right"] isKindOfClass:NSString.class];
+  ShatterHashJob *job = nil;
+  if (name) {
+    [HashLock lock];
+    if (HashJobs[name]) {
+      [HashLock unlock];
+      return ShatterFail(error, @"busy", @"That hash job is already running.");
+    }
+    job = [ShatterHashJob new];
+    job.file = 1;
+    job.files = compare ? 2 : 1;
+    HashJobs[name] = job;
+    [HashLock unlock];
+  }
+  NSDictionary *result = nil;
+  BOOL cancelled = NO;
+  @try {
+    NSDictionary *left = Digest(input, kind, algorithm, NO, job, 1, error);
+    if (!compare) result = left;
+    else if (left) {
+      NSDictionary *right = Digest(input, kind, algorithm, NO, job, 2, error);
+      if (right) {
+        NSMutableDictionary *both = [left mutableCopy];
+        both[@"right"] = right;
+        result = both;
+      }
+    }
+  } @finally {
+    if (job) {
+      [HashLock lock];
+      cancelled = job.cancelled;
+      [HashJobs removeObjectForKey:name];
+      [HashLock unlock];
+    }
+  }
+  return cancelled ? ShatterFail(error, @"refused", @"The hash was canceled.") : result;
 }
 
 static NSDictionary *Colour(NSDictionary *input, ShatterError error) {
@@ -754,6 +911,8 @@ static NSDictionary *Download(NSDictionary *input, ShatterError error) {
 }
 
 void ShatterOpenTools(void) {
+  HashLock = [NSLock new];
+  HashJobs = [NSMutableDictionary dictionary];
   ShatterRegister(@"file.download", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Download(input,error); });
   ShatterRegisterMain(@"link.open", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSURL *url = [NSURL URLWithString:input[@"url"]];
@@ -780,9 +939,11 @@ void ShatterOpenTools(void) {
       return result;
     });
   }
-  ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Digest(input[@"path"], NO, error); });
+  ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, ShatterError error) { return HashFiles(input, error); });
+  ShatterRegister(@"file.hash.status", ^NSDictionary *(NSDictionary *input, ShatterError error) { return HashControl(input, NO, error); });
+  ShatterRegister(@"file.hash.cancel", ^NSDictionary *(NSDictionary *input, ShatterError error) { return HashControl(input, YES, error); });
   ShatterRegister(@"saved.stamp", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Digest(input[@"path"], YES, error);
+    return Digest(input, ChecksumSHA256, @"sha256", YES, nil, 1, error);
   });
   ShatterRegister(@"saved.preserve", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     int source = open([input[@"path"] fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);

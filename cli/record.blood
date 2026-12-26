@@ -166,9 +166,9 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
 }
 
 priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
-    let until = std.sys.Clock.now() + 86_400_000_000_000
+    let until = std.sys.Clock.now() + 86_700_000_000_000
     loop {
-        if std.sys.Clock.now() >= until { return shatter.refuse("timeout", "Check record status. The wait ended after 24 hours.") }
+        if std.sys.Clock.now() >= until { return shatter.refuse("timeout", "Check record status. The wait ended after 24 hours and 5 minutes.") }
         let status = ask(r#"{"ask":"record.status"}"#)
         let reported = shatter.text(status, "recording")
         if !reported.is_empty() && reported != session { return shatter.refuse("conflict", "Another recording started. Check history or Trash for the earlier take.") }

@@ -6,6 +6,8 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <errno.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 
 extern NSArray<SCWindow *> *ShatterDesktopIcons(SCShareableContent *content, BOOL hide);
 
@@ -42,7 +44,10 @@ static NSError *RecordProblem(NSError *error) {
     if (([cause.domain isEqual:AVFoundationErrorDomain] && cause.code == AVErrorDiskFull) ||
         ([cause.domain isEqual:NSCocoaErrorDomain] && cause.code == NSFileWriteOutOfSpaceError) ||
         ([cause.domain isEqual:NSPOSIXErrorDomain] && cause.code == ENOSPC))
-      return ShatterRefusal(@"failed", @"The recording disk is full. Free space and check the video path for playable fragments.");
+      return ShatterRefusal(@"failed", @"The recording disk is full. Free space and check record status for the take.");
+    if ([cause.domain isEqual:AVFoundationErrorDomain] &&
+        (cause.code == AVErrorEncoderNotFound || cause.code == AVErrorEncoderTemporarilyUnavailable))
+      return ShatterRefusal(@"failed", @"The recording encoder stopped. Check record status for the take.");
     if ([cause.domain isEqual:NSCocoaErrorDomain] && cause.code == NSFileWriteFileExistsError)
       return ShatterRefusal(@"conflict", @"Choose a new output file.");
   }
@@ -266,7 +271,7 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
   if (!_time.hidden && !_stopped && !compact) NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
   NSRect light = NSMakeRect(13,17,10,10);
   [NSColor.labelColor setFill];
-  if (_stopped) NSRectFill(NSMakeRect(floor(NSMidX(self.bounds)-36),17,10,10));
+  if (_stopped) NSRectFill(NSMakeRect(NSMinX(_time.frame)-16,17,10,10));
   else if (_starting) {
     [NSColor.labelColor setStroke];
     NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:light];
@@ -288,8 +293,10 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
   _pauseButton.hidden = _stopButton.hidden = YES;
   _discardButton.hidden = _restartButton.hidden = YES;
   _time.hidden = NO;
-  _time.frame = NSMakeRect(floor(NSMidX(self.bounds)-20),12,68,20);
   _time.stringValue = message;
+  CGFloat width = ceil(_time.intrinsicContentSize.width) + 4;
+  [self resizeBar:MAX(NSWidth(self.bounds),width + 44)];
+  _time.frame = NSMakeRect(floor(NSMidX(self.bounds) - width/2) + 8,12,width,20);
   self.needsDisplay = YES;
 }
 
@@ -460,17 +467,31 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible, NSDictionary *opt
   return number;
 }
 
+static void CloseRecordingBar(void) {
+  if (bar.setup) [recordPanel orderOut:nil];
+  else SHStopBar(recordPanel);
+  recordPanel = nil;
+  bar = nil;
+}
+
 static void FinishBar(NSString *session, BOOL saving) {
   ShatterAfter(DISPATCH_TIME_NOW, ^{
     if (bar && ![bar.session isEqual:session]) return;
     ShatterTrayRecording(nil, 0);
     ShowMoveArea(nil, CGRectZero, CGRectZero);
     [bar finish:saving ? @"Saving" : @"Stopped"];
-    if (saving) return;
-    if (bar.setup) [recordPanel orderOut:nil];
-    else SHStopBar(recordPanel);
-    recordPanel = nil;
-    bar = nil;
+    if (!saving) CloseRecordingBar();
+  });
+}
+
+static void RecordingNotice(NSString *session, NSString *message) {
+  ShatterAfter(DISPATCH_TIME_NOW, ^{
+    if (![bar.session isEqual:session]) return;
+    recordPanel.ignoresMouseEvents = YES;
+    [bar finish:message];
+    ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,6*NSEC_PER_SEC), ^{
+      if ([bar.session isEqual:session]) CloseRecordingBar();
+    });
   });
 }
 
@@ -627,33 +648,40 @@ typedef struct {
   int64_t silence;
 } RecordingClock;
 
-static BOOL WritePCM(AVAssetWriterInput *track, RecordingClock *clock, CMSampleBufferRef sample, int offset, int count) {
+static BOOL WritePCM(AVAssetWriterInput *track, RecordingClock *clock, CMSampleBufferRef sample, int offset, int count, int lead) {
+  int frames = count + lead;
   CMTime at = CMTimeMake(clock->next, clock->rate);
   CMSampleBufferRef audio = NULL;
   BOOL ok = NO;
   @try {
-    if (sample && !offset && count == CMSampleBufferGetNumSamples(sample)) {
+    if (sample && !offset && !lead && count == CMSampleBufferGetNumSamples(sample)) {
       CMSampleTimingInfo timing = {CMTimeMake(1,clock->rate),at,kCMTimeInvalid};
       if (CMSampleBufferCreateCopyWithNewTiming(NULL, sample, 1, &timing, &audio)) return NO;
     } else {
-      AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:clock->format frameCapacity:count];
+      AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:clock->format frameCapacity:frames];
       if (!pcm) return NO;
-      pcm.frameLength = count;
+      pcm.frameLength = sample ? count : frames;
       AudioBufferList *list = pcm.mutableAudioBufferList;
-      if (sample) {
-        if (CMSampleBufferCopyPCMDataIntoAudioBufferList(sample,offset,count,list)) return NO;
-      } else {
-        for (UInt32 i = 0; i < list->mNumberBuffers; i++)
-          memset(list->mBuffers[i].mData,0,list->mBuffers[i].mDataByteSize);
+      if (sample && CMSampleBufferCopyPCMDataIntoAudioBufferList(sample,offset,count,list)) return NO;
+      if (lead) {
+        size_t stride = clock->format.streamDescription->mBytesPerFrame;
+        pcm.frameLength = frames;
+        for (UInt32 i = 0; i < list->mNumberBuffers; i++) {
+          uint8_t *data = list->mBuffers[i].mData;
+          if (count) memmove(data + stride*lead,data,stride*count);
+          memset(data,0,stride*lead);
+        }
       }
-      if (CMAudioSampleBufferCreateWithPacketDescriptions(NULL,NULL,false,NULL,NULL,clock->format.formatDescription,count,at,NULL,&audio) ||
-          CMSampleBufferSetDataBufferFromAudioBufferList(audio,NULL,NULL,0,list) || CMSampleBufferSetDataReady(audio)) return NO;
+      if (CMAudioSampleBufferCreateWithPacketDescriptions(NULL,NULL,false,NULL,NULL,clock->format.formatDescription,frames,at,NULL,&audio) ||
+          CMSampleBufferSetDataBufferFromAudioBufferList(audio,NULL,NULL,0,pcm.audioBufferList) || CMSampleBufferSetDataReady(audio)) return NO;
     }
     ok = [track appendSampleBuffer:audio];
     if (ok) {
-      clock->next += count;
-      if (!sample) clock->silence += count;
+      clock->next += frames;
+      clock->silence += lead;
     }
+  } @catch (NSException *exception) {
+    return NO;
   } @finally {
     if (audio) CFRelease(audio);
   }
@@ -663,7 +691,7 @@ static BOOL WritePCM(AVAssetWriterInput *track, RecordingClock *clock, CMSampleB
 static BOOL FillAudio(AVAssetWriterInput *track, RecordingClock *clock, int64_t until) {
   until = MIN(until, clock->next + clock->rate);
   while (clock->next < until && track.readyForMoreMediaData) {
-    if (!WritePCM(track,clock,NULL,0,(int)MIN(8192,until-clock->next))) return NO;
+    if (!WritePCM(track,clock,NULL,0,0,(int)MIN(8192,until-clock->next))) return NO;
   }
   return YES;
 }
@@ -679,6 +707,7 @@ static int64_t SilenceMillis(RecordingClock *clock) {
   CMTime _resumeTime;
   double _started;
   double _nextPermissionCheck;
+  double _nextSpaceCheck;
   double _blockedSince;
   double _limit;
   int _fps;
@@ -1212,12 +1241,15 @@ static ShatterRecording *current;
     [report addEntriesFromDictionary:self.location ?: @{}];
     if (result) [report addEntriesFromDictionary:result];
     else report[@"path"] = self.url.path;
-    if (self.options[@"gif_out"] && [report[@"path"] isEqual:self.url.path]) report[@"format"] = @"mp4";
+    if (self.options[@"gif_out"] && [report[@"path"] isEqual:self.url.path]) {
+      report[@"format"] = @"mp4";
+      report[@"gif_fallback"] = @YES;
+    }
     report[@"state"] = result ? @"saving" : @"failed";
     report[@"temporary"] = self.options[@"temporary"] ?: @NO;
     report[@"preview"] = self.options[@"front"] ?: @NO;
     if (issue || reason || !result) {
-      NSError *problem = RecordProblem(issue ?: reason);
+      NSError *problem = RecordProblem(reason ?: issue);
       NSString *code = [@[@"refused", @"timeout", @"conflict", @"permission", @"not-found"] containsObject:problem.domain] ? problem.domain : @"failed";
       report[result ? @"completion_code" : @"code"] = code;
       report[result ? @"completion_error" : @"error"] = problem.localizedDescription ?: @"Could not finish the recording.";
@@ -1232,7 +1264,7 @@ static ShatterRecording *current;
       current = nil;
       report[@"restart_pending"] = @(self->_restart);
       lastRecording = [report copy];
-      if (!result) FinishBar(self.identifier, NO);
+      if (!result) RecordingNotice(self.identifier, @"Recording failed");
       if (self->_restart && self.options[@"start_request"]) report[@"restart"] = self.options[@"start_request"];
       ShatterEmit(@"record.ended", report);
     });
@@ -1297,6 +1329,25 @@ static ShatterRecording *current;
   if (_writer.file.status == AVAssetWriterStatusFailed) {
     [self end:_writer.file.error];
     return;
+  }
+  if (now >= _nextSpaceCheck) {
+    _nextSpaceCheck = now + 1;
+    struct stat file;
+    struct statfs space;
+    if (lstat(_url.fileSystemRepresentation,&file) || !S_ISREG(file.st_mode) ||
+        statfs(_url.fileSystemRepresentation,&space)) {
+      [self end:ShatterRefusal(@"failed", @"The recording file is no longer available. Check the recording volume.")];
+      return;
+    }
+    uint64_t reserve = 64ULL * 1024 * 1024 + 32ULL * (_frames + _samples/1024);
+    if ((uint64_t)space.f_bavail * space.f_bsize <= reserve) {
+      [self end:ShatterRefusal(@"failed", @"Recording stopped before the disk filled. Free space and check record status.")];
+      return;
+    }
+    if ((uint64_t)file.st_size + reserve >= ShatterMovieByteLimit) {
+      [self end:ShatterRefusal(@"refused", @"Recording stopped near the 32 GiB movie limit.")];
+      return;
+    }
   }
   if (_paused) return;
   if (!CMTIME_IS_VALID(_origin) || (!_audioOnly && _stream && !_latest)) {
@@ -1443,10 +1494,13 @@ static ShatterRecording *current;
   int64_t end = start + CMSampleBufferGetNumSamples(sample);
   if (_limit > 0) end = MIN(end,llround(_limit * clock->rate));
   if (end <= clock->next || start >= end) return;
-  BOOL ok = FillAudio(track,clock,start);
-  if (ok && clock->next >= start && track.readyForMoreMediaData) {
-    int count = (int)(end-clock->next);
-    ok = WritePCM(track,clock,sample,(int)(clock->next-start),count);
+  int64_t earliest = start - MIN(clock->rate/2,32768);
+  BOOL ok = FillAudio(track,clock,earliest);
+  if (ok && clock->next >= earliest && track.readyForMoreMediaData) {
+    int count = (int)(end-MAX(start,clock->next));
+    int lead = (int)MAX(0,start-clock->next);
+    int offset = (int)MAX(0,clock->next-start);
+    ok = WritePCM(track,clock,sample,offset,count,lead);
     if (ok) _samples += count;
   }
   if (!ok) [self end:_writer.file.error ?: ShatterRefusal(@"failed", @"Could not record the audio track.")];
@@ -1548,7 +1602,10 @@ static ShatterRecording *current;
     }
     self->_starting = YES;
     current = self;
-    ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterTrayRecording(self.identifier, 0); });
+    ShatterAfter(DISPATCH_TIME_NOW, ^{
+      if (bar.stopped) CloseRecordingBar();
+      ShatterTrayRecording(self.identifier, 0);
+    });
     if (seconds) reply = [self startCountdown:seconds];
   });
   if (failure) { *error = failure; return nil; }
@@ -1814,7 +1871,14 @@ void ShatterOpenRecord(void) {
   });
   RecordOp(@"record.saved", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (![lastRecording[@"recording"] isEqual:input[@"recording"]]) return @{@"changed":@NO};
-    if ([lastRecording[@"state"] isEqual:@"saving"]) FinishBar(input[@"recording"], NO);
+    if ([lastRecording[@"state"] isEqual:@"saving"]) {
+      if ([input[@"state"] isEqual:@"failed"]) {
+        NSString *message = input[@"capture"] ? @"Recording interrupted" : @"Couldn’t save recording";
+        if (input[@"capture"] && [input[@"format"] isEqual:@"mp4"] && [input[@"gif_fallback"] boolValue])
+          message = @"GIF failed · MP4 kept";
+        RecordingNotice(input[@"recording"], message);
+      } else FinishBar(input[@"recording"], NO);
+    }
     recordTrace = nil;
     NSMutableDictionary *completed = [input mutableCopy];
     [completed removeObjectsForKeys:@[@"event", @"temporary", @"preview", @"completion_code", @"completion_error", @"restart", @"restart_pending"]];

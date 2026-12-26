@@ -482,6 +482,12 @@ pub fn record(request: str) -> str needs { World } {
         if shatter.flag(state, "active") { return state }
         let paths: Vec<str> = []
         let root = "${home()}/run"
+        if shatter.text(state, "recording").is_empty() && (try std.sys.Fs.read_regular_bounded("$root/last-recording-failure.json", 16384)) is .Ok(data) {
+            let receipt = data.to_str() ?? ""
+            if !shatter.text(receipt, "error").is_empty() {
+                state = shatter.put(state, "last_failure", receipt)
+            }
+        }
         for item in std.sys.Fs.list(root) ?? [] {
             let name = item.name
             if !(item.kind is .File) || !name.starts_with("record-") || name.len() <= 11 { continue }
@@ -489,6 +495,7 @@ pub fn record(request: str) -> str needs { World } {
             if shatter.capture_id(name[7..name.len() - 4]) { paths.push("$root/$name") }
         }
         if paths.is_empty() { return state }
+        state = shatter.put_text(state, "warning", "Unfinished recordings remain on disk. Check the files before removing them.")
         return shatter.put(state, "unfinished_files", std.json.encode(paths))
     }
     if op == "record.move" {
@@ -542,7 +549,25 @@ priv fn save_audio(path: str) -> str needs { World } {
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
+priv fn remember_recording(result: str) needs { World } {
+    let path = "${home()}/run/last-recording-failure.json"
+    if shatter.text(result, "state") == "failed" {
+        let receipt = shatter.copy_fields("{}", result, ["recording", "format", "duration", "code", "error", "gif_fallback", "path"])
+        let id = (shatter.field(result, "capture").get("id") ?? .Null).as_str() ?? ""
+        if !id.is_empty() { receipt = shatter.put_text(receipt, "id", id) }
+        std.sys.Fs.write_atomic(path, receipt) ?? ()
+    } else if std.sys.Fs.exists(path) ?? false {
+        std.sys.Fs.write_atomic(path, "{}") ?? ()
+    }
+}
+
+priv fn finish_recording(result: str) -> str needs { World } {
+    remember_recording(result)
+    shatter.native.call("record.saved", result)
+}
+
 pub fn recorded(event: str) needs { World } {
+    if shatter.text(event, "state") == "failed" { remember_recording(event); return }
     if shatter.text(event, "state") != "saving" { return }
     let path = shatter.text(event, "path")
     if shatter.text(event, "format") == "m4a" {
@@ -558,7 +583,7 @@ pub fn recorded(event: str) needs { World } {
             result = shatter.put_text(result, "code", shatter.field(saved, "code").as_str() ?? shatter.text(event, "completion_code"))
             result = shatter.put_text(result, "error", issue)
         }
-        let _ = shatter.native.call("record.saved", result)
+        let _ = finish_recording(result)
         return
     }
     let movie = shatter.text(event, "movie")
@@ -589,7 +614,7 @@ pub fn recorded(event: str) needs { World } {
             if shatter.field(event, "restart").is_object() {
                 let next = begin_recording(shatter.field(event, "restart").encode(), "", result)
                 if shatter.flag(next, "cancelled") {
-                    let _ = shatter.native.call("record.saved", result)
+                    let _ = finish_recording(result)
                     return
                 }
                 if shatter.text(next, "code").is_empty() { return }
@@ -597,7 +622,7 @@ pub fn recorded(event: str) needs { World } {
                 result = shatter.put_text(result, "code", shatter.text(next, "code"))
                 result = shatter.put_text(result, "error", shatter.text(next, "error"))
             }
-            let _ = shatter.native.call("record.saved", result)
+            let _ = finish_recording(result)
             return
         }
         result = shatter.put(result, "capture", capture)
@@ -607,7 +632,7 @@ pub fn recorded(event: str) needs { World } {
         }
         if movie != path { clear_stage(movie) }
     }
-    let saved = shatter.native.call("record.saved", result)
+    let saved = finish_recording(result)
     if shatter.flag(event, "preview") && shatter.flag(saved, "changed") && !shatter.text(capture, "id").is_empty() {
         if shatter.text(result, "state") == "idle" {
             announce_capture(capture, "{}", "")

@@ -1,33 +1,5 @@
 namespace shatter.cli
 
-priv fn effect_input(value: str) -> str needs { World } {
-    if value.trim().starts_with("[") { return value.clone() }
-    if value == "-" {
-        let bytes = std.bytes.Bytes.new()
-        while (std.sys.Stdio.read_in(mut bytes) ?? 0) > 0 {
-            if bytes.len() > 262_144 { return "" }
-        }
-        return bytes.to_str() ?? ""
-    }
-    let path = if value.starts_with("@") { value[1..value.len()].clone() } else { value.clone() }
-    let .Ok(data) = try std.sys.Fs.read_regular_bounded(absolute(path), 262_144) else { return "" }
-    data.to_str() ?? ""
-}
-
-priv fn effect_paths(value: str) -> str needs { std.sys.Env } {
-    let .Ok(items) = try std.json.decode<Vec<std.json.Value>>(value) else { return "" }
-    let next: Vec<std.json.Value> = []
-    for item in items {
-        let path = (item.get("path") ?? .Null).as_str() ?? ""
-        if path.is_empty() { next.push(item.clone()) }
-        else {
-            let updated = shatter.put_text(std.json.encode(item), "path", absolute(path))
-            next.push(shatter.parse_json(updated))
-        }
-    }
-    std.json.encode(next)
-}
-
 priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, allow_effects: bool) -> str needs { World } {
     let req = base.clone()
     let i = start
@@ -37,9 +9,10 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
         match args[i] {
             "--out" if allow_out => { req = shatter.put_text(req, "out", absolute(value)) }
             "--effects" if allow_effects => {
-                let effect = effect_paths(effect_input(value))
-                if effect.is_empty() { return usage("Give --effects a JSON array, a readable JSON file or - for standard input.") }
-                req = shatter.put(req, "effects", effect)
+                let .List { items } = shatter.parse_json(json_input(value, "[", 262_144)) else {
+                    return usage("Give --effects a JSON array, a readable JSON file or - for standard input.")
+                }
+                req = shatter.put(req, "effects", asset_paths(items))
             }
             "--preset" if allow_effects => { req = shatter.put_text(req, "preset", value) }
             _ => return usage("Check the effect options in shatter describe."),

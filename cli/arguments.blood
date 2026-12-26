@@ -31,3 +31,35 @@ priv fn with_source(request: str, value: str) -> str needs { std.sys.Env } {
     if capture_reference(value) { return shatter.put_text(request, "id", value) }
     shatter.put_text(request, "path", absolute(value))
 }
+
+priv fn stdin_text(limit: u64) -> Option<str> needs { std.sys.Stdio } {
+    let bytes = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut bytes) ?? 0) > 0 {
+        if bytes.len() > limit { return .None }
+    }
+    .Some(bytes.to_str() ?? "")
+}
+
+priv fn json_input(value: str, opening: str, limit: u64) -> str needs { World } {
+    if value.trim().starts_with(opening) { return value.clone() }
+    if value == "-" { return stdin_text(limit) ?? "" }
+    let path = if value.starts_with("@") { value[1..value.len()].clone() } else { value.clone() }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded(absolute(path), limit) else { return "" }
+    data.to_str() ?? ""
+}
+
+priv fn object_input(value: str) -> str needs { World } { json_input(value, "{", 8_388_608) }
+
+priv fn asset_paths(items: buf<std.json.Value>) -> str needs { std.sys.Env } {
+    let next: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        let item = items[i]
+        let path = (item.get("path") ?? .Null).as_str() ?? ""
+        if path.is_empty() { next.push(item.clone()) }
+        else {
+            let updated = shatter.put_text(std.json.encode(item), "path", absolute(path))
+            next.push(shatter.parse_json(updated))
+        }
+    }
+    std.json.encode(next)
+}

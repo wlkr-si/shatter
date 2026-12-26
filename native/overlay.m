@@ -1017,6 +1017,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 }
 - (void)rightMouseUp:(NSEvent *)e {
   if ([_frameSource.selection[@"mode"] isEqual:@"ruler"]) [self pointer:e action:@"remove-line"];
+  else if ([_frameSource.selection[@"dragging"] boolValue]) [self sendKey:@"delete" shift:NO];
   else if (_frameSource.afterSelect.length) [self sendKey:@"return" shift:NO];
 }
 - (void)flagsChanged:(NSEvent *)e { [self pointer:e action:@"move"]; }

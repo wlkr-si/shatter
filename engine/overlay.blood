@@ -510,6 +510,8 @@ priv fn act_pick(request: str) -> str needs { World } {
         }
     } else if state.selection.mode != "capture" {
         return shatter.refuse("usage", "Switch back to capture mode to edit the area.")
+    } else if action == "key" && !state.selection.dragging && (key == "delete" || key == "backspace") {
+        return shatter.refuse("usage", "There is no drag to cancel.")
     } else if action == "key" && (key == "geometry" || raw == "cmd+c" && (!state.selection.fixed || state.selection.dragging || mods.shift || !marking)) {
         copy = true
     } else if marking && fit {
@@ -558,7 +560,7 @@ priv fn act_pick(request: str) -> str needs { World } {
             if !problem.is_empty() { return shatter.refuse(if key == "undo" { "conflict" } else { "usage" }, problem) }
         }
     } else { return shatter.refuse("usage", "Choose an action from shatter describe overlay.") }
-    if state.selection.trimmed.valid() && (state.selection.rect != state.selection.trimmed || !state.selection.fixed) {
+    if !state.selection.dragging && state.selection.trimmed.valid() && (state.selection.rect != state.selection.trimmed || !state.selection.fixed) {
         state.selection.untrimmed = shatter.PickBox {}
         state.selection.trimmed = shatter.PickBox {}
     }

@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 640 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 641 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 238 | A useful behavior or option is missing or incomplete. |
+| Gap | 237 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -924,7 +924,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Wheel to size the loupe | Ran | `overlay wheel 3` changed 13 columns to 19 in a file overlay. Hardware input is unverified. |
 | Ctrl to draw over existing shapes | Gap | No matching bindings verified in the selection tool. |
 | Release or Insert to finish | Ran | `overlay up 230 170` after down and move produced 185 × 125. |
-| Right button or Delete during a drag | Gap | Virtual Delete during a drag returned `usage`. Escape canceled the whole overlay. Right-click is wired to confirm in quick-selection mode. |
+| Right button or Delete during a drag | Ran | `overlay key delete` restored the previous area and its redaction. Releasing a canceled quick drag kept the overlay open. Right-click during the drag uses the same action. Physical gestures remain unchecked. |
 | Ctrl-drag reposition | Ran | `overlay key space` during a drag, move and `overlay key space-up` translated a 270 × 270 selection without resizing it. |
 | Shift-drag equal dimensions | Ran | `overlay key square` then dragged a 270 × 270 square on a file. |
 | Alt-drag preset snap | Gap | Use `overlay size saved` to recall fixed dimensions. Option targets a control in the capture overlay. |

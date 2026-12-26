@@ -36,10 +36,10 @@ pub struct PickPoint { pub x: i64, pub y: i64 }
 
 @derive(std.Json)
 pub struct PickArea {
-    pub rect: PickBox
-    pub shape: str
-    pub points: Vec<PickPoint>
-    pub strokes: Vec<PickStroke>
+    pub rect: PickBox = PickBox {}
+    pub shape: str = "rectangle"
+    pub points: Vec<PickPoint> = []
+    pub strokes: Vec<PickStroke> = []
 }
 
 pub fn PickBox.union(a: PickBox, b: PickBox) -> PickBox {
@@ -216,6 +216,7 @@ pub struct Selection {
     pub shape: str = "rectangle"
     pub points: Vec<PickPoint> = []
     pub areas: Vec<PickArea> = []
+    pub before_drag: PickArea = PickArea {}
     pub combine: str = "joined"
     pub size: PickBox = PickBox {}
     pub more: bool = false
@@ -467,6 +468,8 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         }
         return false
     }
+    if action == "down" && !s.dragging && s.fixed { s.before_drag = s.area() }
+    if action == "up" { s.before_drag = PickArea {} }
     if s.shape == "freehand" && !s.moving && (!s.fixed || action == "down" && !s.rect.contains(s.x,s.y)) {
         s.trace(action)
         return false
@@ -527,6 +530,23 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
 pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool {
     let step: i64 = if mods.shift { 10 } else { 1 }
     match key {
+        "backspace" | "delete" => {
+            if !s.dragging { return false }
+            if s.tool == "select" {
+                let prior = s.before_drag.clone()
+                s.rect = prior.rect
+                s.fixed = s.rect.valid()
+                if s.fixed { s.shape = prior.shape }
+                s.points = prior.points
+                s.strokes = prior.strokes
+                s.before_drag = PickArea {}
+            } else { s.draft = PickStroke {} }
+            s.dragging = false
+            s.moving = false
+            s.space = false
+            s.release_tab = false
+            s.release_dragged = false
+        }
         "space" => s.space = true,
         "space-up" => s.space = false,
         "square" | "s" => s.square = !s.square,

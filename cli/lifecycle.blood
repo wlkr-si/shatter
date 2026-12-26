@@ -104,16 +104,8 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
         }
         let plist = agent_plist(label, exe, root, dev)
         if !present || !(std.sys.Fs.lstat(path)?.kind is .File) || shatter.engine.read_json(path)? != plist {
-            try { std.sys.Fs.write_atomic(path, plist)? } catch {
-                std.sys.IoError { kind: .Other { code }, .. } => {
-                    if code != std.os.ENOSPC { fail std.sys.IoError { kind: .Other { code }, path } }
-                    let disabled = "$root/run/disabled.plist"
-                    let saved = std.sys.Fs.read_regular_bounded_nofollow(disabled, 8192) ?? std.bytes.Bytes.new()
-                    if present || (saved.to_str() ?? "") != plist { fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path } }
-                    std.sys.Fs.rename(disabled, path)?
-                }
-                e => fail e,
-            }
+            shatter.engine.startup_space() ?? ()
+            std.sys.Fs.write_atomic(path, plist)?
         }
     }
     if loaded {

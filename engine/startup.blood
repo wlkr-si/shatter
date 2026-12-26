@@ -153,7 +153,7 @@ priv fn sweep_abandoned() needs { World } {
 }
 
 pub fn start_library() -> std.sys.EnvMap needs { World } fails { std.sys.IoError } {
-    startup_space() ?? ()
+    startup_space(true) ?? ()
     let env = launch_environment()?
     library()?
     for name in ["saved", "inbox", "outbox"] { library_dir("${home()}/run/$name")? }

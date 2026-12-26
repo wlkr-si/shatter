@@ -14,6 +14,7 @@ mod video;
 mod words;
 mod workflows;
 
+use library::library_text;
 use motion::Motion;
 use rune::{App, AppHandle, AppSpec, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, col, row};
 use serde_json::{Value, json};
@@ -191,13 +192,15 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     match e.key {
         Key::Command(n @ '1'..='5') => s.go(PAGES[n as usize - '1' as usize]),
         Key::Command('w') => tx.request_user_close(),
+        Key::Command('f') if s.page == "Settings" => tx.focus("settings-search", true),
+        Key::Command('z') if s.page == "Settings" && !tx.text_focused() => s.undo_setting(tx),
         Key::Command('f') if s.page == "Library" => tx.focus("search", true),
         Key::Command('r') => s.go(s.page),
         Key::Escape if s.capture_menu => {
             s.capture_menu = false;
             tx.focus("capture", true);
         }
-        Key::Escape if tools::close_menu(s, tx) => {},
+        Key::Escape if tools::close_menu(s, tx) => {}
         Key::Escape if !s.notice.is_empty() && !(s.page == "Editor" && s.editor.loading()) => s.notice.clear(),
         _ if tx.text_focused() && e.key != Key::Escape => return false,
         _ if s.words.is_some() => return false,
@@ -210,13 +213,37 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+fn page_header(k: Look, title: &str, extra: El) -> El {
+    let title = library_text(title);
+    row()
+        .w_full()
+        .min_h(52.)
+        .gap(12.)
+        .center_y()
+        .justify_between()
+        .child(k.label(&title, k.ink, 21., 600.).role("heading").min_w(0.).truncate_middle().help_when_truncated(title))
+        .child(extra.shrink_by(0.))
+}
+
+fn page_body(key: &str, header: El, body: El) -> El {
+    col().w_full().grow(1.).min_h(0.).child(header).child(ui::scroll(key).mx(-6.).px(6.).pt(10.).pb(32.).child(body))
+}
+
+fn page(k: Look, title: &str, extra: El, body: El) -> El {
+    page_body(&format!("scroll-{}", title.to_lowercase()), page_header(k, title, extra), body)
+}
+
+fn column(width: f32) -> f32 {
+    (width * 0.45).min(360.)
+}
+
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let k = Look::new(cx.system_dark(), cx.system_text_scale(), cx.is_reduced_motion());
     cx.focus_ring(2., 2., k.focus);
     let width = cx.window_width();
-    let stacked = k.scale > 1.35 && width < 450. * k.scale + 100.;
+    let stacked = width < 474. * k.scale + 214.;
     let mut tabs = row().gap(if width < 850. || stacked { 12. } else { 20. }).center_y().role("tablist").label("Shatter");
-    for page in PAGES {
+    for (page, span) in PAGES.into_iter().zip([47., 40., 58., 74., 73.]) {
         let on = s.page == page;
         tabs = tabs.child(
             row()
@@ -227,8 +254,10 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .press_on_return()
                 .a11y_selected(on)
                 .feedback(k)
+                .w(span * k.scale)
+                .justify_start()
                 .h(30_f32.max(18. * k.scale + 4.))
-                .center()
+                .center_y()
                 .radius(4.)
                 .on_press(move |s: &mut Window| s.go(page))
                 .child(k.label(page, if on { k.ink } else { k.soft }, 14., if on { 600. } else { 400. }).a11y_hidden()),
@@ -259,15 +288,27 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             s.library()
         }
     });
+    let leading = if stacked { 24. } else { leading };
     let page = match s.page {
         _ if s.words.is_some() => words::view(s, s.words.as_ref().unwrap(), k, width, editor_height),
-        "Library" => library::view(s, k, width, if stacked { 24. } else { leading }, cx.system_increased_contrast()),
+        "Library" => library::view(s, k, width, leading, cx.system_increased_contrast()),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
         "Editor" => editor::view(s, k, width, editor_height),
-        "Tools" => tools::panel(s, k, width),
-        "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
-        "Uploaders" => uploaders::view(s, k, cx.window_width()),
-        _ => workflows::view(s, k, cx.window_width()),
+        _ => {
+            let span = (width - leading - 24.).min(860.);
+            let mut k = k;
+            if cx.system_increased_contrast() {
+                k.line = k.soft;
+                k.soft = k.ink;
+            }
+            let content = match s.page {
+                "Tools" => tools::panel(s, k, span),
+                "Settings" => settings::view(s, k, span),
+                "Uploaders" => uploaders::view(s, k, span),
+                _ => workflows::view(s, k, span),
+            };
+            col().w_full().min_h(0.).grow(1.).pl(leading).child(col().w(span).grow(1.).min_h(0.).child(content))
+        }
     };
     root = root.child(page.transition_motion(motion::EXIT, motion::EXIT));
     if !s.notice.is_empty() {

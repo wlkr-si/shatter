@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use settings::{chord_text, display, field_box, page, symbols};
+use settings::{chord_text, display, field_box, symbols};
 use std::collections::{BTreeMap, BTreeSet};
 use ui::{control, glyph};
 
@@ -659,7 +659,7 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                         }
                     }
                 };
-                body = body.child(row().w_full().gap(12.).center_y().child(k.label(&title, k.soft, 13., 400.).w(128.)).child(button(
+                body = body.child(row().w_full().gap(12.).center_y().child(k.label(&title, k.soft, 13., 400.).w(w - column(w) - 40.)).child(button(
                     k,
                     &control_key,
                     state,
@@ -691,9 +691,9 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                 let item = s.workflows.draft.as_mut()?.steps.get_mut(i)?;
                 if is_condition { item.conditions.get_mut(&field) } else { item.fields.get_mut(&field) }
             });
-            body = body.child(row().center_y().gap(12.).child(k.label(&title, k.soft, 13., 400.).w(128.).truncate()).child(field_box(
+            body = body.child(row().center_y().gap(12.).child(k.label(&title, k.soft, 13., 400.).w(w - column(w) - 40.).truncate()).child(field_box(
                 k,
-                w - 168.,
+                column(w),
                 text,
             )));
         }
@@ -701,11 +701,11 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
     body
 }
 fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
-    let w = (width - 72.).min(740.);
+    let w = width;
     let title = input(&d.name, k, "workflow-name", "Name").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.name));
     let shortcut =
         input(&d.shortcut, k, "workflow-hotkey", "Shortcut").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.shortcut));
-    let mut body = col().w_full().gap(12.).child(row().gap(12.).child(field_box(k, w - 232., title)).child(field_box(k, 220., shortcut)));
+    let mut body = col().w_full().gap(12.).child(row().gap(12.).child(field_box(k, w - column(w) - 12., title)).child(field_box(k, column(w), shortcut)));
     body = body.child(row().w_full().center_y().justify_between().child(k.label("Steps", k.ink, 16., 600.)).child(button(
         k,
         "add-step",
@@ -787,7 +787,7 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
         }))
         .child(button(k, "workflow-check", "Check", false, |s, tx| s.save_workflow(tx, true)))
         .child(button(k, "workflow-save", "Save", true, |s, tx| s.save_workflow(tx, false)));
-    page(width, k, "Workflow", actions, body)
+    page(k, "Workflow", actions, body)
 }
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let w = &s.workflows;
@@ -867,7 +867,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 review = review.child(k.label("Programs can use Shatter’s screen recording permission.", k.danger, 13., 500.))
             }
             for step in &steps {
-                review = review.child(k.label(&step.to_string(), k.ink, 13., 400.).wrap())
+                review = review.child(k.label(&step.to_string(), k.ink, 13., 400.).wrap_anywhere())
             }
             list = list.child(review.child(
                 row().gap(6.).child(button(k, "cancel-allow", "Cancel", false, |s, _| s.workflows.allow = None)).child(button(
@@ -880,5 +880,5 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             ))
         }
     }
-    page(width, k, "Workflows", header, list)
+    page(k, "Workflows", header, list)
 }

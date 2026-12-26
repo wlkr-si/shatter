@@ -283,8 +283,8 @@ pub(super) fn menu(k: Look, id: &str) -> El {
         )
 }
 
-pub(super) fn protocol(k: Look, p: &Profile) -> El {
-    let mut choice = row().gap(6.).center_y().child(k.label("Connection", k.ink, 14., 400.).w(164. * k.scale.min(1.5)));
+pub(super) fn protocol(k: Look, p: &Profile, leading: f32) -> El {
+    let mut choice = row().gap(6.).center_y().child(k.label("Connection", k.ink, 14., 400.).w(leading - 6.));
     for (kind, label) in [("ftps", "FTPS"), ("ftp", "FTP")] {
         choice = choice.child(
             button(k, &format!("protocol-{kind}"), label, kind == p.kind, move |s, _| {
@@ -317,10 +317,10 @@ pub(super) fn protocol(k: Look, p: &Profile) -> El {
             .fill(if on { k.focus } else { k.soft.alpha(0.5) })
             .child(rune::el().size(16., 16.).radius(8.).fill(if on { k.page } else { rune::Color::WHITE })),
     );
-    let setting = row().center_y().gap(10.).child(k.label(option, k.ink, 14., 400.).w(160. * k.scale.min(1.5)).wrap().shrink_by(0.)).child(toggle);
+    let setting = row().center_y().gap(10.).child(k.label(option, k.ink, 14., 400.).w(leading - 10.).wrap().shrink_by(0.)).child(toggle);
     let mut form = col().gap(10.).child(choice);
     if p.kind == "ftps" {
-        let mut modes = row().gap(6.).center_y().child(k.label("TLS", k.ink, 14., 400.).w(164. * k.scale.min(1.5)));
+        let mut modes = row().gap(6.).center_y().child(k.label("TLS", k.ink, 14., 400.).w(leading - 6.));
         for (mode, title) in [("explicit", "Explicit"), ("implicit", "Implicit")] {
             let on = mode == p.tls_mode();
             modes = modes.child(
@@ -338,20 +338,14 @@ pub(super) fn protocol(k: Look, p: &Profile) -> El {
 }
 
 fn header(b: &Browser, k: Look) -> El {
-    let mut head = row()
-        .w_full()
-        .h(56.)
-        .gap(8.)
-        .center_y()
-        .child(glyph(k, "remote-back", "Back to uploaders", &icons::CHEVRONLEFT, |s, _| s.uploaders.browser = None))
-        .child(k.label(&b.id, k.ink, 22., 600.).min_w(0.).truncate().role("heading"));
+    let mut head = row().center_y().gap(8.).child(button(k, "remote-back", "Back to uploaders", false, |s, _| s.uploaders.browser = None));
     if b.kind == "ftp" {
         head = head.child(rune::icon(&WARNING, 15.).color(k.soft)).child(k.label("FTP is not private", k.soft, 13., 500.).role("status"))
     }
     if b.edit.is_none() && b.preview.is_none() && !b.busy && !b.listing.is_null() {
-        head = head.child(rune::el().grow(1.)).child(button(k, "remote-new", "New folder", false, |s, tx| edit(s, tx, "mkdir", "")))
+        head = head.child(button(k, "remote-new", "New folder", false, |s, tx| edit(s, tx, "mkdir", "")))
     }
-    head
+    page_header(k, &b.id, head)
 }
 
 fn crumbs(b: &Browser, k: Look) -> El {
@@ -492,7 +486,7 @@ fn table(b: &Browser, k: Look) -> El {
 }
 
 pub(super) fn view(b: &Browser, k: Look, width: f32) -> El {
-    let mut body = col().w((width - 72.).min(740.)).gap(12.).child(header(b, k));
+    let mut body = col().w_full().gap(12.);
     if !b.folder.is_empty() {
         body = body.child(crumbs(b, k))
     }
@@ -527,5 +521,5 @@ pub(super) fn view(b: &Browser, k: Look, width: f32) -> El {
             body = body.child(search(b, k)).child(table(b, k))
         }
     }
-    ui::scroll("remote-scroll").w_full().items_center().pb(32.).child(body)
+    page_body("remote-scroll", header(b, k), body)
 }

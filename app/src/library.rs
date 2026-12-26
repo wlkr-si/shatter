@@ -700,7 +700,7 @@ pub(crate) fn display_text(value: &str) -> String {
     safe_text(value, 256)
 }
 
-fn library_text(value: &str) -> String {
+pub(super) fn library_text(value: &str) -> String {
     safe_text(value, 8192)
 }
 
@@ -1213,10 +1213,11 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
     }
     bar
 }
-fn permission(k: Look) -> El {
+fn permission(k: Look, leading: f32) -> El {
     row()
-        .px(24.)
-        .center()
+        .pl(leading)
+        .pr(24.)
+        .center_y()
         .gap(14.)
         .min_h(48.)
         .w_full()
@@ -1274,13 +1275,17 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {
         let mut page = col().w_full().grow(1.);
         if l.denied {
-            page = page.child(permission(k));
+            page = page.child(permission(k, leading));
         }
         let mut body = col().w_full().grow(1.).center().pb(52.).gap(12.).child(k.label("No captures yet", k.ink, 16., 500.));
         if !l.denied && !l.shortcut.is_empty() {
             body = body.child(k.label(&settings::symbols(&l.shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"));
         }
-        return page.child(body.child(viewer::button_open(k, false)));
+        let mut actions = row().center_y().gap(8.);
+        if !l.denied {
+            actions = actions.child(button(k, "empty-capture", "Capture", true, capture::toggle));
+        }
+        return page.child(body.child(actions.child(viewer::button_open(k, false))));
     }
     let input = k
         .input(&l.query, 13.)
@@ -1356,7 +1361,7 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
         page = page.child(header.child(trailing.child(filter).child(search)));
     }
     if l.denied {
-        page = page.child(permission(k))
+        page = page.child(permission(k, leading))
     }
     let inspected = l.position().map(|pos| &l.items[l.visible[pos]]).filter(|item| l.details && item.current());
     let pane = l.picks.len() == 1 && !l.details && l.prefs["library_preview"] == true;

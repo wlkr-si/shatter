@@ -2,7 +2,7 @@ mod remote;
 use super::*;
 use line::{ask, field, rows};
 use rune::{Image, SecretInput, SurfaceFit, secret_input};
-use settings::{field_box, page};
+use settings::field_box;
 use ui::glyph;
 
 pub struct Uploaders {
@@ -206,7 +206,6 @@ impl Window {
 
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let u = &s.uploaders;
-    let w = (width - 72.).min(740.);
     if let Some(browser) = &u.browser {
         return remote::view(browser, k, width);
     }
@@ -229,7 +228,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .w_full()
         .gap(8.)
         .center_y()
-        .child(field_box(k, w - 186., input).grow(1.))
+        .child(field_box(k, 0., input).grow(1.))
         .child(button(k, "choose-uploader", "Choose…", false, |_, tx| {
             tx.open_file(rune::FileDialogOptions::new().filter("Uploader", &["sxcu", "json"]), |s: &mut Window, result, tx| {
                 if let Ok(Some(path)) = result {
@@ -293,7 +292,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                     .center_y()
                     .gap(8.)
                     .w_full()
-                    .child(field_box(k, w - 278., file).grow(1.))
+                    .child(field_box(k, 0., file).grow(1.))
                     .child(button(k, "pick-test", "Choose…", false, |_, tx| {
                         tx.open_file(rune::FileDialogOptions::new(), |s: &mut Window, result, _| {
                             if let Ok(Some(path)) = result
@@ -407,7 +406,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             s.import_profile(tx)
         }
     });
-    let page = page(width, k, "Uploaders", rune::el(), list);
+    let page = page(k, "Uploaders", rune::el(), list);
     if let Some(id) = &u.more { page.child(remote::menu(k, id)) } else { page }
 }
 
@@ -493,10 +492,10 @@ impl Profile {
 }
 fn storage(p: &Profile, k: Look, width: f32) -> El {
     let mut form = col().gap(10.).w_full();
-    let label = |title| k.label(title, k.ink, 14., 400.).w(160. * k.scale.min(1.5)).wrap().shrink_by(0.);
+    let label = |title| k.label(title, k.ink, 14., 400.).w(width - column(width) - 10.).wrap().shrink_by(0.);
     let field = |input| field_box(k, 0., input).min_w(0.).grow(1.);
     if matches!(p.kind, "ftp" | "ftps") {
-        form = form.child(remote::protocol(k, p));
+        form = form.child(remote::protocol(k, p, width - column(width)));
     }
     for (i, (key, title, edit)) in p.fields.iter().enumerate() {
         let input = k
@@ -556,7 +555,7 @@ fn storage(p: &Profile, k: Look, width: f32) -> El {
             )
         },
     ));
-    page(width, k, p.title, actions, form)
+    page(k, p.title, actions, form)
 }
 
 struct Prompt {
@@ -859,10 +858,9 @@ fn draft_view(k: Look, width: f32, name: &TextEdit, source: &TextEdit) -> El {
             Some(source)
         });
     page(
-        width,
         k,
         "SXCU editor",
         actions,
-        col().w_full().gap(12.).child(field_box(k, 280., name)).child(col().w_full().radius(6.).fill(k.mat).px(12.).py(12.).child(code)),
+        col().w_full().gap(12.).child(field_box(k, column(width), name)).child(col().w_full().radius(6.).fill(k.mat).px(12.).py(12.).child(code)),
     )
 }

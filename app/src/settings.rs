@@ -1,13 +1,14 @@
 use super::*;
 use line::{ask, field, rows};
 use rune::el;
-use ui::{control, glyph, scroll};
+use ui::{control, glyph};
 
 #[derive(Default)]
 pub struct Settings {
     fields: Vec<Setting>,
     recording: Option<usize>,
     clash: Option<(usize, String)>,
+    undo: Option<(usize, Value)>,
     choices: Option<usize>,
     workflows: Vec<Value>,
     profiles: Vec<Value>,
@@ -204,25 +205,37 @@ impl Window {
             _ => match special_value(&key, &item.edit.text).or_else(|| serde_json::from_str(&item.edit.text).ok()) {
                 Some(value) => value,
                 None => {
-                    self.fail(format!("Enter a number for {}.", item.title));
+                    self.settings.clash = Some((index, "Enter a number.".into()));
                     return;
                 }
             },
         };
-        tx.blur();
-        self.settings.folder = None;
+        self.write_setting(index, value, tx)
+    }
+
+    pub(super) fn undo_setting(&mut self, tx: &mut Tx) {
+        if let Some((index, previous)) = self.settings.undo.clone() {
+            self.write_setting(index, previous, tx);
+        }
+    }
+
+    fn write_setting(&mut self, index: usize, value: Value, tx: &mut Tx) {
+        let Some(item) = self.settings.fields.get(index) else { return };
+        let key = item.key.clone();
         let requested = key.clone();
         let previous = item.value.clone();
+        let edit = item.edit.text.clone();
+        tx.blur();
+        self.settings.folder = None;
         self.run(
             move || Ok(ask(json!({"ask":"settings.set","key":key,"value":value,"if_value":previous}))),
             move |s, result| {
                 let reply = match result {
                     Ok(v) => v,
-                    Err(why) if requested.starts_with("hotkey_") => {
+                    Err(why) => {
                         s.settings.clash = Some((index, why));
                         return;
                     }
-                    Err(why) => return s.fail(why),
                 };
                 s.settings.clash = None;
                 if let Some(actions) = reply["sound_actions"].as_array() {
@@ -234,22 +247,26 @@ impl Window {
                     if requested.starts_with("hotkey_") && item.value != reply["value"] {
                         item.cleared = (reply["value"] == "").then(|| display(&item.value));
                     }
+                    if item.value != reply["value"] {
+                        s.settings.undo = if s.settings.undo.as_ref().is_some_and(|(i, v)| *i == index && *v == reply["value"]) {
+                            None
+                        } else {
+                            Some((index, item.value.clone()))
+                        };
+                    }
                     item.value = reply["value"].clone();
                     ui::appearance_setting(&requested, &item.value);
-                    item.edit = TextEdit::new(setting_text(&item.key, &item.value));
+                    if item.edit.text == edit {
+                        item.edit = TextEdit::new(setting_text(&item.key, &item.value));
+                    }
                 }
             },
         )
     }
 }
 
-pub fn page(width: f32, k: Look, title: &str, extra: El, body: El) -> El {
-    let w = (width - 72.).min(740.);
-    let header = row().w_full().h(56.).center_y().justify_between().child(k.label(title, k.ink, 22., 600.).role("heading")).child(extra);
-    scroll(&format!("scroll-{}", title.to_lowercase())).w_full().items_center().pb(32.).child(col().w(w).gap(12.).child(header).child(body))
-}
 pub fn field_box(k: Look, w: f32, field: El) -> El {
-    row().w(w).h(k.field_height()).px(10.).center_y().radius(6.).fill(k.mat).border(1., k.line).child(field)
+    field.w(w).min_w(w).h(k.field_height()).px(10.).radius(6.).fill(k.mat).border(1., k.line)
 }
 
 pub fn symbols(chord: &str) -> String {
@@ -432,7 +449,7 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
             .gap(6.)
             .fill(k.mat)
             .justify_between()
-            .child(k.label(shown, k.ink, 13., 500.).truncate().min_w(0.))
+            .child(k.label(&library_text(shown), k.ink, 13., 500.).truncate_middle().min_w(0.).help_when_truncated(library_text(shown)))
             .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
     );
     if !open {
@@ -442,6 +459,9 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
         return choices.child(button(k, "manage-uploaders", "Add uploader…", false, |s, _| s.go("Uploaders")));
     }
     let mut menu = col().w_full().gap(4.).key(format!("options-{key}")).panel(k, 0.5, 0.);
+    if names.len() > 6 {
+        menu = menu.h(204.).scroll(rune::ScrollSpec::default()).scroll_edge_fade(8.);
+    }
     for (name, title) in names {
         let value = name.to_owned();
         menu = menu.child(
@@ -458,7 +478,12 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
             .w_full()
             .justify_start()
             .px(9.)
-            .child(k.label(title, if name == active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate()),
+            .child(
+                k.label(&library_text(title), if name == active { k.focus } else { k.ink }, 13., 500.)
+                    .min_w(0.)
+                    .truncate_middle()
+                    .help_when_truncated(library_text(title)),
+            ),
         )
     }
     choices.child(menu)
@@ -1080,16 +1105,13 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     } else if item.key.starts_with("hotkey_") {
         let armed = s.settings.recording == Some(i);
         let text = if armed { "Press keys…".into() } else { symbols(&display(&item.value)) };
-        if let Some((_, why)) = s.settings.clash.as_ref().filter(|(j, _)| *j == i) {
-            tail = tail.child(k.label(why, k.danger, 12., 500.).key(format!("clash-{}", item.key)).max_w(240.).truncate().help(why.clone()))
-        }
         tail = tail.child(
             control(k, &key, &format!("{}, {text}", item.title), move |s, tx| {
                 tx.blur();
                 s.settings.clash = None;
                 s.settings.recording = if armed { None } else { Some(i) }
             })
-            .w(116. * k.scale.min(1.4))
+            .w(w - 36.)
             .fill(if armed { k.focus.alpha(0.13) } else { k.mat })
             .child(k.label(&text, if armed { k.focus } else { k.ink }, 14., 500.)),
         );
@@ -1136,7 +1158,8 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 .px(10.)
                 .fill(k.mat)
                 .help(path.clone())
-                .child(k.label(short, k.ink, 13., 500.).truncate().min_w(0.))
+                .gap(8.)
+                .child(k.label(&library_text(short), k.ink, 13., 500.).truncate_middle().min_w(0.))
                 .child(k.label("Choose…", k.soft, 12., 400.)),
             )
             .child(glyph(k, "edit-folder", "Enter path", &icons::PENLINE, move |s, tx| {
@@ -1148,7 +1171,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             .input(&item.edit, 13.)
             .key(if item.key.contains("folder") { "folder-path".into() } else { key })
             .label(item.title.clone())
-            .help(item.meaning.clone())
+            .help(if item.edit.text.is_empty() { item.meaning.clone() } else { library_text(&item.edit.text) })
             .w_full()
             .spellcheck(false)
             .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))
@@ -1158,25 +1181,50 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                     s.save_setting(i, tx)
                 }
             });
-        tail = tail.child(field_box(k, if item.kind == "integer" { 100. } else { w }, field))
+        tail = tail.child(field_box(k, w, field))
     }
-    row()
+    let line = row()
         .w_full()
         .min_h(33. + k.space())
         .center_y()
         .justify_between()
         .gap(8.)
         .child(setting_label(k, &item.title).help(item.meaning.clone()))
-        .child(tail)
+        .child(tail.shrink_by(0.));
+    let mut body = col().key(format!("row-{}", item.key)).w_full().child(line);
+    if let Some((_, why)) = s.settings.clash.as_ref().filter(|(j, _)| *j == i) {
+        let message = library_text(why);
+        body = body.child(
+            row()
+                .w_full()
+                .gap(8.)
+                .center_y()
+                .child(k.label(&message, k.danger, 13., 500.).role("status").key(format!("clash-{}", item.key)).min_w(0.).grow(1.).wrap_anywhere())
+                .child(button(k, &format!("revert-{}", item.key), "Revert", false, move |s, _| {
+                    if let Some(item) = s.settings.fields.get_mut(i) {
+                        item.edit = TextEdit::new(setting_text(&item.key, &item.value));
+                    }
+                    s.settings.clash = None;
+                })),
+        );
+    }
+    body
 }
-pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
-    if let Some(panel) = editor::settings_panel(s, k, (width - 72.).min(460.)) {
-        return row().w_full().grow(1.).min_h(0.).justify_center().child(panel);
+pub fn view(s: &Window, k: Look, width: f32) -> El {
+    if let Some(panel) = editor::settings_panel(s, k, width.min(460.)) {
+        return row().w_full().grow(1.).min_h(0.).child(panel);
     }
     let mut list = col().w_full().gap(18. + k.space());
     let sound = s.settings.fields.iter().any(|field| field.key == "sound" && field.value == true);
-    let w = (width * (0.35 + (k.scale - 1.) * 0.08)).min(330.);
+    let w = column(width);
     let query = s.settings.search.text.trim().to_lowercase();
+    let mut header = row().gap(10.).center_y();
+    if let Some((index, _)) = s.settings.undo.as_ref()
+        && let Some(item) = s.settings.fields.get(*index)
+    {
+        header = header.child(button(k, "undo-setting", "Undo", false, Window::undo_setting).help(format!("Undo change to {}  ⌘Z", item.title)));
+    }
+    let mut matches = false;
     let search = field_box(
         k,
         w,
@@ -1185,7 +1233,14 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
             .key("settings-search")
             .label("Search settings")
             .placeholder("Search settings", k.soft)
-            .on_edit(|s: &mut Window| &mut s.settings.search),
+            .spellcheck(false)
+            .on_edit(|s: &mut Window| &mut s.settings.search)
+            .on_input_change(|s: &mut Window, tx| {
+                s.settings.choices = None;
+                s.settings.recording = None;
+                s.settings.selection_key = None;
+                tx.scroll_to_instant("scroll-settings", 0., 0.);
+            }),
     );
     for title in ["After capture", "Selection", "Recording", "Editor", "Words", "Library", "Uploads", "Menu", "Sounds", "Appearance", "Advanced"] {
         let group_matches = title.to_lowercase().contains(&query);
@@ -1202,7 +1257,9 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
         if !show_uploader && fields.peek().is_none() {
             continue;
         }
-        let mut body = col().w_full().gap(3. + k.space() / 2.).child(k.label(title, k.soft, 13., 600.).role("heading").mb(3.));
+        matches = true;
+        let mut body =
+            col().key(format!("group-{title}")).w_full().gap(3. + k.space() / 2.).child(k.label(title, k.soft, 13., 600.).role("heading").mb(3.));
         for (i, item) in fields {
             body = body.child(setting_row(s, k, i, item, w));
         }
@@ -1217,5 +1274,8 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
         }
         list = list.child(body)
     }
-    page(width, k, "Settings", search, list)
+    if !matches {
+        list = list.child(k.label("No matching settings", k.soft, 14., 400.).role("status"));
+    }
+    page(k, "Settings", header.child(search), list)
 }

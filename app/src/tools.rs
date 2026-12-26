@@ -999,7 +999,7 @@ fn metadata_panel(s: &Window, k: Look) -> El {
 
 pub fn panel(s: &Window, k: Look, width: f32) -> El {
     let rail = 142. * k.scale.min(1.35);
-    let panel_width = (width - rail - 78.).min(920.);
+    let panel_width = width - rail - 30.;
     let mut nav = col().w(rail).gap(3.).shrink_by(0.);
     for (i, (id, label)) in SECTIONS.into_iter().enumerate() {
         nav = nav.child(selected(k, &format!("tool-{id}"), label, s.tools.section == i, move |s, tx| select(s, i, tx)).w_full().justify_start());
@@ -1017,19 +1017,15 @@ pub fn panel(s: &Window, k: Look, width: f32) -> El {
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .pt(12.)
-        .px(24.)
-        .gap(14.)
-        .child(
-            row()
-                .center_y()
-                .gap(6.)
-                .child(glyph(k, "tools-back", "Back to Library", &icons::CHEVRONLEFT, |s, tx| {
-                    s.go("Library");
-                    tx.focus_when_shown("library-more", true);
-                }))
-                .child(k.label("Tools", k.ink, 21., 600.).role("heading")),
-        )
+        .gap(10.)
+        .child(page_header(
+            k,
+            "Tools",
+            button(k, "tools-back", "Back to Library", false, |s, tx| {
+                s.go("Library");
+                tx.focus_when_shown("library-more", true);
+            }),
+        ))
         .child(
             row().w_full().grow(1.).min_h(0.).gap(18.).child(nav).child(
                 scroll("tool-content")

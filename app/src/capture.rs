@@ -4,6 +4,15 @@ use rune::{Align, Side};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+pub(super) fn toggle(s: &mut Window, tx: &mut Tx) {
+    s.capture_menu = !s.capture_menu;
+    if s.capture_menu {
+        tools::close_menu(s, tx);
+        tx.focus_when_shown("capture-region", true);
+        s.capture_shortcuts();
+    }
+}
+
 pub fn button_bar(s: &Window, k: Look) -> El {
     if s.library.denied && s.page == "Library" {
         return rune::el();
@@ -13,20 +22,14 @@ pub fn button_bar(s: &Window, k: Look) -> El {
         actions = actions.child(k.label("Working…", k.soft, 12., 400.).role("status").key("working"))
     }
     actions.child(
-        ui::control(k, "capture", "Capture", |s, tx| {
-            s.capture_menu = !s.capture_menu;
-            if s.capture_menu {
-                tx.focus_when_shown("capture-region", true);
-                s.capture_shortcuts();
-            }
-        })
-        .expanded(s.capture_menu)
-        .px(11.)
-        .gap(6.)
-        .fill(k.ink.alpha(0.06))
-        .child(rune::icon(&icons::FOCUS, 15.).color(k.ink))
-        .child(k.label("Capture", k.ink, 13., 500.))
-        .child(rune::icon(&icons::CHEVRONDOWN, 12.).color(k.ink)),
+        ui::control(k, "capture", "Capture", toggle)
+            .expanded(s.capture_menu)
+            .px(11.)
+            .gap(6.)
+            .fill(k.ink.alpha(0.06))
+            .child(rune::icon(&icons::FOCUS, 15.).color(k.ink))
+            .child(k.label("Capture", k.ink, 13., 500.))
+            .child(rune::icon(&icons::CHEVRONDOWN, 12.).color(k.ink)),
     )
 }
 

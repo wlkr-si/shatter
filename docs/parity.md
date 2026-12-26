@@ -1,10 +1,10 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **984 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **986 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 457 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 459 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
 | Gap | 348 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
@@ -623,6 +623,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | GIF contact sheet | Ran | `video frame two.gif --at 0.15 --out frame.png`, `video sheet three.gif --columns 3 --rows 1 --out sheet.png` and `video trim three.gif --out movie.mp4`. |
 | GIF to MP4 | Ran | `video frame two.gif --at 0.15 --out frame.png`, `video sheet three.gif --columns 3 --rows 1 --out sheet.png` and `video trim three.gif --out movie.mp4`. |
 | GIF frame stepping | Ran | `video frame three.gif --index 1 --out second.png` matched the frame at 0.35 seconds exactly. A second sample used a partial update. ImageIO matched the independently composited frame. |
+| Resize after animated crop | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --width 80 --out smaller.gif` yielded 80 × 60, two frames of 350 ms, three plays. Specifying width and height of 140 produced a 140 × 140 canvas. |
+| Fit on a fixed GIF canvas | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --width 80 --out smaller.gif` yielded 80 × 60, two frames of 350 ms, three plays. Specifying width and height of 140 produced a 140 × 140 canvas. |
 | GIF crop | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --out cropped.gif` retained two frames at 350 ms each and 3 plays. |
 | Inclusive frame range | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --out cropped.gif` retained two frames at 350 ms each and 3 plays. |
 | Lossless GIF trim | Gap | The current trim re-encodes GIF frames. |
@@ -1294,7 +1296,7 @@ Ran **312** · Pending **588** · Gap **562** · Access **204** · Windows **80*
 | 39 | Gap | Promote background to layer |
 | 40 | Gap | Drop a layer into trash |
 | 41 | Gap | Paste editable type layers |
-| 42 | Ran | Animated crop via `video trim FILE --crop`. Resizing during trim remains open. |
+| 42 | Ran | Animated crop and resize via `video trim FILE --crop X Y W H --width 80` |
 | 43 | Pending | Export dialog format coverage |
 | 44 | Gap | Open QR links by modifier click |
 | 45 | Pending | Video conversion estimates |

@@ -180,8 +180,16 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
       if (CGRectIsEmpty(crop) || !CGRectContainsRect(CGRectMake(0, 0, gif.width, gif.height), crop))
         return ShatterFail(error, @"usage", @"Choose a crop inside the GIF canvas.");
     }
-    w = CGRectIsEmpty(crop) ? gif.width : crop.size.width;
-    h = CGRectIsEmpty(crop) ? gif.height : crop.size.height;
+    CGFloat sourceWidth = CGRectIsEmpty(crop) ? gif.width : crop.size.width;
+    CGFloat sourceHeight = CGRectIsEmpty(crop) ? gif.height : crop.size.height;
+    if (!w && !h) {
+      w = sourceWidth;
+      h = sourceHeight;
+    } else if (!w) {
+      w = MAX(1, round(h * sourceWidth / sourceHeight));
+    } else if (!h) {
+      h = MAX(1, round(w * sourceHeight / sourceWidth));
+    }
     if ((double)gif.width * gif.height * (stop - first) > 67108864)
       return ShatterFail(error, @"refused", @"Choose a shorter GIF segment.");
   }
@@ -225,7 +233,13 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
           if (!tile) return ShatterFail(error, @"failed", @"Could not crop the GIF frame.");
           frame = tile;
         }
-      } else {
+        if (CGImageGetWidth(frame) != w || CGImageGetHeight(frame) != h) {
+          picture = [CIImage imageWithCGImage:frame];
+          CGImageRelease(frame);
+          frame = NULL;
+        }
+      }
+      if (!frame) {
         CGRect extent = picture.extent;
         if (!(extent.size.width > 0 && extent.size.height > 0)) return ShatterFail(error, @"refused", @"Choose a nonempty picture.");
         double scale = MIN(w / extent.size.width, h / extent.size.height);

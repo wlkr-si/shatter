@@ -65,7 +65,7 @@ On Uploaders, choose Folder or SFTP to add an uploader and test it with a sample
 
 ## Settings worth knowing
 
-The default area shortcut is Command–Shift–2. The default action saves and copies captures, and the preview is on. Change the save folder or shortcuts on Settings. “When I let go” chooses whether a selection takes the picture or stays open. Sound is off by default. Retention limits are off by default; zero means no age or size limit.
+The default area shortcut is Command–Shift–2. While a recording or scroll capture runs, the menu puts its Stop action and elapsed time first. A recording preview shows its length and a Play Video button. If Shatter keeps a capture in the Library but cannot save a copy, choose Open Capture on the preview. The default action saves and copies captures, and the preview is on. Change the save folder or shortcuts on Settings. “When I let go” chooses whether a selection takes the picture or stays open. Sound is off by default. Retention limits are off by default; zero means no age or size limit.
 
 ## For agents
 

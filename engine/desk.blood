@@ -83,6 +83,13 @@ priv fn toast_action(name: str, source: str, request: str) -> str needs { World 
     let id = shatter.text(source, "id")
     let file = shatter.text(source, if shatter.text(source, "file").is_empty() { "path" } else { "file" })
     let front = shatter.flag(request, "front")
+    if name == "play" {
+        if !front { return shatter.refuse("refused", "Use --front to play the video.") }
+        let path = try { visible_path(file, false)? } catch { HeldBack { reply } => return reply }
+        let open = "{\"front\":true,\"path\":${shatter.quote(path)}}"
+        return shatter.native.call("open.path", open)
+    }
+    if name == "open-capture" { return open_capture_editor(id, front) }
     if name == "edit" {
         if id.is_empty() {
             let item = ingest(file, r#"{"source":"import"}"#)
@@ -108,7 +115,9 @@ priv fn show_toast(input: str) -> str needs { World } {
     let staged = file.starts_with("${home()}/run/inbox/transfer-")
     let output_only = !shatter.text(input, "out").is_empty() && !shatter.flag(input, "front")
     if !staged || output_only { return shatter.native.call("toast.show", input) }
-    let source = "${home()}/run/inbox/transfer-toast-${std.sys.Clock.now()}"
+    let ext = output_extension(file)
+    let suffix = if shatter.video_path(file) { ".$ext" } else { "" }
+    let source = "${home()}/run/inbox/transfer-toast-${std.sys.Clock.now()}$suffix"
     try {
         let _ = std.sys.Fs.copy_file_with(file, source, std.sys.CopyOptions { overwrite: .FailIfExists })?
         let data = shatter.put(shatter.put(input, "path", shatter.quote(source)), "ephemeral", "true")
@@ -118,14 +127,69 @@ priv fn show_toast(input: str) -> str needs { World } {
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
+priv fn toast_media(request: str) -> str needs { World } {
+    let path = shatter.text(request, "path")
+    let id = shatter.text(request, "id")
+    let key = if !id.is_empty() { id.clone() }
+        else if path == "latest" || shatter.capture_id(path) { path.clone() }
+        else if path.starts_with("/") { library_owner(std.sys.Fs.resolve(path) ?? path) ?? "" }
+        else { "" }
+    let media = shatter.put(shatter.put(request, "poster", "null"), "duration", "null")
+    let failure = shatter.field(request, "failed_save")
+    if !failure.is_null() && !failure.is_bool() { return shatter.refuse("usage", "Use true or false for failed_save.") }
+    if !key.is_empty() {
+        let item = capture(key)
+        if !shatter.text(item, "error").is_empty() { return item }
+        let id = shatter.text(item, "id")
+        media = shatter.put_text(media, "id", id)
+        if shatter.flag(request, "failed_save") { return shatter.put_text(media, "path", "") }
+        if shatter.text(item, "kind") == "video" {
+            let file = if has_edit("${home()}/captures/$id") { outgoing(id, shatter.put("{}", "dry", "${shatter.flag(request, "dry")}")) } else { item.clone() }
+            if !shatter.text(file, "error").is_empty() { return file }
+            let rendered = shatter.text(file, "path")
+            let source = if rendered.is_empty() { shatter.text(item, "original") } else { rendered.clone() }
+            return shatter.put_text(media, "path", source)
+        }
+    }
+    if shatter.flag(request, "failed_save") { return shatter.refuse("usage", "Choose a capture ID for a failed save preview.") }
+    if shatter.video_path(path) {
+        if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute video path.") }
+        if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this file through the Shatter command.") }
+        return media
+    }
+    picture_request(media)
+}
+
+priv fn preview_capture(request: str) -> str needs { World } {
+    let input = toast_media(request)
+    if !shatter.text(input, "error").is_empty() { return input }
+    let dry = shatter.flag(request, "dry")
+    if shatter.flag(input, "failed_save") {
+        if dry { return r#"{"changed":false,"dry":true}"# }
+        return show_toast(input)
+    }
+    let file = shatter.text(input, "path")
+    let video = shatter.video_path(file)
+    let source = shatter.put_text("{}", "path", file)
+    if video && dry && !shatter.text(input, "id").is_empty() { return r#"{"changed":false,"dry":true}"# }
+    let info = shatter.native.call(if video { "video.info" } else { "image.info" }, source)
+    if !shatter.text(info, "error").is_empty() { return info }
+    if dry { return r#"{"changed":false,"dry":true}"# }
+    if !video { return show_toast(input) }
+    let poster = "${home()}/run/outbox/transfer-toast-${std.sys.Clock.now()}.png"
+    defer { std.sys.Fs.remove(poster) ?? () }
+    let frame = shatter.native.call("video.frame", shatter.put_text(shatter.put(source, "width", "416"), "out", poster))
+    if !shatter.text(frame, "error").is_empty() { return frame }
+    let preview = shatter.put_text(shatter.put(input, "duration", shatter.field(info, "duration").encode()), "poster", poster)
+    show_toast(preview)
+}
+
 pub fn desk(name: str, request: str) -> str needs { World } {
     if name == "keys.list" { return key_status() }
     if name == "keys.set" { return replace_keys(request) }
     if name == "tray.state" || name == "toast.state" { return shatter.native.call(name, "{}") }
-    let input = if name == "toast.show" { picture_request(request) } else { request.clone() }
-    if !shatter.text(input, "error").is_empty() { return input }
-    if name == "toast.open" || name == "toast.show" {
-        let file = shatter.text(input, "path")
+    if name == "toast.open" {
+        let file = shatter.text(request, "path")
         if !file.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path.") }
         let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(file)}}")
         if !shatter.text(info, "error").is_empty() { return info }
@@ -134,9 +198,11 @@ pub fn desk(name: str, request: str) -> str needs { World } {
         if !shatter.text(request, "out").starts_with("/") { return shatter.refuse("usage", "Give an absolute PNG output path.") }
     }
     let action = shatter.text(request, "name")
-    if name == "toast.press" && action != "edit" && action != "copy" && action != "pin" && action != "close" {
-        return shatter.refuse("not-found", "Choose edit, copy, pin or close.")
+    let actions: Vec<str> = ["edit", "copy", "pin", "close", "play", "open-capture"]
+    if name == "toast.press" && !actions.contains(action) {
+        return shatter.refuse("not-found", "Choose a button from toast state.")
     }
+    if name == "toast.show" { return preview_capture(shatter.put(request, "ephemeral", "false")) }
     if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
     match name {
         "keys.press" | "tray.press" => {
@@ -166,8 +232,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             let kind = if name == "tray.press" { "tray" } else { "key" }
             shatter.native.call("desk.press", shatter.put(input, "kind", shatter.quote(kind)))
         }
-        "toast.show" => show_toast(shatter.put(input, "ephemeral", "false")),
-        "tray.shot" | "toast.shot" => shatter.native.call(name, input),
+        "tray.shot" | "toast.shot" => shatter.native.call(name, request),
         "toast.press" => {
             let source = shatter.native.call(name, request)
             if action == "close" || !shatter.text(source, "error").is_empty() { return source }
@@ -182,14 +247,15 @@ pub fn desk(name: str, request: str) -> str needs { World } {
 }
 
 pub fn announce_capture(receipt: str, rect: str, lift: str) needs { World } {
-    if shatter.text(receipt, "id").is_empty() || !shatter.text(receipt, "error").is_empty() { return }
-    play_cue("shutter")
+    let id = shatter.text(receipt, "id")
+    if id.is_empty() { return }
+    let failed_save = shatter.flag(receipt, "save_failed")
+    if !failed_save && !shatter.text(receipt, "error").is_empty() { return }
+    if !failed_save && shatter.text(receipt, "kind") != "video" { play_cue("shutter") }
     if setting_value("toast").as_bool() ?? true {
-        let path = shatter.text(workflow_file(receipt), "path")
-        if path.is_empty() { return }
-        let file = shatter.quote(path)
-        let id = shatter.quote(shatter.text(receipt, "id"))
-        let _ = shatter.native.call("toast.show", "{\"path\":$file,\"id\":$id,\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(lift)}}")
+        let transition = if failed_save { "" } else { lift.clone() }
+        let input = "{\"id\":${shatter.quote(id)},\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(transition)},\"failed_save\":$failed_save}"
+        let _ = preview_capture(input)
     }
 }
 
@@ -216,7 +282,7 @@ priv fn desk_action(input: str) -> str needs { World } {
         return overlay("overlay.open", shatter.put(input, "purpose", shatter.quote(name)))
     }
     if event == "tray" && name == "record-screen" {
-        return record("{\"ask\":\"record.start\",\"controls\":$front}")
+        return record("{\"ask\":\"record.start\",\"controls\":$front,\"front\":$front}")
     }
     if event == "tray" && name == "record-stop" {
         return record(shatter.put_text(shatter.put("{}", "recording", shatter.field(input, "recording").encode()), "ask", "record.stop"))

@@ -236,21 +236,8 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
     if !shatter.text(rendered, "error").is_empty() { return rendered }
     let visible = shatter.field(rendered, "path").encode()
     if !out.is_empty() || save {
-        if out.is_empty() {
-            let folder = capture_folder()
-            if guarded_save(folder) { return save_refusal() }
-            out = capture_destination(folder, id)?
-        }
-        let export = shatter.native.call("image.convert", "{\"path\":$visible,\"out\":${shatter.quote(out)},\"exclusive\":true}")
-        if !shatter.text(export, "error").is_empty() { return export }
-        if out.starts_with("${home()}/run/outbox/transfer-") {
-            result = shatter.put(result, "out", shatter.quote(out))
-            result = shatter.put(result, "format", shatter.field(export, "format").encode())
-        } else {
-            let issue = record_saved(id, out, 0.9, export)
-            if !issue.is_empty() { return issue }
-            result = shatter.put(result, "saved", shatter.quote(out))
-        }
+        let written = try { save_still(id, out, visible, mut result)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        if !shatter.text(written, "error").is_empty() { return shatter.put(written, "save_failed", "true") }
     }
     if copy {
         let board = shatter.quote(shatter.text(request, "pasteboard"))
@@ -258,6 +245,25 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
         if !shatter.text(receipt, "error").is_empty() { return receipt }
     }
     shatter.put(result, "copied", "$copy")
+}
+
+priv fn save_still(id: str, destination: str, visible: str, mut result: str) -> str needs { World } fails { std.sys.IoError } {
+    let out = if destination.is_empty() {
+        let folder = capture_folder()
+        if guarded_save(folder) { return save_refusal() }
+        capture_destination(folder, id)?
+    } else { destination.clone() }
+    let export = shatter.native.call("image.convert", "{\"path\":$visible,\"out\":${shatter.quote(out)},\"exclusive\":true}")
+    if !shatter.text(export, "error").is_empty() { return export }
+    if out.starts_with("${home()}/run/outbox/transfer-") {
+        result = shatter.put(result, "out", shatter.quote(out))
+        result = shatter.put(result, "format", shatter.field(export, "format").encode())
+    } else {
+        let issue = record_saved(id, out, 0.9, export)
+        if !issue.is_empty() { return issue }
+        result = shatter.put(result, "saved", shatter.quote(out))
+    }
+    ""
 }
 
 pub fn capture_still(request: str) -> str needs { World } {

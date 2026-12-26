@@ -45,6 +45,11 @@ pub fn film(request: str) -> str needs { World } {
     let moments: Vec<str> = if overlay { ["capture", "freeze", "drag", "release", "pin", "record"] } else { ["settle", "hover", "press", "drag", "edit", "close", "ignore"] }
     let moment = if shatter.field(request, "moment").is_null() { moments[0].clone() } else { shatter.text(request, "moment") }
     if !moments.contains(moment) { return shatter.refuse("usage", "Choose a moment from ${std.text.join(moments, ", ")}.") }
+    let theme = shatter.field(request, "theme")
+    let look = theme.as_str() ?? ""
+    if !theme.is_null() && (!overlay || moment != "record" || (look != "light" && look != "dark")) {
+        return shatter.refuse("usage", "Use --theme light or dark for the recording control.")
+    }
     let fps = if shatter.field(request, "fps").is_null() { 60 } else { shatter.field(request, "fps").as_u64() ?? 0 }
     if fps != 60 && fps != 120 { return shatter.refuse("usage", "Choose 60 or 120 fps.") }
     let area = shatter.field(request, "area")

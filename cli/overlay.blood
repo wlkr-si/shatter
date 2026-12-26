@@ -115,6 +115,7 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
     while index < args.len() {
         let value = args[index]
         if value == "--hover" && (op == "toast.show" || op == "toast.shot") { request = shatter.put(request, "hover", "true") }
+        else if value == "--failed-save" && op == "toast.show" { request = shatter.put(request, "failed_save", "true") }
         else if value == "--pasteboard" && op == "toast.press" {
             index += 1
             if index == args.len() { return usage("Give --pasteboard a name.") }

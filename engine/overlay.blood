@@ -136,7 +136,8 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str) -> st
         let closed = shatter.native.call("overlay.close", token)
         if !shatter.flag(closed, "changed") { return closed }
         if state.purpose == "record" {
-            return record(shatter.put(shatter.put(rect, "ask", "\"record.start\""), "controls", "${state.front}"))
+            let input = shatter.put(shatter.put(rect, "ask", "\"record.start\""), "controls", "${state.front}")
+            return record(shatter.put(input, "front", "${state.front}"))
         }
         return answer(shatter.put(rect, "ask", "\"scroll.start\""))
     }
@@ -179,12 +180,20 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: s
         } else {
             toast_action(exit, receipt, shatter.put(request, "front", "$front"))
         }
-        if !shatter.text(action, "error").is_empty() { return pick_failure(action, id) }
+        if !shatter.text(action, "error").is_empty() {
+            let failed = pick_failure(action, id)
+            if front && exit == "save" { announce_capture(shatter.put(failed, "save_failed", "true"), rect, "") }
+            return failed
+        }
         receipt = shatter.put(shatter.put(receipt, "action", shatter.quote(exit)), "result", action)
         if exit == "save" { receipt = shatter.put(receipt, "saved", shatter.quote(shatter.text(action, "path"))) }
     } else if front {
         let finished = try { finish_still(receipt, "{}")? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
-        if !shatter.text(finished, "error").is_empty() { return pick_failure(finished, id) }
+        if !shatter.text(finished, "error").is_empty() {
+            let failed = pick_failure(finished, id)
+            announce_capture(failed, rect, "")
+            return failed
+        }
         announce_capture(finished, rect, lift)
         receipt = finished
     }

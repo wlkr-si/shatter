@@ -11,7 +11,7 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "path" | "out" => (value.as_str() ?? "").starts_with("/"),
                 "source" => (value.as_str() ?? "") == "sample" || (value.as_str() ?? "") == "screen",
                 "format" => (value.as_str() ?? "") == "gif" || (value.as_str() ?? "") == "mp4",
-                "pointer" | "clicks" | "controls" | "system_audio" | "microphone" => value.is_bool(),
+                "pointer" | "clicks" | "controls" | "front" | "system_audio" | "microphone" => value.is_bool(),
                 "x" | "y" => value.as_i64().is_some(),
                 "display" | "window" => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 4294967295,
                 "codec" => (value.as_str() ?? "") == "h264" || (value.as_str() ?? "") == "hevc",
@@ -102,7 +102,7 @@ pub fn video(request: str) -> str needs { World } {
 }
 
 priv fn begin_recording(request: str) -> str needs { World } {
-    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "width", "gif_fps", "max_bytes"])
+    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let sample = shatter.text(request, "source") == "sample"
     let sound = shatter.flag(request, "system_audio") || shatter.flag(request, "microphone")
@@ -199,7 +199,14 @@ pub fn recorded(event: str) needs { World } {
         }
         if movie != path { clear_stage(movie) }
     }
-    let _ = shatter.native.call("record.saved", result)
+    let saved = shatter.native.call("record.saved", result)
+    if shatter.flag(event, "preview") && shatter.flag(saved, "changed") && !shatter.text(capture, "id").is_empty() {
+        if shatter.text(result, "state") == "idle" {
+            announce_capture(capture, "{}", "")
+        } else {
+            announce_capture(shatter.put(capture, "save_failed", "true"), "{}", "")
+        }
+    }
 }
 
 priv fn export_recording(request: str, client: i32) -> str needs { World } {

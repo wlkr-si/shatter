@@ -62,6 +62,8 @@ Add `--after-select capture` to `overlay open` to capture a rectangle or highlig
 
 The selection and editor share V for Select, A for Arrow, R for Rectangle, T for Text, M for Highlighter, I for Pixelate and X for Redact. In the selection, ⇧A locks the aspect ratio, ⇧M opens Ruler and ⇧I opens Color Picker.
 
+Use `tray state` to find an active Stop action and elapsed time. Use `toast show VIDEO|ID` to prepare a video preview, or `toast show ID --failed-save` to picture the retained capture’s recovery action with `toast shot PNG`. Use `overlay film FILE --moment record --theme light|dark --out PNG` for recording-control states.
+
 Use `overlay mode ruler` then drag for size, distance and angle in points and pixels. Use `overlay mode picker`, `overlay format oklch` and `overlay pick 40 40 --pasteboard NAME` to copy a frozen pixel. Move without copying with `overlay move X Y`. Read `overlay state` or `overlay shot FILE` and switch back with `overlay mode capture`.
 
 Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down, moves and up. Use `overlay area add` before selecting another area. Choose `overlay combine separate` for individual captures or `joined` for one with transparent gaps. Use `overlay size 320 200` to fix a size, `overlay size save` to remember it and `overlay size saved` to restore it.

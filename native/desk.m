@@ -1,6 +1,7 @@
 #import "bridge.h"
 #import <Carbon/Carbon.h>
 #import "motion.h"
+#import "support.h"
 
 static NSDictionary<NSNumber *, NSString *> *actions;
 static NSDictionary<NSNumber *, NSValue *> *bindings;
@@ -174,6 +175,7 @@ static BOOL SaveDeskPicture(NSString *path, NSSize size, void (^draw)(void), Sha
 }
 
 @interface SHMenuTarget : NSObject <NSMenuDelegate>
+@property NSTimer *clock;
 - (void)choose:(NSMenuItem *)sender;
 @end
 
@@ -218,6 +220,48 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
 @implementation SHMenuTarget
 - (void)menuNeedsUpdate:(NSMenu *)menu {
   FillMenu(menu,TrayItems(),self);
+}
+- (void)menuWillOpen:(NSMenu *)menu {
+  [_clock invalidate];
+  __weak NSMenu *tracked = menu;
+  __weak SHMenuTarget *target = self;
+  _clock = [NSTimer timerWithTimeInterval:.25 repeats:YES block:^(NSTimer *timer) {
+    ShatterCallback(^{
+      NSMenu *current = tracked;
+      SHMenuTarget *owner = target;
+      if (!current || !owner) { [timer invalidate]; return; }
+      NSArray *latest = TrayItems();
+      NSArray *rows = current.itemArray;
+      if (rows.count == latest.count) {
+        BOOL same = YES;
+        for (NSUInteger i = 0; i < rows.count; i++) {
+          NSMenuItem *row = rows[i];
+          NSDictionary *item = latest[i];
+          if (row.separatorItem ? item.count != 0 : ![row.identifier isEqual:item[@"name"]]) {
+            same = NO;
+            break;
+          }
+        }
+        if (same) {
+          for (NSUInteger i = 0; i < rows.count; i++) {
+            NSMenuItem *row = rows[i];
+            NSDictionary *item = latest[i];
+            if (!item[@"elapsed"] || [row.representedObject isEqual:item]) continue;
+            row.title = item[@"title"];
+            row.accessibilityLabel = row.title;
+            row.representedObject = item;
+          }
+          return;
+        }
+      }
+      FillMenu(current,latest,owner);
+    });
+  }];
+  [NSRunLoop.mainRunLoop addTimer:_clock forMode:NSEventTrackingRunLoopMode];
+}
+- (void)menuDidClose:(NSMenu *)menu {
+  [_clock invalidate];
+  _clock = nil;
 }
 - (void)choose:(NSMenuItem *)sender {
   NSMutableDictionary *event = [sender.representedObject mutableCopy];
@@ -293,6 +337,8 @@ static NSArray<NSDictionary *> *ToastButtons(void) {
 @property NSURL *file;
 @property NSString *captureID;
 @property BOOL dragging;
+@property BOOL failedSave;
+@property NSNumber *duration;
 @property BOOL hovered;
 @property BOOL mirrorButtons;
 @property NSArray<NSButton *> *buttons;
@@ -300,6 +346,8 @@ static NSArray<NSDictionary *> *ToastButtons(void) {
 @property NSString *token;
 @property BOOL ephemeral;
 - (void)expireLater;
+- (NSArray<NSDictionary *> *)controls;
+- (NSDictionary *)details;
 @end
 
 static SHToastView *preview;
@@ -336,12 +384,39 @@ static NSImage *ToastIcon(NSDictionary *control) {
 - (NSRect)strip {
   return NSMakeRect(floor((self.bounds.size.width-128)/2),NSMaxY(self.bounds)-32,128,28);
 }
+- (NSArray<NSDictionary *> *)controls {
+  if (_failedSave) return @[@{@"key":@"open-capture",@"title":@"Open Capture"}];
+  if (_duration) return @[@{@"key":@"play",@"title":@"Play Video",@"symbol":@"play.fill"},
+                          @{@"key":@"close",@"title":@"Close",@"symbol":@"xmark"}];
+  return ToastButtons();
+}
+- (NSDictionary *)details {
+  NSMutableDictionary *details = [@{@"kind":_failedSave ? @"failed-save" : _duration ? @"video" : @"picture",
+    @"buttons":[self controls],@"id":_captureID ?: @"",@"file":_file.path ?: @"",@"session":_token ?: @""} mutableCopy];
+  if (_duration) {
+    details[@"duration"] = _duration;
+    details[@"elapsed"] = ShatterElapsed(_duration.unsignedIntegerValue);
+  }
+  if (_failedSave) details[@"message"] = @"Couldn’t save capture.";
+  else details[@"drag"] = @"copy";
+  return details;
+}
+- (NSRect)boundsForControl:(NSString *)key index:(NSUInteger)index {
+  NSRect frame = self.bounds;
+  if (_failedSave) return NSMakeRect(NSMaxX(frame)-106,9,97,28);
+  if (_duration) {
+    if ([key isEqual:@"play"]) return NSMakeRect(NSMidX(frame)-19,NSMidY(frame)-19,38,38);
+    return NSMakeRect(NSMaxX(frame)-29,7,22,22);
+  }
+  NSRect strip = [self strip];
+  return NSMakeRect(NSMinX(strip)+32*index,NSMinY(strip),32,28);
+}
 - (void)loadButtons {
   NSMutableArray *buttons = [NSMutableArray array];
-  NSRect strip = [self strip];
-  for (NSDictionary *control in ToastButtons()) {
-    NSButton *button = [[SHToastButton alloc] initWithFrame:NSMakeRect(NSMinX(strip)+32*buttons.count,NSMinY(strip),32,28)];
-    button.image = ToastIcon(control);
+  for (NSDictionary *control in [self controls]) {
+    NSButton *button = [[SHToastButton alloc] initWithFrame:[self boundsForControl:control[@"key"] index:buttons.count]];
+    if (!_failedSave && !_duration) button.image = ToastIcon(control);
+    else button.title = @"";
     button.imagePosition = NSImageOnly;
     button.target = self;
     button.action = @selector(choose:);
@@ -352,7 +427,7 @@ static NSImage *ToastIcon(NSDictionary *control) {
     button.accessibilityIdentifier = control[@"key"];
     button.accessibilityLabel = control[@"title"];
     button.wantsLayer = YES;
-    button.hidden = YES;
+    button.hidden = !_failedSave && ![control[@"key"] isEqual:@"play"];
     [self addSubview:button];
     [buttons addObject:button];
   }
@@ -363,7 +438,7 @@ static NSImage *ToastIcon(NSDictionary *control) {
 - (void)expireLater {
   NSUInteger expiry = ++self.expiry;
   __weak SHToastView *view = self;
-  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC), ^{
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,(_failedSave ? 8 : 4)*NSEC_PER_SEC), ^{
     SHToastView *current = view;
     if (current && preview == current && toast && expiry == current.expiry && !current.hovered && !current.dragging) CloseToast();
   });
@@ -371,8 +446,9 @@ static NSImage *ToastIcon(NSDictionary *control) {
 - (void)hover:(BOOL)on {
   self.hovered = on;
   for (NSButton *button in self.buttons) {
-    button.hidden = !on;
-    if (on) SHAnimate(button,SHHidden,SHRest);
+    BOOL pinned = _failedSave || [button.identifier isEqual:@"play"];
+    button.hidden = !(on || pinned);
+    if (on && !pinned) SHAnimate(button,SHHidden,SHRest);
   }
   self.needsDisplay = YES;
   if (!on) [self expireLater];
@@ -385,7 +461,7 @@ static NSImage *ToastIcon(NSDictionary *control) {
     if (preview == self) CloseToast();
     return;
   }
-  ShatterEmit(@"toast",@{@"name":name,@"id":_captureID,@"path":_file.path,@"front":@YES,@"session":_token});
+  ShatterEmit(@"toast",@{@"name":name,@"id":_captureID,@"path":_file.path ?: @"",@"front":@YES,@"session":_token});
 }
 - (void)drawRect:(NSRect)dirty {
   NSRect frame = self.bounds;
@@ -395,12 +471,45 @@ static NSImage *ToastIcon(NSDictionary *control) {
     [NSColor.whiteColor setStroke];
     [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,.5,.5) xRadius:8 yRadius:8] stroke];
   }
+  if (_failedSave) {
+    NSRect action = [self boundsForControl:@"open-capture" index:0];
+    [[NSColor colorWithWhite:.17 alpha:1] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:action xRadius:4 yRadius:4] fill];
+    NSDictionary *text = @{NSForegroundColorAttributeName:NSColor.whiteColor,
+      NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]};
+    NSString *title = [self controls].firstObject[@"title"];
+    [title drawAtPoint:NSMakePoint(NSMidX(action)-[title sizeWithAttributes:text].width/2,NSMinY(action)+6) withAttributes:text];
+    NSDictionary *danger = @{NSForegroundColorAttributeName:[NSColor colorWithSRGBRed:1 green:.58 blue:.54 alpha:1],
+      NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]};
+    [@"Couldn’t save capture." drawAtPoint:NSMakePoint(12,15) withAttributes:danger];
+    return;
+  }
   [NSGraphicsContext saveGraphicsState];
   NSRect image = SHFit(_image.size,NSInsetRect(frame,4,4));
   [[NSBezierPath bezierPathWithRoundedRect:image xRadius:4 yRadius:4] addClip];
   [_image drawInRect:image fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
       respectFlipped:YES hints:@{NSImageHintInterpolation:@(NSImageInterpolationHigh)}];
   [NSGraphicsContext restoreGraphicsState];
+  if (_duration) {
+    NSString *length = ShatterElapsed(_duration.unsignedIntegerValue);
+    NSDictionary *type = @{NSForegroundColorAttributeName:NSColor.whiteColor,
+      NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium]};
+    NSRect duration = NSMakeRect(8,NSMaxY(frame)-27,ceil([length sizeWithAttributes:type].width)+12,19);
+    [[NSColor colorWithWhite:.06 alpha:.96] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:duration xRadius:4 yRadius:4] fill];
+    [length drawAtPoint:NSMakePoint(NSMinX(duration)+6,NSMinY(duration)+3) withAttributes:type];
+    for (NSDictionary *control in [self controls]) {
+      BOOL play = [control[@"key"] isEqual:@"play"];
+      if (!play && !self.hovered && !self.mirrorButtons) continue;
+      NSRect button = [self boundsForControl:control[@"key"] index:0];
+      [[NSColor colorWithWhite:.06 alpha:.96] setFill];
+      [[NSBezierPath bezierPathWithOvalInRect:button] fill];
+      NSImage *icon = [ToastIcon(control) imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+      [icon drawInRect:NSMakeRect(NSMidX(button)-icon.size.width/2,NSMidY(button)-icon.size.height/2,icon.size.width,icon.size.height)
+        fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    }
+    return;
+  }
   if (!self.hovered && !self.mirrorButtons) return;
   NSRect strip = [self strip];
   [[NSColor colorWithWhite:0.06 alpha:SHSolid() || SHContrast() ? 1 : .97] setFill];
@@ -421,7 +530,7 @@ static NSImage *ToastIcon(NSDictionary *control) {
   SHAnimate(self,SHRest,SHPressed);
 }
 - (void)mouseDragged:(NSEvent *)e {
-  if (_dragging) return;
+  if (_dragging || !_file) return;
   _dragging = YES;
   SHAnimate(self,SHPressed,SHDragged);
   NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:_file];
@@ -441,14 +550,15 @@ static NSImage *ToastIcon(NSDictionary *control) {
 - (void)mouseUp:(NSEvent *)e {
   if (_dragging) return;
   SHAnimate(self,SHPressed,SHRest);
-  ShatterEmit(@"toast",@{@"name":@"edit",@"id":_captureID,@"path":_file.path,@"front":@YES,@"session":_token});
+  if (_failedSave) return;
+  ShatterEmit(@"toast",@{@"name":_duration ? @"play" : @"edit",@"id":_captureID,@"path":_file.path ?: @"",@"front":@YES,@"session":_token});
 }
 @end
 
 static NSDictionary *ToastState(void) {
-  return @{@"open":(preview ? @YES : @NO),@"visible":@(toast.visible),@"hover":@(preview.hovered),
-           @"id":preview.captureID ?: @"",@"file":preview.file.path ?: @"",
-           @"session":preview.token ?: @"",@"buttons":ToastButtons()};
+  NSMutableDictionary *state = [[preview details] mutableCopy] ?: [@{@"id":@"",@"file":@"",@"session":@"",@"buttons":ToastButtons()} mutableCopy];
+  [state addEntriesFromDictionary:@{@"open":(preview ? @YES : @NO),@"visible":@(toast.visible),@"hover":@(preview.hovered)}];
+  return state;
 }
 
 static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, ShatterError error) {
@@ -491,16 +601,22 @@ void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
 
 static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"];
-  NSImage *image = path.length ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
-  if (!image || image.size.width <= 0 || image.size.height <= 0) {
-    *error = ShatterRefusal(@"not-found",@"Give the path of a readable picture.");
-    return nil;
-  }
-  NSSize size = SHToastSize(image.size);
+  NSString *poster = [input[@"poster"] isKindOfClass:NSString.class] ? input[@"poster"] : nil;
+  BOOL failedSave = [input[@"failed_save"] isEqual:@YES];
+  NSImage *image = nil;
+  if (poster) {
+    NSData *data = [NSData dataWithContentsOfFile:poster];
+    if (data) image = [[NSImage alloc] initWithData:data];
+  } else if (path.length) image = [[NSImage alloc] initWithContentsOfFile:path];
+  if (!failedSave && (!image || image.size.width <= 0 || image.size.height <= 0))
+    return ShatterFail(error,@"not-found",@"Give the path of a readable picture or video.");
+  NSSize size = failedSave ? NSMakeSize(272,46) : SHToastSize(image.size);
   SHToastView *view = [[SHToastView alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
   view.image = image;
+  view.failedSave = failedSave;
+  if (poster && [input[@"duration"] isKindOfClass:NSNumber.class]) view.duration = input[@"duration"];
   view.captureID = input[@"id"] ?: @"";
-  view.file = [NSURL fileURLWithPath:path];
+  if (!failedSave) view.file = [NSURL fileURLWithPath:path];
   NSString *home = NSProcessInfo.processInfo.environment[@"SHATTER_HOME"];
   view.ephemeral = [input[@"ephemeral"] isEqual:@YES] && home.length &&
     [path.stringByDeletingLastPathComponent isEqual:[home stringByAppendingPathComponent:@"run/inbox"]] &&
@@ -530,10 +646,10 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
       }
       NSRect start = NSMakeRect([from[@"x"] doubleValue],[from[@"y"] doubleValue],[from[@"w"] doubleValue],[from[@"h"] doubleValue]);
       start.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(start);
-      NSRect target = SHToastFrame(start,image.size);
+      NSRect target = SHToastPlacement(start,size);
       NSPanel *panel = ToastPanel(view,target);
       toast = panel;
-      if (!NSIsEmptyRect(start)) SHFly(image,start,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
+      if (image && !NSIsEmptyRect(start)) SHFly(image,start,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
       else {
         SHAnimate(view,SHEnter,SHRest);
         [panel orderFrontRegardless];
@@ -541,8 +657,9 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
       [view expireLater];
     }
   }
-  return @{@"changed":@YES,@"open":(preview == view ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),
-    @"file":path,@"path":out ?: @"",@"id":view.captureID,@"buttons":ToastButtons(),@"drag":@"copy"};
+  NSMutableDictionary *result = [[view details] mutableCopy];
+  [result addEntriesFromDictionary:@{@"changed":@YES,@"open":(preview == view ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),@"path":out ?: @""}];
+  return result;
 }
 
 void ShatterOpenDesk(void) {
@@ -614,7 +731,7 @@ void ShatterOpenDesk(void) {
     return @{@"changed":@(match)};
   });
   ShatterRegisterMain(@"toast.edited", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    if (![preview.token isEqual:input[@"session"]] || !toast.visible) return @{@"changed":@NO};
+    if (!preview.image || ![preview.token isEqual:input[@"session"]] || !toast.visible) return @{@"changed":@NO};
     NSImage *picture = preview.image;
     NSRect start = toast.frame;
     NSRect image = NSZeroRect;
@@ -652,7 +769,9 @@ void ShatterOpenDesk(void) {
     }
     NSString *out = input[@"out"];
     if (!ToastShot(preview,out,[input[@"hover"] boolValue] || preview.hovered,error)) return nil;
-    return @{@"path":out,@"changed":@YES,@"buttons":ToastButtons()};
+    NSMutableDictionary *result = [[preview details] mutableCopy];
+    [result addEntriesFromDictionary:@{@"path":out,@"changed":@YES}];
+    return result;
   });
   ShatterRegisterMain(@"toast.press", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if ([input[@"name"] isEqual:@"close"]) return @{@"changed":@(CloseToast()),@"open":@NO};
@@ -660,8 +779,13 @@ void ShatterOpenDesk(void) {
       *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
       return nil;
     }
-    [preview expireLater];
-    return ToastState();
+    for (NSDictionary *control in [preview controls]) {
+      if ([control[@"key"] isEqual:input[@"name"]]) {
+        [preview expireLater];
+        return ToastState();
+      }
+    }
+    return ShatterFail(error,@"not-found",@"Choose a button from toast state.");
   });
   ShatterRegisterMain(@"open.path", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];

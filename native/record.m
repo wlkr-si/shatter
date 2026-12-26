@@ -789,6 +789,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
 @property NSString *session;
 @property NSTextField *time;
 @property NSButton *pauseButton;
+@property NSButton *stopButton;
 @property BOOL paused;
 @property BOOL starting;
 @property BOOL stopped;
@@ -803,6 +804,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   button.accessibilityLabel = label;
   button.accessibilityIdentifier = key;
   button.bordered = NO;
+  button.contentTintColor = NSColor.labelColor;
   button.focusRingType = NSFocusRingTypeNone;
   button.frame = NSMakeRect(x, 6, 32, 32);
   [self addSubview:button];
@@ -821,17 +823,15 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   [self addSubview:_time];
   _pauseButton = [self button:@"record.pause" label:@"Pause" symbol:@"pause.fill" x:122];
   _pauseButton.enabled = NO;
-  [self button:@"record.stop" label:@"Stop" symbol:@"stop.fill" x:160];
+  _stopButton = [self button:@"record.stop" label:@"Stop" symbol:@"stop.fill" x:160];
   return self;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
   [[NSColor.windowBackgroundColor colorWithAlphaComponent:1] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
-  if (SHContrast()) {
-    [NSColor.labelColor setStroke];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:6 yRadius:6] stroke];
-  }
+  [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? 1 : .2] setStroke];
+  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:6 yRadius:6] stroke];
   [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? .8 : .15] setFill];
   NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
   NSRect light = NSMakeRect(13,17,10,10);
@@ -853,6 +853,8 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
 
 - (void)finish {
   _stopped = YES;
+  _pauseButton.enabled = NO;
+  _stopButton.enabled = NO;
   _time.stringValue = @"Stopped";
   self.needsDisplay = YES;
 }
@@ -881,12 +883,16 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
 }
 @end
 
-CGImageRef SHRecordPicture(NSString *state) {
+CGImageRef SHRecordPicture(NSString *state, NSAppearance *appearance) {
   ShatterRecordBar *view = [[ShatterRecordBar alloc] initWithSession:@""];
   if (![state isEqual:@"starting"]) [view showTime:1 paused:[state isEqual:@"paused"]];
   if ([state isEqual:@"stopped"]) [view finish];
-  NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
-  [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+  view.appearance = appearance;
+  __block NSBitmapImageRep *bitmap;
+  [view.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+  }];
   return CGImageRetain(bitmap.CGImage);
 }
 
@@ -1266,6 +1272,7 @@ static ShatterRecording *current;
     if (result) [report addEntriesFromDictionary:result];
     report[@"state"] = result ? @"saving" : @"failed";
     report[@"temporary"] = self.options[@"temporary"] ?: @NO;
+    report[@"preview"] = self.options[@"front"] ?: @NO;
     if (issue || reason || !result) {
       NSError *problem = RecordProblem(issue ?: reason);
       NSString *code = [@[@"refused", @"timeout", @"conflict", @"permission"] containsObject:problem.domain] ? problem.domain : @"failed";
@@ -1565,6 +1572,7 @@ static void OpenRecorder(void) {
     NSMutableDictionary *completed = [input mutableCopy];
     [completed removeObjectForKey:@"event"];
     [completed removeObjectForKey:@"temporary"];
+    [completed removeObjectForKey:@"preview"];
     [completed removeObjectForKey:@"completion_code"];
     [completed removeObjectForKey:@"completion_error"];
     if (completed[@"capture"]) [completed removeObjectForKey:@"movie"];

@@ -193,10 +193,14 @@ static NSRect Corner(NSRect frame, NSSize size) {
 }
 
 NSRect SHToastFrame(NSRect source, NSSize image) {
+  return SHToastPlacement(source,SHToastSize(image));
+}
+
+NSRect SHToastPlacement(NSRect source, NSSize size) {
   NSPoint center = NSIsEmptyRect(source) ? NSEvent.mouseLocation : NSMakePoint(NSMidX(source),NSMidY(source));
   NSScreen *display = NSScreen.screens.firstObject;
   for (NSScreen *screen in NSScreen.screens) if (NSPointInRect(center,screen.frame)) display = screen;
-  return Corner(display.visibleFrame,SHToastSize(image));
+  return Corner(display.visibleFrame,size);
 }
 
 static const double Snap = .020, Across = .145, Drop = .170, Develop = .10;
@@ -422,11 +426,11 @@ static SHScene SelectionScene(NSRect bounds, NSImage *image, NSString *moment, B
   };
 }
 
-static SHScene RecordScene(NSRect bounds, BOOL reduced) {
-  id starting = CFBridgingRelease(SHRecordPicture(@"starting"));
-  id recording = CFBridgingRelease(SHRecordPicture(@"recording"));
-  id paused = CFBridgingRelease(SHRecordPicture(@"paused"));
-  id stopped = CFBridgingRelease(SHRecordPicture(@"stopped"));
+static SHScene RecordScene(NSRect bounds, BOOL reduced, NSAppearance *appearance) {
+  id starting = CFBridgingRelease(SHRecordPicture(@"starting",appearance));
+  id recording = CFBridgingRelease(SHRecordPicture(@"recording",appearance));
+  id paused = CFBridgingRelease(SHRecordPicture(@"paused",appearance));
+  id stopped = CFBridgingRelease(SHRecordPicture(@"stopped",appearance));
   NSRect frame = NSMakeRect(NSMidX(bounds)-100,NSMidY(bounds)-22,200,44);
   if (!starting || !recording || !paused || !stopped) return nil;
   return ^(CGContextRef c, double t) {
@@ -556,19 +560,26 @@ static NSDictionary *Film(NSDictionary *input, ShatterError error) {
   source = [source imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
   id raster = CFBridgingRelease([[CIContext context] createCGImage:source fromRect:source.extent]);
   if (!raster) return ShatterFail(error,@"failed",@"Could not read this picture.");
+  NSString *theme = [input[@"theme"] isKindOfClass:NSString.class] ? input[@"theme"] : nil;
+  if (theme && (!record || ![@[@"light",@"dark"] containsObject:theme]))
+    return ShatterFail(error,@"usage",@"Use a light or dark theme for the recording control.");
+  BOOL dark = [theme isEqual:@"dark"];
   __block SHScene scene;
   __block BOOL reduced;
   BOOL ready = ShatterMain(^{
     reduced = [input[@"reduce_motion"] isEqual:@YES] || SHReduceMotion();
     NSImage *image = [[NSImage alloc] initWithCGImage:(__bridge CGImageRef)raster size:source.extent.size];
-    if (record) scene = RecordScene(bounds,reduced);
-    else if (pin) scene = PinScene(bounds,image,reduced);
+    if (record) {
+      NSAppearance *appearance = theme ? [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] : nil;
+      scene = RecordScene(bounds,reduced,appearance);
+    } else if (pin) scene = PinScene(bounds,image,reduced);
     else if (overlay) scene = SelectionScene(bounds,image,moment,reduced,input[@"area"]);
     else scene = ToastScene(bounds,image,moment,reduced);
   });
   if (!ready || !scene) return ShatterFail(error,@"failed",@"Could not draw the requested controls.");
   SHFrame draw = ^(CGContextRef c, double t) {
-    CGContextSetRGBFillColor(c,.89,.90,.91,1);
+    if (dark) CGContextSetRGBFillColor(c,.12,.12,.13,1);
+    else CGContextSetRGBFillColor(c,.89,.90,.91,1);
     CGContextFillRect(c,bounds);
     return ShatterMain(^{ @autoreleasepool { scene(c,t); } });
   };

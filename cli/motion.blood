@@ -23,9 +23,10 @@ pub fn film_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let value = args[i]
         request = match key {
             "--out" => shatter.put_text(request, "out", absolute(value)),
+            "--theme" => shatter.put_text(request, "theme", value),
             "--moment" => shatter.put_text(request, "moment", value),
             "--fps" => shatter.put(request, "fps", std.json.encode(std.num.parse_u64(value) ?? 0)),
-            _ => return usage("Choose --out, --moment, --fps or --reduce-motion."),
+            _ => return usage("Choose --out, --moment, --fps, --reduce-motion or --theme for the recording control."),
         }
         i += 1
     }

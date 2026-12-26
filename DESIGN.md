@@ -74,7 +74,7 @@ Use the same critically damped spring in the shutter and the window. Divide 9.25
 
 ### On the screen
 
-The selection, its buttons, the preview, pins and the recording control are drawn in `native/` with the system font, so they feel part of the Mac. The selection and the preview stay dark over any picture. The recording control and the menu follow the system appearance.
+The selection, its buttons, the preview, pins and the recording control are drawn in `native/` with the system font, so they feel part of the Mac. The selection and the preview stay dark over any picture. The recording control and the menu follow the system appearance. Give the recording control a visible edge in both appearances.
 
 | Part | Value |
 | --- | --- |
@@ -84,7 +84,11 @@ The selection, its buttons, the preview, pins and the recording control are draw
 | Preview | 8 px corners, a 4 px edge around the picture and four 32 by 28 buttons on hover |
 | Recording control | 200 by 44, 6 px corners, time at 14 pt medium |
 
-Every button without words shows its name on hover, with its key when it has one. Draw the name beside the buttons over a frozen screen, because macOS shows no tooltips there.
+Every button without words shows its name on hover, with its key when it has one. Draw the name beside the buttons over a frozen screen, because macOS shows no tooltips there. Use the editor’s keys for tools shared with the selection.
+
+On a video preview, put Play Video over the center of the picture and the length in the lower-left corner. On a failed save, show one short message and one action that opens the retained capture.
+
+While recording or capturing a scrolling area, put its Stop action and elapsed time first in the menu. Hide the corresponding Start actions until the session ends.
 
 Corners are 3 px for color swatches, 4 px inside a control, 6 px for controls, pictures and plates, and 8 px for menus, notices and the preview.
 

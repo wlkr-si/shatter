@@ -61,10 +61,11 @@ priv fn writer_gone(pid: u64) -> bool needs { std.sys.Process } {
 
 priv fn live_transfer(name: str) -> bool needs { std.sys.Process } {
     let parts = name.split("-")
+    if parts.len() == 4 && parts[1] == "frames" { parts = ["transfer", parts[2].clone(), parts[3].clone()] }
     if parts.len() != 3 || parts[0] != "transfer" { return false }
     let pid = std.num.parse_u64(parts[1]) ?? { return false }
-    let clock = std.num.parse_u64(parts[2]) ?? { return false }
-    name == "transfer-$pid-$clock" && !writer_gone(pid)
+    let _ = std.num.parse_u64(parts[2]) ?? { return false }
+    !writer_gone(pid)
 }
 
 priv fn generated_stamp(stamp: str) -> bool {

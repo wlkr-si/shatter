@@ -516,7 +516,7 @@ priv fn private_block(page: Reading, start: u64, edge: i64, mut result: PrivateS
         let box = line_box(line)
         let gap = std.num.max(last.h, box.h)
         if box.y - last.y - last.h > gap * 2 { break }
-        if (box.x - opening.x).abs() > gap * 2 {
+        if box.x < opening.x - opening.h * 4 || box.x > opening.x + gap * 2 {
             i += 1
             continue
         }

@@ -321,11 +321,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
     look_preview(path, size, answer)
 }
 
-pub fn wait_picture(request: str) -> str needs { World } {
-    wait_picture_client(request, { => false })
-}
-
-pub fn wait_picture_client(request: str, disconnected: || -> bool) -> str needs { World } {
+priv fn wait_picture_client(request: str, disconnected: || -> bool) -> str needs { World } {
     let mode = shatter.wait_kind(request)
     if mode.is_empty() { return shatter.refuse("usage", "Choose one of --until WORDS, --gone WORDS, --change or --still SECONDS.") }
     let issue = look_options_issue(request)

@@ -89,7 +89,7 @@ priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatte
                 continue
             }
             defer { if !status { let _ = active.fetch_sub(1, .SeqCst) } }
-            let reply = if name == "wait" { shatter.engine.wait_picture_client(line, { => peer_closed(fd) }) } else { shatter.engine.answer_client(line, fd.borrow().raw_fd()) }
+            let reply = shatter.engine.answer_client(line, fd.borrow().raw_fd(), { => peer_closed(fd) })
             if status {
                 let count = active.load(.SeqCst)
                 reply = shatter.put(reply, "active_requests", "$count")

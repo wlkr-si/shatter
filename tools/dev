@@ -4,7 +4,7 @@ caller=$PWD
 cd "$(dirname "$0")/.."
 key=$(pwd -P | shasum | cut -c1-12)
 export SHATTER_HOME="${SHATTER_DEV_HOME:-$HOME/.shatter-dev/$key}"
-export SHATTER_DEV=1
+export SHATTER_DEV=1 SHATTER_BUILD=dev
 export SHATTER_LABEL="si.wlkr.shatter.dev.$key"
 bin="$PWD/build/Shatter.app/Contents/MacOS/Shatter"
 case "${1:-status}" in
@@ -13,7 +13,7 @@ case "${1:-status}" in
   up|restart)
     shift
     if [ "${1:-}" = --dry-run ]; then exec "$bin" restart "$@"; fi
-    if [ "${1:-}" = --built ]; then tools/bundle --built; shift; else tools/bundle; fi
+    if [ "${1:-}" = --built ]; then tools/bundle --built >&2; shift; else tools/bundle >&2; fi
     (umask 077; mkdir -p "$SHATTER_HOME")
     exec "$bin" restart --json "$@"
     ;;

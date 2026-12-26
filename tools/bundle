@@ -2,12 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
-if [ "${1:-}" != --built ]; then tools/slot blood build shatter.cli.main --dev -o build/Shatter; fi
+if [ "${1:-}" != --built ]; then
+  if [ "${SHATTER_BUILD:-release}" = dev ]; then
+    tools/slot blood build shatter.cli.main --dev -o build/Shatter
+  else
+    tools/slot blood build shatter.cli.main --opt 3 -o build/Shatter
+  fi
+fi
 app=build/Shatter.app
 id=si.wlkr.shatter
 team=QP9SJRTA44
-identity=$(security find-identity -v -p codesigning | sed -n 's/.*) \([0-9A-F]\{40\}\) "Apple Development: .*/\1/p' | head -1)
-[ -n "$identity" ] || { echo 'No Apple Development identity.' >&2; exit 1; }
+certs=$(mktemp -d build/signing.XXXXXX)
+trap 'rm -rf "$certs"' EXIT
+codesign -d --extract-certificates="$certs/leaf" /Applications/Shatter.app
+identity=$(shasum "$certs/leaf0" | cut -d' ' -f1 | tr 'a-f' 'A-F')
+security find-identity -v -p codesigning | grep -F "$identity" | grep -F 'Apple Development:' >/dev/null || { echo 'The installed Apple Development identity is unavailable.' >&2; exit 1; }
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 build/Shatter "$app/Contents/MacOS/Shatter"
@@ -39,4 +48,4 @@ if [ -x app/bundle ] && [ "${SHATTER_WINDOW:-1}" = 1 ]; then
 fi
 sign "$app" "$id"
 codesign --verify --strict --deep "$app"
-codesign -d -r- "$app"
+codesign -d -r- "$app" >&2

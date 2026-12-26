@@ -71,7 +71,14 @@ priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.Io
         return shatter.refuse("conflict", "Another resident owns this home.")
     }
     if shatter.flag(state, "busy") || shatter.text(state, "code") == "timeout" {
-        return shatter.refuse("busy", "Finish the current Shatter operation first.")
+        let recording = shatter.text(state, "recording")
+        let reason = if shatter.flag(state, "overlay") { "Finish the open overlay or close it with shatter overlay close." }
+            else if shatter.flag(state, "scroll") { "Finish the scroll capture with shatter scroll stop." }
+            else if !recording.is_empty() && recording != "idle" && recording != "failed" { "Recording is $recording. Finish it with shatter record stop." }
+            else if (shatter.field(state, "pins").as_u64() ?? 0) > 0 { "Close the open pins first. See shatter pin list." }
+            else if (shatter.field(state, "timed").get("active") ?? .Null).as_bool() ?? false { "Finish timed capture with shatter capture stop." }
+            else { "A request is still active. Check shatter status before trying again." }
+        return shatter.refuse("busy", reason)
     }
     if !down {
         for dir in [root.clone(), "$root/run", folder.clone()] {

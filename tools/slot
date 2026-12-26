@@ -7,9 +7,10 @@ if [ "$free" -lt 60 ]; then
   echo "Only $free GB free and the floor is 60. Clear build output first." >&2
   exit 75
 fi
+if [ "${SHATTER_SLOT_HELD:-}" = 1 ]; then exec "$@"; fi
 while :; do
   for n in 1 2; do
-    /usr/bin/lockf -s -t 0 -k "$dir/$n" nice -n 10 "$@"
+    /usr/bin/lockf -s -t 0 -k "$dir/$n" nice -n 10 env SHATTER_SLOT_HELD=1 "$@"
     code=$?
     [ "$code" -ne 75 ] && exit "$code"
   done

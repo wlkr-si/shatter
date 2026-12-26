@@ -115,6 +115,7 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     }
     let encoding = if encode { shatter.film_encoding(request,source,ext) } else { "{}" }
     if !shatter.text(encoding,"code").is_empty() { return encoding }
+    if op == "video.convert" && (!audio || plan.volume == 0.0) { encoding = shatter.put_text(encoding,"audio","none") }
     let limit = shatter.field(request,"max_bytes")
     let bytes = limit.as_u64() ?? 0
     let bitrate = shatter.field(request,"bitrate").as_u64() ?? 0
@@ -156,6 +157,9 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     let refused = film_publish(item,stage,out,cached,client)?
     if !refused.is_empty() { return refused }
     let reply = shatter.put_text("{$settings${result[1..]}","path",out)
+    if op == "video.convert" && (shatter.field(result,"audio_tracks").as_u64() ?? 0) == 0 {
+        reply = shatter.put_text(reply,"audio","none")
+    }
     reply = shatter.put_text(reply,"id",item.id)
     reply = shatter.put(reply,"revision","$revision")
     reply = shatter.put(reply,"edited","$edited")

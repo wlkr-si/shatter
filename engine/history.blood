@@ -1,11 +1,8 @@
 namespace shatter.engine
 
 priv fn capture_ids(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let ids: Vec<str> = []
     if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder.clone() } }
-    for item in std.sys.Fs.list(folder)? {
-        if shatter.capture_id(item.name) { ids.push(item.name.clone()) }
-    }
+    let ids = [item.name.clone() for item in std.sys.Fs.list(folder)? if shatter.capture_id(item.name)]
     ids.sort()
     ids.reverse()
     ids
@@ -33,30 +30,25 @@ pub fn capture(id: str) -> str needs { World } {
 }
 
 priv fn records(folder: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let trash = shatter.text(request, "ask") == "trash"
+    let before = shatter.text(request, "before")
     let query = shatter.text(request, "query").trim()
     let limit = shatter.field(request, "limit").as_u64() ?? (setting_value("history_limit").as_u64() ?? 100)
     if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a limit from 1 to 1000.") }
     if !query.is_empty() {
-        if !shatter.text(request, "before").is_empty() { return shatter.refuse("usage", "The cursor is for history list.") }
-        if shatter.text(request, "ask") == "trash" { return shatter.refuse("usage", "Restore a capture before searching its contents.") }
+        if !before.is_empty() { return shatter.refuse("usage", "The cursor is for history list.") }
+        if trash { return shatter.refuse("usage", "Restore a capture before searching its contents.") }
         return search_records(folder, query, limit)
     }
-    let before = shatter.text(request, "before")
-    if !before.is_empty() && (!shatter.capture_id(before) || shatter.text(request, "ask") == "trash") {
+    if !before.is_empty() && (!shatter.capture_id(before) || trash) {
         return shatter.refuse("usage", "Use a capture ID as the history list cursor.")
     }
-    if shatter.text(request, "ask") != "trash" { return search_records(folder, "", limit, .List(before)) }
+    if !trash { return search_records(folder, "", limit, .List(before)) }
     history_page(Catalog { order: capture_ids(folder)? }, folder, limit, "")
 }
 
 priv fn history_position(order: Vec<str>, id: str) -> u64 {
-    let start: u64 = 0
-    let end = order.len()
-    while start < end {
-        let mid = (start + end) / 2
-        if std.Ord.cmp(order[mid], id) is .Greater { start = mid + 1 } else { end = mid }
-    }
-    start
+    order.view_of().partition_point { item => std.Ord.cmp(item, id) is .Greater }
 }
 
 priv fn history_page(cache: Catalog, folder: str, limit: u64, before: str) -> str needs { std.sys.Fs, Search } {
@@ -327,12 +319,7 @@ priv fn copy_links(request: str) -> str needs { World } fails { std.sys.IoError 
     let board = shatter.field(request, "pasteboard")
     if !board.is_null() && (board.as_str() ?? "").trim().is_empty() { return shatter.refuse("usage", "Give a pasteboard name.") }
     let dir = profile_dir()
-    let names: Vec<str> = []
-    for entry in std.sys.Fs.list(dir)? {
-        if entry.kind is .File && entry.name.starts_with("share-") && entry.name.ends_with(".json") { names.push(entry.name.clone()) }
-    }
-    names.sort()
-    names.reverse()
+    let names = receipt_names(dir)?
     let links: Map<str, Vec<str>> = Map.new()
     for name in names {
         let receipt = read_json("$dir/$name") ?? ""

@@ -773,20 +773,27 @@ priv fn share_receipt(item: str) -> str {
     result.finish().encode()
 }
 
+priv fn receipt_file(entry: std.sys.DirEntry) -> bool {
+    entry.kind is .File && entry.name.starts_with("share-") && entry.name.ends_with(".json")
+}
+
+priv fn receipt_names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = [entry.name.clone() for entry in std.sys.Fs.list(dir)? if receipt_file(entry)]
+    names.sort()
+    names.reverse()
+    names
+}
+
 priv fn share_history(request: str) -> str needs { World } fails { std.sys.IoError } {
-    let ids: Vec<str> = []
-    for entry in std.sys.Fs.list(profile_dir())? {
-        if entry.kind is .File && entry.name.starts_with("share-") && entry.name.ends_with(".json") { ids.push(entry.name.clone()) }
-    }
-    ids.sort()
-    ids.reverse()
+    let dir = profile_dir()
+    let names = receipt_names(dir)?
     let items: Vec<std.json.Value> = []
     let limit = shatter.field(request, "limit").as_u64() ?? 100
     if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a history limit from 1 to 1000.") }
     let until = std.sys.Clock.now()+5_000_000_000
     let size: u64 = 0
-    for name in ids {
-        let kept = read_json("${profile_dir()}/$name") catch {
+    for name in names {
+        let kept = read_json("$dir/$name") catch {
             std.sys.IoError { kind: .NotFound, .. } => continue,
             std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
         }

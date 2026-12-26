@@ -596,7 +596,7 @@ priv fn shared_captures() -> str needs { World } fails { std.sys.IoError } {
     let seen: Set<str> = Set.new()
     let dir = profile_dir()
     for entry in std.sys.Fs.list(dir)? {
-        if !(entry.kind is .File) || !entry.name.starts_with("share-") || !entry.name.ends_with(".json") { continue }
+        if !receipt_file(entry) { continue }
         let receipt = read_json("$dir/${entry.name}") ?? ""
         let id = shatter.text(receipt, "capture")
         if shatter.capture_id(id) && !shatter.flag(receipt, "unconfirmed") && !shatter.flag(receipt, "deleted") && seen.insert(id.clone()) { ids.push(id) }

@@ -152,7 +152,7 @@ priv fn remote_rename(job: StoreJob, target: str, until: u64) -> str needs { Wor
     let store = shatter.text(job.spec, "StoreID")
     let shared = ""
     for entry in std.sys.Fs.list(profile_dir())? {
-        if !(entry.kind is .File) || !entry.name.starts_with("share-") || !entry.name.ends_with(".json") { continue }
+        if !receipt_file(entry) { continue }
         let item = read_json("${profile_dir()}/${entry.name}") ?? ""
         if shatter.flag(item, "deleted") || shatter.text(item, "store_id") != store { continue }
         let pending = shatter.text(item,"rename_target")

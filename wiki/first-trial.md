@@ -89,3 +89,17 @@ I wrote these jobs down before opening the implementation. The first pass used t
 | Total | 37 | 32 | Five fewer calls, including one due to timing. |
 
 The five intentional refusals still take one bad call and one corrected call each. Suggestions only use published words from the matching command family. They never run the correction.
+
+### A person's first hour
+
+I used a private development home with no global shortcuts and drew both appearances at 940 × 620. An offscreen-only copy of the window supplied sample replies for access on, access off and the macOS shortcut conflict. The resident's live restriction stayed in place. Those sample replies are absent from the shipped code.
+
+- With no grant, the Library pairs the Screen Recording requirement with **Open System Settings**. Refusing and coming back shows the same thing. The access check cannot tell whether the person has been asked before. With a capture already present, the access notice moves above the grid and the picture remains available. A development restriction offers files without sending anyone to System Settings.
+- The empty Library offers **Capture**. It only shows the area shortcut when keys are registered. A refused ⇧⌘3 left ⇧⌘2 in place. **Change shortcut** returned focus to the recorder.
+- An imported table supplied the first capture. `toast show latest --hover --out FILE` drew Edit, Copy, Pin and Close. The preview stays dark in both themes. A single arrow appeared in the editor and in Layers with Undo available.
+- With a selected capture and no uploader, **Add folder…** leads to a local uploader. A profile file can still be imported. The menu bar's **Share Last Capture…** uses macOS sharing independently.
+- `record setup --sample --no-microphone --no-system-audio` and `record shot FILE --theme THEME` showed Record. A silent generated take showed Pause and Stop. With the window closed, `tray shot FILE` showed **Library** and a separate **Quit Shatter**.
+
+Live checks remain for the first grant, refusal, revocation and return from System Settings, real shortcut registration and collisions, the corner preview, sharing through macOS, recording the screen and reopening the Library from the menu bar. No system dialog or live screen was used.
+
+A clean rebuild repeated the settings check with no simulated replies. I set Capture area to ⇧⌘8, tried the same keys for Capture screen and used Change shortcut to record ⇧⌘9 instead. `keys list` confirmed both and zero global registrations. Switching Theme from dark to light in the window changed the saved setting. I restored both shortcuts and System appearance. At 720 × 500 the empty Uploaders page fit, and pressing Add folder focused Name.

@@ -4,8 +4,6 @@ Capture, read, mark up, compare and share pictures on macOS. Start with the [gui
 
 ```sh
 tools/install
-shatter status --json
-shatter skill
 ```
 
 Read [how Shatter fits together](docs/architecture.md), the [edit format](docs/edit.md) and [ShareX parity](docs/parity.md) for more detail.

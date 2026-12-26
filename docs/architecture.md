@@ -29,7 +29,7 @@ Pause exposes Restart and Move to Trash. Both finish the current writer and publ
 
 ## Requests
 
-The command sends one line of JSON with `ask` and receives one line of JSON. An incomplete line is discarded. The client requires a JSON object reply. `answer_client` in `engine/dispatch.blood` checks library paths with `visible_request` before dispatch, including waits. Edited GIFs first check for a library video to render with its edit plan. `core/protocol.blood` owns JSON field access and refusal codes. `cli/arguments.blood` owns command arguments, including file paths and areas. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
+The command sends one line of JSON with `ask` and receives one line of JSON. An incomplete line is discarded. The client requires a JSON object reply. `answer_client` in `engine/dispatch.blood` checks library paths with `visible_request` before dispatch, including waits. GIF output from an edited library video uses the saved plan before sampling frames. `core/protocol.blood` owns JSON field access and refusal codes. `cli/arguments.blood` owns command arguments, including file paths and areas. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
 
 Replies that can carry words from a screen, file or server begin with `outside`, added by `core/outside.blood` as the reply leaves the socket. The command prints control and bidirectional characters as `\u` escapes through `visible`.
 
@@ -80,7 +80,7 @@ For SXCU uploads, `link_pattern` and `link_replacement` apply to the public rece
 
 An explicit window capture with `--app Shatter` or `--app si.wlkr.shatter` targets this resident’s window helper. `status` shows whether it has a capture target. The general window list and automatic window selection omit Shatter.
 
-A fully covered Rune window can keep presenting its last visible frame to ScreenCaptureKit. `window film ID --duration SEC` checks the installed window ID, takes timestamped frames from the same helper as `window shot`, then encodes them with `video.join`. It stores one silent recording in history. The rate depends on snapshot time, capped at ten per second. A recording lasts up to 30 seconds with at most 256 MiB of temporary pictures.
+A fully covered Rune window can keep presenting its last visible frame to ScreenCaptureKit. `window film ID --duration SEC` checks the installed window ID, takes timestamped frames from the same helper as `window shot`, then encodes them with `video.join`. It stores one silent recording in history. The rate depends on snapshot time. The limit is ten frames per second, 30 seconds and 256 MiB of temporary pictures. The window ID is available only with screen access.
 
 The live overlay freezes a desktop at the highest attached scale. Each panel uses its own display coordinates, and a confirmed selection uses the highest scale touched by its rectangle. A display change cancels the live selection and closes its panels. A failed freeze opens no panels. Area capture, recording and text selection resolve `after_select` when the overlay opens. The engine confirms a new rectangle or highlighted target on pointer-up, with Command and Tab each switching the release action for the current gesture. Command-line overlays opt in with `--after-select`.
 
@@ -145,7 +145,7 @@ Backups include settings, workflows, uploader profiles and effect presets with t
 
 ## After a capture
 
-Every source (hotkey, command, overlay, import, watch folder, recording, scroll) ends in one function in the engine, which stores the capture and then runs a workflow: a list of steps such as save, copy, edit, read text, pin, upload. The default workflow saves and copies.
+Capture sources publish to the same library. A still capture uses the selected after-capture workflow or the save and copy settings, which are on by default. Ordinary file imports and finished recordings go straight to the library. An import can choose a workflow with `--workflow NAME`, and a watched folder runs its configured workflow.
 
 Confirming a marked selection prepares its editable marks, rendered picture and thumbnail in the private import stage before publishing the capture. History, indexing, and after-capture actions see the new capture with its covers already applied. If preparing the edit fails, Shatter leaves the unedited selection in its own Trash and returns its ID for explicit recovery.
 
@@ -153,4 +153,4 @@ Confirming a marked selection prepares its editable marks, rendered picture and 
 
 ## The window
 
-The window is a separate Rune program that talks to `shatter.sock` like any other client and listens on `run/window.sock` for Rune's inspector. `shatter window` and `shatter shot` drive it, as in Body's `cli/window.blood`. Press resolves a label or key in the current tree. Rune locates the visible center of that key or its full path when it handles the click. Playback and other animations can advance between those steps. The editor shows pictures made by `render`, so the screen, the file and the upload are always the same pixels.
+The Rune helper sends requests to `shatter.sock` and exposes its inspector at `run/window.sock`. `shatter window` drives that helper. `shatter shot` starts a separate offscreen helper with a temporary socket in the same private run directory. Both use the same library. Press resolves a label or key in the current tree. Rune locates the visible center of that key or its full path when it handles the click. Playback and other animations can advance between those steps. The editor shows pictures made by `render`, so the screen, the file and the upload are always the same pixels.

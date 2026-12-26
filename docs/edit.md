@@ -64,7 +64,7 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 
 Use `stickers add NAME PATH|ID` to keep an image up to 512 pixels per side in the sticker folder. `stickers list` returns its folder and paths. The editor’s Picture tool shows these stickers after you drag a rectangle. Enter a picture path and use Save sticker to keep it for reuse. A placed sticker becomes an ordinary image mark with its asset copied into the capture.
 
-Arrow, line, rectangle and ellipse accept a string `note`, up to 240 bytes. Notes appear below the image in mark order, with a swatch from the mark, so no note covers the picture. Run `shatter describe edit` for the fields accepted by each mark.
+Arrow, line, rectangle and ellipse accept a string `note`, up to 240 bytes. Notes appear below the image in mark order, with a swatch from the mark, so no note covers the picture. Run `shatter describe edit.add` for the fields accepted by each mark.
 
 Cuts use the original pixel coordinates of the strip, even after other cuts. Overlapping strips are removed once. Cuts apply across all layers and must leave some of the crop visible. Torn and waved cuts draw a seam over the remaining pixels.
 
@@ -97,11 +97,11 @@ Shatter only updates a file whose identity, size, modification time and SHA-256 
 A video uses the same version, marks, IDs, revision and undo history. Times are seconds in the original video. The start is inclusive and the end exclusive. Visual boundaries and edits to the timeline emit a new frame even when the source holds the same picture across the boundary. A visual mark without times lasts for the whole video. Coordinates refer to the upright original pixels before crop and zoom. A solid redact replaces those pixels before any resampling. Pixelation keeps coarse color information. Use redact for secrets.
 
 ```sh
-shatter record start --sample --width 1920 --duration 20 --clicks --no-controls --wait
+shatter record start --sample --width 640 --duration 4 --fps 15 --clicks --no-controls --wait
 shatter video render latest --preset demo --mark '{"kind":"redact","x":48,"y":40,"w":355,"h":115}' --out demo.mp4
 shatter video edit latest add --preset demo --mark '{"kind":"redact","x":48,"y":40,"w":355,"h":115}'
 shatter video edit latest show --json
-shatter video edit latest set m3 --x 720 --from 1.2
+shatter video edit latest set m3 --x 320 --from 1.2
 shatter video edit latest remove m3
 shatter video edit latest undo
 shatter video render latest --max-duration 8 --width 960 --max-bytes 3000000 --out short.mp4
@@ -127,7 +127,7 @@ Use `video.edit` with `id`, `action` and an optional `if_revision`. The actions 
 
 Use `video gif PATH --colors 32 --palette adaptive --dither ordered --out FILE.gif` for a shared palette sampled across the clip. `gray` uses evenly spaced grays. The color limit is 2–256 including room for transparency at 256. Use `--dither none` for flat fills. With no palette options the system encoder chooses colors per frame. The Export GIF bar cycles through automatic color, 128, 64 and 16 colors, 16 grays, and black and white. Dither switches ordered shading on or off. Size estimates use the export settings.
 
-`video gif PATH` on an edited recording in the library rounds timed covers and pixelated areas outward to cover whole GIF frames, including when a short mark falls between samples. Use `--from` and `--to` for a selection in playback seconds. If a timed cover is present, Shatter may reduce the width to fit the byte limit while preserving the sampling rate.
+`video gif PATH` takes a movie file path. With a library video path it uses the saved edit and rounds timed covers and pixelated areas outward to cover whole GIF frames, including when a short mark falls between samples. Use `--from` and `--to` for a selection in playback seconds. If a timed cover is present, Shatter may reduce the width to fit the byte limit while preserving the sampling rate. Use `export ID --out FILE.gif` to export a whole edited recording by ID.
 
 Screen recordings sample pointer positions, button-down changes and the app owning the front window. Fast clicks may coalesce between samples. After 150,000 changes the recording continues and the trace reports `truncated`. The trace stays with the private original and is included only in original backups. Older traces can still be read and may contain window IDs. Existing copies outside the library stay independent of video edits.
 

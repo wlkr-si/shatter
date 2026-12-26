@@ -38,7 +38,7 @@ pub fn dimensions_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 If the reply can carry words from a screen, file or server, add its name to `core/outside.blood`. Read pictures through `ShatterReadImage` or `ShatterPictureFits` and videos through `ShatterReadMovie`. They refuse hostile sizes and videos that point at other files.
 
-5. Prove the command, direct request and refusal on the signed development resident. The sample should give `{"w":1200,"h":800}` by both routes. Omitting the path should return `usage` and exit 2.
+5. Prove the command, direct request and refusal on the signed development resident. Both calls should report the same dimensions as `image info examples/code.png`. Omitting the path should return `usage` and exit 2.
 
 ```sh
 tools/check
@@ -87,8 +87,8 @@ Folder reports refuse the Shatter library and its children as inputs. When a rep
 
 Call `outgoing(id, options)` in the engine. Give it a JSON object such as `{}` for a current render or `{"out":"/absolute/new.png"}` for a file. Check the refusal before using `path`. The same call takes `dry`, `if_revision`, `format` and `quality` for pictures. Videos export to MP4. The video renderer applies saved edits to every frame and checks the revision again before publishing. See [video edits](edit.md#videos).
 
-Use `picture_request(request)` for commands accepting a single picture ID, latest or a caller-selected file. Keep the ID through the last step, including in a drag promise. An absolute path means that exact file, except inside the library. `answer` sends every input path through `visible_request` in `engine/outgoing.blood`. A path or link to a file of an edited capture becomes its current render, and one in the trash is refused. New file fields need a line in `input_key`, and new objects that hold them need one in `input_group`, both in `core/paths.blood`. Never substitute an original, a saved copy, a cached thumbnail or the private search index for a failed render. Use a neutral filename and leave the source title and metadata out of outgoing files.
+Use `picture_request(request)` for commands accepting a single picture ID, latest or a caller-selected file. Keep the ID through the last step, including in a drag promise. An absolute path means that exact file, except inside the library. `answer_client` sends the input fields declared in `core/paths.blood` through `visible_request` in `engine/outgoing.blood`. A path or link to a file of an edited capture becomes its current render, and one in the trash is refused. New file fields need a line in `input_key`, and new objects that hold them need one in `input_group`, both in `core/paths.blood`. Never substitute an original, a saved copy, a cached thumbnail or the private search index for a failed render. Use a neutral filename and leave the source title and metadata out of outgoing files.
 
 Use `run/outbox/transfer-...` for temporary output. Remove the file on return. The next resident start also sweeps that prefix after an interruption.
 
-macOS asks for Screen Recording confirmation when each separate development copy first uses ScreenCaptureKit, so development residents use files and generated frames by default. Start with `SHATTER_LIVE=1 tools/dev up` to opt that development resident in, or use the installed app for live capture.
+Use files and generated frames in development. Use the installed app with approval for live capture. See [the macOS picker note](../wiki/macos-picker-dialog.md) before running a development copy with live access.

@@ -1249,10 +1249,10 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   }
 }
 
-static NSColor *ControlTint(BOOL record) {
+static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
   return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
     BOOL dark = [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua,NSAppearanceNameAqua]] isEqual:NSAppearanceNameDarkAqua];
-    unsigned rgb = record ? (dark ? 0xff938a : 0xb42318) : (dark ? 0x33f282 : 0x087d3d);
+    unsigned rgb = dark ? darkRGB : lightRGB;
     return [NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
   }];
 }
@@ -1278,15 +1278,20 @@ static NSColor *ControlTint(BOOL record) {
 @implementation ShatterRecordBar
 - (NSButton *)button:(NSString *)key label:(NSString *)label symbol:(NSString *)symbol x:(CGFloat)x {
   NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
-  NSButton *button = [NSButton buttonWithImage:image target:self action:@selector(press:)];
+  NSButton *button = [[SHPlateButton alloc] initWithFrame:NSMakeRect(x,6,32,32)];
+  button.image = image;
+  button.imagePosition = NSImageOnly;
+  button.imageHugsTitle = YES;
+  button.target = self;
+  button.action = @selector(press:);
+  button.wantsLayer = YES;
   button.identifier = key;
   button.toolTip = label;
   button.accessibilityLabel = label;
   button.accessibilityIdentifier = key;
   button.bordered = NO;
   button.contentTintColor = NSColor.labelColor;
-  button.focusRingType = NSFocusRingTypeNone;
-  button.frame = NSMakeRect(x, 6, 32, 32);
+  button.focusRingType = NSFocusRingTypeExterior;
   [self addSubview:button];
   return button;
 }
@@ -1315,7 +1320,7 @@ static NSColor *ControlTint(BOOL record) {
   if (width == NSWidth(self.bounds)) return;
   if (self.window) {
     NSRect rect = self.window.frame;
-    rect.origin.x += round((NSWidth(rect)-width)/2);
+    rect.origin.x += round((NSWidth(rect)-width)/(_setup ? 2 : 1));
     rect.size.width = width;
     NSScreen *screen = self.window.screen ?: NSScreen.mainScreen;
     rect.origin.x = MAX(NSMinX(screen.visibleFrame),MIN(rect.origin.x,NSMaxX(screen.visibleFrame)-width));
@@ -1325,10 +1330,12 @@ static NSColor *ControlTint(BOOL record) {
 
 - (void)layoutControls {
   BOOL paused = _paused && !_audio;
-  _time.hidden = !_starting && (!_showTimer || paused);
+  _time.hidden = !_starting && !_showTimer;
   _restartButton.hidden = _discardButton.hidden = !paused;
   CGFloat x = _time.hidden ? 34 : 122;
-  if (paused && !_labels) x = 46;
+  BOOL compact = paused && !_labels && _showTimer;
+  if (compact) x = MAX(64,ceil(_time.intrinsicContentSize.width)+24);
+  _time.frame = compact ? NSMakeRect(20,12,x-21,20) : NSMakeRect(31,12,86,20);
   for (NSButton *button in @[_restartButton,_discardButton,_pauseButton,_stopButton]) {
     if (button.hidden) continue;
     if (_labels) {
@@ -1336,9 +1343,10 @@ static NSColor *ControlTint(BOOL record) {
       button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
       button.title = button == _restartButton ? @"Restart" : button == _discardButton ? @"Trash" : button.accessibilityLabel;
     }
-    CGFloat width = _labels ? ceil(button.intrinsicContentSize.width)+12 : 32;
+    BOOL extra = compact && (button == _restartButton || button == _discardButton);
+    CGFloat width = _labels ? ceil(button.intrinsicContentSize.width)+12 : extra ? 29 : 32;
     button.frame = NSMakeRect(x,6,width,32);
-    x += width+6;
+    x += width+(extra ? 0 : 6);
   }
   [self resizeBar:x+2];
   self.needsDisplay = YES;
@@ -1374,14 +1382,15 @@ static NSColor *ControlTint(BOOL record) {
   for (NSArray *item in buttons) {
     NSString *key = item[0], *symbol = item[2], *title = item[3];
     if (![item[5] boolValue]) continue;
+    if ([key isEqual:@"countdown"] || [key isEqual:@"start"]) x += 8;
     NSButton *button = [self button:[@"record." stringByAppendingString:key] label:item[1] symbol:symbol.length ? symbol : @"circle" x:x];
     button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
     button.title = title;
     if (!symbol.length) button.image = nil;
     button.imagePosition = !symbol.length ? NSNoImage : title.length ? NSImageLeading : NSImageOnly;
-    if ([key isEqual:@"start"]) button.contentTintColor = ControlTint(YES);
+    if ([key isEqual:@"start"]) button.contentTintColor = ControlTint(0xb42318,0xff938a);
     else if ([@[@"system_audio",@"microphone",@"highlight"] containsObject:key]) {
-      button.contentTintColor = [item[4] boolValue] ? ControlTint(NO) : NSColor.secondaryLabelColor;
+      button.contentTintColor = [item[4] boolValue] ? ControlTint(0x087d3d,0x33f282) : ControlTint(0x535353,0xc4c4c4);
       button.accessibilityValue = item[4];
       button.toolTip = [NSString stringWithFormat:@"%@ · %@",item[1],[item[4] boolValue] ? @"On" : @"Off"];
     }
@@ -1396,36 +1405,46 @@ static NSColor *ControlTint(BOOL record) {
 - (void)drawRect:(NSRect)dirtyRect {
   [[NSColor.windowBackgroundColor colorWithAlphaComponent:1] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
-  [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? 1 : .2] setStroke];
+  [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? 1 : .4] setStroke];
   [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:6 yRadius:6] stroke];
   [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? .8 : .15] setFill];
-  if (_setup) return;
-  if (!_time.hidden) NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
+  if (_setup) {
+    for (NSView *control in self.subviews) {
+      if ([control.identifier isEqual:@"record.start"]) {
+        [[((NSButton *)control).contentTintColor colorWithAlphaComponent:.09] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:control.frame xRadius:4 yRadius:4] fill];
+      }
+    }
+    return;
+  }
+  BOOL compact = _paused && !_audio && !_labels && _showTimer;
+  if (!_time.hidden && !_stopped && !compact) NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
   NSRect light = NSMakeRect(13,17,10,10);
   [NSColor.labelColor setFill];
-  if (_stopped) NSRectFill(light);
+  if (_stopped) NSRectFill(NSMakeRect(floor(NSMidX(self.bounds)-36),17,10,10));
   else if (_starting) {
     [NSColor.labelColor setStroke];
     NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:light];
     ring.lineWidth = 2;
     [ring stroke];
   } else if (_paused) {
-    NSRectFill(NSMakeRect(13,17,3,10));
-    NSRectFill(NSMakeRect(20,17,3,10));
+    CGFloat x = compact ? 7 : 13;
+    NSRectFill(NSMakeRect(x,17,3,10));
+    NSRectFill(NSMakeRect(x+6,17,3,10));
   } else {
     [NSColor.systemRedColor setFill];
     [[NSBezierPath bezierPathWithOvalInRect:light] fill];
   }
 }
 
-- (void)finish {
+- (void)finish:(NSString *)message {
   _stopped = YES;
   if (_setup) return;
-  _pauseButton.enabled = NO;
-  _stopButton.enabled = NO;
+  _pauseButton.hidden = _stopButton.hidden = YES;
   _discardButton.hidden = _restartButton.hidden = YES;
-  _time.hidden = NSMinX(_pauseButton.frame) < 115;
-  _time.stringValue = @"Stopped";
+  _time.hidden = NO;
+  _time.frame = NSMakeRect(floor(NSMidX(self.bounds)-20),12,68,20);
+  _time.stringValue = message;
   self.needsDisplay = YES;
 }
 
@@ -1458,7 +1477,8 @@ static NSColor *ControlTint(BOOL record) {
 CGImageRef SHRecordPicture(NSString *state, NSAppearance *appearance) {
   ShatterRecordBar *view = [[ShatterRecordBar alloc] initWithSession:@""];
   if (![state isEqual:@"starting"]) [view showTime:1 paused:[state isEqual:@"paused"]];
-  if ([state isEqual:@"stopped"]) [view finish];
+  if ([state isEqual:@"saving"]) [view finish:@"Saving"];
+  if ([state isEqual:@"stopped"]) [view finish:@"Stopped"];
   view.appearance = appearance;
   __block NSBitmapImageRep *bitmap;
   [view.effectiveAppearance performAsCurrentDrawingAppearance:^{
@@ -1568,7 +1588,7 @@ static void CloseBar(void) {
   ShatterAfter(DISPATCH_TIME_NOW, ^{
     ShatterTrayRecording(nil, 0);
     ShowMoveArea(nil, CGRectZero, CGRectZero);
-    [bar finish];
+    [bar finish:@"Stopped"];
     if (bar.setup) [recordPanel orderOut:nil];
     else SHStopBar(recordPanel);
     recordPanel = nil;
@@ -1593,18 +1613,20 @@ static NSDictionary *BarShot(NSDictionary *input, ShatterError error) {
   NSError *cause = nil;
   if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
   NSMutableArray *keys = [NSMutableArray array];
+  NSMutableArray *disabled = [NSMutableArray array];
   NSMutableDictionary *titles = [NSMutableDictionary dictionary];
   for (NSView *view in [bar.subviews sortedArrayUsingComparator:^NSComparisonResult(NSView *a, NSView *b) {
     return [@(NSMinX(a.frame)) compare:@(NSMinX(b.frame))];
   }]) {
     if (view.hidden || ![view isKindOfClass:NSButton.class]) continue;
     [keys addObject:view.identifier];
+    if (![(NSButton *)view isEnabled]) [disabled addObject:view.identifier];
     titles[view.identifier] = view.toolTip;
   }
   return @{@"changed":@YES,@"path":out.path,@"w":@(bitmap.pixelsWide),@"h":@(bitmap.pixelsHigh),
       @"visible":@(recordPanel.visible),@"x":@(NSMinX(recordPanel.frame)),
       @"y":@(NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(recordPanel.frame)),@"elapsed":bar.setup || bar.time.hidden ? @"" : bar.time.stringValue,
-      @"recording":bar.session,@"keys":keys,@"titles":titles,@"timer":@(bar.showTimer),@"labels":@(bar.labels),
+      @"recording":bar.session,@"keys":keys,@"disabled":disabled,@"titles":titles,@"timer":@(bar.showTimer),@"labels":@(bar.labels),
       @"setup":@(bar.setup),@"hide_desktop_icons":@(bar.hideDesktopIcons),@"plan":bar.plan ?: @{}};
 }
 
@@ -2194,7 +2216,13 @@ static ShatterRecording *current;
   if (!_paused && (!CMTIME_IS_VALID(_movedAt) || _latest)) _pauseTime = HostTime();
   _paused = YES;
   _canShow = NO;
-  CloseBar();
+  if (_discard) CloseBar();
+  else ShatterAfter(DISPATCH_TIME_NOW, ^{
+    ShatterTrayRecording(nil,0);
+    ShowMoveArea(nil,CGRectZero,CGRectZero);
+    if (![bar.session isEqual:self.identifier]) return;
+    [bar finish:@"Saving"];
+  });
   double duration = [self elapsed];
   _movedAt = kCMTimeInvalid;
   if (_timer) {
@@ -2258,6 +2286,7 @@ static ShatterRecording *current;
       current = nil;
       report[@"restart_pending"] = @(self->_restart);
       lastRecording = [report copy];
+      if (!result && !self->_discard) CloseBar();
       if (self->_restart && self.options[@"start_request"]) report[@"restart"] = self.options[@"start_request"];
       ShatterEmit(@"record.ended", report);
     });
@@ -2809,6 +2838,7 @@ static void OpenRecorder(void) {
   });
   RecordOp(@"record.saved", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (![lastRecording[@"recording"] isEqual:input[@"recording"]]) return @{@"changed":@NO};
+    if ([lastRecording[@"state"] isEqual:@"saving"] && ![lastRecording[@"discard"] boolValue]) CloseBar();
     recordTrace = nil;
     NSMutableDictionary *completed = [input mutableCopy];
     [completed removeObjectForKey:@"event"];

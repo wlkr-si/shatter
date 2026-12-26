@@ -541,11 +541,12 @@ static SHScene RecordScene(NSRect bounds, BOOL reduced, NSAppearance *appearance
   id starting = CFBridgingRelease(SHRecordPicture(@"starting",appearance));
   id recording = CFBridgingRelease(SHRecordPicture(@"recording",appearance));
   id paused = CFBridgingRelease(SHRecordPicture(@"paused",appearance));
+  id saving = CFBridgingRelease(SHRecordPicture(@"saving",appearance));
   id stopped = CFBridgingRelease(SHRecordPicture(@"stopped",appearance));
   NSRect frame = NSMakeRect(NSMidX(bounds)-100,NSMidY(bounds)-22,200,44);
-  if (!starting || !recording || !paused || !stopped) return nil;
+  if (!starting || !recording || !paused || !saving || !stopped) return nil;
   return ^(CGContextRef c, double t) {
-    id image = t < .2 ? starting : t < .45 ? recording : t < .65 ? paused : t < .85 ? recording : stopped;
+    id image = t < .2 ? starting : t < .45 ? recording : t < .65 ? paused : t < .75 ? recording : t < .85 ? saving : stopped;
     Pose pose = t < .85 ? Tween(SHEnter,SHRest,t,reduced) : Tween(SHRest,SHExit,t-.85-StopHold,reduced);
     Place(c,image,frame,pose);
   };

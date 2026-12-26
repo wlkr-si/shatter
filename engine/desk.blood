@@ -17,7 +17,7 @@ priv fn base_keys(stored: std.json.Value) -> str {
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
     let available = shatter.commands()
-    for name in ["region", "screen", "last", "", "record", "record-screen", "record-stop", "text", "scroll", "scroll-stop", "", "edit-last", "share-last", "library", "settings"] {
+    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "text", "scroll", "", "edit-last", "share-last", "library", "settings"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
@@ -42,6 +42,9 @@ priv fn menu_for(table: str) -> str needs { World } {
         item.push("name", .Str { value: name.clone() })
         item.push("title", .Str { value: title })
         item.push("key", .Str { value: shatter.text(table, name) })
+        if name == "record" || name.starts_with("record-") { item.push("activity", .Str { value: "recording" }) }
+        if name == "scroll" || name == "scroll-stop" { item.push("activity", .Str { value: "session" }) }
+        if name.ends_with("-stop") { item.push("stop", .Bool { value: true }) }
         rows.push(item.finish())
     }
     shatter.native.call("tray.set", "{\"items\":${std.json.encode(rows)},\"visible\":${!dev()}}")
@@ -138,11 +141,18 @@ pub fn desk(name: str, request: str) -> str needs { World } {
     match name {
         "keys.press" | "tray.press" => {
             let action = shatter.text(request, "name")
+            let input = request.clone()
             if name == "tray.press" {
                 let tray = shatter.native.call("tray.state", "{}")
                 let items = std.json.decode<Vec<std.json.Value>>(std.json.encode(shatter.field(tray, "items"))) ?? []
-                if action.is_empty() || !items.any({ row => (row.get("name") ?? .Null).as_str() == .Some(action.clone()) }) {
-                    return shatter.refuse("not-found", "Choose an item from tray state.")
+                let item = std.json.Value.Null
+                for row in items {
+                    if (row.get("name") ?? .Null).as_str() == .Some(action.clone()) { item = row.clone(); break }
+                }
+                if action.is_empty() || item.is_null() { return shatter.refuse("not-found", "Choose an item from tray state.") }
+                for key in ["recording", "session"] {
+                    let value = item.get(key) ?? .Null
+                    if !value.is_null() { input = shatter.put(input, key, value.encode()) }
                 }
             } else if !shatter.field(configured_keys(stored_settings() ?? .Null), action).is_str() {
                 return shatter.refuse("not-found", "Choose an action from keys list.")
@@ -154,7 +164,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             }
             if !shatter.text(request, "path").is_empty() { return desk_action(request) }
             let kind = if name == "tray.press" { "tray" } else { "key" }
-            shatter.native.call("desk.press", shatter.put(request, "kind", shatter.quote(kind)))
+            shatter.native.call("desk.press", shatter.put(input, "kind", shatter.quote(kind)))
         }
         "toast.show" => show_toast(shatter.put(input, "ephemeral", "false")),
         "tray.shot" | "toast.shot" => shatter.native.call(name, input),
@@ -208,8 +218,12 @@ priv fn desk_action(input: str) -> str needs { World } {
     if event == "tray" && name == "record-screen" {
         return record("{\"ask\":\"record.start\",\"controls\":$front}")
     }
-    if event == "tray" && name == "record-stop" { return record(r#"{"ask":"record.stop"}"#) }
-    if event == "tray" && name == "scroll-stop" { return answer(r#"{"ask":"scroll.stop"}"#) }
+    if event == "tray" && name == "record-stop" {
+        return record(shatter.put_text(shatter.put("{}", "recording", shatter.field(input, "recording").encode()), "ask", "record.stop"))
+    }
+    if event == "tray" && name == "scroll-stop" {
+        return answer(shatter.put_text(shatter.put("{}", "session", shatter.field(input, "session").encode()), "ask", "scroll.stop"))
+    }
     if event == "tray" && name == "share-last" {
         return system_request("{\"ask\":\"system.share\",\"id\":\"latest\",\"front\":$front}")
     }

@@ -296,7 +296,7 @@ priv fn act_pick(request: str) -> str needs { World } {
     let marking = state.purpose == "" || state.purpose == "region"
     let raw = shatter.text(request, action)
     let shape = action == "key" && (!state.selection.fixed || state.selection.more)
-    let key = shatter.pick_key(std.text.ascii_lower_str(raw), action == "key" && mods.shift, shape)
+    let key = shatter.pick_key(std.text.ascii_lower_str(raw), if action == "key" { mods } else { shatter.PickModifiers {} }, shape)
     let formats: Vec<str> = ["hex", "rgb", "hsl", "oklch"]
     let area_actions: Vec<str> = ["rectangle", "ellipse", "freehand", "joined", "separate", "add", "remove-area", "more"]
     let sizes: Vec<str> = ["lock", "save-size", "saved", "off"]

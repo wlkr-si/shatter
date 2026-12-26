@@ -7,6 +7,51 @@ static NSDictionary<NSNumber *, NSValue *> *bindings;
 static NSDictionary *shortcuts;
 static NSStatusItem *statusItem;
 static NSArray *menuItems;
+static NSString *trayRecording;
+static NSUInteger recordingElapsed;
+static NSNumber *trayScroll;
+static NSTimeInterval scrollStarted;
+
+void ShatterTrayRecording(NSString *session, NSUInteger elapsed) {
+  trayRecording = session;
+  recordingElapsed = elapsed;
+}
+
+void ShatterTrayScroll(NSNumber *session) {
+  if (![trayScroll isEqual:session]) scrollStarted = NSProcessInfo.processInfo.systemUptime;
+  trayScroll = session;
+}
+
+NSString *ShatterElapsed(NSUInteger seconds) {
+  if (seconds < 3600) return [NSString stringWithFormat:@"%lu:%02lu",seconds / 60,seconds % 60];
+  return [NSString stringWithFormat:@"%lu:%02lu:%02lu",seconds / 3600,seconds / 60 % 60,seconds % 60];
+}
+
+static NSArray *TrayItems(void) {
+  NSMutableArray *items = [NSMutableArray array];
+  BOOL haveStop = NO;
+  for (NSDictionary *item in menuItems) {
+    NSString *activity = item[@"activity"];
+    if (activity) {
+      BOOL recording = [activity isEqual:@"recording"];
+      id session = recording ? trayRecording : trayScroll;
+      BOOL stop = [item[@"stop"] boolValue];
+      if (stop != (session != nil)) continue;
+      if (stop) {
+        NSUInteger elapsed = recording ? recordingElapsed : (NSUInteger)MAX(0,NSProcessInfo.processInfo.systemUptime-scrollStarted);
+        [items addObject:@{@"name":item[@"name"],@"key":item[@"key"],activity:session,
+          @"title":[NSString stringWithFormat:@"%@ · %@",item[@"title"],ShatterElapsed(elapsed)],@"elapsed":@(elapsed)}];
+        haveStop = YES;
+        continue;
+      }
+    }
+    if (haveStop) [items addObject:@{}];
+    haveStop = NO;
+    if (![item[@"name"] length] && ![items.lastObject[@"name"] length]) continue;
+    [items addObject:item];
+  }
+  return items;
+}
 static NSPanel *toast;
 static NSString *incoming;
 static void InterruptToast(void);
@@ -128,12 +173,8 @@ static BOOL SaveDeskPicture(NSString *path, NSSize size, void (^draw)(void), Sha
   return NO;
 }
 
-@interface SHMenuTarget : NSObject
-@end
-@implementation SHMenuTarget
-- (void)choose:(NSMenuItem *)sender {
-  ShatterEmit(@"tray",@{@"name":sender.representedObject,@"front":@YES,@"after_select":@"setting"});
-}
+@interface SHMenuTarget : NSObject <NSMenuDelegate>
+- (void)choose:(NSMenuItem *)sender;
 @end
 
 static NSString *ShortcutLabel(NSString *chord) {
@@ -148,18 +189,16 @@ static NSString *ShortcutLabel(NSString *chord) {
   return label;
 }
 
-static NSMenu *BuildMenu(void) {
-  static SHMenuTarget *target;
-  if (!target) target = [SHMenuTarget new];
-  NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Shatter"];
-  for (NSDictionary *item in menuItems) {
+static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
+  [menu removeAllItems];
+  for (NSDictionary *item in items) {
     if (![item[@"name"] length]) {
       [menu addItem:NSMenuItem.separatorItem];
       continue;
     }
     NSMenuItem *row = [[NSMenuItem alloc] initWithTitle:item[@"title"] action:@selector(choose:) keyEquivalent:@""];
     row.target = target;
-    row.representedObject = item[@"name"];
+    row.representedObject = item;
     row.identifier = item[@"name"];
     row.accessibilityLabel = item[@"title"];
     if ([item[@"key"] length]) {
@@ -174,15 +213,36 @@ static NSMenu *BuildMenu(void) {
     }
     [menu addItem:row];
   }
+}
+
+@implementation SHMenuTarget
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+  FillMenu(menu,TrayItems(),self);
+}
+- (void)choose:(NSMenuItem *)sender {
+  NSMutableDictionary *event = [sender.representedObject mutableCopy];
+  event[@"front"] = @YES;
+  event[@"after_select"] = @"setting";
+  ShatterEmit(@"tray",event);
+}
+@end
+
+static NSMenu *BuildMenu(void) {
+  static SHMenuTarget *target;
+  if (!target) target = [SHMenuTarget new];
+  NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Shatter"];
+  menu.delegate = target;
   return menu;
 }
 
 static NSDictionary *TrayState(void) {
-  return @{@"visible":statusItem ? @YES : @NO,@"items":menuItems ?: @[]};
+  return @{@"visible":statusItem ? @YES : @NO,@"items":TrayItems()};
 }
 
 static NSDictionary *TrayShot(NSString *out, ShatterError error) {
   NSMenu *menu = BuildMenu();
+  NSArray *items = TrayItems();
+  FillMenu(menu,items,nil);
   CGFloat height = 12;
   for (NSMenuItem *row in menu.itemArray) height += row.separatorItem ? 9 : 27;
   NSSize size = NSMakeSize(244,height);
@@ -199,7 +259,7 @@ static NSDictionary *TrayShot(NSString *out, ShatterError error) {
       }
       NSDictionary *type = @{NSForegroundColorAttributeName:NSColor.whiteColor,NSFontAttributeName:[NSFont menuFontOfSize:14]};
       [row.title drawAtPoint:NSMakePoint(16,y+5) withAttributes:type];
-      NSString *label = ShortcutLabel(menuItems[[menu indexOfItem:row]][@"key"]);
+      NSString *label = ShortcutLabel(row.representedObject[@"key"]);
       if (label.length) {
         NSDictionary *hint = @{NSForegroundColorAttributeName:NSColor.lightGrayColor,NSFontAttributeName:[NSFont menuFontOfSize:13]};
         [label drawAtPoint:NSMakePoint(size.width-16-[label sizeWithAttributes:hint].width,y+6) withAttributes:hint];
@@ -207,7 +267,7 @@ static NSDictionary *TrayShot(NSString *out, ShatterError error) {
       y += 27;
     }
   },error)) return nil;
-  return @{@"path":out,@"items":menuItems ?: @[],@"changed":@YES};
+  return @{@"path":out,@"items":items,@"changed":@YES};
 }
 
 static NSArray<NSDictionary *> *ToastButtons(void) {

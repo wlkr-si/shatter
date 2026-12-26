@@ -864,8 +864,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
     self.needsDisplay = YES;
     _pauseButton.enabled = YES;
   }
-  _time.stringValue = elapsed < 3600 ? [NSString stringWithFormat:@"%d:%02d", elapsed / 60, elapsed % 60]
-      : [NSString stringWithFormat:@"%d:%02d:%02d", elapsed / 3600, elapsed / 60 % 60, elapsed % 60];
+  _time.stringValue = ShatterElapsed(elapsed);
   if (_paused == paused) return;
   _paused = paused;
   NSString *label = paused ? @"Resume" : @"Pause";
@@ -927,6 +926,7 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible) {
 
 static void CloseBar(void) {
   ShatterAfter(DISPATCH_TIME_NOW, ^{
+    ShatterTrayRecording(nil, 0);
     [bar finish];
     SHStopBar(recordPanel);
     recordPanel = nil;
@@ -1179,7 +1179,10 @@ static ShatterRecording *current;
   if (_shownSecond == second) return;
   _shownSecond = second;
   BOOL paused = _paused;
-  ShatterAfter(DISPATCH_TIME_NOW, ^{ [bar showTime:second paused:paused]; });
+  ShatterAfter(DISPATCH_TIME_NOW, ^{
+    ShatterTrayRecording(self.identifier, second);
+    [bar showTime:second paused:paused];
+  });
 }
 
 - (NSDictionary *)pause:(BOOL)pause {
@@ -1409,6 +1412,7 @@ static ShatterRecording *current;
       self->_starting = YES;
       current = self;
       reserved = YES;
+      ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterTrayRecording(self.identifier, 0); });
     }
   });
   if (!reserved) return ShatterFail(error, @"busy", @"Stop the current recording and wait for it to finish.");

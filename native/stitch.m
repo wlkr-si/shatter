@@ -329,6 +329,7 @@ static void RegisterScrolling(void) {
         return ShatterFail(error, @"busy", @"Finish the current scroll capture first.");
       }
       if (input[@"advance"] && !Advance(input[@"advance"], error)) return nil;
+      if (!activeSession) ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterTrayScroll(session); });
       activeSession = session;
     }
     int delay = input[@"advance"] ? 480 : 120;
@@ -341,7 +342,10 @@ static void RegisterScrolling(void) {
   });
   ShatterRegister(@"scroll.stop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @synchronized (gate) {
-      if ([activeSession isEqual:input[@"session"]]) activeSession = nil;
+      if ([activeSession isEqual:input[@"session"]]) {
+        activeSession = nil;
+        ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterTrayScroll(nil); });
+      }
       return @{@"active": @((BOOL)(activeSession != nil))};
     }
   });

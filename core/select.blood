@@ -425,8 +425,8 @@ pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {
     true
 }
 
-pub fn pick_key(key: str, shift: bool, shape: bool) -> str {
-    if shift {
+pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
+    if mods.shift {
         if key == "a" { return "aspect" }
         if key == "m" { return "ruler" }
         if key == "i" { return "picker" }

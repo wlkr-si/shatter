@@ -176,6 +176,7 @@ priv fn release_scroll(session: u64) needs { World } {
 priv fn finish_scroll(mut run: ScrollRun, request: str) -> str needs { World } fails { std.sys.IoError } {
     defer { release_scroll(run.session) }
     run.state = "joining"
+    let _ = shatter.native.call("scroll.stop", "{\"session\":${run.session}}")
     std.sys.Fs.write_atomic(scroll_file(), std.json.encode(run))?
     let files: Vec<str> = []
     for i in 0..run.frames { files.push("${frame_folder(run.session)}/$i.png") }
@@ -209,7 +210,11 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
         std.sys.Fs.create_dir_mode(frame_folder(run.session), 448)?
     } else {
         if stop {
-            let options = scroll_options(request, ["out"])
+            let session = shatter.field(request, "session")
+            if !session.is_null() && (run.state != "watching" || session.as_u64() != .Some(run.session)) {
+                return shatter.refuse("conflict", "That scroll capture ended.")
+            }
+            let options = scroll_options(request, ["out", "session"])
             if !options.is_empty() { return options }
             let issue = stitch_destination(request)
             if !issue.is_empty() { return issue }

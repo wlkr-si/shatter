@@ -86,17 +86,21 @@ priv fn date_shape(s: str) -> bool {
 }
 
 priv fn field_name(value: str) -> str {
-    let name = if value.ends_with("=") { value[..value.len() - 1].clone() } else { value.clone() }
+    let name = std.text.strip_suffix(value, "=") ?? value.clone()
     for suffix in ["_number", "_num", "_no", "_is"] {
-        if name.ends_with(suffix) { return name[..name.len() - suffix.len()].clone() }
+        if (try std.text.strip_suffix(name, suffix)) is .Ok(base) { return base }
     }
     name
+}
+
+priv fn field_separator(raw: str) -> bool {
+    raw == "=" || raw == ":" || raw == "=>"
 }
 
 priv fn field_label(words: Vec<PrivateWord>, at: u64) -> str {
     if at == 0 { return "" }
     let i = at - 1
-    let separator = words[i].raw == "=" || words[i].raw == ":" || words[i].raw == "=>"
+    let separator = field_separator(words[i].raw)
     if i > 0 && separator { i -= 1 }
     let prior = words[i]
     let current = words[at]
@@ -154,7 +158,7 @@ priv fn hex_text(s: str) -> bool {
 }
 
 priv fn uri_tail(raw: str) -> bool {
-    raw.starts_with("?") || raw.starts_with("&") || raw.starts_with("#") || raw.starts_with("/") ||
+    raw.starts_with("?") || raw.starts_with("&") || raw.starts_with("#") ||
         raw.contains("=") || raw.contains("/") || raw.contains("%")
 }
 
@@ -174,8 +178,8 @@ priv fn wrap_aligned(words: Vec<PrivateWord>, start: u64, next: u64) -> bool {
 
 priv fn private_window(words: Vec<PrivateWord>, start: u64) -> u64 {
     let first = words[start]
-    let i = start + 1
-    while i < words.len() && i - start < 32 {
+    let limit = std.num.min(words.len(), start + 32)
+    for i in start + 1..limit {
         let a = words[i - 1].box
         let b = words[i].box
         let h = std.num.max(a.h, b.h)
@@ -188,17 +192,16 @@ priv fn private_window(words: Vec<PrivateWord>, start: u64) -> u64 {
                 let signed_number = first.raw.starts_with("+") && number_run(stripped(next)).len() >= 7
                 let query_tail = (first.raw.starts_with("http") || first.raw.starts_with("www.")) && (next.starts_with("?") || next.starts_with("&"))
                 let token_tail = first.value == "bearer" && prior.ends_with(".") && credential_piece(next)
-                if !email_tail && !cookie_tail && !signed_number && !query_tail && !token_tail { break }
+                if !email_tail && !cookie_tail && !signed_number && !query_tail && !token_tail { return i }
             }
         } else {
             let gap = b.y - a.y - a.h
-            if words[i].row > first.row + 2 || gap > h * 3 / 2 || b.y <= a.y || b.x > first.box.x + h || std.num.min(a.h, b.h) * 2 < h { break }
-            if gap > h && (!words[i - 1].raw.ends_with(".") || !credential_tail(words[i]) || !wrap_aligned(words, start, i)) { break }
-            if b.x + b.w < first.box.x - h && !wrap_aligned(words, start, i) { break }
+            if words[i].row > first.row + 2 || gap > h * 3 / 2 || b.y <= a.y || b.x > first.box.x + h || std.num.min(a.h, b.h) * 2 < h { return i }
+            if gap > h && (!words[i - 1].raw.ends_with(".") || !credential_tail(words[i])) { return i }
+            if (gap > h || b.x + b.w < first.box.x - h) && !wrap_aligned(words, start, i) { return i }
         }
-        i += 1
     }
-    i
+    limit
 }
 
 priv fn account_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str) -> PrivateMatch {
@@ -212,8 +215,9 @@ priv fn account_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
         if i > start && s.len() >= 15 && !numeric && (words[i - 1].row != words[i].row || best.kind == "iban") { break }
         s.push(piece)
         let checked = if s.len() > 2 && s.is_char_boundary(2) { "${s[..2]}${digit_confusables(s[2..].clone())}" } else { s.clone() }
-        if iban_sum(s) || iban_sum(checked) {
-            best = PrivateMatch { kind: "iban", end: i + 1, unsure: !iban_sum(s) }
+        let valid = iban_sum(s)
+        if valid || (checked != s && iban_sum(checked)) {
+            best = PrivateMatch { kind: "iban", end: i + 1, unsure: !valid }
         } else if s.len() >= 15 && (numeric || i == start || label == "iban") {
             let named = label == "iban" || (label == "account" && numeric)
             best = PrivateMatch { kind: if named || best.kind == "iban" { "iban" } else { "" }, end: i + 1, unsure: true }
@@ -275,7 +279,7 @@ priv fn street_end(words: Vec<PrivateWord>, start: u64, limit: u64) -> u64 {
                 "street" | "st" | "avenue" | "ave" | "road" | "rd" | "boulevard" | "blvd" | "lane" | "ln" |
                 "drive" | "dr" | "way" | "place" | "pl" | "court" | "ct" | "terrace" | "ter" | "parkway" | "pkwy" | "highway" | "hwy" |
                 "crescent" | "cres" | "square" | "sq" | "close" | "grove" | "mews" => {
-                    if i + 2 < limit && unit_label(words[i + 1].value) { return i + 3 }
+                    if i + 2 < limit && ["apt", "unit", "suite", "ste"].any({ unit => unit == words[i + 1].value }) { return i + 3 }
                     return i + 1
                 }
                 _ => (),
@@ -308,13 +312,6 @@ priv fn national_id(words: Vec<PrivateWord>, start: u64, limit: u64, label: str)
 priv fn id_label(label: str) -> bool {
     match label {
         "passport" | "ni" | "nino" | "sin" | "aadhaar" | "taxid" | "tax_id" | "national_id" | "ein" => true,
-        _ => false,
-    }
-}
-
-priv fn unit_label(label: str) -> bool {
-    match label {
-        "apt" | "unit" | "suite" | "ste" => true,
         _ => false,
     }
 }
@@ -362,10 +359,9 @@ priv fn secret_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str
         else if credential_tail(word) && (swapped_pair(label, "token") || text_distance(label, "token") <= 1) { kind = "token" }
         unsure = !kind.is_empty()
     }
-    if !scheme && inline.is_empty() && raw.ends_with(":") { return miss }
-    if kind.is_empty() || raw == "=" || raw == ":" || raw == "=>" { return miss }
-    if !scheme && inline.is_empty() && !secret_label(word.value).is_empty() && assignment { return miss }
-    if !scheme && inline.is_empty() && start > 0 {
+    if kind.is_empty() || field_separator(raw) { return miss }
+    if !scheme && inline.is_empty() {
+        if start == 0 || raw.ends_with(":") || (assignment && !secret_label(word.value).is_empty()) { return miss }
         let prev = words[start - 1]
         let field = prev.raw.ends_with(":") || prev.raw.ends_with("=") || prev.raw == "=>" ||
             prev.row != word.row || word.box.x - prev.box.x - prev.box.w >= word.box.h
@@ -426,10 +422,7 @@ priv fn email_shape(s: str) -> bool {
 }
 
 priv fn joined_piece(s: str, next: str) -> bool {
-    for sep in ["@", ".", ":", "/", "-", "_", "+", "?", "&", "="] {
-        if s.ends_with(sep) || next.starts_with(sep) { return true }
-    }
-    false
+    ["@", ".", ":", "/", "-", "_", "+", "?", "&", "="].any { sep => s.ends_with(sep) || next.starts_with(sep) }
 }
 
 priv fn token_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str) -> PrivateMatch {
@@ -447,8 +440,7 @@ priv fn token_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str)
                 if (best.kind == "key" || best.kind == "token") && !credential_tail(word) && !joined_piece(s, word.raw) { break }
                 if word.raw.ends_with(":") || !wrap_aligned(words, start, i) { break }
                 wrap = true
-            }
-            if !newline && (word.raw == "=" || !joined_piece(s, word.raw)) {
+            } else if word.raw == "=" || !joined_piece(s, word.raw) {
                 let prior = words[i - 1].box
                 if best.kind != "key" || !credential_tail(word) || word.raw.contains(":") || key_prefix(word.value) ||
                     word.box.x - prior.x - prior.w > prior.h / 2 { break }
@@ -476,29 +468,28 @@ priv fn token_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str)
         let unsure = wrap || repaired_mac || repaired_ip || v.starts_with("alza") || v.starts_with("a1za")
         best = PrivateMatch { kind, end: i + 1, unsure }
     }
-    if best.end == start {
-        let v = words[start].value
-        if label == "host" || label == "ip" || label == "ipv6" || label == "ipv4" {
-            let joined = digit_confusables(v)
-            let i = start + 1
-            while i < limit && words[i].row == words[start].row && joined.len() + words[i].value.len() <= 39 {
-                let next = digit_confusables(words[i].value)
-                if !next.contains(":") || !hex_text(next) { break }
-                if !joined_piece(joined, next) && words[i].box.x - words[i - 1].box.x - words[i - 1].box.w > words[i - 1].box.h / 4 { break }
-                joined.push(next)
-                i += 1
-            }
-            if hex_text(joined) && joined.split(":").len() >= 3 && joined.len() >= 7 {
-                return PrivateMatch { kind: "ip", end: i, unsure: true }
-            }
+    if best.end > start { return best }
+    let v = words[start].value
+    if label == "host" || label == "ip" || label == "ipv6" || label == "ipv4" {
+        let joined = digit_confusables(v)
+        let i = start + 1
+        while i < limit && words[i].row == words[start].row && joined.len() + words[i].value.len() <= 39 {
+            let next = digit_confusables(words[i].value)
+            if !next.contains(":") || !hex_text(next) { break }
+            if !joined_piece(joined, next) && words[i].box.x - words[i - 1].box.x - words[i - 1].box.w > words[i - 1].box.h / 4 { break }
+            joined.push(next)
+            i += 1
         }
-        if start + 1 < limit && words[start + 1].row != words[start].row && (v.ends_with("0") || v.ends_with("©")) &&
-           (label == "email" || label == "recipient" || label == "mail" || label == "to") &&
-           email_shape("${v}@${words[start + 1].value}") {
-            return PrivateMatch { kind: "email", end: start + 2, unsure: true }
+        if hex_text(joined) && joined.split(":").len() >= 3 && joined.len() >= 7 {
+            return PrivateMatch { kind: "ip", end: i, unsure: true }
         }
-        if v.contains("@") && v.len() > 4 { return PrivateMatch { end: start + 1, unsure: true } }
     }
+    if start + 1 < limit && words[start + 1].row != words[start].row && (v.ends_with("0") || v.ends_with("©")) &&
+       (label == "email" || label == "recipient" || label == "mail" || label == "to") &&
+       email_shape("${v}@${words[start + 1].value}") {
+        return PrivateMatch { kind: "email", end: start + 2, unsure: true }
+    }
+    if v.contains("@") && v.len() > 4 { return PrivateMatch { end: start + 1, unsure: true } }
     best
 }
 
@@ -575,47 +566,39 @@ priv fn pem_edge(line: ReadLine) -> i64 {
     0
 }
 
-priv fn private_block(page: Reading, start: u64, edge: i64, mut result: PrivateScan, mut claimed: Set<u64>) {
+priv fn private_block(page: Reading, start: u64, edge: i64, mut hits: Vec<PrivateHit>, mut review: Vec<PickBox>, mut claimed: Set<u64>) {
     let opening = line_box(page.lines[start])
     let last = opening
     let boxes: Vec<PickBox> = []
     let closed = false
-    let i = start
-    while i < page.lines.len() && i - start < 256 {
+    for i in start..std.num.min(page.lines.len(), start + 256) {
         let line = page.lines[i]
         let box = line_box(line)
         let gap = std.num.max(last.h, box.h)
         if box.y - last.y - last.h > gap * 2 { break }
-        if box.x < opening.x - opening.h * 4 || box.x > opening.x + gap * 2 {
-            i += 1
-            continue
-        }
-        let marker = pem_edge(line)
+        if box.x < opening.x - opening.h * 4 || box.x > opening.x + gap * 2 { continue }
+        let marker = if i == start { edge } else { pem_edge(line) }
         if i > start && marker == edge { break }
         last = box
         if marker == 0 {
             let clean = line.text.replace(" ", "")
             if clean.len() < 4 || (line.words.len() > 4 && clean.len() < 32) ||
                 (line.text.contains(":") && !line.text.starts_with("Proc-Type:") && !line.text.starts_with("DEK-Info:")) { break }
-        }
-        if marker != 0 {
-            if box.w >= box.h {
-                let left = std.num.max<i64>(0, box.x - box.h * 4)
-                box.w = std.num.min(page.w, box.x + box.w + box.h * 4) - left
-                box.x = left
-            } else {
-                let top = std.num.max<i64>(0, box.y - box.w * 4)
-                box.h = std.num.min(page.h, box.y + box.h + box.w * 4) - top
-                box.y = top
-            }
+        } else if box.w >= box.h {
+            let left = std.num.max<i64>(0, box.x - box.h * 4)
+            box.w = std.num.min(page.w, box.x + box.w + box.h * 4) - left
+            box.x = left
+        } else {
+            let top = std.num.max<i64>(0, box.y - box.w * 4)
+            box.h = std.num.min(page.h, box.y + box.h + box.w * 4) - top
+            box.y = top
         }
         boxes.push(box)
         let _ = claimed.insert(i)
-        i += 1
         if marker == -edge { closed = true; break }
     }
-    if !closed { result.review.push(parse_json(std.json.encode(boxes[0]))) }
-    result.hits.push(PrivateHit { kind: "pem", boxes })
+    if !closed { review.push(boxes[0]) }
+    hits.push(PrivateHit { kind: "pem", boxes })
 }
 
 priv fn check_field(words: Vec<PrivateWord>, at: u64, kinds: Vec<str>) -> bool {
@@ -627,27 +610,23 @@ priv fn check_field(words: Vec<PrivateWord>, at: u64, kinds: Vec<str>) -> bool {
     if word.raw.ends_with(":") || word.raw.ends_with("=") { return true }
     if at + 1 < words.len() && words[at + 1].row == word.row {
         let next = words[at + 1]
-        return next.raw == "=" || next.raw == ":" || next.raw == "=>" || next.value == "is" || credential_tail(next)
+        return field_separator(next.raw) || next.value == "is" || credential_tail(next)
     }
     at == 0 || words[at - 1].row != word.row
 }
 
-priv fn private_scan_column(page: Reading, kinds: Vec<str>, mut result: PrivateScan) {
+priv fn private_scan_column(page: Reading, kinds: Vec<str>, mut hits: Vec<PrivateHit>, mut review: Vec<PickBox>) {
     let words: Vec<PrivateWord> = []
     let claimed = Set.new<u64>()
     let row: u64 = 0
-    let i: u64 = 0
-    while i < page.lines.len() {
+    for i in 0..page.lines.len() {
         let line = page.lines[i]
-        if claimed.contains(i) { i += 1; row += 3; continue }
-        let edge = pem_edge(line)
-        if (edge == 1 || (edge == -1 && line.h > line.w)) && kinds.contains("pem") {
-            private_block(page, i, edge, mut result, mut claimed)
-            i += 1
-            row += 3
-            continue
+        if kinds.contains("pem") && !claimed.contains(i) {
+            let edge = pem_edge(line)
+            if edge == 1 || (edge == -1 && line.h > line.w) { private_block(page, i, edge, mut hits, mut review, mut claimed) }
         }
-        if line.confidence < 0.5 { result.review.push(parse_json(std.json.encode(line_box(line)))) }
+        if claimed.contains(i) { row += 3; continue }
+        if line.confidence < 0.5 { review.push(line_box(line)) }
         if i > 0 && !same_row(line_box(page.lines[i - 1]), line_box(line)) { row += 1 }
         for word in line.words {
             let raw = std.text.lower(word.text).replace("–","-").replace("‑","-").replace("—","-").replace("：",":")
@@ -660,7 +639,6 @@ priv fn private_scan_column(page: Reading, kinds: Vec<str>, mut result: PrivateS
             }
             words.push(PrivateWord { value: stripped(raw, true), raw, box: word_box(word), row, internal_caps: caps >= 2 })
         }
-        i += 1
     }
     let start: u64 = 0
     let pending = words.len()
@@ -668,11 +646,11 @@ priv fn private_scan_column(page: Reading, kinds: Vec<str>, mut result: PrivateS
         let hit = private_match(words, start, kinds)
         if pending < words.len() {
             let word = words[start]
-            let marker = word.raw == "=" || word.raw == ":" || word.raw == "=>" || word.value == "is"
+            let marker = field_separator(word.raw) || word.value == "is"
             if !marker || word.row != words[pending].row {
                 if hit.end == start || (!hit.kind.is_empty() && !kinds.contains(hit.kind)) || word.row > words[pending].row + 1 ||
                     word.box.y - words[pending].box.y - words[pending].box.h > word.box.h {
-                    result.review.push(parse_json(std.json.encode(words[pending].box)))
+                    review.push(words[pending].box)
                 }
                 pending = words.len()
             }
@@ -694,12 +672,12 @@ priv fn private_scan_column(page: Reading, kinds: Vec<str>, mut result: PrivateS
         }
         boxes.push(box)
         if hit.unsure || boxes.len() > 1 {
-            for area in boxes { result.review.push(parse_json(std.json.encode(area))) }
+            for area in boxes { review.push(area) }
         }
-        if !hit.kind.is_empty() { result.hits.push(PrivateHit { kind: hit.kind.clone(), boxes }) }
+        if !hit.kind.is_empty() { hits.push(PrivateHit { kind: hit.kind.clone(), boxes }) }
         start = hit.end
     }
-    if pending < words.len() { result.review.push(parse_json(std.json.encode(words[pending].box))) }
+    if pending < words.len() { review.push(words[pending].box) }
 }
 
 priv fn turn_box(box: PickBox, w: i64, h: i64, turn: u64) -> PickBox {
@@ -729,7 +707,7 @@ priv fn private_gutter(lines: Vec<ReadLine>) -> i64 {
     if split == 0 { return 0 }
     for left in lines {
         if left.x >= split || (!left.text.ends_with(":") && !left.text.ends_with("=")) { continue }
-        let caption = if left.text.ends_with("=") { left.text[..left.text.len() - 1].trim().clone() } else { left.text.clone() }
+        let caption = (std.text.strip_suffix(left.text, "=") ?? left.text.clone()).trim()
         let names = std.text.lower(caption).split(" ")
         let label = stripped(names.get(names.len() - 1) ?? "", true).replace("с", "c")
         for right in lines {
@@ -745,11 +723,10 @@ priv fn private_scan(page: Reading, kinds: Vec<str>) -> PrivateScan {
         result.review.push(parse_json(std.json.encode(PickBox { w: page.w, h: page.h })))
     }
     for turn in 0u64..4 {
-        let lines: Vec<ReadLine> = []
-        for source in page.lines {
-            if source.turn != turn { continue }
-            let line = source.clone()
-            if turn != 0 {
+        let lines = page.lines.filter { line => line.turn == turn }
+        if lines.is_empty() { continue }
+        if turn != 0 {
+            for line in mut lines {
                 let bounds = turn_box(line_box(line), page.w, page.h, turn)
                 line.x = bounds.x
                 line.y = bounds.y
@@ -763,30 +740,25 @@ priv fn private_scan(page: Reading, kinds: Vec<str>) -> PrivateScan {
                     word.h = bounds.h
                 }
             }
-            lines.push(move line)
         }
-        if lines.is_empty() { continue }
         let height = if turn % 2 == 0 { page.h } else { page.w }
         let width = if turn % 2 == 0 { page.w } else { page.h }
         let split = private_gutter(lines)
-        let kept = PrivateScan {}
-        let rows: Vec<ReadLine> = []
-        let text = ""
-        read_column(lines, split, false, false, mut rows, mut text)
-        private_scan_column(Reading { w: width, h: height, lines: rows, text: "" }, kinds, mut kept)
-        if split > 0 {
-            rows = []
-            text = ""
-            read_column(lines, split, true, false, mut rows, mut text)
-            private_scan_column(Reading { w: width, h: height, lines: rows, text: "" }, kinds, mut kept)
+        let hits: Vec<PrivateHit> = []
+        let review: Vec<PickBox> = []
+        for second in [false, true] {
+            if second && split <= 0 { break }
+            let rows: Vec<ReadLine> = []
+            let text = ""
+            read_column(lines, split, second, false, mut rows, mut text)
+            private_scan_column(Reading { w: width, h: height, lines: rows, text }, kinds, mut hits, mut review)
         }
         let back = (4 - turn) % 4
-        for hit in kept.hits {
+        for hit in hits {
             let boxes = hit.boxes.map { box => turn_box(box, width, height, back) }
             result.hits.push(PrivateHit { kind: hit.kind.clone(), boxes })
         }
-        for area in kept.review {
-            let box = std.json.decode<PickBox>(area.encode()) ?? PickBox { w: width, h: height }
+        for box in review {
             result.review.push(parse_json(std.json.encode(turn_box(box, width, height, back))))
         }
     }

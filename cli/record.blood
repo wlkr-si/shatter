@@ -77,8 +77,13 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
         return save_recording(args[2], absolute(args[4]), dry)
     }
     if verb == "shot" && args.len() == 3 { return ask(shatter.put_text(request, "out", absolute(args[2]))) }
+    if verb == "discard" || verb == "restart" {
+        if args.len() == 3 { request = shatter.put_text(request, "recording", args[2]) }
+        else if args.len() != 2 { return usage("Use record discard or restart with an optional recording ID.") }
+        return ask(request)
+    }
     if verb != "start" && verb != "stop" {
-        if args.len() != 2 { return usage("Use record start, pause, resume, stop, status, shot or export.") }
+        if args.len() != 2 { return usage("Use record start, pause, resume, restart, discard, stop, status, shot or export.") }
         return ask(request)
     }
     let wait = false
@@ -156,7 +161,7 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
         if std.sys.Clock.now() >= until { return shatter.refuse("timeout", "Check record status. The wait ended after 24 hours.") }
         let status = ask(r#"{"ask":"record.status"}"#)
         let reported = shatter.text(status, "recording")
-        if !reported.is_empty() && reported != session { return shatter.refuse("conflict", "Another recording started. Find the finished capture in history.") }
+        if !reported.is_empty() && reported != session { return shatter.refuse("conflict", "Another recording started. Check history or Trash for the earlier take.") }
         if shatter.text(status, "state") == "failed" && reported == session { return status }
         if !shatter.text(status, "code").is_empty() && shatter.text(status, "code") != "busy" { return status }
         if shatter.text(status, "code") == "busy" {

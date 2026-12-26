@@ -25,6 +25,8 @@ Timed captures, scrolling and recording each have one active session. Start with
 
 An interactive recording with controls counts down three seconds before opening the stream. Command starts default to zero. During an optional `--countdown 0..30`, the recorder reserves its ID and reports `countdown` with seconds remaining. Stop cancels it without creating a capture. While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
 
+Pause exposes Restart and Move to Trash. Both finish the current writer and publish that take directly to Trash under the library lock. A restart reserves the recorder through publication. Only a start carrying the prior session ID can replace it while saving. The new take gets a fresh ID, its own files and the same capture options. A failed save prevents a restart. Read `discarded` for the recoverable ID.
+
 ## Requests
 
 The command sends one line of JSON with `ask` and receives one line of JSON. An incomplete line is discarded. The client requires a JSON object reply. `answer_client` in `engine/dispatch.blood` checks library paths with `visible_request` before dispatch, including waits. Edited GIFs first check for a library video to render with its edit plan. `core/protocol.blood` owns JSON field access and refusal codes. `cli/arguments.blood` owns command arguments, including file paths and areas. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.

@@ -15,7 +15,7 @@ priv fn media_extension(path: str, info: str, video: bool) -> str {
     }
 }
 
-priv fn store_capture(path: str, request: str, target: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn store_capture(path: str, request: str, target: str, discarded: bool) -> str needs { World } fails { std.sys.IoError } {
     if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute path to an image or video.") }
     if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused", "Choose a regular image or video file.") }
     let video = shatter.video_path(path)
@@ -79,10 +79,18 @@ priv fn store_capture(path: str, request: str, target: str) -> str needs { World
         errdefer { std.sys.Fs.remove(marker) ?? () }
         std.sys.Fs.rename(stage, dir)?
         size_change(["watch-seen/$key"])
+    } else if discarded {
+        std.sys.Fs.rename(stage, "${home()}/trash/${capture.id}")?
+        size_change(["trash/${capture.id}"])
+        return shatter.put(meta, "changed", "true")
     } else { std.sys.Fs.rename(stage, dir)? }
     size_change(["captures/${capture.id}"])
     Search.schedule(capture.id)
     shatter.put(meta, "changed", "true")
+}
+
+priv fn discard_take(path: str, request: str) -> str needs { World } {
+    try { store_capture(path, request, "", true)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 pub fn ingest(path: str, request: str) -> str needs { World } {
@@ -97,7 +105,7 @@ priv fn ingest_target(path: str, request: str, target: str) -> str needs { World
             doc = ready_workflow(name)?
             if !shatter.text(doc, "error").is_empty() { return doc }
         }
-        let result = store_capture(path, request, target)?
+        let result = store_capture(path, request, target, false)?
         if name.is_empty() || shatter.flag(request, "dry") || !shatter.text(result, "error").is_empty() { return result }
         after_ingest(name, doc, result)
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }

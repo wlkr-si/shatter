@@ -2,7 +2,7 @@
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The [parity tables](parity.md) give examples, fixtures and remaining options. The [release index](parity.md#changelog-index) summarizes each release. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **315** · Pending **586** · Gap **554** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
+Ran **317** · Pending **585** · Gap **553** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -176,7 +176,7 @@ Ran **315** · Pending **586** · Gap **554** · Out of scope **7** · Access **
 | 12 | Pending | Mouse highlight while recording |
 | 13 | Pending | Maximum recording rate |
 | 14 | Gap | Automatic highlight preference |
-| 15 | Gap | Restart within recording |
+| 15 | Ran | Restart within recording via `record restart` on generated frames |
 | 16 | Gap | Timer switch |
 | 17 | Gap | Button labels switch |
 | 18 | Note | Retired recorder dependencies |
@@ -2652,7 +2652,7 @@ Ran **315** · Pending **586** · Gap **554** · Out of scope **7** · Access **
 | # | Status | Mac action or difference |
 | ---: | --- | --- |
 | 1 | Ran | Text via `uploader test form34` |
-| 2 | Pending | Abort recording and discard |
+| 2 | Ran | `record discard` sends a generated take to Trash. Restored and exported it. |
 
 </details>
 

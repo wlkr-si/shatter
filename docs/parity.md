@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 522 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
-| Pending | 100 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 274 | A useful behavior or option is missing or incomplete. |
+| Ran | 524 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Pending | 99 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 273 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -589,7 +589,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Display recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
 | Window recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
 | Region recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
-| Capture to GIF | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Capture to GIF | Ran | `record start --sample --gif --width 160` then `record discard`, `restore ID` and `record export ID --out FILE.gif` produced eight generated frames. No live stream. |
 | Pause | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
 | Resume | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
 | Stop | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
@@ -1172,7 +1172,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
 | Camera overlay | Access | Camera permission and explicit consent are required. No camera was used. |
-| Restart recording | Gap | Recording is session-based with a limited set of per-run controls. |
+| Restart recording | Ran | `record start --sample --countdown 1`, `record restart` and `record status` showed a new ID and countdown. `record discard ID` rejected a stale ID. Restored a discarded MP4 and GIF from Trash. |
 | Move paused area | Gap | Recording is session-based with a limited set of per-run controls. |
 | Timer visibility switch | Gap | Recording is session-based with a limited set of per-run controls. |
 | Button label switch | Gap | Recording is session-based with a limited set of per-run controls. |
@@ -1302,7 +1302,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 22.3.0](https://getsharex.com/changelog#v22.3.0) | 8 | Multiple regions ran on files. Live transparent capture and toolbar placement remain unchecked. |
 | [ShareX 22.2.0](https://getsharex.com/changelog#v22.2.0) | 11 | Lossless WebP ran. Separate photo projects are out of scope. Translations and remembered export choices are gaps. |
 | [ShareX 22.1.0](https://getsharex.com/changelog#v22.1.0) | 10 | Editable rectangular clones and local statistics ran. Customizable toolbars remain open. |
-| [ShareX 22.0.0](https://getsharex.com/changelog#v22.0.0) | 101 | See the tool tables. Recorder restart, camera overlay, per-codec controls and selectable notification actions need separate work. |
+| [ShareX 22.0.0](https://getsharex.com/changelog#v22.0.0) | 101 | See the tool tables. Camera overlay, per-codec controls and selectable notification actions need separate work. |
 | [ShareX 21.0.0](https://getsharex.com/changelog#v21.0.0) | 54 | Cutout and comparison ran. Shape styles, marker numbering and toolbar customization have finer settings here. |
 | [ShareX 20.2.0](https://getsharex.com/changelog#v20.2.0) | 27 | Images, arrows, numbered marks and print routes exist. Legacy mode and insert-dialog choices are gaps. |
 | [ShareX 20.1.0](https://getsharex.com/changelog#v20.1.0) | 19 | Curved arrows and lines have mark fields. Image insertion anchors, quick crop and editor selection are separate choices. |

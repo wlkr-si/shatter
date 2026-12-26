@@ -172,7 +172,7 @@ pub fn video(request: str) -> str needs { World } {
     shatter.native.call(op, request)
 }
 
-priv fn begin_recording(request: str) -> str needs { World } {
+priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs { World } {
     let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let sample = shatter.text(request, "source") == "sample"
@@ -212,6 +212,11 @@ priv fn begin_recording(request: str) -> str needs { World } {
     if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown}" }
     let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
     options = shatter.put(options, "countdown", "$countdown")
+    options = shatter.put(options, "start_request", request)
+    if !prior.is_empty() {
+        options = shatter.put_text(options, "prior", prior)
+        options = shatter.put_text(options, "discarded", discarded)
+    }
     if sample && !gif { options = shatter.put(options, "sample_width", "$sample_width") }
     if gif { options = shatter.put(options, "gif_out", shatter.quote(path)) }
     options = shatter.put(options, "out", shatter.quote("$stage.mp4"))
@@ -223,7 +228,7 @@ pub fn record(request: str) -> str needs { World } {
     if (op == "record.start" || op == "record.stop") && !shatter.field(request, "out").is_null() {
         return shatter.refuse("usage", "Use record stop --out FILE in the CLI or read the capture from record.status.")
     }
-    if op == "record.start" { return begin_recording(request) }
+    if op == "record.start" { return begin_recording(request, "", "") }
     if shatter.guarded_path(shatter.text(request, "out")) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }
     if op == "record.shot" {
         let path = shatter.text(request, "out")
@@ -232,8 +237,15 @@ pub fn record(request: str) -> str needs { World } {
         return shatter.native.call(op, request)
     }
     if op == "record.status" { return shatter.native.call("record.state", "{}") }
+    if op == "record.restart" || op == "record.discard" {
+        let args = shatter.put_text("{}", "ask", op)
+        if !shatter.field(request, "recording").is_null() {
+            args = shatter.put_text(args, "recording", shatter.text(request, "recording"))
+        }
+        return shatter.native.call("record.stop", shatter.put(args, "dry", std.json.encode(shatter.flag(request, "dry"))))
+    }
     if op != "record.stop" && op != "record.pause" && op != "record.resume" {
-        return shatter.refuse("usage", "Choose record start, pause, resume, stop, status, shot or export.")
+        return shatter.refuse("usage", "Choose record start, pause, resume, restart, discard, stop, status, shot or export.")
     }
     if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
     if op == "record.stop" { return shatter.native.call(op, request) }
@@ -252,7 +264,9 @@ pub fn recorded(event: str) needs { World } {
     let path = shatter.text(event, "path")
     let movie = shatter.text(event, "movie")
     let source = if shatter.text(event, "source") == "sample" { "sample" } else { "record" }
-    let capture = ingest(path, shatter.put(event, "source", shatter.quote(source)))
+    let discard = shatter.flag(event, "discard") && shatter.text(event, "completion_error").is_empty()
+    let input = shatter.put_text(event, "source", source)
+    let capture = if discard { discard_take(path, input) } else { ingest(path, input) }
     let result = shatter.put(event, "changed", "false")
     if shatter.text(capture, "id").is_empty() {
         result = shatter.put(result, "state", shatter.quote("failed"))
@@ -265,6 +279,26 @@ pub fn recorded(event: str) needs { World } {
             result = shatter.put(result, "state", shatter.quote("failed"))
             result = shatter.put(result, "code", shatter.quote(shatter.text(event, "completion_code")))
             result = shatter.put(result, "error", shatter.quote("$issue The movie is in history as ${shatter.text(capture, "id")}."))
+        }
+        if discard {
+            let id = shatter.text(capture, "id")
+            result = shatter.put_text(result, "discarded", id)
+            result = shatter.put(result, "path", "null")
+            if shatter.flag(event, "temporary") { clear_stage(path) }
+            if movie != path { clear_stage(movie) }
+            if shatter.field(event, "restart").is_object() {
+                let next = begin_recording(shatter.field(event, "restart").encode(), shatter.text(event, "recording"), id)
+                if shatter.flag(next, "cancelled") {
+                    let _ = shatter.native.call("record.saved", result)
+                    return
+                }
+                if shatter.text(next, "code").is_empty() { return }
+                result = shatter.put_text(result, "state", "failed")
+                result = shatter.put_text(result, "code", shatter.text(next, "code"))
+                result = shatter.put_text(result, "error", shatter.text(next, "error"))
+            }
+            let _ = shatter.native.call("record.saved", result)
+            return
         }
         result = shatter.put(result, "capture", capture)
         if shatter.flag(event, "temporary") {

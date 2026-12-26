@@ -962,6 +962,8 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
 @property NSTextField *time;
 @property NSButton *pauseButton;
 @property NSButton *stopButton;
+@property NSButton *restartButton;
+@property NSButton *discardButton;
 @property BOOL paused;
 @property BOOL starting;
 @property BOOL stopped;
@@ -995,6 +997,9 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   [self addSubview:_time];
   _pauseButton = [self button:@"record.pause" label:@"Pause" symbol:@"pause.fill" x:122];
   _pauseButton.enabled = NO;
+  _restartButton = [self button:@"record.restart" label:@"Restart Recording" symbol:@"arrow.counterclockwise" x:49];
+  _discardButton = [self button:@"record.discard" label:@"Move to Trash" symbol:@"trash" x:84];
+  _restartButton.hidden = _discardButton.hidden = YES;
   _stopButton = [self button:@"record.stop" label:@"Stop" symbol:@"stop.fill" x:160];
   return self;
 }
@@ -1005,7 +1010,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? 1 : .2] setStroke];
   [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:6 yRadius:6] stroke];
   [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? .8 : .15] setFill];
-  NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
+  if (!_paused) NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
   NSRect light = NSMakeRect(13,17,10,10);
   [NSColor.labelColor setFill];
   if (_stopped) NSRectFill(light);
@@ -1027,6 +1032,8 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   _stopped = YES;
   _pauseButton.enabled = NO;
   _stopButton.enabled = NO;
+  _discardButton.hidden = _restartButton.hidden = YES;
+  _time.hidden = NO;
   _time.stringValue = @"Stopped";
   self.needsDisplay = YES;
 }
@@ -1041,6 +1048,8 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   _time.stringValue = ShatterElapsed(elapsed);
   if (_paused == paused) return;
   _paused = paused;
+  _time.hidden = paused;
+  _restartButton.hidden = _discardButton.hidden = !paused;
   NSString *label = paused ? @"Resume" : @"Pause";
   _pauseButton.image = [NSImage imageWithSystemSymbolName:paused ? @"play.fill" : @"pause.fill" accessibilityDescription:label];
   _pauseButton.identifier = paused ? @"record.resume" : @"record.pause";
@@ -1127,7 +1136,7 @@ static NSDictionary *BarShot(NSDictionary *input, ShatterError error) {
   if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
   return @{@"changed":@YES, @"path":out.path, @"w":@(bitmap.pixelsWide), @"h":@(bitmap.pixelsHigh),
       @"visible":@(recordPanel.visible), @"x":@(NSMinX(recordPanel.frame)),
-      @"y":@(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(recordPanel.frame)), @"elapsed":bar.time.stringValue, @"keys":@[bar.pauseButton.identifier, @"record.stop"]};
+      @"y":@(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(recordPanel.frame)), @"elapsed":bar.time.stringValue, @"keys":bar.paused ? @[@"record.restart",@"record.discard",@"record.resume",@"record.stop"] : @[bar.pauseButton.identifier, @"record.stop"]};
 }
 
 static dispatch_queue_t recorderQueue;
@@ -1157,6 +1166,8 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   BOOL _finishing;
   BOOL _starting;
   BOOL _stopRequested;
+  BOOL _discard;
+  BOOL _restart;
   int _countdown;
   BOOL _canShow;
   int _shownSecond;
@@ -1346,11 +1357,12 @@ static ShatterRecording *current;
 
 - (NSDictionary *)state:(BOOL)changed {
   if (_starting) {
-    return @{@"active":@YES, @"state":_stopRequested ? @"stopping" : _countdown ? @"countdown" : @"starting", @"countdown":@(_countdown), @"changed":@(changed),
+    return @{@"active":@YES, @"state":_stopRequested ? @"stopping" : _countdown ? @"countdown" : @"starting", @"countdown":@(_countdown), @"changed":@(changed), @"discarded":_options[@"discarded"] ?: @"",
         @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path, @"frames":@0, @"duration":@0,
         @"target":_options[@"target"] ?: @{}};
   }
   return @{@"active":@YES, @"state":_finishing ? @"finishing" : _paused ? @"paused" : @"recording", @"changed":@(changed),
+      @"restart_pending":@(_restart), @"discard":@(_discard), @"discarded":_options[@"discarded"] ?: @"",
       @"controls":@(_canShow), @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path,
       @"source":_stream ? @"screen" : @"sample", @"duration":@([self elapsed]), @"limit":@(_limit),
       @"target":_options[@"target"] ?: @{},
@@ -1385,13 +1397,21 @@ static ShatterRecording *current;
 
 - (BOOL)isStarting { return _starting; }
 
+- (NSDictionary *)finishTake:(BOOL)restart dry:(BOOL)dry error:(ShatterError)error {
+  if (_starting || _finishing || !_frames) return ShatterFail(error, @"busy", @"Wait for the first frame or the current save.");
+  if (dry) return @{@"dry":@YES,@"changed":@NO,@"recording":_identifier};
+  _discard = YES;
+  _restart = restart;
+  return [self stop];
+}
+
 - (NSDictionary *)stop {
   if (_countdown) {
     dispatch_source_cancel(_timer);
     _timer = nil;
     CloseBar();
-    current = nil;
     lastRecording = @{@"state":@"idle",@"recording":_identifier,@"changed":@YES,@"active":@NO,@"cancelled":@YES};
+    current = nil;
     return lastRecording;
   }
   if (_starting) {
@@ -1399,7 +1419,11 @@ static ShatterRecording *current;
     _stopRequested = YES;
     return [self state:changed];
   }
-  if (_finishing) return [self state:NO];
+  if (_finishing) {
+    BOOL cancelled = _restart;
+    _restart = NO;
+    return [self state:cancelled];
+  }
   [self end:nil];
   return [self state:YES];
 }
@@ -1472,7 +1496,9 @@ static ShatterRecording *current;
       }
       self.stream = nil;
       current = nil;
-      lastRecording = report;
+      report[@"restart_pending"] = @(self->_restart);
+      lastRecording = [report copy];
+      if (self->_restart && self.options[@"start_request"]) report[@"restart"] = self.options[@"start_request"];
       ShatterEmit(@"record.ended", report);
     });
   });
@@ -1614,11 +1640,19 @@ static ShatterRecording *current;
       return ShatterFail(error, @"usage", @"Use true or false for recording controls and audio.");
   }
   __block BOOL reserved = NO;
+  __block BOOL cancelled = NO;
   __block NSDictionary *waiting;
   int seconds = [options[@"countdown"] intValue];
   if (seconds < 0 || seconds > 30) return ShatterFail(error, @"usage", @"Use a countdown from 0 to 30 seconds.");
   dispatch_sync(recorderQueue, ^{
-    if (!current && ![lastRecording[@"state"] isEqual:@"saving"]) {
+    BOOL saving = [lastRecording[@"state"] isEqual:@"saving"];
+    BOOL replacing = options[@"prior"] && saving && [lastRecording[@"recording"] isEqual:options[@"prior"]];
+    if (replacing && ![lastRecording[@"restart_pending"] boolValue]) {
+      cancelled = YES;
+      return;
+    }
+    if (!current && (options[@"prior"] ? replacing : !saving)) {
+      if (replacing) recordTrace = nil;
       self->_starting = YES;
       current = self;
       reserved = YES;
@@ -1641,6 +1675,7 @@ static ShatterRecording *current;
       }
     }
   });
+  if (cancelled) return @{@"cancelled":@YES,@"changed":@NO};
   if (!reserved) return ShatterFail(error, @"busy", @"Stop the current recording and wait for it to finish.");
   if (seconds) return waiting ?: ShatterFail(error, @"failed", @"Could not create the countdown.");
   return [self begin:options error:error];
@@ -1785,6 +1820,19 @@ static void OpenRecorder(void) {
     return [current pause:[input[@"paused"] ?: @YES boolValue]];
   });
   RecordOp(@"record.stop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    BOOL restart = [input[@"ask"] isEqual:@"record.restart"];
+    if (restart || [input[@"ask"] isEqual:@"record.discard"]) {
+      if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return ShatterFail(error, @"conflict", @"That recording ended.");
+      if (!current) return ShatterFail(error, @"not-running", @"Start a recording first.");
+      return [current finishTake:restart dry:[input[@"dry"] boolValue] error:error];
+    }
+    if (!current && [lastRecording[@"state"] isEqual:@"saving"] && [lastRecording[@"restart_pending"] boolValue] &&
+        (!input[@"recording"] || [lastRecording[@"recording"] isEqual:input[@"recording"]])) {
+      NSMutableDictionary *stopped = [lastRecording mutableCopy];
+      stopped[@"restart_pending"] = @NO;
+      lastRecording = stopped;
+      return @{@"changed":@YES,@"state":@"saving",@"recording":lastRecording[@"recording"]};
+    }
     if (!current && ([lastRecording[@"state"] isEqual:@"saving"] || [lastRecording[@"recording"] isEqual:input[@"recording"]])) {
       return @{@"changed":@NO, @"state":lastRecording[@"state"], @"recording":lastRecording[@"recording"]};
     }
@@ -1804,7 +1852,9 @@ static void OpenRecorder(void) {
     [completed removeObjectForKey:@"preview"];
     [completed removeObjectForKey:@"completion_code"];
     [completed removeObjectForKey:@"completion_error"];
-    if (completed[@"capture"]) [completed removeObjectForKey:@"movie"];
+    [completed removeObjectForKey:@"restart"];
+    [completed removeObjectForKey:@"restart_pending"];
+    if (completed[@"capture"] || [completed[@"discard"] boolValue]) [completed removeObjectForKey:@"movie"];
     lastRecording = completed;
     return @{@"changed":@YES};
   });

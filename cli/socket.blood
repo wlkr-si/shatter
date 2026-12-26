@@ -91,7 +91,7 @@ priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatte
             if line.is_empty() { continue }
             let name = shatter.text(line, "ask")
             let status = name == "status"
-            let quick = name.starts_with("window.") || name == "overlay.act" || name == "record.stop" || name == "record.pause" || name == "scroll.stop" || name == "share.cancel"
+            let quick = name.starts_with("window.") || name == "overlay.act" || name == "record.stop" || name == "record.discard" || name == "record.restart" || name == "record.pause" || name == "scroll.stop" || name == "share.cancel"
             if !status && active.fetch_add(1, .SeqCst) >= 8 && !quick {
                 let _ = active.fetch_sub(1, .SeqCst)
                 let _ = send(fd, shatter.refuse("busy", "Eight requests are in progress. Try again shortly."))?

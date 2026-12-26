@@ -649,9 +649,9 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         )
         .child(k.label(&format!("{} × {}", e.size()[0], e.size()[1]), k.soft, 12., 400.));
     let toolbar = if stacked {
-        col().px(20.).w_full().h(toolbar_height).justify_between().child(title).child(actions)
+        col().px(24.).w_full().h(toolbar_height).justify_between().child(title).child(actions)
     } else {
-        row().px(20.).center_y().justify_between().w_full().h(toolbar_height).child(title).child(actions)
+        row().px(24.).center_y().justify_between().w_full().h(toolbar_height).child(title).child(actions)
     };
     let mut page = col().w_full().grow(1.).child(toolbar);
     if !e.earlier_copy.is_empty() {
@@ -660,7 +660,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .key("saved-copy-warning")
                 .w_full()
                 .h(warning_height)
-                .px(20.)
+                .px(24.)
                 .gap(8.)
                 .center_y()
                 .justify_between()

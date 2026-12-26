@@ -1,5 +1,5 @@
 use super::*;
-use rune::{el, text_input};
+use rune::el;
 
 fn form(k: Look, input: &Field, emoji: bool) -> El {
     let (title, hint, verb) = match input.key {
@@ -8,13 +8,11 @@ fn form(k: Look, input: &Field, emoji: bool) -> El {
         "out" => ("Export", "Output path", "Save"),
         _ => ("Text", "Text", "Apply"),
     };
-    let field = text_input(&input.edit, k.text(13., 400.))
+    let field = k
+        .input(&input.edit, 13.)
         .key(format!("edit-{}", input.key))
         .label(hint)
         .w_full()
-        .single_line()
-        .min_h(24.)
-        .color(k.ink)
         .spellcheck(false)
         .placeholder(hint, k.soft)
         .on_edit_opt(|s: &mut Window| s.editor.input.as_mut().map(|f| &mut f.edit))
@@ -36,7 +34,7 @@ fn form(k: Look, input: &Field, emoji: bool) -> El {
         }
         body = body.child(choices)
     }
-    body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(32.).px(8.).center_y().radius(4.).child(field)).child(
+    body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(4.).child(field)).child(
         row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
             tx.blur();
             s.editor.input = None
@@ -217,7 +215,7 @@ fn options(e: &Editor, k: Look) -> El {
 }
 
 pub fn view(e: &Editor, k: Look, pane: f32) -> El {
-    let mut body = ui::scroll("inspector").w(pane).min_w(pane).max_w(pane).px(16.).pt(12.).pb(16.).gap(24.);
+    let mut body = ui::scroll("inspector").w(pane).min_w(pane).max_w(pane).pl(16.).pr(24.).pt(12.).pb(16.).gap(24.);
     if let Some(input) = &e.input {
         body = body.child(form(k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))
     } else if e.current().is_some() || e.tool != "select" {

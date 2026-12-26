@@ -141,13 +141,10 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
     if let Some(tag) = &l.tag {
         return bar
             .child(
-                text_input(tag, k.text(14., 400.))
-                    .color(k.ink)
+                k.input(tag, 14.)
                     .w(200.)
                     .key("tag-name")
                     .label("Tag name")
-                    .single_line()
-                    .min_h(24.)
                     .placeholder("Tag name", k.soft)
                     .on_edit(|s: &mut Window| s.library.tag.as_mut().unwrap())
                     .on_submit(|s: &mut Window, tx| s.library_action("history.tag", tx)),

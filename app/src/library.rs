@@ -2,7 +2,7 @@ mod actions;
 use super::*;
 use chrono::{DateTime, Local};
 use line::{ask, field, rows};
-use rune::{DragItem, Image, Mods, SurfaceFit, Transition, el, icon, text_input};
+use rune::{DragItem, Image, Mods, SurfaceFit, Transition, el, icon};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, VecDeque},
@@ -504,7 +504,9 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     }
     let opacity = if s.library.picks.is_empty() { 0. } else { 1. };
     let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick(i, false, true))
-        .w(24.)
+        .absolute(8., 8.)
+        .size(26., 26.)
+        .fill(k.page)
         .a11y_selected(selected)
         .child(if selected { icon(&icons::CHECK, 15.).color(k.focus) } else { icon(&icons::CIRCLE, 12.).color(k.soft) })
         .group_opacity(opacity, 1.);
@@ -512,17 +514,24 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         s.library.pick(i, false, false);
         s.library.details = true
     })
-    .w(24.)
+    .absolute(w - 34., 8.)
+    .size(26., 26.)
+    .fill(k.page)
     .group_opacity(opacity, 1.);
     let time = k.label(&item.time, k.soft, 12., 400.);
-    let mut line = row().w_full().center_y().gap(4.).child(select).child(caption);
-    if !split_caption {
+    let mut line = row().w_full().px(3.).min_h(28.).center_y().gap(8.).child(caption);
+    let mut card = col().w(w).hover_group().child(tile);
+    if split_caption {
+        let mut description = row().w_full().px(3.).gap(8.).center_y().child(time);
+        if video {
+            description = description.child(k.label(&item.duration, k.soft, 12., 500.));
+        }
+        card = card.child(line).child(description);
+    } else {
         line = line.child(time);
-        return col().w(w).hover_group().child(tile).child(line.child(details));
+        card = card.child(line);
     }
-    let description = row().w_full().pl(28.).pr(28.).gap(8.).center_y().child(time);
-    let description = if video { description.child(k.label(&item.duration, k.soft, 12., 500.)) } else { description };
-    col().w(w).hover_group().child(tile).child(line.child(details)).child(description)
+    card.child(select).child(details)
 }
 fn grid(s: &Window, k: Look, free: f32) -> El {
     let l = &s.library;
@@ -626,15 +635,12 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             body
         };
     }
-    let input = text_input(&l.query, k.text(13., 400.))
+    let input = k
+        .input(&l.query, 13.)
         .key("search")
         .label("Search captures")
-        .single_line()
-        .min_h(24.)
-        .center_y()
         .min_w(0.)
         .grow(1.)
-        .color(k.ink)
         .spellcheck(false)
         .placeholder("Search", k.soft)
         .on_edit(|s: &mut Window| &mut s.library.query)

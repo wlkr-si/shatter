@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use rune::{Image, SecretInput, SurfaceFit, secret_input, text_input};
+use rune::{Image, SecretInput, SurfaceFit, secret_input};
 use settings::{field_box, page};
 use ui::glyph;
 
@@ -127,15 +127,13 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let u = &s.uploaders;
     let w = (width - 72.).min(740.);
     if let Some(profile) = &u.profile {
-        return storage(profile, k, width, w);
+        return storage(profile, k, width);
     }
-    let input = text_input(&u.path, k.text(13., 400.))
+    let input = k
+        .input(&u.path, 13.)
         .key("uploader-path")
         .label("Uploader path")
-        .color(k.ink)
         .w_full()
-        .single_line()
-        .min_h(24.)
         .spellcheck(false)
         .placeholder("Uploader file (.sxcu)", k.soft)
         .on_edit(|s: &mut Window| &mut s.uploaders.path)
@@ -183,13 +181,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         if let Some((target, edit)) = &u.test
             && target == id
         {
-            let file = text_input(edit, k.text(13., 400.))
+            let file = k
+                .input(edit, 13.)
                 .key("test-file")
                 .label("Test file path")
                 .w_full()
-                .single_line()
-                .min_h(24.)
-                .color(k.ink)
                 .placeholder("File to upload", k.soft)
                 .on_edit_opt(|s: &mut Window| s.uploaders.test.as_mut().map(|(_, f)| f));
             list = list.child(
@@ -366,45 +362,45 @@ impl Profile {
         Ok(json!({"ask":"uploader.import","id":id,"source":doc.to_string()}))
     }
 }
-fn storage(p: &Profile, k: Look, width: f32, w: f32) -> El {
+fn storage(p: &Profile, k: Look, width: f32) -> El {
     let mut form = col().gap(10.).w_full();
+    let label = |title| k.label(title, k.ink, 14., 400.).w(160. * k.scale.min(1.5)).wrap().shrink_by(0.);
+    let field = |input| field_box(k, 0., input).min_w(0.).grow(1.);
     for (i, (key, title, edit)) in p.fields.iter().enumerate() {
-        let input = text_input(edit, k.text(13., 400.))
-            .single_line()
-            .min_h(24.)
+        let input = k
+            .input(edit, 13.)
             .spellcheck(false)
-            .color(k.ink)
             .w_full()
             .key(format!("storage-{key}"))
             .label(*title)
             .on_edit_opt(move |s: &mut Window| s.uploaders.profile.as_mut()?.fields.get_mut(i).map(|f| &mut f.2));
         let picker = *key == "Endpoint" && p.kind == "folder";
-        let mut item = row().gap(10.).w_full().center_y().child(k.label(title, k.ink, 14., 400.).w(160.)).child(field_box(
-            k,
-            w - 170. - if picker { 100. } else { 0. },
-            input,
-        ));
+        let mut item = row().gap(10.).w_full().center_y().child(label(title)).child(field(input));
         if picker {
-            item = item.child(button(k, "storage-choose", "Choose…", false, move |_, tx| {
-                tx.open_folder(rune::FileDialogOptions::new(), move |s: &mut Window, result, _| {
-                    if let Ok(Some(path)) = result
-                        && let Some(p) = &mut s.uploaders.profile
-                    {
-                        p.fields[i].2 = TextEdit::new(path.to_string_lossy())
-                    }
+            item = item.child(
+                button(k, "storage-choose", "Choose…", false, move |_, tx| {
+                    tx.open_folder(rune::FileDialogOptions::new(), move |s: &mut Window, result, _| {
+                        if let Ok(Some(path)) = result
+                            && let Some(p) = &mut s.uploaders.profile
+                        {
+                            p.fields[i].2 = TextEdit::new(path.to_string_lossy())
+                        }
+                    })
                 })
-            }))
+                .shrink_by(0.),
+            )
         }
         form = form.child(item)
     }
     for (i, (key, title, secret)) in p.secrets.iter().enumerate() {
         let input = secret_input(secret, k.text(13., 400.))
             .color(k.ink)
+            .align_y(rune::Align::Center)
             .w_full()
             .key(format!("storage-{key}"))
             .label(*title)
             .on_secret_edit_opt(move |s: &mut Window| s.uploaders.profile.as_mut()?.secrets.get_mut(i).map(|f| &mut f.2));
-        form = form.child(row().gap(10.).center_y().w_full().child(k.label(title, k.ink, 14., 400.).w(160.)).child(field_box(k, w - 170., input)))
+        form = form.child(row().gap(10.).center_y().w_full().child(label(title)).child(field(input)))
     }
     let actions = row().gap(8.).child(button(k, "cancel-storage", "Cancel", false, |s, _| s.uploaders.profile = None)).child(button(
         k,

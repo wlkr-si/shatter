@@ -55,16 +55,16 @@ pub fn choices(k: Look, keys: &BTreeMap<String, String>) -> El {
     for (key, name) in CHOICES {
         let chord = keys.get(&format!("hotkey_{key}")).filter(|v| !v.is_empty()).map(|v| settings::symbols(v));
         let title = chord.as_ref().map_or_else(|| name.to_string(), |chord| format!("{name}, {chord}"));
-        menu = menu.child(
-            ui::control(k, &format!("capture-{key}"), &title, move |s, _| s.capture(key))
-                .role("menuitem")
-                .h(30_f32.max(17. * k.scale + 6.))
-                .w_full()
-                .px(9.)
-                .justify_between()
-                .child(k.label(name, k.ink, 13., 500.).a11y_hidden())
-                .child(k.label(chord.as_deref().unwrap_or("—"), k.soft, 13., 400.).a11y_hidden()),
-        );
+        let mut choice = ui::control(k, &format!("capture-{key}"), &title, move |s, _| s.capture(key))
+            .role("menuitem")
+            .w_full()
+            .px(9.)
+            .justify_between()
+            .child(k.label(name, k.ink, 13., 500.).a11y_hidden());
+        if let Some(chord) = chord {
+            choice = choice.child(k.label(&chord, k.soft, 13., 400.).a11y_hidden());
+        }
+        menu = menu.child(choice);
     }
     menu
 }

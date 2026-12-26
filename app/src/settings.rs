@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use rune::{el, text_input};
+use rune::el;
 use ui::{control, glyph, scroll};
 
 #[derive(Default)]
@@ -397,15 +397,13 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 tx.focus_when_shown("folder-path", true)
             }))
     } else {
-        let field = text_input(&item.edit, k.text(13., 400.))
+        let field = k
+            .input(&item.edit, 13.)
             .key(if item.key.contains("folder") { "folder-path".into() } else { key })
             .label(item.title.clone())
             .help(item.meaning.clone())
-            .single_line()
-            .min_h(24.)
             .w_full()
             .spellcheck(false)
-            .color(k.ink)
             .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))
             .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx))
             .on_focus_change(move |s: &mut Window, focus, tx| {

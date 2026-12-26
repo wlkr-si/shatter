@@ -1,5 +1,5 @@
 use super::*;
-use rune::{Color, ScrollSpec, TextStyle, text};
+use rune::{Align, Color, ScrollSpec, TextStyle, text, text_input};
 
 #[derive(Clone, Copy)]
 pub struct Look {
@@ -32,6 +32,10 @@ impl Look {
 
     pub fn label(self, name: &str, c: Color, size: f32, weight: f32) -> El {
         text(name.to_owned()).font(self.text(size, weight)).color(c)
+    }
+
+    pub fn input(self, edit: &TextEdit, size: f32) -> El {
+        text_input(edit, self.text(size, 400.)).single_line().min_h(24.).align_y(Align::Center).color(self.ink)
     }
 
     pub fn field_height(self) -> f32 {

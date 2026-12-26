@@ -1,6 +1,5 @@
 use super::*;
 use line::{ask, field, rows};
-use rune::text_input;
 use settings::{display, field_box, page, symbols};
 use std::collections::{BTreeMap, BTreeSet};
 use ui::{control, glyph};
@@ -305,15 +304,7 @@ impl Window {
     }
 }
 fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
-    text_input(edit, k.text(13., 400.))
-        .key(key.to_owned())
-        .label(title.to_owned())
-        .single_line()
-        .min_h(24.)
-        .w_full()
-        .color(k.ink)
-        .placeholder(title.to_owned(), k.soft)
-        .spellcheck(false)
+    k.input(edit, 13.).key(key.to_owned()).label(title.to_owned()).w_full().placeholder(title.to_owned(), k.soft).spellcheck(false)
 }
 fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
     let search = input(&d.search, k, "step-search", "Search steps").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.search));

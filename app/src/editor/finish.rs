@@ -1,5 +1,4 @@
 use super::*;
-use rune::text_input;
 
 pub(super) struct Finish {
     pub catalog: Vec<Value>,
@@ -70,7 +69,7 @@ fn add_picture(s: &mut Window, path: &str) {
 }
 fn backdrop(e: &Editor, k: Look) -> El {
     let bg = background(e);
-    let mut swatches = row().gap(4.);
+    let mut swatches = row().w_full().max_w(164.).justify_between();
     for (title, a, b) in [
         ("Mist", "#E6E8EB", "#E6E8EB"),
         ("Ink", "#202328", "#202328"),
@@ -128,14 +127,12 @@ fn backdrop(e: &Editor, k: Look) -> El {
         )
     }
     if let Some(path) = &e.finish.picture {
-        let input = text_input(path, k.text(13., 400.))
-            .single_line()
-            .min_h(24.)
+        let input = k
+            .input(path, 13.)
             .w_full()
             .key("backdrop-path")
             .label("Picture path")
             .placeholder("Picture path", k.soft)
-            .color(k.ink)
             .on_edit_opt(|s: &mut Window| s.editor.finish.picture.as_mut())
             .on_submit(|s: &mut Window, tx| {
                 let Some(path) = s.editor.finish.picture.as_ref().map(|x| x.text.clone()) else { return };
@@ -160,7 +157,7 @@ fn backdrop(e: &Editor, k: Look) -> El {
     panel.child(footer)
 }
 fn field_box(k: Look, input: El) -> El {
-    row().w_full().h(30.).px(8.).radius(6.).center_y().fill(k.mat).border(1., k.line).child(input)
+    row().w_full().h(k.field_height()).px(8.).radius(6.).center_y().fill(k.mat).border(1., k.line).child(input)
 }
 fn save_field(s: &mut Window, i: usize, kind: &str, tx: &mut Tx) {
     let Some((key, edit)) = &s.editor.finish.field else { return };
@@ -195,13 +192,10 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
         {
             body = body.child(k.label(&title, k.soft, 12., 400.)).child(field_box(
                 k,
-                text_input(input, k.text(13., 400.))
+                k.input(input, 13.)
                     .key("effect-value")
                     .label(title)
                     .w_full()
-                    .color(k.ink)
-                    .single_line()
-                    .min_h(24.)
                     .on_edit_opt(|s: &mut Window| s.editor.finish.field.as_mut().map(|(_, f)| f))
                     .on_submit(move |s: &mut Window, tx| save_field(s, i, &kind, tx)),
             ));
@@ -273,14 +267,12 @@ fn effects(e: &Editor, k: Look) -> El {
             body = body.child(properties(e, k, i, effect))
         }
     }
-    let input = text_input(&f.query, k.text(13., 400.))
+    let input = k
+        .input(&f.query, 13.)
         .key("effect-search")
         .label("Search effects")
         .placeholder("Find an effect", k.soft)
-        .single_line()
-        .min_h(24.)
         .w_full()
-        .color(k.ink)
         .on_edit(|s: &mut Window| &mut s.editor.finish.query);
     body = body.child(field_box(k, input));
     let search = f.query.text.trim().to_lowercase();
@@ -339,14 +331,11 @@ fn effects(e: &Editor, k: Look) -> El {
     {
         body = body.child(field_box(
             k,
-            text_input(path, k.text(13., 400.))
-                .single_line()
-                .min_h(24.)
+            k.input(path, 13.)
                 .w_full()
                 .key("effect-path")
                 .label("Picture path")
                 .placeholder("Picture path", k.soft)
-                .color(k.ink)
                 .on_edit_opt(|s: &mut Window| s.editor.finish.picture.as_mut())
                 .on_submit(|s: &mut Window, tx| {
                     let mut list = rows(&s.editor.doc, "effects");
@@ -393,27 +382,25 @@ fn presets(e: &Editor, k: Look) -> El {
         body = body.child(
             control(k, &format!("preset-{name}"), name, move |s, _| s.edit(json!({"ask":"effect.add","preset":preset})))
                 .w_full()
+                .min_w(0.)
                 .justify_start()
                 .child(k.label(name, k.ink, 13., 500.).truncate().min_w(0.)),
         )
     }
-    let input = text_input(&e.finish.name, k.text(13., 400.))
+    let input = k
+        .input(&e.finish.name, 13.)
         .key("preset-name")
         .label("Preset name")
-        .single_line()
-        .min_h(24.)
         .w_full()
-        .color(k.ink)
         .placeholder("Preset name", k.soft)
         .on_edit(|s: &mut Window| &mut s.editor.finish.name)
         .on_submit(save_preset);
     body.child(field_box(k, input)).child(button(k, "save-preset", "Save effects", false, save_preset))
 }
 pub(super) fn view(e: &Editor, k: Look) -> El {
-    let large_text = k.scale > 1.5;
-    let mut tabs = row().w_full().justify_between();
-    if large_text {
-        tabs = tabs.flex_wrap().justify_start().gap(12.);
+    let mut tabs = row().w_full().flex_wrap().gap(8.);
+    if k.scale <= 1.5 {
+        tabs = tabs.justify_between();
     }
     for title in ["Backdrop", "Effects", "Presets"] {
         let active = e.finish.page == title;
@@ -425,7 +412,7 @@ pub(super) fn view(e: &Editor, k: Look) -> El {
         })
         .a11y_selected(active)
         .child(k.label(title, if active { k.ink } else { k.soft }, 12., if active { 600. } else { 400. }).a11y_hidden());
-        tabs = tabs.child(if large_text { tab.shrink_by(0.) } else { tab })
+        tabs = tabs.child(tab.shrink_by(0.))
     }
     col().w_full().gap(8.).child(tabs).child(match e.finish.page {
         "Effects" => effects(e, k),

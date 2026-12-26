@@ -8,3 +8,4 @@
 - 2026-12-25 — #21 routes capture output through outgoing, reads the visible words and keeps original search data private. Replacement previews and original source details require an explicit request.
 - 2026-12-25 22:44 #17 keeps the frozen display in memory, reads large searches in parallel and sleeps between events. See [speed.md](speed.md) for the measurements and how to repeat them with `shatter bench`.
 - 2026-12-25 23:25 #26 attacked Shatter with hostile files, replies, backups and links. Picture bombs, movies that point at other files and XML replies were the serious holes. See [threats.md](threats.md).
+- 2026-12-25 23:40 Found 28 stacked macOS dialogs from development copies capturing the screen. Live capture from development builds stopped. See macos-picker-dialog.md.

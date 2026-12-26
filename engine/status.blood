@@ -67,8 +67,11 @@ pub fn resident_status() -> str needs { World } {
     let login = !dev() && (std.sys.Fs.exists("${std.sys.Env.var("HOME") ?? ""}/Library/LaunchAgents/si.wlkr.shatter.plist") ?? false)
     let window = if std.sys.Fs.exists("$root/run/window.sock") ?? false {
         let state = window_request(r#"{"ask":"window.status"}"#)
-        "{\"open\":${shatter.flag(state, "open")},\"page\":${shatter.quote(shatter.text(state, "page"))}}"
-    } else { r#"{"open":false,"page":""}"# }
+        let open = shatter.flag(state, "open")
+        let target = if open && screen { selected_window(r#"{"app":"Shatter"}"#) } else { "{}" }
+        let number = shatter.field(target, "window")
+        "{\"open\":$open,\"page\":${shatter.quote(shatter.text(state, "page"))},\"capturable\":${!number.is_null()},\"id\":${number.encode()}}"
+    } else { r#"{"open":false,"page":"","capturable":false,"id":null}"# }
     let unreadable: Vec<str> = []
     let settings_file = "$root/settings.json"
     if std.sys.Fs.exists(settings_file) ?? false {

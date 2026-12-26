@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage.CIFilterBuiltins
 
 let ink = 0x20232d, grey = 0x747782, rule = 0xe7e8ed, white = 0xffffff, green = 0x147963
 let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -167,4 +168,20 @@ try picture("receipt", 0xe7e5e0) {
     label("$75.60", 810, 522, 30, ink, .bold)
     label("Card ending in 4242", 285, 629, 21, grey)
     label("Sent to jules@example.com", 285, 676, 21, grey)
+}
+
+try picture("qr", white) {
+    let code = CIFilter.qrCodeGenerator()
+    code.message = Data("https://example.com/fieldnote".utf8)
+    let image = code.outputImage!
+    let extent = image.extent
+    let context = NSGraphicsContext.current!.cgContext
+    context.interpolationQuality = .none
+    let pixels = CIContext().createCGImage(image, from: extent)!
+    context.saveGState()
+    context.translateBy(x: 600, y: 400)
+    context.scaleBy(x: 1, y: -1)
+    let side = extent.width * 16
+    context.draw(pixels, in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side))
+    context.restoreGState()
 }

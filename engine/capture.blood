@@ -133,11 +133,12 @@ pub fn capture_issue(request: str, kind: str) -> str {
     ""
 }
 
-priv fn selected_window(request: str) -> str needs { World } {
+pub fn selected_window(request: str) -> str needs { World } {
     let id = shatter.field(request, "window").as_u64() ?? shatter.field(request, "id").as_u64() ?? 0
     let app = std.text.lower(shatter.text(request, "app").trim())
     let title = std.text.lower(shatter.text(request, "title").trim())
-    let list = shatter.native.call("screen.windows", "{}")
+    let own = app == "shatter" || app == "si.wlkr.shatter" || app == "si.wlkr.shatter.window"
+    let list = shatter.native.call(if own { "screen.shatter-window" } else { "screen.windows" }, "{}")
     if !shatter.text(list, "error").is_empty() { return list }
     if shatter.field(list, "windows") is .List { items } {
         for index in 0..items.len() {
@@ -147,12 +148,13 @@ priv fn selected_window(request: str) -> str needs { World } {
             if id == 0 && app.is_empty() && title.is_empty() && !((item.get("onscreen") ?? .Null).as_bool() ?? false) { continue }
             let owner = (item.get("app") ?? .Null).as_str() ?? ""
             let bundle = (item.get("bundle") ?? .Null).as_str() ?? ""
-            if !app.is_empty() && std.text.lower(owner) != app && std.text.lower(bundle) != app { continue }
+            if !own && !app.is_empty() && std.text.lower(owner) != app && std.text.lower(bundle) != app { continue }
             if !title.is_empty() && !std.text.lower((item.get("title") ?? .Null).as_str() ?? "").contains(title) { continue }
             let pid = (item.get("pid") ?? .Null).as_u64() ?? 0
             return shatter.put(shatter.put(request, "window", "$number"), "pid", "$pid")
         }
     }
+    if own { return shatter.refuse("not-found", "No Shatter window is available for capture. Check status and use window show library to open it.") }
     shatter.refuse("not-found", "No window matches. Check windows or restore the window first.")
 }
 

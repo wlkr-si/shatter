@@ -123,20 +123,32 @@ static NSDictionary *WindowInfo(SCWindow *window) {
            @"onscreen": @(window.isOnScreen), @"active": @(window.isActive), @"layer": @(window.windowLayer)};
 }
 
-static BOOL Selectable(SCWindow *window) {
-  return window.owningApplication && !Ours(window.owningApplication) && window.windowLayer == 0 && !CGRectIsEmpty(window.frame);
+static BOOL RequestsShatter(NSDictionary *input) {
+  NSString *app = [input[@"app"] isKindOfClass:NSString.class] ? input[@"app"] : @"";
+  NSString *name = [app stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+  return [name isEqual:@"shatter"] || [name isEqual:@"si.wlkr.shatter"] || [name isEqual:@"si.wlkr.shatter.window"];
+}
+
+static BOOL Selectable(SCWindow *window, BOOL shatter) {
+  SCRunningApplication *app = window.owningApplication;
+  if (!app || window.windowLayer != 0 || CGRectIsEmpty(window.frame)) return NO;
+  if (!shatter) return !Ours(app);
+  if (![app.bundleIdentifier isEqual:@"si.wlkr.shatter.window"]) return NO;
+  NSURL *helper = [[NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers"] URLByAppendingPathComponent:@"Shatter Window.app"];
+  NSRunningApplication *owner = [NSRunningApplication runningApplicationWithProcessIdentifier:app.processID];
+  return [owner.bundleURL.URLByResolvingSymlinksInPath.path isEqual:helper.URLByResolvingSymlinksInPath.path];
 }
 
 static NSArray *WindowOrder(void) {
   return CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
 }
 
-static NSDictionary *Windows(NSError **error) {
+static NSDictionary *Windows(BOOL shatter, NSError **error) {
   SCShareableContent *content = Content(YES, error);
   if (!content) return nil;
   NSMutableDictionary *remaining = [NSMutableDictionary dictionary];
   for (SCWindow *window in content.windows) {
-    if (Selectable(window) && (window.isOnScreen || window.title.length)) remaining[@(window.windowID)] = window;
+    if (Selectable(window, shatter) && (window.isOnScreen || window.title.length)) remaining[@(window.windowID)] = window;
   }
   NSMutableArray *windows = [NSMutableArray array];
   for (NSDictionary *entry in WindowOrder()) {
@@ -183,7 +195,10 @@ static void RegisterInventory(void) {
     return @{@"x": @(point.x), @"y": @(point.y), @"display": @(At(point))};
   });
   ShatterRegister(@"screen.windows", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    return Windows(error);
+    return Windows(NO, error);
+  });
+  ShatterRegister(@"screen.shatter-window", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return Windows(YES, error);
   });
 }
 
@@ -357,9 +372,9 @@ static NSDictionary *FrontWindow(CGRect bounds) {
   return @{};
 }
 
-static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, pid_t pid, NSMutableDictionary *meta, NSError **error) {
+static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, pid_t pid, BOOL shatter, NSMutableDictionary *meta, NSError **error) {
   for (SCWindow *window in content.windows) {
-    if (window.windowID != number || !Selectable(window) || (pid && window.owningApplication.processID != pid)) continue;
+    if (window.windowID != number || !Selectable(window, shatter) || (pid && window.owningApplication.processID != pid)) continue;
     ShatterTile *tile = [ShatterTile new];
     tile.window = YES;
     tile.filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
@@ -488,7 +503,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
   NSMutableDictionary *meta = [@{@"kind": kind, @"app": @"", @"bundle": @"", @"title": @""} mutableCopy];
   NSArray<ShatterTile *> *tiles;
   if (window) {
-    ShatterTile *tile = WindowTile(content, [(input[@"window"] ?: input[@"id"]) intValue], [input[@"pid"] intValue], meta, error);
+    ShatterTile *tile = WindowTile(content, [(input[@"window"] ?: input[@"id"]) intValue], [input[@"pid"] intValue], RequestsShatter(input), meta, error);
     if (!tile) return nil;
     tiles = @[tile];
     bounds = tile.frame;
@@ -575,7 +590,7 @@ NSDictionary *ShatterFreeze(NSError **error) {
   __block NSArray *targets;
   dispatch_group_async(inventory, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSError *failure = nil;
-    targets = Windows(&failure)[@"windows"];
+    targets = Windows(NO, &failure)[@"windows"];
   });
   NSMutableDictionary *frame = [Capture(@{@"kind":@"all"}, NO, YES, error) mutableCopy];
   if (!frame) return nil;

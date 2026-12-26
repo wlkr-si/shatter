@@ -125,18 +125,13 @@ fn symbols(chord: &str) -> String {
 }
 
 pub(super) fn chord(event: &KeyEvent, tx: &Tx) -> Option<String> {
-    let mut shift = event.mods.shift;
     let key = match &event.key {
         Key::Delete | Key::Backspace => "delete".into(),
         Key::Home => "home".into(),
         Key::End => "end".into(),
         Key::PageUp => "pageup".into(),
         Key::PageDown => "pagedown".into(),
-        Key::Command('+') => {
-            shift = false;
-            "=".into()
-        }
-        Key::Command(c) => c.to_ascii_lowercase().to_string(),
+        Key::Command(c) => tx.key_base().unwrap_or(if *c == '+' { '=' } else { *c }).to_ascii_lowercase().to_string(),
         Key::Text(text) if text.chars().count() == 1 => {
             tx.key_base().map(|c| c.to_ascii_lowercase().to_string()).unwrap_or_else(|| text.to_ascii_lowercase())
         }
@@ -144,7 +139,7 @@ pub(super) fn chord(event: &KeyEvent, tx: &Tx) -> Option<String> {
     };
     let mut result = String::new();
     for (on, part) in
-        [(event.mods.cmd || matches!(event.key, Key::Command(_)), "cmd+"), (event.mods.ctrl, "ctrl+"), (event.mods.alt, "alt+"), (shift, "shift+")]
+        [(event.mods.cmd || matches!(event.key, Key::Command(_)), "cmd+"), (event.mods.ctrl, "ctrl+"), (event.mods.alt, "alt+"), (event.mods.shift || event.key == Key::Command('+'), "shift+")]
     {
         if on {
             result.push_str(part)
@@ -180,13 +175,16 @@ pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.configure(json!({"editor_shortcuts":values}));
         return true;
     }
-    for id in TOOLS.iter().map(|t| t.0).chain(ACTIONS.iter().map(|a| a.0)) {
-        if p.keys(id).iter().any(|v| v == &key) {
-            s.editor_action(id, tx);
-            return true;
-        }
+    let actions = || TOOLS.iter().map(|t| t.0).chain(ACTIONS.iter().map(|a| a.0));
+    let action = actions().find(|id| p.keys(id).iter().any(|v| v == &key)).or_else(|| {
+        (key == "cmd+shift+=" && p.keys("zoom-in").iter().any(|v| v == "cmd+=")).then_some("zoom-in")
+    });
+    if let Some(id) = action {
+        s.editor_action(id, tx);
+        true
+    } else {
+        false
     }
-    false
 }
 
 impl Window {

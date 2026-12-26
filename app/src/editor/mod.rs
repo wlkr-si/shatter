@@ -463,7 +463,7 @@ impl Window {
         let active = self.editor_generation.clone();
         let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
         if let Some(meta) = self.library.picture() {
-            self.editor.name = library::name(meta).into();
+            self.editor.name = library::display_text(library::name(meta));
             self.editor.poster_size = [n(meta, "w").max(1.), n(meta, "h").max(1.)];
             self.editor.poster = self.cache.as_ref().and_then(|cache| self.library.poster(cache));
             self.editor.id = id.clone();
@@ -510,7 +510,7 @@ impl Window {
                 s.editor.palette.fit = s.editor.palette.on("editor_auto_fit");
                 s.editor.finish.catalog = rows(&catalog, "items");
                 s.editor.finish.presets = rows(&presets, "items");
-                s.editor.name = library::name(&meta).into();
+                s.editor.name = library::display_text(library::name(&meta));
                 s.editor.width = (n(&meta, "w").min(n(&meta, "h")) / 200.).round().max(2.);
                 s.library.selected = Some(meta);
                 s.edit(json!({"ask":"edit.show"}))
@@ -851,11 +851,14 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Escape => {
             tx.blur();
-            if s.editor.font.take().is_some() {
+            if s.editor.font.take().is_some() || s.editor.input.take().is_some() {
                 return true;
             }
-            if s.editor.input.is_some() || s.editor.drag.is_some() || s.editor.tool != "select" || !s.editor.selected.is_empty() {
+            if s.editor.drag.is_some() || s.editor.tool != "select" || !s.editor.selected.is_empty() {
                 s.editor.select("")
+            } else if s.editor.palette.hidden {
+                s.editor.palette.hidden = false;
+                tx.focus_when_shown("editor-menu", true);
             } else {
                 tx.unclipped_flights();
                 s.library.restore_scroll(tx);

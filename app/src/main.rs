@@ -224,6 +224,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .key(format!("tab-{}", page.to_lowercase()))
                 .label(page)
                 .role("tab")
+                .focusable(true)
+                .press_on_return()
                 .a11y_selected(on)
                 .feedback(k)
                 .h(30_f32.max(18. * k.scale + 4.))
@@ -329,7 +331,7 @@ fn main() {
         families: ("Geist", "Geist Mono"),
         on_key: Some(keys),
         poll: Some(|s, now, tx| {
-            let preview = s.library.poll();
+            let preview = s.page == "Library" && s.library.poll();
             let coast = editor::coast(s, now, tx);
             let movie = video::poll(s, now, tx);
             let workflow = workflows::poll(s, now, tx);
@@ -346,7 +348,10 @@ fn main() {
         ..AppSpec::without_init("Shatter", (1120., 760.), view)
     })
     .args(args)
-    .on_key_capture(workflows::key)
+    .on_key_capture(|s, event, tx| {
+        workflows::key(s, event, tx)
+            || (event.key == Key::Escape && tx.text_focused() && matches!(s.page, "Editor" | "Library") && keys(s, event, tx))
+    })
     .titlebar(Titlebar::new(52.))
     .settle_ready(std::time::Duration::from_secs(2), |s| s.pending == 0 && s.library.ready() && (s.page != "Workflows" || s.workflows.ready()))
     .on_window(library::attach)

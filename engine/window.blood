@@ -493,13 +493,15 @@ pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
         let lock = window_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
         let now = open_window("library", false, look_at_window())?
-        let tile = "capture-$key"
-        if (try screen(now.door)?.seek(tile)).is_err() {
+        act(now.door, .Show { page: "library" })?
+        let details = "details-$key"
+        if (try screen(now.door)?.seek(details)).is_err() {
             act(now.door, .Press { target: "search" })?
             act(now.door, .Key { chord: "cmd+a" })?
             act(now.door, .Type { text: key.clone() })?
         }
-        act(now.door, .Press { target: tile })?
+        act(now.door, .Press { target: details })?
+        act(now.door, .Show { page: "editor" })?
         if front { bring_forward(now.door)? }
         "{\"id\":${shatter.quote(key)},\"page\":\"editor\",\"changed\":true}"
     } catch {

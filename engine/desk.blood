@@ -8,7 +8,7 @@ priv fn base_keys(stored: std.json.Value) -> str {
     let table = std.json.object()
     for def in shatter.schema() {
         if def.key.starts_with("hotkey_") {
-            table.push(def.key[7..def.key.len()].clone(), stored.get(def.key) ?? def.initial.clone())
+            table.push(def.key[7..def.key.len()].clone(), effective_setting(def, stored))
         }
     }
     std.json.encode(table.finish())
@@ -56,8 +56,7 @@ priv fn menu_for(table: str) -> str needs { World } {
     let stored = stored_settings() ?? .Null
     for def in shatter.schema() {
         if !shatter.desk_setting(def.key) { continue }
-        let value = stored.get(def.key) ?? def.initial.clone()
-        options.push(def.key.clone(), if shatter.check_setting(def, value).is_empty() { value } else { def.initial.clone() })
+        options.push(def.key, effective_setting(def, stored))
     }
     shatter.native.call("tray.set", "{\"items\":${std.json.encode(rows)},\"visible\":${!dev()},\"options\":${std.json.encode(options.finish())}}")
 }

@@ -20,11 +20,20 @@ pub fn setting_value(key: str) -> std.json.Value needs { std.sys.Fs, std.sys.Env
     .Null
 }
 
+priv fn matches_setting(expected: std.json.Value, current: std.json.Value) -> bool {
+    if expected is .Object { keys, values } {
+        if !current.is_object() || current.len() != keys.len() { return false }
+        for i in 0..keys.len() {
+            if (current.get(keys[i]) ?? .Null).encode() != values[i].encode() { return false }
+        }
+        return true
+    }
+    expected.encode() == current.encode()
+}
+
 priv fn cue_actions(stored: std.json.Value) -> std.json.Value {
-    let value = stored.get("sound_actions") ?? .Null
-    if value.is_array() { return value }
     let .Some(def) = shatter.find_setting("sound_actions") else { return .Null }
-    def.initial
+    effective_setting(def, stored)
 }
 
 priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoError } {
@@ -59,6 +68,12 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
         }
         let cue = shatter.cue_setting(keys[i])
         if !cue.is_empty() && (values[i].as_str() ?? "") != "none" { enable_cues.push(cue) }
+        if name == "settings.set" {
+            let expected = shatter.field(request, "if_value")
+            if !expected.is_null() && !matches_setting(expected, effective_setting(def, stored)) {
+                return shatter.refuse("conflict", "This setting changed. Reload Settings and try again.")
+            }
+        }
         let previous = stored.get(keys[i]) ?? def.initial.clone()
         if std.json.encode(previous) != std.json.encode(values[i]) {
             changed = true

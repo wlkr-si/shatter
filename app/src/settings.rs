@@ -212,8 +212,9 @@ impl Window {
         tx.blur();
         self.settings.folder = None;
         let requested = key.clone();
+        let previous = item.value.clone();
         self.run(
-            move || Ok(ask(json!({"ask":"settings.set","key":key,"value":value}))),
+            move || Ok(ask(json!({"ask":"settings.set","key":key,"value":value,"if_value":previous}))),
             move |s, result| {
                 let reply = match result {
                     Ok(v) => v,

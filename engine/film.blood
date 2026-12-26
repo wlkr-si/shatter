@@ -19,22 +19,24 @@ priv fn film_draw(op: str, item: FilmSnapshot, doc: shatter.EditDocument, plan: 
     shatter.native.call(op,"{${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events,\"client\":$client}")
 }
 
-priv fn film_publish(item: FilmSnapshot, stage: str, out: str, cached: bool, client: i32) -> str needs { World } fails { std.sys.IoError } {
+priv fn film_commit(stage: str, out: str, cached: bool, client: i32) -> str needs { World } fails { std.sys.IoError } {
     if client >= 0 {
         let waiting = shatter.native.call("film.check-client","{\"client\":$client}")
         if !shatter.text(waiting,"code").is_empty() { return waiting }
     }
-    if !item.id.is_empty() {
-        let lock = state_lock()?
-        defer { std.sys.Fs.close(move lock) ?? () }
-        if !film_current(item)? { return shatter.refuse("conflict","The video edit changed during rendering. Try again.") }
-        if cached {
-            std.sys.Fs.rename(stage,out)?
-            size_change(["captures/${item.id}"])
-        }
-    }
-    if !cached { let _ = std.sys.Fs.copy_file_with(stage,out,std.sys.CopyOptions { overwrite:.FailIfExists })? }
+    if cached { std.sys.Fs.rename(stage,out)? }
+    else { let _ = std.sys.Fs.copy_file_with(stage,out,std.sys.CopyOptions { overwrite:.FailIfExists })? }
     ""
+}
+
+priv fn film_publish(item: FilmSnapshot, stage: str, out: str, cached: bool, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    if item.id.is_empty() { return film_commit(stage, out, cached, client)? }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if !film_current(item)? { return shatter.refuse("conflict","The video edit changed during rendering. Try again.") }
+    let result = film_commit(stage, out, cached, client)?
+    if cached && result.is_empty() { size_change(["captures/${item.id}"]) }
+    result
 }
 
 priv fn film_gif(item: FilmSnapshot, mut doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, request: str, client: i32) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {

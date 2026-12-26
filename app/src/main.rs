@@ -352,6 +352,8 @@ fn main() {
     .on_window(library::attach)
     .open_inactive()
     .on_close_request(|s, _| {
+        s.movie = None;
+        s.editor_generation.fetch_add(1, Ordering::Relaxed);
         if let Some((handle, _)) = &s.worker {
             let handle = handle.clone();
             if s.flush_editor(move |_| handle.close()) {

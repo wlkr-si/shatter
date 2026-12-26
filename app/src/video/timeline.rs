@@ -550,14 +550,18 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
     if !v.full || v.from > 0. || v.to < v.length {
         right = right.child(range);
     }
-    if !v.has_form() {
-        right = right.child(button(k, "movie-full-size", if v.full { "Exit full size" } else { "Full size" }, false, |s, tx| {
+    if v.full || !v.has_form() {
+        let full_size = button(k, "movie-full-size", if v.full { "Exit full size" } else { "Full size" }, false, |s, tx| {
             tx.blur();
             if let Some(v) = &mut s.movie {
                 v.full = !v.full;
                 v.drawing = None
             }
-        }));
+        });
+        if v.full {
+            return page.child(row().w_full().center_y().gap(12.).child(full_size).child(actions).child(volume(v, k)).child(right))
+        }
+        right = right.child(full_size);
     }
     page.child(row().w_full().center_y().justify_between().child(actions).child(volume(v, k)).child(right))
 }

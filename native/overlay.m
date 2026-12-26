@@ -237,7 +237,10 @@ static NSUInteger displayGeneration;
     if (![_selection[@"dragging"] boolValue] && [reply[@"mode"] isEqual:@"capture"])
       reply[@"snap"] = Coordinates([self targetAt:p control:[input[@"option"] boolValue]]);
   }
-  reply[@"sample"] = [self colorAt:[self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin];
+  NSPoint at = [self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
+  NSString *hex = [self colorAt:at];
+  uint8_t alpha = [self sampleX:at.x y:at.y][3];
+  reply[@"sample"] = alpha == 255 ? hex : [hex stringByAppendingFormat:@"%02X",alpha];
   NSDictionary *line = _selection[@"ruler"];
   NSPoint a = NSMakePoint([line[@"x"] doubleValue],[line[@"y"] doubleValue]);
   if ([reply[@"mode"] isEqual:@"ruler"] && [input[@"action"] isEqual:@"up"] && [_selection[@"dragging"] boolValue] &&
@@ -337,6 +340,9 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   if (picking) tools = [tools arrayByAddingObjectsFromArray:@[
     @[@"hex",@"HEX",@"",@"1"], @[@"rgb",@"RGB",@"",@"2"],
     @[@"hsl",@"HSL",@"",@"3"], @[@"oklch",@"OKLCH",@"",@"4"],
+    @[@"hsv",@"HSV",@"",@""], @[@"cmyk",@"CMYK",@"",@""],
+    @[@"decimal",@"Decimal",@"number",@""], @[@"alpha",@"Alpha",@"circle.lefthalf.filled",@""],
+    @[@"template",@"Custom format",@"curlybraces",@""], @[@"sliders",@"Color sliders",@"slider.horizontal.3",@""],
     @[@"loupe",@"Loupe",@"magnifyingglass",@"/"],
     @[@"palette",@"Standard colors",@"paintpalette",@"5"],
     @[@"copy",@"Copy color",@"document.on.document",@"⌘C"]]];
@@ -379,6 +385,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     BOOL locked = !NSIsEmptyRect(Box(s[@"size"]));
     BOOL selected = [active isEqual:key] || [key isEqual:s[@"shape"] ?: @"rectangle"] ||
       [key isEqual:s[@"combine"] ?: @"joined"] || ([key isEqual:@"lock"] && locked) || ([key isEqual:@"aspect"] && [s[@"aspect"] boolValue]);
+    if ([key isEqual:@"sliders"]) selected = ![s[@"sliders"] isEqual:@"off"];
     if ([key isEqual:@"palette"]) selected = [s[@"palette"] boolValue];
     if ([key isEqual:@"crosshair"]) selected = [s[@"crosshair"] boolValue];
     if ([key isEqual:@"loupe"]) selected = [s[picking ? @"picker_loupe" : @"loupe"][@"visible"] ?: @YES boolValue];
@@ -641,29 +648,59 @@ static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
 }
 
 static NSRect SamplePlate(SHFrozen *f, NSRect screen, NSRect bar) {
-  CGFloat w = MAX(190,ceil([f.picker[@"value"] sizeWithAttributes:Type(13)].width)+24);
-  return NSMakeRect(round(NSMidX(screen)-w/2),NSMinY(bar)-65,w,58);
+  if (NSIsEmptyRect(bar)) return NSZeroRect;
+  NSUInteger count = [f.picker[@"sliders"] count];
+  CGFloat w = count ? 336 : MAX(190,ceil([f.picker[@"info"] sizeWithAttributes:Type(13)].width)+24);
+  w = MIN(w,MAX(1,NSWidth(screen)-16));
+  CGFloat h = 58 + count*24;
+  return NSMakeRect(round(NSMidX(screen)-w/2),NSMinY(bar)-h-7,w,h);
 }
 
 static NSRect Swatch(NSRect plate, NSInteger i) {
   return NSMakeRect(NSMinX(plate)+12+i*21,NSMinY(plate)+32,17,17);
 }
 
+static NSRect SliderTrack(NSRect plate, NSInteger i) {
+  return NSMakeRect(NSMinX(plate)+34,NSMinY(plate)+65+i*24,MAX(1,NSWidth(plate)-84),4);
+}
+
 static void DrawSample(SHFrozen *f, NSRect screen, NSRect bar) {
-  NSString *value = f.picker[@"value"];
+  NSString *value = f.picker[@"info"];
   if (!value.length) return;
   NSArray *colors = f.picker[@"swatches"];
   NSRect plate = SamplePlate(f,screen,bar);
   CGFloat x = NSMinX(plate), y = NSMinY(plate);
   Plate(plate);
-  [value drawAtPoint:NSMakePoint(x+12,y+8) withAttributes:Type(13)];
+  NSMutableParagraphStyle *line = [NSMutableParagraphStyle new];
+  line.lineBreakMode = NSLineBreakByTruncatingTail;
+  NSMutableDictionary *style = [Type(13) mutableCopy];
+  style[NSParagraphStyleAttributeName] = line;
+  [value drawInRect:NSMakeRect(x+12,y+8,MAX(1,NSWidth(plate)-24),18) withAttributes:style];
+  NSInteger row = 0;
+  for (NSDictionary *slider in f.picker[@"sliders"]) {
+    NSRect track = SliderTrack(plate,row++);
+    CGFloat fraction = [slider[@"value"] doubleValue]/[slider[@"max"] doubleValue];
+    CGFloat thumb = NSMinX(track)+NSWidth(track)*fraction;
+    [[slider[@"key"] uppercaseString] drawAtPoint:NSMakePoint(x+12,NSMidY(track)-7) withAttributes:Type(12)];
+    [[NSColor colorWithWhite:1 alpha:.26] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:2 yRadius:2] fill];
+    [[NSColor colorWithSRGBRed:0.2 green:0.95 blue:0.51 alpha:1] setFill];
+    NSRectFill(NSMakeRect(NSMinX(track),NSMinY(track),NSWidth(track)*fraction,NSHeight(track)));
+    [NSColor.whiteColor setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(thumb-5,NSMidY(track)-5,10,10)] fill];
+    NSString *number = [slider[@"value"] stringValue];
+    [number drawAtPoint:NSMakePoint(NSMaxX(plate)-12-[number sizeWithAttributes:Type(12)].width,NSMidY(track)-7) withAttributes:Type(12)];
+  }
+  BOOL adjusting = [f.picker[@"sliders"] count] && NSWidth(plate) > 218;
   NSInteger i = 0;
-  for (NSString *hex in colors.count ? colors : @[f.picker[@"hex"]]) {
-    if (hex.length != 7) continue;
+  if (adjusting || !colors.count) colors = [colors arrayByAddingObject:f.picker[@"hex"]];
+  for (NSString *hex in colors) {
+    if (hex.length != 7 && hex.length != 9) continue;
     unsigned rgb = 0;
-    [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
+    [[NSScanner scannerWithString:[hex substringWithRange:NSMakeRange(1,6)]] scanHexInt:&rgb];
     [[NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1] setFill];
-    NSBezierPath *swatch = [NSBezierPath bezierPathWithRoundedRect:Swatch(plate,i) xRadius:3 yRadius:3];
+    NSRect bounds = adjusting && i == colors.count-1 ? NSMakeRect(NSMaxX(plate)-36,y+29,24,24) : Swatch(plate,i);
+    NSBezierPath *swatch = [NSBezierPath bezierPathWithRoundedRect:bounds xRadius:3 yRadius:3];
     [swatch fill];
     [[NSColor colorWithWhite:1 alpha:0.25] setStroke];
     [swatch stroke];
@@ -730,9 +767,11 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     }
   }
   if (f.barPointer) p = f.barPointer.pointValue;
-  DrawBar(buttons,p,accent,screen,picking ? 65 : 0);
+  NSRect sample = picking ? SamplePlate(f,screen,bar) : NSZeroRect;
+  CGFloat above = picking ? NSHeight(sample)+7 : 0;
+  DrawBar(buttons,p,accent,screen,above);
   if (!NSPointInRect(p, screen)) return;
-  if (NSPointInRect(p,bar)) {
+  if (NSPointInRect(p,bar) || NSPointInRect(p,sample)) {
     NSImage *arrow = NSCursor.arrowCursor.image;
     NSPoint hot = NSCursor.arrowCursor.hotSpot;
     [arrow drawInRect:(NSRect){{p.x-hot.x,p.y-hot.y},arrow.size} fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
@@ -760,8 +799,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   CGFloat ly = p.y+24+h <= NSMaxY(screen) ? p.y+24 : p.y-24-h;
   lx = Fit(lx,w,NSMinX(screen)+4,NSMaxX(screen)-4);
   ly = Fit(ly,h,NSMinY(screen)+4,NSMaxY(screen)-4);
-  if (NSIntersectsRect(NSMakeRect(lx,ly,w,h),NSInsetRect(bar,-40,picking ? -68 : -4)))
-    ly = MAX(NSMinY(screen)+4,NSMinY(bar)-h-(picking ? 74 : 8));
+  if (NSIntersectsRect(NSMakeRect(lx,ly,w,h),NSInsetRect(NSUnionRect(bar,sample),-40,-4)))
+    ly = MAX(NSMinY(screen)+4,NSMinY(bar)-h-above-8);
   Plate(NSMakeRect(lx,ly,w,h));
   NSPoint q = [f pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
   NSRect lens = NSMakeRect(lx+(w-columns*cell)/2,ly+4,columns*cell,rows*cell);
@@ -819,6 +858,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 @property BOOL moveQueued;
 @property NSDictionary *pendingMove;
 @property BOOL barClick;
+@property NSDictionary *slider;
+@property NSRect sliderTrack;
 @property CGFloat wheel;
 @property NSRect desktop;
 @property (weak) SHFrozen *frameSource;
@@ -994,6 +1035,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     [self sendKey:@"return" shift:NO];
   });
 }
+- (void)slideAt:(NSPoint)p {
+  [self flushPointer];
+  double t = MAX(0,MIN(1,(p.x-NSMinX(_sliderTrack))/NSWidth(_sliderTrack)));
+  ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"slide",
+    @"channel":_slider[@"key"],@"value":@(lround(t*[_slider[@"max"] doubleValue]))});
+}
 - (void)pointer:(NSEvent *)e action:(NSString *)action {
   if (!_frameSource) return;
   NSPoint raw = NSEvent.mouseLocation;
@@ -1009,11 +1056,27 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (mouse && (e.buttonNumber < 0 || e.buttonNumber >= names.count)) return;
   NSString *button = mouse ? names[e.buttonNumber] : nil;
   BOOL left = [button isEqual:@"left"];
+  if (left && _slider) {
+    [self slideAt:p];
+    if ([action isEqual:@"up"]) { _barClick = NO; _slider = nil; }
+    return;
+  }
   if (_frameSource.picker && Buttons(_frameSource,_desktop).count && (e.type == NSEventTypeMouseMoved || (left && [action isEqual:@"down"]))) {
     NSRect plate = SamplePlate(_frameSource,_desktop,BarBounds(Buttons(_frameSource,_desktop)));
     if (NSPointInRect(p,plate)) {
+      _frameSource.barPointer = nil;
       if ([action isEqual:@"down"]) {
         _barClick = YES;
+        NSInteger row = 0;
+        for (NSDictionary *slider in _frameSource.picker[@"sliders"]) {
+          NSRect track = SliderTrack(plate,row++);
+          if (NSPointInRect(p,NSInsetRect(track,-6,-9))) {
+            _slider = slider;
+            _sliderTrack = track;
+            [self slideAt:p];
+            return;
+          }
+        }
         for (NSInteger i = 0; i < (NSInteger)[_frameSource.picker[@"swatches"] count]; i++) {
           if (NSPointInRect(p,Swatch(plate,i))) [self sendKey:[NSString stringWithFormat:@"swatch-%ld",(long)i+1] shift:NO];
         }
@@ -1037,7 +1100,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       return;
     }
   }
-  if (mouse && _barClick) {
+  if (_barClick) {
     if ([action isEqual:@"up"]) _barClick = NO;
     return;
   }

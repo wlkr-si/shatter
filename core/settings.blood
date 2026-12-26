@@ -42,6 +42,9 @@ pub fn schema() -> Vec<Setting> {
         setting("overlay_follow_pointer", "boolean", .Bool { value: false }, "Show tools only on the display under the pointer"),
         setting("overlay_restrict_pointer", "boolean", .Bool { value: false }, "Keep the pointer on the starting display during selection"),
         setting("overlay_animation", "boolean", .Bool { value: true }, "Animate the opening and capture of a selection"),
+        setting("overlay_format_template", "string", .Str { value: "{hex}" }, "Custom picker copy format with {hex}, {rgb}, {hsl}, {hsv}, {cmyk}, {oklch}, {decimal}, {alpha}, {r}, {g}, {b}, {x} and {y}"),
+        setting("overlay_info_template", "string", .Str { value: "{value}" }, "Picker readout using the color fields and {value} for the selected copy format"),
+        setting("overlay_sliders", "string", .Str { value: "off" }, "Start picker sliders in off, rgb, hsl, hsv or cmyk mode"),
         setting("overlay_fps", "integer", std.json.Value.from_u64(0), "Limit selection redraws per second, or use zero for no limit"),
         setting("toast", "boolean", .Bool { value: true }, "Show a draggable preview after capture"),
         setting("sound", "boolean", .Bool { value: false }, "Play capture, copy, share and refusal sounds"),
@@ -86,6 +89,10 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         if mode != "capture" && mode != "adjust" { return "Choose capture or adjust for after_select." }
     }
     if def.key == "overlay_order" || def.key == "overlay_buttons" || def.key == "overlay_shortcuts" { return check_pick_bindings(def.key, value) }
+    if def.key == "overlay_format_template" || def.key == "overlay_info_template" {
+        return check_color_template(value.as_str() ?? "", def.key == "overlay_info_template")
+    }
+    if def.key == "overlay_sliders" && !slider_modes().contains(value.as_str() ?? "") { return "Choose off, rgb, hsl, hsv or cmyk." }
     if def.key == "overlay_fps" && (value.as_u64() ?? 241) > 240 { return "Choose overlay_fps from 0 to 240." }
     if def.key == "sound_actions" {
         let actions: Set<str> = Set.new()

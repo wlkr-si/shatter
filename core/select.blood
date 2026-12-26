@@ -226,6 +226,8 @@ pub struct Selection {
     pub size: PickBox = PickBox {}
     pub more: bool = false
     pub mode: str = "capture"
+    pub sliders: str = "off"
+    pub levels: Vec<f64> = []
     pub format: str = "hex"
     pub colors: Vec<str> = []
     pub chosen: str = ""
@@ -776,7 +778,7 @@ priv fn drawing_tools() -> Vec<str> {
 pub fn check_pick_bindings(name: str, value: std.json.Value) -> str {
     let seen: Set<str> = Set.new()
     if name == "overlay_order" {
-        let buttons: Vec<str> = ["select","arrow","box","text","highlight","pixelate","cover","undo","copy","save","pin","share","edit","more","capture","ruler","picker","rectangle","ellipse","freehand","saved","add","remove-area","joined","separate","crosshair","loupe","geometry","fit-content","toolbar","aspect","lock","off","save-size","hex","rgb","hsl","oklch","palette"]
+        let buttons: Vec<str> = ["select","arrow","box","text","highlight","pixelate","cover","undo","copy","save","pin","share","edit","more","capture","ruler","picker","rectangle","ellipse","freehand","saved","add","remove-area","joined","separate","crosshair","loupe","geometry","fit-content","toolbar","aspect","lock","off","save-size","hex","rgb","hsl","oklch","hsv","cmyk","alpha","decimal","template","sliders","palette"]
         for i in 0..value.len() {
             let key = (value.at(i) ?? .Null).as_str() ?? ""
             if !buttons.contains(key) || !seen.insert(key) { return "Give each toolbar button key once. See overlay state." }
@@ -904,16 +906,117 @@ priv fn pick_oklch(rgb: Vec<f64>) -> str {
     "oklch(${std.text.fmt_f64_fixed(light * 100.0, 2)}% ${std.text.fmt_f64_fixed(chroma, 4)} ${std.text.fmt_f64_fixed(hue, 2)})"
 }
 
-pub fn pick_color(sample: str, format: str) -> str {
-    let rgb = std.json.decode<Vec<f64>>(std.json.encode(field(sample, "rgb"))) ?? []
-    let hsl = std.json.decode<Vec<f64>>(std.json.encode(field(sample, "hsl"))) ?? []
-    if rgb.len() != 3 || hsl.len() != 3 { return refuse("failed", "Could not sample the frozen picture.") }
-    let hex = text(sample, "hex")
-    let red = "rgb(${rgb[0].to_i64()}, ${rgb[1].to_i64()}, ${rgb[2].to_i64()})"
-    let hue = "hsl(${std.text.fmt_f64_fixed(hsl[0], 2)}, ${std.text.fmt_f64_fixed(hsl[1], 2)}%, ${std.text.fmt_f64_fixed(hsl[2], 2)}%)"
-    let perceptual = pick_oklch(rgb)
-    let value = match format { "rgb" => red.clone(), "hsl" => hue.clone(), "oklch" => perceptual.clone(), _ => hex.clone() }
-    "{\"format\":${quote(format)},\"value\":${quote(value)},\"hex\":${quote(hex)},\"rgb\":${quote(red)},\"hsl\":${quote(hue)},\"oklch\":${quote(perceptual)}}"
+pub fn slider_modes() -> Vec<str> { ["off","rgb","hsl","hsv","cmyk"] }
+
+pub fn color_formats() -> Vec<str> { ["hex","rgb","hsl","oklch","hsv","cmyk","decimal","alpha","template"] }
+
+priv fn color_fields() -> Vec<str> { ["hex","rgb","hsl","oklch","hsv","cmyk","decimal","alpha","r","g","b","x","y"] }
+
+pub fn check_color_template(pattern: str, info: bool) -> str {
+    if pattern.trim().is_empty() || pattern.len() > 256 || pattern.contains("\n") || pattern.contains("\r") {
+        return "Give a single line of up to 256 bytes for the color template."
+    }
+    let remaining = pattern.clone()
+    for key in color_fields() { remaining = remaining.replace("{$key}","") }
+    if info { remaining = remaining.replace("{value}","") }
+    if remaining.contains("{") || remaining.contains("}") { return "Use color fields listed in settings get overlay_format_template." }
+    ""
+}
+
+priv fn color_template(pattern: str, fields: std.json.Value) -> str {
+    let result = pattern.clone()
+    for key in color_fields() {
+        let token = "{$key}"
+        if result.contains(token) { result = result.replace(token,(fields.get(key) ?? .Null).as_str() ?? "") }
+    }
+    result
+}
+
+priv fn slider_keys(mode: str) -> Vec<str> {
+    match mode {
+        "rgb" => ["r","g","b"],
+        "hsl" => ["h","s","l"],
+        "hsv" => ["h","s","v"],
+        "cmyk" => ["c","m","y","k"],
+        _ => [],
+    }
+}
+
+priv fn slider_max(mode: str, key: str) -> u64 {
+    if mode == "rgb" { 255 } else if key == "h" { 360 } else { 100 }
+}
+
+priv fn mix_channel(mode: str, levels: Vec<f64>, i: u64) -> f64 {
+    if mode == "rgb" { return levels[i] }
+    if mode == "cmyk" { return 255.0*(1.0-levels[i]/100.0)*(1.0-levels[3]/100.0) }
+    let hue = levels[0]/60.0
+    let saturation = levels[1]/100.0
+    let level = levels[2]/100.0
+    let chroma = if mode == "hsl" { (1.0-std.f64.abs(2.0*level-1.0))*saturation } else { level*saturation }
+    let low = if mode == "hsl" { level-chroma/2.0 } else { level-chroma }
+    let phase = std.f64.abs(hue-2.0*i.to_f64())
+    let fraction = std.num.clamp(2.0-std.num.min(phase,6.0-phase),0.0,1.0)
+    255.0*(low+chroma*fraction)
+}
+
+pub fn Selection.adjust_color(mut s: Selection, picker: str, channel: str, n: u64) -> str {
+    let keys = slider_keys(s.sliders)
+    let index = for i in 0..keys.len() {
+        if keys[i] == channel { break i }
+    } else { return refuse("usage","Choose a channel from the current picker sliders.") }
+    let limit = slider_max(s.sliders,channel)
+    if n > limit { return refuse("usage","Choose a channel value from 0 to $limit.") }
+    let values = std.json.decode<Vec<f64>>(field(picker,"levels").encode()) ?? []
+    if values.len() != keys.len() { return refuse("conflict","Read the picker sliders again.") }
+    values[index] = n.to_f64()
+    s.levels = values
+    let channels: Vec<u64> = []
+    for i in 0..3 { channels.push(std.num.clamp(mix_channel(s.sliders,s.levels,i)+0.5,0.0,255.0).to_u64()) }
+    "{\"r\":${channels[0]},\"g\":${channels[1]},\"b\":${channels[2]}}"
+}
+
+priv fn components(name: str, v: Vec<f64>) -> str {
+    let parts: Vec<str> = []
+    for i in 0..v.len() {
+        let suffix = if name != "cmyk" && i == 0 { "" } else { "%" }
+        parts.push("${std.text.fmt_f64_fixed(v[i],2)}$suffix")
+    }
+    "$name(${std.text.join(parts,", ")})"
+}
+
+pub fn pick_color(sample: str, s: Selection, options: std.json.Value) -> str {
+    let rgb = std.json.decode<Vec<f64>>(field(sample, "rgb").encode()) ?? []
+    let hsl = std.json.decode<Vec<f64>>(field(sample, "hsl").encode()) ?? []
+    let hsv = std.json.decode<Vec<f64>>(field(sample, "hsv").encode()) ?? []
+    let cmyk = std.json.decode<Vec<f64>>(field(sample, "cmyk").encode()) ?? []
+    if rgb.len() != 3 || hsl.len() != 3 || hsv.len() != 3 || cmyk.len() != 4 { return refuse("failed", "Could not sample the frozen picture.") }
+    let fields = std.json.object()
+    fields.push("hex",.Str { value: text(sample,"hex") })
+    fields.push("rgb",.Str { value: "rgb(${rgb[0].to_i64()}, ${rgb[1].to_i64()}, ${rgb[2].to_i64()})" })
+    fields.push("hsl",.Str { value: components("hsl",hsl) })
+    fields.push("hsv",.Str { value: components("hsv",hsv) })
+    fields.push("cmyk",.Str { value: components("cmyk",cmyk) })
+    fields.push("oklch",.Str { value: pick_oklch(rgb) })
+    fields.push("decimal",.Str { value: field(sample,"decimal").encode() })
+    let alpha = field(sample,"alpha").as_f64() ?? 1.0
+    fields.push("alpha",.Str { value: if alpha == 1.0 { "1" } else { std.text.fmt_f64_fixed(alpha,4) } })
+    let names: Vec<str> = ["r","g","b"]
+    for i in 0..3 { fields.push(names[i],.Str { value: "${rgb[i].to_i64()}" }) }
+    fields.push("x",.Str { value: "${s.x}" })
+    fields.push("y",.Str { value: "${s.y}" })
+    let colors = fields.finish()
+    let template = color_template((options.get("overlay_format_template") ?? .Null).as_str() ?? "{hex}",colors)
+    let value = if s.format == "template" { template.clone() } else { (colors.get(s.format) ?? .Null).as_str() ?? "" }
+    let info = color_template((options.get("overlay_info_template") ?? .Null).as_str() ?? "{value}",colors).replace("{value}",value)
+    let keys = slider_keys(s.sliders)
+    let levels = if keys.len() == s.levels.len() { s.levels.clone() } else { std.json.decode<Vec<f64>>(field(sample,s.sliders).encode()) ?? [] }
+    let sliders: Vec<str> = []
+    for i in 0..keys.len() {
+        sliders.push("{\"key\":${quote(keys[i])},\"max\":${slider_max(s.sliders,keys[i])},\"value\":${(levels[i]+0.5).to_u64()}}")
+    }
+    let result = put_text(put_text(colors.encode(),"template",template),"format",s.format)
+    result = put_text(put_text(result,"value",value),"info",info)
+    put(put(result,"sliders","[${std.text.join(sliders,",")}]"),"levels",std.json.encode(levels))
 }
 
 pub fn Selection.swatches(s: Selection) -> Vec<str> {

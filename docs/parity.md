@@ -524,11 +524,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Palette history | Ran | `overlay mode picker` restored the recent list after closing and reopening. `overlay press swatch-1 --pasteboard NAME` copied #9876AB. History keeps eight distinct colors. |
 | Standard swatches | Ran | `overlay press palette` showed eight standard swatches. `overlay press swatch-3 --pasteboard NAME` copied red in OKLCH. |
 | Previous color | Ran | `overlay key backspace` recalled #F3F6F4 after picking white. Changing to OKLCH kept that sample. |
-| Color slider modes | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Color slider modes | Ran | `overlay sliders rgb` and `overlay slide r 0` gave #00F6F4, HSL L 50 gave #00FFFD, HSV 180/100/100 gave #00FFFF, CMYK K 50 gave #008080. K 101 returned `usage`. |
 | Paste a color | Ran | `overlay key cmd+v --pasteboard NAME` previewed #9876AB. Copy in RGB returned `rgb(152, 118, 171)`. Paste accepts #RRGGBB. |
-| Format template | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Format template | Ran | With `overlay_format_template` set to `{r},{g},{b}`, `overlay format template` and `overlay pick 220 225 --pasteboard NAME` copied `243,246,244` from dashboard.png. Read the named board back. |
 | Alternate click format | Ran | `overlay pick 500 308 --option --pasteboard NAME` copied RGB from hex and hex from OKLCH without changing the selected format. |
-| Info template | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Info template | Ran | With `overlay_info_template` set to `{x},{y}  {value}`, `overlay state` and `overlay shot` showed `220,225  243,246,244` while the named pasteboard held only the RGB numbers. |
 | Magnifier visibility setting | Ran | `overlay press loupe` hid the picker grid. Slash toggles visibility in each mode for this overlay. |
 | Two-point measurement | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
 | Angle | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |

@@ -304,7 +304,8 @@ fn main() {
             let preview = s.library.poll();
             let coast = editor::coast(s, now, tx);
             let movie = video::poll(s, now, tx);
-            preview || coast || movie
+            let workflow = workflows::poll(s, now, tx);
+            preview || coast || movie || workflow
         }),
         setup: Some(|s, waker| {
             s.waker = Some(waker.clone());
@@ -316,6 +317,7 @@ fn main() {
         ..AppSpec::without_init("Shatter", (1120., 760.), view)
     })
     .args(args)
+    .on_key_capture(workflows::key)
     .titlebar(Titlebar::new(52.))
     .settle_ready(std::time::Duration::from_secs(2), |s| s.pending == 0 && s.library.ready())
     .on_window(library::attach)

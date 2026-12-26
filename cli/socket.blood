@@ -91,7 +91,7 @@ priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatte
             if line.is_empty() { continue }
             let name = shatter.text(line, "ask")
             let status = name == "status"
-            let quick = name.starts_with("window.") || name == "overlay.act" || name == "record.stop" || name == "record.discard" || name == "record.restart" || name == "record.pause" || name == "scroll.stop" || name == "share.cancel" || name == "file.hash.status" || name == "file.hash.cancel"
+            let quick = (name.starts_with("workflow.") && name != "workflow.run" && name != "workflow.goal") || name.starts_with("window.") || name == "overlay.act" || name == "record.stop" || name == "record.discard" || name == "record.restart" || name == "record.pause" || name == "scroll.stop" || name == "share.cancel" || name == "file.hash.status" || name == "file.hash.cancel"
             if !status && active.fetch_add(1, .SeqCst) >= 8 && !quick {
                 let _ = active.fetch_sub(1, .SeqCst)
                 let _ = send(fd, shatter.refuse("busy", "Eight requests are in progress. Try again shortly."))?
@@ -148,6 +148,8 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
         scope {
             let queue = fork { events(processing) }
             let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            workers.push_linear(fork { shatter.engine.workflow_worker() })
+            workers.push_linear(fork { shatter.engine.workflow_worker() })
             workers.push_linear(fork { shatter.engine.watch_loop() })
             workers.push_linear(fork { shatter.engine.index_loop(active, processing) })
             for _ in 0..11u64 { workers.push_linear(fork { worker(listener, active) }) }

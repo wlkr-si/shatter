@@ -218,15 +218,16 @@ pub fn published_still(reply: str) -> str needs { World } {
     shatter.put(reply, "saved", shatter.quote(out))
 }
 
-priv fn finish_still(record: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn finish_still(record: str, request: str, front: bool = false) -> str needs { World } fails { std.sys.IoError } {
     let id = shatter.text(record, "id")
     let out = shatter.text(request, "out")
+    if ask_capture_goal(request) { return workflow_queue("", "{}", record, true, front) }
     let policy = still_policy(request)
     let name = shatter.text(policy, "workflow")
     if !name.is_empty() {
         let doc = ready_workflow(name)?
         if !shatter.text(doc, "error").is_empty() { return doc }
-        return after_ingest(name, doc, record)
+        return after_ingest(name, doc, record, WorkflowExecution { front })
     }
     let defaults = capture_defaults(policy)
     let save = shatter.field(policy, "save").as_bool() ?? defaults
@@ -267,7 +268,7 @@ priv fn save_still(id: str, destination: str, visible: str, mut result: str) -> 
     ""
 }
 
-pub fn capture_still(request: str) -> str needs { World } {
+pub fn capture_still(request: str, front: bool = false) -> str needs { World } {
     let kind = shatter.text(request, "kind")
     let issue = capture_issue(request, kind)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
@@ -297,10 +298,10 @@ pub fn capture_still(request: str) -> str needs { World } {
         return timed_control(plan)
     }
     if delay > 0.0 { std.time.sleep(std.time.millis((delay * 1000.0).to_i64())) }
-    capture_frame(input, "")
+    capture_frame(input, "", front)
 }
 
-priv fn capture_frame(input: str, previous: str) -> str needs { World } {
+priv fn capture_frame(input: str, previous: str, front: bool = false) -> str needs { World } {
     let kind = shatter.text(input, "kind")
     let from = shatter.text(input, "from")
     let is_area = kind == "region"
@@ -332,7 +333,7 @@ priv fn capture_frame(input: str, previous: str) -> str needs { World } {
         let value = shatter.field(frame, key)
         if !value.is_null() { record = shatter.put(record, key, std.json.encode(value)) }
     }
-    let result = try { finish_still(record, input)? } catch { std.sys.IoError { kind: reason, .. } => file_error(reason) }
+    let result = try { finish_still(record, input, front)? } catch { std.sys.IoError { kind: reason, .. } => file_error(reason) }
     if !shatter.text(result, "error").is_empty() {
         return shatter.put(shatter.put(result, "changed", "true"), "id", shatter.quote(shatter.text(record, "id")))
     }

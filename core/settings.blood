@@ -80,6 +80,7 @@ priv fn check_editor_groups(value: std.json.Value) -> str {
 
 pub fn schema() -> Vec<Setting> {
     [
+        setting("ask_after_capture", "boolean", .Bool { value: false }, "Choose what to do after a still capture"),
         setting("default_workflow", "string", .Str { value: "" }, "Workflow for new captures, or leave empty to use save and copy"),
         setting("save_after_capture", "boolean", .Bool { value: true }, "Save new captures when no default workflow is selected"),
         setting("optimize_png", "boolean", .Bool { value: false }, "Try extra PNG filters to save space without changing pixels"),

@@ -151,14 +151,17 @@ impl Window {
     }
     fn uploaded(&mut self, result: Value) {
         self.uploaders();
+        self.show_share_result(&result);
+    }
+    pub(super) fn show_share_result(&mut self, result: &Value) {
         self.uploaders.qr = None;
         self.uploaders.choose = None;
         let after = &result["after"];
         if matches!(field(after, "action"), "ask" | "qr") {
-            self.uploaders.choose = Some(field(&result, "id").to_owned());
+            self.uploaders.choose = Some(field(result, "id").to_owned());
             self.show_code(after);
         }
-        self.notice = field(&result, "warning").to_owned();
+        self.notice = field(result, "warning").to_owned();
     }
     fn show_code(&mut self, result: &Value) {
         let path = field(result, "out");
@@ -615,6 +618,15 @@ fn prompt_view(k: Look, u: &Uploaders) -> El {
     form
 }
 
+pub(super) fn choice_panel(k: Look, key: &str, title: &str, actions: El, close: El) -> El {
+    col()
+        .w_full()
+        .gap(10.)
+        .key(key.to_owned())
+        .child(row().w_full().center_y().justify_between().child(k.label(title, k.ink, 16., 600.).role("heading")).child(close))
+        .child(actions)
+}
+
 fn chooser(k: Look, id: &str, u: &Uploaders) -> El {
     let mut actions = row().w_full().center_y().gap(5.);
     for (action, title) in [("copy", "Copy link"), ("markdown", "Markdown"), ("html", "HTML"), ("qr", "QR code"), ("open", "Open")] {
@@ -634,21 +646,11 @@ fn chooser(k: Look, id: &str, u: &Uploaders) -> El {
             );
         }));
     }
-    let mut pane = col()
-        .w_full()
-        .gap(10.)
-        .key("after-upload")
-        .child(row().w_full().center_y().justify_between().child(k.label("After sending", k.ink, 16., 600.).role("heading")).child(button(
-            k,
-            "after-done",
-            "Done",
-            false,
-            |s, _| {
-                s.uploaders.choose = None;
-                s.uploaders.qr = None;
-            },
-        )))
-        .child(actions);
+    let done = button(k, "after-done", "Done", false, |s, _| {
+        s.uploaders.choose = None;
+        s.uploaders.qr = None;
+    });
+    let mut pane = choice_panel(k, "after-upload", "After sending", actions, done);
     if let Some(image) = &u.qr {
         pane = pane.child(rune::el().size(230., 230.).pixels_fit(image.pixels(), SurfaceFit::Fit).label("Upload QR code"));
     }

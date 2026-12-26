@@ -34,11 +34,22 @@ pub fn workflow_approvals(doc: str) -> Vec<str> {
     reasons
 }
 
+pub fn workflow_extension(step: str) -> str {
+    let raw = std.text.lower(text(step, "output_extension"))
+    if raw.starts_with(".") { raw[1..raw.len()].clone() } else { raw }
+}
+
 priv fn program_issue(step: str) -> str {
     let program = text(step, "program")
     let .Ok(args) = try std.json.decode<Vec<str>>(std.json.encode(field(step, "args"))) else { return "Give program an array of string arguments." }
     if !program.starts_with("/") || program.contains("\0") || args.len() > 128 { return "Use an absolute executable and at most 128 arguments." }
     for arg in args { if arg.contains("\0") { return "Arguments cannot contain NUL." } }
+    let ext = workflow_extension(step)
+    let has_output = !field(step, "output_extension").is_null()
+    if has_output && !(match ext { "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "tif" | "heic" | "heif" | "avif" | "mp4" | "mov" | "m4v" => true, _ => false }) {
+        return "Choose an image or video extension for output_extension."
+    }
+    if has_output != args.contains("%output") { return "Use %output in args together with output_extension." }
     let timeout = field(step, "timeout")
     if !timeout.is_null() && ((timeout.as_u64() ?? 0) < 1 || (timeout.as_u64() ?? 0) > 30) { return "Choose a timeout from 1 to 30 seconds." }
     ""
@@ -55,6 +66,10 @@ pub fn workflow_issue(doc: str) -> str {
             "capture" if values[i].is_object() && !text(std.json.encode(values[i]), "kind").is_empty() => {}
             "hotkey" if values[i].is_str() => {}
             "steps" if values[i].is_array() => {}
+            "wait_timeout" => {
+                let seconds = values[i].as_u64() ?? 0
+                if seconds < 1 || seconds > 300 { return "Choose a wait_timeout from 1 to 300 seconds." }
+            }
             _ => return "Check the workflow field $key.",
         }
     }
@@ -73,6 +88,8 @@ pub fn workflow_issue(doc: str) -> str {
             if !unique.insert(key.clone()) { return "Give each step field once." }
             if key == "workflow" || key == "dry" { return "Leave $key out of steps." }
         }
+        if !field(step, "wait").is_null() && !field(step, "wait").is_bool() { return "Use true or false for wait." }
+        if op != "program" && !field(step, "output_extension").is_null() { return "Use output_extension on a program step." }
         if op == "trash.empty" || op == "keep.apply" || op == "down" || op == "up" || op == "restart" || op == "serve" || op.starts_with("backup.") || op.starts_with("install") || op.starts_with("uninstall") { return "Workflows cannot manage the app or empty trash." }
         if op.is_empty() || op.starts_with("workflow.") || op.starts_with("watch.") || op == "keys.press" || op == "tray.press" || op == "native" {
             return "Give each step a non-recursive engine request."

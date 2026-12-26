@@ -41,6 +41,12 @@ pub fn workflow_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let request = "{\"ask\":${shatter.quote("workflow.$op")},\"name\":${shatter.quote(name)},\"dry\":$dry}"
     match op {
         "list" if args.len() <= 2 => {}
+        "runs" if args.len() <= 3 => { request = shatter.put_text(request, "run", name) }
+        "next" | "skip" | "stop" if args.len() == 3 => { request = shatter.put_text(request, "run", name) }
+        "choose" if args.len() == 4 => {
+            request = shatter.put_text(shatter.put_text(request, "run", name), "goal", args[3])
+        }
+        "goal" if args.len() <= 3 => { request = with_source(request, if name.is_empty() { "latest" } else { name }) }
         "show" | "remove" | "check" | "allow" if args.len() == 3 => {}
         "allow" if args.len() == 4 && args[3] == "--yes" => { request = shatter.put(request, "yes", "true") }
         "set" | "check" if args.len() == 4 => {
@@ -51,7 +57,7 @@ pub fn workflow_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "run" if args.len() == 3 => {}
         "run" if args.len() == 4 => { request = with_source(request, args[3]) }
         "run" if args.len() == 5 && args[3] == "--file" => { request = shatter.put_text(request, "path", absolute(args[4])) }
-        _ => return usage("Use workflow list, show NAME, set|check NAME JSON|FILE, run NAME [ID|FILE], allow NAME --yes or remove NAME."),
+        _ => return usage("Use workflow list, show NAME, set|check NAME JSON|FILE, run NAME [ID|FILE], runs [RUN], next|skip|stop RUN, goal [ID|FILE], choose RUN GOAL, allow NAME --yes or remove NAME."),
     }
     ask(request)
 }

@@ -11,6 +11,19 @@ pub struct Workflows {
     draft: Option<Draft>,
     confirm: Option<String>,
     allow: Option<String>,
+    runs: Vec<Value>,
+    tracking: Option<String>,
+    reading: Option<String>,
+    refresh_at: f64,
+}
+
+impl Workflows {
+    fn show_runs(&mut self, runs: Vec<Value>) {
+        self.runs = runs;
+        if self.tracking.is_none() {
+            self.tracking = waiting(self).map(|run| field(run, "run").to_owned());
+        }
+    }
 }
 struct Draft {
     name: TextEdit,
@@ -93,7 +106,7 @@ fn fields(spec: &Value, catalog: &[Value]) -> BTreeMap<String, TextEdit> {
         keys.insert(key.replace('-', "_"));
     }
     let extra = match op {
-        "program" => "program args",
+        "program" => "program args output_extension",
         "capture" => "kind x y w h",
         "history.tag" => "tag",
         "history.search" => "query",
@@ -135,6 +148,7 @@ fn fields(spec: &Value, catalog: &[Value]) -> BTreeMap<String, TextEdit> {
         _ => "",
     };
     keys.extend(extra.split_whitespace().map(str::to_owned));
+    keys.insert("wait".to_owned());
     if let Some(map) = spec.as_object() {
         keys.extend(map.keys().filter(|k| !matches!(k.as_str(), "ask" | "when")).cloned())
     }
@@ -181,6 +195,7 @@ impl Step {
                     | "pattern"
                     | "tag"
                     | "program"
+                    | "output_extension"
                     | "name"
                     | "app"
                     | "title"
@@ -250,6 +265,7 @@ impl Window {
     pub fn workflows(&mut self) {
         self.workflows.confirm = None;
         self.workflows.allow = None;
+        self.workflows.refresh_at = 0.;
         self.run(
             || {
                 let mut list = rows(&ask(json!({"ask":"workflow.list"}))?, "items");
@@ -258,11 +274,12 @@ impl Window {
                         *row = doc
                     }
                 }
-                Ok((list, catalog()?))
+                Ok((list, catalog()?, recent()?))
             },
-            |s, (list, commands)| {
+            |s, (list, commands, runs)| {
                 s.workflows.list = list;
-                s.workflows.catalog = commands
+                s.workflows.catalog = commands;
+                s.workflows.show_runs(runs)
             },
         )
     }
@@ -270,11 +287,8 @@ impl Window {
         let name = field(&entry, "name").to_owned();
         self.run(
             move || {
-                let current = ask(json!({"ask":"workflow.show","name":name}))?;
-                if current["workflow"] != entry["workflow"] {
-                    return Err("The workflow changed. Review its steps again.".into());
-                }
-                ask(json!({"ask":"workflow.allow","name":name,"yes":true}))
+                let reviewed = entry["version"].as_str().ok_or("Refresh and review this workflow.")?;
+                ask(json!({"ask":"workflow.allow","name":name,"yes":true,"reviewed":reviewed}))
             },
             |s, _| s.workflows(),
         )
@@ -309,12 +323,148 @@ impl Window {
         self.run(
             move || ask(json!({"ask":"workflow.run","name":name,"id":id})),
             |s, v| {
+                if let Some(run) = v["run"].as_str() {
+                    s.workflows.tracking = Some(run.to_owned());
+                    s.refresh_workflow_runs();
+                    return;
+                }
                 let saved = field(&v, "saved");
                 s.notice = if saved.is_empty() { "Workflow complete".into() } else { format!("Saved {saved}") };
             },
         )
     }
+    fn refresh_workflow_runs(&mut self) {
+        let tracked = self.workflows.tracking.clone();
+        self.run_quietly(
+            move || {
+                let runs = recent()?;
+                let detail = match tracked {
+                    Some(id) if runs.iter().any(|r| r["run"] == id && !active(r)) => {
+                        let run = ask(json!({"ask":"workflow.runs","run":id}))?;
+                        let result = &run["result"];
+                        if result["goal"] == "markup" && run["state"] == "finished" {
+                            let capture = ask(json!({"ask":"history.show","id":result["id"]}))?;
+                            Some((run, Some(capture)))
+                        } else {
+                            Some((run, None))
+                        }
+                    }
+                    _ => None,
+                };
+                Ok((runs, detail))
+            },
+            |s, (runs, detail)| {
+                s.workflows.show_runs(runs);
+                let Some((run, capture)) = detail else { return };
+                if s.workflows.tracking.as_deref() != run["run"].as_str() { return }
+                s.workflows.tracking = None;
+                if s.page != "Workflows" { return }
+                if let Some(capture) = capture {
+                    s.library.selected = Some(capture);
+                    s.go("Editor");
+                    return;
+                }
+                let result = &run["result"];
+                match field(&run, "state") {
+                    "stopped" => s.notice = "Workflow stopped".into(),
+                    "finished" if result["goal"] == "send" && matches!(field(&result["after"], "action"), "ask" | "qr") => {
+                        s.go("Uploaders");
+                        s.show_share_result(result);
+                    }
+                    "finished" if result["goal"] == "read" => {
+                        let text = field(result, "text");
+                        s.workflows.reading = Some(if text.is_empty() { "No text found".into() } else { text.to_owned() });
+                    }
+                    "finished" => {
+                        let saved = field(result, if result["goal"] == "keep" { "path" } else { "saved" });
+                        s.notice = if saved.is_empty() { "Workflow complete".into() } else { format!("Saved {saved}") };
+                    }
+                    _ => s.fail(field(result, "error").into()),
+                }
+            },
+        )
+    }
+
+    fn control_workflow(&mut self, request: Value) {
+        let id = field(&request, "run").to_owned();
+        self.run(
+            move || ask(request),
+            move |s, _| {
+                s.workflows.tracking = Some(id);
+                s.refresh_workflow_runs();
+            },
+        )
+    }
+
 }
+fn recent() -> Reply<Vec<Value>> {
+    Ok(rows(&ask(json!({"ask":"workflow.runs"}))?, "items"))
+}
+
+fn active(run: &Value) -> bool {
+    matches!(field(run, "state"), "queued" | "running" | "waiting" | "stopping")
+}
+
+fn waiting(w: &Workflows) -> Option<&Value> {
+    w.runs.iter().find(|run| run["state"] == "waiting" && run["remaining"].as_u64().unwrap_or_default() > 0)
+}
+
+fn step_action(run: &Value, verb: &str) -> Value {
+    json!({"ask":format!("workflow.{verb}"),"run":run["run"],"step":run["step"]})
+}
+
+pub(super) fn poll(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
+    if s.page == "Workflows" && (s.workflows.tracking.is_some() || s.workflows.runs.iter().any(active)) {
+        if now >= s.workflows.refresh_at && s.pending == 0 {
+            s.workflows.refresh_at = now + 0.4;
+            s.refresh_workflow_runs();
+        }
+        tx.wake_after(std::time::Duration::from_millis(400));
+    }
+    false
+}
+
+pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.page != "Workflows" { return false }
+    let Some(run) = waiting(&s.workflows) else { return false };
+    let goal = run["goals"].is_array();
+    let action = match &e.key {
+        Key::Escape => "stop",
+        Key::Enter if !goal => "next",
+        Key::Text(text) if !goal && text == " " => "skip",
+        _ => return false,
+    };
+    if !tx.key_repeat() {
+        let request = step_action(run, action);
+        s.control_workflow(request);
+    }
+    true
+}
+
+fn run_prompt(k: Look, run: &Value) -> El {
+    let cancel = step_action(run, "stop");
+    let goal = run["goals"].is_array();
+    let stop = button(k, "workflow-stop", if goal { "Cancel" } else { "Stop" }, false, move |s, _| s.control_workflow(cancel.clone()));
+    let actions = row().w_full().center_y().gap(6.).flex_wrap();
+    if goal {
+        let mut choices = actions;
+        for (goal, title) in [("send", "Send"), ("markup", "Mark up"), ("keep", "Keep"), ("read", "Read"), ("pin", "Pin")] {
+            let request = json!({"ask":"workflow.choose","run":run["run"],"goal":goal});
+            choices = choices.child(button(k, &format!("goal-{goal}"), title, false, move |s, _| s.control_workflow(request.clone())));
+        }
+        return uploaders::choice_panel(k, "workflow-prompt", "What is this capture for?", choices, stop);
+    }
+    let next = step_action(run, "next");
+    let skip = step_action(run, "skip");
+    let secondary = skip.clone();
+    let title = format!("Step {} · {}", run["step"], name(field(run, "action")));
+    let actions = actions
+        .child(button(k, "workflow-next", "Continue ↵", true, move |s, _| s.control_workflow(next.clone())))
+        .child(button(k, "workflow-skip", "Skip ␣", false, move |s, _| s.control_workflow(skip.clone())));
+    uploaders::choice_panel(k, "workflow-prompt", &title, actions, stop)
+        .on_secondary_press(move |s: &mut Window, _, _| s.control_workflow(secondary.clone()))
+}
+
 fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
     k.input(edit, 13.)
         .key(key.to_owned())
@@ -478,6 +628,7 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                 "args" | "effects" => "JSON array",
                 "mark" | "crop" | "edit" | "values" => "JSON object",
                 "pattern" => "Filename pattern",
+                "output_extension" => "For example, png",
                 _ => "",
             };
             let text = input(value, k, &control_key, hint).label(title.clone()).on_edit_opt(move |s: &mut Window| {
@@ -584,7 +735,7 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
 }
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let w = &s.workflows;
-    if let Some(d) = &w.draft {
+    if let Some(d) = &w.draft && waiting(w).is_none() {
         return edit(d, &w.catalog, k, width);
     }
     let header = button(k, "new-workflow", "New workflow", true, |s, tx| {
@@ -594,6 +745,22 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         tx.focus_when_shown("workflow-name", true)
     });
     let mut list = col().gap(10.).w_full();
+    if let Some(prompt) = waiting(w) {
+        list = list.child(run_prompt(k, prompt).padding(12.).radius(6.).fill(k.mat));
+    }
+    if let Some(text) = &w.reading {
+        let done = button(k, "workflow-read-done", "Done", false, |s, _| s.workflows.reading = None);
+        let words = k.label(text, k.ink, 14., 400.).wrap();
+        list = list.child(uploaders::choice_panel(k, "workflow-read", "Text in capture", words, done));
+    }
+    for run in w.runs.iter().filter(|run| matches!(field(run, "state"), "running" | "queued")) {
+        let stop = step_action(run, "stop");
+        let title = field(run, "name");
+        let label = if title.is_empty() { "Running choice".to_owned() } else { format!("Running {title}") };
+        list = list.child(row().w_full().center_y().justify_between()
+            .child(k.label(&label, k.ink, 14., 500.).truncate())
+            .child(button(k, &format!("stop-{}", field(run, "run")), "Stop", false, move |s, _| s.control_workflow(stop.clone()))));
+    }
     if w.list.is_empty() {
         list = list.child(k.label("No workflows", k.soft, 14., 400.))
     }

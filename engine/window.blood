@@ -452,6 +452,19 @@ priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World
     now
 }
 
+priv fn show_workflow_prompt() needs { World } {
+    try {
+        let lock = window_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let now = open_window("", false, look_at_window())?
+        act(now.door, .Show { page: "workflows" })?
+        bring_forward(now.door)?
+    } catch {
+        WindowError { code, .. } => note("workflow.prompt", code),
+        std.sys.IoError { .. } => note("workflow.prompt", "failed"),
+    }
+}
+
 pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
     let item = capture(id)
     if !shatter.text(item, "error").is_empty() { return item }

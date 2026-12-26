@@ -232,7 +232,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             }
             if !shatter.text(request, "path").is_empty() { return desk_action(request) }
             let kind = if name == "tray.press" { "tray" } else { "key" }
-            shatter.native.call("desk.press", shatter.put(input, "kind", shatter.quote(kind)))
+            shatter.native.call("desk.press", shatter.put(shatter.put(input, "kind", shatter.quote(kind)), "synthetic", "true"))
         }
         "tray.shot" | "toast.shot" => shatter.native.call(name, request),
         "toast.press" => {
@@ -252,6 +252,7 @@ pub fn announce_capture(receipt: str, rect: str, lift: str) needs { World } {
     let id = shatter.text(receipt, "id")
     if id.is_empty() { return }
     let failed_save = shatter.flag(receipt, "save_failed")
+    if !shatter.text(receipt, "run").is_empty() { return }
     if !failed_save && !shatter.text(receipt, "error").is_empty() { return }
     if !failed_save && shatter.text(receipt, "kind") != "video" { play_cue("capture") }
     if setting_value("toast").as_bool() ?? true {
@@ -277,7 +278,7 @@ priv fn desk_action(input: str) -> str needs { World } {
         let doc = workflow_read(workflow_path(key)) ?? ""
         let request = "{\"ask\":\"workflow.run\",\"name\":${shatter.quote(key)}}"
         if !shatter.field(doc, "capture").is_object() { request = shatter.put(request, "id", "\"latest\"") }
-        return answer(request)
+        return workflow(request, shatter.flag(input, "front") && !shatter.flag(input, "synthetic"))
     }
     let front = shatter.flag(input, "front")
     if name == "region" || name == "record" || name == "text" || name == "scroll" {
@@ -320,7 +321,7 @@ priv fn desk_action(input: str) -> str needs { World } {
         if !front { request = shatter.put(shatter.put(request, "copy", "false"), "save", "false") }
         let path = shatter.text(input, "path")
         if name == "last" && !path.is_empty() { request = shatter.put(request, "from", shatter.quote(path)) }
-        let receipt = capture_still(request)
+        let receipt = capture_still(request, front && !shatter.flag(input, "synthetic") && !shatter.text(input, "event").is_empty())
         if front {
             let rect = if name == "last" { std.json.encode(shatter.field(receipt, "rect")) } else { "{}" }
             announce_capture(receipt, rect, "")

@@ -168,7 +168,7 @@ priv fn ask_still(request: str, patience: u64, cancelled: || -> bool, stage_outp
     if !shatter.text(policy, "workflow").is_empty() { return staged_ask_client(request, patience, cancelled, false) }
     let defaults = shatter.engine.capture_defaults(policy)
     let save = shatter.field(policy, "save").as_bool() ?? defaults
-    if !save || shatter.flag(request, "dry") || !out.is_empty() || !shatter.field(request, "every").is_null() {
+    if shatter.engine.ask_capture_goal(request) || !save || shatter.flag(request, "dry") || !out.is_empty() || !shatter.field(request, "every").is_null() {
         return shatter.engine.published_still(staged_ask_client(request, patience, cancelled, stage_output))
     }
     let folder = shatter.engine.capture_folder()

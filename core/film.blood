@@ -203,6 +203,7 @@ priv fn film_cover_ticks(doc: EditDocument, plan: FilmPlan, duration: f64) fails
 }
 
 pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSource, options: str) -> FilmPlan fails { EditError } {
+    if !edit_history_valid(history) { fail EditError { code: "refused", message: "The video edit history is outside the library limits." } }
     if doc.marks.len() > 2000 || doc.crop.is_some() || doc.outset.is_some() || doc.backdrop.is_some() || !doc.effects.is_empty() || doc.preserve_alpha.is_some() {
         fail EditError { message: "Use a video edit with up to 2000 marks." }
     }

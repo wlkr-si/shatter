@@ -48,32 +48,26 @@ priv fn image_source(source: str) -> str needs { World } fails { std.sys.IoError
     ""
 }
 
-priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode, action: str = "apply", mark_id: str = "") -> str needs { World } fails { std.sys.IoError } {
-    let effects_problem = effect_assets(mut doc.effects, dir, mode)?
+priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode, action: str = "apply", mark_id: str = "", stage: str = "") -> str needs { World } fails { std.sys.IoError } {
+    let storage = if stage.is_empty() { dir.clone() } else { stage.clone() }
+    let effects_problem = effect_assets(mut doc.effects, storage, mode, dir)?
     if !effects_problem.is_empty() { return effects_problem }
     for m in mut doc.marks {
         if shatter.mark_text(m, "kind") != "image" { continue }
         let source = shatter.mark_text(m, "path")
         source = std.path.normalize(source)
-        let local = (std.path.parent(source) ?? "") == dir && source.starts_with("$dir/asset-")
+        let parent = std.path.parent(source) ?? ""
+        let local = (parent == dir || parent == storage) && shatter.backup_asset(std.path.file_name(source) ?? "")
         let supplied = action == "apply" || ((action == "add" || action == "insert" || action == "set") && shatter.mark_text(m, "id") == mark_id)
         if !supplied && !local {
             return shatter.refuse("refused", "A saved image mark must use an asset in its capture.")
         }
         let problem = image_source(source)?
         if !problem.is_empty() { return problem }
-        if !local {
-            let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
-            if !shatter.text(info, "error").is_empty() { return info }
-            if mode is .Save {
-                let data = std.sys.Fs.read_regular_bounded(source, 536_870_912)?
-                let hash = std.enc.hex_32(std.hash.blake3(data.view_of()))
-                let asset = "$dir/asset-$hash"
-                if !std.sys.Fs.exists(asset)? { std.sys.Fs.write_atomic(asset, data.view_of())? }
-                let issue = image_source(asset)?
-                if !issue.is_empty() { return issue }
-                source = asset
-            }
+        if !local && !(mode is .Render) {
+            let result = store_asset(source, storage, false, mode, 536_870_912)?
+            if !shatter.text(result, "code").is_empty() { return result }
+            source = shatter.text(result, "path")
         }
         m.insert("path", .Str { value: source })
     }
@@ -92,12 +86,8 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
         if !shatter.text(painted, "code").is_empty() { return painted }
         let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(render)},\"out\":${shatter.quote("$stage/thumb.jpg")},\"max\":400}")
         if !shatter.text(thumb, "code").is_empty() { return thumb }
-        for mark in mut doc.marks {
-            if shatter.mark_text(mark, "kind") != "image" { continue }
-            let path = shatter.mark_text(mark, "path")
-            let name = std.path.file_name(path) ?? ""
-            mark.insert("path", .Str { value: "$dir/$name" })
-        }
+        asset_paths(mut doc.marks, stage, dir)
+        asset_paths(mut doc.effects, stage, dir)
         shatter.edit_remember(mut history, "apply", std.json.encode(shatter.EditDocument { preserve_alpha: doc.preserve_alpha }))
         history.revision += 1
         let saved = std.json.encode(doc)
@@ -164,7 +154,7 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     shatter.put(shatter.put(result, "id", shatter.quote(item.id)), "changed", "true")
 }
 
-priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str, picture: bool = true) -> str needs { World } fails { std.sys.IoError } {
+priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str, picture: bool = true, assets: str = "") -> str needs { World } fails { std.sys.IoError } {
     let dir = "${home()}/captures/$id"
     let records = std.json.encode(history)
     if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused", "Use a smaller edit document.") }
@@ -187,6 +177,10 @@ priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditH
         if name == "text.json" || name == "edit.json" || name == "edit-history.json" || name == "thumb.jpg" { continue }
         if name.starts_with("render.") || name.starts_with("preview.") { continue }
         std.sys.Fs.link_os(std.path.OsPath.from_str("$dir/$name"), std.path.OsPath.from_str("$stage/$name"))?
+    }
+    if !assets.is_empty() {
+        let created: Vec<str> = []
+        link_assets(assets, stage, mut created)?
     }
     let mode = current.mode.to_u32() & 4095
     if mode != 448 {
@@ -259,14 +253,17 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     let before = std.json.encode(doc)
     let report = shatter.EditPlacement {}
+    let assets = if dry || action == "show" { "" } else { "${home()}/run/inbox/transfer-edit-${std.sys.Clock.now()}" }
+    if !assets.is_empty() { std.sys.Fs.create_dir_mode(assets, 448)? }
+    defer { if !assets.is_empty() { std.sys.Fs.remove_tree(assets) ?? () } }
     if action != "show" {
         if action == "insert" {
             let source = std.path.normalize(shatter.text(request, "path"))
             let problem = image_source(source)?
             if !problem.is_empty() { return problem }
-            let info = shatter.native.call("image.info", shatter.put_text("{}", "path", source))
+            let info = store_asset(source, assets, false, if dry { .Check } else { .Save }, 536_870_912)?
             if !shatter.text(info, "error").is_empty() { return info }
-            shatter.insert_picture(mut doc, item.w, item.h, shatter.text(request, "side"), source, info)?
+            shatter.insert_picture(mut doc, item.w, item.h, shatter.text(request, "side"), shatter.text(info, "path"), info)?
         } else if action == "effects" {
             let .Ok(added) = try std.json.decode<Vec<Map<str, std.json.Value>>>(std.json.encode(shatter.field(request, "effects"))) else {
                 return shatter.refuse("usage", "Give a JSON array of effects.")
@@ -280,10 +277,15 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         report = prepare_edit(mut doc, mut history, item, grow)?
         let supplied_id = if action == "add" || action == "insert" { "m$next" }
             else if action == "set" && !shatter.field(shatter.field(request, "mark").encode(), "path").is_null() { shatter.text(request, "mark_id") } else { "" }
-        let problem = edit_assets(mut doc, dir, if dry { .Check } else { .Save }, action, supplied_id)?
+        let problem = edit_assets(mut doc, dir, if dry { .Check } else { .Save }, action, supplied_id, assets)?
         if !problem.is_empty() { return problem }
     }
-    let after = std.json.encode(doc)
+    let after = if !assets.is_empty() && !(std.sys.Fs.list(assets)?.is_empty()) {
+        let stored = doc.clone()
+        asset_paths(mut stored.marks, assets, dir)
+        asset_paths(mut stored.effects, assets, dir)
+        std.json.encode(stored)
+    } else { std.json.encode(doc) }
     let changed = !dry && before != after
     let empty = doc.marks.is_empty() && doc.crop.is_none() && doc.effects.is_empty() && doc.backdrop.is_none() && doc.outset.is_none()
     let target = if empty { item.original.clone() } else { "$dir/render.png" }
@@ -298,7 +300,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         if !shatter.text(result, "error").is_empty() { return result }
         let preview = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(stage)},\"out\":${shatter.quote(thumb)},\"max\":400}")
         if !shatter.text(preview, "error").is_empty() { return preview }
-        let problem = publish_edit(item.id, saved, old_stack, history, after, stage, thumb)?
+        let problem = publish_edit(item.id, saved, old_stack, history, after, stage, thumb, true, assets)?
         if !problem.is_empty() { return problem }
         if (action == "undo" || action == "redo") && restores_covers(before, doc) {
             refresh_clipboard(item.id)

@@ -25,7 +25,56 @@ pub enum AssetMode { Render, Check, Save }
 @derive(std.Json)
 priv struct EffectAsset { path: str }
 
-priv fn effect_asset(effect_kind: str, path: str, dir: str, mode: AssetMode) -> str needs { World } fails { std.sys.IoError } {
+priv fn asset_paths(mut items: Vec<Map<str, std.json.Value>>, stage: str, dir: str) {
+    for item in mut items {
+        let path = shatter.mark_text(item, "path")
+        if path.starts_with("$stage/asset-") { item.insert("path", .Str { value: "$dir${path[stage.len()..]}" }) }
+        if item.contains("assets") {
+            let assets = std.json.decode<Vec<EffectAsset>>((item.lookup("assets") ?? .Null).encode()) ?? []
+            for asset in mut assets {
+                if asset.path.starts_with("$stage/asset-") { asset.path = "$dir${asset.path[stage.len()..]}" }
+            }
+            item.insert("assets", shatter.parse_json(std.json.encode(assets)))
+        }
+    }
+}
+
+priv fn link_assets(stage: str, dir: str, mut created: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(stage)? {
+        let path = "$dir/${entry.name}"
+        if !shatter.backup_asset(entry.name) || !(entry.kind is .File) { fail std.sys.IoError { kind: .Invalid, path } }
+        if std.sys.Fs.exists(path)? {
+            if !(std.sys.Fs.lstat(path)?.kind is .File) { fail std.sys.IoError { kind: .Invalid, path } }
+            continue
+        }
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$stage/${entry.name}"), std.path.OsPath.from_str(path))?
+        created.push(path)
+    }
+}
+
+priv fn store_asset(source: str, dir: str, cube: bool, mode: AssetMode, limit: u64) -> str needs { World } fails { std.sys.IoError } {
+    let stage = "${home()}/run/inbox/transfer-asset-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let path = "$stage/source"
+    let snapshot = stage_media(source, path, limit, "", mode is .Save)?
+    if !shatter.text(snapshot, "code").is_empty() { return snapshot }
+    let info = shatter.native.call(if cube { "effects.cube.check" } else { "image.info" }, shatter.put_text("{}", "path", path))
+    if !shatter.text(info, "error").is_empty() { return info }
+    if !(mode is .Save) { return shatter.put_text(info, "path", source) }
+    let stored = "$dir/asset-${shatter.text(snapshot, "digest")}"
+    try {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str(stored))?
+    } catch {
+        std.sys.IoError { kind: .Exists, .. } => {
+            if !(std.sys.Fs.lstat(stored)?.kind is .File) { return shatter.refuse("refused", "Choose a regular stored asset.") }
+        }
+        std.sys.IoError { kind, path: at } => fail std.sys.IoError { kind, path: at },
+    }
+    shatter.put_text(info, "path", stored)
+}
+
+priv fn effect_asset(effect_kind: str, path: str, dir: str, mode: AssetMode, local: str) -> str needs { World } fails { std.sys.IoError } {
     let problem = effect_file(path) catch {
         std.sys.IoError { kind: .NotFound, .. } => {
             return shatter.refuse("not-found", "The file for $effect_kind is missing. Choose a new file for this effect.")
@@ -34,17 +83,10 @@ priv fn effect_asset(effect_kind: str, path: str, dir: str, mode: AssetMode) -> 
     }
     if !problem.is_empty() { return problem }
     let source = std.sys.Fs.resolve(path)?
-    if !(mode is .Render) && !source.starts_with("$dir/asset-") {
+    let saved = !local.is_empty() && (std.path.parent(source) ?? "") == local && shatter.backup_asset(std.path.file_name(source) ?? "")
+    if !(mode is .Render) && !saved {
         let cube = effect_kind == "lookup-table"
-        let info = shatter.native.call(if cube { "effects.cube.check" } else { "image.info" }, shatter.put_text("{}", "path", source))
-        if !shatter.text(info, "error").is_empty() { return info }
-        if mode is .Save {
-            let data = std.sys.Fs.read_regular_bounded(source, if cube { 8_388_608 } else { 67_108_864 })?
-            let hash = std.enc.hex_32(std.hash.blake3(data.view_of()))
-            let stored = "$dir/asset-$hash"
-            if !std.sys.Fs.exists(stored)? { std.sys.Fs.write_atomic(stored, data.view_of())? }
-            source = stored
-        }
+        return store_asset(source, dir, cube, mode, if cube { 8_388_608 } else { 67_108_864 })?
     }
     shatter.put_text("{}", "path", source)
 }
@@ -75,14 +117,14 @@ priv fn effect_folder(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails 
     "{\"assets\":${std.json.encode(assets)}}"
 }
 
-pub fn effect_assets(mut effects: Vec<Map<str, std.json.Value>>, dir: str, mode: AssetMode) -> str needs { World } fails { std.sys.IoError } {
+pub fn effect_assets(mut effects: Vec<Map<str, std.json.Value>>, dir: str, mode: AssetMode, local: str = "") -> str needs { World } fails { std.sys.IoError } {
     let problem = check_effects(effects)
     if !problem.is_empty() { return problem }
     for effect in mut effects {
         if mode is .Render && !((effect.lookup("enabled") ?? .Null).as_bool() ?? true) { continue }
         let kind = shatter.mark_text(effect, "kind")
         if effect.contains("path") {
-            let result = effect_asset(kind, shatter.mark_text(effect, "path"), dir, mode)?
+            let result = effect_asset(kind, shatter.mark_text(effect, "path"), dir, mode, local)?
             if !shatter.text(result, "code").is_empty() { return result }
             effect.insert("path", shatter.field(result, "path"))
         }
@@ -99,7 +141,7 @@ pub fn effect_assets(mut effects: Vec<Map<str, std.json.Value>>, dir: str, mode:
             if items.is_empty() { return shatter.refuse("usage", "Choose a folder with pictures.") }
             let resolved: Vec<EffectAsset> = []
             for item in items {
-                let result = effect_asset(kind, item.path, dir, mode)?
+                let result = effect_asset(kind, item.path, dir, mode, local)?
                 if !shatter.text(result, "code").is_empty() { return result }
                 resolved.push(EffectAsset { path: shatter.text(result, "path") })
             }
@@ -217,7 +259,10 @@ priv fn preset_save(request: str, fresh: bool = false) -> str needs { World } fa
     let dir = preset_dir()
     let path = "$dir/$name.json"
     if fresh && std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "Choose an unused preset name.") }
-    let problem = effect_assets(mut effects, dir, if dry { .Check } else { .Save })?
+    let stage = "${home()}/run/inbox/transfer-preset-${std.sys.Clock.now()}"
+    if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
+    defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
+    let problem = effect_assets(mut effects, stage, if dry { .Check } else { .Save }, dir)?
     if !problem.is_empty() { return problem }
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
@@ -225,11 +270,15 @@ priv fn preset_save(request: str, fresh: bool = false) -> str needs { World } fa
     if fresh && exists { return shatter.refuse("conflict", "Choose an unused preset name.") }
     let old = if exists { read_json(path)? } else { "{}" }
     let favorite = shatter.flag(old, "favorite")
+    if !dry { asset_paths(mut effects, stage, dir) }
     let list = std.json.encode(effects)
     let changed = !exists || shatter.field(old, "effects").encode() != list
     let modified = if changed && !dry { std.sys.Clock.now() } else { shatter.field(old, "modified").as_u64() ?? 0 }
     let doc = "{\"name\":${shatter.quote(name)},\"effects\":$list,\"favorite\":$favorite,\"modified\":$modified}"
     if changed && !dry {
+        let created: Vec<str> = []
+        errdefer { for linked in created.clone() { std.sys.Fs.remove(linked) ?? () } }
+        link_assets(stage, dir, mut created)?
         std.sys.Fs.write_atomic(path, doc)?
         size_change(["effects"])
     }
@@ -304,16 +353,21 @@ priv fn preset_package(request: str, import: bool) -> str needs { World } fails 
         let path = shatter.text(request, "path")
         let problem = effect_file(path)?
         if !problem.is_empty() { return problem }
-        if std.sys.Fs.lstat(std.sys.Fs.resolve(path)?)?.len > 17_039_360 { return shatter.refuse("usage", "The package is larger than Shatter imports.") }
-        let data = std.sys.Fs.read_regular_bounded(path, 17_039_360)?
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, 17_039_360) catch {
+            std.sys.IoError { kind: .Invalid, .. } => return shatter.refuse("refused", "Use an effect package up to 16.25 MiB."),
+            e => fail e,
+        }
         let .Ok(pack) = try std.json.decode<EffectPackage>(data.to_str() ?? "") else {
             return shatter.refuse("usage", "Choose a version 1 Shatter effect package.")
+        }
+        if pack.version != 1 || pack.effects.len() > 32 || pack.assets.len() > 32 || std.json.encode(pack.effects).len() > 262_144 {
+            return shatter.refuse("refused", "Use a version 1 package with up to 32 effects in 256 KiB and 32 assets.")
         }
         for effect in pack.effects {
             if effect.contains("folder") { return shatter.refuse("usage", "A package must carry picture assets instead of a local folder.") }
         }
         let refs = package_references(pack.effects)
-        if pack.version != 1 || pack.effects.len() > 32 || refs.len() != pack.assets.len() || refs.len() > 32 {
+        if refs.len() != pack.assets.len() {
             return shatter.refuse("usage", "Use a version 1 package with up to 32 effects and 32 referenced assets.")
         }
         std.sys.Fs.create_dir_mode(stage, 448)?
@@ -324,6 +378,9 @@ priv fn preset_package(request: str, import: bool) -> str needs { World } fails 
                 return shatter.refuse("usage", "The package has an invalid asset name or reference.")
             }
             let encoded = pack.assets.lookup(asset) ?? ""
+            if encoded.len() > ((limit - total + 2) / 3) * 4 {
+                return shatter.refuse("refused", "Use at most 12 MiB of assets per package.")
+            }
             let .Ok(blob) = try std.enc.base64_decode_vec(std.bytes.of_str(encoded).view_of(), .Standard) else {
                 return shatter.refuse("usage", "The package has invalid base64 asset data.")
             }
@@ -354,18 +411,28 @@ priv fn preset_package(request: str, import: bool) -> str needs { World } fails 
     if refs.len() > 32 { return shatter.refuse("refused", "Use at most 32 assets per package.") }
     let total: u64 = 0
     for asset in refs.items_view() {
-        let data = std.sys.Fs.read_regular_bounded("$dir/$asset", limit)?
+        let data = std.sys.Fs.read_regular_bounded_nofollow("$dir/$asset", limit - total) catch {
+            std.sys.IoError { kind: .Invalid, .. } => return shatter.refuse("refused", "Use at most 12 MiB of assets per package."),
+            e => fail e,
+        }
         total += data.len()
-        if total > limit { return shatter.refuse("refused", "Use at most 12 MiB of assets per package.") }
         if asset != "asset-${std.enc.hex_32(std.hash.blake3(data.view_of()))}" {
             return shatter.refuse("failed", "A preset asset differs from its saved digest.")
         }
         assets.insert(asset.clone(), std.enc.base64_str(data.view_of(), .Standard))
     }
+    if effects.len() > 32 || std.json.encode(effects).len() > 262_144 { return shatter.refuse("refused", "Use up to 32 effects in 256 KiB.") }
+    let data = std.json.encode(EffectPackage { version: 1, effects: move effects, assets: move assets })
+    if data.len() > 17_039_360 { return shatter.refuse("refused", "Use an effect package up to 16.25 MiB.") }
     if !dry {
-        defer { std.sys.Fs.remove(stage) ?? () }
-        std.sys.Fs.write_atomic(stage, std.json.encode(EffectPackage { version: 1, effects: move effects, assets: move assets }))?
-        let _ = std.sys.Fs.copy_file_with(stage, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        let output = std.sys.AtomicFile.create(out, 384)?
+        let (scratch, fd) = std.sys.AtomicFile.into_parts(move output)
+        defer {
+            std.sys.Fs.close(move fd) ?? ()
+            std.sys.Fs.remove_os(scratch) ?? ()
+        }
+        std.sys.Fs.write_all(fd, data)?
+        std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out))?
     }
     "{\"path\":${shatter.quote(out)},\"assets\":${refs.len()},\"changed\":${!dry},\"dry\":$dry}"
 }
@@ -422,9 +489,11 @@ priv fn effects_execute(name: str, request: str) -> str needs { World } fails { 
     if !id.is_empty() { return effect_capture(id, effects, out, dry, name == "effects.sheet", options) }
     let problem = effect_file(path)?
     if !problem.is_empty() { return problem }
-    let assets = effect_assets(mut effects, "", .Render)?
+    let assets = effect_assets(mut effects, "", if dry { .Check } else { .Render })?
     if !assets.is_empty() { return assets }
     if dry {
+        let info = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
+        if !shatter.text(info, "code").is_empty() { return info }
         return "{\"path\":${shatter.quote(out)},\"changed\":false,\"dry\":true}"
     }
     let op = if name == "effects.sheet" { "effects.sheet" } else { "effects.apply" }

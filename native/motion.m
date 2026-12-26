@@ -69,32 +69,42 @@ static NSData *Cue(NSString *name, double gain, NSMutableDictionary *levels) {
   return wave;
 }
 
+static OSStatus CueBytes(void *context, SInt64 offset, UInt32 count, void *buffer, UInt32 *actual) {
+  NSData *data = (__bridge NSData *)context;
+  *actual = 0;
+  if (offset < 0 || (uint64_t)offset > data.length) return kAudioFilePositionError;
+  *actual = (UInt32)MIN(count, data.length - (NSUInteger)offset);
+  if (*actual) memcpy(buffer, (const char *)data.bytes + offset, *actual);
+  return noErr;
+}
+
+static SInt64 CueSize(void *context) {
+  return [(__bridge NSData *)context length];
+}
+
 static NSData *ReadCue(NSString *path, double gain, NSMutableDictionary *levels, ShatterError error) {
-  struct stat info;
-  if (!ShatterPath(path) || lstat(path.fileSystemRepresentation,&info) || !S_ISREG(info.st_mode))
-    return ShatterFail(error,@"not-found",@"Choose a readable audio file.");
-  if (info.st_size > 10*1024*1024)
-    return ShatterFail(error,@"usage",@"Choose a sound file under 10 MB.");
+  __attribute__((objc_precise_lifetime)) NSData *data = ShatterReadMedia(path, 10, error);
+  if (!data) return nil;
+  AudioFileID source = NULL;
   ExtAudioFileRef file = NULL;
-  OSStatus status = ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],&file);
-  if (status || !file) return ShatterFail(error,@"usage",@"Choose a WAV, AIFF, MP3 or M4A audio file.");
+  OSStatus status = AudioFileOpenWithCallbacks((__bridge void *)data, CueBytes, NULL, CueSize, NULL, 0, &source);
+  if (status || !source) return ShatterFail(error,@"usage",@"Choose a WAV, AIFF, MP3 or M4A audio file.");
   @try {
-    AudioFileID source = NULL;
     AudioFileTypeID type = 0;
-    UInt32 length = sizeof(source);
-    status = ExtAudioFileGetProperty(file,kExtAudioFileProperty_AudioFile,&length,&source);
-    length = sizeof(type);
-    if (!status) status = AudioFileGetProperty(source,kAudioFilePropertyFileFormat,&length,&type);
+    UInt32 length = sizeof(type);
+    status = AudioFileGetProperty(source,kAudioFilePropertyFileFormat,&length,&type);
     if (status || (type != kAudioFileWAVEType && type != kAudioFileAIFFType && type != kAudioFileAIFCType &&
         type != kAudioFileMP3Type && type != kAudioFileM4AType))
       return ShatterFail(error,@"usage",@"Choose a WAV, AIFF, MP3 or M4A audio file.");
+    if (ExtAudioFileWrapAudioFileID(source, false, &file) || !file)
+      return ShatterFail(error,@"refused",@"Could not read the sound.");
     SInt64 sourceFrames = 0;
     AudioStreamBasicDescription format = {0};
     length = sizeof(sourceFrames);
     status = ExtAudioFileGetProperty(file,kExtAudioFileProperty_FileLengthFrames,&length,&sourceFrames);
     length = sizeof(format);
     if (!status) status = ExtAudioFileGetProperty(file,kExtAudioFileProperty_FileDataFormat,&length,&format);
-    if (status || !isfinite(format.mSampleRate) || format.mSampleRate < 1 || sourceFrames < 1 ||
+    if (status || !isfinite(format.mSampleRate) || format.mSampleRate < 1 || format.mSampleRate > 384000 || sourceFrames < 1 ||
         format.mChannelsPerFrame < 1 || format.mChannelsPerFrame > 2)
       return ShatterFail(error,@"usage",@"Choose a readable mono or stereo sound.");
     if (sourceFrames/format.mSampleRate > 5.)
@@ -119,7 +129,10 @@ static NSData *ReadCue(NSString *path, double gain, NSMutableDictionary *levels,
     memcpy((char *)wave.mutableBytes+44,samples.bytes,total*2);
     MeasureWave(wave,gain,levels);
     return wave;
-  } @finally { ExtAudioFileDispose(file); }
+  } @finally {
+    if (file) ExtAudioFileDispose(file);
+    AudioFileClose(source);
+  }
 }
 
 static NSData *ConfiguredCue(NSDictionary *input, NSMutableDictionary *reply, ShatterError error) {
@@ -693,8 +706,16 @@ static NSDictionary *Film(NSDictionary *input, ShatterError error) {
     return ShatterMain(^{ @autoreleasepool { scene(c,t); } });
   };
   if ([out.pathExtension isEqual:@"mp4"]) {
-    NSDictionary *options = @{@"out":out,@"fps":@(fps),@"duration":@(nextafter(seconds,0))};
-    if (!SHMovie(options,size,draw,error)) return nil;
+    NSString *stage = [out.stringByDeletingLastPathComponent stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".shatter-%@.mp4", NSUUID.UUID.UUIDString]];
+    BOOL published = NO;
+    @try {
+      if (!SHMovie(@{@"out":stage, @"fps":@(fps), @"duration":@(nextafter(seconds,0))},size,draw,error)) return nil;
+      published = renamex_np(stage.fileSystemRepresentation, out.fileSystemRepresentation, RENAME_EXCL) == 0;
+      if (!published) return ShatterFail(error, errno == EEXIST ? @"conflict" : @"failed", @"Choose a new writable video path.");
+    } @finally {
+      if (!published) unlink(stage.fileSystemRepresentation);
+    }
   } else if (!Strip(out,size,count,fps,draw,error)) return nil;
   return @{@"changed":@YES,@"path":out,@"moment":moment,@"fps":@(fps),@"frames":@(count),@"duration":@(seconds),
     @"reduce_motion":@(reduced),@"release_ms":@((reduced ? Develop : Snap+Drop)*1000),

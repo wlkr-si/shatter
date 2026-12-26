@@ -69,7 +69,8 @@ priv fn edit_field(key: str, v: std.json.Value) -> bool {
         "zoom" => n > 0.0 && n <= 100.0,
         "opacity" | "dim" => n >= 0.0 && n <= 1.0,
         "locked" | "hidden" | "bold" | "italic" | "underline" | "tail" | "vertical" | "shadow" => v.is_bool(),
-        "id" | "text" | "font" | "path" | "kind" => !s.trim().is_empty(),
+        "text" => s.len() <= 65536 && !s.trim().is_empty(),
+        "id" | "font" | "path" | "kind" => s.len() <= 4096 && !s.trim().is_empty(),
         "note" => !s.trim().is_empty() && s.len() <= 240,
         "shadow-color" | "fill" | "color" => hex_color(s),
         "outline" => v.is_bool() || hex_color(s),
@@ -182,6 +183,7 @@ priv fn mark_number(id: str) -> u64 fails { EditError } {
 }
 
 pub fn edit_decode(json: str) -> EditDocument fails { EditError } {
+    if json.len() > 8_388_608 { fail EditError { code: "refused", message: "Use an edit document up to 8 MiB." } }
     let obj = parse_json(json)
     if obj is .Object { keys, .. } {
         for i in 0..keys.len() {
@@ -307,7 +309,16 @@ priv fn check_corners(crop: Map<str, std.json.Value>, w: u64, h: u64) fails { Ed
     }
 }
 
+pub fn edit_history_valid(history: EditHistory) -> bool {
+    history.revision < 9_007_199_254_740_991 && history.next > 0 && history.next <= 1_000_000_000 &&
+        history.undo.len() <= 50 && history.redo.len() <= 50
+}
+
 pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h: u64) fails { EditError } {
+    if !edit_history_valid(history) { fail EditError { code: "refused", message: "The edit history is outside the library limits." } }
+    if w == 0 || h == 0 || w > 131072 || h > 131072 || w > 134217728 / h {
+        fail EditError { code: "refused", message: "Choose a picture up to 128 megapixels and 131072 pixels per side." }
+    }
     let unit = std.num.max<u64>(2, (std.num.min(w, h) + 100) / 200)
     if doc.outset is .Some(outset) {
         if outset.left > 8192 || outset.top > 8192 || outset.right > 8192 || outset.bottom > 8192 {
@@ -315,7 +326,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
         }
         let width = w + outset.left + outset.right
         let height = h + outset.top + outset.bottom
-        if height == 0 || width > 134217728 / height {
+        if width > 131072 || height > 131072 || width > 134217728 / height {
             fail EditError { code: "refused", message: "The expanded picture is too large." }
         }
     }
@@ -393,6 +404,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
             }
         }
         if !m.contains("id") {
+            if history.next >= 1_000_000_000 { fail EditError { code: "refused", message: "This edit has used all its mark IDs." } }
             m.insert("id", .Str { value: "m${history.next}" })
             history.next += 1
         }

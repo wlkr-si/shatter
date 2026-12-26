@@ -131,13 +131,21 @@ pub fn stitch(request: str) -> str needs { World } {
     for path in files {
         if !path.starts_with("/") { return shatter.refuse("usage", "Give absolute paths to the frames.") }
         if shatter.guarded_path(path) { return shatter.refuse("refused", "Send protected paths through the Shatter command.") }
-        if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "A scroll frame was not found.") }
     }
     let step = shatter.field(request, "step").as_i64() ?? 0
     if !shatter.field(request, "step").is_null() && (step == 0 || step < -8192 || step > 8192) {
         return shatter.refuse("usage", "Give a nonzero pixel step between -8192 and 8192.")
     }
-    joined(files, [], request, r#"{"source":"stitch","name":"stitch.png"}"#)
+    try {
+        let stage = "${home()}/run/inbox/transfer-stitch-${std.sys.Clock.now()}"
+        std.sys.Fs.create_dir_mode(stage, 448)?
+        defer { std.sys.Fs.remove_tree(stage) ?? () }
+        let issue = stage_sequence(request, stage, 2_147_483_648)?
+        if !issue.is_empty() { return issue }
+        let frames: Vec<str> = []
+        for i in 0..files.len() { frames.push("$stage/input-$i") }
+        joined(frames, [], request, r#"{"source":"stitch","name":"stitch.png"}"#)
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 @derive(std.Json)
@@ -507,18 +515,15 @@ priv fn retry_scroll(mut run: ScrollRun, request: str) -> str needs { World } fa
     finish_scroll(mut run, request, skip)?
 }
 
-priv fn stage_sequence(request: str, folder: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn stage_sequence(request: str, folder: str, limit: u64 = 268435456) -> str needs { World } fails { std.sys.IoError } {
     let files = std.json.decode<Vec<str>>(shatter.field(request, "files").encode()) ?? []
     let bytes: u64 = 0
     for i in 0..files.len() {
         let path = files[i]
         if !path.starts_with("/") || shatter.guarded_path(path) { return shatter.refuse("usage", "Pass absolute frame paths through the Shatter command.") }
-        let info = std.sys.Fs.lstat(std.sys.Fs.resolve(path)?)?
-        if !(info.kind is .File) || info.len > 268435456 - bytes {
-            return shatter.refuse("refused", "Choose regular frame files totaling at most 256 MiB.")
-        }
-        bytes += info.len
-        let _ = std.sys.Fs.copy_file_with(path, "$folder/input-$i", std.sys.CopyOptions { overwrite: .FailIfExists })?
+        let snapshot = stage_media(path, "$folder/input-$i", std.num.min(536870912, limit - bytes))?
+        if !shatter.text(snapshot, "code").is_empty() { return snapshot }
+        bytes += shatter.field(snapshot, "bytes").as_u64() ?? 0
     }
     ""
 }
@@ -625,12 +630,11 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
     }
     if start && shatter.text(run.target, "kind") == "file" {
         let source = std.sys.Fs.resolve(shatter.text(request, "path"))?
-        let info = std.sys.Fs.lstat(source)?
-        if !(info.kind is .File) || info.len > 268435456 {
+        let snapshot = stage_media(source, "${frame_folder(run.session)}/source", 268435456)?
+        if !shatter.text(snapshot, "code").is_empty() {
             clear_scroll(run, replacing)?
-            return shatter.refuse("refused", "Choose a regular picture file of at most 256 MiB.")
+            return snapshot
         }
-        let _ = std.sys.Fs.copy_file_with(source, "${frame_folder(run.session)}/source", std.sys.CopyOptions { overwrite: .FailIfExists })?
     }
     if start && run.sequence > 0 {
         let problem = stage_sequence(request, frame_folder(run.session))?

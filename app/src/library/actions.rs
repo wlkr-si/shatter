@@ -133,6 +133,7 @@ impl Window {
                             }
                             "restore" => {
                                 s.library.undo.retain(|id| !done.contains(id));
+                                s.library.refresh_restored |= n > 0;
                                 "Restored"
                             }
                             "save" => "Saved",

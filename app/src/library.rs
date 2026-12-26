@@ -179,6 +179,7 @@ pub struct Library {
     images: RefCell<VecDeque<(PathBuf, u16, Image)>>,
     in_grid: bool,
     deferred: bool,
+    refresh_restored: bool,
     scroll_y: Rc<Cell<f32>>,
     preview: RefCell<Option<Preview>>,
     generation: Arc<AtomicU64>,
@@ -230,6 +231,7 @@ impl Library {
             images: RefCell::default(),
             in_grid: false,
             deferred: false,
+            refresh_restored: false,
             scroll_y: Rc::default(),
             preview: RefCell::default(),
             generation: Arc::default(),
@@ -369,7 +371,8 @@ impl Library {
         (self.large || self.prefs["library_preview"] == true) && self.preview.get_mut().as_mut().is_some_and(Preview::advance)
     }
     fn update(&mut self, entries: Vec<Item>, cache: Option<&ImageCache>) {
-        if self.in_grid
+        if !std::mem::take(&mut self.refresh_restored)
+            && self.in_grid
             && !self.awaiting_selection()
             && !self.large
             && !self.items.is_empty()

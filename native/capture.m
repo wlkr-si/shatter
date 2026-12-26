@@ -243,24 +243,35 @@ static void RegisterInventory(void) {
 
 @interface ShatterFrame : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic) SCStream *stream;
-@property(nonatomic, copy) void (^finish)(CGImageRef, NSError *);
+@property(nonatomic) dispatch_group_t group;
+@property(nonatomic) id image;
+@property(nonatomic) NSError *failure;
 @end
 
 @implementation ShatterFrame
 - (void)end:(CGImageRef)image error:(NSError *)failure {
-  void (^finish)(CGImageRef, NSError *) = nil;
+  SCStream *stream;
   @synchronized (self) {
-    finish = _finish;
-    _finish = nil;
+    if (!_group) return;
+    _image = (__bridge id)image;
+    _failure = failure;
+    stream = _stream;
+    _stream = nil;
+    dispatch_group_leave(_group);
+    _group = nil;
   }
-  if (!finish) return;
-  finish(image, failure);
-  [_stream stopCaptureWithCompletionHandler:^(NSError *error) { self.stream = nil; }];
+  [stream stopCaptureWithCompletionHandler:nil];
 }
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
   if (type != SCStreamOutputTypeScreen || !CMSampleBufferIsValid(sample)) return;
   NSArray *notes = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
-  if ([notes.firstObject[SCStreamFrameInfoStatus] integerValue] != SCFrameStatusComplete) return;
+  NSNumber *status = notes.firstObject[SCStreamFrameInfoStatus];
+  if (![status isKindOfClass:NSNumber.class]) return;
+  if (status.integerValue == SCFrameStatusStopped) {
+    [self end:NULL error:ShatterRefusal(@"failed", @"The stream stopped before a picture arrived.")];
+    return;
+  }
+  if (status.integerValue != SCFrameStatusComplete || !CMSampleBufferDataIsReady(sample)) return;
   CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
   CGImageRef image = NULL;
   if (buffer) VTCreateCGImageFromCVPixelBuffer(buffer, NULL, &image);
@@ -270,10 +281,7 @@ static void RegisterInventory(void) {
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error { [self end:NULL error:error]; }
 @end
 
-static void TakeFrame(SCContentFilter *filter, SCStreamConfiguration *config, void (^finish)(CGImageRef, NSError *)) {
-  ShatterFrame *frame = [ShatterFrame new];
-  frame.finish = finish;
-  config.pixelFormat = kCVPixelFormatType_32BGRA;
+static void TakeFrame(SCContentFilter *filter, SCStreamConfiguration *config, ShatterFrame *frame) {
   config.queueDepth = 3;
   SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:frame];
   frame.stream = stream;
@@ -282,10 +290,16 @@ static void TakeFrame(SCContentFilter *filter, SCStreamConfiguration *config, vo
     [frame end:NULL error:cause];
     return;
   }
-  [stream startCaptureWithCompletionHandler:^(NSError *error) { if (error) [frame end:NULL error:error]; }];
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    [frame end:NULL error:ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.")];
-  });
+  __weak SCStream *starting = stream;
+  [stream startCaptureWithCompletionHandler:^(NSError *error) {
+    if (error) [frame end:NULL error:error];
+    else {
+      @synchronized (frame) {
+        if (frame.group) return;
+      }
+      [starting stopCaptureWithCompletionHandler:nil];
+    }
+  }];
 }
 
 static BOOL Empty(CGImageRef image) {
@@ -303,16 +317,7 @@ static BOOL Empty(CGImageRef image) {
   return !alpha;
 }
 
-static void Take(ShatterTile *tile, NSUInteger way, BOOL cursor, BOOL shadow, dispatch_group_t group) {
-  dispatch_group_enter(group);
-  void (^finish)(CGImageRef, NSError *) = ^(CGImageRef image, NSError *failure) {
-    if (!ShatterCallback(^{
-      CGImageRelease(tile.pixels);
-      tile.pixels = image ? CGImageRetain(image) : NULL;
-      tile.failure = failure;
-    })) tile.failure = ShatterRefusal(@"failed", @"Could not read the captured picture.");
-    dispatch_group_leave(group);
-  };
+static void Take(ShatterTile *tile, NSUInteger way, BOOL cursor, BOOL shadow, ShatterFrame *frame) {
   NSInteger width = lround(tile.frame.size.width * tile.scale);
   NSInteger height = lround(tile.frame.size.height * tile.scale);
   if (@available(macOS 26.0, *)) {
@@ -332,9 +337,8 @@ static void Take(ShatterTile *tile, NSUInteger way, BOOL cursor, BOOL shadow, di
       }
       [SCScreenshotManager captureScreenshotWithFilter:tile.filter configuration:config
           completionHandler:^(SCScreenshotOutput *result, NSError *failure) {
-        __block CGImageRef image = NULL;
-        if (ShatterCallback(^{ image = result.sdrImage; })) finish(image, failure);
-        else finish(NULL, ShatterRefusal(@"failed", @"Could not read the captured picture."));
+        if (!ShatterCallback(^{ [frame end:result.sdrImage error:failure]; }))
+          [frame end:NULL error:ShatterRefusal(@"failed", @"Could not read the captured picture.")];
       }];
       return;
     }
@@ -352,9 +356,13 @@ static void Take(ShatterTile *tile, NSUInteger way, BOOL cursor, BOOL shadow, di
     config.shouldBeOpaque = NO;
   } else {
     config.sourceRect = tile.source;
+    config.pixelFormat = kCVPixelFormatType_32BGRA;
+    config.captureDynamicRange = SCCaptureDynamicRangeSDR;
   }
-  if (way == 2) TakeFrame(tile.filter, config, finish);
-  else [SCScreenshotManager captureImageWithFilter:tile.filter configuration:config completionHandler:finish];
+  if (way == 2) TakeFrame(tile.filter, config, frame);
+  else [SCScreenshotManager captureImageWithFilter:tile.filter configuration:config completionHandler:^(CGImageRef image, NSError *failure) {
+    [frame end:image error:failure];
+  }];
 }
 
 static CGImageRef Compose(NSArray<ShatterTile *> *tiles, CGRect bounds, CGFloat scale, ShatterError error) {
@@ -559,6 +567,96 @@ static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL s
   return visible;
 }
 
+static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, NSMutableDictionary *meta,
+                      CGRect bounds, NSTimeInterval deadline, ShatterError error) {
+  static NSUInteger preferred;
+  static NSTimeInterval expires;
+  BOOL window = tiles.firstObject.window;
+  NSUInteger first = 1;
+  if (@available(macOS 26.0, *)) first = 0;
+  NSUInteger way = first;
+  @synchronized (ShatterTile.class) {
+    if (!window && NSProcessInfo.processInfo.systemUptime < expires) way = preferred;
+  }
+  NSArray<ShatterTile *> *pending = tiles;
+  for (NSUInteger tried = 0; tried < 3 - first; ++tried) {
+    NSTimeInterval left = deadline - NSProcessInfo.processInfo.systemUptime;
+    if (left <= 0) {
+      *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
+      return NO;
+    }
+    dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, MIN(left, window ? 5 : 2) * NSEC_PER_SEC);
+    dispatch_group_t group = dispatch_group_create();
+    NSMutableArray<ShatterFrame *> *frames = [NSMutableArray array];
+    for (ShatterTile *tile in pending) {
+      ShatterFrame *frame = [ShatterFrame new];
+      [frames addObject:frame];
+      frame.group = group;
+      dispatch_group_enter(group);
+      if (!ShatterCallback(^{ Take(tile, way, cursor, shadow, frame); }))
+        [frame end:NULL error:ShatterRefusal(@"failed", @"Could not take the picture.")];
+    }
+    if (!tried && meta) [meta addEntriesFromDictionary:FrontWindow(bounds)];
+    if (dispatch_group_wait(group, limit)) {
+      NSError *timeout = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
+      for (ShatterFrame *frame in frames) [frame end:NULL error:timeout];
+    }
+    if (!Allowed()) {
+      *error = ShatterLiveRestriction() ?: ScreenError(nil);
+      return NO;
+    }
+    NSMutableArray *retry = [NSMutableArray array];
+    for (NSUInteger i = 0; i < pending.count; ++i) {
+      ShatterTile *tile = pending[i];
+      ShatterFrame *frame = frames[i];
+      NSError *failure = frame.failure;
+      if ([failure.domain isEqual:@"permission"] ||
+          ([failure.domain isEqual:SCStreamErrorDomain] && failure.code == SCStreamErrorUserDeclined)) {
+        *error = ScreenError(failure);
+        return NO;
+      }
+      if ([failure.domain isEqual:SCStreamErrorDomain] && failure.code == SCStreamErrorUserStopped) {
+        *error = ShatterRefusal(@"refused", @"Screen capture was stopped.");
+        return NO;
+      }
+      CGImageRef image = (__bridge CGImageRef)frame.image;
+      if (window) {
+        tile.failure = failure;
+        tile.pixels = image ? CGImageRetain(image) : NULL;
+        return YES;
+      }
+      if (image && !failure && (CGImageGetWidth(image) != (size_t)lround(tile.frame.size.width * tile.scale) ||
+                                CGImageGetHeight(image) != (size_t)lround(tile.frame.size.height * tile.scale)))
+        failure = ShatterRefusal(@"failed", @"The display changed size during capture. Try again.");
+      if (failure || !image || Empty(image)) {
+        if (failure) tile.failure = failure;
+        [retry addObject:tile];
+      } else {
+        tile.pixels = CGImageRetain(image);
+      }
+    }
+    if (!retry.count) {
+      if (tried) {
+        @synchronized (ShatterTile.class) {
+          preferred = way;
+          expires = NSProcessInfo.processInfo.systemUptime + 600;
+        }
+      }
+      return YES;
+    }
+    pending = retry;
+    way = way == 2 ? first : way + 1;
+  }
+  for (ShatterTile *tile in pending) {
+    if (tile.failure) {
+      *error = ScreenError(tile.failure);
+      return NO;
+    }
+  }
+  *error = ShatterRefusal(@"failed", @"macOS returned an empty picture of the display. Nothing was saved. Try again.");
+  return NO;
+}
+
 static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, ShatterError error) {
   if ((*error = ShatterLiveRestriction())) return nil;
   NSString *out = input[@"out"] ?: input[@"path"];
@@ -599,6 +697,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
     *error = ShatterRefusal(@"usage", @"Choose screen, window or region.");
     return nil;
   }
+  NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 5;
   SCShareableContent *content = Content(window || color || hideDesktopIcons, error);
   if (!content) return nil;
   NSMutableDictionary *meta = [@{@"kind": kind, @"app": @"", @"bundle": @"", @"title": @""} mutableCopy];
@@ -638,54 +737,17 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   }
   BOOL cursor = !color && [(input[@"pointer"] ?: input[@"cursor"]) boolValue];
   BOOL shadow = window && [input[@"shadow"] boolValue];
-  static atomic_uint preferred;
-  static _Atomic(double) chosen;
-  if (atomic_load(&preferred) && NSProcessInfo.processInfo.systemUptime - atomic_load(&chosen) > 600) atomic_store(&preferred, 0);
-  NSUInteger way = window ? 0 : atomic_load(&preferred);
-  dispatch_group_t group = dispatch_group_create();
-  for (ShatterTile *tile in tiles) Take(tile, way, cursor, shadow, group);
-  if (!color && !window && !freeze) [meta addEntriesFromDictionary:FrontWindow(bounds)];
-  if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
-    *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
-    return nil;
-  }
-  if (!window) {
-    for (NSUInteger tried = 0; tried < 3; ++tried) {
-      NSMutableArray *blank = [NSMutableArray array];
-      for (ShatterTile *tile in tiles) if (Empty(tile.pixels) || (tried && !tile.pixels)) [blank addObject:tile];
-      if (!blank.count) break;
-      if (tried == 2) {
-        *error = ShatterRefusal(@"failed", @"macOS returned an empty picture of the display. Nothing was saved. Try again.");
-        return nil;
-      }
-      way = (way + 1) % 3;
-      for (ShatterTile *tile in blank) Take(tile, way, cursor, shadow, group);
-      if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
-        *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
-        return nil;
-      }
-      if (tiles.firstObject.pixels && !Empty(tiles.firstObject.pixels)) {
-        atomic_store(&preferred, (unsigned)way);
-        atomic_store(&chosen, NSProcessInfo.processInfo.systemUptime);
-      }
-    }
-  }
-  if (!Allowed()) {
-    *error = ShatterLiveRestriction() ?: ScreenError(nil);
-    return nil;
-  }
+  if (!TakeTiles(tiles, cursor, shadow, color || window || freeze ? nil : meta, bounds, deadline, error)) return nil;
   if (window && !WindowExists([meta[@"window"] unsignedIntValue], [meta[@"pid"] intValue])) {
     *error = ShatterRefusal(@"not-found", @"The window closed during capture. Choose another ID from windows.");
     return nil;
   }
-  for (ShatterTile *tile in tiles) {
-    if (!tile.pixels) {
-      *error = ScreenError(tile.failure);
-      if (window && ![meta[@"onscreen"] boolValue] && ![(*error).domain isEqual:@"permission"]) {
-        *error = ShatterRefusal(@"refused", @"Restore the window before capturing it. macOS did not supply its pixels.");
-      }
-      return nil;
+  if (window && !tiles.firstObject.pixels) {
+    *error = ScreenError(tiles.firstObject.failure);
+    if (![meta[@"onscreen"] boolValue] && ![(*error).domain isEqual:@"permission"]) {
+      *error = ShatterRefusal(@"refused", @"Restore the window before capturing it. macOS did not supply its pixels.");
     }
+    return nil;
   }
   CGImageRef image = Compose(tiles, bounds, scale, error);
   if (!image) return nil;
@@ -713,6 +775,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
 
 NSDictionary *ShatterFreeze(ShatterError error) {
   if ((*error = ShatterLiveRestriction())) return nil;
+  dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC);
   dispatch_group_t inventory = dispatch_group_create();
   __block NSArray *targets;
   dispatch_group_async(inventory, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -721,7 +784,7 @@ NSDictionary *ShatterFreeze(ShatterError error) {
   });
   NSMutableDictionary *frame = [Capture(@{@"kind":@"all"}, NO, YES, error) mutableCopy];
   if (!frame) return nil;
-  if (!dispatch_group_wait(inventory, dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC))) {
+  if (!dispatch_group_wait(inventory, limit)) {
     frame[@"windows"] = targets ?: @[];
   }
   CGPoint point = Pointer();

@@ -21,6 +21,7 @@ pub fn ask_client(request: str, cancelled: || -> bool, stage_capture: bool) -> s
     if name == "history.folder" { patience = 1_800_000_000_000 }
     if name == "wait" { patience = shatter.wait_limit(request) + 1_000_000_000 }
     let reply = if name == "capture" { ask_still(request, patience, cancelled, stage_capture) } else { staged_ask_client(request, patience, cancelled, false) }
+    if name == "text.view" || name == "text.correct" { return shatter.engine.received_words(reply) }
     if shatter.reply_text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() && !cancelled() {
         if name == "look" || name == "wait" || name == "since" || name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "record.setup" || name == "scroll.start" {
             let ready = lifecycle("up", false)

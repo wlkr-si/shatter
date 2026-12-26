@@ -297,11 +297,30 @@ pub fn words_view(request: str) -> str needs { World } {
         page = try { keep_word_page(WordRevision { dir: dir.clone(), stamp: stamp.clone(), token }, page, shatter.put_text(request, "word_options", options))? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
         if !shatter.text(page, "code").is_empty() { return page }
     }
-    let public = shatter.put(page, "original_lines", "null")
-    let result = shatter.put_text(shatter.put_text(shatter.put_text(public, "id", id), "path", path), "directory", if stamp.is_empty() { "" } else { (stamp.split(":").get(0) ?? "") })
-    let result = shatter.put(result, "auto_copy", setting_value("text_auto_copy").encode())
-    let result = shatter.put(result, "can_search", std.json.encode(!(setting_value("text_search_url").as_str() ?? "").is_empty()))
-    shatter.put(result, "can_translate", std.json.encode(!(setting_value("text_translate_url").as_str() ?? "").is_empty()))
+    let public = std.json.object()
+    let data = shatter.parse_json(page)
+    for key in ["w", "h", "recognition", "lines", "text", "codes", "corrected", "indexed", "word_options", "reading"] {
+        if (try data.get(key)) is .Ok(value) { public.push(key, value) }
+    }
+    public.push("id", .Str { value: id.clone() })
+    public.push("path", .Str { value: path.clone() })
+    public.push("directory", .Str { value: stamp.split(":").get(0) ?? "" })
+    public.push("auto_copy", setting_value("text_auto_copy"))
+    public.push("can_search", .Bool { value: !(setting_value("text_search_url").as_str() ?? "").is_empty() })
+    public.push("can_translate", .Bool { value: !(setting_value("text_translate_url").as_str() ?? "").is_empty() })
+    let result = public.finish().encode()
+    if !dir.is_empty() {
+        let reading = (data.get("reading") ?? .Null).as_str() ?? ""
+        if words_stamp(dir) != stamp || (!reading.is_empty() && reading_identity("$dir/text.json") != reading) { return words_conflict() }
+    }
+    result
+}
+
+pub fn received_words(reply: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let id = shatter.reply_text(reply, "id")
+    let token = shatter.reply_text(reply, "reading")
+    if shatter.capture_id(id) && !token.is_empty() && reading_identity("${home()}/captures/$id/text.json") != token { return words_conflict() }
+    reply.clone()
 }
 
 priv fn words_line(page: str, row: u64) -> str {
@@ -389,7 +408,7 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
     if stored.len() > 8_380_000 { return shatter.refuse("refused", "Choose a shorter correction.") }
     std.sys.Fs.write_atomic(file, stored)?
     size_change(["captures/$id"])
-    shatter.put_text(shatter.put(next, "changed", "true"), "reading", reading_identity(file))
+    shatter.put_text(shatter.put_text(shatter.put(next, "changed", "true"), "reading", reading_identity(file)), "id", id)
 }
 
 priv fn words_clipboard(request: str, text: str) -> str needs { World } {

@@ -39,6 +39,7 @@ fn title(key: &str) -> String {
         "keep_days" => return "Keep captures for".into(),
         "keep_bytes" => return "Keep up to".into(),
         "after_select" => return "When I let go".into(),
+        "index_text" => return "Read words and codes for search".into(),
         "toast" => return "Preview after capture".into(),
         "sound" => return "Sound effects".into(),
         "sound_volume" => return "Sound volume (%)".into(),

@@ -80,6 +80,9 @@ pub struct Library {
     pub denied: bool,
     shortcut: String,
     query: TextEdit,
+    displayed_query: String,
+    submit_query: Option<String>,
+    preview_size: [f32; 2],
     items: Vec<Item>,
     pub selected: Option<Value>,
     pub undo: Vec<String>,
@@ -112,6 +115,9 @@ impl Library {
             denied: false,
             shortcut: String::new(),
             query: TextEdit::new(""),
+            displayed_query: String::new(),
+            submit_query: None,
+            preview_size: [0.; 2],
             items: vec![],
             selected: None,
             undo: vec![],
@@ -193,6 +199,7 @@ impl Library {
     }
     pub fn leave_grid(&mut self) {
         self.in_grid = false;
+        self.submit_query = None;
         self.deferred = false;
         self.menu = None;
     }
@@ -477,10 +484,24 @@ impl Window {
             },
             move |s, items| {
                 if generation == s.library.generation.load(Ordering::Relaxed) && s.page == "Library" {
-                    s.library.update(items, s.cache.as_ref())
+                    s.library.update(items, s.cache.as_ref());
+                    s.library.displayed_query = query;
+                    if s.library.submit_query.take().as_ref() == Some(&s.library.displayed_query)
+                        && let Some(&i) = s.library.visible.first()
+                    {
+                        s.show_match(i);
+                    }
                 }
             },
         );
+    }
+    fn show_match(&mut self, i: usize) {
+        if !self.library.large && self.library.items[i].meta["match_boxes"].as_array().is_some_and(|boxes| !boxes.is_empty()) {
+            self.library.pick(i, false, false);
+            self.library.large = true;
+        } else {
+            self.open_capture(i);
+        }
     }
     fn open_capture(&mut self, i: usize) {
         self.library.pick(i, false, false);
@@ -604,7 +625,32 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
     }
     let p = preview.as_mut().unwrap();
     p.advance();
-    panel.pixels_fit(p.shown.pixels(), SurfaceFit::Fit)
+    let mut panel = panel.pixels_fit(p.shown.pixels(), SurfaceFit::Fit);
+    let meta = &item.meta;
+    let Some(boxes) = meta["match_boxes"].as_array().filter(|v| !v.is_empty()) else { return panel };
+    let width = meta["match_w"].as_f64().unwrap_or_default() as f32;
+    let height = meta["match_h"].as_f64().unwrap_or_default() as f32;
+    if width <= 0. || height <= 0. || (p.shown.id() != p.full.id() && p.shown.id() != p.thumb.id()) {
+        return panel;
+    }
+    panel = panel.on_layout(|s: &mut Window, [_, _, w, h]| s.library.preview_size = [w, h]);
+    let [w, h] = s.library.preview_size;
+    let scale = (w / width).min(h / height);
+    if scale > 0. {
+        for (i, b) in boxes.iter().enumerate() {
+            let [x, y, bw, bh] = [0, 1, 2, 3].map(|j: usize| b[j].as_f64().unwrap_or_default() as f32 * scale);
+            panel = panel.child(
+                el().key(format!("match-box-{i}"))
+                    .absolute((w - scale * width) / 2. + x - 3., (h - scale * height) / 2. + y - 3.)
+                    .size(bw + 6., bh + 6.)
+                    .radius(4.)
+                    .border(2., k.focus)
+                    .fill(k.focus.alpha(0.1))
+                    .a11y_hidden(),
+            );
+        }
+    }
+    panel
 }
 fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let item = &s.library.items[i];
@@ -631,7 +677,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line })
         .on_press(move |s: &mut Window| s.open_capture(i))
         .on_key(move |s: &mut Window, event, tx| {
-            if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down) || matches!(&event.key, Key::Text(t) if t == " ") {
+            if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down | Key::Enter) || matches!(&event.key, Key::Text(t) if t == " ") {
                 if s.library.selected.as_ref().is_none_or(|meta| meta["id"] != s.library.items[i].meta["id"]) {
                     s.library.pick(i, false, false);
                 }
@@ -696,6 +742,10 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     } else {
         card = card.child(caption.child(time));
     }
+    let line = field(v, "match");
+    if !line.is_empty() {
+        card = card.child(k.label(line, k.soft, 12., 400.).key(format!("match-{id}")).px(3.).max_w(w).truncate());
+    }
     card.child(select).child(details)
 }
 fn grid(s: &Window, k: Look, free: f32) -> El {
@@ -703,7 +753,8 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
     let cols = ((free + 14.) / (218. * k.scale.min(1.4))).floor().max(1.) as usize;
 
     let w = ((free + 14.) / cols as f32 - 14.).floor();
-    let h = (w - 6.) * 0.59 + if k.scale > 1.5 { k.field_height() + 17. * k.scale + 12. } else { 48. };
+    let reason_height = if l.displayed_query.trim().is_empty() { 0. } else { 18. * k.scale };
+    let h = reason_height + (w - 6.) * 0.59 + if k.scale > 1.5 { k.field_height() + 17. * k.scale + 12. } else { 48. };
     let plan = l.layout(cols);
     let (key, heights) = (plan.clone(), plan.clone());
     let strips = col()
@@ -824,12 +875,15 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .on_edit(|s: &mut Window| &mut s.library.query)
         .on_input_change(|s: &mut Window, tx| {
             tx.scroll_to_y("captures", 0.);
+            s.library.submit_query = None;
             s.search()
         })
         .on_submit(|s: &mut Window, tx| {
             tx.blur();
-            if let Some(&i) = s.library.visible.first() {
-                s.open_capture(i)
+            if s.library.displayed_query != s.library.query.text {
+                s.library.submit_query = Some(s.library.query.text.clone());
+            } else if let Some(&i) = s.library.visible.first() {
+                s.show_match(i)
             }
         });
     let mut search = row()

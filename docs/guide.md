@@ -14,13 +14,17 @@ By default, “When I let go” is set to “Take the picture.” Keep **Command
 
 ## The Library and editor
 
-The Library groups captures by day. Search by file name, tag or text Shatter read from the picture. Open a capture to edit it. The editor keeps marks beside the original and renders a fresh picture for export.
+The Library groups captures by day. Type words in any order to search names, apps, titles, tags, picture text and codes. Try `app:Safari receipt`, `tag:work yesterday`, `kind:video last week` or a date like `2026-12-25`. The best matches come first, with the matching line under each picture.
+
+Shatter reads new captures and a still from each recording when the Mac is free. After an edit it drops the old words and reads the visible picture again. Switch off **Read words and codes for search** in Settings to stop new readings.
+
+Open a capture to edit it. The editor keeps marks beside the original and renders a fresh picture for export.
 
 Ten useful keys:
 
 1. **Command–F** focuses Library search.
 2. **Arrow keys** move through captures.
-3. **Return** opens the selected capture.
+3. **Return** outlines matching words in a large preview. Press it again to edit. Results without matching words on the picture open directly in the editor.
 4. **Space** toggles its large preview.
 5. **Command–A** selects every visible capture.
 6. **Command–C** copies one selected capture.

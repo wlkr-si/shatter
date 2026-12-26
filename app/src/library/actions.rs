@@ -228,7 +228,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Enter => {
             let index = l.visible[pos.unwrap_or_default()];
-            s.open_capture(index)
+            s.show_match(index)
         }
         Key::Text(t) if t == " " => {
             if pos.is_none() {

@@ -203,6 +203,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         _ if tx.text_focused() && e.key != Key::Escape => return false,
         _ if s.words.is_some() => return false,
         _ if s.page == "Library" => return library::key(s, e, tx),
+        _ if s.page == "Tools" => return tools::key(s, e, tx),
         _ if s.movie.is_some() => return video::key(s, e, tx),
         _ if s.page == "Editor" => return editor::key(s, e, tx),
         _ => return false,
@@ -260,7 +261,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         "Library" => library::view(s, k, cx.window_width()),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
         "Editor" => editor::view(s, k, width, editor_height),
-        "Tools" => tools::panel(s, k),
+        "Tools" => tools::panel(s, k, width),
         "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
         _ => workflows::view(s, k, cx.window_width()),
@@ -332,7 +333,8 @@ fn main() {
             let coast = editor::coast(s, now, tx);
             let movie = video::poll(s, now, tx);
             let workflow = workflows::poll(s, now, tx);
-            preview || coast || movie || workflow
+            let tools = tools::poll(s, now, tx);
+            preview || coast || movie || workflow || tools
         }),
         setup: Some(|s, waker| {
             s.waker = Some(waker.clone());

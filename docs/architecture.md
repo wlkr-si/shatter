@@ -13,7 +13,7 @@ hotkeys, menu bar, overlay, pins ────────┘                    
 | `native/` | `shatter.native` | `bridge.blood` and one Objective-C file for each Apple area |
 | `engine/` | `shatter.engine` | Files, history, state and answers to requests |
 | `cli/` | `shatter.cli` | `cli/main.blood` is the one executable: command, resident, MCP server, login setup |
-| `app/` | Rust, Rune | The window: library, editor, settings. Its own process, built as `Contents/Helpers/Shatter Window.app` |
+| `app/` | Rust, Rune | The window: library, editor, settings, workflows, uploaders and tools. Its own process, built as `Contents/Helpers/Shatter Window.app` |
 
 ## One executable, two ways to run
 
@@ -55,7 +55,9 @@ Video frames, contact sheets and GIF exports check the requesting socket before 
 
 An effects or resize batch stops between pictures when the caller disconnects. A split finishes the current native call. These requests discard the staging folder if the caller has gone before publication. A folder report stops scanning when its caller disconnects and checks again before writing the result. An HTML report can inline a local UTF-8 stylesheet up to 64 KiB and uses a content policy that blocks resource loads.
 
-Clipboard format lists carry a change number and leave payloads unread. Read one item and format for a bounded preview. Clipboard clear can require that same change number. Shatter logs the operation name and result code only.
+Clipboard format lists carry a change number and leave payloads unread. Read one item and format for a bounded preview. Clipboard clear can require that same change number. The window checks for changes while its Clipboard tool is open and drops a preview when the format list changes or the tool closes. Shatter logs the operation name and result code only.
+
+`monitor test motion --width 640 --height 360 --speed 240 --at-ms 1000 --out frame.png` draws a test frame from its dimensions and elapsed time. A timed panel in the installed app uses the same bar drawing function. Left and Right cycle patterns. Up, Down and the wheel adjust Motion by 60 pixels per second. Space toggles the panel controls and Escape closes it.
 
 `network watch` starts a separate worker for the default router, a supplied host or both. It sends one ICMP echo per target or attempts a TCP connection to a supplied port. ICMP times are echo round trips. TCP times include launching the connection probe. A round takes at least the requested interval and does not catch up with a burst. Status keeps samples and transition events in memory for one session. The worker waits without a timer between sessions. Development watches accept only 127.0.0.1.
 

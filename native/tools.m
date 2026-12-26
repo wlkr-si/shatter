@@ -616,6 +616,7 @@ static id Printable(id value) {
 
 static NSPanel *patternPanel, *haloPanel;
 static NSTimer *haloTick;
+static void StopPattern(NSPanel *panel);
 
 static NSPanel *OverlayPanel(NSRect frame) {
   NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
@@ -636,7 +637,10 @@ static void Dismiss(NSPanel *panel) {
     haloTick = nil;
     haloPanel = nil;
   }
-  if (panel == patternPanel) patternPanel = nil;
+  if (panel == patternPanel) {
+    StopPattern(panel);
+    patternPanel = nil;
+  }
   [panel close];
 }
 
@@ -716,43 +720,22 @@ static void Halo(CGContextRef c, NSDictionary *input, NSString *button, BOOL hel
   }
 }
 
-static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
-  BOOL halo = [input[@"ask"] isEqual:@"highlight"];
-  NSPanel *current = halo ? haloPanel : patternPanel;
-  if ([input[@"action"] isEqual:@"status"]) return @{@"visible": @((BOOL)(current != nil))};
-  if ([input[@"action"] isEqual:@"stop"]) {
-    Dismiss(current);
-    return @{@"visible": @NO, @"changed": @((BOOL)(current != nil))};
-  }
-  BOOL front = [input[@"front"] boolValue];
-  if (front && current) {
-    *error = ShatterRefusal(@"busy", @"Stop the current display tool first.");
-    return nil;
-  }
-  NSScreen *screen = NSScreen.screens.firstObject;
-  NSNumber *display = input[@"display"];
-  if (display) {
-    screen = nil;
-    for (NSScreen *s in NSScreen.screens) if ([s.deviceDescription[@"NSScreenNumber"] isEqual:display]) screen = s;
-  }
-  if (!screen && (!halo || front)) {
-    *error = ShatterRefusal(@"not-found", @"Choose a display from displays.");
-    return nil;
-  }
-  size_t side = halo ? 2 * (4 + [input[@"radius"] ?: @28 unsignedIntegerValue] + [input[@"ripple"] unsignedIntegerValue]) : 0;
-  size_t w = halo ? side : lround(screen.frame.size.width * screen.backingScaleFactor);
-  size_t h = halo ? side : lround(screen.frame.size.height * screen.backingScaleFactor);
-  CGContextRef c = Canvas(w,h,error);
-  if (!c) return nil;
+static void PaintMotion(CGContextRef c, CGFloat w, CGFloat h, double offset) {
+  CGFloat bar = MAX(2, floor(w / 12));
+  CGFloat x = floor(fmod(offset, w + bar)) - bar / 2;
+  CGContextSetRGBFillColor(c, 0, 0, 0, 1);
+  CGContextFillRect(c, CGRectMake(0,0,w,h));
+  CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+  CGContextFillRect(c, CGRectMake(x,0,bar,h));
+}
+
+static void PaintPattern(CGContextRef c, NSDictionary *input, size_t w, size_t h) {
   NSString *pattern = input[@"pattern"];
-  if (halo) {
-    BOOL held = input[@"button"] || [input[@"pressed"] boolValue];
-    double elapsed = [input[@"at_ms"] doubleValue];
-    CGContextSetAlpha(c,held ? 1 : HaloAlpha(input,elapsed));
-    CGContextBeginTransparencyLayer(c,NULL);
-    Halo(c,input,input[@"button"] ?: @"left",held,held ? HaloRipple(input,elapsed) : 1);
-    CGContextEndTransparencyLayer(c);
-  } else if ([pattern isEqual:@"grid"]) {
+  if ([pattern isEqual:@"motion"]) {
+    PaintMotion(c, w, h, [input[@"at_ms"] doubleValue] * [input[@"speed"] ?: @240 doubleValue] / 1000);
+    return;
+  }
+  if ([pattern isEqual:@"grid"]) {
     CGContextSetRGBFillColor(c, 0,0,0,1);
     CGContextFillRect(c, CGRectMake(0,0,w,h));
     CGContextSetRGBFillColor(c, 1,1,1,1);
@@ -771,16 +754,237 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
       CGContextFillRect(c, CGRectMake(x,0,(i+1)*w/colors.count-x,h));
     }
   }
+}
+
+@interface ShatterPatternPanel : NSPanel
+@end
+
+@implementation ShatterPatternPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+@interface ShatterPatternView : NSView
+@property NSMutableDictionary *plan;
+@property NSImage *still;
+@property NSTimer *tick;
+@property double clockBase;
+@property double position;
+@property NSInteger speed;
+@property BOOL controls;
+- (void)refresh;
+- (BOOL)press:(NSString *)key;
+- (NSDictionary *)state;
+@end
+
+@implementation ShatterPatternView
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)viewWillMoveToWindow:(NSWindow *)next {
+  if (!next) {
+    [self.tick invalidate];
+    self.tick = nil;
+  }
+  [super viewWillMoveToWindow:next];
+}
+
+- (double)offset {
+  return self.position + (NSProcessInfo.processInfo.systemUptime - self.clockBase) * self.speed;
+}
+
+- (void)adjust:(NSInteger)delta {
+  self.position = [self offset];
+  self.clockBase = NSProcessInfo.processInfo.systemUptime;
+  self.speed = MIN(2400, MAX(0, self.speed + delta));
+  [self refresh];
+}
+
+- (void)refresh {
+  [self.tick invalidate];
+  self.tick = nil;
+  if ([self.plan[@"pattern"] isEqual:@"motion"]) {
+    self.still = nil;
+    if (self.speed) {
+      __weak ShatterPatternView *view = self;
+      self.tick = [NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
+        if (!view) [timer invalidate];
+        else if (!ShatterCallback(^{ view.needsDisplay = YES; })) [timer invalidate];
+      }];
+      [NSRunLoop.mainRunLoop addTimer:self.tick forMode:NSRunLoopCommonModes];
+    }
+  } else {
+    CGFloat scale = self.window.backingScaleFactor ?: 1;
+    size_t w = lround(self.bounds.size.width * scale), h = lround(self.bounds.size.height * scale);
+    NSError *error = nil;
+    CGContextRef canvas = Canvas(w,h,&error);
+    if (canvas) {
+      PaintPattern(canvas,self.plan,w,h);
+      CGImageRef image = CGBitmapContextCreateImage(canvas);
+      if (image) {
+        self.still = [[NSImage alloc] initWithCGImage:image size:self.bounds.size];
+        CGImageRelease(image);
+      }
+      CGContextRelease(canvas);
+    }
+  }
+  self.needsDisplay = YES;
+}
+
+- (BOOL)press:(NSString *)key {
+  if ([key isEqual:@"escape"]) {
+    Dismiss(patternPanel);
+    return YES;
+  }
+  if ([key isEqual:@"space"]) {
+    self.controls = !self.controls;
+    self.needsDisplay = YES;
+    return YES;
+  }
+  if ([key isEqual:@"up"] || [key isEqual:@"down"]) {
+    if (![self.plan[@"pattern"] isEqual:@"motion"]) return NO;
+    [self adjust:[key isEqual:@"up"] ? 60 : -60];
+    return YES;
+  }
+  if (![key isEqual:@"left"] && ![key isEqual:@"right"]) return NO;
+  NSArray *patterns = @[@"bars",@"grid",@"checker",@"gradient",@"gray",@"motion",@"red",@"green",@"blue",@"white",@"black",@"magenta",@"cyan",@"yellow",@"solid",@"lines"];
+  NSUInteger at = [patterns indexOfObject:self.plan[@"pattern"]];
+  if (at == NSNotFound) at = 0;
+  self.plan[@"pattern"] = patterns[(at + ([key isEqual:@"right"] ? 1 : patterns.count-1)) % patterns.count];
+  self.position = 0;
+  self.clockBase = NSProcessInfo.processInfo.systemUptime;
+  [self refresh];
+  return YES;
+}
+
+- (void)keyDown:(NSEvent *)event {
+  NSString *key = @{@53:@"escape", @49:@"space", @123:@"left", @124:@"right", @125:@"down", @126:@"up"}[@(event.keyCode)];
+  if (![self press:key]) [super keyDown:event];
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+  if ([self.plan[@"pattern"] isEqual:@"motion"] && event.momentumPhase == NSEventPhaseNone && event.scrollingDeltaY) {
+    [self adjust:event.scrollingDeltaY > 0 ? 60 : -60];
+  }
+}
+
+- (NSDictionary *)state {
+  return @{@"visible":@YES, @"pattern":self.plan[@"pattern"], @"speed":@(self.speed),
+           @"controls":self.controls ? @YES : @NO};
+}
+
+- (void)drawRect:(NSRect)dirty {
+  CGContextRef canvas = NSGraphicsContext.currentContext.CGContext;
+  if (self.still) [self.still drawInRect:self.bounds];
+  else {
+    CGFloat scale = self.window.backingScaleFactor ?: 1;
+    CGContextSaveGState(canvas);
+    CGContextScaleCTM(canvas, 1/scale, 1/scale);
+    PaintMotion(canvas, self.bounds.size.width * scale, self.bounds.size.height * scale, [self offset]);
+    CGContextRestoreGState(canvas);
+  }
+  if (!self.controls) return;
+  NSString *name = [self.plan[@"pattern"] capitalizedString];
+  if ([self.plan[@"pattern"] isEqual:@"motion"]) name = [name stringByAppendingFormat:@"   %ld px/s", self.speed];
+  NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium],
+                          NSForegroundColorAttributeName:NSColor.whiteColor};
+  NSSize size = [name sizeWithAttributes:style];
+  NSRect plate = NSMakeRect(24,24,size.width+24,size.height+16);
+  [[NSColor colorWithWhite:0 alpha:.84] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:plate xRadius:6 yRadius:6] fill];
+  [name drawAtPoint:NSMakePoint(36,32) withAttributes:style];
+}
+@end
+
+static void StopPattern(NSPanel *panel) {
+  ShatterPatternView *view = (ShatterPatternView *)panel.contentView;
+  [view.tick invalidate];
+  view.tick = nil;
+}
+
+static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
+  BOOL halo = [input[@"ask"] isEqual:@"highlight"];
+  NSPanel *current = halo ? haloPanel : patternPanel;
+  if ([input[@"action"] isEqual:@"status"]) {
+    if (!halo && current) return [(ShatterPatternView *)current.contentView state];
+    return @{@"visible":current ? @YES : @NO};
+  }
+  if (!halo && [input[@"action"] isEqual:@"press"]) {
+    if (!current) return ShatterFail(error, @"not-running", @"Show a test pattern first.");
+    ShatterPatternView *view = (ShatterPatternView *)current.contentView;
+    if (![view press:input[@"key"]]) return ShatterFail(error, @"usage", @"Choose an arrow, Space or Escape. Speed applies to Motion.");
+    return @{@"changed":@YES, @"state":patternPanel ? view.state : @{@"visible":@NO}};
+  }
+  if ([input[@"action"] isEqual:@"stop"]) {
+    Dismiss(current);
+    return @{@"visible": @NO, @"changed": @((BOOL)(current != nil))};
+  }
+  BOOL front = [input[@"front"] boolValue];
+  if (front && current) {
+    *error = ShatterRefusal(@"busy", @"Stop the current display tool first.");
+    return nil;
+  }
+  NSScreen *screen = NSScreen.screens.firstObject;
+  NSNumber *display = input[@"display"];
+  if (display) {
+    screen = nil;
+    for (NSScreen *s in NSScreen.screens) if ([s.deviceDescription[@"NSScreenNumber"] isEqual:display]) screen = s;
+  }
+  if (front && !halo && (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"])) {
+    return ShatterFail(error, @"refused", @"Use a file in development or the installed Shatter app to show a test pattern.");
+  }
+  BOOL fixed = !halo && input[@"width"] && input[@"height"] && !front;
+  if (!screen && !fixed && (!halo || front)) {
+    *error = ShatterRefusal(@"not-found", @"Choose a display from displays.");
+    return nil;
+  }
+  size_t side = halo ? 2 * (4 + [input[@"radius"] ?: @28 unsignedIntegerValue] + [input[@"ripple"] unsignedIntegerValue]) : 0;
+  if (front && !halo && !input[@"out"]) {
+    ShatterPatternPanel *panel = [[ShatterPatternPanel alloc] initWithContentRect:screen.frame
+          styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    panel.level = NSStatusWindowLevel;
+    panel.backgroundColor = NSColor.blackColor;
+    panel.hasShadow = NO;
+    ShatterPatternView *view = [[ShatterPatternView alloc] initWithFrame:panel.contentView.bounds];
+    view.plan = [input mutableCopy];
+    view.controls = [input[@"controls"] boolValue];
+    view.speed = [input[@"speed"] ?: @240 integerValue];
+    view.position = [input[@"at_ms"] doubleValue] * view.speed / 1000;
+    view.clockBase = NSProcessInfo.processInfo.systemUptime;
+    panel.contentView = view;
+    [view refresh];
+    patternPanel = panel;
+    [panel makeFirstResponder:view];
+    [panel makeKeyAndOrderFront:nil];
+    [NSApp activate];
+    Expire(panel, [input[@"seconds"] integerValue]);
+    NSMutableDictionary *result = [view.state mutableCopy];
+    result[@"changed"] = @YES;
+    return result;
+  }
+  size_t w = halo ? side : fixed ? [input[@"width"] unsignedIntegerValue] : lround(screen.frame.size.width * screen.backingScaleFactor);
+  size_t h = halo ? side : fixed ? [input[@"height"] unsignedIntegerValue] : lround(screen.frame.size.height * screen.backingScaleFactor);
+  CGContextRef c = Canvas(w,h,error);
+  if (!c) return nil;
+  if (halo) {
+    BOOL held = input[@"button"] || [input[@"pressed"] boolValue];
+    double elapsed = [input[@"at_ms"] doubleValue];
+    CGContextSetAlpha(c,held ? 1 : HaloAlpha(input,elapsed));
+    CGContextBeginTransparencyLayer(c,NULL);
+    Halo(c,input,input[@"button"] ?: @"left",held,held ? HaloRipple(input,elapsed) : 1);
+    CGContextEndTransparencyLayer(c);
+  } else {
+    PaintPattern(c, input, w, h);
+  }
   CGImageRef image = CGBitmapContextCreateImage(c);
   CGContextRelease(c);
   NSString *out = input[@"out"];
-  if (!image || (out && !WritePNG(image, out, error))) { CGImageRelease(image); return nil; }
-  if (front) {
-    NSPanel *panel = OverlayPanel(halo ? NSMakeRect(0,0,side,side) : screen.frame);
+  if (!image) return ShatterFail(error, @"failed", @"Could not draw the display tool.");
+  if (out && !WritePNG(image, out, error)) { CGImageRelease(image); return nil; }
+  if (front && halo) {
+    NSPanel *panel = OverlayPanel(NSMakeRect(0,0,side,side));
     NSImageView *view = [[NSImageView alloc] initWithFrame:panel.contentView.bounds];
     view.imageScaling = NSImageScaleAxesIndependently;
     panel.contentView = view;
-    if (halo) {
+    {
       haloPanel = panel;
       __block NSPoint last = NSZeroPoint;
       __block NSInteger previous = -1;
@@ -816,9 +1020,6 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
         })) [timer invalidate];
       }];
       [haloTick fire];
-    } else {
-      patternPanel = panel;
-      view.image = [[NSImage alloc] initWithCGImage:image size:screen.frame.size];
     }
     [panel orderFrontRegardless];
     Expire(panel, [input[@"seconds"] integerValue]);
@@ -1049,8 +1250,8 @@ static NSUInteger ClipboardLimit(NSUInteger count) {
 static NSArray *ClipboardTypes(NSArray<NSPasteboardType> *types) {
   NSMutableArray *out = [NSMutableArray array];
   for (NSString *type in types) {
-    if (out.count == ClipboardLimit(types.count)) break;
-    if (type.length <= 255) [out addObject:type];
+    if (out.count == 32) break;
+    if ([type lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 255) [out addObject:type];
   }
   return out;
 }
@@ -1070,14 +1271,14 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
   }
   NSString *type = ShatterPath(input[@"type"]) ? input[@"type"] : nil;
   if (!clear && !type && matched) return @{@"change":@(change), @"unchanged":@YES};
-  NSArray *types = ClipboardTypes(board.types ?: @[]);
+  NSArray *declared = board.types ?: @[];
   if (clear) {
-    if ([input[@"dry"] boolValue]) return @{@"changed":@NO, @"dry":@YES, @"would_change":(types.count ? @YES : @NO)};
+    if ([input[@"dry"] boolValue]) return @{@"changed":@NO, @"dry":@YES, @"would_change":(declared.count ? @YES : @NO)};
     if (board.changeCount != change) {
       ShatterFail(error, @"conflict", @"The clipboard changed. Review it before clearing.");
       return nil;
     }
-    return @{@"changed":(types.count ? @YES : @NO), @"change":@(types.count ? [board clearContents] : change)};
+    return @{@"changed":(declared.count ? @YES : @NO), @"change":@(declared.count ? [board clearContents] : change)};
   }
   NSArray<NSPasteboardItem *> *items = board.pasteboardItems ?: @[];
   if (type) {
@@ -1121,22 +1322,27 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
              @"encoding":text ? @"text" : @"hex", @"preview":preview, @"truncated":(size < data.length ? @YES : @NO)};
   }
   NSMutableArray *formats = [NSMutableArray array];
+  BOOL truncated = items.count > ClipboardLimit(items.count);
   for (NSUInteger i = 0; i < ClipboardLimit(items.count); i++) {
-    [formats addObject:@{@"item":@(i), @"types":ClipboardTypes(items[i].types)}];
+    NSArray *shown = ClipboardTypes(items[i].types);
+    if (shown.count < items[i].types.count) truncated = YES;
+    [formats addObject:@{@"item":@(i), @"types":shown}];
   }
-  return @{@"change":@(change), @"items":formats, @"types":types, @"truncated":(formats.count < items.count ? @YES : @NO)};
+  NSArray *shown = ClipboardTypes(declared);
+  if (shown.count < declared.count) truncated = YES;
+  return @{@"change":@(change), @"items":formats, @"types":shown, @"truncated":truncated ? @YES : @NO};
 }
 
 static BOOL MetadataAddress(NSURL *url) {
   return url.host.length && [@[@"http", @"https"] containsObject:url.scheme.lowercaseString] && !url.user && !url.password;
 }
 
-static void MetadataLinks(id value, NSDataDetector *detector, NSMutableOrderedSet<NSString *> *links) {
-  if (links.count >= 128) return;
+static void MetadataLinks(id value, NSDataDetector *detector, NSMutableOrderedSet<NSString *> *links, NSUInteger depth) {
+  if (links.count >= 128 || depth >= 16) return;
   if ([value isKindOfClass:NSDictionary.class]) {
-    for (id leaf in [value allValues]) MetadataLinks(leaf, detector, links);
+    for (id leaf in [value allValues]) MetadataLinks(leaf, detector, links, depth + 1);
   } else if ([value isKindOfClass:NSArray.class]) {
-    for (id leaf in value) MetadataLinks(leaf, detector, links);
+    for (id leaf in value) MetadataLinks(leaf, detector, links, depth + 1);
   } else if ([value isKindOfClass:NSString.class] && [value length] <= 65536) {
     [detector enumerateMatchesInString:value options:0 range:NSMakeRange(0,[value length])
                             usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
@@ -1161,10 +1367,19 @@ static NSDictionary *PictureLinks(NSDictionary *input, ShatterError error) {
     return nil;
   }
   NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+  CGImageMetadataRef metadata = CGImageSourceCopyMetadataAtIndex(source, 0, NULL);
   CFRelease(source);
   NSDataDetector *detector = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:nil];
   NSMutableOrderedSet *links = [NSMutableOrderedSet orderedSet];
-  MetadataLinks(properties, detector, links);
+  MetadataLinks(properties, detector, links, 0);
+  if (metadata) {
+    CGImageMetadataEnumerateTagsUsingBlock(metadata, NULL, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageMetadataEnumerateRecursively:@YES},
+                                          ^bool(CFStringRef key, CGImageMetadataTagRef tag) {
+      MetadataLinks(CFBridgingRelease(CGImageMetadataTagCopyValue(tag)), detector, links, 0);
+      return links.count < 128;
+    });
+    CFRelease(metadata);
+  }
   return @{@"links":[links.array sortedArrayUsingSelector:@selector(compare:)]};
 }
 

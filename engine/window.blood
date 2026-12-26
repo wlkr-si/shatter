@@ -268,7 +268,7 @@ priv fn chord(text: str) -> str fails { WindowError } {
 }
 
 priv fn leave_to_person(door: str, step: Step) needs { World } fails { WindowError } {
-    let held: Vec<str> = ["confirm-allow", "after-open", "words-open-link", "reveal-sxcu", "save-storage", "save-sxcu", "import-uploader"]
+    let held: Vec<str> = ["confirm-allow", "after-open", "words-open-link", "reveal-sxcu", "save-storage", "save-sxcu", "import-uploader", "metadata-open-confirm"]
     let s = screen(door)?
     if !s.parts.any({ p => held.contains(p.key) }) { return }
     match step {

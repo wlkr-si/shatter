@@ -365,6 +365,9 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         if option_count(req, "change", 0) > 2147483647 || option_count(req, "item", 0) > 4095 {
             return shatter.refuse("usage", "Use the change and item numbers from clipboard view.")
         }
+        if !shatter.field(req, "item").is_null() && shatter.field(req, "type").is_null() {
+            return shatter.refuse("usage", "Choose a format with the item number.")
+        }
         if !shatter.field(req, "type").is_null() {
             let kind = shatter.text(req, "type")
             if kind.is_empty() || kind.len() > 255 || kind.contains("\0") {
@@ -405,6 +408,8 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         let links = std.json.decode<Vec<str>>(shatter.field(result, "links").encode()) ?? []
         if !links.contains(url) { return shatter.refuse("not-found", "Choose an address from metadata links.") }
         if !shatter.flag(req, "front") { return shatter.refuse("refused", "Review the full address and use --front to open it.") }
+        let checked = shatter.native.call("link.open", shatter.put_text(r#"{"preview":true}"#, "url", url))
+        if !shatter.text(checked, "code").is_empty() { return checked }
         if shatter.flag(req, "dry") { return "{\"changed\":false,\"dry\":true}" }
         if dev() { return shatter.refuse("refused", "Open the link with the installed Shatter app.") }
         return shatter.native.call("link.open", shatter.put_text("{}", "url", url))
@@ -487,8 +492,28 @@ priv fn run_hash(op: str, req: str, client: i32) -> str needs { World } fails { 
 
 priv fn monitor_issue(req: str) -> str {
     let pattern = shatter.text(req, "pattern")
-    let patterns: Vec<str> = ["bars","grid","gradient","red","green","blue","white","black","magenta","cyan","yellow","solid","gray","lines","checker"]
+    let patterns: Vec<str> = ["bars","grid","gradient","red","green","blue","white","black","magenta","cyan","yellow","solid","gray","lines","checker","motion"]
     if !patterns.contains(pattern) { return "Choose a pattern listed in describe monitor." }
+    let width = option_count(req, "width", 0)
+    let height = option_count(req, "height", 0)
+    if !shatter.field(req, "width").is_null() || !shatter.field(req, "height").is_null() {
+        if width < 64 || height < 64 || width > 8192 || height > 8192 || width * height > 33554432 ||
+           shatter.flag(req, "front") || !shatter.field(req, "display").is_null() {
+            return "Choose a width and height from 64 to 8192 pixels and up to 32 megapixels for a file."
+        }
+    }
+    let controls = shatter.field(req, "controls")
+    if !controls.is_null() && (!controls.is_bool() || (shatter.flag(req, "controls") && !shatter.flag(req, "front"))) {
+        return "Use live controls with --front."
+    }
+    if !shatter.field(req, "speed").is_null() || !shatter.field(req, "at_ms").is_null() {
+        if pattern != "motion" || option_count(req, "speed", 240) > 2400 || option_count(req, "at_ms", 0) > 300000 {
+            return "For Motion choose 0 to 2400 pixels per second and a time up to 300000 milliseconds."
+        }
+    }
+    if shatter.flag(req, "front") && !shatter.field(req, "out").is_null() {
+        return "Choose an output file or a live pattern."
+    }
     let mix = pattern == "gradient" || pattern == "lines" || pattern == "checker"
     for key in ["color", "other"] {
         if shatter.field(req, key).is_null() { continue }
@@ -544,6 +569,12 @@ priv fn display_tool(op: str, req: str) -> str needs { World } fails { std.sys.I
     let action = shatter.text(req, "action")
     let halo = op == "highlight"
     if action == "status" { return shatter.native.call("display.tool", req) }
+    if !halo && action == "press" {
+        let key = shatter.text(req, "key")
+        if !["left","right","up","down","space","escape"].any({ known => known == key }) { return shatter.refuse("usage", "Choose an arrow, Space or Escape.") }
+        if shatter.flag(req, "dry") { return "{\"changed\":false,\"dry\":true}" }
+        return shatter.native.call("display.tool", req)
+    }
     let seconds = option_count(req, "seconds", if halo { 60 } else { 10 })
     if action != "stop" {
         if (halo && action != "start") || (!halo && action != "test") {
@@ -1027,6 +1058,8 @@ pub fn network_watch(req: str) -> str needs { World } {
         return network_view(current, range, changed)
     }
     let host = shatter.text(req, "host")
+    let router_field = shatter.field(req, "router")
+    if !router_field.is_null() && !router_field.is_bool() { return shatter.refuse("usage", "Set router to true or false.") }
     let router = shatter.flag(req, "router") || host.is_empty()
     let port = option_count(req, "port", 0)
     let interval_ms = option_count(req, "interval_ms", 1000)

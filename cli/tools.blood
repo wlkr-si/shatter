@@ -6,7 +6,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
     while i < args.len() {
         let key = args[i]
         let toggle = match key {
-            "--front" | "--pressed" | "--yes" | "--router" | "--recursive" | "--folders" | "--folders-only" |
+            "--front" | "--pressed" | "--yes" | "--router" | "--controls" | "--recursive" | "--folders" | "--folders-only" |
             "--absolute" | "--hidden-files" | "--hidden-folders" | "--footer" | "--blank-lines" => true,
             _ => false,
         }
@@ -77,13 +77,16 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if verb == "highlight" && action == "start" {
                 return tool_flags(args, 2, input, ["--out","--front","--seconds","--pressed","--radius","--button","--left-color","--right-color","--middle-color","--ripple","--intensity","--ripple-ms","--fade-after","--fade-ms","--at-ms"])
             }
+            if verb == "monitor" && action == "press" && args.len() == 3 {
+                return ask(shatter.put_text(input, "key", args[2]))
+            }
             if verb == "monitor" && action == "test" {
                 let named = args.len() > 2 && !args[2].starts_with("--")
                 let name = if named { args[2].clone() } else { "bars" }
                 input = shatter.put(input, "pattern", shatter.quote(name))
-                return tool_flags(args, if named { 3 } else { 2 }, input, ["--out","--front","--seconds","--display","--color","--other","--direction","--cell","--gray"])
+                return tool_flags(args, if named { 3 } else { 2 }, input, ["--out","--front","--seconds","--display","--color","--other","--direction","--cell","--gray","--width","--height","--speed","--at-ms","--controls"])
             }
-            usage("Use monitor test, highlight start, status or stop.")
+            usage("Use monitor test, press, status or stop, or highlight start, status or stop.")
         }
         "network" if args.len() == 1 => ask(r#"{"ask":"network"}"#),
         "network" => {

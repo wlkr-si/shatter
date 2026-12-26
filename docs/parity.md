@@ -706,7 +706,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Compact index | Ran | `index DIR --recursive --folders --format compact --out pairs.json` returned six pairs of names and byte counts. |
 | Save structured JSON | Ran | `index DIR --recursive --folders --out table.json` wrote 6 entries totaling 14 bytes. |
 | Absolute path display | Ran | `index DIR --recursive --folders --absolute --format html` displayed full paths and escaped markup. Relative names remain the default. |
-| Custom CSS | Ran | `index DIR --css theme.css --out report.html` wrote one row and an inline stylesheet. Parsed both style blocks and the offline content policy. |
+| Custom CSS | Ran | `index DIR --css theme.css --out report.html` wrote one row and an inline stylesheet. Offscreen WebKit applied the CSS, rendered one entry, and loaded zero resources. |
 | Metadata report | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
 | Freshly encoded PNG | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
 | Filter by group | Ran | `metadata examples/receipt.png --find ExiF` returned the two image dimensions. |
@@ -722,7 +722,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Clipboard formats | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read text | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read image | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
-| Clipboard auto-refresh | Gap | Only explicit inspection and writes. |
+| Clipboard auto-refresh | Ran | `shot --page tools` opened Clipboard on a named pasteboard. A CLI write replaced text with a PNG. The open viewer picked up the new formats and dropped the old preview. |
 | Format-by-format viewer | Ran | `clipboard view --pasteboard NAME --item 0 --type public.utf8-plain-text` read the selected format on a named board. |
 | Clear all clipboard formats | Ran | `clipboard clear --pasteboard NAME --dry-run` preserved the named board. Clearing it emptied the items and formats and advanced the change number. |
 | DIB and DIBV5 | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
@@ -752,16 +752,16 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Horizontal lines | Ran | `monitor test lines --direction vertical --cell 3 --out vlines.png`, horizontal at 2 and `monitor test checker --cell 1 --out checker.png` changed color at the expected boundaries. |
 | Adjustable cell size | Ran | `monitor test lines --direction vertical --cell 3 --out vlines.png`, horizontal at 2 and `monitor test checker --cell 1 --out checker.png` changed color at the expected boundaries. |
 | One-pixel checker | Ran | `monitor test lines --direction vertical --cell 3 --out vlines.png`, horizontal at 2 and `monitor test checker --cell 1 --out checker.png` changed color at the expected boundaries. |
-| Motion speed | Gap | Static file previews and a timed panel only. |
-| Wheel adjustment | Gap | Static file previews and a timed panel only. |
-| Hide controls | Gap | Static file previews and a timed panel only. |
-| Cycle patterns from keyboard | Gap | Static file previews and a timed panel only. |
+| Motion speed | Ran | `monitor test motion --width 640 --height 360 --speed 240 --at-ms 1000 --out motion.png` put the bar at x=213. At 480 px/s it moved to x=453. |
+| Wheel adjustment | Ran | `shot --page tools --do 'press tool-patterns'` selected Motion. Up and `scroll -120` raised its speed from 240 to 360 px/s. |
+| Hide controls | Ran | `shot --page tools --do 'press tool-patterns' --do 'press pattern-controls'` left the picture and Show controls action visible. |
+| Cycle patterns from keyboard | Ran | `shot --page tools --do 'press tool-patterns' --do 'key left' --do 'key left'` cycled Color bars through Black to Motion and rendered the preview. |
 | Timed full-screen monitor test | Ran | `monitor test grid --display 1 --seconds 1 --front` showed the pattern at 3456 × 2234. `monitor status` changed from `visible:true` to false after expiry, with foreground focus preserved. |
 | Automatic target | Pending | `network watch` chooses the default router. Router probes need the installed app. The development resident refused the router and accepted loopback. |
 | Per-target ping | Ran | `network watch --host 127.0.0.1 --seconds 2` returned two ICMP round trips and stopped at the limit. |
 | Poll interval | Ran | `network watch --host 127.0.0.1 --port PORT --interval-ms 1000` sampled the loopback host once per second. |
 | Time range | Ran | `network status --range 2` returned the last two seconds and recalculated availability. |
-| Latency chart | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Latency chart | Ran | `shot --page tools --do 'press network-range-10'` drew seven loopback samples, a gap at two failed probes and listed the outage and reconnection times. |
 | Availability | Ran | `network status` reported 71.4% across seven TCP samples with the loopback port closed for two attempts. |
 | Outage log | Ran | `network status` reported an outage when the loopback port closed at 3.006 seconds. |
 | Reconnection events | Ran | `network status` reported a reconnection at 5.008 seconds after the loopback port reopened. |

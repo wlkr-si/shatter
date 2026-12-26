@@ -687,7 +687,7 @@ static NSDictionary *Paste(NSDictionary *input, ShatterError error) {
 }
 
 static NSData *MetadataSource(NSString *path, ShatterError error) {
-  if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
+  if (!ShatterPath(path) || !path.isAbsolutePath) {
     return ShatterFail(error, @"usage", @"Give an absolute picture path.");
   }
   int fd = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
@@ -714,11 +714,53 @@ static NSData *MetadataSource(NSString *path, ShatterError error) {
   return source;
 }
 
-static void AppendPNGOrientation(NSMutableData *data, uint8_t orientation) {
-  uint8_t chunk[] = {0,0,0,26, 'e','X','I','f', 'I','I',42,0, 8,0,0,0,
-    1,0, 0x12,1, 3,0, 1,0,0,0, orientation,0,0,0, 0,0,0,0, 0,0,0,0};
-  OSWriteBigInt32(chunk, sizeof(chunk) - 4, (uint32_t)crc32(0, chunk + 4, sizeof(chunk) - 8));
-  [data appendBytes:chunk length:sizeof(chunk)];
+static BOOL StandardProfile(NSData *data) {
+  static NSArray<NSData *> *profiles;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableArray *known = [NSMutableArray array];
+    NSString *folder = @"/System/Library/ColorSync/Profiles";
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil]) {
+      if (![name.pathExtension.lowercaseString isEqual:@"icc"]) continue;
+      NSData *profile = [NSData dataWithContentsOfFile:[folder stringByAppendingPathComponent:name]];
+      if (profile.length) [known addObject:profile];
+    }
+    profiles = [known copy];
+  });
+  return [profiles containsObject:data];
+}
+
+static NSData *OrientationTag(uint8_t orientation) {
+  uint8_t tag[] = {'I','I',42,0, 8,0,0,0, 1,0, 0x12,1, 3,0, 1,0,0,0, orientation,0,0,0, 0,0,0,0};
+  return [NSData dataWithBytes:tag length:sizeof(tag)];
+}
+
+static void AppendChunk(NSMutableData *data, const char *type, NSData *payload) {
+  uint32_t length = htonl((uint32_t)payload.length);
+  uint32_t check = htonl((uint32_t)crc32(crc32(0, (const Bytef *)type, 4), payload.bytes, (uInt)payload.length));
+  [data appendBytes:&length length:4];
+  [data appendBytes:type length:4];
+  [data appendData:payload];
+  [data appendBytes:&check length:4];
+}
+
+static BOOL AppendProfile(NSMutableData *output, const uint8_t *bytes, NSUInteger length) {
+  const uint8_t *end = memchr(bytes, 0, MIN(length, 80));
+  if (!end || end == bytes || bytes + length - end < 3 || end[1] != 0) return NO;
+  NSMutableData *profile = [NSMutableData dataWithLength:1024 * 1024];
+  uLongf size = profile.length;
+  uLong count = bytes + length - end - 2;
+  if (uncompress(profile.mutableBytes, &size, end + 2, count) != Z_OK) return NO;
+  profile.length = size;
+  if (!StandardProfile(profile)) return NO;
+  uLongf capacity = compressBound(size);
+  NSMutableData *chunk = [NSMutableData dataWithLength:5 + capacity];
+  uint8_t *out = chunk.mutableBytes;
+  memcpy(out, "ICC", 3);
+  if (compress(out + 5, &capacity, profile.bytes, size) != Z_OK) return NO;
+  chunk.length = 5 + capacity;
+  AppendChunk(output, "iCCP", chunk);
+  return YES;
 }
 
 static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError error) {
@@ -730,7 +772,7 @@ static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError err
   }
   NSMutableData *output = [NSMutableData data];
   [output appendBytes:bytes length:8];
-  BOOL imageData = NO;
+  BOOL imageData = NO, profile = NO;
   for (NSUInteger pos = 8; source.length - pos >= 12;) {
     uint32_t length = OSReadBigInt32(bytes, pos);
     if (length > source.length - pos - 12) break;
@@ -741,14 +783,21 @@ static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError err
     }
     if (!copy && !(tag[0] & 0x20)) return ShatterFail(error, @"refused", @"The PNG has an unknown critical chunk.");
     if (!imageData && !memcmp(tag, "IDAT", 4)) {
-      if (orientation > 1 && orientation <= 8) AppendPNGOrientation(output, (uint8_t)orientation);
+      if (orientation > 1 && orientation <= 8) AppendChunk(output, "eXIf", OrientationTag((uint8_t)orientation));
       imageData = YES;
     }
     if (copy) {
       if (crc32(0, tag, length + 4) != OSReadBigInt32(tag, length + 4)) {
         return ShatterFail(error, @"failed", @"The PNG has a damaged image chunk.");
       }
-      [output appendBytes:bytes + pos length:(NSUInteger)length + 12];
+      if (!memcmp(tag, "iCCP", 4)) {
+        if (profile || !AppendProfile(output, tag + 4, length)) {
+          return ShatterFail(error, @"refused", @"This color profile cannot be kept without risking private tags.");
+        }
+        profile = YES;
+      } else {
+        [output appendBytes:bytes + pos length:(NSUInteger)length + 12];
+      }
     }
     if (!memcmp(tag, "IEND", 4)) {
       if (imageData && length == 0) return output;
@@ -759,28 +808,67 @@ static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError err
   return ShatterFail(error, @"failed", @"The PNG did not end with a complete picture.");
 }
 
-static NSData *StripJPEG(CGImageSourceRef source, NSUInteger orientation, ShatterError error) {
-  NSMutableData *data = [NSMutableData data];
-  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypeJPEG.identifier, 1, NULL);
-  if (!dest) return ShatterFail(error, @"refused", @"This Mac could not open the lossless JPEG writer.");
-  CGMutableImageMetadataRef tags = CGImageMetadataCreateMutable();
+static NSData *StripJPEG(NSData *source, NSUInteger orientation, ShatterError error) {
+  const uint8_t *bytes = source.bytes;
+  NSUInteger size = source.length;
+  if (size < 4 || bytes[0] != 0xff || bytes[1] != 0xd8) return ShatterFail(error, @"usage", @"Choose a valid JPEG.");
+  NSMutableData *output = [NSMutableData dataWithBytes:bytes length:2];
+  BOOL jfif = size >= 20 && bytes[2] == 0xff && bytes[3] == 0xe0 && !memcmp(bytes + 6, "JFIF\0", 5);
+  if (jfif) [output appendBytes:"\xff\xe0\0\x10" "JFIF\0\1\1\0\0\1\0\1\0\0" length:18];
   if (orientation > 1 && orientation <= 8) {
-    NSString *value = @(orientation).stringValue;
-    CGImageMetadataSetValueWithPath(tags, NULL, CFSTR("tiff:Orientation"), (__bridge CFStringRef)value);
+    [output appendBytes:"\xff\xe1\x00\x22" "Exif\0\0" length:10];
+    [output appendData:OrientationTag((uint8_t)orientation)];
   }
-  NSDictionary *options = @{(__bridge NSString *)kCGImageDestinationMetadata: (__bridge id)tags,
-    (__bridge NSString *)kCGImageMetadataShouldExcludeGPS: @YES, (__bridge NSString *)kCGImageMetadataShouldExcludeXMP: @YES};
-  CFErrorRef cause = NULL;
-  BOOL copied = CGImageDestinationCopyImageSource(dest, source, (__bridge CFDictionaryRef)options, &cause);
-  if (cause) CFRelease(cause);
-  CFRelease(tags);
-  CFRelease(dest);
-  return copied ? data : ShatterFail(error, @"failed", @"Could not copy the JPEG without re-encoding.");
+  BOOL scan = NO, profile = NO;
+  for (NSUInteger pos = 2; pos < size;) {
+    if (bytes[pos] != 0xff) break;
+    while (pos < size && bytes[pos] == 0xff) pos++;
+    if (pos == size) break;
+    uint8_t marker = bytes[pos++];
+    if (marker == 0xd9 && scan) {
+      [output appendBytes:"\xff\xd9" length:2];
+      return output;
+    }
+    if (size - pos < 2) break;
+    NSUInteger length = OSReadBigInt16(bytes, pos);
+    if (length < 2 || length > size - pos) break;
+    const uint8_t *payload = bytes + pos + 2;
+    if (marker == 0xe2 && length >= 16 && !memcmp(payload, "ICC_PROFILE\0", 12)) {
+      if (profile || payload[12] != 1 || payload[13] != 1 ||
+          !StandardProfile([NSData dataWithBytes:payload + 14 length:length - 16])) {
+        return ShatterFail(error, @"refused", @"This color profile cannot be kept without risking private tags.");
+      }
+      profile = YES;
+      [output appendBytes:bytes + pos - 2 length:length + 2];
+    } else if (marker == 0xee && length >= 14 && !memcmp(payload, "Adobe", 5)) {
+      [output appendBytes:"\xff\xee\0\x0e" "Adobe\0\x64\0\0\0\0" length:15];
+      [output appendBytes:payload + 11 length:1];
+    } else if (marker != 0xfe && !(marker >= 0xe0 && marker <= 0xef)) {
+      if (marker < 0xc0 || marker > 0xdf || (marker >= 0xd0 && marker <= 0xd9)) break;
+      [output appendBytes:bytes + pos - 2 length:length + 2];
+    }
+    pos += length;
+    if (marker != 0xda) continue;
+    scan = YES;
+    NSUInteger start = pos;
+    while (pos + 1 < size) {
+      if (bytes[pos] != 0xff) { pos++; continue; }
+      uint8_t next = bytes[pos + 1];
+      if (next == 0 || (next >= 0xd0 && next <= 0xd7)) pos += 2;
+      else if (next == 0xff) pos++;
+      else break;
+    }
+    [output appendBytes:bytes + start length:pos - start];
+  }
+  return ShatterFail(error, @"failed", @"The JPEG did not end with a complete picture.");
 }
 
 static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
-  if (![out isKindOfClass:NSString.class] || !out.isAbsolutePath) return ShatterFail(error, @"usage", @"Give a new output path.");
+  if (!ShatterPath(out) || !out.isAbsolutePath) return ShatterFail(error, @"usage", @"Give a new output path.");
+  if (input[@"dry"] && CFGetTypeID((__bridge CFTypeRef)input[@"dry"]) != CFBooleanGetTypeID()) {
+    return ShatterFail(error, @"usage", @"Set dry to true or false.");
+  }
   NSData *inputData = MetadataSource(InputPath(input), error);
   if (!inputData) return nil;
   CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)inputData, NULL);
@@ -798,7 +886,7 @@ static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
   } else {
     NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
     NSUInteger orientation = [props[(__bridge NSString *)kCGImagePropertyOrientation] unsignedIntegerValue];
-    output = png ? StripPNG(inputData, orientation, error) : StripJPEG(source, orientation, error);
+    output = png ? StripPNG(inputData, orientation, error) : StripJPEG(inputData, orientation, error);
   }
   CFRelease(source);
   if (!output) return nil;

@@ -107,6 +107,7 @@ pub struct FindPage {
     pub codes: Vec<FoundWord> = []
     pub indexed: str = ""
     pub index_error: str = ""
+    pub index_retried: bool = false
     pub part_version: u64 = 0
 }
 

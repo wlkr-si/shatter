@@ -32,6 +32,8 @@ pub shareable service Search {
     fn schedule(id: str)
     fn report(state: str)
     fn status() -> str
+    fn retry_count() -> u64
+    fn report_retries(count: u64)
     fn next(wait: bool, timeout: u64) -> str
 }
 
@@ -41,6 +43,7 @@ pub layer ResidentSearch(): Search {
     let files: std.sync.Shared<std.sync.Mutex<Catalog>> = std.sync.Shared.new_mutex<Catalog>(Catalog {})
     let changes: std.sync.Shared<std.sync.Mutex<Changes>> = std.sync.Shared.new_mutex<Changes>(Changes {})
     let progress: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("starting")
+    let retries: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let queue: std.sync.Channel<str> = std.sync.Channel.new<str>(0)
     defer drain_search(move queue)
     fn report(state: str) {
@@ -73,6 +76,8 @@ pub layer ResidentSearch(): Search {
     fn generation() -> u64 {
         std.sync.Shared.with_mutex<Changes, u64>(changes, |mut c: Changes| -> u64 { c.generation })
     }
+    fn retry_count() -> u64 { retries.load(.Acquire) }
+    fn report_retries(count: u64) { retries.store(count, .Release) }
     fn next(wait: bool, timeout: u64) -> str {
         if wait && timeout > 0 {
             if queue.recv_timeout(timeout) is .Ok(id) { return id }
@@ -395,7 +400,7 @@ priv fn IndexReader.read(mut r: IndexReader, path: str) -> str needs { World } f
     page
 }
 
-priv fn index_one(mut reader: IndexReader, folder: str, id: str, stamp: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn index_one(mut reader: IndexReader, folder: str, id: str, stamp: str, retry: bool) -> str needs { World } fails { std.sys.IoError } {
     let dir = "$folder/$id"
     let identity = watch_key(std.sys.Fs.lstat(dir)?)
     if index_stamp(dir)? != stamp { return "conflict" }
@@ -432,6 +437,7 @@ priv fn index_one(mut reader: IndexReader, folder: str, id: str, stamp: str) -> 
     if !code.is_empty() {
         let prior = index_page(dir, stamp)
         prior.index_error = code.clone()
+        prior.index_retried = retry
         prior.indexed = stamp.clone()
         page = std.json.encode(prior)
     } else {
@@ -458,36 +464,48 @@ pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool
         if move child is .Some(active_reader) { std.sys.IoChild.abort(move active_reader) }
     }
     let backlog: Vec<str> = []
+    let retries: Vec<str> = []
     let id = "*"
     while true {
         if id == "*" || (reader.expires > 0 && std.sys.Clock.now() >= reader.expires) { reader.stop() }
         if id == "*" {
             backlog = if index_enabled() { capture_ids(folder) ?? [] } else { [] }
             backlog.reverse()
+            retries.clear()
             id = ""
         }
+        Search.report_retries(retries.len())
         if id.is_empty() {
-            if backlog.is_empty() { Search.report(if index_enabled() { "idle" } else { "off" }) }
+            let idle = backlog.is_empty() && retries.is_empty()
+            if idle { Search.report(if index_enabled() { "idle" } else { "off" }) }
             let now = std.sys.Clock.now()
             if reader.expires > 0 && reader.expires <= now { continue }
-            id = Search.next(backlog.is_empty(), if reader.expires > 0 { reader.expires - now } else { 0 })
+            id = Search.next(idle, if reader.expires > 0 { reader.expires - now } else { 0 })
         }
         if id == "*" { continue }
         let older = id.is_empty()
-        if older { id = backlog.pop() ?? "" }
+        let retry = older && backlog.is_empty()
+        if retry { id = retries.pop() ?? "" } else if older { id = backlog.pop() ?? "" }
         if !shatter.capture_id(id) || !index_enabled() { id = ""; continue }
         let dir = "$folder/$id"
         let stamp = index_stamp(dir) ?? ""
-        if stamp.is_empty() || indexed(dir, stored_page("$dir/text.json"), stamp) { id = ""; continue }
+        let page = stored_page("$dir/text.json")
+        let timed_out = page.index_error == "timeout" && !page.index_retried && reading_matches(dir, page.indexed, stamp)
+        if !retry && timed_out && !retries.contains(id) { retries.push(id.clone()) }
+        if stamp.is_empty() || (retry && !timed_out) || (!retry && indexed(dir, page, stamp)) { id = ""; continue }
         Search.report("waiting")
         let sample = shatter.native.call("text.capacity", "{}")
         std.time.sleep(std.time.millis(if older { 1200 } else { 160 }))
+        if retry {
+            let next = Search.next(false, 0)
+            if !next.is_empty() { retries.push(id.clone()); id = next; continue }
+        }
         if active.load(.Acquire) > 0 || processing.load(.Acquire) || !index_ready(sample, older) || !index_space() {
             std.time.sleep(std.time.millis(1500))
-            backlog.push(id.clone())
+            if retry { retries.push(id.clone()) } else { backlog.push(id.clone()) }
         } else if index_enabled() {
             Search.report("reading")
-            let code = try { index_one(mut reader, folder, id, stamp)? } catch {
+            let code = try { index_one(mut reader, folder, id, stamp, retry)? } catch {
                 std.sys.IoError { kind: .WouldBlock, .. } => "busy",
                 std.sys.IoError { kind: .NotFound, .. } => "gone",
                 std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ENOSPC => "disk",
@@ -498,7 +516,10 @@ pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool
                 std.time.sleep(std.time.millis(1500))
             }
             if code == "busy" || code == "conflict" || code == "disk" { backlog.push(id.clone()) }
-            else if !code.is_empty() && code != "gone" { note("index", code) }
+            else if !code.is_empty() && code != "gone" {
+                if code == "timeout" && !retry && !retries.contains(id) { retries.push(id.clone()) }
+                note("index", code)
+            }
         }
         id = ""
     }

@@ -40,7 +40,7 @@ priv fn menu_for(table: str) -> str needs { World } {
         let item = std.json.object()
         item.push("name", .Str { value: name.clone() })
         item.push("title", .Str { value: title })
-        item.push("key", .Str { value: shatter.text(table, name) })
+        item.push("key", .Str { value: if no_keys() { "" } else { shatter.text(table, name) } })
         if name == "tools-menu" {
             item.push("children", shatter.parse_json(r#"[{"name":"tools","title":"Open Tools…"},{"name":"text","title":"Read Text from Area"},{"name":"highlight","title":"Highlight Pointer"},{"name":"monitor","title":"Test Display"}]"#))
         }
@@ -61,7 +61,7 @@ priv fn menu_for(table: str) -> str needs { World } {
 }
 
 priv fn apply_keys(table: str, dry: bool) -> str needs { World } {
-    let operation = if dry || dev() { "keys.check" } else { "keys.set" }
+    let operation = if dry || no_keys() || dev() { "keys.check" } else { "keys.set" }
     shatter.native.call(operation, "{\"keys\":$table}")
 }
 
@@ -84,7 +84,7 @@ priv fn replace_keys(request: str) -> str needs { World } {
 }
 
 priv fn key_status() -> str needs { World } {
-    let live = shatter.native.call("keys.list", "{}")
+    let live = shatter.put(shatter.native.call("keys.list", "{}"), "no_keys", "${no_keys()}")
     let keys = configured_keys(stored_settings() ?? .Null)
     shatter.put(shatter.put(live, "keys", keys), "development", "${dev()}")
 }

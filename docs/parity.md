@@ -881,7 +881,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Notification sounds | Pending | Playback requires a hand or approval for an audible check. The installed run kept sound disabled. |
 | Multiple simultaneous installed instances | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
 | Portable configuration precedence | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
-| Per-launch shortcut suppression | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
+| Per-launch shortcut suppression | Pending | `up --no-keys` and `keys list` showed `no_keys:true` and zero registered. `tray shot` hid the saved shortcut. Restart and crash recovery restored the normal mode. Verify global registration on the installed app. |
 | Install development build from preferences | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
 | Registry policy for updates | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
 | Registry upload policy | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |

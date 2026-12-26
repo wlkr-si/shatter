@@ -36,7 +36,7 @@ priv fn life_reply(running: bool, login: bool, changed: bool, dry: bool) -> str 
     "{\"running\":$running,\"login\":$login,\"changed\":$changed,\"dry\":$dry}"
 }
 
-priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fails { std.sys.IoError } {
     let dev = shatter.engine.dev()
     let user = std.sys.Env.var("HOME") ?? ""
     let root = home()
@@ -69,8 +69,15 @@ priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.Io
     let state = current()
     let running = shatter.flag(state, "running")
     let down = action == "down" || uninstall
-    if dry || (action == "up" && running && loaded && present) || (down && !loaded && !running && !present) {
-        return life_reply(running, !dev && present, false, dry)
+    let already_up = action == "up" && running && loaded && present
+    if already_up && no_keys && !shatter.flag(state, "no_keys") {
+        return shatter.refuse("conflict", "Shatter is already running. Use shatter restart --no-keys to start without shortcuts.")
+    }
+    if dry || already_up || (down && !loaded && !running && !present) {
+        let reply = life_reply(running, !dev && present, false, dry)
+        if down { return reply }
+        let suppressed = if already_up { shatter.flag(state, "no_keys") } else { no_keys }
+        return shatter.put(reply, "no_keys", "$suppressed")
     }
     if running && ((!loaded && !uninstall) || shatter.flag(state, "dev") != dev) {
         return shatter.refuse("conflict", "Another resident owns this home.")
@@ -122,16 +129,29 @@ priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.Io
         shatter.engine.note("down", "ok")
         return life_reply(false, false, true, false)
     }
-    if !launchctl(["bootstrap", domain, path])? { return shatter.refuse("failed", "launchd could not load Shatter. Check the login item.") }
+    if no_keys {
+        let token = std.sys.Fs.open("$root/run/no-keys", .ReadWriteCreateNoFollow)?
+        defer { std.sys.Fs.close(move token) ?? () }
+        std.sys.Fs.lock(token, .ExclusiveNonBlocking)?
+        return bootstrap(domain, path, true)?
+    }
+    bootstrap(domain, path, false)?
+}
+
+priv fn bootstrap(domain: str, path: str, no_keys: bool) -> str needs { World } fails { std.sys.IoError } {
+    if !launchctl(["bootstrap", domain.clone(), path.clone()])? { return shatter.refuse("failed", "launchd could not load Shatter. Check the login item.") }
     let until = std.sys.Clock.now() + 8_000_000_000
     loop {
         let reply = current()
-        if shatter.flag(reply, "running") { return shatter.put(reply, "changed", "true") }
+        if shatter.flag(reply, "running") {
+            if shatter.flag(reply, "no_keys") != no_keys { return shatter.refuse("conflict", "Another start chose a different shortcut mode. Check shatter status.") }
+            return shatter.put(reply, "changed", "true")
+        }
         if std.sys.Clock.now() > until { return shatter.refuse("timeout", "Shatter has not answered. Check shatter logs.") }
         std.time.sleep(std.time.millis(50))
     }
 }
 
-pub fn lifecycle(action: str, dry: bool) -> str needs { World } {
-    try { manage(action, dry)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
+priv fn lifecycle(action: str, dry: bool, no_keys: bool = false) -> str needs { World } {
+    try { manage(action, dry, no_keys)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
 }

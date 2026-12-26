@@ -1,5 +1,22 @@
 namespace shatter.engine
 
+pub fn launch_environment() -> std.sys.EnvMap needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let env = std.sys.Env.snapshot().unset("SHATTER_NO_KEYS")
+    let path = "${home()}/run/no-keys"
+    if !std.sys.Fs.exists(path)? { return env }
+    let token = std.sys.Fs.open(path, .ReadWriteCreateNoFollow)?
+    defer { std.sys.Fs.close(move token) ?? () }
+    let suppressed = try { std.sys.Fs.lock(token, .ExclusiveNonBlocking)?; false } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => true,
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+    std.sys.Fs.remove(path)?
+    if !suppressed { return env }
+    env.set("SHATTER_NO_KEYS", "1") ?? { fail std.sys.IoError { kind: .Invalid, path } }
+}
+
+priv fn no_keys() -> bool needs { std.sys.Env } { std.sys.Env.var("SHATTER_NO_KEYS") == .Some("1") }
+
 pub fn sweep_transfers() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     sweep_scroll()?
     recover_restore()?

@@ -51,10 +51,14 @@ priv fn clear_stretches(m: Measurements, frames: Vec<u64>, offsets: Vec<i64>, st
         let y = offsets[i] - low
         let begin = if offsets[i] == low { 0 } else { y + m.top }
         let end = y + m.h - if offsets[i] == high { m.ignored } else { m.bottom }
-        if i < m.covered.len() && m.covered[i].len() == 2 {
-            intervals.push(ClearRows { begin, end: y + m.covered[i][0] })
-            intervals.push(ClearRows { begin: y + m.covered[i][1], end })
-        } else { intervals.push(ClearRows { begin, end }) }
+        let bands = m.covered.get(i) ?? []
+        let cursor = begin
+        for j in 0..bands.len()/2 {
+            let clear_end = std.num.min(end, y + bands[2*j])
+            if clear_end > cursor { intervals.push(ClearRows { begin: cursor, end: clear_end }) }
+            cursor = std.num.max(cursor, y + bands[2*j+1])
+        }
+        if end > cursor { intervals.push(ClearRows { begin: cursor, end }) }
     }
     intervals.sort_by { a,b => std.Ord.cmp(a.begin,b.begin) }
     let part = StitchStretch { first: frames[start], last: frames[stop-1], start, count: stop-start, begin: 0, end: 0 }

@@ -481,17 +481,16 @@ static NSRange PinnedPatch(NSData *first, NSData *second, int top, int end, int 
 
 static BOOL SamePatch(NSData *one, NSData *two, NSRange range) {
   const float *a = one.bytes, *b = two.bytes;
-  int run = 0, begin = (int)range.location, end = (int)NSMaxRange(range);
-  if (!begin) return NO;
-  int stride = MAX(1,(end-begin)/32);
+  int begin = (int)range.location, end = (int)NSMaxRange(range), active = 0;
   for (int x = 0; x < Columns; x++) {
-    int at = begin*Columns+x;
-    int same = 0;
-    if (fabsf(a[at]-a[at-Columns]) > 6 || fabsf(b[at]-b[at-Columns]) > 6) {
-      for (int y = begin; y < end; y += stride, at += stride*Columns) same += fabsf(a[at]-b[at]) < .25;
+    int same = 0, edges = 0;
+    for (int y = begin; y < end; y++) {
+      int at = y*Columns+x;
+      if (fabsf(a[at]-b[at]) > .25) continue;
+      same++;
+      if (y > 0 && fabsf(a[at-Columns]-b[at-Columns]) <= .25 && fabsf(a[at]-a[at-Columns]) > 5) edges++;
     }
-    run = same*4 >= ((end-begin+stride-1)/stride)*3 ? run+1 : 0;
-    if (run >= Columns/8) return YES;
+    if (same*4 >= (end-begin)*3 && edges >= 2 && ++active >= 3) return YES;
   }
   return NO;
 }
@@ -506,7 +505,223 @@ static BOOL ClearMatch(NSData *one, NSData *two, int top, int end, NSRange first
     if (y > top && Different(row,row-Columns,2,1)) detail++;
     clear++;
   }
-  return clear >= MAX(12,(end-top)/7) && detail >= 8;
+  return clear >= MAX(12,(end-top)/12) && detail >= 8;
+}
+
+static NSArray *ClearMatches(NSData *one, NSData *two, int top, int end, NSRange first, NSRange second) {
+  NSMutableArray *matches = [NSMutableArray array];
+  int range = end-top-MAX(12,(end-top)/12);
+  for (int dy = -range; dy <= range; dy++) {
+    if (ClearMatch(one,two,top,end,first,second,dy)) {
+      [matches addObject:@{@"dy":@(dy), @"error":@0}];
+      if (matches.count == 128) break;
+    }
+  }
+  return matches;
+}
+
+typedef struct { int low, high; float color; } FlatPatch;
+
+static BOOL FlatRow(const float *row, FlatPatch flat) {
+  int close = 0, span = flat.high-flat.low;
+  for (int x = flat.low; x < flat.high; x++) close += fabsf(row[x]-flat.color) <= .25;
+  return close*3 >= span*2 &&
+         (fabsf(row[flat.low-2]-flat.color) > 2 || fabsf(row[flat.high+1]-flat.color) > 2);
+}
+
+typedef struct { int count, spread; } Detail;
+
+static Detail PictureDetail(const float *rows, int start, int end, FlatPatch flat) {
+  int changes = 0, first = end, last = start;
+  for (int y = start; y < end; y++) {
+    const float *row = rows+y*Columns;
+    int edges = 0;
+    for (int x = flat.low; x < flat.high; x++) {
+      edges += x > flat.low && fabsf(row[x]-row[x-1]) > 4;
+      if (y > start) edges += fabsf(row[x]-row[x-Columns]) > 4;
+    }
+    if (edges >= 3) { first = MIN(first,y); last = y; }
+    changes += edges;
+  }
+  return (Detail){changes,MAX(0,last-first+1)};
+}
+
+static void LearnFlatPatches(NSData *first, NSData *second, int top, int end, int dy, NSMutableData *learned) {
+  const float *a = first.bytes, *b = second.bytes;
+  int begin = top+MAX(0,dy), limit = end+MIN(0,dy);
+  for (int y = begin; y < limit; y += 3) {
+    const float *row = a+y*Columns;
+    for (int x = 0; x < Columns;) {
+      int low = x++;
+      while (x < Columns && fabsf(row[x]-row[low]) <= .25) x++;
+      if (low < 2 || x >= Columns-1 || x-low < Columns/3) continue;
+      FlatPatch patch = {low,x,row[low]};
+      const FlatPatch *known = learned.bytes;
+      BOOL present = NO;
+      for (NSUInteger i = 0; i < learned.length/sizeof(patch); i++)
+        if (known[i].low == patch.low && known[i].high == patch.high && fabsf(known[i].color-patch.color) <= .25) { present = YES; break; }
+      if (present || learned.length >= 32*sizeof(patch)) continue;
+      int firstRow = y, lastRow = y+1;
+      while (firstRow > begin && FlatRow(a+(firstRow-1)*Columns,patch)) firstRow--;
+      while (lastRow < limit && FlatRow(a+lastRow*Columns,patch)) lastRow++;
+      if (lastRow-firstRow < MAX(16,(end-top)/10) || firstRow == begin || lastRow == limit) continue;
+      for (int edge = firstRow; edge < lastRow; edge += MAX(1,lastRow-firstRow-1)) {
+        const float *boundary = a+edge*Columns;
+        while (patch.low && fabsf(boundary[patch.low-1]-patch.color) <= .25) patch.low--;
+        while (patch.high < Columns && fabsf(boundary[patch.high]-patch.color) <= .25) patch.high++;
+      }
+      if (patch.low < 2 || patch.high >= Columns-1 ||
+          fabsf(a[(firstRow-1)*Columns+patch.low+1]-patch.color) <= 3 ||
+          fabsf(a[(firstRow-1)*Columns+patch.high-2]-patch.color) <= 3 ||
+          fabsf(a[lastRow*Columns+patch.low+1]-patch.color) <= 3 ||
+          fabsf(a[lastRow*Columns+patch.high-2]-patch.color) <= 3) continue;
+      int changed = 0;
+      for (int r = firstRow; r < lastRow; r++) {
+        const float *other = b+(r-dy)*Columns;
+        int different = 0;
+        for (int j = patch.low; j < patch.high; j++) different += fabsf(other[j]-patch.color) > 6;
+        changed += different*2 >= patch.high-patch.low;
+      }
+      if (changed*2 < lastRow-firstRow) continue;
+      Detail detail = PictureDetail(a,firstRow,lastRow,patch);
+      int other = PictureDetail(b,firstRow-dy,lastRow-dy,patch).count;
+      int height = lastRow-firstRow;
+      if (other < 64 || other < 5*detail.count || detail.count*24 > height*(patch.high-patch.low) || detail.spread*3 > height) continue;
+      for (NSUInteger i = 0; i < learned.length/sizeof(patch); i++)
+        if (known[i].low == patch.low && known[i].high == patch.high && fabsf(known[i].color-patch.color) <= .25) { present = YES; break; }
+      if (!present) [learned appendBytes:&patch length:sizeof(patch)];
+    }
+  }
+}
+
+static BOOL ProvenShift(NSArray *pair) {
+  NSDictionary *best = pair.firstObject;
+  double distance = [best[@"error"] doubleValue];
+  return best && distance <= .18 &&
+         (pair.count == 1 || [pair[1][@"error"] doubleValue] > distance*1.15);
+}
+
+static void ChooseMovingPictures(NSArray<NSData *> *strips, NSArray *pairs, NSRange *patches,
+                                NSMutableArray<NSMutableIndexSet *> *masks, int top, int end) {
+  int offsets[256] = {0}, bias = 256*8192;
+  int *positions = offsets;
+  NSMutableIndexSet *changed = [NSMutableIndexSet indexSet];
+  NSUInteger start = 0;
+  for (NSUInteger i = 0; i <= pairs.count; i++) {
+    NSArray *pair = i < pairs.count ? pairs[i] : @[];
+    if (!ProvenShift(pair)) {
+      [changed enumerateRangesUsingBlock:^(NSRange band, BOOL *stop) {
+        int first = (int)band.location-bias, last = first+(int)band.length;
+        if (band.length < 12) return;
+        NSUInteger winner = NSNotFound;
+        NSUInteger best = 0;
+        for (NSUInteger j = start; j <= i; j++) {
+          if (j && [[pairs[j-1] firstObject][@"between"] boolValue]) continue;
+          NSRange local = NSMakeRange(MAX(0,first-positions[j]),band.length);
+          if (first < positions[j]+top || last > positions[j]+end || [masks[j] intersectsIndexesInRange:local]) continue;
+          const float *a = strips[j].bytes;
+          NSUInteger score = 0;
+          for (NSUInteger k = start; k <= i; k++) {
+            const float *b = strips[k].bytes;
+            for (int y = MAX(first,positions[k]+top); y < MIN(last,positions[k]+end); y += 3) {
+              if (![masks[k] containsIndex:y-positions[k]] &&
+                  !Different(a+(y-positions[j])*Columns,b+(y-positions[k])*Columns,2,2)) score++;
+            }
+          }
+          if (winner == NSNotFound || score >= best) { winner = j; best = score; }
+        }
+        if (winner == NSNotFound) return;
+        const float *source = strips[winner].bytes;
+        for (NSUInteger j = start; j <= i; j++) {
+          if (j == winner) continue;
+          const float *other = strips[j].bytes;
+          int begin = MAX(first,positions[j]+top), finish = MIN(last,positions[j]+end);
+          for (int y = begin; y < finish; y++) {
+            if (Different(source+(y-positions[winner])*Columns,other+(y-positions[j])*Columns,2,2)) {
+              [masks[j] addIndexesInRange:NSMakeRange(begin-positions[j],finish-begin)];
+              break;
+            }
+          }
+        }
+      }];
+      [changed removeAllIndexes];
+      start = i+1;
+      continue;
+    }
+    NSDictionary *best = pair.firstObject;
+    int dy = [best[@"dy"] intValue];
+    positions[i+1] = positions[i]+dy;
+    if (patches[i].length || patches[i+1].length || [best[@"between"] boolValue] ||
+        (i && [[pairs[i-1] firstObject][@"between"] boolValue]) ||
+        (![best[@"error"] doubleValue] && ![best[@"masked"] boolValue])) continue;
+    const float *a = strips[i].bytes, *b = strips[i+1].bytes;
+    int first = -1, last = -1;
+    for (int y = top+MAX(0,-dy); y < end-MAX(0,dy); y++) {
+      if (!Different(a+(y+dy)*Columns,b+y*Columns,3,Columns/8)) continue;
+      if (last >= 0 && y-last > 8) {
+        [changed addIndexesInRange:NSMakeRange(bias+positions[i+1]+first,last-first+1)];
+        first = -1;
+      }
+      if (first < 0) first = y;
+      last = y;
+    }
+    if (last >= 0) [changed addIndexesInRange:NSMakeRange(bias+positions[i+1]+first,last-first+1)];
+  }
+}
+
+static NSArray *CoveredRows(NSArray<NSData *> *strips, NSArray *pairs, NSRange *patches, int top, int end) {
+  NSMutableData *learned = [NSMutableData data];
+  BOOL moving = NO;
+  for (NSUInteger i = 0; i < pairs.count; i++) {
+    NSArray *pair = pairs[i];
+    NSDictionary *best = pair.firstObject;
+    double distance = [best[@"error"] doubleValue];
+    if (!ProvenShift(pair) || patches[i].length || patches[i+1].length || [best[@"between"] boolValue] ||
+        (i && [[pairs[i-1] firstObject][@"between"] boolValue]) ||
+        (!distance && ![best[@"masked"] boolValue])) continue;
+    moving = YES;
+    int dy = [best[@"dy"] intValue];
+    LearnFlatPatches(strips[i],strips[i+1],top,end,dy,learned);
+    LearnFlatPatches(strips[i+1],strips[i],top,end,-dy,learned);
+  }
+  NSMutableArray *covered = [NSMutableArray arrayWithCapacity:strips.count];
+  if (!moving) {
+    for (NSUInteger i = 0; i < strips.count; i++)
+      [covered addObject:patches[i].length ? @[@(patches[i].location), @(NSMaxRange(patches[i]))] : @[]];
+    return covered;
+  }
+  const FlatPatch *flat = learned.bytes;
+  NSMutableArray *masks = [NSMutableArray arrayWithCapacity:strips.count];
+  for (NSUInteger i = 0; i < strips.count; i++) {
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndexesInRange:patches[i]];
+    const float *strip = strips[i].bytes;
+    for (NSUInteger n = 0; n < learned.length/sizeof(*flat); n++) {
+      int begin = -1, last = -1, spacing = MAX(4,(end-top)/70);
+      for (int y = top; y <= end; y++) {
+        BOOL matches = y < end && FlatRow(strip+y*Columns,flat[n]);
+        if (begin >= 0 && (y == end || (matches && y-last > spacing))) {
+          if (last-begin+1 >= 12 || (last-begin+1 >= 4 && (begin == top || last == end-1)))
+            [rows addIndexesInRange:NSMakeRange(begin,last-begin+1)];
+          begin = -1;
+        }
+        if (matches) {
+          if (begin < 0) begin = y;
+          last = y;
+        }
+      }
+    }
+    [masks addObject:rows];
+  }
+  ChooseMovingPictures(strips,pairs,patches,masks,top,end);
+  for (NSIndexSet *rows in masks) {
+    NSMutableArray *bands = [NSMutableArray array];
+    [rows enumerateRangesUsingBlock:^(NSRange band, BOOL *stop) {
+      [bands addObject:@(band.location)];
+      [bands addObject:@(NSMaxRange(band))];
+    }];
+    [covered addObject:bands];
+  }
+  return covered;
 }
 
 static BOOL OnlyBlankOutside(NSData *one, NSData *two, NSData *three, int top, int end, int dy) {
@@ -704,33 +919,22 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
       }
     }
   }
-  NSMutableArray *covered = [NSMutableArray arrayWithCapacity:files.count];
   for (NSUInteger i = 0; i < files.count; i++) {
     NSRange band = patches[i];
     for (NSUInteger j = 0; j < files.count; j++) {
       NSRange other = patches[j];
       if (!other.length) continue;
-      if (!band.length && SamePatch(strips[j], strips[i], other)) band = other;
-      if (other.location == band.location && NSMaxRange(band) == h-bottom && other.length < band.length) band = other;
+      if ((!band.length || NSIntersectionRange(band,other).length) && SamePatch(strips[j],strips[i],other))
+        band = band.length ? NSUnionRange(band,other) : other;
     }
     patches[i] = band;
-    [covered addObject:band.length ? @[@(band.location), @(NSMaxRange(band))] : @[]];
   }
   for (NSUInteger i = 0; i < pairs.count; i++) {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
     if (!patches[i].length && !patches[i+1].length) continue;
-    if (!pairs[i].count) {
-      int dy = DistinctShift(strips[i],strips[i+1],top+inset,rows);
-      if (dy && ClearMatch(strips[i],strips[i+1],top+inset,h-bottom-inset,patches[i],patches[i+1],dy))
-        pairs[i] = @[@{@"dy":@(dy), @"error":@0}];
-    }
-    if (pairs[i].count < 2 || [pairs[i][0][@"error"] doubleValue] == 0) continue;
-    NSMutableArray *clear = [NSMutableArray array];
-    for (NSDictionary *candidate in pairs[i]) {
-      int dy = [candidate[@"dy"] intValue];
-      if (ClearMatch(strips[i],strips[i+1],top+inset,h-bottom-inset,patches[i],patches[i+1],dy))
-        [clear addObject:@{@"dy":@(dy), @"error":@0}];
-    }
+    NSArray *matches = pairs[i];
+    if (matches.count == 1 && [matches[0][@"error"] doubleValue] == 0) continue;
+    NSArray *clear = ClearMatches(strips[i],strips[i+1],top+inset,h-bottom-inset,patches[i],patches[i+1]);
     if (clear.count) pairs[i] = clear;
   }
   for (NSUInteger i = 0; i < pairs.count; i++) {
@@ -746,7 +950,18 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
       right = MAX(right,bar);
     }
   }
+  NSArray *covered = CoveredRows(strips,pairs,patches,top,h-bottom);
   if (changingSidebar) pairs[0] = @[];
+  for (NSUInteger i = 0; i < pairs.count; i++) {
+    if (ProvenShift(pairs[i]) || (changingSidebar && !i)) continue;
+    NSArray *a = covered[i], *b = covered[i+1];
+    if (a.count <= 2 && b.count <= 2 && (a.count || b.count)) {
+      NSRange first = a.count ? NSMakeRange([a[0] integerValue],[a[1] integerValue]-[a[0] integerValue]) : NSMakeRange(0,0);
+      NSRange second = b.count ? NSMakeRange([b[0] integerValue],[b[1] integerValue]-[b[0] integerValue]) : NSMakeRange(0,0);
+      NSArray *clear = ClearMatches(strips[i],strips[i+1],top+inset,h-bottom-inset,first,second);
+      if (clear.count) pairs[i] = clear;
+    }
+  }
   leading = FixedWidth(first, top, bottom, 0, leading, pairs);
   trailing = FixedWidth(first, top, bottom, w-trailing, MAX(0, trailing-right), pairs);
   return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"ignored": @(ignored),
@@ -873,8 +1088,10 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
         }
       }
       NSArray *band = bands[i];
+      NSUInteger masked = 0;
       for (NSInteger r = MAX(top,begin-y+low); r < MIN(h-bottom,end-y+low); r++) {
-        if (band.count == 2 && r >= [band[0] integerValue] && r < [band[1] integerValue]) continue;
+        while (masked+1 < band.count && r >= [band[masked+1] integerValue]) masked += 2;
+        if (masked+1 < band.count && r >= [band[masked] integerValue]) continue;
         memcpy(output+(r+y-low-begin)*width+leading, pixels+r*w+leading, (width-leading-trailing)*sizeof(uint32_t));
       }
       CGContextRelease(context);
@@ -1011,7 +1228,7 @@ static NSColor *FrameColor(NSString *state) {
 - (NSUInteger)coveredFrame {
   NSArray *bands = self.model[@"covered"];
   for (NSUInteger frame = bands.count; frame; frame--)
-    if ([bands[frame-1] count] == 2) return frame;
+    if ([bands[frame-1] count]) return frame;
   return 0;
 }
 - (void)prepareDetail {
@@ -1194,7 +1411,7 @@ static NSColor *FrameColor(NSString *state) {
     NSUInteger frame = self.coveredFrame;
     if (frame) {
       NSArray *band = input[@"covered"][frame-1];
-      CGFloat center = ([band[0] doubleValue]+[band[1] doubleValue])/2-[input[@"usable_top"] doubleValue];
+      CGFloat center = ([band[band.count-2] doubleValue]+[band.lastObject doubleValue])/2-[input[@"usable_top"] doubleValue];
       self.pan = MIN(self.maxPan,MAX(0,center*self.scale-viewport/2));
     }
   }

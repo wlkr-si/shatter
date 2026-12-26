@@ -604,21 +604,6 @@ static void Expire(NSPanel *panel, NSInteger seconds) {
   });
 }
 
-static void Halo(CGContextRef c, BOOL pressed) {
-  CGContextSetRGBFillColor(c, 1, 0.78, 0, 0.35);
-  CGContextFillEllipseInRect(c, CGRectMake(4,4,56,56));
-  CGContextSetRGBStrokeColor(c, 1, pressed ? 0.14 : 0.74, 0, 1);
-  CGContextSetLineWidth(c, pressed ? 6 : 2);
-  CGContextStrokeEllipseInRect(c, CGRectMake(4,4,56,56));
-}
-
-static NSImage *HaloImage(BOOL pressed) {
-  return [NSImage imageWithSize:NSMakeSize(64,64) flipped:NO drawingHandler:^BOOL(NSRect rect) {
-    Halo(NSGraphicsContext.currentContext.CGContext, pressed);
-    return YES;
-  }];
-}
-
 static uint32_t PatternColor(NSString *hex, uint32_t fallback) {
   unsigned int rgb = 0;
   if (![hex isKindOfClass:NSString.class] || hex.length != 7 || ![[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb])
@@ -657,6 +642,36 @@ static void TestPattern(CGContextRef canvas, NSDictionary *input, size_t w, size
   }
 }
 
+static CGFloat HaloAlpha(NSDictionary *input, double idle) {
+  if (!input[@"fade_after"] && !input[@"fade_ms"]) return 1;
+  double after = [input[@"fade_after"] ?: @1000 doubleValue];
+  return 1 - MIN(1,MAX(0,idle-after)/[input[@"fade_ms"] ?: @300 doubleValue]);
+}
+
+static CGFloat HaloRipple(NSDictionary *input, double elapsed) {
+  if (!input[@"ripple"]) return 1;
+  return MIN(1,elapsed/[input[@"ripple_ms"] ?: @350 doubleValue]);
+}
+
+static void Halo(CGContextRef c, NSDictionary *input, NSString *button, BOOL held, CGFloat phase) {
+  CGFloat radius = [input[@"radius"] ?: @28 doubleValue], extra = [input[@"ripple"] doubleValue];
+  CGRect circle = CGRectMake(4+extra,4+extra,radius*2,radius*2);
+  CGContextSetRGBFillColor(c, 1,.78,0,.35);
+  CGContextFillEllipseInRect(c,circle);
+  uint32_t rgb = PatternColor(input[[button stringByAppendingString:@"_color"]],0xff2400ff);
+  CGFloat r = (rgb>>24)/255., g = ((rgb>>16)&255)/255., b = ((rgb>>8)&255)/255.;
+  if (held) CGContextSetRGBStrokeColor(c,r,g,b,1);
+  else CGContextSetRGBStrokeColor(c,1,.74,0,1);
+  CGContextSetLineWidth(c,held ? 6 : 2);
+  CGContextStrokeEllipseInRect(c,circle);
+  if (extra && phase < 1) {
+    CGFloat intensity = [input[@"intensity"] ?: @80 doubleValue]/100.;
+    CGContextSetRGBStrokeColor(c,r,g,b,intensity*(1-phase));
+    CGContextSetLineWidth(c,3);
+    CGContextStrokeEllipseInRect(c,CGRectInset(circle,-extra*phase,-extra*phase));
+  }
+}
+
 static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
   BOOL halo = [input[@"ask"] isEqual:@"highlight"];
   NSPanel *current = halo ? haloPanel : patternPanel;
@@ -680,13 +695,19 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
     *error = ShatterRefusal(@"not-found", @"Choose a display from displays.");
     return nil;
   }
-  size_t w = halo ? 64 : lround(screen.frame.size.width * screen.backingScaleFactor);
-  size_t h = halo ? 64 : lround(screen.frame.size.height * screen.backingScaleFactor);
+  size_t side = halo ? 2 * (4 + [input[@"radius"] ?: @28 unsignedIntegerValue] + [input[@"ripple"] unsignedIntegerValue]) : 0;
+  size_t w = halo ? side : lround(screen.frame.size.width * screen.backingScaleFactor);
+  size_t h = halo ? side : lround(screen.frame.size.height * screen.backingScaleFactor);
   CGContextRef c = Canvas(w,h,error);
   if (!c) return nil;
   NSString *pattern = input[@"pattern"];
   if (halo) {
-    Halo(c, [input[@"pressed"] boolValue]);
+    BOOL held = input[@"button"] || [input[@"pressed"] boolValue];
+    double elapsed = [input[@"at_ms"] doubleValue];
+    CGContextSetAlpha(c,held ? 1 : HaloAlpha(input,elapsed));
+    CGContextBeginTransparencyLayer(c,NULL);
+    Halo(c,input,input[@"button"] ?: @"left",held,held ? HaloRipple(input,elapsed) : 1);
+    CGContextEndTransparencyLayer(c);
   } else if ([pattern isEqual:@"grid"]) {
     CGContextSetRGBFillColor(c, 0,0,0,1);
     CGContextFillRect(c, CGRectMake(0,0,w,h));
@@ -711,18 +732,43 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
   if (!image || (out && !WritePNG(image, out, error))) { CGImageRelease(image); return nil; }
   if (front) {
-    NSPanel *panel = OverlayPanel(halo ? NSMakeRect(0,0,64,64) : screen.frame);
+    NSPanel *panel = OverlayPanel(halo ? NSMakeRect(0,0,side,side) : screen.frame);
     NSImageView *view = [[NSImageView alloc] initWithFrame:panel.contentView.bounds];
     view.imageScaling = NSImageScaleAxesIndependently;
     panel.contentView = view;
     if (halo) {
       haloPanel = panel;
-      NSImage *normal = HaloImage(NO), *pressed = HaloImage(YES);
+      __block NSPoint last = NSZeroPoint;
+      __block NSInteger previous = -1;
+      __block double active = 0, click = -INFINITY;
+      __block CGFloat drawn = -1;
+      __block NSString *button = @"left";
       haloTick = [NSTimer scheduledTimerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
         if (!ShatterCallback(^{
           NSPoint p = NSEvent.mouseLocation;
-          [panel setFrameOrigin:NSMakePoint(p.x-32,p.y-32)];
-          view.image = NSEvent.pressedMouseButtons ? pressed : normal;
+          NSInteger buttons = NSEvent.pressedMouseButtons & 7;
+          double now = NSProcessInfo.processInfo.systemUptime * 1000;
+          if (!NSEqualPoints(last,p) || previous < 0) {
+            [panel setFrameOrigin:NSMakePoint(p.x-side/2,p.y-side/2)];
+            last = p;
+            active = now;
+          }
+          if (buttons || previous != buttons) active = now;
+          NSInteger down = buttons & ~MAX(0,previous);
+          if (down) {
+            button = down & 1 ? @"left" : down & 2 ? @"right" : @"middle";
+            click = now;
+          }
+          panel.alphaValue = HaloAlpha(input,now-active);
+          CGFloat phase = HaloRipple(input,now-click);
+          if (previous == buttons && drawn == phase) return;
+          previous = buttons;
+          drawn = phase;
+          NSString *color = button;
+          view.image = [NSImage imageWithSize:NSMakeSize(side,side) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+            Halo(NSGraphicsContext.currentContext.CGContext,input,color,buttons != 0,phase);
+            return YES;
+          }];
         })) [timer invalidate];
       }];
       [haloTick fire];

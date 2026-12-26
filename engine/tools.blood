@@ -456,6 +456,31 @@ priv fn monitor_issue(req: str) -> str {
     ""
 }
 
+priv fn highlight_issue(req: str) -> str {
+    let radius = option_count(req, "radius", 28)
+    if radius < 6 || radius > 160 { return "Choose a halo radius from 6 to 160." }
+    for key in ["left_color", "right_color", "middle_color"] {
+        if shatter.field(req, key).is_null() { continue }
+        let color = shatter.text(req, key)
+        if color.len() != 7 || !shatter.hex_color(color) { return "Choose a button color in #RRGGBB." }
+    }
+    let buttons: Vec<str> = ["left", "right", "middle"]
+    if !shatter.field(req, "button").is_null() && !buttons.contains(shatter.text(req, "button")) {
+        return "Preview a left, right or middle click."
+    }
+    if option_count(req, "ripple", 0) > 200 || option_count(req, "intensity", 80) > 100 {
+        return "Expand the ripple by 0 to 200 points at 0 to 100 percent intensity."
+    }
+    for key in ["ripple_ms", "fade_ms"] {
+        let ms = option_count(req, key, 300)
+        if ms < 1 || ms > 5000 { return "Choose 1 to 5000 milliseconds for the ripple or fade." }
+    }
+    if option_count(req, "fade_after", 0) > 30000 || option_count(req, "at_ms", 0) > 300000 {
+        return "Choose a fade delay up to 30000 ms and a preview time up to 300000 ms."
+    }
+    ""
+}
+
 priv fn display_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
     let action = shatter.text(req, "action")
     let halo = op == "highlight"
@@ -465,10 +490,8 @@ priv fn display_tool(op: str, req: str) -> str needs { World } fails { std.sys.I
         if (halo && action != "start") || (!halo && action != "test") {
             return shatter.refuse("usage", "Use monitor test, highlight start, status or stop.")
         }
-        if !halo {
-            let issue = monitor_issue(req)
-            if !issue.is_empty() { return shatter.refuse("usage", issue) }
-        }
+        let issue = if halo { highlight_issue(req) } else { monitor_issue(req) }
+        if !issue.is_empty() { return shatter.refuse("usage", issue) }
         if seconds < 1 || seconds > 300 || option_count(req, "display", 0) > 4294967295 {
             return shatter.refuse("usage", "Choose 1 to 300 seconds and a display ID from displays.")
         }

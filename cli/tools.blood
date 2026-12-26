@@ -16,7 +16,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
             continue
         }
         if !allowed.contains(key) || i + 1 >= args.len() { return usage("Check the option $key in describe.") }
-        let field = if key == "--compare" { "right" } else { key[2..key.len()].clone() }
+        let field = if key == "--compare" { "right" } else { key[2..key.len()].clone().replace("-", "_") }
         let value = args[i + 1]
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
         if key == "--compare" || key == "--out" || key == "--folder" || key == "--path" {
@@ -29,6 +29,8 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
                 sizes.push(size)
             }
             request = shatter.put(request, field, std.json.encode(sizes))
+        } else if key == "--button" || key.ends_with("-color") {
+            request = shatter.put_text(request, field, value)
         } else if key == "--algorithm" || key == "--job" || key == "--find" || key == "--pattern" || key == "--color" || key == "--other" || key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
             request = shatter.put(request, field, shatter.quote(value))
         } else {
@@ -73,7 +75,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let input = "{\"ask\":\"$verb\",\"action\":${shatter.quote(action)},\"dry\":$dry}"
             if (action == "stop" || action == "status") && args.len() == 2 { return ask(input) }
             if verb == "highlight" && action == "start" {
-                return tool_flags(args, 2, input, ["--out","--front","--seconds","--pressed"])
+                return tool_flags(args, 2, input, ["--out","--front","--seconds","--pressed","--radius","--button","--left-color","--right-color","--middle-color","--ripple","--intensity","--ripple-ms","--fade-after","--fade-ms","--at-ms"])
             }
             if verb == "monitor" && action == "test" {
                 let named = args.len() > 2 && !args[2].starts_with("--")

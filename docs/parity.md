@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 606 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 613 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 15 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 266 | A useful behavior or option is missing or incomplete. |
+| Gap | 259 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -549,14 +549,14 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Right-click individual line | Ran | `overlay remove-line 85 80` removed the earlier horizontal reading and kept the 182 px vertical line. A second attempt returned `not-found`. Physical right-click is unverified. |
 | Snap dragged area to content | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
 | Pointer highlight preview | Ran | `highlight start --out highlight.png --pressed` wrote a file. |
-| Radius | Gap | No such per-user highlight controls in the current schema. |
-| Per-button colors | Gap | No such per-user highlight controls in the current schema. |
+| Radius | Ran | `highlight start --radius 32 --out halo.png` rendered a 72 × 72 halo with four points of padding. |
+| Per-button colors | Ran | `--button left`, `right` and `middle` produced the configured #FF3300, #217EFF and #10EF40 strokes in three file previews. |
 | Follow during drag | Gap | No such per-user highlight controls in the current schema. |
-| Fade delay | Gap | No such per-user highlight controls in the current schema. |
-| Fade duration | Gap | No such per-user highlight controls in the current schema. |
-| Ripple size | Gap | No such per-user highlight controls in the current schema. |
-| Ripple intensity | Gap | No such per-user highlight controls in the current schema. |
-| Ripple duration | Gap | No such per-user highlight controls in the current schema. |
+| Fade delay | Ran | `--fade-after 1000 --fade-ms 300` gave the same stroke alpha at 0 and 1000 ms in file previews. |
+| Fade duration | Ran | At 1150 ms the stroke was half as opaque and at 1300 ms it was transparent. Checked via `--at-ms`, without a live pointer. |
+| Ripple size | Ran | `--radius 32 --ripple 40 --button right --at-ms 200 --ripple-ms 400` put the ripple at radius 52 in a 152 × 152 preview. |
+| Ripple intensity | Ran | `--intensity 80` gave a measured alpha of 0.4 halfway through the ripple. |
+| Ripple duration | Ran | `--ripple-ms 400` expanded the ring between 100 and 250 ms. At 400 ms only the pressed halo remained. |
 | Start on login | Gap | No such per-user highlight controls in the current schema. |
 | Make a hidden pin | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
 | Initial position and size controls | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |

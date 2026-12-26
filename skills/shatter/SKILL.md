@@ -25,6 +25,8 @@ Use `effects batch FILE ID --preset DemoMark --folder DIR --pattern '$index-$fil
 
 Use `monitor test checker --cell 1 --out pixels.png` or `monitor test gradient --color '#103060' --other '#FAC080' --direction diagonal --out ramp.png` to save a pattern without showing it. Use horizontal or vertical for lines. Use `solid --color '#RRGGBB'` or `gray --gray 128` for uniform fills. Leave `--front` off unless a display test was requested.
 
+Use `highlight start --radius 32 --right-color '#217EFF' --ripple 40 --ripple-ms 400 --intensity 80 --button right --at-ms 150 --out ring.png` to preview a click. Without a button, `--at-ms` simulates time at rest. Set `--fade-after 1000 --fade-ms 300` to hide the halo when idle. Only `--front` follows the actual pointer. Stop with `highlight stop`.
+
 ## Capture, read and share
 
 ```sh

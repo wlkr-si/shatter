@@ -95,7 +95,10 @@ priv fn preset_save(request: str) -> str needs { World } fails { std.sys.IoError
     let path = "$dir/$name.json"
     let old = if std.sys.Fs.exists(path)? { read_json(path)? } else { "" }
     let changed = old != doc
-    if changed { std.sys.Fs.write_atomic(path, doc)? }
+    if changed {
+        std.sys.Fs.write_atomic(path, doc)?
+        size_change(["effects"])
+    }
     shatter.put(doc, "changed", "$changed")
 }
 

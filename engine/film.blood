@@ -46,7 +46,10 @@ priv fn film_publish(item: FilmSnapshot, stage: str, out: str, cached: bool, cli
         let lock = state_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
         if !film_current(item)? { return shatter.refuse("conflict","The movie edit changed during rendering. Try again.") }
-        if cached { std.sys.Fs.rename(stage,out)? }
+        if cached {
+            std.sys.Fs.rename(stage,out)?
+            size_change(["captures/${item.id}"])
+        }
     }
     if !cached { let _ = std.sys.Fs.copy_file_with(stage,out,std.sys.CopyOptions { overwrite:.FailIfExists })? }
     ""

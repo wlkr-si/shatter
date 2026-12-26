@@ -30,6 +30,7 @@ priv fn record_saved(id: str, out: str, quality: f64, output: str) needs { World
     let path = "${home()}/captures/$id/meta.json"
     let meta = shatter.put_text(read_json(path)?, "saved", out)
     std.sys.Fs.write_atomic(path, shatter.put(meta, "saved_file", file))?
+    size_change(["captures/$id"])
 }
 
 priv fn queue_copy(id: str, revision: u64, doc: str) needs { World } fails { std.sys.IoError } {
@@ -118,6 +119,7 @@ priv fn replace_saved(ticket: str, meta: str) -> bool needs { World } fails { st
     if !shatter.flag(result, "changed") { return false }
     let done = shatter.put(shatter.put(shatter.put(file, "stamp", stamp), "revision", "$revision"), "next", "null")
     std.sys.Fs.write_atomic("$dir/meta.json", shatter.put(current, "saved_file", done))?
+    size_change(["captures/$id"])
     std.sys.Fs.remove(saved_ticket(id))?
     true
 }

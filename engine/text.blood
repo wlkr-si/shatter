@@ -8,6 +8,7 @@ priv fn keep_reading(id: str, page: str) -> bool needs { World } fails { std.sys
     let file = "$dir/text.json"
     if (read_json(file) ?? "") == page { return false }
     std.sys.Fs.write_atomic(file, page)?
+    size_change(["captures/$id"])
     true
 }
 

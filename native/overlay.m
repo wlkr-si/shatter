@@ -3,6 +3,8 @@
 #import <QuartzCore/QuartzCore.h>
 
 static NSRect Box(NSDictionary *v) {
+  if (![v isKindOfClass:NSDictionary.class]) return NSZeroRect;
+  for (NSString *key in @[@"x",@"y",@"w",@"h"]) if (![v[key] isKindOfClass:NSNumber.class]) return NSZeroRect;
   return NSMakeRect([v[@"x"] doubleValue], [v[@"y"] doubleValue], [v[@"w"] doubleValue], [v[@"h"] doubleValue]);
 }
 
@@ -79,7 +81,7 @@ static SHFrozen *frozen;
 - (NSRect)targetAt:(NSPoint)p control:(BOOL)control {
   for (NSDictionary *item in _targets) {
     if (![item isKindOfClass:NSDictionary.class] || [item[@"kind"] isEqual:@"control"] != control) continue;
-    if (item[@"onscreen"] && ![item[@"onscreen"] boolValue]) continue;
+    if (item[@"onscreen"] && ![item[@"onscreen"] isEqual:@YES]) continue;
     NSRect r = NSIntersectionRect(_bounds, NSIntegralRect(Box(item[@"bounds"] ?: item)));
     if (NSPointInRect(p, r)) return r;
   }
@@ -222,6 +224,10 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (BOOL)needsPanelToBecomeKey { return YES; }
+- (void)resetCursorRects {
+  NSImage *blank = [[NSImage alloc] initWithSize:NSMakeSize(1,1)];
+  [self addCursorRect:self.bounds cursor:[[NSCursor alloc] initWithImage:blank hotSpot:NSZeroPoint]];
+}
 - (void)drawRect:(NSRect)dirty {
   if (!_frameSource) return;
   CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext, -_desktop.origin.x, -_desktop.origin.y);
@@ -244,6 +250,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
 - (void)keyDown:(NSEvent *)e {
   NSString *key = @{@53:@"escape",@36:@"return",@76:@"return",@49:@"space",@123:@"left",@124:@"right",
                     @125:@"down",@126:@"up",@0:@"aspect",@1:@"square",@37:@"last"}[@(e.keyCode)];
+  if (e.isARepeat && e.keyCode < 123) return;
   if (key && _frameSource) ShatterEmit(@"overlay.input", @{@"session":_frameSource.token, @"action":@"key",
     @"key":key, @"shift":((e.modifierFlags & NSEventModifierFlagShift) ? @YES : @NO)});
 }
@@ -331,6 +338,13 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
   w = CGImageGetWidth(raw);
   h = CGImageGetHeight(raw);
   SHFrozen *f = [SHFrozen new];
+  for (NSString *key in @[@"scale",@"origin_x",@"origin_y",@"x",@"y",@"front"]) {
+    if (input[key] && (![input[key] isKindOfClass:NSNumber.class] || fabs([input[key] doubleValue]) > 100000000)) {
+      CGImageRelease(raw);
+      *error = ShatterRefusal(@"usage", @"Give valid display coordinates and scale.");
+      return nil;
+    }
+  }
   f.scale = [(input[@"scale"] ?: @1) doubleValue];
   if (f.scale < 1 || f.scale > 8 || !isfinite(f.scale)) {
     CGImageRelease(raw);
@@ -338,7 +352,7 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
     return nil;
   }
   f.bounds = NSMakeRect([input[@"origin_x"] integerValue], [input[@"origin_y"] integerValue], round(w/f.scale), round(h/f.scale));
-  f.targets = input[@"windows"] ?: @[];
+  f.targets = [input[@"windows"] isKindOfClass:NSArray.class] ? input[@"windows"] : @[];
   f.source = path;
   f.token = NSUUID.UUID.UUIDString;
   f.pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
@@ -421,7 +435,10 @@ static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
     [NSGraphicsContext restoreGraphicsState];
   }
   NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  if (![png writeToFile:out options:NSDataWritingAtomic error:error]) return nil;
+  if (![png writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
+    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
+    return nil;
+  }
   NSMutableDictionary *reply = [(confirm ? End(YES) : [frozen state:@{}]) mutableCopy];
   reply[@"path"] = out;
   reply[@"w"] = @(bitmap.pixelsWide);

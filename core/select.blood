@@ -138,12 +138,12 @@ pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {
     match key {
         "space" => s.space = true,
         "space-up" => s.space = false,
-        "square" => s.square = !s.square,
-        "aspect" => {
+        "square" | "s" => s.square = !s.square,
+        "aspect" | "a" => {
             s.aspect = !s.aspect
             s.ratio = if s.rect.valid() { s.rect } else { s.bounds }
         }
-        "last" => {
+        "last" | "l" => {
             if !s.last.valid() { return false }
             s.rect = s.last
             s.fixed = true

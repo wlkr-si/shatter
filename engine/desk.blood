@@ -63,12 +63,26 @@ pub fn desk(name: str, request: str) -> str needs { World } {
     if name == "keys.list" { return key_status() }
     if name == "keys.set" { return replace_keys(request) }
     if name == "tray.state" { return shatter.native.call(name, "{}") }
+    if name == "toast.open" || name == "toast.show" {
+        let file = shatter.text(request, "path")
+        if !file.starts_with("/") { return shatter.refuse("usage", "Give an absolute picture path.") }
+        let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(file)}}")
+        if !shatter.text(info, "error").is_empty() { return info }
+    }
+    if name == "tray.shot" || (name == "toast.show" && !shatter.field(request, "out").is_null()) {
+        if !shatter.text(request, "out").starts_with("/") { return shatter.refuse("usage", "Give an absolute PNG output path.") }
+    }
     if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
     match name {
         "keys.press" | "tray.press" => {
             let action = shatter.text(request, "name")
             let page = name == "tray.press" && (action == "library" || action == "settings")
             if !page && shatter.find_setting("hotkey_$action").is_none() { return shatter.refuse("not-found", "Choose an action from keys list.") }
+            if !shatter.field(request, "path").is_null() {
+                let path = shatter.text(request, "path")
+                if (action != "region" && action != "last") || !path.starts_with("/") { return shatter.refuse("usage", "Only region and last take an absolute picture path.") }
+                if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "The sample picture was not found.") }
+            }
             let kind = if name == "tray.press" { "tray" } else { "key" }
             shatter.native.call("desk.press", shatter.put(request, "kind", shatter.quote(kind)))
         }

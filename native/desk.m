@@ -267,13 +267,16 @@ static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
   view.accessibilityIdentifier = @"toast.open";
   view.accessibilityRole = NSAccessibilityButtonRole;
   view.accessibilityElement = YES;
-  NSString *out = input[@"out"];
+  NSString *out = [input[@"out"] isKindOfClass:NSString.class] ? input[@"out"] : nil;
   if (out.length && !SaveDeskPicture(out,size,^{ [view drawRect:view.bounds]; },error)) return nil;
-  BOOL visible = [input[@"front"] boolValue];
-  BOOL animated = visible && input[@"from"] && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  BOOL visible = [input[@"front"] isEqual:@YES];
+  BOOL animated = visible && [input[@"from"] isKindOfClass:NSDictionary.class] && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   if (visible) {
     [toast orderOut:nil];
-    NSDictionary *from = input[@"from"];
+    NSDictionary *from = animated ? input[@"from"] : nil;
+    for (NSString *key in @[@"x",@"y",@"w",@"h"]) {
+      if (![from[key] isKindOfClass:NSNumber.class] || fabs([from[key] doubleValue]) > 65536) from = nil;
+    }
     NSRect start = NSMakeRect([from[@"x"] doubleValue],[from[@"y"] doubleValue],[from[@"w"] doubleValue],[from[@"h"] doubleValue]);
     start.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(start);
     NSScreen *display = NSScreen.screens.firstObject;

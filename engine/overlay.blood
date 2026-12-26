@@ -9,21 +9,29 @@ priv struct PickState {
 }
 
 priv fn start_pick(request: str) -> str needs { World } {
-    let last = std.sys.Fs.read_text("${home()}/run/overlay-last.json") ?? "{}"
+    let previous = read_json("${home()}/run/overlay-last.json") ?? "{}"
+    let last = std.json.encode(std.json.decode<shatter.PickBox>(previous) ?? shatter.PickBox {})
     let input = shatter.put(request, "last", last)
-    if !shatter.text(input, "path").is_empty() {
+    let file = shatter.field(input, "path")
+    if !file.is_null() {
+        if !(file.as_str() ?? "").starts_with("/") { return shatter.refuse("usage", "Give the absolute path of a picture.") }
+        if !(std.sys.Fs.exists(file.as_str() ?? "") ?? false) { return shatter.refuse("not-found", "The frozen picture was not found.") }
         return shatter.native.call("overlay.open", input)
     }
     if shatter.flag(shatter.native.call("overlay.state", "{}"), "open") {
         return shatter.refuse("busy", "Finish the current selection or close the overlay first.")
     }
     let frame = "${home()}/run/frozen-${std.sys.Clock.now()}.png"
-    let capture = shatter.native.call("screen.capture", "{\"kind\":\"all\",\"out\":${shatter.quote(frame)}}")
+    let (capture, windows) = scope {
+        let inventory = fork { shatter.native.call("screen.windows", "{}") }
+        let picture = shatter.native.call("screen.capture", "{\"kind\":\"all\",\"out\":${shatter.quote(frame)}}")
+        (picture, inventory.join_ok())
+    }
     if !shatter.text(capture, "error").is_empty() { return capture }
     defer { std.sys.Fs.remove(frame) ?? () }
     let pointer = shatter.native.call("screen.pointer", "{}")
-    let windows = shatter.native.call("screen.windows", "{}")
-    let args = shatter.put(pointer, "windows", std.json.encode(shatter.field(windows, "windows")))
+    let targets = shatter.field(windows, "windows")
+    let args = shatter.put(pointer, "windows", if targets.is_array() { std.json.encode(targets) } else { "[]" })
     args = shatter.put(args, "front", std.json.encode(shatter.flag(request, "front")))
     args = shatter.put(args, "path", shatter.quote(frame))
     args = shatter.put(args, "last", last)
@@ -58,16 +66,25 @@ priv fn finish_pick(state: PickState, token: str) -> str needs { World } {
 
 priv fn act_pick(request: str) -> str needs { World } {
     let action = shatter.text(request, "action")
-    let current = shatter.native.call("overlay.state", request)
+    let mods = try { std.json.decode<shatter.PickModifiers>(request)? } catch {
+        std.json.Bad { .. } => return shatter.refuse("usage", "Use true or false for shift, control and option.")
+    }
+    let point = if action == "key" { "{}" } else {
+        if action != "move" && action != "down" && action != "up" { return shatter.refuse("usage", "Use move, down, up or key.") }
+        if shatter.field(request, "x").as_i64().is_none() || shatter.field(request, "y").as_i64().is_none() {
+            return shatter.refuse("usage", "Give x and y in whole points.")
+        }
+        request.clone()
+    }
+    let current = shatter.native.call("overlay.state", point)
     let state = try { std.json.decode<PickState>(current)? } catch {
         std.json.Bad { .. } => return shatter.refuse("not-running", "Open the overlay first.")
     }
     let session = shatter.text(request, "session")
     if !session.is_empty() && session != state.session { return shatter.refuse("conflict", "This selection has ended.") }
     let token = "{\"session\":${shatter.quote(state.session)},\"revision\":${state.revision}}"
-    let mods = std.json.decode<shatter.PickModifiers>(request) ?? shatter.PickModifiers {}
     if action == "key" {
-        let key = shatter.text(request, "key")
+        let key = std.text.ascii_lower_str(shatter.text(request, "key"))
         if key == "escape" || key == "esc" { return shatter.native.call("overlay.close", token) }
         if key == "return" || key == "enter" { return finish_pick(state, token) }
         if key == "last" && !state.selection.last.valid() { return shatter.refuse("not-found", "No previous area fits this picture.") }
@@ -75,9 +92,8 @@ priv fn act_pick(request: str) -> str needs { World } {
             return shatter.refuse("usage", "Use a selection key. Arrow keys need a selected area.")
         }
     } else {
-        if action != "move" && action != "down" && action != "up" { return shatter.refuse("usage", "Use move, down, up or key.") }
-        let .Some(x) = shatter.field(request, "x").as_i64() else { return shatter.refuse("usage", "Give an integer x.") }
-        let .Some(y) = shatter.field(request, "y").as_i64() else { return shatter.refuse("usage", "Give an integer y.") }
+        let x = shatter.field(request, "x").as_i64() ?? 0
+        let y = shatter.field(request, "y").as_i64() ?? 0
         state.selection.pointer(action, x, y, state.snap, mods)
     }
     shatter.native.call("overlay.act", shatter.put(token, "selection", std.json.encode(state.selection)))
@@ -88,7 +104,13 @@ pub fn overlay(name: str, request: str) -> str needs { World } {
     match name {
         "overlay.open" => start_pick(request),
         "overlay.act" => act_pick(request),
-        "overlay.state" | "overlay.shot" | "overlay.close" => shatter.native.call(name, request),
+        "overlay.state" => shatter.native.call(name, "{}"),
+        "overlay.shot" => {
+            let out = shatter.text(request, "out")
+            if !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute PNG output path.") }
+            shatter.native.call(name, request)
+        }
+        "overlay.close" => shatter.native.call(name, request),
         _ => shatter.refuse("usage", "Choose overlay open, act, state, shot or close."),
     }
 }

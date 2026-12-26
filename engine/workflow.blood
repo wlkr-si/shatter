@@ -151,7 +151,7 @@ priv fn workflow_file(meta: str) -> str needs { World } {
     outgoing(shatter.text(meta, "id"), "{}")
 }
 
-priv fn program_exit(program: str, move args: Vec<str>, seconds: u64, run: str) -> str needs { World } {
+priv fn program_exit(program: str, move args: Vec<str>, seconds: u64, run: str, output: str) -> str needs { World } {
     let env: Vec<str> = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
     for key in ["HOME", "USER", "LANG", "TMPDIR"] {
         if std.sys.Env.var_non_empty(key) is .Some(value) { env.push("$key=$value") }
@@ -160,12 +160,13 @@ priv fn program_exit(program: str, move args: Vec<str>, seconds: u64, run: str) 
     let command = std.sys.Command { program: program.clone(), args, cwd: "/", env: .Some(env), stdout: .Null, stderr: .Null, timeout_ns: 0 }
     let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }) ?? { return shatter.refuse("failed", "Check the program path and executable permission.") }
     let timer = std.time.Timer.start()
+    let expires = std.sys.Clock.wall().ns.to_u64() + seconds * 1_000_000_000
     loop {
         if workflow_stopping(run) {
             child.abort()
             return stopped_workflow()
         }
-        if timer.elapsed_ns() >= seconds * 1_000_000_000 {
+        if timer.elapsed_ns() >= seconds * 1_000_000_000 || std.sys.Clock.wall().ns.to_u64() >= expires {
             child.abort()
             return shatter.refuse("timeout", "The program exceeded its time limit.")
         }
@@ -175,11 +176,21 @@ priv fn program_exit(program: str, move args: Vec<str>, seconds: u64, run: str) 
                 return shatter.refuse("failed", "Could not read the program status.")
             },
         }
-        if exit.is_none() {
+        let .Some(status) = exit else {
             std.time.sleep(std.time.millis(25))
             continue
         }
-        let status = child.close_exit() ?? { return shatter.refuse("failed", "The program did not finish normally.") }
+        if output.is_empty() {
+            let _ = child.close_exit() ?? { return shatter.refuse("failed", "The program did not finish normally.") }
+        } else {
+            let before = try std.sys.Fs.lstat(output)
+            if before is .Ok(file) && file.kind is .File {
+                std.time.sleep(std.time.millis(200))
+            }
+            child.abort()
+            if workflow_stopping(run) { return stopped_workflow() }
+            if before != (try std.sys.Fs.lstat(output)) { return shatter.refuse("conflict", "The program output is still changing.") }
+        }
         if status is .Code { code } {
             if code == 0 { return r#"{"changed":true,"exit":0}"# }
             return shatter.put(shatter.refuse("failed", "The program exited with status $code."), "exit", "$code")
@@ -188,14 +199,29 @@ priv fn program_exit(program: str, move args: Vec<str>, seconds: u64, run: str) 
     }
 }
 
+priv fn movie_matches(path: str, extension: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move fd) ?? () }
+    let brand = std.sys.Fs.read_exact_at(fd, 4, 8)?.to_str() ?? ""
+    match brand {
+        "ftypqt  " => extension == "mov",
+        "ftypM4V " | "ftypM4VH" | "ftypM4VP" => extension == "m4v",
+        "ftypmp41" | "ftypmp42" | "ftypisom" | "ftypavc1" | "ftypdash" => extension == "mp4",
+        _ => brand.starts_with("ftypiso") && extension == "mp4",
+    }
+}
+
 priv fn run_program(step: str, meta: str, run: str) -> str needs { World } fails { std.sys.IoError } {
     let movie = shatter.text(meta, "kind") == "video"
     let extension = shatter.workflow_extension(step)
     let stage = "${home()}/run/outbox/transfer-action-${std.sys.Clock.now()}"
     std.sys.Fs.create_dir_mode(stage, 448)?
-    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let workspace = std.sys.Fs.lstat(stage)?
+    defer {
+        if (try std.sys.Fs.lstat(stage)) is .Ok(current) && current.file_id() == workspace.file_id() { std.sys.Fs.remove_tree(stage) ?? () }
+    }
     let path = "$stage/input.${if movie { "mp4" } else { "png" }}"
-    let output = "$stage/output.$extension"
+    let output = if extension.is_empty() { "" } else { "$stage/output.$extension" }
     let result = outgoing(shatter.text(meta, "id"), "{\"out\":${shatter.quote(path)}}")
     if !shatter.text(result, "error").is_empty() { return result }
     let args = std.json.decode<Vec<str>>(shatter.field(step, "args").encode()) ?? []
@@ -206,21 +232,33 @@ priv fn run_program(step: str, meta: str, run: str) -> str needs { World } fails
     }
     if !found { args.push(path.clone()) }
     if workflow_stopping(run) { return stopped_workflow() }
-    let reply = program_exit(shatter.text(step, "program"), move args, shatter.field(step, "timeout").as_u64() ?? 10, run)
+    let reply = program_exit(shatter.text(step, "program"), move args, shatter.field(step, "timeout").as_u64() ?? 10, run, output)
     if !shatter.text(reply, "error").is_empty() || extension.is_empty() { return reply }
     if workflow_stopping(run) { return stopped_workflow() }
+    if std.sys.Fs.lstat(stage)?.file_id() != workspace.file_id() { return shatter.refuse("conflict", "The program replaced its output folder.") }
     let file = std.sys.Fs.lstat(output) ?? { return shatter.refuse("not-found", "The program did not write its %output file.") }
     if !(file.kind is .File) || file.len == 0 || file.len > 536870912 {
         return shatter.refuse("refused", "The program must return a regular image or video between 1 byte and 512 MiB.")
     }
-    if !shatter.video_path(output) {
-        let info = shatter.native.call("image.info", shatter.put_text("{}", "path", output))
+    let snapshot = "${home()}/run/outbox/transfer-result-${std.sys.Clock.now()}.$extension"
+    let input = shatter.put_text(shatter.put_text("{}", "path", output), "out", snapshot)
+    let copied = shatter.native.call("net.snapshot", shatter.put(input, "size", "${file.len}"))
+    defer { std.sys.Fs.remove(snapshot) ?? () }
+    if !shatter.text(copied, "code").is_empty() { return copied }
+    if (try std.sys.Fs.lstat(output)) != .Ok(file) || std.sys.Fs.lstat(snapshot)?.len != file.len {
+        return shatter.refuse("conflict", "The program output changed during import.")
+    }
+    if shatter.video_path(snapshot) {
+        if file.len < 12 || !movie_matches(snapshot, extension)? { return shatter.refuse("refused", "The program output does not match its video extension.") }
+    } else {
+        let info = shatter.native.call("image.info", shatter.put_text("{}", "path", snapshot))
         if !shatter.text(info, "code").is_empty() { return info }
         if picture_format(shatter.text(info, "format")) != picture_format(extension) {
             return shatter.refuse("refused", "The program output does not match its extension.")
         }
     }
-    let derived = ingest(output, r#"{"source":"program"}"#)
+    if workflow_stopping(run) { return stopped_workflow() }
+    let derived = ingest(snapshot, shatter.put_text(r#"{"source":"program"}"#, "name", "output.$extension"))
     if !shatter.text(derived, "code").is_empty() { return derived }
     shatter.put_text(shatter.put(derived, "exit", "0"), "output_extension", extension)
 }
@@ -404,10 +442,18 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
         obj.push("id", .Str { value: id.clone() })
     }
     let file = op == "effects.apply" || op == "effects.preview" || op == "effects.sheet" || op == "text.read" || op == "codes.read" || op == "pin.open" || op == "image.info" || op == "image.convert" || op == "image.thumb" || (op == "clipboard.write" && shatter.field(step, "text").is_null())
-    if file && shatter.field(step, "path").is_null() && !explicit {
+    let movie = match op {
+        "video.info" | "video.frame" | "video.sheet" | "video.gif" | "video.webp" | "video.apng" | "video.trim" | "video.keyframes" | "video.convert" | "video.render" | "video.edit" => shatter.text(meta, "kind") == "video",
+        _ => false,
+    }
+    if (file || movie) && shatter.field(step, "path").is_null() && !explicit {
         obj.push("id", .Str { value: id.clone() })
     }
-    std.json.encode(obj.finish())
+    let request = std.json.encode(obj.finish())
+    match op {
+        "video.info" | "video.gif" | "video.webp" | "video.apng" => movie_input(request, -1),
+        _ => request,
+    }
 }
 
 priv fn refresh_workflow_read(previous: str, request: str, edited: str) -> str needs { World } {

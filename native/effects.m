@@ -848,7 +848,9 @@ static NSDictionary *Apply(NSDictionary *input, ShatterError error) {
   if (!image) return nil;
   CIImage *result = Pipeline(image, input[@"effects"], error);
   if (!result) return nil;
-  CGImageRef pixels = [Renderer() createCGImage:result fromRect:result.extent];
+  CGImageRef pixels = ShatterDisplayP3(image.colorSpace)
+    ? [Renderer() createCGImage:result fromRect:result.extent format:kCIFormatRGBA8 colorSpace:image.colorSpace]
+    : [Renderer() createCGImage:result fromRect:result.extent];
   if (!pixels) return ShatterFail(error, @"failed", @"Could not render the effects.");
   NSDictionary *reply = Write(pixels, input, error);
   CGImageRelease(pixels);

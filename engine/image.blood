@@ -110,6 +110,7 @@ priv fn make_sprite(request: str, out: str, disconnected: || -> bool) -> str nee
     if columns < 1 || columns > 128 { return shatter.refuse("usage", "Choose 1 to 128 columns.") }
     let sizes: Vec<str> = []
     let unique: Set<str> = Set.new()
+    let p3 = true
     let cell_w: u64 = 0
     let cell_h: u64 = 0
     for item in names {
@@ -120,6 +121,7 @@ priv fn make_sprite(request: str, out: str, disconnected: || -> bool) -> str nee
         if !sprite_bounds(info) { return shatter.refuse("refused", "Choose frames up to 64 megapixels.") }
         let w = option_count(info, "w", 0)
         let h = option_count(info, "h", 0)
+        p3 = p3 && shatter.text(info, "profile") == "Display P3"
         cell_w = std.num.max(cell_w, w)
         cell_h = std.num.max(cell_h, h)
         let name = std.path.with_extension(item, "png") ?? ""
@@ -146,7 +148,7 @@ priv fn make_sprite(request: str, out: str, disconnected: || -> bool) -> str nee
     let stage = std.path.join(std.path.parent(out) ?? "/", ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
     std.sys.Fs.create_dir_mode(stage, 448)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
-    let plan = "{\"sprite\":true,\"out\":${shatter.quote("$stage/sheet.png")},\"w\":$width,\"h\":$height,\"tiles\":[${std.text.join(tiles, ",")}]}"
+    let plan = "{\"sprite\":true,\"p3\":$p3,\"out\":${shatter.quote("$stage/sheet.png")},\"w\":$width,\"h\":$height,\"tiles\":[${std.text.join(tiles, ",")}]}"
     let made = shatter.native.call("image.combine", plan)
     if !shatter.text(made, "error").is_empty() { return made }
     std.sys.Fs.write_atomic("$stage/map.json", map)?

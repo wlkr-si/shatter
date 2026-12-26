@@ -89,7 +89,7 @@ static NSDictionary *Sprite(NSDictionary *input, size_t w, size_t h, ShatterErro
   if (!w || !h || w > 67108864 / h) return ShatterFail(error, @"refused", @"Choose a sprite sheet up to 64 megapixels.");
   NSMutableData *data = [NSMutableData dataWithLength:w * h * 4];
   uint8_t *pixels = data.mutableBytes;
-  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGColorSpaceRef space = CGColorSpaceCreateWithName([input[@"p3"] boolValue] ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB);
   for (NSDictionary *item in input[@"tiles"]) @autoreleasepool {
     CGImageRef image = Pixels(item[@"path"], error);
     if (!image) { CGColorSpaceRelease(space); return nil; }

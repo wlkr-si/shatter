@@ -311,7 +311,8 @@ NSData *ShatterIndexedPixels(CGImageRef image, unsigned limit, BOOL dither,
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image), count = w * h;
   if (count > 67108864) return ShatterFail(error, @"refused", @"Choose a palette picture up to 64 megapixels.");
   NSMutableData *pixels = [NSMutableData dataWithLength:count * 4];
-  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  BOOL p3 = ShatterDisplayP3(CGImageGetColorSpace(image));
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(p3 ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB);
   BOOL ready = ShatterRGBA(image, space, pixels.mutableBytes, w * 4);
   CGColorSpaceRelease(space);
   if (!ready) return ShatterFail(error, @"failed", @"Could not prepare the palette picture.");
@@ -404,6 +405,19 @@ NSData *ShatterIndexedPixels(CGImageRef image, unsigned limit, BOOL dither,
 
 static void AppendChunk(NSMutableData *data, const char *type, NSData *payload);
 
+static BOOL AppendPNGProfile(NSMutableData *output, NSData *profile) {
+  uLong size = profile.length;
+  if (!size) return NO;
+  uLongf capacity = compressBound(size);
+  NSMutableData *chunk = [NSMutableData dataWithLength:5 + capacity];
+  uint8_t *out = chunk.mutableBytes;
+  memcpy(out, "ICC", 3);
+  if (compress(out + 5, &capacity, profile.bytes, size) != Z_OK) return NO;
+  chunk.length = 5 + capacity;
+  AppendChunk(output, "iCCP", chunk);
+  return YES;
+}
+
 static unsigned PNGPredict(unsigned a, unsigned b, unsigned c, unsigned filter) {
   switch (filter) {
     case 1: return a;
@@ -459,7 +473,10 @@ static NSData *PalettePNG(CGImageRef image, NSDictionary *options, ShatterError 
   }
   uint8_t intent = 0;
   AppendChunk(png, "IHDR", [NSData dataWithBytes:header length:sizeof header]);
-  AppendChunk(png, "sRGB", [NSData dataWithBytes:&intent length:1]);
+  if (ShatterDisplayP3(CGImageGetColorSpace(image))) {
+    NSData *icc = CFBridgingRelease(CGColorSpaceCopyICCData(CGImageGetColorSpace(image)));
+    if (!AppendPNGProfile(png, icc)) return ShatterFail(error, @"failed", @"Could not write the PNG color profile.");
+  } else AppendChunk(png, "sRGB", [NSData dataWithBytes:&intent length:1]);
   AppendChunk(png, "PLTE", rgb);
   if (translucent) AppendChunk(png, "tRNS", alpha);
   AppendChunk(png, "IDAT", compressed);
@@ -566,7 +583,18 @@ static NSData *SampledJPEG(CGImageRef image, double quality, NSDictionary *optio
       return ShatterFail(error, @"timeout", @"ffmpeg exceeded the JPEG encoding time limit.");
     }
     NSData *jpeg = task.terminationStatus == 0 ? [NSData dataWithContentsOfFile:outPath] : nil;
-    return jpeg.length ? jpeg : ShatterFail(error, @"failed", @"ffmpeg could not write the requested JPEG chroma.");
+    if (jpeg.length < 2 || memcmp(jpeg.bytes, "\xff\xd8", 2))
+      return ShatterFail(error, @"failed", @"ffmpeg could not write the requested JPEG chroma.");
+    if (!ShatterDisplayP3(CGImageGetColorSpace(image))) return jpeg;
+    NSData *icc = CFBridgingRelease(CGColorSpaceCopyICCData(CGImageGetColorSpace(image)));
+    if (!icc.length || icc.length > 65519) return ShatterFail(error, @"failed", @"Could not write the JPEG color profile.");
+    uint8_t marker[] = {0xff, 0xd8, 0xff, 0xe2, 0, 0};
+    OSWriteBigInt16(marker, 4, (uint16_t)(icc.length + 16));
+    NSMutableData *tagged = [NSMutableData dataWithBytes:marker length:sizeof marker];
+    [tagged appendBytes:"ICC_PROFILE\0\1\1" length:14];
+    [tagged appendData:icc];
+    [tagged appendBytes:(const uint8_t *)jpeg.bytes + 2 length:jpeg.length - 2];
+    return tagged;
   } @finally {
     [files removeItemAtPath:dir error:nil];
   }
@@ -671,6 +699,12 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   size_t longest = MAX(w, h), side = longest;
   NSString *format = options[@"format"];
+  if (ShatterDisplayP3(CGImageGetColorSpace(image)) &&
+      ([@[@"png", @"tiff", @"jpeg", @"heic", @"avif"] containsObject:format] || [options[@"lossless"] boolValue])) {
+    NSMutableDictionary *profiled = [options mutableCopy];
+    profiled[@"keep"] = @YES;
+    options = profiled;
+  }
   CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
   BOOL opaque = alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNoneSkipLast;
   BOOL lossless = [options[@"lossless"] boolValue] || ([format isEqual:@"png"] && !options[@"png_colors"]) || [format isEqual:@"tiff"] ||
@@ -1146,14 +1180,7 @@ static BOOL AppendProfile(NSMutableData *output, const uint8_t *bytes, NSUIntege
   if (uncompress(profile.mutableBytes, &size, end + 2, count) != Z_OK) return NO;
   profile.length = size;
   if (!StandardProfile(profile)) return NO;
-  uLongf capacity = compressBound(size);
-  NSMutableData *chunk = [NSMutableData dataWithLength:5 + capacity];
-  uint8_t *out = chunk.mutableBytes;
-  memcpy(out, "ICC", 3);
-  if (compress(out + 5, &capacity, profile.bytes, size) != Z_OK) return NO;
-  chunk.length = 5 + capacity;
-  AppendChunk(output, "iCCP", chunk);
-  return YES;
+  return AppendPNGProfile(output, profile);
 }
 
 static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError error) {

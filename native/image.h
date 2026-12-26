@@ -3,6 +3,10 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+static inline BOOL ShatterDisplayP3(CGColorSpaceRef space) {
+  return space && [(__bridge NSString *)CGColorSpaceGetName(space) isEqual:(__bridge NSString *)kCGColorSpaceDisplayP3];
+}
+
 static inline BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error) {
   NSDictionary *info = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
   double w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue];

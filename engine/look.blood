@@ -44,7 +44,7 @@ priv fn look_source(request: str) -> str needs { World } {
 priv fn look_frame(input: str, path: str) -> str needs { World } {
     if !shatter.text(input, "kind").is_empty() { return take_picture(input, path) }
     let id = shatter.text(input, "id")
-    if !id.is_empty() && !shatter.flag(input, "edited") { return capture(id) }
+    if !id.is_empty() && !shatter.flag(input, "edited") { return visible_record("${home()}/captures", capture(id)) }
     input.clone()
 }
 
@@ -121,6 +121,39 @@ priv fn look_answer(path: str, frame: str, reading: str, size: u64, text_only: b
     look_preview(path, size, answer)
 }
 
+priv struct LookRevision {
+    id: str = ""
+    stamp: str = ""
+    original: str = ""
+    identity: str = ""
+}
+
+priv fn look_revision(request: str) -> LookRevision needs { World } {
+    let from = shatter.text(request, "from")
+    let id = if shatter.text(request, "kind").is_empty() { word_capture(request) }
+        else if from.starts_with("/") { library_owner(std.sys.Fs.resolve(from) ?? from) ?? "" } else { "" }
+    if id.is_empty() { return LookRevision {} }
+    let dir = "${home()}/captures/$id"
+    let stamp = words_stamp(dir)
+    if !from.is_empty() && has_edit(dir) && from != "$dir/render.png" { return LookRevision { id } }
+    let original = shatter.text(capture(id), "original")
+    LookRevision { id, stamp, original, identity: reading_identity(original) }
+}
+
+priv fn stale_look(reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let preview = shatter.text(reply, "preview")
+    if preview.starts_with("${home()}/run/outbox/transfer-look-") { std.sys.Fs.remove(preview) ?? () }
+    shatter.refuse("conflict", "The picture changed while reading it. Try again.")
+}
+
+priv fn checked_look(revision: LookRevision, input: str, reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if shatter.text(input, "kind").is_empty() && shatter.text(input, "id") != revision.id { return stale_look(reply) }
+    if revision.id.is_empty() { return reply.clone() }
+    if revision.stamp.is_empty() || revision.stamp != words_stamp("${home()}/captures/${revision.id}") ||
+        revision.identity.is_empty() || revision.identity != reading_identity(revision.original) { return stale_look(reply) }
+    reply.clone()
+}
+
 pub fn look(request: str) -> str needs { World } {
     let issue = look_options_issue(request)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
@@ -128,11 +161,7 @@ pub fn look(request: str) -> str needs { World } {
     if size == 0 || size > 2048 { return shatter.refuse("usage", "Give a maximum side from 1 to 2048 pixels.") }
     let find = shatter.text(request, "find").trim()
     if find.is_empty() && !shatter.field(request, "find").is_null() { return shatter.refuse("usage", "Give words to find.") }
-    let owner = if shatter.text(request, "kind").is_empty() { word_capture(request) } else { "" }
-    let dir = "${home()}/captures/$owner"
-    let stamp = if owner.is_empty() { "" } else { words_stamp(dir) }
-    let original = if owner.is_empty() { "" } else { shatter.text(capture(owner), "original") }
-    let original_identity = if original.is_empty() { "" } else { reading_identity(original) }
+    let revision = look_revision(request)
     let input = look_source(request)
     if !shatter.text(input, "error").is_empty() { return input }
     if shatter.flag(request, "dry") { return r#"{"dry":true,"changed":false}"# }
@@ -141,24 +170,17 @@ pub fn look(request: str) -> str needs { World } {
     let frame = look_frame(input, temp)
     if !shatter.text(frame, "error").is_empty() { return frame }
     let path = shatter.field(input, "path").as_str() ?? temp
-    let identity = if owner.is_empty() { reading_identity(path) } else { "" }
+    let identity = if revision.id.is_empty() { reading_identity(path) } else { "" }
     let reading = look_read(path, request, find.is_empty() && !shatter.flag(request, "text_only"))
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
     let result = if !find.is_empty() { shatter.put_text(shatter.look_boxes(reading, "{\"text\":${shatter.quote(find)}}"), "ocr", "estimate") }
         else { look_answer(path, frame, reading, size, shatter.flag(request, "text_only")) }
-    let changed = if owner.is_empty() { identity.is_empty() || identity != reading_identity(path) }
-        else { stamp.is_empty() || stamp != words_stamp(dir) || owner != shatter.text(input, "id") ||
-               original_identity.is_empty() || original_identity != reading_identity(original) }
-    if changed {
-        let preview = shatter.text(result, "preview")
-        if !preview.is_empty() { std.sys.Fs.remove(preview) ?? () }
-        return shatter.refuse("conflict", "The picture changed while Look was reading it. Try again.")
-    }
+    if revision.id.is_empty() && (identity.is_empty() || identity != reading_identity(path)) { return stale_look(result) }
     if !find.is_empty() && shatter.field(result, "boxes").len() == 0 && shatter.text(result, "error").is_empty() {
         result = shatter.text_miss(reading, find)
     }
-    if shatter.flag(input, "edited") { return shatter.put(result, "edited", "true") }
-    result
+    if shatter.flag(input, "edited") { result = shatter.put(result, "edited", "true") }
+    checked_look(revision, input, result)
 }
 
 priv fn compare_issue(request: str) -> str {
@@ -600,10 +622,12 @@ priv fn wait_picture_client(request: str, client: i32, disconnected: || -> bool)
     if size == 0 || size > 2048 { return shatter.refuse("usage", "Give a maximum side from 1 to 2048 pixels.") }
     let limit = shatter.wait_limit(request)
     if limit == 0 { return shatter.refuse("usage", "Use --timeout with 0.05 to 300 seconds.") }
+    let revision = look_revision(request)
     let input = look_source(request)
     if !shatter.text(input, "error").is_empty() { return input }
     if shatter.flag(request, "dry") { return r#"{"dry":true,"changed":false}"# }
-    try { wait_frames(request, input, mode, size, limit, client, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    let reply = try { wait_frames(request, input, mode, size, limit, client, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    checked_look(revision, input, reply)
 }
 
 priv fn crop_frame(path: str, crop: str) -> str needs { World } {

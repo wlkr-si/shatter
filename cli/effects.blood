@@ -72,8 +72,6 @@ pub fn effects_command(args: Vec<str>, dry: bool) -> str needs { World } {
         return effect_options(args, 3, request, false, true)
     }
     if verb != "apply" && verb != "preview" && verb != "sheet" { return usage("Run shatter describe for effect commands.") }
-    let key = if source == "latest" || shatter.capture_id(source) { "id" } else { "path" }
-    let value = if key == "id" { source.clone() } else { absolute(source) }
-    let req = "{\"ask\":\"effects.$verb\",\"$key\":${shatter.quote(value)},\"dry\":$dry}"
+    let req = with_source("{\"ask\":\"effects.$verb\",\"dry\":$dry}", source)
     effect_options(args, 3, req, true, verb != "sheet")
 }

@@ -33,11 +33,7 @@ pub fn workflow_command(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put(request, "workflow", data)
         }
         "run" if args.len() == 3 => {}
-        "run" if args.len() == 4 => {
-            let target = args[3]
-            if shatter.capture_id(target) || target == "latest" { request = shatter.put_text(request, "id", target) }
-            else { request = shatter.put_text(request, "path", absolute(target)) }
-        }
+        "run" if args.len() == 4 => { request = with_source(request, args[3]) }
         "run" if args.len() == 5 && args[3] == "--file" => { request = shatter.put_text(request, "path", absolute(args[4])) }
         _ => return usage("Use workflow list, show NAME, set|check NAME JSON|FILE, run NAME [ID|FILE], allow NAME --yes or remove NAME."),
     }
@@ -49,10 +45,7 @@ pub fn file_task_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let index: u64 = if copy { 2 } else { 1 }
     if args.len() <= index || (copy && args[1] != "path" && args[1] != "folder") { return usage("Choose a capture ID or file.") }
     let op = if copy { "copy.${args[1]}" } else { args[0].clone() }
-    let target = args[index]
-    let request = "{\"ask\":${shatter.quote(op)},\"dry\":$dry}"
-    if shatter.capture_id(target) || target == "latest" { request = shatter.put_text(request, "id", target) }
-    else { request = shatter.put_text(request, "path", absolute(target)) }
+    let request = with_source("{\"ask\":${shatter.quote(op)},\"dry\":$dry}", args[index])
     if args.len() > index + 1 {
         let flag = args[index + 1]
         if copy && flag == "--pasteboard" && args.len() == index + 3 && !args[index+2].is_empty() { request = shatter.put_text(request, "pasteboard", args[index+2]) }

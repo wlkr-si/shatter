@@ -31,9 +31,9 @@ The command sends one line of JSON with `ask` and receives one line of JSON. `an
 
 Replies that can carry words from a screen, file or server begin with `outside`, added by `core/outside.blood` as the reply leaves the socket. The command prints control and bidirectional characters as `\u` escapes through `visible`.
 
-Agent connections use the calling command's home and run in process. Shatter adds one entry to the agent's user settings, keeps earlier bytes in its private trash, and removes entries it can identify as its own. Run the installed command to connect a real agent. These requests are available through the local CLI.
+Agent connections use the calling command's home and run in process. Shatter adds one entry to the agent's user settings, exchanges the settings file atomically, and retries if the agent saved a newer version. It keeps earlier bytes in its private trash until an exact restore or trash empty. Agent settings stay outside Shatter backups. Run the installed command to connect a real agent. These requests are available through the local CLI.
 
-MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling a wait closes its request socket so the resident stops waiting. A cancelled call sends no MCP reply.
+MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling a wait closes its request socket so the resident stops waiting. A cancelled call sends no MCP reply. Closing stdin cancels outstanding calls.
 
 ## The native door
 

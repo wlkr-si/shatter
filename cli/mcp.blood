@@ -102,18 +102,19 @@ priv fn mcp_dispatch(line: str, calls: std.sync.Channel<McpCall>, active: std.sy
     ""
 }
 
-priv fn mcp_cancelled(active: std.sync.Mutex<Map<str, bool>>, id: str) -> bool {
+priv fn mcp_cancelled(active: std.sync.Mutex<Map<str, bool>>, closed: std.sync.Atomic<bool>, id: str) -> bool {
+    if closed.load(.SeqCst) { return true }
     active.with { pending => pending.lookup(id) ?? true }
 }
 
-priv fn mcp_worker(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>) needs { World } {
+priv fn mcp_worker(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>, closed: std.sync.Atomic<bool>) needs { World } {
     while (try calls.recv()) is .Ok(job) {
-        let reply = if mcp_cancelled(active, job.id) { "" } else {
-            mcp_call(job.id, job.params, { => mcp_cancelled(active, job.id) })
+        let reply = if mcp_cancelled(active, closed, job.id) { "" } else {
+            mcp_call(job.id, job.params, { => mcp_cancelled(active, closed, job.id) })
         }
         writer.with { _ =>
             let cancelled = active.with { mut pending => pending.remove(job.id) ?? true }
-            if !cancelled { std.sys.Stdio.write_out("$reply\n") ?? () }
+            if !cancelled && !closed.load(.SeqCst) { std.sys.Stdio.write_out("$reply\n") ?? () }
         }
     }
 }
@@ -141,12 +142,14 @@ pub fn mcp() -> u8 needs { World } fails { std.sys.IoError } {
     defer { let _ = std.sync.Mutex.into_inner(move active) }
     let writer = std.sync.Mutex.new(0u8)
     defer { let _ = std.sync.Mutex.into_inner(move writer) }
+    let closed = std.sync.Atomic.new(false)
     let env = std.sys.Env.snapshot()
     provide { std.sys.Env.Fixed(move env) } {
         scope {
             let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..MCP_WORKERS { workers.push_linear(fork { mcp_worker(calls, active, writer) }) }
+            for _ in 0..MCP_WORKERS { workers.push_linear(fork { mcp_worker(calls, active, writer, closed) }) }
             let result = try mcp_read(calls, active, writer)
+            closed.store(true, .SeqCst)
             calls.close()
             Vec.drain_with(move workers) { move task => task.join_ok() }
             result?

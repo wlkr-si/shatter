@@ -7,6 +7,10 @@ priv struct ConnectSite {
     populated: bool
     server: bool
     wrap: str = ""
+    entry: std.json.Value = .Null
+    member_at: u64 = 0
+    member_end: u64 = 0
+    comma: Option<u64> = .None
 }
 
 @derive(std.Json)
@@ -14,6 +18,8 @@ priv struct ConnectEdit {
     path: str = ""
     inserted: str = ""
     missing: bool = false
+    backup: str = ""
+    program: str = ""
 }
 
 priv fn config_path(agent: str, user: str) -> str needs { World } {
@@ -118,31 +124,49 @@ priv fn jsonc(text: str) -> str fails { std.Malformed } {
     out.to_str()?
 }
 
+priv fn config_next(plain: str, from: u64) -> u64 {
+    let at = from
+    while at < plain.len() && config_space(plain.byte(at)) { at += 1 }
+    at
+}
+
 priv fn json_site(text: str, agent: str) -> ConnectSite fails { std.json.Bad, std.Malformed } {
     let plain = if agent == "opencode" { jsonc(text)? } else { text.clone() }
     let root = std.json.Cursor.new(plain)
     root.skip_value()?
     if !root.at_end() { fail std.Malformed { at: root.offset() } }
-    let at: u64 = 0
-    while at < plain.len() && config_space(plain.byte(at)) { at += 1 }
+    let at = config_next(plain, 0)
     let depth: u64 = 0
     loop {
         let cursor = std.json.Cursor.new(plain[at..plain.len()])
-        let populated = false
+        let site = ConnectSite { at: at + 1, populated: false, server: false }
         let target = if depth > 0 { "servers" } else if agent == "opencode" { "mcp" } else { "mcpServers" }
         let next: Option<u64> = .None
-        let server = false
+        let after = site.at
         while cursor.next_field()? is .Some(field) {
-            populated = true
-            if field.key_eq("shatter") && depth > 0 {
-                if server { fail std.Malformed { at } }
-                server = true
+            site.populated = true
+            let matches = field.key_eq("shatter") && depth > 0
+            let target_matches = field.key_eq(target)
+            let length = if target_matches { field.value.raw()?.len } else { 0 }
+            if matches {
+                if site.server { fail std.Malformed { at } }
+                site.server = true
+                site.entry = field.value.decode<std.json.Value>()?
             }
-            if field.key_eq(target) {
+            let end = at + cursor.offset()
+            if matches {
+                let before = config_next(plain, after)
+                let comma = plain.byte(before) == ','
+                site.member_at = if comma { config_next(plain, before + 1) } else { before }
+                site.member_end = end
+                let following = config_next(plain, end)
+                site.comma = if plain.byte(following) == ',' { .Some(following) } else if comma { .Some(before) } else { .None }
+            }
+            if target_matches {
                 if next.is_some() { fail std.Malformed { at } }
-                let length = field.value.raw()?.len
-                next = .Some(at + cursor.offset() - length)
+                next = .Some(end - length)
             }
+            after = end
         }
         if depth == 0 || (agent == "opencode" && depth == 1) {
             if next is .Some(start) {
@@ -150,9 +174,9 @@ priv fn json_site(text: str, agent: str) -> ConnectSite fails { std.json.Bad, st
                 depth += 1
                 continue
             }
-            return ConnectSite { at: at + 1, populated, server, wrap: target }
+            site.wrap = target
         }
-        return ConnectSite { at: at + 1, populated, server }
+        return site
     }
 }
 
@@ -165,6 +189,29 @@ priv fn connect_plan(text: str, agent: str) -> ConnectSite fails { std.json.Bad,
         server = servers.get("shatter").is_some()
     }
     ConnectSite { at: text.len(), populated: !text.is_empty(), server }
+}
+
+priv fn parameter_matches(site: ConnectSite, agent: str, program: str) -> bool {
+    if program.is_empty() || !site.entry.is_object() { return false }
+    let entry = site.entry
+    let kind = (entry.get("type") ?? .Null).as_str() ?? ""
+    if agent == "opencode" {
+        let value = entry.get("command") ?? .Null
+        return entry.len() == 2 && kind == "local" && value.encode() == "[${shatter.quote(program)},\"mcp\"]"
+    }
+    let expected = if agent == "claude" { entry.len() == 3 && kind == "stdio" } else { entry.len() == 2 }
+    expected && (entry.get("command") ?? .Null).as_str() == .Some(program.clone()) &&
+        (entry.get("args") ?? .Null).encode() == "[\"mcp\"]"
+}
+
+priv fn remove_member(text: str, site: ConnectSite) -> str {
+    let start = site.member_at
+    let end = site.member_end
+    if site.comma is .Some(comma) {
+        if comma < start { return "${text[0..comma]}${text[comma + 1..start]}${text[end..text.len()]}" }
+        return "${text[0..start]}${text[end..comma]}${text[comma + 1..text.len()]}"
+    }
+    "${text[0..start]}${text[end..text.len()]}"
 }
 
 priv fn connect_insert(site: ConnectSite, agent: str, exe: str) -> str {
@@ -205,32 +252,119 @@ priv fn connect_private() needs { World } fails { std.sys.IoError } {
     }
 }
 
+priv enum ConnectPublish { Done, Retry, Recover { path: str } }
+
+pub fn connect_backup_name(name: str) -> bool {
+    let stem = "connect-"
+    if !name.starts_with(stem) { return false }
+    let parts = name.split("-")
+    if parts.len() != 4 { return false }
+    for agent in AGENTS {
+        if parts[1] == agent {
+            return (std.num.parse_u64(parts[2]) ?? 0) > 0 && (std.num.parse_u64(parts[3]) ?? 0) > 0
+        }
+    }
+    false
+}
+
+priv fn connect_write(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 384)?
+    defer { std.sys.Fs.close_quiet(move fd) }
+    errdefer { std.sys.Fs.remove(path) ?? () }
+    std.sys.Fs.write_all(fd, text)?
+    std.sys.set_file_mode(fd, mode)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn connect_matches(path: str, expected: std.sys.Stat, text: str) -> bool needs { std.sys.Fs } {
+    let .Ok(current) = try std.sys.Fs.lstat(path) else { return false }
+    let read: Option<str> = try connect_read(path)
+    current.file_id() == expected.file_id() && current.mode == expected.mode &&
+        current.len == expected.len && current.modified == expected.modified &&
+        read == .Some(text.clone())
+}
+
+priv fn publish_connect(path: str, prior: Option<std.sys.Stat>, original: str, next: str, remove: bool) -> ConnectPublish needs { World } fails { std.sys.IoError } {
+    let parent = std.path.parent(path) ?? ""
+    let folder = "$parent/.shatter-connect-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    std.sys.Fs.create_dir_mode(folder, 448)?
+    let stage = "$folder/settings"
+    let clean = true
+    defer {
+        if clean {
+            std.sys.Fs.remove(stage) ?? ()
+            std.sys.Fs.remove(folder) ?? ()
+        }
+    }
+    if prior is .Some(before) {
+        if !connect_matches(path, before, original) { return .Retry }
+        if remove {
+            std.sys.Fs.rename(path, stage)?
+            if connect_matches(stage, before, original) { return .Done }
+            if (try std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(path))).is_ok() { return .Retry }
+        } else {
+            connect_write(stage, next, (before.mode & 511).to_u32())?
+            let prepared = std.sys.Fs.lstat(stage)?
+            try { std.sys.Fs.exchange(stage, path)? } catch {
+                std.sys.IoError { kind, path: where } => {
+                    if kind is .NotFound { return .Retry }
+                    fail std.sys.IoError { kind, path: where }
+                },
+            }
+            if connect_matches(stage, before, original) { return .Done }
+            if connect_matches(path, prepared, next) && (try std.sys.Fs.exchange(stage, path)).is_ok() {
+                if connect_matches(stage, prepared, next) { return .Retry }
+            }
+        }
+        clean = false
+        return .Recover { path: stage.clone() }
+    }
+    connect_write(stage, next, 384)?
+    try { std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(path))? } catch {
+        std.sys.IoError { kind, path: where } => {
+            if kind is .Exists { return .Retry }
+            fail std.sys.IoError { kind, path: where }
+        },
+    }
+    .Done
+}
+
 priv fn connect_change(agent: str, path: str, action: str, dry: bool) -> str needs { World } fails { std.sys.IoError, std.Malformed, std.json.Bad, toml.Error } {
     if !parent_ready(path, false)? { return shatter.refuse("permission", "Use real directories for the agent settings.") }
     let marker = "${home()}/run/connect-$agent.json"
     let info = connect_stat(path)?
     let empty = if agent == "codex" { "" } else { "{}" }
+    if info is .Some(file) {
+        if file.kind is .Symlink {
+            return shatter.refuse("permission", "The agent settings at $path are a symbolic link. Put the Shatter entry in the target file yourself.")
+        }
+        if !(file.kind is .File) {
+            return shatter.refuse("permission", "The agent settings at $path must be a regular file.")
+        }
+    }
     let original = if info.is_none() { empty.clone() } else { connect_read(path)? }
     let site = connect_plan(original, agent)?
     let saved = if connect_stat(marker)?.is_some() { connect_read(marker)? } else { "" }
     let edit = std.json.decode<ConnectEdit>(saved) ?? ConnectEdit {}
     let start = if edit.path == path && !edit.inserted.is_empty() { original.find(edit.inserted) ?? original.len() } else { original.len() }
-    let owned = site.server && start < original.len()
+    let pasted = start < original.len()
+    let owned = site.server && edit.path == path && (pasted || parameter_matches(site, agent, edit.program))
     let status = if owned { "connected" } else if site.server { "conflict" } else { "disconnected" }
     if action == "connect.status" { return connect_reply(agent, path, status, false, dry, "") }
     if site.server && !owned { return shatter.refuse("conflict", "This agent has a Shatter entry that this copy did not add or that has been edited.") }
     let add = action == "connect.add"
     if add == site.server { return connect_reply(agent, path, status, false, dry, "") }
-    let inserted = if add { connect_insert(site, agent, std.sys.Fs.resolve(std.sys.Process.self_path()?)?) } else { "" }
+    let program = if add { std.sys.Fs.resolve(std.sys.Process.self_path()?)? } else { "" }
+    let inserted = if add { connect_insert(site, agent, program) } else { "" }
     let next = if add {
         "${original[0..site.at]}$inserted${original[site.at..original.len()]}"
-    } else {
+    } else if pasted {
         let end = start + edit.inserted.len()
         if (try original.find_from(edit.inserted, end)).is_ok() {
             return shatter.refuse("conflict", "The Shatter entry is ambiguous. Review the agent settings before removing it.")
         }
         "${original[0..start]}${original[end..original.len()]}"
-    }
+    } else { remove_member(original, site) }
     let checked = connect_plan(next, agent) catch {
         std.json.Bad { .. } => return shatter.refuse("conflict", "Changing Shatter would also affect other agent settings."),
         std.Malformed { .. } => return shatter.refuse("conflict", "Changing Shatter would also affect other agent settings."),
@@ -242,27 +376,57 @@ priv fn connect_change(agent: str, path: str, action: str, dry: bool) -> str nee
     let lock = state_lock()?
     defer { std.sys.Fs.close_quiet(move lock) }
     if !parent_ready(path, add)? || connect_stat(path)? != info {
-        return shatter.refuse("conflict", "The agent settings changed during this command. Try again.")
+        return "retry"
     }
-    let recovery = if info.is_some() { "${home()}/trash/connect-$agent-${std.sys.Clock.now()}-${std.sys.Process.pid()}" } else { "" }
-    if !recovery.is_empty() { std.sys.Fs.write(recovery, std.bytes.of_str(original))? }
+    let folder = "${home()}/trash"
+    let name = if add && info.is_some() { "connect-$agent-${std.sys.Clock.now()}-${std.sys.Process.pid()}" } else { "" }
+    let recovery = if name.is_empty() { "" } else { "$folder/$name" }
+    let previous = if edit.backup.starts_with("connect-$agent-") && connect_backup_name(edit.backup) { "$folder/${edit.backup}" } else { "" }
     if add {
-        let change = ConnectEdit { path: path.clone(), inserted, missing: info.is_none() }
-        std.sys.Fs.write(marker, std.bytes.of_str(std.json.encode(change)))?
+        if !recovery.is_empty() { connect_write(recovery, original, 384)? }
+        let change = ConnectEdit { path: path.clone(), inserted, missing: info.is_none(), backup: name, program }
+        let file = std.sys.AtomicFile.create(marker, 384)?
+        try { std.sys.AtomicFile.write_all(file, std.json.encode(change))? } catch {
+            std.sys.IoError { kind, path: where } => {
+                std.sys.AtomicFile.abort(move file)
+                fail std.sys.IoError { kind, path: where }
+            },
+        }
+        std.sys.AtomicFile.commit_with(move file, .Some(.Stable))?
     }
-    if !parent_ready(path, false)? || connect_stat(path)? != info {
-        return shatter.refuse("conflict", "The agent settings changed during this command. Try again.")
+    let remove = !add && edit.missing && next == empty
+    let done = publish_connect(path, info, original, next, remove)?
+    match done {
+        .Retry => {
+            if !recovery.is_empty() { std.sys.Fs.remove(recovery)? }
+            return "retry"
+        },
+        .Recover { path: staged } => {
+            return shatter.put_text(shatter.refuse("conflict", "The agent saved settings during this command. Check the preserved copy before trying again."), "recovery", staged)
+        },
+        .Done => {},
     }
-    if !add && edit.missing && next == empty { std.sys.Fs.remove(path)? }
-    else { std.sys.Fs.write(path, std.bytes.of_str(next))? }
-    connect_reply(agent, path, if add { "connected" } else { "disconnected" }, true, false, recovery)
+    let retained = recovery.clone()
+    if !add && !previous.is_empty() && (connect_stat(previous)?.is_some()) {
+        let before: Option<str> = try connect_read(previous)
+        let after: Option<str> = try connect_read(path)
+        let matches = before == .Some(next.clone()) && after == .Some(next)
+        if matches { std.sys.Fs.remove(previous)? }
+        else { retained = previous.clone() }
+    }
+    connect_reply(agent, path, if add { "connected" } else { "disconnected" }, true, false, retained)
 }
 
 priv fn connect_one(agent: str, action: str, dry: bool) -> str needs { World } {
     let user = std.sys.Env.var_non_empty("HOME") ?? ""
     if !user.starts_with("/") || user == "/" { return shatter.refuse("usage", "Set HOME to an absolute home directory.") }
     try {
-        connect_change(agent, config_path(agent, user), action, dry)?
+        let path = config_path(agent, user)
+        for _ in 0..3u64 {
+            let reply = connect_change(agent, path, action, dry)?
+            if reply != "retry" { return reply }
+        }
+        shatter.refuse("conflict", "The agent settings kept changing. Quit that agent and retry.")
     } catch {
         std.json.Bad { .. } => shatter.refuse("refused", "Check the agent settings format before connecting Shatter."),
         std.Malformed { .. } => shatter.refuse("refused", "Check the agent settings format before connecting Shatter."),

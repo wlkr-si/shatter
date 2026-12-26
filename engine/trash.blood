@@ -14,6 +14,10 @@ priv fn purge_candidates(folder: str, days: u64) -> Vec<str> needs { World } fai
             let .Ok(capture) = try std.json.decode<shatter.Capture>(meta) else { continue }
             if capture.id == name { names.push(name.clone()) }
         }
+        if info.kind is .File && connect_backup_name(name) {
+            names.push(name.clone())
+            continue
+        }
         if (info.kind is .Dir && backup_trash_name(name)) || (info.kind is .File && backup_trash_workflow(name)) {
             names.push(name.clone())
             continue
@@ -44,7 +48,7 @@ priv fn purge(request: str) -> str needs { World } fails { std.sys.IoError } {
                     std.sys.Fs.remove_tree(path)?
                     ""
                 } else if backup_trash_name(name) { purge_backup(path)? }
-                else if backup_trash_workflow(name) {
+                else if backup_trash_workflow(name) || connect_backup_name(name) {
                     std.sys.Fs.remove(path)?
                     ""
                 } else {

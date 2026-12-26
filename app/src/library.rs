@@ -26,17 +26,34 @@ impl Window {
             json!({"ask":"history.search","query":query,"limit":(limit+1).min(1000)})
         };
         self.run(
-            move || ask(request),
-            move |s, answer| {
+            move || {
+                let answer = ask(request)?;
+                let root = line::home().join("captures");
+                Ok(rows(&answer, "captures")
+                    .into_iter()
+                    .map(|entry| {
+                        let dir = root.join(field(&entry, "id"));
+                        let render = dir.join("render.png");
+                        let path = field(&entry, "thumb");
+                        let file = if render.is_file() {
+                            render
+                        } else if path.is_empty() {
+                            dir.join("thumb.jpg")
+                        } else {
+                            path.into()
+                        };
+                        (entry, file)
+                    })
+                    .collect::<Vec<_>>())
+            },
+            move |s, entries| {
                 if s.library.query.text != query || s.library.limit != limit {
                     return;
                 }
-                s.library.entries = rows(&answer, "captures")
+                s.library.entries.clear();
+                s.library.entries = entries
                     .into_iter()
-                    .map(|entry| {
-                        let path = field(&entry, "thumb");
-                        let file =
-                            if path.is_empty() { line::home().join("captures").join(field(&entry, "id")).join("thumb.jpg") } else { path.into() };
+                    .map(|(entry, file)| {
                         let image = s.cache.as_ref().map(|cache| cache.file_scaled(file, 320., 2.));
                         (entry, image)
                     })

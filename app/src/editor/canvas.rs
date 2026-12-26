@@ -237,7 +237,7 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
     let mut mat = el().key("canvas").role("image").label(format!("{} canvas", e.name)).size(w, h).fill(k.mat).clip_rounded(4.);
     if let Some(image) = &e.image {
         mat = mat
-            .child(el().key("render").absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).pixels(image.pixels()))
+            .child(el().key("render").absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).pixels(image))
             .child(canvas(overlay(e, frame, k)).absolute(0., 0.).size(w, h).a11y_hidden())
             .on_drag(move |s: &mut Window, d, tx| gesture(s, d, tx, frame));
     }

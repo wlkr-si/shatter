@@ -68,7 +68,7 @@ impl Window {
             _ => match serde_json::from_str(&item.edit.text) {
                 Ok(val) => val,
                 Err(_) => {
-                    self.notice = format!("Invalid {} for {}.", item.kind, item.title);
+                    self.fail(format!("Invalid {} for {}.", item.kind, item.title));
                     return;
                 }
             },

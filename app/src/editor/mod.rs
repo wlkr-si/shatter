@@ -5,7 +5,7 @@ use super::*;
 use geometry::*;
 use icons::*;
 use line::{ask, field, rows};
-use rune::{Icon, Image};
+use rune::{Icon, Pixels};
 use ui::{control, glyph};
 
 const TOOLS: [(&str, &str, char, &Icon); 21] = [
@@ -42,7 +42,7 @@ pub struct Editor {
     id: String,
     name: String,
     doc: Value,
-    image: Option<Image>,
+    image: Option<Pixels>,
     size: Point,
     selected: String,
     tool: &'static str,
@@ -148,18 +148,24 @@ impl Window {
                 } else {
                     ask(action)?
                 };
-                let picture = ask(json!({"ask":"render","id":result["id"]}))?;
-                let bytes = std::fs::read(field(&picture, "path")).map_err(|_| "Could not open the render.")?;
-                Ok((result, picture, bytes))
+                let path = if result["changed"] == true && field(&result, "path").ends_with("/render.png") {
+                    field(&result, "path").to_owned()
+                } else {
+                    field(&ask(json!({"ask":"render","id":result["id"]}))?, "path").to_owned()
+                };
+                let bytes = std::fs::read(path).map_err(|_| "Could not open the render.")?;
+                let (w, h, pixels) = rune::image::png_rgba_bytes_srgb(&bytes).ok_or("Could not decode the render.")?;
+                Ok((result, Pixels::from_rgba(w, h, pixels)))
             },
-            move |s, (reply, picture, bytes)| {
+            move |s, (reply, picture)| {
                 let e = &mut s.editor;
                 if e.id != id {
                     return;
                 }
                 e.doc = reply["edit"].clone();
-                e.size = [n(&picture, "w"), n(&picture, "h")];
-                e.image = s.cache.as_ref().map(|cache| cache.load(bytes));
+                let (w, h) = picture.size();
+                e.size = [w as f32, h as f32];
+                e.image = Some(picture);
                 e.undo = n(&reply, "undo") > 0.;
                 e.redo = n(&reply, "redo") > 0.;
                 e.words.clear();
@@ -220,7 +226,7 @@ impl Window {
         let Some(input) = &self.editor.input else { return };
         let value = input.edit.text.trim().to_owned();
         if value.is_empty() {
-            self.notice = "Enter a value.".into();
+            self.fail("Enter a value.".into());
             return;
         }
         tx.blur();

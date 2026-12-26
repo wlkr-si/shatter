@@ -9,6 +9,7 @@ pub struct Look {
     pub soft: Color,
     pub line: Color,
     pub focus: Color,
+    pub danger: Color,
 }
 impl Look {
     pub fn new(dark: bool) -> Self {
@@ -19,6 +20,7 @@ impl Look {
             ink: shade("#010101", "#f7f7f7"),
             soft: shade("#696969", "#a0a0a0"),
             line: shade("#ebebeb", "#262626"),
+            danger: shade("#b42318", "#ff938a"),
             focus: shade("#087d3d", "#33f282"),
         }
     }

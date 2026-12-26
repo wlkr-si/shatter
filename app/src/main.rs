@@ -22,6 +22,7 @@ type Reply<T> = Result<T, String>;
 struct Window {
     page: &'static str,
     notice: String,
+    error: bool,
     library: library::Library,
     editor: editor::Editor,
     settings: settings::Settings,
@@ -49,6 +50,7 @@ impl Window {
             editor: editor::Editor::default(),
             page: "Library",
             notice: String::new(),
+            error: false,
             library: library::Library::new(),
             settings: settings::Settings::default(),
             uploaders: uploaders::Uploaders::new(),
@@ -59,14 +61,20 @@ impl Window {
         }
     }
 
+    fn fail(&mut self, why: String) {
+        self.error = true;
+        self.notice = why;
+    }
+
     fn run<T: Send + 'static>(&mut self, work: impl FnOnce() -> Reply<T> + Send + 'static, then: impl FnOnce(&mut Self, T) + Send + 'static) {
         self.pending += 1;
         self.notice.clear();
+        self.error = false;
         let done = move |s: &mut Self, result: Reply<T>| {
             s.pending -= 1;
             match result {
                 Ok(data) => then(s, data),
-                Err(message) => s.notice = message,
+                Err(message) => s.fail(message),
             }
         };
         if let Some((handle, send)) = &self.worker {
@@ -83,6 +91,7 @@ impl Window {
     fn go(&mut self, page: &'static str) {
         self.page = page;
         self.notice.clear();
+        self.error = false;
         match page {
             "Editor" => self.open_editor(),
             "Library" => self.search(),
@@ -154,7 +163,14 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(label(&s.notice, k.ink, 13., 500.).wrap().min_w(0.).role("status"))
+                .child(
+                    label(&s.notice, if s.error { k.danger } else { k.ink }, 13., 500.)
+                        .truncate()
+                        .min_w(0.)
+                        .role("status")
+                        .help(s.notice.clone())
+                        .key(if s.error { "error" } else { "notice" }),
+                )
                 .child(button(k, "dismiss", "Dismiss", false, |s, _| s.notice.clear())),
         );
     }

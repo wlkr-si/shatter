@@ -12,11 +12,14 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
             input = shatter.put_text(input, "path", picture_source(args[i]))
             i += 1
         }
-        "clipboard.write" => {
-            if i < args.len() && !args[i].starts_with("--") {
-                input = shatter.put_text(input, "path", picture_source(args[i]))
+        "clipboard.write" | "clipboard.drag" => {
+            let paths: Vec<str> = []
+            while i < args.len() && !args[i].starts_with("--") {
+                paths.push(picture_source(args[i]))
                 i += 1
             }
+            if paths.len() == 1 { input = shatter.put_text(input, "path", paths[0]) }
+            if paths.len() > 1 { input = shatter.put(input, "paths", std.json.encode(paths)) }
         }
         "clipboard.read" => {}
         _ => return usage("Choose image info, convert or thumb, or clipboard read or write."),

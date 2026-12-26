@@ -30,7 +30,6 @@ BOOL ShatterPublish(int from, const char *source, int to, const char *name);
 BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWritingOptions mode, ShatterError error);
 BOOL ShatterWriteImageForRequest(NSData *data, NSString *path, NSDataWritingOptions mode, NSDictionary *input, ShatterError error);
 NSPasteboard *ShatterBoard(NSDictionary *input);
-NSDictionary *ShatterWriteBoard(NSDictionary *input, NSData *png, BOOL clear, ShatterError error);
 NSDictionary *ShatterBoardAccess(BOOL read, ShatterError error, NSDictionary *(^work)(ShatterError));
 BOOL ShatterPrivateBoard(NSPasteboard *board, NSArray<NSPasteboardItem *> *items);
 BOOL ShatterRGBA(CGImageRef image, CGColorSpaceRef space, void *pixels, size_t stride);

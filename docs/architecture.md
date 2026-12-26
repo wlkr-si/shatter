@@ -89,6 +89,8 @@ An effects or resize batch stops between pictures when the caller disconnects. A
 
 The resident serializes AppKit pasteboard access. A preview or read that exceeds 750 ms returns `timeout`. The worker keeps the slot until the provider finishes. Other reads wait up to 750 ms before reporting `busy`. When both queues have waiters, readers and writers take turns. A copy or confirmed clear waits up to 150 ms for the slot, then uses a write-only child of this executable. The child checks its parent and both pipes. It receives at most 64 MiB of finished data and uses the change count for conditional writes. The child takes a change count before reading its pipe and checks that count and its 1.5-second deadline immediately before clearing. The parent stops it after two seconds. File cache changes stay with the resident and the writer lock covers both paths. Retraction checks the declared types and current change number in the resident. A blocked retraction reports `retracted:false`.
 
+Copy prepares up to 128 finished files in order in a private folder under the Mac’s temporary directory. A confirmed replacement on the same pasteboard releases earlier copies. For a selection, refreshing a covered picture keeps the other files as they were copied, even if a cover has since been removed. The writer offers the file URL for every item and includes PNG, TIFF, GIF or MP4 bytes within its 64 MiB budget. Pictures retain all pixels and carry the capture scale in their resolution. Unedited GIFs keep their frames. An edited GIF uses the flattened still. `clipboard drag ID...` prepares files without using a pasteboard. A later drag sweeps drops older than a day. Use `--pasteboard NAME` to rehearse a file drop on a private board.
+
 A failed copy leaves the capture in the library with its ID, `copied:false`, `copy_failed:true` and the error. With previews enabled the corner says “Not copied” and offers Copy. Use `toast show ID --failed-copy --out FILE` to inspect it. An interrupted writer with no reply instead returns `unconfirmed:true` and `copied:null`. The preview says “Copy unconfirmed”. Its file stays available until the next confirmed copy to this pasteboard. A confirmed retry dismisses just that preview. Another failure restarts its timer.
 
 Clipboard format lists carry a change number and leave payloads unread. Read one item and format for a bounded preview. Clipboard clear requires that same change number unless it is a dry run. Concealed and transient boards return no preview or formats. The Clipboard window asks for the change number and available formats. Only when AppKit reports Always Allow may a changed board trigger an automatic preview of the selected format or the first available one. Otherwise choose a format to read its contents. It checks for changes only in the focused window and drops the preview on blur or close. The preview is private in the inspector. Window pictures refuse the live Clipboard page. An offscreen helper uses a private pasteboard. Pass `shot --pasteboard NAME` to drive a named fixture. The Clipboard window confirms a clear against the change number it showed. Shatter logs the operation name and result code only.
@@ -126,8 +128,8 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `bench.m` | `bench.sample` |
 | `history.m` | `history.changes` |
 | `capture.m` | `screen.desktop` `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
-| `image.m` | `image.info` `image.formats` `image.options` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.write` `name.offset` `name.folder` `archive.stage` |
-| `clipboard.m` | `clipboard.reserve` `clipboard.retract` `clipboard.view` `clipboard.clear`, shared pasteboard access and isolated writer |
+| `image.m` | `image.info` `image.formats` `image.options` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.picture` `name.offset` `name.folder` `archive.stage` |
+| `clipboard.m` | `clipboard.write` `clipboard.folder` `clipboard.reuse` `clipboard.reserve` `clipboard.retract` `clipboard.view` `clipboard.clear`, shared pasteboard access and isolated writer |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `file.metadata.links` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` `render.measure` |
@@ -189,8 +191,7 @@ captures/20261225-213012-4f2a/
 workflows/  uploaders/  effects/  stickers/  trash/
 run/shatter.sock  run/window.sock  run/shatter.log
 run/saved/       pending saved picture updates, replayed on startup
-run/clipboard/   current clean PNG for each clipboard used by Shatter
-run/clipboard.json   which capture each clipboard holds, so an edit can refresh it
+run/clipboard.json   which captures each clipboard holds, so an edit can refresh it
 ```
 
 Picture and video edits stage the document, undo history and new render together in the outbox. Under the state lock the writer compares the original document and undo history, links the unchanged files into the staged folder and atomically swaps the two folders. A pending saved update can match the revision on either side of an interrupted swap. Startup removes the leftover outbox folder.

@@ -1234,26 +1234,68 @@ static NSDictionary *Convert(NSDictionary *input, BOOL thumb, ShatterError error
   return result;
 }
 
-static ShatterOp const Copy = ^NSDictionary *(NSDictionary *input, ShatterError error) {
-  NSString *text = input[@"text"];
-  NSString *path = InputPath(input);
-  NSData *data = nil;
-  if (!text) {
-    CGImageSourceRef source = ShatterOpenPicture(path, NULL, error);
-    if (!source) return nil;
-    CGImageRef pixels = Decode(source, 0, error);
-    CFRelease(source);
-    if (!pixels) return nil;
-    CGImageRef clean = Normalize(pixels, CGImageGetWidth(pixels), CGImageGetHeight(pixels), NO, NO, error);
-    if (clean) {
-      data = EncodePicture(clean, @{@"format": @"png"}, 1, error);
-      CGImageRelease(clean);
+static NSData *ClipboardGIF(NSData *data) {
+  const uint8_t *p = data.bytes;
+  NSUInteger n = data.length;
+  if (n < 14) return nil;
+  NSUInteger pos = 13 + ((p[10] & 128) ? 6 << (p[10] & 7) : 0);
+  if (pos >= n) return nil;
+  NSMutableData *out = [NSMutableData dataWithBytes:p length:pos];
+  while (pos < n) {
+    NSUInteger start = pos;
+    uint8_t tag = p[pos++];
+    if (tag == 0x3b) {
+      [out appendBytes:p + start length:1];
+      return out;
     }
-    CGImageRelease(pixels);
-    if (!data) return nil;
+    if (tag == 0x2c) {
+      if (n - pos < 10) return nil;
+      pos += 10 + ((p[pos+8] & 128) ? 6 << (p[pos+8] & 7) : 0);
+    } else if (tag == 0x21) pos++;
+    else return nil;
+    while (pos < n && p[pos]) pos += p[pos] + 1;
+    if (pos >= n) return nil;
+    NSUInteger size = ++pos - start;
+    if (tag == 0x2c || (size == 8 && p[start+1] == 0xf9 && p[start+2] == 4) ||
+        (size == 19 && !memcmp(p+start+1, "\xff\x0bNETSCAPE2.0\x03\x01", 15)))
+      [out appendBytes:p + start length:size];
   }
-  return ShatterWriteBoard(input, data, NO, error);
-};
+  return nil;
+}
+
+static NSDictionary *ClipboardPicture(NSDictionary *input, ShatterError error) {
+  NSData *original = nil;
+  CGImageSourceRef source = ShatterOpenPicture(InputPath(input), &original, error);
+  if (!source) return nil;
+  BOOL animated = CGImageSourceGetCount(source) > 1 && [(__bridge NSString *)CGImageSourceGetType(source) isEqual:UTTypeGIF.identifier];
+  NSData *data = nil;
+  if (animated) {
+    data = ClipboardGIF(original);
+    if (!data) ShatterFail(error, @"refused", @"Choose a complete GIF.");
+  } else {
+    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    double scale = [input[@"scale"] doubleValue];
+    if (!scale && [info[@"DPIWidth"] doubleValue] == [info[@"DPIHeight"] doubleValue])
+      scale = round([info[@"DPIWidth"] doubleValue] / 72);
+    NSNumber *dpi = @(72 * (scale >= 1 && scale <= 4 ? scale : 1));
+    CGImageRef pixels = Decode(source, 0, error);
+    if (pixels) {
+      CGImageRef clean = Normalize(pixels, CGImageGetWidth(pixels), CGImageGetHeight(pixels), NO,
+                                   ShatterDisplayP3(CGImageGetColorSpace(pixels)), error);
+      CGImageRelease(pixels);
+      if (clean) {
+        data = ImageIOStill(clean, UTTypePNG.identifier, @{@"DPIWidth":dpi, @"DPIHeight":dpi});
+        CGImageRelease(clean);
+        if (!data) ShatterFail(error, @"failed", @"Could not encode the clipboard picture.");
+      }
+    }
+  }
+  CFRelease(source);
+  if (!data) return nil;
+  NSString *path = [input[@"out"] stringByAppendingPathExtension:animated ? @"gif" : @"png"];
+  if (!ShatterWriteImageForRequest(data, path, NSDataWritingWithoutOverwriting, input, error)) return nil;
+  return @{@"path":path};
+}
 
 static NSDictionary *ReadClipboard(NSDictionary *input, ShatterError error) {
   NSPasteboard *board = ShatterBoard(input);
@@ -1714,5 +1756,5 @@ void ShatterOpenImage(void) {
     answer[@"kind"] = @"image";
     return answer;
   });
-  ShatterRegister(@"clipboard.write", Copy);
+  ShatterRegister(@"clipboard.picture", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardPicture(input, error); });
 }

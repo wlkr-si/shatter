@@ -172,14 +172,92 @@ static BOOL SetClipboardText(NSPasteboardItem *item, NSString *text) {
   return YES;
 }
 
+static NSURL *TransferRoot(NSDictionary *input, BOOL drag) {
+  NSString *home = NSProcessInfo.processInfo.environment[@"SHATTER_HOME"] ?: @"";
+  NSString *key = [NSString stringWithFormat:@"%@/%@", home, drag ? @"drag" : BoardName(input)];
+  return ClipboardFolder([NSTemporaryDirectory() stringByAppendingPathComponent:drag ? @"Drops" : @"Copies"], key);
+}
+
+static void SweepTransfers(NSURL *root, NSURL *keep, BOOL drag) {
+  NSFileManager *files = NSFileManager.defaultManager;
+  for (NSURL *old in [files contentsOfDirectoryAtURL:root includingPropertiesForKeys:nil options:0 error:nil]) {
+    if ([old.lastPathComponent isEqual:keep.lastPathComponent] || ![[NSUUID alloc] initWithUUIDString:old.lastPathComponent]) continue;
+    struct stat info;
+    if (lstat(old.fileSystemRepresentation, &info) || !S_ISDIR(info.st_mode) || info.st_uid != getuid()) continue;
+    if ((drag || ![files fileExistsAtPath:[old.path stringByAppendingPathComponent:@".published"]]) &&
+        time(NULL) - info.st_mtime < 86400) continue;
+    [files removeItemAtURL:old error:nil];
+  }
+}
+
+static NSDictionary *TransferFolder(NSDictionary *input, ShatterError error) {
+  BOOL drag = [input[@"drag"] boolValue];
+  NSURL *root = TransferRoot(input, drag);
+  if (drag) SweepTransfers(root, nil, YES);
+  NSURL *folder = [root URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+  if (![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil])
+    return ShatterFail(error, @"failed", @"Could not prepare a private folder for the files.");
+  return @{@"folder":folder.path};
+}
+
+static NSDictionary *FileRepresentation(NSString *path, NSUInteger *remaining, ShatterError error) {
+  NSURL *url = [NSURL fileURLWithPath:path isDirectory:NO];
+  struct stat info;
+  if (lstat(url.fileSystemRepresentation, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0)
+    return ShatterFail(error, @"failed", @"The finished file is missing.");
+  NSString *ext = url.pathExtension;
+  NSMutableDictionary *item = [@{@"url":url.absoluteString} mutableCopy];
+  if ((uint64_t)info.st_size <= *remaining) {
+    NSData *bytes = ShatterReadMedia(path, 64, error);
+    if (!bytes) return nil;
+    if (bytes.length > *remaining) return ShatterFail(error, @"conflict", @"The finished file changed.");
+    *remaining -= bytes.length;
+    if ([ext isEqual:@"png"]) {
+      item[NSPasteboardTypePNG] = bytes;
+      CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)bytes, NULL);
+      NSDictionary *props = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
+      if (source && [props[@"PixelWidth"] doubleValue] * [props[@"PixelHeight"] doubleValue] * 4 <= *remaining) {
+        NSMutableData *tiff = [NSMutableData data];
+        CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)tiff, (__bridge CFStringRef)NSPasteboardTypeTIFF, 1, NULL);
+        if (dest) {
+          CGImageDestinationAddImageFromSource(dest, source, 0, (__bridge CFDictionaryRef)@{@"{TIFF}":@{@"Compression":@5}});
+          if (CGImageDestinationFinalize(dest) && tiff.length <= *remaining) {
+            item[NSPasteboardTypeTIFF] = tiff;
+            *remaining -= tiff.length;
+          }
+          CFRelease(dest);
+        }
+      }
+      if (source) CFRelease(source);
+    } else if ([ext isEqual:@"gif"]) item[UTTypeGIF.identifier] = bytes;
+    else if ([ext isEqual:@"mp4"]) item[UTTypeMPEG4Movie.identifier] = bytes;
+  }
+  return item;
+}
+
+static NSPasteboardItem *FileItem(NSDictionary *file) {
+  NSPasteboardItem *item = [NSPasteboardItem new];
+  for (NSString *type in @[NSPasteboardTypePNG, NSPasteboardTypeTIFF, UTTypeGIF.identifier, UTTypeMPEG4Movie.identifier]) {
+    if (file[type] && ![item setData:file[type] forType:type]) return nil;
+  }
+  if (file[@"drag"] && ![item setString:file[@"url"] forType:NSPasteboardTypeURL]) return nil;
+  return [item setString:file[@"url"] forType:NSPasteboardTypeFileURL] ? item : nil;
+}
+
 static NSDictionary *PublishClipboard(NSDictionary *plan, NSNumber *initial, ShatterError error) {
   NSPasteboard *board = NamedBoard(plan[@"pasteboard"]);
   BOOL clear = [plan[@"clear"] boolValue];
-  NSPasteboardItem *item = [NSPasteboardItem new];
-  NSData *png = plan[@"png"];
-  BOOL ready = clear || (png ? [item setData:png forType:NSPasteboardTypePNG] : SetClipboardText(item, plan[@"text"]));
-  if (!ready || (plan[@"url"] && ![item setString:plan[@"url"] forType:NSPasteboardTypeFileURL]))
-    return ShatterFail(error, @"failed", @"Could not prepare the clipboard item.");
+  NSMutableArray *items = [NSMutableArray array];
+  for (NSDictionary *file in plan[@"items"]) {
+    NSPasteboardItem *item = FileItem(file);
+    if (!item) return ShatterFail(error, @"failed", @"Could not prepare the clipboard item.");
+    [items addObject:item];
+  }
+  if (plan[@"text"]) {
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    if (!SetClipboardText(item, plan[@"text"])) return ShatterFail(error, @"failed", @"Could not prepare the clipboard text.");
+    [items addObject:item];
+  }
   NSInteger current = board.changeCount;
   if (initial && clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) >= [plan[@"deadline"] unsignedLongLongValue])
     return ShatterFail(error, @"timeout", @"The clipboard writer expired before copying.");
@@ -189,10 +267,10 @@ static NSDictionary *PublishClipboard(NSDictionary *plan, NSNumber *initial, Sha
   NSInteger change = [board clearContents];
   if (clear) return @{@"changed":@YES, @"change":@(change)};
   NSString *marker = plan[@"prediction_marker"];
-  if (marker && ![item setString:@"1" forType:PredictionType(marker, change)])
+  if (marker && ![items.firstObject setString:@"1" forType:PredictionType(marker, change)])
     return ShatterFail(error, @"failed", @"Could not mark the predicted link.");
-  if (![board writeObjects:@[item]]) return ShatterFail(error, @"busy", @"The clipboard changed. Try copying again.");
-  return @{@"changed":@YES, @"kind":png ? @"image" : @"text", @"change":@(change)};
+  if (![board writeObjects:items]) return ShatterFail(error, @"busy", @"The clipboard changed. Try copying again.");
+  return @{@"changed":@YES, @"kind":plan[@"kind"], @"count":@(items.count), @"change":@(change)};
 }
 
 static const NSUInteger BoardLimit = 64 * 1024 * 1024;
@@ -273,48 +351,49 @@ static NSDictionary *IsolatedWrite(NSMutableDictionary *plan, ShatterError error
   return reply;
 }
 
-static NSDictionary *CommitClipboard(NSMutableDictionary *plan, NSString *root, ShatterError error) {
-  NSData *png = plan[@"png"];
-  NSURL *folder = root.length ? ClipboardFolder(root, plan[@"pasteboard"]) : nil;
-  NSFileManager *files = NSFileManager.defaultManager;
-  NSURL *file = nil;
-  if (folder && png) {
-    NSError *cause = nil;
-    if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:&cause])
-      { *error = cause; return nil; }
-    NSString *name = [NSString stringWithFormat:@"Shatter-%@.png", NSUUID.UUID.UUIDString];
-    file = [folder URLByAppendingPathComponent:name isDirectory:NO];
-    if (![png writeToURL:file options:NSDataWritingAtomic error:&cause]) { *error = cause; return nil; }
-    plan[@"url"] = file.absoluteString;
-  }
+static NSMutableDictionary *copies;
+
+static NSDictionary *ReuseFile(NSDictionary *input, ShatterError error) {
+  NSDictionary *previous;
+  @synchronized (BoardGate()) { previous = copies[BoardName(input)]; }
+  NSUInteger at = [input[@"index"] unsignedIntegerValue];
+  if (![previous[@"change"] isEqual:input[@"if_change"]] || at >= [previous[@"files"] count])
+    return ShatterFail(error, @"conflict", @"The clipboard has changed.");
+  NSString *source = previous[@"files"][at];
+  NSString *path = [input[@"folder"] stringByAppendingPathComponent:source.lastPathComponent];
+  if (![NSFileManager.defaultManager copyItemAtPath:source toPath:path error:nil])
+    return ShatterFail(error, @"failed", @"Could not keep the other clipboard files.");
+  return @{@"path":path};
+}
+
+static NSDictionary *CommitClipboard(NSMutableDictionary *plan, NSDictionary *input, ShatterError error) {
   NSDictionary *reply = nil;
-  @try {
-    dispatch_time_t deadline = atomic_load(&slowOwner) ? DISPATCH_TIME_NOW : dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC);
-    if (!TakeBoard(YES, deadline)) {
-      atomic_store(&slowOwner, true);
-      reply = IsolatedWrite(plan, error);
-    } else {
-      @try {
-        reply = PublishClipboard(plan, nil, error);
-      } @finally {
-        atomic_store(&slowOwner, false);
-        ReleaseBoard(YES);
-      }
+  dispatch_time_t deadline = atomic_load(&slowOwner) ? DISPATCH_TIME_NOW : dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC);
+  if (!TakeBoard(YES, deadline)) {
+    atomic_store(&slowOwner, true);
+    reply = IsolatedWrite(plan, error);
+  } else {
+    @try {
+      reply = PublishClipboard(plan, nil, error);
+    } @finally {
+      atomic_store(&slowOwner, false);
+      ReleaseBoard(YES);
     }
-  } @finally {
-    if (file && ![reply[@"changed"] boolValue] && ![reply[@"unconfirmed"] boolValue]) [files removeItemAtURL:file error:nil];
   }
-  if (folder && [reply[@"changed"] boolValue]) {
-    for (NSURL *old in [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil]) {
-      NSString *base = old.lastPathComponent.stringByDeletingPathExtension;
-      if (![base hasPrefix:@"Shatter-"] || ![old.pathExtension isEqual:@"png"] || [old isEqual:file]) continue;
-      if ([[NSUUID alloc] initWithUUIDString:[base substringFromIndex:8]]) unlink(old.fileSystemRepresentation);
+  NSURL *folder = input[@"folder"] ? [NSURL fileURLWithPath:input[@"folder"] isDirectory:YES] : nil;
+  if (folder && ([reply[@"changed"] boolValue] || [reply[@"unconfirmed"] boolValue]))
+    [NSData.data writeToURL:[folder URLByAppendingPathComponent:@".published"] options:NSDataWritingWithoutOverwriting error:nil];
+  if ([reply[@"changed"] boolValue]) {
+    @synchronized (BoardGate()) {
+      if (!copies) copies = [NSMutableDictionary dictionary];
+      copies[plan[@"pasteboard"]] = folder ? @{@"files":input[@"files"], @"change":reply[@"change"]} : nil;
     }
+    SweepTransfers(TransferRoot(input, NO), folder, NO);
   }
   return reply;
 }
 
-NSDictionary *ShatterWriteBoard(NSDictionary *input, NSData *png, BOOL clear, ShatterError error) {
+static NSDictionary *WriteBoard(NSDictionary *input, BOOL clear, ShatterError error) {
   static dispatch_semaphore_t writer;
   static dispatch_once_t once;
   dispatch_once(&once, ^{ writer = dispatch_semaphore_create(1); });
@@ -323,15 +402,29 @@ NSDictionary *ShatterWriteBoard(NSDictionary *input, NSData *png, BOOL clear, Sh
     plan[@"clear"] = @YES;
     plan[@"change"] = input[@"change"];
   } else {
-    if (png) plan[@"png"] = png;
-    else plan[@"text"] = input[@"text"];
-    if ([input[@"prediction_marker"] isKindOfClass:NSString.class]) plan[@"prediction_marker"] = input[@"prediction_marker"];
+    if (input[@"text"]) {
+      plan[@"text"] = input[@"text"];
+      plan[@"kind"] = @"text";
+      if ([input[@"prediction_marker"] isKindOfClass:NSString.class]) plan[@"prediction_marker"] = input[@"prediction_marker"];
+    } else {
+      NSUInteger remaining = [input[@"drag"] boolValue] ? 0 : BoardLimit - 256 * 1024;
+      NSMutableArray *items = [NSMutableArray array];
+      for (NSString *path in input[@"files"]) {
+        NSDictionary *file = FileRepresentation(path, &remaining, error);
+        if (!file) return ShatterFail(error, @"failed", [NSString stringWithFormat:@"Could not prepare item %lu.", items.count + 1]);
+        if ([input[@"drag"] boolValue]) file = @{@"url":file[@"url"], @"drag":@YES};
+        [items addObject:file];
+      }
+      if (!items.count) return ShatterFail(error, @"usage", @"Give a picture, video or text.");
+      plan[@"items"] = items;
+      plan[@"kind"] = items.count > 1 ? @"files" : [[input[@"files"] firstObject] hasSuffix:@".mp4"] ? @"video" : @"image";
+    }
     if (input[@"if_change"]) plan[@"if_change"] = input[@"if_change"];
   }
   if (dispatch_semaphore_wait(writer, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)))
     return ShatterFail(error, @"busy", @"The clipboard is busy. Try copying again.");
   @try {
-    return CommitClipboard(plan, clear ? nil : input[@"file_cache"], error);
+    return CommitClipboard(plan, input, error);
   } @finally {
     dispatch_semaphore_signal(writer);
   }
@@ -410,6 +503,9 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
 }
 
 void ShatterOpenClipboard(void) {
+  ShatterRegister(@"clipboard.reuse", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ReuseFile(input, error); });
+  ShatterRegister(@"clipboard.folder", ^NSDictionary *(NSDictionary *input, ShatterError error) { return TransferFolder(input, error); });
+  ShatterRegister(@"clipboard.write", ^NSDictionary *(NSDictionary *input, ShatterError error) { return WriteBoard(input, NO, error); });
   ShatterRegister(@"clipboard.reserve", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return @{@"pasteboard": BoardName(input), @"marker": NSUUID.UUID.UUIDString};
   });
@@ -424,7 +520,7 @@ void ShatterOpenClipboard(void) {
     });
   });
   ShatterRegister(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    if (![input[@"dry"] boolValue]) return ShatterWriteBoard(input, nil, YES, error);
+    if (![input[@"dry"] boolValue]) return WriteBoard(input, YES, error);
     return ShatterBoardAccess(YES, error, ^NSDictionary *(ShatterError failure) {
       return ClipboardTool(input, YES, failure);
     });

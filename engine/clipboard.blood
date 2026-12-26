@@ -1,0 +1,136 @@
+namespace shatter.engine
+
+priv fn clipboard_log() -> str needs { std.sys.Env } { "${home()}/run/clipboard.json" }
+
+priv fn remember_clipboard(board: str, ids: Vec<str>, change: str) needs { World } {
+    let held = read_json(clipboard_log()) ?? "{}"
+    let key = if board.is_empty() { "general" } else { "named-$board" }
+    if ids.is_empty() && shatter.field(held, key).is_null() { return }
+    let entry = if ids.is_empty() { "null" } else { "{\"board\":${shatter.quote(board)},\"ids\":${std.json.encode(ids)},\"change\":$change}" }
+    std.sys.Fs.write_atomic(clipboard_log(), shatter.put(held, key, entry)) ?? ()
+}
+
+pub fn refresh_clipboard(id: str) needs { World } {
+    let .Object { values, .. } = std.json.Value.parse(read_json(clipboard_log()) ?? "") ?? .Null else { return }
+    for i in 0..values.len() {
+        let entry = values[i].encode()
+        let ids = std.json.decode<Vec<str>>(shatter.field(entry, "ids").encode()) ?? []
+        if !ids.contains(id) { continue }
+        let args = "{\"paths\":${std.json.encode(ids)},\"if_change\":${shatter.field(entry, "change").encode()}}"
+        let _ = write_clipboard(shatter.put(args, "pasteboard", shatter.field(entry, "board").encode()), -1, id)
+    }
+}
+
+priv fn clipboard_source(source: str, folder: str, name: str, client: i32, dry: bool) -> str needs { World } {
+    let key = if shatter.capture_reference(source) { source.clone() }
+        else if source.starts_with("/") && !source.contains("\0") {
+            let real = std.sys.Fs.resolve(source) ?? source.clone()
+            if shatter.guarded_path(source) || shatter.guarded_path(real) { return shatter.refuse("refused", "Use the Shatter command to read this file.") }
+            if !(std.sys.Fs.exists(real) ?? false) { return shatter.refuse("not-found", "The file was not found.") }
+            library_owner(real) ?? ""
+        } else { return shatter.refuse("usage", "Give a capture ID or an absolute file path.") }
+    let meta = if key.is_empty() { shatter.put_text("{}", "original", source) } else { capture(key) }
+    if !shatter.text(meta, "code").is_empty() { return meta }
+    let id = shatter.text(meta, "id")
+    let dir = "${home()}/captures/$id"
+    let stamp = if id.is_empty() { "" } else { words_stamp(dir) }
+    let file = shatter.text(meta, "original")
+    let video = if id.is_empty() { shatter.video_path(file) } else { shatter.text(meta, "kind") == "video" }
+    if !id.is_empty() && (stamp.is_empty() || !file.starts_with("$dir/original.") || (std.path.parent(file) ?? "") != dir) {
+        return shatter.refuse("refused", "The capture or its edit is unreadable.")
+    }
+    if dry { return r#"{"dry":true,"changed":false}"# }
+    let result = if video {
+        let out = shatter.quote("$folder/Recording $name.mp4")
+        film_result(meta, "{\"ask\":\"video.render\",\"out\":$out}", client)
+    } else {
+        let path = file.clone()
+        if !id.is_empty() && has_edit(dir) {
+            let rendered = outgoing(id, "{}", client)
+            if !shatter.text(rendered, "code").is_empty() { return rendered }
+            path = shatter.text(rendered, "path")
+        }
+        let scale = shatter.field(meta, "scale").as_f64() ?? 0.0
+        let out = shatter.quote("$folder/Screenshot $name")
+        shatter.native.call("clipboard.picture", "{\"path\":${shatter.quote(path)},\"out\":$out,\"scale\":$scale,\"client\":$client}")
+    }
+    if !shatter.text(result, "code").is_empty() { return result }
+    shatter.put_text(shatter.put_text(result, "id", id), "stamp", stamp)
+}
+
+priv fn clipboard_problem(index: u64, problem: str) -> str {
+    let reason = shatter.text(problem, "error")
+    shatter.put_text(shatter.put(problem, "item", "$index"), "error", "Item $index. $reason")
+}
+
+priv fn write_clipboard(request: str, client: i32 = -1, refreshing: str = "") -> str needs { World } {
+    let board = shatter.text(request, "pasteboard")
+    let drag = shatter.text(request, "ask") == "clipboard.drag"
+    let dry = shatter.flag(request, "dry")
+    let text = shatter.field(request, "text")
+    let path = shatter.text(request, "path")
+    let key = shatter.text(request, "id")
+    let many = shatter.field(request, "paths")
+    if !key.is_empty() && !shatter.capture_reference(key) { return shatter.refuse("usage", "Choose a capture ID or latest.") }
+    if drag && (board == "NSGeneralPboard" || board == "NSPasteboardNameGeneral") { return shatter.refuse("usage", "Choose a private pasteboard.") }
+    let input = shatter.copy_fields("{}", request, ["pasteboard", "if_change"])
+    if !text.is_null() {
+        if !text.is_str() || drag || !path.is_empty() || !key.is_empty() || !many.is_null() { return shatter.refuse("usage", "Copy either text or files.") }
+        if dry { return r#"{"dry":true,"changed":false}"# }
+        let source = shatter.text(request, "source_id")
+        if !source.is_empty() {
+            let revision = shatter.field(request, "if_revision").encode()
+            let check = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(source)},\"if_revision\":$revision}")
+            if !shatter.flag(check, "unchanged") { return shatter.refuse("conflict", "The picture changed. Select its words again.") }
+            let _ = finish_copy(source, "", false)
+        }
+        let reply = shatter.native.call("clipboard.write", shatter.copy_fields(input, request, ["text", "prediction_marker"]))
+        if shatter.flag(reply, "changed") { remember_clipboard(board, [], shatter.field(reply, "change").encode()) }
+        return reply
+    }
+    let paths: Vec<str> = if many.is_null() { [if key.is_empty() { path.clone() } else { key.clone() }] }
+        else if !key.is_empty() || !path.is_empty() { return shatter.refuse("usage", "Choose one capture or a list of files.") }
+        else { std.json.decode<Vec<str>>(many.encode()) ?? [] }
+    if paths.is_empty() || paths.len() > 128 { return shatter.refuse("usage", "Choose 1 to 128 captures or files.") }
+    let stage = if dry { "{}" } else { shatter.native.call("clipboard.folder", shatter.put(input, "drag", "${drag && board.is_empty()}")) }
+    if !shatter.text(stage, "error").is_empty() { return stage }
+    let folder = shatter.text(stage, "folder")
+    let keep = false
+    defer { if !keep && !folder.is_empty() { std.sys.Fs.remove_tree(folder) ?? () } }
+    let files: Vec<str> = []
+    let ids: Vec<str> = []
+    let stamps: Vec<str> = []
+    let when = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y-%m-%d at %H.%M.%S")
+    for i in 0..paths.len() {
+        let suffix = if paths.len() > 1 { " (${i+1})" } else { "" }
+        let name = "$when$suffix"
+        let reuse = !refreshing.is_empty() && paths[i] != refreshing
+        let item = if reuse {
+            let prior = shatter.put_text(shatter.put(input, "index", "$i"), "folder", folder)
+            shatter.native.call("clipboard.reuse", prior)
+        } else { clipboard_source(paths[i], folder, name, client, dry) }
+        if !shatter.text(item, "code").is_empty() { return clipboard_problem(i+1, item) }
+        files.push(shatter.text(item, "path"))
+        ids.push(if reuse { paths[i].clone() } else { shatter.text(item, "id") })
+        stamps.push(shatter.text(item, "stamp"))
+    }
+    if dry { return "{\"dry\":true,\"changed\":false,\"count\":${paths.len()}}" }
+    for i in 0..ids.len() {
+        if !refreshing.is_empty() && refreshing != ids[i] { continue }
+        if refreshing.is_empty() && !ids[i].is_empty() { let _ = finish_copy(ids[i], "", false) }
+        if !ids[i].is_empty() && stamps[i] != words_stamp("${home()}/captures/${ids[i]}") {
+            return clipboard_problem(i+1, shatter.refuse("conflict", "The capture changed. Try again."))
+        }
+    }
+    if drag && board.is_empty() {
+        keep = true
+        return "{\"changed\":true,\"files\":${std.json.encode(files)}}"
+    }
+    let plan = shatter.put(shatter.put_text(input, "folder", folder), "files", std.json.encode(files))
+    let reply = shatter.native.call("clipboard.write", shatter.put(plan, "drag", "$drag"))
+    keep = shatter.flag(reply, "changed") || shatter.flag(reply, "unconfirmed")
+    if shatter.flag(reply, "changed") {
+        remember_clipboard(board, if ids.any({ value => !value.is_empty() }) { ids } else { [] }, shatter.field(reply, "change").encode())
+    }
+    reply
+}

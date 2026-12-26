@@ -3,27 +3,24 @@ namespace shatter.engine
 pub fn picture(input: str, client: i32 = -1) -> str needs { World } {
     let request = input.clone()
     let source = shatter.text(input, "path")
-    let owned = shatter.text(input, "ask") == "clipboard.write" && source.starts_with("/") && !(library_owner(std.sys.Fs.resolve(source) ?? source) ?? "").is_empty()
-    if owned || !shatter.text(input, "id").is_empty() || shatter.capture_reference(source) {
+    let op = shatter.text(request, "ask")
+    if op.starts_with("clipboard.") && !shatter.field(request, "pasteboard").is_null() && shatter.text(request, "pasteboard").trim().is_empty() {
+        return shatter.refuse("usage", "Give a private pasteboard name or omit it.")
+    }
+    if op == "clipboard.write" || op == "clipboard.drag" { return write_clipboard(request, client) }
+    if !shatter.text(input, "id").is_empty() || shatter.capture_reference(source) {
         if !shatter.field(input, "text").is_null() { return shatter.refuse("usage", "Copy either text or a picture.") }
         request = picture_request(input)
         if !shatter.text(request, "error").is_empty() { return request }
     }
-    let op = shatter.text(request, "ask")
     if !shatter.field(request, "jpeg_above_bytes").is_null() { return shatter.refuse("usage", "Use save with a JPEG threshold to choose the file extension.") }
     let out = shatter.text(request, "out")
-    if op.starts_with("clipboard.") && !shatter.field(request, "pasteboard").is_null() && shatter.text(request, "pasteboard").trim().is_empty() {
-        return shatter.refuse("usage", "Give a private pasteboard name or omit it.")
-    }
-    if op == "clipboard.write" && shatter.field(request, "text").is_str() && !shatter.text(request, "path").is_empty() {
-        return shatter.refuse("usage", "Copy either text or a picture.")
-    }
     if shatter.guarded_path(out) || shatter.guarded_path(shatter.text(request, "path")) {
         return shatter.refuse("refused", "Send protected file paths through the Shatter command.")
     }
     let writes = op == "image.convert" || op == "image.thumb" || (op == "clipboard.read" && !out.is_empty())
     if writes && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
-    if op.starts_with("image.") || (op == "clipboard.write" && !shatter.field(request, "text").is_str()) {
+    if op.starts_with("image.") {
         let path = shatter.text(request, "path")
         if !path.starts_with("/") { return shatter.refuse("usage", "Give the absolute path of a picture.") }
         if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
@@ -32,47 +29,9 @@ pub fn picture(input: str, client: i32 = -1) -> str needs { World } {
     if shatter.flag(request, "dry") && op.starts_with("clipboard.") {
         return r#"{"changed":false,"dry":true}"#
     }
-    if op == "clipboard.write" { return write_clipboard(request) }
     let native = shatter.put(request, "exclusive", "true")
     if op == "image.convert" || op == "image.thumb" { native = shatter.put(native, "client", "$client") }
     shatter.native.call(op, picture_encoding(native, request))
-}
-
-priv fn write_clipboard(request: str) -> str needs { World } {
-    let source = shatter.text(request, "source_id")
-    if !source.is_empty() {
-        let revision = shatter.field(request, "if_revision").encode()
-        let check = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(source)},\"if_revision\":$revision}")
-        if !shatter.flag(check, "unchanged") { return shatter.refuse("conflict", "The picture changed. Select its words again.") }
-    }
-    if shatter.field(request, "if_change").is_null() {
-        let _ = finish_copy(if source.is_empty() { shatter.text(request, "id") } else { source.clone() }, "", false)
-    }
-    let reply = shatter.native.call("clipboard.write", shatter.put_text(request, "file_cache", "${home()}/run/clipboard"))
-    let id = if shatter.field(request, "text").is_null() { shatter.text(request, "id") } else { "" }
-    if shatter.flag(reply, "changed") { remember_clipboard(shatter.text(request, "pasteboard"), id, shatter.field(reply, "change").encode()) }
-    reply
-}
-
-priv fn clipboard_log() -> str needs { std.sys.Env } { "${home()}/run/clipboard.json" }
-
-priv fn remember_clipboard(board: str, id: str, change: str) needs { World } {
-    let held = read_json(clipboard_log()) ?? "{}"
-    let key = if board.is_empty() { "general" } else { board.clone() }
-    if id.is_empty() && shatter.field(held, key).is_null() { return }
-    let entry = if id.is_empty() { "null" } else { "{\"board\":${shatter.quote(board)},\"id\":${shatter.quote(id)},\"change\":$change}" }
-    std.sys.Fs.write_atomic(clipboard_log(), shatter.put(held, key, entry)) ?? ()
-}
-
-pub fn refresh_clipboard(id: str) needs { World } {
-    let .Object { values, .. } = std.json.Value.parse(read_json(clipboard_log()) ?? "") ?? .Null else { return }
-    for i in 0..values.len() {
-        let entry = values[i].encode()
-        if shatter.text(entry, "id") != id { continue }
-        let path = shatter.quote("${home()}/captures/$id/render.png")
-        let args = "{\"path\":$path,\"id\":${shatter.quote(id)},\"if_change\":${shatter.field(entry, "change").encode()}}"
-        let _ = write_clipboard(shatter.put(args, "pasteboard", shatter.field(entry, "board").encode()))
-    }
 }
 
 pub fn screen_query(request: str) -> str needs { World } {

@@ -1,8 +1,23 @@
 # Speed, memory and idle cost
 
-On 25 December 2026 the installed app drew the first selection frame in **82.5 ms** and found the oldest of 5,000 captures in **89.1 ms**. The median area capture took **48.9 ms** and status took **13.5 ms**. All four medians met the goals in [#17](https://github.com/wlkr-si/shatter/issues/17). Individual calls ran longer. The resident still recorded about six interrupt wakeups a second.
+On 25 December 2026 the installed release at `d9fe212` drew the first selection frame in **77.0 ms**, captured an area in **41.7 ms** and found the oldest of 5,000 captures in **76.5 ms**. Status with that library took **11.1 ms**. All four medians met the goals in [#17](https://github.com/wlkr-si/shatter/issues/17). Individual calls ran longer. The resident still recorded about six interrupt wakeups a second.
 
-## Installed app
+## Final check with library sizes enabled
+
+The optimised app in Applications had executable SHA-256 prefix `26c1177cb274` and occupied 40,388 KiB. The executable matched the build before and after the runs. One-minute load averaged 16–22.
+
+| Command or measurement | Median ms | Calls under goal |
+| --- | ---: | ---: |
+| First selection draw | 77.03 | 9 of 11 |
+| Area to file | 41.73 | 11 of 11 |
+| Status with 5,000 captures | 11.12 | 11 of 11 |
+| Oldest match in 5,000 | 76.53 | 10 of 11 |
+
+In this batch, restart returned after 237 ms and the size cache was ready at 364 ms. Status on the empty library missed the goal at 21.78 ms. Repeating the benchmark gave 12.04 ms empty and 12.48 ms populated, with all 11 populated calls under 20 ms again.
+
+A separate timer with independent files measured 11.33 ms empty, 11.14 ms populated over 21 calls, 0.38 ms over the socket and 78.24 ms for search. The cache reported exactly the 519,534,956 bytes on disk before and after searching. The different sizes of the fixture libraries below reflect the file paths stored in their metadata.
+
+## Installed app before and after the speed changes
 
 These are medians in milliseconds from the signed, optimised app in Applications. Each build used its own temporary library and launchd job on the same 10-core M1 Max with 64 GB of memory, macOS 27.3 and one 1728 × 1117 point display at 2×. A separate process timed seven calls per row, eleven for status and three for each window launch. The executable SHA-256 prefixes were `d64c3d1dd1df` before and `0bc441bdc330` after (commit `17719b1`).
 
@@ -33,7 +48,21 @@ These are medians in milliseconds from the signed, optimised app in Applications
 
 To check those differences, I alternated signed optimised builds in the order old, new, new, old at load 15–16. This compared `766bd04` with the same `17719b1` executable outside Applications. Across 14 calls each, median screen capture went from 187 to 179 ms, window from 55 to 47, preview from 14 to 11, text stayed at 36 and overlay readiness went from 197 to 72. Status took about 12 ms on both. Area capture rose from 45.6 to 49.8 ms even though the shot itself fell from 34.7 to 27.5. These runs cannot rule out a small regression in the rest of the command.
 
-The built-in benchmark includes Blood's child process wait. On the next installation (`6e943916dd4f`, load 10–11), seven runs gave 79.7 ms to first draw, 61.2 for area, 17.7 for status and 82.8 for search. At load 59–90 another three-run batch missed two goals with 31.4 ms for status and 121.1 for search.
+Early versions of the built-in benchmark included Blood's child process wait. On the next installation (`6e943916dd4f`, load 10–11), seven runs gave 79.7 ms to first draw, 61.2 for area, 17.7 for status and 82.8 for search. At load 59–90 another three-run batch missed two goals with 31.4 ms for status and 121.1 for search.
+
+### Status after adding library sizes
+
+With retention available and both limits off, I measured the installed release at `c49add4` again at load 33–36. Instead of hard links I made 5,000 capture folders with separate originals, thumbnails and metadata. Restart returned after 257 ms with `library.ready` false. After 373 ms the reported 519,509,956 bytes matched the sum of file lengths. The count stayed correct through seven searches.
+
+| Operation | Median ms | Calls |
+| --- | ---: | ---: |
+| Status, empty | 11.11 | 11 |
+| Status, 5,000 captures | 11.89 | 21 |
+| Status over the socket, 5,000 captures | 0.42 | 21 |
+| Find the oldest of 5,000 | 87.43 | 7 |
+| Status after searching | 11.23 | 21 |
+
+One of the first 21 status calls took 20.57 ms. The benchmark itself reported 24.18 ms because the child process wait could add another sleep after all output had arrived. Since `cdf296a` the clock stops when the command closes its output pipe. The benchmark still waits for a successful exit and checks each result. With this change, a signed build measured 13.53 ms internally and 12.36 ms externally at load 43–46.
 
 ## Resident cost
 
@@ -45,7 +74,9 @@ The built-in benchmark includes Blood's child process wait. On the next installa
 | Package-idle wakeups | 3 | 0 |
 | Physical footprint at the end | 9.19 MiB | 9.17 MiB |
 
-The installed resident’s event queue now waits for a signal. The watch worker sleeps until its configuration changes, checking every 1.5 seconds only while it has folders to scan. Adding a folder processed the next file and removing it left the next file alone. A second five-minute run with `bench --idle` recorded 328 ms of CPU time, 1,917 interrupt wakeups and zero package wakeups.
+The event queue now waits for a signal. The watch worker checks folders every 1.5 seconds only while it has folders to scan. Adding a folder processed the next file and removing it left the next file alone. A second five-minute run with `bench --idle` recorded 328 ms of CPU time, 1,917 interrupt wakeups and zero package wakeups.
+
+These five-minute runs predate the retention change. After `1eff710`, sampling the signed app showed an indefinite semaphore wait with no watches or limits, a timed wait after setting `keep_days` to 1, and an indefinite wait again after resetting it to zero. A failed size count still retries after a minute. With the worker parked, changes made outside Shatter may take until the next recount or restart to appear in the size total.
 
 Running the two signed builds side by side for another 300 seconds gave 182 ms CPU before and 173 ms after. Interrupt wakeups fell from 2,539 to 1,920. Package wakeups were zero and one. The host was busy enough to keep the package awake. Zero package wakeups alone says little about battery life. A five-second `sample` showed the event and watch threads blocked throughout. Among those same long-lived threads, only the Blood runtime thread waiting in `__ulock_wait` and sampling `sysctlbyname` accumulated CPU time in a second five-second check (1.30 ms). A temporary build replacing both workers with blocked socket listeners still had roughly seven interrupt wakeups per second.
 
@@ -63,6 +94,8 @@ Running the two signed builds side by side for another 300 seconds gave 182 ms C
 | Three seconds later | 24.19 | 18.58 |
 
 The resident kept the same PID through each run. An independent `footprint` reading during recording gave 20,267,872 bytes. Repeating the workload on the bundled example in a signed build without the window helper gave 16.72 MiB after 500 crops and 20.63 after 20 clips. It stayed within 23.20–23.32 MiB across the four mixed-request checkpoints and settled at 23.17 MiB.
+
+After adding size tracking, the same live workload on a signed build without the helper gave 22.16 MiB after captures, 22.52 after clips and 22.42 after settling. This includes an in-memory entry for each capture. The last 500 mixed requests stayed within 0.05 MiB of each other at the two checkpoints.
 
 ## Repeat it
 

@@ -53,7 +53,7 @@ priv fn upload_ask(action: str, id: str, args: Vec<str>, start: u64, dry: bool) 
 priv fn upload_request(args: Vec<str>, start: u64, request: str) -> str needs { World } {
     let prepared = upload_options(args, start, request)
     if !shatter.text(prepared, "code").is_empty() { return prepared }
-    talk(door(), prepared, 125_000_000_000)
+    ask(prepared)
 }
 
 pub fn uploader_command(args: Vec<str>, dry: bool) -> str needs { World } {

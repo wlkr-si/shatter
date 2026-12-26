@@ -604,9 +604,11 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     }
     defer { if stored { std.sys.Fs.remove(out) ?? () } }
     let encoding = "{}"
+    let revision = "null"
     if stored {
         let made = outgoing(capture_id, encode)
         if share_problem(made) { return made }
+        revision = shatter.field(made, "revision").encode()
         for key in ["format", "bytes", "quality", "lossless", "max_bytes", "w", "h"] {
             let value = shatter.field(made, key)
             if !value.is_null() { encoding = shatter.put(encoding, key, value.encode()) }
@@ -666,7 +668,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     }
     let deletion = shatter.text(reply, "deletion")
     let receipt = shatter.put(reply, "deletion", shatter.quote(""))
-    if stored { receipt = shatter.put(receipt, "encoding", encoding) }
+    if stored { receipt = shatter.put(shatter.put(receipt, "encoding", encoding), "revision", revision) }
     let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
     let receipt = shatter.put(shatter.put(receipt, "transfer", shatter.quote(transfer)), "changed", "true")
     if !destination.is_empty() {

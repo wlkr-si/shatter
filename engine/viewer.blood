@@ -86,6 +86,16 @@ pub fn viewer(request: str) -> str needs { World } {
     viewer_reply(plan, viewer_file(shatter.put_text(request, "path", shatter.text(plan, "path"))))
 }
 
+priv fn folder_import_key(path: str, info: std.sys.Stat) -> str {
+    let stamp = "$path\0${watch_key(info)}-${info.len}-${info.modified.ns}"
+    "folder-${std.enc.hex_32(std.hash.blake3(std.bytes.of_str(stamp)))}"
+}
+
+priv fn folder_imported(marker: str) -> bool needs { World } fails { std.sys.IoError } {
+    let id = read_json(marker) ?? ""
+    shatter.capture_id(id) && (std.sys.Fs.exists("${home()}/captures/$id")? || std.sys.Fs.exists("${home()}/trash/$id")?)
+}
+
 priv fn folder_import(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let progress = "${home()}/run/folder-progress.json"
     if shatter.text(request, "ask") == "history.progress" {
@@ -103,19 +113,27 @@ priv fn folder_import(request: str, disconnected: || -> bool) -> str needs { Wor
     let ids: Vec<str> = []
     let failed: Vec<u64> = []
     let total = paths.len()
+    let skipped: u64 = 0
     for i in 0..total {
         if disconnected() { return shatter.refuse("refused", "The import stopped.") }
         if !dry && i % 4 == 0 { std.sys.Fs.write_atomic(progress, "{\"active\":true,\"pid\":${std.sys.Process.pid()},\"done\":$i,\"total\":$total}")? }
-        let result = ingest(paths[i], "{\"dry\":$dry}")
-        if shatter.text(result, "id").is_empty() { failed.push(i+1) }
+        let path = paths[i]
+        let .Ok(info) = try std.sys.Fs.lstat(path) else { failed.push(i+1); continue }
+        if !(info.kind is .File) { failed.push(i+1); continue }
+        let key = folder_import_key(path, info)
+        if folder_imported(watch_marker(key))? { skipped += 1; continue }
+        let result = ingest(path, shatter.put_text("{\"dry\":$dry}", "folder_key", key))
+        if shatter.flag(result, "skipped") { skipped += 1 }
+        else if shatter.text(result, "id").is_empty() { failed.push(i+1) }
         else if !dry { ids.push(shatter.text(result, "id")) }
     }
-    "{\"changed\":${!ids.is_empty()},\"dry\":$dry,\"total\":$total,\"count\":${total-failed.len()},\"failed\":${std.json.encode(failed)},\"ids\":${std.json.encode(ids)}}"
+    "{\"changed\":${!ids.is_empty()},\"dry\":$dry,\"total\":$total,\"count\":${total-failed.len()-skipped},\"skipped\":$skipped,\"failed\":${std.json.encode(failed)},\"ids\":${std.json.encode(ids)}}"
 }
 
 pub fn import_folder(request: str, disconnected: || -> bool) -> str needs { World } {
     try {
         if shatter.flag(request, "dry") || shatter.text(request, "ask") == "history.progress" { return folder_import(request, disconnected)? }
+        library_dir("${home()}/watch-seen")?
         let lock = std.sys.Fs.open("${home()}/run/folder-import.lock", .ReadWriteCreateNoFollow)?
         defer { std.sys.Fs.close(move lock) ?? () }
         std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?

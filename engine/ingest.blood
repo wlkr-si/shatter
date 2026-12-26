@@ -27,7 +27,32 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
     let stage = "${home()}/run/import-$id"
     let dir = "${home()}/captures/$id"
     let dry = shatter.flag(request, "dry")
-    let input = "{\"path\":${shatter.quote(path)}}"
+    let folder_key = shatter.text(request, "folder_key")
+    let staged = "$stage/source"
+    let using_stage = !folder_key.is_empty()
+    if using_stage { std.sys.Fs.create_dir_mode(stage, 448)? }
+    let created = using_stage
+    defer { if created { std.sys.Fs.remove_tree(stage) ?? () } }
+    if using_stage {
+        let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer { std.sys.Fs.close(move input) ?? () }
+        let stat = std.sys.Fs.stat_fd(input)?
+        if !(stat.kind is .File) || folder_import_key(path, stat) != folder_key {
+            return shatter.refuse("busy", "The picture changed during import.")
+        }
+        let out = std.sys.Fs.open(staged, .ReadWriteCreateNoFollow)?
+        defer { std.sys.Fs.close(move out) ?? () }
+        let offset: u64 = 0
+        while offset < stat.len {
+            let bytes = std.sys.Fs.read_exact_at(input, offset, std.num.min(262144u64, stat.len - offset))?
+            std.sys.Fs.write_all(out, bytes)?
+            offset += bytes.len()
+        }
+        if folder_import_key(path, std.sys.Fs.stat_fd(input)?) != folder_key {
+            return shatter.refuse("busy", "The picture changed during import.")
+        }
+    }
+    let input = "{\"path\":${shatter.quote(if using_stage { staged } else { path })}"
     let info = shatter.native.call(if video { "video.info" } else { "image.info" }, input)
     if !shatter.text(info, "error").is_empty() { return info }
     let ext = media_extension(path, info, video)
@@ -47,10 +72,16 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
     let meta = std.json.encode(capture)
     if !target.is_empty() { meta = shatter.put(meta, "target", target) }
     if dry { return shatter.put(shatter.put(meta, "dry", "true"), "changed", "false") }
-    std.sys.Fs.create_dir_mode(stage, 448)?
-    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    if !using_stage {
+        std.sys.Fs.create_dir_mode(stage, 448)?
+        created = true
+    }
     let original = "$stage/original.$ext"
-    let _ = std.sys.Fs.copy_file(path, original)?
+    if folder_key.is_empty() {
+        let _ = std.sys.Fs.copy_file(path, original)?
+    } else {
+        std.sys.Fs.rename(staged, original)?
+    }
     let picture = if video { "$stage/frame.png" } else { original.clone() }
     if video {
         let frame = shatter.native.call("video.frame", "{\"path\":${shatter.quote(original)},\"out\":${shatter.quote(picture)},\"width\":400}")
@@ -88,6 +119,13 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
         errdefer { std.sys.Fs.remove(marker) ?? () }
         std.sys.Fs.rename(stage, dir)?
         size_change(["watch-seen/$key"])
+    } else if !folder_key.is_empty() {
+        let marker = watch_marker(folder_key)
+        if folder_imported(marker)? { return r#"{"changed":false,"skipped":true}"# }
+        std.sys.Fs.write_atomic(marker, capture.id)?
+        errdefer { std.sys.Fs.remove(marker) ?? () }
+        std.sys.Fs.rename(stage, dir)?
+        size_change(["watch-seen/$folder_key"])
     } else if discarded || !refused.is_empty() {
         std.sys.Fs.rename(stage, "${home()}/trash/${capture.id}")?
         size_change(["trash/${capture.id}"])

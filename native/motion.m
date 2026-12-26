@@ -537,6 +537,15 @@ static NSDictionary *SpringInfo(double duration) {
   return @{@"ms":@(duration*1000),@"mass":@1,@"stiffness":@(omega*omega),@"damping":@(2*omega)};
 }
 
+CGImageRef SHCreateMotionImage(CIImage *source) {
+  static CIContext *context;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
+  });
+  return [context createCGImage:source fromRect:source.extent];
+}
+
 static NSDictionary *Film(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"], *moment = input[@"moment"];
   int fps = [input[@"fps"] intValue];
@@ -558,7 +567,7 @@ static NSDictionary *Film(NSDictionary *input, ShatterError error) {
     return ShatterFail(error,@"refused",@"Choose a picture up to 128 megapixels.");
   CGFloat scale = MIN(1.,1536/MAX(CGRectGetWidth(source.extent),CGRectGetHeight(source.extent)));
   source = [source imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
-  id raster = CFBridgingRelease([[CIContext context] createCGImage:source fromRect:source.extent]);
+  id raster = CFBridgingRelease(SHCreateMotionImage(source));
   if (!raster) return ShatterFail(error,@"failed",@"Could not read this picture.");
   NSString *theme = [input[@"theme"] isKindOfClass:NSString.class] ? input[@"theme"] : nil;
   if (theme && (!record || ![@[@"light",@"dark"] containsObject:theme]))

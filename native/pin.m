@@ -1,6 +1,8 @@
 #import "image.h"
 #import "motion.h"
 
+extern CGImageRef SHCreateMotionImage(CIImage *source);
+
 @interface ShatterPin : NSPanel
 @property(copy) NSString *identifierKey;
 @property(copy) NSString *sourcePath;
@@ -71,12 +73,7 @@ static NSImage *PinImage(NSString *path, ShatterError error) {
   if (CGRectIsEmpty(source.extent) || source.extent.size.width * source.extent.size.height > 134217728) {
     return ShatterFail(error, @"refused", limit);
   }
-  static CIContext *context;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
-  });
-  CGImageRef frame = [context createCGImage:source fromRect:source.extent];
+  CGImageRef frame = SHCreateMotionImage(source);
   if (!frame) return ShatterFail(error, @"failed", @"Could not draw this picture.");
   NSImage *image = [[NSImage alloc] initWithCGImage:frame size:source.extent.size];
   CGImageRelease(frame);

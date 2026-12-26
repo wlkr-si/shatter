@@ -1,5 +1,28 @@
 # Joining a scrolling page
 
+## Independent review of #80
+
+| 30 new pages | Choice | Exact | Usable with a named gap | Refused | Wrong |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Before | Ask | 13 | 0 | 14 | 3 |
+| Before | Save with gaps | 13 | 3 | 0 | 14 |
+| After | Ask | 15 | 0 | 15 | 0 |
+| After | Save with gaps | 15 | 11 | 4 | 0 |
+
+Three variants each covered late chat pictures, a floating form button, sticky shop filters, playing video, repeated table rows, a map, a code review, an infinite list, a footnoted document and a dark page. The scroll steps varied and some sequences backed up. The score compares saved rows to their known page positions. A video can match any one captured phase across its full picture. A partial with repeated rows counts as wrong even when it has a break marker.
+
+A short match can now use the rows beside a fixed control. A loading rectangle that has been seen to resolve stays out of the output when the same placeholder comes back. When a single view covers a moving picture’s changing area, Shatter uses that view. When a failed join may repeat page rows, Save with gaps is unavailable. The repair preview still offers alignment, Save longest and Save separately.
+
+All 11 labeled partials kept their missing ranges in the reply and Library title. Their PNG exports and the PNGs received by the loopback uploader matched the marked output pixel for pixel. Offscreen repair used generated 1× and 2× views. Drag moved both previews by the requested pixel distance, the arrows changed the distance or selected a suggestion, and Return saved both repaired tables with exact pixels and the estimated tag.
+
+The earlier 49-page set still joined 43 pages exactly. The 41-page set still joined 34 exactly and now saves three labeled composites, each with every kept pixel matching the known page. Save with gaps refuses the other ten incomplete pages across the two sets. Some of the earlier composites verified each section in isolation and repeated rows across breaks. All 24 forward and reverse example crops still matched.
+
+The 720 × 60,000 page matched all 43.2 million pixels across 165 views. The median of three joins, each from a fresh resident with the same development build settings, went from 3.499 to 2.929 seconds and from 335.5 to 318.7 MiB peak resident memory. Equal right margins share one copy and skip repeat scrollbar scans.
+
+The installed app still needs a check at both display scales with momentum, a late picture, a floating control, trackpad dragging, keyboard focus, Return, the save choices and Discard.
+
+## Earlier measurements
+
 On 2026-12-26, [#73](https://github.com/wlkr-si/shatter/issues/73) ran 517 generated frames through 49 calls to the signed development resident. Automatic joins went from **24 to 43 exact pages**. The old build saved 20 incorrect pictures and refused five joins. The new build saved no incorrect pictures and refused six. All six matched the full page after a separate retry with the known distance.
 
 ## What matched

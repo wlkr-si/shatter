@@ -59,10 +59,9 @@ priv fn recognize_text(request: str) -> str needs { World } {
     let path = shatter.text(input, "path")
     let id = shatter.text(input, "id")
     let identity = if id.is_empty() || shatter.flag(input, "edited") || shatter.flag(request, "dry") { "" } else { reading_identity(path) }
+    let query = text_preferences(shatter.put(input, "list", "false"))
     let on = shatter.field(request, "on")
     let pattern = !((on.get("pattern") ?? .Null).as_str() ?? "").is_empty()
-    let options = shatter.put(input, "list", "false")
-    let query = if pattern { redaction_preferences(options) } else { text_preferences(options) }
     let accurate = shatter.flag(request, "accurate") || pattern
     let saved = if stamp.is_empty() { "" } else {
         try { words_corrected(id, stamp)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }

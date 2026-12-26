@@ -28,6 +28,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSDictionary *selection;
 @property NSArray<NSPanel *> *panels;
 @property NSString *token;
+@property NSString *purpose;
 @property NSUInteger revision;
 @end
 
@@ -93,7 +94,7 @@ static SHFrozen *frozen;
   NSPoint pixel = [self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
   NSMutableDictionary *reply = [@{@"open":@YES, @"front":(_panels.count ? @YES : @NO), @"selection":_selection,
     @"rect":_selection[@"rect"] ?: @{}, @"color":[self colorAt:pixel], @"scale":@(_scale),
-    @"session":_token, @"revision":@(_revision)} mutableCopy];
+    @"session":_token, @"revision":@(_revision), @"purpose":_purpose} mutableCopy];
   if (input[@"x"] && input[@"y"] && ![_selection[@"dragging"] boolValue]) {
     p = NSMakePoint([input[@"x"] doubleValue], [input[@"y"] doubleValue]);
     reply[@"snap"] = Coordinates([self targetAt:p control:[input[@"option"] boolValue]]);
@@ -361,6 +362,7 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
   f.targets = [input[@"windows"] isKindOfClass:NSArray.class] ? input[@"windows"] : @[];
   f.source = path;
   f.token = NSUUID.UUID.UUIDString;
+  f.purpose = [input[@"purpose"] isKindOfClass:NSString.class] ? input[@"purpose"] : @"";
   f.pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
     samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:4*w bitsPerPixel:32];
   CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);

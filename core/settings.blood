@@ -13,6 +13,8 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),
         setting("hotkey_last", "string", .Str { value: "" }, "Capture the previous selection"),
+        setting("hotkey_record", "string", .Str { value: "" }, "Record an area"),
+        setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
         setting("toast", "boolean", .Bool { value: true }, "Show a draggable preview after capture"),
         setting("sound", "boolean", .Bool { value: false }, "Play the shutter after capture"),
         setting("history_limit", "integer", std.json.Value.from_u64(100), "How many captures to return when no limit is given"),

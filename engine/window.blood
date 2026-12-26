@@ -405,6 +405,28 @@ priv fn open_window(page: str, front: bool) -> Window needs { World } fails { Wi
     now
 }
 
+pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
+    let item = capture(id)
+    if !shatter.text(item, "error").is_empty() { return item }
+    if shatter.text(item, "kind") == "video" { return shatter.refuse("usage", "Choose a still capture to edit.") }
+    let key = shatter.text(item, "id")
+    try {
+        let now = open_window("library", false)?
+        let tile = "capture-$key"
+        if (try screen(now.door)?.seek(tile)).is_err() {
+            act(now.door, .Press { target: "search" })?
+            act(now.door, .Key { chord: "cmd+a" })?
+            act(now.door, .Type { text: key.clone() })?
+        }
+        act(now.door, .Press { target: tile })?
+        if front { bring_forward(now.door)? }
+        "{\"id\":${shatter.quote(key)},\"page\":\"editor\",\"changed\":true}"
+    } catch {
+        WindowError { why, code } => shatter.refuse(code, why),
+        std.sys.IoError { kind, .. } => file_error(kind),
+    }
+}
+
 priv struct Shoot {
     path: str
     page: str

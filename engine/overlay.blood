@@ -5,15 +5,23 @@ priv struct PickState {
     selection: shatter.Selection
     session: str
     revision: u64
+    purpose: str = ""
+    front: bool = false
     snap: shatter.PickBox = shatter.PickBox {}
 }
 
 priv fn start_pick(request: str) -> str needs { World } {
     let previous = read_json("${home()}/run/overlay-last.json") ?? "{}"
     let last = std.json.encode(std.json.decode<shatter.PickBox>(previous) ?? shatter.PickBox {})
+    let purpose = shatter.text(request, "purpose")
+    let purposes: Vec<str> = ["", "region", "record", "text", "scroll"]
+    if !purposes.contains(purpose) {
+        return shatter.refuse("usage", "Choose a capture, recording, text or scrolling selection.")
+    }
     let input = shatter.put(request, "last", last)
     let file = shatter.field(input, "path")
     if !file.is_null() {
+        if purpose == "record" || purpose == "scroll" { return shatter.refuse("usage", "Choose a live area for this action.") }
         if !(file.as_str() ?? "").starts_with("/") { return shatter.refuse("usage", "Give the absolute path of a picture.") }
         if !(std.sys.Fs.exists(file.as_str() ?? "") ?? false) { return shatter.refuse("not-found", "The frozen picture was not found.") }
         return shatter.native.call("overlay.open", input)
@@ -35,6 +43,7 @@ priv fn start_pick(request: str) -> str needs { World } {
     args = shatter.put(args, "front", std.json.encode(shatter.flag(request, "front")))
     args = shatter.put(args, "path", shatter.quote(frame))
     args = shatter.put(args, "last", last)
+    args = shatter.put(args, "purpose", shatter.quote(purpose))
     args = shatter.put(args, "scale", std.json.encode(shatter.field(capture, "scale")))
     for axis in ["x", "y"] {
         args = shatter.put(args, "origin_$axis", std.json.encode(shatter.field(capture, axis)))
@@ -44,10 +53,28 @@ priv fn start_pick(request: str) -> str needs { World } {
 
 priv fn finish_pick(state: PickState, token: str) -> str needs { World } {
     if !state.selection.rect.valid() { return shatter.refuse("usage", "Select an area before pressing Return.") }
+    let rect = std.json.encode(state.selection.rect)
+    if state.purpose == "record" || state.purpose == "scroll" {
+        let closed = shatter.native.call("overlay.close", token)
+        if !shatter.flag(closed, "changed") { return closed }
+        if state.purpose == "record" {
+            return record(shatter.put(shatter.put(rect, "ask", "\"record.start\""), "controls", "${state.front}"))
+        }
+        return answer(shatter.put(rect, "ask", "\"scroll.start\""))
+    }
     let file = "${home()}/run/pick-${state.session}.png"
     let result = shatter.native.call("overlay.act", shatter.put(token, "confirm", shatter.quote(file)))
     if !shatter.flag(result, "confirmed") { return result }
-    let rect = std.json.encode(state.selection.rect)
+    if state.purpose == "text" {
+        defer { std.sys.Fs.remove(file) ?? () }
+        let page = read_text("{\"path\":${shatter.quote(file)}}")
+        let text = shatter.text(page, "text")
+        if state.front && !text.is_empty() {
+            let copied = picture("{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(text)}}")
+            if !shatter.text(copied, "error").is_empty() { return copied }
+        }
+        return shatter.put(shatter.put(page, "rect", rect), "changed", "true")
+    }
     std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", rect) ?? ()
     let meta = shatter.put(rect, "scale", std.json.encode(shatter.field(result, "scale")))
     let receipt = ingest(file, shatter.put(shatter.put(meta, "source", "\"overlay\""), "name", "\"Selection.png\""))

@@ -89,7 +89,7 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "keys.press" | "tray.press" if values.len() == 1 || values.len() == 2 => {
             if values.len() == 2 {
-                if values[0] != "region" && values[0] != "last" { return usage("Only region and last accept a sample file.") }
+                if values[0] != "region" && values[0] != "last" && values[0] != "text" { return usage("Only region, last and text accept a sample file.") }
                 request = shatter.put(request, "path", shatter.quote(absolute(values[1])))
             }
             ask(shatter.put(request, "name", shatter.quote(values[0])))

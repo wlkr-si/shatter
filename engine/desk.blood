@@ -16,12 +16,23 @@ priv fn base_keys(stored: std.json.Value) -> str {
 
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
-    for name in ["region", "screen", "last", "library", "settings"] {
-        if name == "library" { rows.push(std.json.object().finish()) }
+    let available = shatter.commands()
+    for name in ["region", "screen", "last", "", "record", "record-screen", "record-stop", "text", "scroll", "", "edit-last", "library", "settings"] {
+        if name == "" {
+            rows.push(std.json.object().finish())
+            continue
+        }
+        if name == "scroll" && !available.any({ c => c.ask == "scroll.start" }) { continue }
         let title = match name {
-            "region" => "Select Area",
+            "region" => "Capture Area",
             "screen" => "Capture Screen",
             "last" => "Capture Last Area",
+            "record" => "Record Area",
+            "record-screen" => "Record Screen",
+            "record-stop" => "Stop Recording",
+            "text" => "Read Text from Area",
+            "scroll" => "Capture Scrolling Area",
+            "edit-last" => "Edit Last Capture",
             "library" => "Library",
             _ => "Settings…",
         }
@@ -80,13 +91,21 @@ pub fn desk(name: str, request: str) -> str needs { World } {
     match name {
         "keys.press" | "tray.press" => {
             let action = shatter.text(request, "name")
-            let page = name == "tray.press" && (action == "library" || action == "settings")
-            if !page && !shatter.field(configured_keys(stored_settings() ?? .Null), action).is_str() && shatter.find_setting("hotkey_$action").is_none() { return shatter.refuse("not-found", "Choose an action from keys list.") }
+            if name == "tray.press" {
+                let tray = shatter.native.call("tray.state", "{}")
+                let items = std.json.decode<Vec<std.json.Value>>(std.json.encode(shatter.field(tray, "items"))) ?? []
+                if action.is_empty() || !items.any({ row => (row.get("name") ?? .Null).as_str() == .Some(action.clone()) }) {
+                    return shatter.refuse("not-found", "Choose an item from tray state.")
+                }
+            } else if !shatter.field(configured_keys(stored_settings() ?? .Null), action).is_str() {
+                return shatter.refuse("not-found", "Choose an action from keys list.")
+            }
             if !shatter.field(request, "path").is_null() {
                 let path = shatter.text(request, "path")
-                if (action != "region" && action != "last") || !path.starts_with("/") { return shatter.refuse("usage", "Only region and last take an absolute picture path.") }
+                if (action != "region" && action != "last" && action != "text") || !path.starts_with("/") { return shatter.refuse("usage", "Only region, last and text take an absolute picture path.") }
                 if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "The sample picture was not found.") }
             }
+            if !shatter.text(request, "path").is_empty() { return desk_action(request) }
             let kind = if name == "tray.press" { "tray" } else { "key" }
             shatter.native.call("desk.press", shatter.put(request, "kind", shatter.quote(kind)))
         }
@@ -123,8 +142,15 @@ priv fn desk_action(input: str) -> str needs { World } {
         let key = shatter.quote(name[9..name.len()])
         return answer("{\"ask\":\"workflow.run\",\"name\":$key}")
     }
-    if name == "region" { return overlay("overlay.open", input) }
     let front = shatter.flag(input, "front")
+    if name == "region" || name == "record" || name == "text" || name == "scroll" {
+        return overlay("overlay.open", shatter.put(input, "purpose", shatter.quote(name)))
+    }
+    if event == "tray" && name == "record-screen" {
+        return record("{\"ask\":\"record.start\",\"controls\":$front}")
+    }
+    if event == "tray" && name == "record-stop" { return record(r#"{"ask":"record.stop"}"#) }
+    if event == "tray" && name == "edit-last" { return open_capture_editor("latest", front) }
     if event == "tray" && (name == "library" || name == "settings") {
         return window_request("{\"ask\":\"window.show\",\"page\":\"$name\",\"front\":$front}")
     }

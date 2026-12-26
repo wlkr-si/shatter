@@ -45,6 +45,9 @@ static NSError *RecordProblem(NSError *error) {
         ([cause.domain isEqual:NSCocoaErrorDomain] && cause.code == NSFileWriteOutOfSpaceError) ||
         ([cause.domain isEqual:NSPOSIXErrorDomain] && cause.code == ENOSPC))
       return ShatterRefusal(@"failed", @"The recording disk is full. Free space and check record status for the take.");
+    if (([cause.domain isEqual:AVFoundationErrorDomain] && cause.code == AVErrorMaximumFileSizeReached) ||
+        ([cause.domain isEqual:NSPOSIXErrorDomain] && cause.code == EFBIG))
+      return ShatterRefusal(@"failed", @"The recording reached the file size limit. Check record status for the take.");
     if ([cause.domain isEqual:AVFoundationErrorDomain] &&
         (cause.code == AVErrorEncoderNotFound || cause.code == AVErrorEncoderTemporarilyUnavailable))
       return ShatterRefusal(@"failed", @"The recording encoder stopped. Check record status for the take.");
@@ -1059,6 +1062,12 @@ static ShatterRecording *current;
   return [self state:YES];
 }
 
+- (BOOL)displayChanged {
+  CGDirectDisplayID display = [_location[@"display"] unsignedIntValue];
+  return display && (!CGDisplayIsActive(display) || !CGRectEqualToRect(CGDisplayBounds(display), _displayFrame) ||
+      CGDisplayPixelsWide(display) != _displayPixelsWide || CGDisplayPixelsHigh(display) != _displayPixelsHigh);
+}
+
 - (NSDictionary *)moveArea:(NSDictionary *)input error:(ShatterError)error {
   if (_starting || _finishing || !_paused) return ShatterFail(error, @"busy", @"Pause the recording before moving the area.");
   if (_audioOnly || !_options[@"w"]) return ShatterFail(error, @"refused", @"Start with an area to move it.");
@@ -1068,9 +1077,7 @@ static ShatterRecording *current;
   if ([input[@"dry"] boolValue]) return @{@"dry":@YES,@"changed":@NO,@"recording":_identifier};
   if (CGRectEqualToRect(next,_bounds)) return [self state:NO];
   if (_stream) {
-    CGDirectDisplayID display = [_location[@"display"] unsignedIntValue];
-    if (!CGDisplayIsActive(display) || !CGRectEqualToRect(CGDisplayBounds(display), _displayFrame) ||
-        CGDisplayPixelsWide(display) != _displayPixelsWide || CGDisplayPixelsHigh(display) != _displayPixelsHigh) {
+    if ([self displayChanged]) {
       return ShatterFail(error, @"refused", @"The recording display changed. Stop to keep the take.");
     }
     CGRect previous = _config.sourceRect;
@@ -1314,6 +1321,10 @@ static ShatterRecording *current;
     _nextPermissionCheck = now + 1;
     if (_stream && !CGPreflightScreenCaptureAccess()) {
       [self end:ScreenPermission()];
+      return;
+    }
+    if ([self displayChanged]) {
+      [self end:ShatterRefusal(@"not-found", @"The recording display changed or disconnected. Choose the display again.")];
       return;
     }
     if (_writer.microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {

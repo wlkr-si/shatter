@@ -1,6 +1,6 @@
 namespace shatter.engine
 
-priv fn viewer_choice(request: str, picked: bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn viewer_choice(request: str, picked: bool, listing: bool = false) -> str needs { World } fails { std.sys.IoError } {
     let path = shatter.text(request, "path")
     if !path.starts_with("/") || path.contains("\0") { return shatter.refuse("usage", "Give an absolute picture path.") }
     let names = path.split("/")
@@ -29,6 +29,10 @@ priv fn viewer_choice(request: str, picked: bool) -> str needs { World } fails {
         pictures.push("${std.text.lower(entry.name)}\0${entry.name}")
     }
     pictures.sort()
+    if listing {
+        let paths = pictures.map { item => std.path.join(folder, item.split("\0")[1]) }
+        return "{\"paths\":${std.json.encode(paths)}}"
+    }
     let index = for i in 0..pictures.len() {
         if pictures[i].ends_with("\0$name") { break i }
     } else { return shatter.refuse("not-found", "Choose a regular picture in this folder.") }
@@ -75,4 +79,42 @@ pub fn viewer(request: str) -> str needs { World } {
     let plan = viewer_plan(request, false)
     if !shatter.text(plan, "code").is_empty() { return plan }
     viewer_reply(plan, viewer_file(shatter.put_text(request, "path", shatter.text(plan, "path"))))
+}
+
+priv fn folder_import(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+    let progress = "${home()}/run/folder-progress.json"
+    if shatter.text(request, "ask") == "history.progress" {
+        let state = read_json(progress) ?? ""
+        if shatter.field(state, "pid").encode() == "${std.sys.Process.pid()}" { return state }
+        return r#"{"active":false}"#
+    }
+    let dir = shatter.text(request, "folder")
+    if !dir.starts_with("/") || dir.contains("\0") || shatter.guarded_path(dir) { return shatter.refuse("usage", "Give an absolute local folder outside protected locations.") }
+    let plan = viewer_choice(shatter.put_text("{}", "path", std.path.join(dir, "picture")), false, true)?
+    if !shatter.text(plan, "code").is_empty() { return plan }
+    let paths = std.json.decode<Vec<str>>(shatter.field(plan, "paths").encode()) ?? []
+    if paths.is_empty() { return shatter.refuse("not-found", "There are no pictures in this folder.") }
+    let dry = shatter.flag(request, "dry")
+    let ids: Vec<str> = []
+    let failed: Vec<u64> = []
+    let total = paths.len()
+    for i in 0..total {
+        if disconnected() { return shatter.refuse("refused", "The import stopped.") }
+        if !dry && i % 4 == 0 { std.sys.Fs.write_atomic(progress, "{\"active\":true,\"pid\":${std.sys.Process.pid()},\"done\":$i,\"total\":$total}")? }
+        let result = ingest(paths[i], "{\"dry\":$dry}")
+        if shatter.text(result, "id").is_empty() { failed.push(i+1) }
+        else if !dry { ids.push(shatter.text(result, "id")) }
+    }
+    "{\"changed\":${!ids.is_empty()},\"dry\":$dry,\"total\":$total,\"count\":${total-failed.len()},\"failed\":${std.json.encode(failed)},\"ids\":${std.json.encode(ids)}}"
+}
+
+pub fn import_folder(request: str, disconnected: || -> bool) -> str needs { World } {
+    try {
+        if shatter.flag(request, "dry") || shatter.text(request, "ask") == "history.progress" { return folder_import(request, disconnected)? }
+        let lock = std.sys.Fs.open("${home()}/run/folder-import.lock", .ReadWriteCreateNoFollow)?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+        defer { std.sys.Fs.remove("${home()}/run/folder-progress.json") ?? () }
+        folder_import(request, disconnected)?
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }

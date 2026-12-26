@@ -19,6 +19,12 @@ shatter prepare --file FILE --redact private --arrow 'some words' --out finished
 
 ```sh
 shatter import FILE
+shatter history folder DIR --dry-run
+shatter history folder DIR
+shatter history progress
+shatter history edit ID --title TITLE --source SOURCE --notes NOTES
+shatter history rename ID COPY.png
+shatter history links ID ID --pasteboard NAME
 shatter text ID --plain
 shatter edit ID add redact --on-pattern email,phone
 shatter edit ID add arrow --on-text 'some words' --note 'Review this'

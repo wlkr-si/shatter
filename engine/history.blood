@@ -147,6 +147,8 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
     let captures = "${home()}/captures"
     let trash = "${home()}/trash"
     let folder = if name == "trash" || name == "restore" { trash.clone() } else { captures.clone() }
+    if name == "history.rename" { return rename_saved(request)? }
+    if name == "history.links" { return copy_links(request)? }
     if name == "history.stats" {
         for key in ["limit", "before", "original"] {
             if !shatter.field(request, key).is_null() { return shatter.refuse("usage", "Use a search query and an optional PNG output.") }
@@ -186,6 +188,7 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
             let record = capture_record(folder, id)?
             if shatter.flag(request, "original") { record } else { visible_record(folder, record) }
         }
+        "history.edit" => change_details(folder, id, request)?,
         "history.tag" => tag_capture(folder, id, request)?,
         "history.remove" => move_capture(captures, trash, id, dry)?,
         "restore" => move_capture(trash, captures, id, dry)?,
@@ -195,4 +198,121 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
 
 pub fn history(request: str) -> str needs { World } {
     try { history_result(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn change_details(folder: str, id: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let meta = capture_record(folder, id)?
+    if !shatter.text(meta, "code").is_empty() { return meta }
+    let result = meta.clone()
+    let supplied = false
+    for key in ["title", "source", "notes"] {
+        let value = shatter.field(request, key)
+        if value.is_null() { continue }
+        supplied = true
+        let .Some(text) = value.as_str() else { return shatter.refuse("usage", "Give $key as text.") }
+        if text.contains("\0") || text.len() > (if key == "notes" { 8192 } else { 512 }) {
+            return shatter.refuse("usage", "Use a shorter $key without null characters.")
+        }
+        if shatter.text(meta, key) != text { result = shatter.put_text(result, key, text) }
+    }
+    if !supplied { return shatter.refuse("usage", "Give a title, source or notes.") }
+    let dry = shatter.flag(request, "dry")
+    if !dry && result != meta {
+        std.sys.Fs.write_atomic("$folder/$id/meta.json", result)?
+        size_change(["captures/$id"])
+    }
+    "{\"changed\":${!dry && result != meta},\"dry\":$dry,\"id\":\"$id\"}"
+}
+
+priv fn move_copy(from: str, to: str) -> str needs { World } {
+    shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(from)},\"out\":${shatter.quote(to)}}")
+}
+
+priv fn rename_saved(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let original = capture(shatter.text(request, "id"))
+    if !shatter.text(original, "code").is_empty() { return original }
+    let id = shatter.text(original, "id")
+    let from = shatter.text(original, "saved")
+    let file = shatter.field(original, "saved_file").encode()
+    let stamp = shatter.field(file, "stamp").encode()
+    if !from.starts_with("/") || shatter.text(stamp, "sha256").is_empty() {
+        return shatter.refuse("refused", "Save a tracked picture copy first.")
+    }
+    let name = shatter.text(request, "name")
+    if name.is_empty() || name.starts_with(".") || name.len() > 255 || name.contains("/") || name.contains(":") || name.contains("\\") || std.text.lower(output_extension(name)) != std.text.lower(output_extension(from)) {
+        return shatter.refuse("usage", "Use a visible filename with the same extension and no path.")
+    }
+    for c in name.chars() { if c < 32 || c == 127 { return shatter.refuse("usage", "Use a printable filename.") } }
+    if copy_guarded(from) { return save_refusal() }
+    let parent = std.path.parent(from) ?? "/"
+    let root = std.sys.Fs.resolve(home())?
+    let base = std.sys.Fs.resolve(parent)?
+    if base == root || base.starts_with("$root/") { return shatter.refuse("refused", "Choose a copy outside the library.") }
+    let to = std.path.join(parent, name)
+    if !same_stamp(stamp, shatter.field(copy_stamp(from), "stamp").encode()) {
+        return shatter.refuse("conflict", "The saved picture changed. Save a new copy.")
+    }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let folder = "${home()}/captures"
+    let meta = capture_record(folder, id)?
+    if shatter.text(meta, "saved") != from || shatter.field(meta, "saved_file").encode() != file || std.sys.Fs.exists(saved_ticket(id))? {
+        return shatter.refuse("busy", "Wait for the saved picture to finish updating.")
+    }
+    if from != to && std.sys.Fs.exists(to)? { return shatter.refuse("conflict", "Choose an unused filename.") }
+    let dry = shatter.flag(request, "dry")
+    if !dry && from != to {
+        let moved = move_copy(from, to)
+        if !shatter.flag(moved, "changed") { return shatter.refuse("conflict", "Check access and choose an unused filename.") }
+        let saved = try { watch_key(std.sys.Fs.lstat(to)?) == shatter.text(stamp, "identity") } catch { std.sys.IoError { kind, .. } => return shatter.put(file_error(kind), "changed", "true") }
+        if !saved { return shatter.put(shatter.refuse("conflict", "The file changed during rename. Check both names."), "changed", "true") }
+        if !(try std.sys.Fs.write_atomic("$folder/$id/meta.json", shatter.put_text(meta, "saved", to))).is_ok() {
+            if !shatter.flag(move_copy(to, from), "changed") {
+                return shatter.put(shatter.refuse("conflict", "The copy moved but could not be tracked. Check the new file."), "changed", "true")
+            }
+            return shatter.refuse("conflict", "The saved picture could not be updated.")
+        }
+        size_change(["captures/$id"])
+    }
+    "{\"changed\":${!dry && from != to},\"dry\":$dry,\"id\":\"$id\"}"
+}
+
+priv fn copy_links(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let ids = std.json.decode<Vec<str>>(shatter.field(request, "ids").encode()) ?? []
+    if ids.is_empty() || ids.len() > 8192 { return shatter.refuse("usage", "Choose 1 to 8192 captures.") }
+    let wanted: Set<str> = Set.new()
+    for id in ids {
+        if !shatter.capture_id(id) || !wanted.insert(id.clone()) { return shatter.refuse("usage", "Give each capture ID once.") }
+        let meta = capture(id)
+        if !shatter.text(meta, "code").is_empty() { return meta }
+    }
+    let board = shatter.field(request, "pasteboard")
+    if !board.is_null() && (board.as_str() ?? "").trim().is_empty() { return shatter.refuse("usage", "Give a pasteboard name.") }
+    let dir = profile_dir()
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind is .File && entry.name.starts_with("share-") && entry.name.ends_with(".json") { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    names.reverse()
+    let links: Map<str, Vec<str>> = Map.new()
+    for name in names {
+        let receipt = read_json("$dir/$name") ?? ""
+        let id = shatter.text(receipt, "capture")
+        if !wanted.contains(id) || shatter.flag(receipt, "unconfirmed") || shatter.flag(receipt, "deleted") { continue }
+        let url = shatter.text(store_link(receipt), "url")
+        if url.is_empty() || url.contains("\n") || url.contains("\r") || share_problem(shatter.native.call("net.public-link", shatter.put_text("{}", "url", url))) { continue }
+        let group = links.get(id) ?? []
+        if !group.contains(url) { group.push(url); links.insert(id, group) }
+    }
+    let lines: Vec<str> = []
+    for id in ids {
+        for url in links.get(id) ?? [] { lines.push(url.clone()) }
+    }
+    if lines.is_empty() { return shatter.refuse("not-found", "No confirmed web links for this selection.") }
+    let dry = shatter.flag(request, "dry")
+    let copy = shatter.put_text("{\"ask\":\"clipboard.write\",\"dry\":$dry}", "text", std.text.join(lines, "\n"))
+    if !board.is_null() { copy = shatter.put(copy, "pasteboard", board.encode()) }
+    let reply = picture(copy)
+    shatter.put(shatter.put(reply, "count", "${lines.len()}"), "skipped", "${ids.len() - links.len()}")
 }

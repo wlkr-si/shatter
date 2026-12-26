@@ -1133,10 +1133,10 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 28](https://x.com/ShareX/status/2051268896234029473) | Gap | Arrow selector and interactive center handle |
 | [Post 29](https://x.com/ShareX/status/2041953520706875831) | Ran | Platform glyph via `edit ID add emoji`. No Windows artwork. |
 | [Post 30](https://x.com/ShareX/status/1972233757844525370) | Ran | Spotlight via `overlay tool spotlight` |
-| [Post 31](https://x.com/ShareX/status/1954367725108609092) | Gap | Import an entire image directory at once |
+| [Post 31](https://x.com/ShareX/status/1954367725108609092) | Ran | `history folder examples --dry-run` found six and left history empty. `history progress` reported 12 of 32 during a second folder import. All 32 succeeded. |
 | [Post 32](https://x.com/ShareX/status/1948417914949763484) | Ran | A virtual secondary click and offscreen menu selection opened the Tag name field on a synthetic Library tile. |
 | [Post 33](https://x.com/ShareX/status/1944475051455369299) | Ran | Favorite via `history tag latest favorite` |
-| [Post 34](https://x.com/ShareX/status/1942946957145563286) | Gap | Free editing of history metadata. Storage migration is product-specific. |
+| [Post 34](https://x.com/ShareX/status/1942946957145563286) | Ran | `history edit latest --title Lighthouse --source Studio --notes "Notes for review"` updated all three fields. Search found one match. |
 | [Post 35](https://x.com/ShareX/status/1938432188464152825) | Note | Distribution packaging |
 | [Post 36](https://x.com/ShareX/status/1933237028709179609) | Pending | `settings set hide_desktop_icons true` excludes Finder desktop windows from the display filter. Check an installed recording with an ordinary Finder window open. |
 | [Post 37](https://x.com/ShareX/status/1927066634470011177) | Pending | A cropped area from an independently captured live window returned the fixture QR. A direct desktop selection still needs an unobstructed target. |
@@ -1233,9 +1233,9 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | GIF quantizer control | Ran | Movie GIF export and generated GIF recording accept `--palette adaptive` for sampled median cut or `gray` for grayscale with `--colors 2..256`. No still GIF encoder controls claimed. |
 | Column widths | Gap | The CLI supports search, tagging and capture details. |
 | Dedicated favorite button | Gap | The CLI supports search, tagging and capture details. |
-| Rename source file | Gap | The CLI supports search, tagging and capture details. |
+| Rename source file | Ran | `history rename latest Review.png` renamed the saved picture only. An occupied name conflicted. After edit and flush its bytes matched the render. |
 | History autocomplete | Gap | The CLI supports search, tagging and capture details. |
-| Bulk link copy | Gap | The CLI supports search, tagging and capture details. |
+| Bulk link copy | Ran | `history links ID ID --pasteboard shatter-41` copied both confirmed loopback links. The private board returned two lines. |
 | Thumbnail click mapping | Gap | The CLI supports search, tagging and capture details. |
 | Thumbnail title location | Gap | The CLI supports search, tagging and capture details. |
 | Automatic preview visibility | Gap | The CLI supports search, tagging and capture details. |

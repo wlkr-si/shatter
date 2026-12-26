@@ -76,6 +76,8 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "import" => ingest(shatter.text(request, "path"), request),
         "keep.apply" => keep_request(request),
         "trash.empty" => empty_trash(request),
+        "history.folder" | "history.progress" => import_folder(request, disconnected),
+        "history.edit" | "history.links" | "history.rename" => history(request),
         "history" | "history.list" | "history.stats" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),
         "settings.list" | "settings.get" => settings(request),
         "settings.set" | "settings.apply" => desktop_filter(settings(request)),

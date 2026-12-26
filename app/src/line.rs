@@ -1,11 +1,27 @@
 use super::*;
+use std::cell::Cell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static HOME: OnceLock<(PathBuf, bool)> = OnceLock::new();
+
+thread_local! {
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+pub fn deadline() -> Option<Instant> {
+    DEADLINE.get()
+}
+
+pub fn with_deadline<T>(until: Option<Instant>, work: impl FnOnce() -> T) -> T {
+    let previous = DEADLINE.replace(until);
+    let reply = work();
+    DEADLINE.set(previous);
+    reply
+}
 
 fn separate(path: &Path) -> bool {
     path.is_absolute() && path.parent().is_some() && !path.iter().any(|name| name.eq_ignore_ascii_case(".shatter"))
@@ -94,15 +110,19 @@ pub fn ask(mut request: Value) -> Reply<Value> {
             request["sound"] = json!(true);
         }
     }
-    let socket = connect("shatter.sock").map_err(|error| {
-        if error.kind() == std::io::ErrorKind::PermissionDenied { "Use a separate Shatter home for this build.".to_owned() }
-        else { "Shatter is not running. Open it and try again.".to_owned() }
-    })?;
     let timeout = Duration::from_secs(match field(&request, "ask") {
         "render" | "video.edit" => 150,
         "text.view" | "text.read" => 60,
         _ => 12,
     });
+    let timeout = deadline().map_or(timeout, |until| timeout.min(until.saturating_duration_since(Instant::now())));
+    if timeout.is_zero() {
+        return Err("Shatter did not answer.".into());
+    }
+    let socket = connect("shatter.sock").map_err(|error| {
+        if error.kind() == std::io::ErrorKind::PermissionDenied { "Use a separate Shatter home for this build.".to_owned() }
+        else { "Shatter is not running. Open it and try again.".to_owned() }
+    })?;
     ask_on(socket, request, timeout)
 }
 

@@ -134,7 +134,8 @@ const SETTINGS: &[(&str, &str, &str)] = &[
 
 impl Window {
     pub fn settings(&mut self) {
-        self.run(
+        let generation = self.editor_generation();
+        self.dispatch(
             || {
                 Ok((
                     ask(json!({"ask":"settings.list"}))?,
@@ -145,13 +146,21 @@ impl Window {
                     ask(json!({"ask":"text.languages"})).unwrap_or_default(),
                 ))
             },
-            |s, (v, workflows, profiles, tray, displays, languages)| {
+            move |s, result: Reply<_>| {
+                if s.page != "Settings" || s.editor_generation() != generation {
+                    return;
+                }
+                let (v, workflows, profiles, tray, displays, languages) = match result {
+                    Ok(data) => data,
+                    Err(why) => return s.fail(why),
+                };
                 ui::appearance_settings(&v);
                 s.settings = Settings {
                     workflows: rows(&workflows, "items"),
                     profiles: rows(&profiles, "items"),
                     active: field(&profiles, "active").into(),
                     menu_items: rows(&tray, "choices"),
+                    search: std::mem::take(&mut s.settings.search),
                     ..Default::default()
                 };
                 let fields = items(&v, "settings");

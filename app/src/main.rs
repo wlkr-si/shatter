@@ -54,6 +54,7 @@ struct Window {
     focused: bool,
     refresh_on_focus: bool,
     opening: bool,
+    startup_deadline: Option<std::time::Instant>,
 }
 
 impl Window {
@@ -80,8 +81,11 @@ impl Window {
     }
 
     fn show_when_loaded(&mut self) {
-        if self.opening && self.pending == 0 {
+        if self.opening && self.pending == 0
+            && (self.ready() || self.startup_deadline.is_some_and(|until| std::time::Instant::now() >= until))
+        {
             self.opening = false;
+            self.startup_deadline = None;
             if let Some((handle, _)) = &self.worker {
                 handle.show();
             }
@@ -128,9 +132,10 @@ impl Window {
         };
         if let Some((handle, send)) = &self.worker {
             let handle = handle.clone();
+            let deadline = self.startup_deadline;
             if send
                 .send(Box::new(move || {
-                    let result = work();
+                    let result = line::with_deadline(deadline, work);
                     handle.update(move |s, tx| {
                         let page = s.page;
                         let version = s.library.version();
@@ -225,7 +230,12 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('f') if s.page == "Settings" => tx.focus("settings-search", true),
         Key::Command('z') if s.page == "Settings" && !tx.text_focused() => s.undo_setting(tx),
         Key::Command('f') if s.page == "Library" => tx.focus("search", true),
-        Key::Command('r') => s.go(s.page),
+        Key::Command('r') => {
+            if !matches!(s.page, "Library" | "Settings") {
+                s.library_preferences();
+            }
+            s.go(s.page);
+        }
         Key::Escape if s.capture_menu => {
             s.capture_menu = false;
             tx.focus("capture", true);
@@ -406,6 +416,12 @@ fn main() {
         families: ("Geist", "Geist Mono"),
         on_key: Some(keys),
         poll: Some(|s, now, tx| {
+            if s.opening && s.pending == 0 {
+                s.show_when_loaded();
+                if s.opening {
+                    tx.wake_after(std::time::Duration::from_millis(16));
+                }
+            }
             let preview = s.page == "Library" && s.library.poll();
             let coast = editor::coast(s, now, tx);
             let movie = video::poll(s, now, tx);
@@ -418,8 +434,8 @@ fn main() {
             s.cache = Some(ImageCache::new(waker).with_default_limits(
                 rune::ImageLimits::new().with_max_source_side(65536).with_max_source_pixels(134217728).with_max_source_alloc(768 * 1024 * 1024),
             ));
+            s.startup_deadline = s.opening.then(|| std::time::Instant::now() + std::time::Duration::from_secs(2));
             s.start_page();
-            s.show_when_loaded();
         }),
         ..AppSpec::without_init("Shatter", (1120., 760.), view)
     })

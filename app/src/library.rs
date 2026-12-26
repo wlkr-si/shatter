@@ -534,7 +534,7 @@ pub fn watch(handle: AppHandle<Window>) {
                 time = now;
                 handle.update(move |s, _| {
                     words::invalidate(s);
-                    if preferences {
+                    if preferences || restarted && s.page != "Library" {
                         s.library_preferences();
                     }
                     if let Some(data) = importing
@@ -591,7 +591,7 @@ impl Window {
         prefs["startup_warning"] = reply["warning"].clone();
         self.library.prefs = prefs;
     }
-    fn library_preferences(&mut self) {
+    pub(super) fn library_preferences(&mut self) {
         let generation = self.library.prefs_generation;
         self.run_quietly(|| ask(json!({"ask":"settings.list"})), move |s, reply| {
             if s.library.prefs_generation == generation {
@@ -600,14 +600,32 @@ impl Window {
         });
     }
     pub fn start_page(&mut self) {
-        match ask(json!({"ask":"settings.list"})) {
-            Ok(reply) => self.apply_preferences(reply),
-            Err(why) => self.fail(why),
-        }
-        match self.page {
-            "Library" => self.load_library(),
-            page => self.show_page(page),
-        }
+        let page = self.editor_generation();
+        let preferences = self.library.prefs_generation;
+        self.dispatch(
+            || ask(json!({"ask":"settings.list"})),
+            move |s, result| {
+                match result {
+                    Ok(reply) => {
+                        if s.library.prefs_generation == preferences {
+                            s.apply_preferences(reply);
+                        }
+                    }
+                    Err(why) => {
+                        if s.editor_generation() == page {
+                            s.fail(why);
+                        }
+                        return;
+                    }
+                }
+                if s.editor_generation() == page {
+                    match s.page {
+                        "Library" => s.load_library(),
+                        page => s.show_page(page),
+                    }
+                }
+            },
+        )
     }
     pub fn library(&mut self) {
         self.library_preferences();
@@ -665,7 +683,7 @@ impl Window {
             );
         }
         let mut request = json!({"ask":if listing {"history.list"} else {"history.search"},"query":query.trim(),"limit":1000});
-        self.run_quietly(
+        self.dispatch(
             move || {
                 if generation != current.load(Ordering::Relaxed) {
                     return Ok(Vec::new());
@@ -685,7 +703,8 @@ impl Window {
                         }
                         request["before"] = json!(before);
                         let more = request.clone();
-                        Some(scope.spawn(move || ask(more)))
+                        let deadline = line::deadline();
+                        Some(scope.spawn(move || line::with_deadline(deadline, || ask(more))))
                     } else {
                         None
                     };
@@ -695,8 +714,12 @@ impl Window {
                     answer = next.join().map_err(|_| "Cannot continue the capture list.")??;
                 })
             },
-            move |s, items| {
+            move |s, result| {
                 if generation == s.library.generation.load(Ordering::Relaxed) && s.page == page {
+                    let items = match result {
+                        Ok(items) => items,
+                        Err(why) => return s.fail(why),
+                    };
                     s.library.update(items, s.cache.as_ref());
                     s.library.displayed_query = query;
                     if page == "Editor" {

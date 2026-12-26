@@ -93,29 +93,27 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
     }
     if input.key == "path" && !e.stickers.is_empty() {
         body = body.child(k.label("Stickers", k.soft, 12., 500.));
-        for (i, line) in e.stickers.chunks(2).enumerate() {
-            let mut choices = row().key(format!("stickers-{i}")).gap(4.).w_full();
-            for item in line {
-                let name = field(item, "name");
-                let path = field(item, "path").to_owned();
-                let thumb = cache.map(|c| c.file_scaled(std::path::Path::new(&path), 50., 2.));
-                let image = el().size(34., 32.);
-                let image = if let Some(thumb) = thumb { image.pixels_fit(thumb.pixels(), rune::SurfaceFit::Fit) } else { image };
-                choices = choices.child(
-                    control(k, &format!("sticker-{name}"), name, move |s, tx| {
-                        if let Some(input) = &mut s.editor.input {
-                            input.edit = TextEdit::new(path.clone());
-                            s.submit(tx);
-                        }
-                    })
-                    .grow(1.)
-                    .h(58.)
-                    .min_w(0.)
-                    .help(name.to_owned())
-                    .child(col().center().gap(3.).min_w(0.).child(image).child(k.label(name, k.ink, 11., 400.).truncate().min_w(0.))),
-                );
-            }
-            body = body.child(choices);
+        for item in &e.stickers {
+            let name = field(item, "name");
+            let path = field(item, "path").to_owned();
+            let thumb = cache.map(|c| c.file_scaled(std::path::Path::new(&path), 50., 2.));
+            let image = el().size(34., 32.).shrink_by(0.).a11y_hidden();
+            let image = if let Some(thumb) = thumb { image.pixels_fit(thumb.pixels(), rune::SurfaceFit::Fit) } else { image };
+            body = body.child(
+                control(k, &format!("sticker-{name}"), name, move |s, tx| {
+                    if let Some(input) = &mut s.editor.input {
+                        input.edit = TextEdit::new(path.clone());
+                        s.submit(tx);
+                    }
+                })
+                .w_full()
+                .h(36.)
+                .gap(8.)
+                .justify_start()
+                .help(name.to_owned())
+                .child(image)
+                .child(k.label(name, k.ink, 13., 400.).truncate().min_w(0.).grow(1.).a11y_hidden()),
+            );
         }
     }
     body

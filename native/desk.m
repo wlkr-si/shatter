@@ -1,4 +1,406 @@
 #import "bridge.h"
+#import <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
+
+static NSDictionary<NSNumber *, NSString *> *actions;
+static NSDictionary<NSNumber *, NSValue *> *bindings;
+static NSDictionary *shortcuts;
+static NSStatusItem *statusItem;
+static NSArray *menuItems;
+static NSPanel *toast;
+static NSSound *shutter;
+
+static NSNumber *Chord(NSString *text) {
+  if (![text isKindOfClass:NSString.class]) return nil;
+  NSDictionary *codes = @{
+    @"a":@0,@"s":@1,@"d":@2,@"f":@3,@"h":@4,@"g":@5,@"z":@6,@"x":@7,@"c":@8,@"v":@9,
+    @"b":@11,@"q":@12,@"w":@13,@"e":@14,@"r":@15,@"y":@16,@"t":@17,@"1":@18,@"2":@19,
+    @"3":@20,@"4":@21,@"6":@22,@"5":@23,@"=":@24,@"9":@25,@"7":@26,@"-":@27,@"8":@28,@"0":@29,
+    @"]":@30,@"o":@31,@"u":@32,@"[":@33,@"i":@34,@"p":@35,@"l":@37,@"j":@38,@"'":@39,
+    @"k":@40,@";":@41,@"\\":@42,@",":@43,@"/":@44,@"n":@45,@"m":@46,@".":@47,@"space":@49,@"`":@50,
+    @"f1":@122,@"f2":@120,@"f3":@99,@"f4":@118,@"f5":@96,@"f6":@97,@"f7":@98,@"f8":@100,
+    @"f9":@101,@"f10":@109,@"f11":@103,@"f12":@111,@"f13":@105,@"f14":@107,@"f15":@113,
+    @"f16":@106,@"f17":@64,@"f18":@79,@"f19":@80,@"f20":@90
+  };
+  NSDictionary *modifiers = @{@"cmd":@(cmdKey),@"command":@(cmdKey),@"shift":@(shiftKey),
+    @"alt":@(optionKey),@"option":@(optionKey),@"ctrl":@(controlKey),@"control":@(controlKey)};
+  NSArray *parts = [text.lowercaseString componentsSeparatedByString:@"+"];
+  NSNumber *key = codes[parts.lastObject];
+  if (!key) return nil;
+  UInt32 flags = 0;
+  for (NSUInteger i=0; i+1<parts.count; i++) {
+    UInt32 bit = [modifiers[parts[i]] unsignedIntValue];
+    if (!bit || (flags & bit)) return nil;
+    flags |= bit;
+  }
+  if (!(flags & (cmdKey | optionKey | controlKey)) && !([parts.lastObject hasPrefix:@"f"] && [parts.lastObject length] > 1)) return nil;
+  return @(flags | key.unsignedIntValue);
+}
+
+static OSStatus HotKey(EventHandlerCallRef next, EventRef event, void *context) {
+  EventHotKeyID key;
+  if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key) != noErr ||
+      key.signature != 'Shtr' || !actions[@(key.id)]) return eventNotHandledErr;
+  ShatterEmit(@"key",@{@"name":actions[@(key.id)],@"front":@YES});
+  return noErr;
+}
+
+static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, NSError **error) {
+  if (![table isKindOfClass:NSDictionary.class]) {
+    *error = ShatterRefusal(@"usage",@"Give keys as a table of names and shortcuts.");
+    return nil;
+  }
+  NSMutableDictionary *desired = [NSMutableDictionary dictionary];
+  for (NSString *name in [table.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    NSString *label = table[name];
+    if ([label isEqual:@""]) continue;
+    NSNumber *value = Chord(label);
+    if (!value || !name.length) {
+      *error = ShatterRefusal(@"usage",[NSString stringWithFormat:@"Give %@ a shortcut like cmd+shift+2, or an empty string.",name]);
+      return nil;
+    }
+    if (desired[value]) {
+      NSString *why = [NSString stringWithFormat:@"%@ and %@ both use %@.",desired[value],name,label];
+      return @{@"code":@"conflict",@"error":why,@"names":@[desired[value],name],@"key":label};
+    }
+    desired[value] = name;
+  }
+  if (!apply) return @{@"keys":table,@"changed":@NO,@"registered":@NO};
+  if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] boolValue]) {
+    *error = ShatterRefusal(@"refused",@"Only the installed Shatter resident can register shortcuts.");
+    return nil;
+  }
+  static EventHandlerRef handler;
+  EventTypeSpec type = { kEventClassKeyboard, kEventHotKeyPressed };
+  if (!handler && InstallApplicationEventHandler(HotKey,1,&type,NULL,&handler) != noErr) {
+    *error = ShatterRefusal(@"failed",@"macOS could not listen for shortcuts.");
+    return nil;
+  }
+  NSMutableDictionary *next = [NSMutableDictionary dictionary];
+  for (NSNumber *value in desired) {
+    if (bindings[value]) {
+      next[value] = bindings[value];
+      continue;
+    }
+    EventHotKeyRef ref = NULL;
+    UInt32 chord = value.unsignedIntValue;
+    EventHotKeyID key = {'Shtr',chord};
+    OSStatus status = RegisterEventHotKey(chord & 255, chord & ~255u, key, GetApplicationEventTarget(), kEventHotKeyExclusive, &ref);
+    if (status != noErr) {
+      for (NSNumber *n in next) if (!bindings[n]) UnregisterEventHotKey([next[n] pointerValue]);
+      NSString *name = desired[value];
+      NSString *why = [NSString stringWithFormat:@"macOS could not register %@ for %@. Choose a free shortcut.",table[name],name];
+      return @{@"code":@"conflict",@"error":why,@"names":@[name],@"key":table[name]};
+    }
+    next[value] = [NSValue valueWithPointer:ref];
+  }
+  for (NSNumber *n in bindings) if (!next[n]) UnregisterEventHotKey(bindings[n].pointerValue);
+  BOOL changed = ![table isEqual:shortcuts];
+  actions = desired;
+  bindings = next;
+  shortcuts = table;
+  return @{@"changed":@(changed),@"keys":table,@"registered":@YES};
+}
+
+static BOOL SaveDeskPicture(NSString *path, NSSize size, void (^draw)(void), NSError **error) {
+  if (!path.length) {
+    *error = ShatterRefusal(@"usage",@"Give a PNG output path.");
+    return NO;
+  }
+  NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size.width*2
+    pixelsHigh:size.height*2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+    bytesPerRow:0 bitsPerPixel:0];
+  [NSGraphicsContext saveGraphicsState];
+  CGContextRef ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap].CGContext;
+  CGContextTranslateCTM(ctx,0,size.height*2);
+  CGContextScaleCTM(ctx,2,-2);
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
+  draw();
+  [NSGraphicsContext restoreGraphicsState];
+  NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  if ([data writeToFile:path options:NSDataWritingWithoutOverwriting error:error]) return YES;
+  if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict",@"Give a new output path.");
+  return NO;
+}
+
+@interface SHMenuTarget : NSObject
+@end
+@implementation SHMenuTarget
+- (void)choose:(NSMenuItem *)sender {
+  ShatterEmit(@"tray",@{@"name":sender.representedObject,@"front":@YES});
+}
+@end
+
+static NSString *ShortcutLabel(NSString *chord) {
+  if (!chord.length) return @"";
+  UInt32 flags = Chord(chord).unsignedIntValue;
+  NSMutableString *label = [NSMutableString string];
+  if (flags & controlKey) [label appendString:@"⌃"];
+  if (flags & optionKey) [label appendString:@"⌥"];
+  if (flags & shiftKey) [label appendString:@"⇧"];
+  if (flags & cmdKey) [label appendString:@"⌘"];
+  [label appendString:[chord componentsSeparatedByString:@"+"].lastObject.uppercaseString];
+  return label;
+}
+
+static NSMenu *BuildMenu(void) {
+  static SHMenuTarget *target;
+  if (!target) target = [SHMenuTarget new];
+  NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Shatter"];
+  for (NSDictionary *item in menuItems) {
+    if (![item[@"name"] length]) {
+      [menu addItem:NSMenuItem.separatorItem];
+      continue;
+    }
+    NSMenuItem *row = [[NSMenuItem alloc] initWithTitle:item[@"title"] action:@selector(choose:) keyEquivalent:@""];
+    row.target = target;
+    row.representedObject = item[@"name"];
+    row.identifier = item[@"name"];
+    row.accessibilityLabel = item[@"title"];
+    if ([item[@"key"] length]) {
+      NSString *key = [[item[@"key"] lowercaseString] componentsSeparatedByString:@"+"].lastObject;
+      UInt32 mods = Chord(item[@"key"]).unsignedIntValue;
+      if (key.length == 1 || [key isEqual:@"space"]) {
+        row.keyEquivalent = [key isEqual:@"space"] ? @" " : key;
+        row.keyEquivalentModifierMask = ((mods & cmdKey) ? NSEventModifierFlagCommand : 0) |
+          ((mods & shiftKey) ? NSEventModifierFlagShift : 0) | ((mods & optionKey) ? NSEventModifierFlagOption : 0) |
+          ((mods & controlKey) ? NSEventModifierFlagControl : 0);
+      }
+    }
+    [menu addItem:row];
+  }
+  return menu;
+}
+
+static NSDictionary *TrayState(void) {
+  return @{@"visible":statusItem ? @YES : @NO,@"items":menuItems ?: @[]};
+}
+
+static NSDictionary *TrayShot(NSString *out, NSError **error) {
+  NSMenu *menu = BuildMenu();
+  CGFloat height = 12;
+  for (NSMenuItem *row in menu.itemArray) height += row.separatorItem ? 9 : 27;
+  NSSize size = NSMakeSize(244,height);
+  if (!SaveDeskPicture(out,size,^{
+    [[NSColor colorWithWhite:0.07 alpha:1] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0,0,size.width,size.height) xRadius:9 yRadius:9] fill];
+    CGFloat y = 6;
+    for (NSMenuItem *row in menu.itemArray) {
+      if (row.separatorItem) {
+        [[NSColor colorWithWhite:0.22 alpha:1] setFill];
+        NSRectFill(NSMakeRect(12,y+4,220,0.5));
+        y += 9;
+        continue;
+      }
+      NSDictionary *type = @{NSForegroundColorAttributeName:NSColor.whiteColor,NSFontAttributeName:[NSFont menuFontOfSize:14]};
+      [row.title drawAtPoint:NSMakePoint(16,y+5) withAttributes:type];
+      NSString *label = ShortcutLabel(menuItems[[menu indexOfItem:row]][@"key"]);
+      if (label.length) {
+        NSDictionary *hint = @{NSForegroundColorAttributeName:NSColor.lightGrayColor,NSFontAttributeName:[NSFont menuFontOfSize:13]};
+        [label drawAtPoint:NSMakePoint(size.width-16-[label sizeWithAttributes:hint].width,y+6) withAttributes:hint];
+      }
+      y += 27;
+    }
+  },error)) return nil;
+  return @{@"path":out,@"items":menuItems ?: @[],@"changed":@YES};
+}
+
+@interface SHToastView : NSView <NSDraggingSource>
+@property NSImage *image;
+@property NSURL *file;
+@property NSString *captureID;
+@property BOOL dragging;
+@end
+
+@implementation SHToastView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)drawRect:(NSRect)dirty {
+  NSRect frame = self.bounds;
+  [[NSColor colorWithWhite:0.045 alpha:1] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:frame xRadius:8 yRadius:8] fill];
+  [NSGraphicsContext saveGraphicsState];
+  NSRect image = NSInsetRect(frame,4,4);
+  [[NSBezierPath bezierPathWithRoundedRect:image xRadius:5 yRadius:5] addClip];
+  [_image drawInRect:image fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
+      respectFlipped:YES hints:@{NSImageHintInterpolation:@(NSImageInterpolationHigh)}];
+  [NSGraphicsContext restoreGraphicsState];
+}
+- (void)mouseDown:(NSEvent *)e { _dragging = NO; }
+- (void)mouseDragged:(NSEvent *)e {
+  if (_dragging) return;
+  _dragging = YES;
+  NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:_file];
+  [drag setDraggingFrame:self.bounds contents:_image];
+  [self beginDraggingSessionWithItems:@[drag] event:e source:self];
+}
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+  return NSDragOperationCopy;
+}
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
+  _dragging = NO;
+  [self.window orderOut:nil];
+  if (toast == self.window) toast = nil;
+}
+- (void)mouseUp:(NSEvent *)e {
+  if (_dragging) return;
+  ShatterEmit(@"toast",@{@"id":_captureID,@"path":_file.path,@"front":@YES});
+  [self.window orderOut:nil];
+  if (toast == self.window) toast = nil;
+}
+@end
+
+static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
+  NSString *path = input[@"path"];
+  NSImage *image = path.length ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
+  if (!image || image.size.width <= 0 || image.size.height <= 0) {
+    *error = ShatterRefusal(@"not-found",@"Give the path of a readable picture.");
+    return nil;
+  }
+  CGFloat scale = MIN(208/image.size.width,136/image.size.height);
+  NSSize size = NSMakeSize(MAX(1,round(image.size.width*scale))+8,MAX(1,round(image.size.height*scale))+8);
+  SHToastView *view = [[SHToastView alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
+  view.image = image;
+  view.captureID = input[@"id"] ?: @"";
+  view.file = [NSURL fileURLWithPath:path];
+  view.accessibilityLabel = @"Open capture";
+  view.accessibilityIdentifier = @"toast.open";
+  view.accessibilityRole = NSAccessibilityButtonRole;
+  view.accessibilityElement = YES;
+  NSString *out = input[@"out"];
+  if (out.length && !SaveDeskPicture(out,size,^{ [view drawRect:view.bounds]; },error)) return nil;
+  BOOL visible = [input[@"front"] boolValue];
+  BOOL animated = visible && input[@"from"] && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  if (visible) {
+    [toast orderOut:nil];
+    NSDictionary *from = input[@"from"];
+    NSRect start = NSMakeRect([from[@"x"] doubleValue],[from[@"y"] doubleValue],[from[@"w"] doubleValue],[from[@"h"] doubleValue]);
+    start.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(start);
+    NSScreen *display = NSScreen.screens.firstObject;
+    for (NSScreen *screen in NSScreen.screens) {
+      if (NSPointInRect(NSIsEmptyRect(start) ? NSEvent.mouseLocation : NSMakePoint(NSMidX(start),NSMidY(start)),screen.frame)) display = screen;
+    }
+    NSRect target = NSMakeRect(NSMaxX(display.visibleFrame)-size.width-18,NSMinY(display.visibleFrame)+18,size.width,size.height);
+    if (NSIsEmptyRect(start)) animated = NO;
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:target styleMask:NSWindowStyleMaskBorderless |
+      NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    panel.level = NSPopUpMenuWindowLevel;
+    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hasShadow = YES;
+    panel.hidesOnDeactivate = NO;
+    panel.contentView = view;
+    view.wantsLayer = YES;
+    toast = panel;
+    if (animated) {
+      [panel setFrame:start display:NO];
+      view.layer.backgroundColor = NSColor.blackColor.CGColor;
+      CALayer *shade = [CALayer layer];
+      shade.frame = view.bounds;
+      shade.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+      shade.backgroundColor = NSColor.blackColor.CGColor;
+      shade.opacity = 0;
+      [view.layer addSublayer:shade];
+      CAKeyframeAnimation *dip = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+      dip.values = @[@0,@0.22,@0];
+      dip.duration = 0.09;
+      [shade addAnimation:dip forKey:@"shutter"];
+      [panel orderFrontRegardless];
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 0.205;
+        context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.25 :0.74 :0.26 :1];
+        [panel.animator setFrame:target display:YES];
+      } completionHandler:^{
+        [shade removeFromSuperlayer];
+        view.layer.backgroundColor = NSColor.clearColor.CGColor;
+      }];
+    } else {
+      [panel orderFrontRegardless];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+      if (toast == panel && !view.dragging) {
+        [panel orderOut:nil];
+        toast = nil;
+      }
+    });
+  }
+  return @{@"changed":(visible || out.length ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),
+    @"file":path,@"path":out ?: @"",@"id":view.captureID,@"action":@"toast.open",@"drag":@"copy"};
+}
 
 void ShatterOpenDesk(void) {
+  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+    ShatterEmit(@"desk.ready",@{});
+  }];
+  ShatterRegisterMain(@"keys.check", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return SetKeys(input[@"keys"],NO,error);
+  });
+  ShatterRegisterMain(@"keys.set", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return SetKeys(input[@"keys"],YES,error);
+  });
+  ShatterRegisterMain(@"keys.list", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return @{@"keys":shortcuts ?: @{},@"registered":@(bindings.count)};
+  });
+  ShatterRegisterMain(@"tray.set", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSArray *items = input[@"items"];
+    if (![items isKindOfClass:NSArray.class]) {
+      *error = ShatterRefusal(@"usage",@"Give an array of menu items.");
+      return nil;
+    }
+    BOOL visible = [input[@"visible"] boolValue];
+    BOOL changed = visible != (statusItem != nil) || ![items isEqual:menuItems];
+    menuItems = items;
+    if (visible && !statusItem) {
+      statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+      statusItem.button.image = [NSImage imageWithSystemSymbolName:@"viewfinder" accessibilityDescription:@"Shatter"];
+      statusItem.button.accessibilityLabel = @"Shatter";
+      statusItem.button.accessibilityIdentifier = @"tray";
+    }
+    if (!visible && statusItem) {
+      [NSStatusBar.systemStatusBar removeStatusItem:statusItem];
+      statusItem = nil;
+    }
+    if (visible) statusItem.menu = BuildMenu();
+    return @{@"changed":@(changed),@"visible":@(visible),@"items":items};
+  });
+  ShatterRegisterMain(@"tray.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return TrayState();
+  });
+  ShatterRegisterMain(@"tray.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return TrayShot(input[@"out"],error);
+  });
+  ShatterRegisterMain(@"desk.press", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *event = input[@"kind"];
+    if (![@[@"key",@"tray",@"toast"] containsObject:event]) {
+      *error = ShatterRefusal(@"usage",@"Choose a key, menu item or toast.");
+      return nil;
+    }
+    ShatterEmit(event,input);
+    return @{@"queued":@YES,@"changed":@YES,@"event":event,@"name":input[@"name"] ?: @""};
+  });
+  ShatterRegisterMain(@"toast.show", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return ShowToast(input,error);
+  });
+  ShatterRegisterMain(@"sound.play", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *file = @"/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Shutter.aif";
+    shutter = [[NSSound alloc] initWithContentsOfFile:file byReference:YES];
+    if (![shutter play]) {
+      *error = ShatterRefusal(@"failed",@"The system shutter sound is unavailable.");
+      return nil;
+    }
+    return @{@"changed":@YES};
+  });
+  ShatterRegisterMain(@"open.path", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *path = input[@"path"];
+    if (!path.length || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
+      *error = ShatterRefusal(@"not-found",@"Choose an existing path.");
+      return nil;
+    }
+    NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
+    config.activates = [input[@"front"] boolValue];
+    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:path] configuration:config completionHandler:nil];
+    return @{@"changed":@YES,@"path":path};
+  });
 }

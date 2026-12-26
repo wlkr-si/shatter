@@ -35,9 +35,9 @@ pub fn commands() -> Vec<Command> {
         entry("effects preset show NAME", "effects.preset.show", "Read the ordered effects in a preset", false),
         entry("effects preset save NAME (--effects JSON|FILE|- | --preset SOURCE)", "effects.preset.save", "Save, update or duplicate an effect preset", true),
         entry("effects sheet PATH|ID --out PNG", "effects.sheet", "Make a labelled contact sheet of every effect on one picture", true),
-        entry("edit kinds", "edit.kinds", "List mark kinds", false),
+        entry("edit kinds", "edit.kinds", "List mark kinds and their accepted fields", false),
         entry("edit ID [show]", "edit.show", "Read the document and undo and redo counts", false),
-        entry("edit ID add KIND|JSON [--field VALUE] [--on-text WORDS|--on-pattern KIND]", "edit.add", "Add a mark at pixels or at each text match", true),
+        entry("edit ID add KIND|JSON [--field VALUE] [--on-text WORDS|--on-pattern KIND]", "edit.add", "Add a mark at pixels or at each text match. Arrow, line, rect and ellipse accept --note TEXT.", true),
         entry("edit ID add emoji --x X --y Y --text EMOJI [--size N]", "edit.add", "Draw a colour emoji", true),
         entry("edit ID add cut (--x X --w W | --y Y --h H) [--edge straight|torn|waved]", "edit.add", "Remove a strip in original pixels", true),
         entry("edit ID set MARK JSON|--field VALUE", "edit.set", "Change mark fields", true),
@@ -254,6 +254,9 @@ pub fn describe_topic(topic: str) -> str {
         "capture window" => r#"{"ask":"capture","kind":"window","app":"Finder","save":false,"copy":false}"#,
         "text" | "text.read" => r#"{"ask":"text.read","id":"latest","accurate":true,"plain":true}"#,
         _ => "",
+    }
+    if topic == "edit" || topic == "edit kinds" || topic == "edit.kinds" || topic == "edit.add" {
+        return put(result, "marks", field(edit_mark_catalog(), "marks").encode())
     }
     if example.is_empty() { result } else { put(result, "example", example) }
 }

@@ -52,6 +52,7 @@ priv fn edit_field(key: str, v: std.json.Value) -> bool {
         "opacity" | "dim" => n >= 0.0 && n <= 1.0,
         "locked" | "hidden" | "bold" | "italic" | "shadow" => v.is_bool(),
         "id" | "text" | "font" | "path" | "kind" => !s.trim().is_empty(),
+        "note" => !s.trim().is_empty() && s.len() <= 240,
         "fill" | "color" => hex_color(s),
         "outline" => v.is_bool() || hex_color(s),
         "edge" => s == "straight" || s == "torn" || s == "waved",
@@ -100,27 +101,49 @@ priv fn check_fields(m: Map<str, std.json.Value>, kind: str, fields: str, requir
     }
 }
 
-priv fn mark_fields(kind: str, points: bool) -> str fails { EditError } {
-    match kind {
-        "rect" => "x y w h width fill radius dash",
-        "ellipse" => "x y w h width fill dash",
-        "line" => "x y x2 y2 width dash bend",
-        "arrow" => "x y x2 y2 width dash bend heads",
-        "pen" => "points width",
-        "marker" => if points { "points width" } else { "x y w h width" },
-        "text" => "x y w text size font bold italic align fill outline",
-        "callout" => "x y w h text size font bold italic align fill outline tip",
-        "step" => "x y n size",
-        "redact" | "erase" => "x y w h",
-        "pixelate" | "blur" => "x y w h size",
-        "spotlight" => "x y w h radius shape dim",
-        "magnify" => "x y w h to zoom",
-        "image" => "x y w h path",
-        "cursor" => "x y size",
-        "emoji" => "x y text size",
-        "cut" => "x w y h edge",
-        _ => fail EditError { message: "Unknown mark kind '$kind'." },
+priv struct MarkRule {
+    kind: str
+    fields: str
+    required: str = "x y w h"
+    alternative: str = ""
+}
+
+priv fn mark_schema() -> Vec<MarkRule> {
+    [
+        MarkRule { kind: "rect", fields: "x y w h width fill radius dash note" },
+        MarkRule { kind: "ellipse", fields: "x y w h width fill dash note" },
+        MarkRule { kind: "line", fields: "x y x2 y2 width dash bend note", required: "x y x2 y2" },
+        MarkRule { kind: "arrow", fields: "x y x2 y2 width dash bend heads note", required: "x y x2 y2" },
+        MarkRule { kind: "pen", fields: "points width", required: "points" },
+        MarkRule { kind: "marker", fields: "x y w h width points", alternative: "points" },
+        MarkRule { kind: "text", fields: "x y w text size font bold italic align fill outline", required: "x y text" },
+        MarkRule { kind: "callout", fields: "x y w h text size font bold italic align fill outline tip", required: "x y text tip" },
+        MarkRule { kind: "step", fields: "x y n size", required: "x y" },
+        MarkRule { kind: "redact", fields: "x y w h" },
+        MarkRule { kind: "pixelate", fields: "x y w h size" },
+        MarkRule { kind: "blur", fields: "x y w h size" },
+        MarkRule { kind: "spotlight", fields: "x y w h radius shape dim" },
+        MarkRule { kind: "magnify", fields: "x y w h to zoom", required: "x y w h to" },
+        MarkRule { kind: "erase", fields: "x y w h" },
+        MarkRule { kind: "image", fields: "x y w h path", required: "x y w h path" },
+        MarkRule { kind: "cursor", fields: "x y size", required: "x y" },
+        MarkRule { kind: "emoji", fields: "x y text size", required: "x y text" },
+        MarkRule { kind: "cut", fields: "x w y h edge", required: "y h", alternative: "x w" },
+    ]
+}
+
+priv const COMMON_MARK_FIELDS: str = "id kind color opacity rotate shadow locked hidden"
+
+pub fn edit_mark_catalog() -> str {
+    let kinds: Vec<str> = []
+    let marks = std.json.object()
+    for rule in mark_schema() {
+        kinds.push(rule.kind.clone())
+        let fields = "$COMMON_MARK_FIELDS ${rule.fields}"
+        let alternatives = if rule.alternative.is_empty() { [] } else { rule.alternative.split(" ") }
+        marks.push(rule.kind, parse_json("{\"fields\":${std.json.encode(fields.split(" "))},\"required\":${std.json.encode(rule.required.split(" "))},\"alternative\":${std.json.encode(alternatives)}}"))
     }
+    "{\"kinds\":${std.json.encode(kinds)},\"marks\":${marks.finish().encode()}}"
 }
 
 priv fn mark_number(id: str) -> u64 fails { EditError } {
@@ -193,22 +216,19 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
         }
     }
     let step: u64 = 0
+    let rules = mark_schema()
     for m in mut doc.marks {
         let kind = mark_text(m, "kind")
-        let fields = mark_fields(kind, m.contains("points"))?
-        let required = match kind {
-            "line" | "arrow" => "x y x2 y2",
-            "text" | "emoji" => "x y text",
-            "cut" => if m.contains("x") { "x w" } else { "y h" },
-            "callout" => "x y text tip",
-            "pen" => "points",
-            "marker" if m.contains("points") => "points",
-            "step" | "cursor" => "x y",
-            "image" => "x y w h path",
-            "magnify" => "x y w h to",
-            _ => "x y w h",
+        let .Some(rule) = rules.find { rule => rule.kind == kind } else {
+            fail EditError { message: "Unknown mark kind '$kind'." }
         }
-        check_fields(m, kind, "id kind color opacity rotate shadow locked hidden $fields", required)?
+        let marker_points = kind == "marker" && m.contains("points")
+        let fields = if kind != "marker" { rule.fields.clone() } else if marker_points {
+            rule.fields.replace("x y w h ", "")
+        } else { rule.fields.replace(" points", "") }
+        let alternate = marker_points || (kind == "cut" && m.contains("x"))
+        let required = if alternate { rule.alternative.clone() } else { rule.required.clone() }
+        check_fields(m, kind, "$COMMON_MARK_FIELDS $fields", required)?
         if kind == "cut" {
             let vertical = m.contains("x")
             if vertical && (m.contains("y") || m.contains("h")) || !vertical && m.contains("w") {

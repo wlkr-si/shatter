@@ -107,7 +107,7 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
 
 priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
     let ask = shatter.text(request, "ask")
-    if ask == "edit.kinds" { return shatter.native.call("render.kinds", "{}") }
+    if ask == "edit.kinds" { return shatter.edit_mark_catalog() }
     let meta = capture(shatter.text(request, "id"))
     if !shatter.text(meta, "error").is_empty() { return meta }
     let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else { return shatter.refuse("failed", "The capture could not be read.") }

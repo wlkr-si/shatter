@@ -31,7 +31,7 @@ priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
             let on = shatter.put_text("{}", key[3..key.len()], value)
             mark = shatter.put(mark, "on", on)
         } else {
-            let literal = key == "text" || key == "font" || key == "path" || key == "color" || key == "fill"
+            let literal = key == "note" || key == "text" || key == "font" || key == "path" || key == "color" || key == "fill"
             let data = if literal || !(try std.json.Value.parse(value)).is_ok() { shatter.quote(value) } else { value.clone() }
             mark = shatter.put(mark, key, data)
         }

@@ -54,6 +54,8 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 | `cut` | `y h` or `x w`, `edge` | Remove whole rows or columns and join the sides. Use `straight` (default), `torn` or `waved` |
 | `cursor` | `x y`, `size` | An arrow pointer |
 
+Arrow, line, rectangle and ellipse accept a string `note`, up to 240 bytes. Notes appear below the image in mark order, with a swatch from the mark, so no note covers the picture. Run `shatter describe edit` for the fields accepted by each mark.
+
 Cuts use the original pixel coordinates of the strip, even after other cuts. Overlapping strips are removed once. Cuts apply across all layers and must leave some of the crop visible. Torn and waved cuts draw a seam over the remaining pixels.
 
 `redact`, `pixelate`, `blur`, `spotlight`, `magnify` and `erase` act on the picture and every mark below them.

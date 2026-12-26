@@ -943,6 +943,10 @@ static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
   for (NSDictionary *mark in marks) {
     NSString *bad = BadGeometry(mark,NO);
     if (bad) return [NSString stringWithFormat:@"Invalid mark field %@.",bad];
+    if (mark[@"note"] && (![mark[@"note"] isKindOfClass:NSString.class] ||
+        ![mark[@"note"] length] || [mark[@"note"] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 240 ||
+        ![@[@"arrow",@"line",@"rect",@"ellipse"] containsObject:mark[@"kind"] ?: @""]))
+      return @"Use a note up to 240 bytes on an arrow, line, rectangle or ellipse.";
     if ([mark[@"kind"] isEqual:@"emoji"] && (![mark[@"text"] isKindOfClass:NSString.class] || ![mark[@"text"] length]))
       return @"Give emoji a text character.";
     if ([mark[@"kind"] isEqual:@"cut"]) {
@@ -959,6 +963,57 @@ static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
   }
   if (input[@"quality"] && !InRange(input[@"quality"],0,100)) return @"Choose a quality from 0 to 100.";
   return nil;
+}
+
+static CGContextRef Notes(CGContextRef picture, NSArray *marks, NSError **error) {
+  NSMutableArray<NSDictionary *> *noted = [NSMutableArray array];
+  for (NSDictionary *mark in marks) {
+    if (mark[@"note"] && ![mark[@"hidden"] boolValue]) [noted addObject:mark];
+  }
+  if (!noted.count) return CGContextRetain(picture);
+  size_t w = CGBitmapContextGetWidth(picture), h = CGBitmapContextGetHeight(picture);
+  size_t width = MAX(w, 140);
+  CGFloat size = MIN(32, MAX(14, round(w / 65.0)));
+  CGFloat pad = ceil(size / 2);
+  NSFont *font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
+  NSDictionary *attrs = @{NSFontAttributeName:font, NSForegroundColorAttributeName:NSColor.whiteColor};
+  NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
+  NSMutableArray<NSNumber *> *heights = [NSMutableArray array];
+  CGFloat height = h + pad;
+  for (NSDictionary *mark in noted) {
+    NSString *text = mark[@"note"];
+    CGFloat rows = ceil([text boundingRectWithSize:NSMakeSize(width - 4 * pad, CGFLOAT_MAX) options:options attributes:attrs].size.height);
+    [heights addObject:@(rows)];
+    height += rows + pad;
+  }
+  CGContextRef canvas = Canvas(width, (size_t)height);
+  if (!canvas) {
+    *error = ShatterRefusal(@"refused", @"Use fewer notes or a smaller picture.");
+    return NULL;
+  }
+  CGImageRef pixels = CGBitmapContextCreateImage(picture);
+  if (!pixels) {
+    CGContextRelease(canvas);
+    *error = ShatterRefusal(@"failed", @"Could not read the picture for notes.");
+    return NULL;
+  }
+  Draw(canvas, pixels, CGRectMake(0, 0, w, h));
+  CGImageRelease(pixels);
+  CGContextSetRGBFillColor(canvas, .08, .09, .11, 1);
+  CGContextFillRect(canvas, CGRectMake(0, h, width, height - h));
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:canvas flipped:YES];
+  CGFloat y = h + pad;
+  for (NSUInteger i = 0; i < noted.count; i++) {
+    NSDictionary *mark = noted[i];
+    CGFloat rows = heights[i].doubleValue;
+    [Color(mark[@"color"] ?: @"#FF3B30") setFill];
+    CGContextFillRect(canvas, CGRectMake(pad, y, 3, rows));
+    [mark[@"note"] drawWithRect:NSMakeRect(2 * pad, y, width - 4 * pad, rows + 1) options:options attributes:attrs];
+    y += rows + pad;
+  }
+  [NSGraphicsContext restoreGraphicsState];
+  return canvas;
 }
 
 static NSDictionary *Render(NSDictionary *input, NSError **error) {
@@ -999,7 +1054,9 @@ static NSDictionary *Render(NSDictionary *input, NSError **error) {
   if (!c) return nil;
   CGContextRef finished = Finish(c, edit, error);
   CGContextRelease(c);
-  c = finished;
+  if (!finished) return nil;
+  c = Notes(finished, edit[@"marks"], error);
+  CGContextRelease(finished);
   if (!c) return nil;
   size_t w = CGBitmapContextGetWidth(c), h = CGBitmapContextGetHeight(c);
   NSData *bytes = nil;

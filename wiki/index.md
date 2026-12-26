@@ -11,3 +11,4 @@
 - [Library](library.md) explains capture publication, undo, visibility, saved files and cached sizes.
 - [Transfers](transfers.md) explains recovery after a restore or an interrupted share.
 - [Rough use](rough.md) records the file workload and how to repeat it.
+- [gaps.md](gaps.md): what is unproven, not built, or accepted

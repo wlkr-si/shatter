@@ -12,3 +12,4 @@
 - 2026-12-26 [#30](https://github.com/wlkr-si/shatter/issues/30) reviewed the Blood packages and native bridge together. See [requests and timers](requests.md), [library changes](library.md) and [transfer recovery](transfers.md) for reproductions, fixes, checks and limits.
 
 - 2026-12-26: Restore now journals its moves and recovers before the resident opens its socket. See [transfers](transfers.md).
+- 2026-12-26 04:00 Wrote the list of known gaps. New building stops at 05:00, reviews at 05:20, then the final install.

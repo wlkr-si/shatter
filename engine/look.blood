@@ -164,7 +164,10 @@ pub fn look(request: str) -> str needs { World } {
 priv fn compare_issue(request: str) -> str {
     let check = shatter.field(request, "check")
     if !check.is_null() && !check.is_bool() { return "Set check to true or false." }
+    let explain = shatter.field(request, "explain")
+    if !explain.is_null() && !explain.is_bool() { return "Set explain to true or false." }
     let mode = shatter.field(request, "view")
+    if shatter.flag(request, "explain") && !mode.is_null() { return "Choose --explain or a comparison view." }
     if !mode.is_null() {
         let choice = mode.as_str() ?? ""
         if choice != "changes" && choice != "overlay" && choice != "side" && choice != "mask" && choice != "reveal" {
@@ -216,13 +219,175 @@ priv fn word_delta(left: str, right: str, areas: Vec<shatter.PickBox>, skip: Vec
     shatter.compare_words(a, b, areas, skip)
 }
 
+@derive(std.Json)
+priv struct PictureChange {
+    kind: str
+    summary: str
+    left: shatter.PickBox
+    right: shatter.PickBox
+}
+
+priv fn projected_box(box: shatter.PickBox, frame: shatter.PickBox, base: shatter.PickBox) -> shatter.PickBox {
+    let x = box.x * frame.w / base.w
+    let y = box.y * frame.h / base.h
+    let end_x = ((box.x + box.w) * frame.w + base.w - 1) / base.w
+    let end_y = ((box.y + box.h) * frame.h + base.h - 1) / base.h
+    shatter.PickBox { x, y, w: end_x - x, h: end_y - y }
+}
+
+priv fn moved_box(box: shatter.PickBox, dx: i64, dy: i64) -> shatter.PickBox {
+    shatter.PickBox { x: box.x + dx, y: box.y + dy, w: box.w, h: box.h }
+}
+
+priv fn change_intersects(a: shatter.PickBox, b: shatter.PickBox) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+priv fn motion_summary(dx: i64, dy: i64) -> str {
+    let parts: Vec<str> = []
+    if dx != 0 { parts.push("${dx.abs()} px ${if dx < 0 { "left" } else { "right" }}") }
+    if dy != 0 { parts.push("${dy.abs()} px ${if dy < 0 { "up" } else { "down" }}") }
+    "Moved ${std.text.join(parts, " and ")}"
+}
+
+priv fn changed_line(page: shatter.Reading, box: shatter.PickBox) -> str {
+    let result = ""
+    for line in page.lines {
+        let area = shatter.PickBox { x: line.x, y: line.y, w: line.w, h: line.h }
+        if !change_intersects(area, box) { continue }
+        if !result.is_empty() || line.confidence < 0.5 || line.text.len() > 64 { return "" }
+        result = line.text.clone()
+    }
+    result
+}
+
+priv fn total_amount(line: str) -> str {
+    let parts = line.split(" ")
+    if parts.len() != 2 || parts[0] != "Total" || !parts[1].starts_with("$") { return "" }
+    let value = parts[1]
+    if value.len() < 2 || value.len() > 16 { return "" }
+    for i in 1..value.len() {
+        let c = value.byte(i)
+        if (c < '0' || c > '9') && c != ',' && c != '.' { return "" }
+    }
+    value.clone()
+}
+
+priv fn describe_text(mut changes: Vec<PictureChange>, left: str, right: str) -> str needs { World } {
+    let before = look_read(left, "{}")
+    let .Ok(a) = try std.json.decode<shatter.Reading>(before) else { return "unavailable" }
+    let after = look_read(right, "{}")
+    let .Ok(b) = try std.json.decode<shatter.Reading>(after) else { return "unavailable" }
+    for page in [before, after] {
+        let scan = shatter.look_private(page)
+        if shatter.flag(scan, "truncated") || shatter.field(scan, "private").len() != 0 { return "private" }
+    }
+    for item in mut changes {
+        if item.kind != "area" { continue }
+        let old = changed_line(a, item.left)
+        let fresh = changed_line(b, item.right)
+        if old.is_empty() || fresh.is_empty() || old == fresh { continue }
+        let amount = total_amount(old)
+        let new_amount = total_amount(fresh)
+        let states: Vec<str> = ["Active", "Approved", "Canceled", "Closed", "Complete", "Completed", "Disabled", "Done", "Enabled", "Failed", "Inactive", "Off", "On", "Open", "Paid", "Paused", "Pending", "Ready", "Rejected", "Running", "Sent", "Unpaid"]
+        item.kind = "text"
+        item.summary = if !amount.is_empty() && !new_amount.is_empty() {
+            "Total changed from $amount to $new_amount"
+        } else if states.contains(old) && states.contains(fresh) {
+            "Changed from $old to $fresh"
+        } else if old.contains(":") && fresh.contains(":") && old.len() <= 6 && fresh.len() <= 6 {
+            "Time changed"
+        } else { "Text changed" }
+    }
+    "estimate"
+}
+
+priv fn explain_changes(result: str, left: str, right: str, read: bool) -> str needs { World } {
+    let a = std.json.decode<Vec<i64>>(shatter.field(result, "left_size").encode()) ?? []
+    let b = std.json.decode<Vec<i64>>(shatter.field(result, "right_size").encode()) ?? []
+    if a.len() != 2 || b.len() != 2 { return shatter.refuse("failed", "Could not measure the pictures.") }
+    let first = shatter.PickBox { w: a[0], h: a[1] }
+    let last = shatter.PickBox { w: b[0], h: b[1] }
+    let base = shatter.PickBox { w: std.num.min(first.w, last.w), h: std.num.min(first.h, last.h) }
+    let dx = shatter.field(result, "dx").as_i64() ?? 0
+    let dy = shatter.field(result, "dy").as_i64() ?? 0
+    let moved = std.json.decode<shatter.PickBox>(shatter.field(result, "motion").encode()) ?? shatter.PickBox {}
+    let scaled = shatter.flag(result, "scaled")
+    let soft = option_count(result, "smoothed", 0)
+    let residual = option_count(result, "residual", 0)
+    let changes: Vec<PictureChange> = []
+    if first != last {
+        let size = "${first.w} × ${first.h} to ${last.w} × ${last.h}"
+        changes.push(PictureChange { kind: if scaled { "scale" } else { "size" }, left: first, right: last,
+            summary: if scaled { "Scaled from $size" } else { "Resized from $size" } })
+    }
+    let tiles = std.json.decode<Vec<shatter.PickBox>>(shatter.field(result, "tiles").encode()) ?? []
+    let remainder: Vec<shatter.PickBox> = []
+    let band = shatter.PickBox {}
+    let vertical = dx == 0 && dy != 0 && moved.w > base.w / 3 && moved.h + dy.abs() < base.h
+    let top = std.num.min(moved.y, moved.y + dy)
+    for tile in tiles {
+        if vertical && tile.y >= top - 16 && tile.y < top + dy.abs() + 6 && tile.x + tile.w >= moved.x && tile.x <= moved.x + moved.w {
+            if !band.valid() { band = tile; continue }
+            let x = std.num.min(tile.x, band.x)
+            let y = std.num.min(tile.y, band.y)
+            band = shatter.PickBox { x, y, w: std.num.max(tile.x + tile.w, band.x + band.w) - x, h: std.num.max(tile.y + tile.h, band.y + band.h) - y }
+        } else { remainder.push(tile) }
+    }
+    if band.valid() {
+        let single = band.h * 3 < dy.abs() * 2 && band.h * 3 >= dy.abs() && (band.y - top).abs() < 14
+        let summary = if dy > 0 { if single { "Row added" } else { "Content entered view" } }
+            else { if single { "Row removed" } else { "Content left view" } }
+        changes.push(PictureChange { kind: if dy > 0 { "added" } else { "removed" }, left: band, right: band, summary })
+    }
+    if moved.valid() {
+        changes.push(PictureChange { kind: "moved", left: moved, right: moved_box(moved, dx, dy), summary: motion_summary(dx, dy) })
+    }
+    let areas = shatter.changed_areas(remainder)
+    let truncated = changes.len() + areas.len() > 64
+    for area in areas {
+        if changes.len() == 64 { break }
+        let before = if scaled { projected_box(area, first, base) } else { area }
+        let after = if scaled { projected_box(area, last, base) }
+            else if moved.valid() && change_intersects(area, moved) {
+                let shifted = moved_box(area, dx, dy)
+                if shifted.x >= 0 && shifted.y >= 0 && shifted.x + shifted.w <= last.w && shifted.y + shifted.h <= last.h { shifted } else { area }
+            } else { area }
+        let kind = "area"
+        let summary = "Area changed"
+        if area.w <= 3 && area.h >= 8 && area.h <= 90 {
+            kind = "line"
+            summary = "Thin vertical line changed"
+        } else if areas.len() == 1 && residual * 100 > (area.w * area.h).to_u64() * 82 {
+            let brightness = shatter.field(result, "brightness").as_i64() ?? 0
+            kind = "color"
+            summary = if area == base && brightness.abs() > 300 {
+                if brightness < 0 { "Light background became dark" } else { "Dark background became light" }
+            } else { "Color changed" }
+        }
+        changes.push(PictureChange { kind, summary, left: before, right: after })
+    }
+    if changes.is_empty() && soft == 0 && option_count(result, "different", 0) > 0 {
+        changes.push(PictureChange { kind: "color", summary: "Color precision changed", left: first, right: last })
+    }
+    let ocr = if read && changes.any({ change => change.kind == "area" }) { describe_text(mut changes, left, right) } else { "off" }
+    let answer = "{\"changes\":${std.json.encode(changes)},\"smoothed\":$soft,\"residual\":$residual,\"alignment\":{\"dx\":$dx,\"dy\":$dy,\"scaled\":$scaled},\"ocr\":${shatter.quote(ocr)}}"
+    if changes.is_empty() {
+        let note = if option_count(result, "pixels", 0) == 0 { "No pixels were compared" }
+            else if soft > 0 { "Only edge smoothing changed" } else { "No differences found" }
+        answer = shatter.put_text(answer, "note", note)
+    }
+    if truncated { shatter.put(answer, "truncated", "true") } else { answer }
+}
+
 priv fn compare_pictures(request: str) -> str needs { World } {
     let left = shatter.text(request, "left")
     let right = shatter.text(request, "right")
     let skip = std.json.decode<Vec<shatter.PickBox>>(shatter.field(request, "skip").encode()) ?? []
     let out = shatter.text(request, "out")
     let mode = shatter.field(request, "view").as_str() ?? "changes"
-    let check = shatter.flag(request, "check")
+    let explain = shatter.flag(request, "explain")
+    let check = shatter.flag(request, "check") || explain
     let temp = "${home()}/run/outbox/transfer-diff-${std.sys.Clock.now()}.png"
     defer { std.sys.Fs.remove(temp) ?? () }
     let path = if check || out.is_empty() { temp.clone() } else { out.clone() }
@@ -239,7 +404,8 @@ priv fn compare_pictures(request: str) -> str needs { World } {
     }
     let named = shatter.field(request, "areas")
     if !named.is_null() { job = shatter.put(job, "areas", named.encode()) }
-    let draw = !check || !out.is_empty()
+    if explain { job = shatter.put(job, "explain", "true") }
+    let draw = !explain && (!check || !out.is_empty())
     if draw && mode != "side" { job = shatter.put_text(job, "out", path) }
     let result = shatter.native.call("image.compare", job)
     if !shatter.reply_text(result, "error").is_empty() { return result }
@@ -249,15 +415,28 @@ priv fn compare_pictures(request: str) -> str needs { World } {
         if !shatter.text(side, "error").is_empty() { return side }
     }
     if check {
+        let details = "{}"
+        if explain {
+            let read = !shatter.flag(request, "check") && skip.is_empty() && !left.ends_with("/render.png") && !right.ends_with("/render.png")
+            details = explain_changes(result, left, right, read)
+            if !shatter.text(details, "error").is_empty() { return details }
+            if !out.is_empty() {
+                let report = shatter.put(shatter.put_text(job, "out", path), "report", details)
+                let saved = shatter.native.call("image.compare", report)
+                if !shatter.text(saved, "error").is_empty() { return saved }
+            }
+        }
         if !picture_unchanged(left, compared[0]) || !picture_unchanged(right, compared[1]) {
             return shatter.refuse("conflict", "A picture changed during comparison. Try again.")
         }
         let pixels = option_count(result, "pixels", 0)
         let different = option_count(result, "different", 0)
-        let sizes_differ = !shatter.field(result, "left_size").is_null()
+        let sizes_differ = if explain { shatter.field(result, "left_size").encode() != shatter.field(result, "right_size").encode() }
+            else { !shatter.field(result, "left_size").is_null() }
         let pass = !sizes_differ && pixels > 0 && different == 0
         let summary = "{\"pass\":$pass,\"different\":$different,\"pixels\":$pixels,\"changed\":${!out.is_empty()}}"
-        if sizes_differ {
+        if explain { summary = shatter.copy_fields(summary, details, ["changes", "alignment", "smoothed", "residual", "ocr", "truncated", "note"]) }
+        if sizes_differ || explain {
             summary = shatter.put(summary, "left_size", shatter.field(result, "left_size").encode())
             summary = shatter.put(summary, "right_size", shatter.field(result, "right_size").encode())
         }

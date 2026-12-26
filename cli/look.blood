@@ -117,9 +117,10 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
     while i < args.len() {
         let option = args[i]
         i += 1
-        if option == "--check" {
-            if shatter.flag(request, "check") { return usage("Use --check only once.") }
-            request = shatter.put(request, "check", "true")
+        if option == "--check" || option == "--explain" {
+            let flag = option[2..option.len()]
+            if shatter.flag(request, flag) { return usage("Use $option only once.") }
+            request = shatter.put(request, flag, "true")
             continue
         }
         if i >= args.len() || !option.starts_with("--") || args[i].starts_with("--") { return usage("Give the comparison option a value.") }

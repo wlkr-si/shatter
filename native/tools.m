@@ -1,5 +1,6 @@
 #import "drawing.h"
 #import <CommonCrypto/CommonDigest.h>
+#import <CoreText/CoreText.h>
 #import <fcntl.h>
 #import <libkern/OSByteOrder.h>
 #import <sys/stat.h>
@@ -186,6 +187,242 @@ static void MaskArea(uint8_t *mask, size_t w, Extent r, uint8_t value) {
   for (size_t y = r.y; y < r.bottom; y++) memset(mask + y*w+r.x, value, r.right-r.x);
 }
 
+typedef struct { uint64_t key; int x, y, u, v; } Feature;
+typedef struct { int dx, dy, count; CGRect box; } Offset;
+
+static NSDictionary *PixelBox(CGRect box) {
+  return @{@"x":@(box.origin.x), @"y":@(box.origin.y), @"w":@(box.size.width), @"h":@(box.size.height)};
+}
+
+static void MatchFeatures(Feature *table, const uint32_t *pixels, size_t stride, int w, int h, const uint8_t *excluded, BOOL second) {
+  if (w < 7 || h < 7) return;
+  for (int y = 3; y < h-3; y++) {
+    const uint32_t *p = pixels + y*stride + 3;
+    for (int x = 3; x < w-3; x++, p++) {
+      if ((p[-1] == *p && p[1] == *p) || (p[-(int)stride] == *p && p[stride] == *p)) continue;
+      if (excluded && excluded[y*stride+x]) continue;
+      uint64_t key = 1;
+      for (int j = -3; j <= 3; j += 2) {
+        const uint32_t *row = p + j*(int)stride;
+        for (int i = -3; i <= 3; i += 2) key = (key ^ row[i]) * 1099511628211ULL;
+      }
+      key ^= *p;
+      Feature *slot = &table[(key ^ (key >> 32)) & 65535];
+      if (!second) {
+        if (!slot->key || key < slot->key) *slot = (Feature){key, x, y, 0, 0};
+        else if (key == slot->key) slot->x = 0;
+      } else if (slot->key == key && slot->x) {
+        slot->u = slot->u ? -1 : x;
+        slot->v = y;
+      }
+    }
+  }
+}
+
+static Offset PictureOffset(const uint32_t *a, const uint32_t *b, size_t stride, int w, int h, const uint8_t *excluded) {
+  NSMutableData *features = [NSMutableData dataWithLength:65536*sizeof(Feature)];
+  NSMutableData *offsets = [NSMutableData dataWithLength:8192*sizeof(Offset)];
+  Feature *table = features.mutableBytes;
+  Offset *votes = offsets.mutableBytes;
+  MatchFeatures(table, a, stride, w, h, excluded, NO);
+  MatchFeatures(table, b, stride, w, h, excluded, YES);
+  Offset best = {0};
+  int stationary = 0;
+  for (int i = 0; i < 65536; i++) {
+    Feature f = table[i];
+    if (f.u <= 0) continue;
+    int dx = f.u-f.x, dy = f.v-f.y;
+    if (!dx && !dy) { stationary++; continue; }
+    Offset *vote = &votes[((uint32_t)dx * 2654435761u + (uint32_t)dy) & 8191];
+    if (vote->count && (vote->dx != dx || vote->dy != dy)) continue;
+    CGRect point = CGRectMake(f.x, f.y, 1, 1);
+    vote->box = vote->count ? CGRectUnion(vote->box, point) : point;
+    vote->dx = dx;
+    vote->dy = dy;
+    if (++vote->count > best.count) best = *vote;
+  }
+  if (best.count < 8 || (best.box.size.width < 16 && best.box.size.height < 16)) return (Offset){0};
+  CGRect canvas = CGRectMake(0, 0, w, h);
+  CGRect overlap = CGRectIntersection(canvas, CGRectOffset(canvas, -best.dx, -best.dy));
+  BOOL whole = stationary < best.count/8 && (best.box.size.width > w*0.4 || best.box.size.height > h*0.4);
+  if (!whole && best.box.size.width < best.box.size.height * 0.8 && !best.dy) return (Offset){0};
+  int margin = best.box.size.width > w*0.4 ? 20 : 6;
+  best.box = whole ? overlap : CGRectIntersection(CGRectInset(best.box, -margin, -6), overlap);
+  return best;
+}
+
+static int PixelDistance(uint32_t a, uint32_t b) {
+  const uint8_t *p = (const uint8_t *)&a, *q = (const uint8_t *)&b;
+  int d = 0;
+  for (int i = 0; i < 4; i++) d = MAX(d, abs(p[i]-q[i]));
+  return d;
+}
+
+static BOOL SoftEdge(const uint32_t *p, int stride, uint32_t target, int radius) {
+  uint8_t low[4] = {255,255,255,255}, high[4] = {0};
+  for (int y = -radius; y <= radius; y++) {
+    for (int x = -radius; x <= radius; x++) {
+      const uint8_t *v = (const uint8_t *)(p + y*stride + x);
+      for (int i = 0; i < 4; i++) {
+        low[i] = MIN(low[i],v[i]);
+        high[i] = MAX(high[i],v[i]);
+      }
+    }
+  }
+  int contrast = 0;
+  const uint8_t *t = (const uint8_t *)&target;
+  for (int i = 0; i < 4; i++) {
+    contrast = MAX(contrast,high[i]-low[i]);
+    if (t[i]+12 < low[i] || t[i] > high[i]+12) return NO;
+  }
+  return contrast > 24;
+}
+
+static void IncludePixel(Extent *box, size_t x, size_t y) {
+  if (!box->right) *box = (Extent){x,y,x+1,y+1};
+  else {
+    box->x = MIN(box->x,x);
+    box->right = MAX(box->right,x+1);
+    box->bottom = y+1;
+  }
+}
+
+static CGContextRef FitComparison(CGContextRef source, int width, int height, int w, int h, ShatterError error) {
+  CGContextRef thumbnail = Canvas(w,h,error);
+  if (!thumbnail) return NULL;
+  CGImageRef canvas = CGBitmapContextCreateImage(source);
+  CGImageRef image = canvas ? CGImageCreateWithImageInRect(canvas, CGRectMake(0,0,width,height)) : NULL;
+  CGImageRelease(canvas);
+  if (!image) {
+    CGContextRelease(thumbnail);
+    *error = ShatterRefusal(@"failed", @"Could not align the pictures.");
+    return NULL;
+  }
+  CGContextSetInterpolationQuality(thumbnail, kCGInterpolationHigh);
+  CGContextDrawImage(thumbnail, CGRectMake(0,0,w,h), image);
+  CGImageRelease(image);
+  return thumbnail;
+}
+
+static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw, int ah, int bw, int bh,
+                                   const uint8_t *excluded, int tolerance, ShatterError error) {
+  int stride = MAX(aw,bw), w = MIN(aw,bw), h = MIN(ah,bh);
+  BOOL scaled = aw != bw && ah != bh && fabs((double)aw*bh-(double)bw*ah) <= MAX(stride,MAX(ah,bh));
+  CGContextRef small = NULL;
+  const uint32_t *a = CGBitmapContextGetData(left), *b = CGBitmapContextGetData(right);
+  int sa = stride, sb = stride;
+  if (scaled) {
+    small = aw > bw ? FitComparison(left,aw,ah,w,h,error) : FitComparison(right,bw,bh,w,h,error);
+    if (!small) return nil;
+    if (aw > bw) { a = CGBitmapContextGetData(small); sa = w; }
+    else { b = CGBitmapContextGetData(small); sb = w; }
+  }
+  Offset delta = scaled ? (Offset){0} : PictureOffset(a,b,stride,w,h,excluded);
+  CGRect from = delta.box, to = CGRectOffset(from,delta.dx,delta.dy);
+  BOOL entire = delta.count && from.size.width+abs(delta.dx) == w && from.size.height+abs(delta.dy) == h;
+  BOOL cropped = delta.dy > 0 && CGRectGetMaxY(to) == h;
+  int step = MAX(8,(MAX(w,h)+127)/128), cols = (w+step-1)/step;
+  NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
+  Extent *bounds = cells.mutableBytes;
+  size_t soft = 0, residual = 0;
+  int radius = scaled ? 2 : 1;
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      BOOL moved = delta.count && CGRectContainsPoint(from, CGPointMake(x,y));
+      BOOL arrived = delta.count && CGRectContainsPoint(to, CGPointMake(x,y));
+      if ((entire && !moved) || (cropped && arrived && y+delta.dy >= h && !moved)) continue;
+      int u = moved ? x+delta.dx : x, v = moved ? y+delta.dy : y;
+      if (excluded && (excluded[y*stride+x] || excluded[v*stride+u])) continue;
+      const uint32_t *p = a+y*sa+x, *q = b+v*sb+u;
+      if (arrived && !moved) q = b;
+      BOOL revealed = !entire && moved && !arrived && PixelDistance(b[y*sb+x],*b) > tolerance;
+      if (!revealed && *p == *q) continue;
+      int d = PixelDistance(*p,*q);
+      if (!revealed && d <= tolerance) continue;
+      if (!revealed && (!arrived || moved) && (scaled || d <= 12) && x >= radius && u >= radius && y >= radius && v >= radius &&
+          x+radius < w && u+radius < w && y+radius < h && v+radius < h &&
+          (SoftEdge(p,sa,*q,radius) || SoftEdge(q,sb,*p,radius))) {
+        soft++;
+        continue;
+      }
+      IncludePixel(&bounds[(y/step)*cols+x/step], x, y);
+      residual++;
+    }
+  }
+  NSMutableArray *tiles = [NSMutableArray array];
+  for (size_t i = 0; i < cells.length/sizeof(Extent); i++) {
+    Extent r = bounds[i];
+    if (r.right) [tiles addObject:PixelBox(CGRectMake(r.x,r.y,r.right-r.x,r.bottom-r.y))];
+  }
+  int brightness = 0;
+  for (int i = 0; i < 3; i++) brightness += ((const uint8_t *)b)[i] - ((const uint8_t *)a)[i];
+  if (small) CGContextRelease(small);
+  return @{@"brightness":@(brightness), @"motion":PixelBox(from), @"dx":@(delta.dx), @"dy":@(delta.dy), @"scaled":@(scaled),
+           @"smoothed":@(soft), @"residual":@(residual), @"tiles":tiles};
+}
+
+static void ComparisonTitle(CGContextRef c, NSString *title, CGFloat x, CGFloat y, CGFloat size, BOOL bright) {
+  CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, size, NULL);
+  NSAttributedString *text = [[NSAttributedString alloc] initWithString:title attributes:@{
+    (__bridge NSString *)kCTFontAttributeName:(__bridge id)font,
+    (__bridge NSString *)kCTForegroundColorAttributeName:(__bridge id)CGColorGetConstantColor(bright ? kCGColorWhite : kCGColorBlack)
+  }];
+  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+  CGContextSetTextPosition(c, x, y);
+  CTLineDraw(line,c);
+  CFRelease(line);
+  CFRelease(font);
+}
+
+static void ChangeNumber(CGContextRef c, NSUInteger n, CGFloat x, CGFloat y, CGFloat unit) {
+  CGContextSetRGBFillColor(c,0.2,0.95,0.51,1);
+  CGContextFillEllipseInRect(c, CGRectMake(x-11*unit,y-11*unit,22*unit,22*unit));
+  ComparisonTitle(c, @(n).stringValue, x-(n > 9 ? 7 : 3.5)*unit, y-4*unit, 12*unit, NO);
+}
+
+static NSDictionary *ComparisonReport(CGImageRef a, CGImageRef b, NSDictionary *report, NSString *out, ShatterError error) {
+  NSArray *changes = report[@"changes"];
+  CGFloat width = MAX(CGImageGetWidth(a),CGImageGetWidth(b)), height = MAX(CGImageGetHeight(a),CGImageGetHeight(b));
+  CGFloat scale = MIN(1, MIN(2048/width,3000/height));
+  CGFloat panel = MAX(440, ceil(width*scale)), picture = MAX(80, ceil(height*scale));
+  CGFloat unit = MAX(1, panel/840), gap = ceil(24*unit);
+  CGFloat footer = gap + ceil(MAX(1,changes.count)*32*unit);
+  CGFloat w = panel*2+gap*3, h = ceil(picture+footer+gap*2);
+  CGContextRef c = Canvas((size_t)w,(size_t)h,error);
+  if (!c) return nil;
+  CGContextSetRGBFillColor(c,0.05,0.05,0.05,1);
+  CGContextFillRect(c,CGRectMake(0,0,w,h));
+  for (int side = 0; side < 2; side++) {
+    CGImageRef image = side ? b : a;
+    CGFloat iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
+    CGFloat ratio = MIN(panel/iw,picture/ih);
+    CGFloat edge = gap+side*(panel+gap);
+    CGRect frame = CGRectMake(edge+(panel-iw*ratio)/2,footer+(picture-ih*ratio)/2,iw*ratio,ih*ratio);
+    ComparisonTitle(c,side ? @"After" : @"Before",edge,h-30*unit,17*unit,YES);
+    CGContextDrawImage(c,frame,image);
+    NSUInteger n = 0;
+    for (NSDictionary *item in changes) {
+      CGRect box = ShatterRect(item[side ? @"right" : @"left"]);
+      CGRect r = CGRectMake(frame.origin.x + box.origin.x*ratio, CGRectGetMaxY(frame)-CGRectGetMaxY(box)*ratio,
+                            box.size.width*ratio, box.size.height*ratio);
+      r = CGRectInset(r,-4*unit,-4*unit);
+      CGContextSetRGBStrokeColor(c,0,0,0,0.85);
+      CGContextStrokeRectWithWidth(c,r,4*unit);
+      CGContextSetRGBStrokeColor(c,0.2,0.95,0.51,1);
+      CGContextStrokeRectWithWidth(c,r,2*unit);
+      ChangeNumber(c,++n,MAX(edge-6*unit,r.origin.x-11*unit),CGRectGetMaxY(r),unit);
+    }
+  }
+  NSUInteger n = 0;
+  for (NSDictionary *item in changes) {
+    CGFloat y = footer-gap-32*n*unit;
+    ChangeNumber(c,++n,gap+11*unit,y,unit);
+    ComparisonTitle(c,item[@"summary"],gap+32*unit,y-6*unit,16*unit,YES);
+  }
+  if (!n) ComparisonTitle(c, report[@"note"],gap,gap,16*unit,YES);
+  return SaveCanvas(c,out,error);
+}
+
 static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSDictionary *areas = input[@"areas"];
   if (areas && (![areas isKindOfClass:NSDictionary.class] || areas.count > 32))
@@ -196,6 +433,12 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
   if (!a) return nil;
   CGImageRef b = Pixels(input[@"right"], error);
   if (!b) { CGImageRelease(a); return nil; }
+  if (input[@"report"]) {
+    NSDictionary *saved = ComparisonReport(a,b,input[@"report"],input[@"out"],error);
+    CGImageRelease(a);
+    CGImageRelease(b);
+    return saved;
+  }
   size_t aw = CGImageGetWidth(a), ah = CGImageGetHeight(a), bw = CGImageGetWidth(b), bh = CGImageGetHeight(b);
   size_t w = MAX(aw,bw), h = MAX(ah,bh);
   BOOL check = [input[@"check"] boolValue];
@@ -284,13 +527,7 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
           Extent r = regions[i];
           if (x >= r.x && x < r.right && y >= r.y && y < r.bottom) differences[i]++;
         }
-        Extent *cell = &bounds[(y/step)*cols+x/step];
-        if (!cell->right) *cell = (Extent){x,y,x+1,y+1};
-        else {
-          cell->x = MIN(cell->x,x);
-          cell->right = MAX(cell->right,x+1);
-          cell->bottom = y+1;
-        }
+        IncludePixel(&bounds[(y/step)*cols+x/step], x, y);
       }
       if (!draw) continue;
       if (reveal) {
@@ -314,6 +551,11 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
     CGImageRelease(a);
     CGImageRelease(b);
   }
+  NSDictionary *alignment = nil;
+  if ([input[@"explain"] boolValue] && changed) {
+    alignment = AlignedPixels(left,right,(int)aw,(int)ah,(int)bw,(int)bh,excluded,tolerance,error);
+    if (!alignment) { CGContextRelease(left); CGContextRelease(right); return nil; }
+  }
   CGContextRelease(right);
   NSMutableArray *tiles = [NSMutableArray array];
   for (size_t i = 0; i < cells.length/sizeof(Extent); i++) {
@@ -323,7 +565,8 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
   NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"matching": @(count - changed), @"pixels": @(count), @"tiles": tiles,
                                     @"equal": @((BOOL)(changed == 0)), @"similarity": @(count ? 1.0 - (double)changed/count : 1.0),
                                     @"w": @(w), @"h": @(h)} mutableCopy];
-  if (check && (aw != bw || ah != bh)) {
+  if (alignment) [result addEntriesFromDictionary:alignment];
+  if ([input[@"explain"] boolValue] || (check && (aw != bw || ah != bh))) {
     result[@"left_size"] = @[@(aw), @(ah)];
     result[@"right_size"] = @[@(bw), @(bh)];
   }

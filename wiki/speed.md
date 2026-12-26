@@ -150,6 +150,23 @@ These are pooled medians from two `bench --runs 7` and two `bench --live --runs 
 
 The parity replay reused the file commands from [#23](https://github.com/wlkr-si/shatter/issues/23). All 77 exit codes and JSON replies matched after normalizing capture IDs, timestamps and private paths. All 25 image files, including the animated GIF, matched byte for byte. The trimmed MP4 containers differed in bytes, and all 12 decoded frames, frame timestamps and reported video properties matched.
 
+### Rough use
+
+Both signed builds completed `rough --seed 2501 --seconds 1200` on generated files with separate libraries and loopback upload hosts. Both passed the driver's library, original-file checksum and resource checks after each batch. These runs qualify the comparison at `2bd18f9`.
+
+| Rough measurement | Blood 0.0.21 | Blood 0.0.23 |
+| --- | ---: | ---: |
+| Seconds | 1,200 | 1,200 |
+| Batches | 366 | 367 |
+| Requests | 7,481 | 7,501 |
+| Catalog cases across 175 requests | 2,928 | 2,936 |
+| Named refusals | 1,300 | 1,307 |
+| Planned restarts | 2 | 2 |
+| Interrupted clients | 29 | 29 |
+| Acknowledged loopback uploads | 4 | 4 |
+| Peak footprint | 48,251,936 B | 45,712,464 B |
+| Peak open descriptors | 18 | 18 |
+
 ### Idle wakeups
 
 Each signed resident sat idle for five minutes with a fresh library, no window, no watched folders and no retention limits. Shatter launches with `BLOOD_THREADS=14` by default.
@@ -161,6 +178,8 @@ Each signed resident sat idle for five minutes with a fresh library, no window, 
 | CPU time, width 14 | 118 ms | 265 ms |
 | Package-idle wakes, width 14 | 3 | 4 |
 | Interrupt wakes, width 1 | 1,902 | 15,055 |
+
+A repeat using `bench --idle --runs 1` and Shatter's normal launch configuration counted 1,919 interrupts on 0.0.21 and 13,265 on 0.0.23 in 300 seconds, or 6.40 and 44.21 per second.
 
 The symbolicated 0.0.21 resident sampled in `std.rt.pool_rescue_loop` at the timed wait and at `WidthController.step`, while Shatter's event and watch threads stayed blocked. Blood's pool rescue thread runs the Clotmon scheduler controller, which wakes on a timer to check for work and sample host load. On macOS the live host sampler reads CPU topology with `sysctlbyname`. The 0.0.23 rescue loop adds idle backoff for a quiet pool. [0.0.21 rescue loop](https://github.com/anomalyco/blood/blob/v0.0.21/std/rt/sync.blood#L3673-L3896), [0.0.23 backoff](https://github.com/anomalyco/blood/blob/v0.0.23/std/rt/sync.blood#L3757-L3801), [macOS telemetry](https://github.com/anomalyco/blood/blob/v0.0.23/std/sys/telemetry.blood#L522-L544).
 

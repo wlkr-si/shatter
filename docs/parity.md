@@ -4,12 +4,12 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 567 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
-| Pending | 73 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 256 | A useful behavior or option is missing or incomplete. |
+| Ran | 602 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Pending | 15 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 270 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
-| Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
+| Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
 
 ## Reproduce the file work
 
@@ -18,6 +18,8 @@ Use `tools/dev` before each command in this checkout or `shatter` for an install
 Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools/mock-host) for upload fixtures. File and folder uploads send original bytes. Share a capture ID for the visible edit. See [output rules](edit.md#which-version-leaves-the-library).
 
 The signed installed app ran the live commands listed below on one 2× display. A small synthetic window supplied the readable content and changed by itself for scroll and recording. Window OCR and QR each matched the fixture. `wait window ID` found its changed label after three frames and two reads. `since ID` and `compare A B` each found 4,790 changed pixels in the same pair of fixture states. Live media was deleted after readback. The picker log stayed at zero new dialogs. Physical input, sound playback and printing were excluded.
+
+The live selection overlay opened and closed in 0.029 seconds after the open command returned. The installed window, the menu, the corner preview and a visible pin left foreground focus with the existing app. During muted playback, a named button press could hit a stale window revision. `window key space` paused the generated clip at 1.47 seconds and Right advanced it to 1.55.
 
 ## Coverage boundaries
 
@@ -104,29 +106,29 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Task menu listing | Ran | `tray state` and `tray shot FILE` listed 13 items. |
 | After-capture preview | Ran | `toast show FILE --out PNG --hover` renders offscreen. |
 | Hover buttons | Ran | `toast show FILE --out PNG --hover` renders offscreen. |
-| Quick task chooser | Pending | `toast press edit`, `copy`, `pin` or `close`. No live click was made. |
-| Preview click actions | Pending | `toast press edit`, `copy`, `pin` or `close`. No live click was made. |
+| Quick task chooser | Ran | The installed corner preview exposed Edit, Copy, Pin and Close. `toast press` exercised all four actions on a synthetic picture. |
+| Preview click actions | Ran | The visible preview kept foreground focus with the existing app. `toast press edit` opened the editor, Copy used a named pasteboard, Pin created an offscreen pin and Close cleared the preview. The physical click remains unchecked. |
 | Open an image for editing | Ran | `import FILE --tag demo` followed by `edit latest apply examples/marks.json`. |
 | Beautify | Ran | `beautify FILE --out framed.png`. |
 | Append preset | Ran | `effects add latest --preset FrameDemo` on a saved capture. |
 | Copy picture | Ran | `clipboard write latest --pasteboard NAME`. Used a private board. |
 | Copy file representation | Ran | `clipboard write latest --pasteboard NAME`. Used a private board. |
 | Pin output | Ran | `pin open FILE --hidden` and `pin close ID`. Hidden session only. |
-| Print | Pending | `print ID --yes` sends to a printer. |
+| Print | Access | `print FILE --yes --dry-run` returned `changed:false`. Paper output requires an approved printer run. |
 | Named save | Ran | `name preview '%pn-%t-%y-%mo-%d-%wy-%h-%mi-%s-%ms-%ra{10}-%id' --id latest`, `save latest --folder DIR --format jpeg --quality 88`. |
 | Application, title, time, random and ID tokens | Ran | `name preview '%pn-%t-%y-%mo-%d-%wy-%h-%mi-%s-%ms-%ra{10}-%id' --id latest`, `save latest --folder DIR --format jpeg --quality 88`. |
 | Save as | Ran | `export latest --out result.png` rendered a fresh copy. |
 | Thumbnail | Ran | `image thumb FILE --max 200 --out thumb.jpg`. |
 | Ordered tasks | Ran | `workflow set ReadDemo '{"steps":[{"ask":"text.read","id":"%id","single_line":true}]}'`, then `workflow check ReadDemo` and `workflow run ReadDemo FILE`. |
-| External executable | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
-| Argument list | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
-| Input path | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
-| Output extension | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
+| External executable | Access | `workflow check NAME FILE` recognized the program step and reported `allowed:false`. Running an external executable needs approval for the exact workflow. |
+| Argument list | Access | `workflow check` accepted the argument array for a fixture program. Actual argument delivery needs a run of that approved workflow. |
+| Input path | Access | `workflow check` accepted the `%input` argument. Run the approved program to verify the path to the flattened file it receives. |
+| Output extension | Gap | A program step takes the executable, arguments, input and timeout. Use a separate export step to choose the file extension. |
 | Hide console window | Windows | Win32 process visibility flags apply to Windows executables. |
 | Copy file path | Ran | `copy path FILE --pasteboard NAME` and `copy folder FILE --pasteboard NAME`. Read back both paths with `clipboard read --pasteboard NAME`. |
 | Copy containing folder | Ran | `copy path FILE --pasteboard NAME` and `copy folder FILE --pasteboard NAME`. Read back both paths with `clipboard read --pasteboard NAME`. |
 | Explorer selection | Windows | Explorer is the Windows shell. The Finder command is `reveal FILE --front`. |
-| Before-upload confirmation | Pending | `window press share` previews the destination, then `window press send-share` sends it. |
+| Before-upload confirmation | Ran | On the Uploaders page, `window press share` showed Upload and Cancel for a synthetic file and loopback destination. The host received zero requests before or after Cancel. |
 | Local sharing | Ran | `share latest --to DIR` wrote a rendered file and receipt. |
 | Recent captures | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
 | Capture details | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
@@ -183,13 +185,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Shadow | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
 | Clone rectangle | Ran | `clone FILE 25 25 50 50 95 95 --out clone.png` creates a separate file. |
 | Redact matching words | Ran | `edit latest add redact --on-pattern email`. Visually review OCR matches. |
-| Pan | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
-| Cursor zoom | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
-| Fit | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
-| Tool selection | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
-| Cancel | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
-| Confirm crop | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
-| Clear selection | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Pan | Ran | In the installed editor, zoom in, send `window key h`, then `window drag`. The capture viewport moved. A before-and-after comparison found 1,684,230 changed pixels. |
+| Cursor zoom | Pending | `window key cmd+=` zoomed to 125%. The exact anchored wheel gesture remains unchecked. |
+| Fit | Ran | `window key cmd+0` restored Fit in the installed editor. |
+| Tool selection | Ran | `window key b` followed by a virtual drag created one editable rectangle. `window press tool-crop` selected the crop tool. |
+| Cancel | Ran | Escape with Pan selected kept the editor open and canceled the tool. A second Escape returned to Library. |
+| Confirm crop | Ran | `window press tool-crop` and a virtual drag saved a 229.6 × 168.4 pixel crop. `window key cmd+z` removed it. |
+| Clear selection | Pending | Escape exercised the editor's cancel route. A separate readback still needs to verify an active mark becomes unselected. |
 | Smart padding | Gap | No matching setting found in the checked schema. |
 | Auto-grow canvas | Gap | No matching setting found in the checked schema. |
 | Draggable editor toolbar | Gap | No matching setting found in the checked schema. |
@@ -473,7 +475,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Searchable capture history | Ran | `look examples/receipt.png --find Total` returned a 77 × 33 box. `history search Total` returned one hit. |
 | Explicit languages | Ran | `text FILE --languages en-US --accurate --plain` on the receipt. |
 | Background indexing switch | Ran | `settings set index_text false` then `settings set index_text true` both reported a change. |
-| Silent OCR shortcut | Pending | `keys press text FILE` opened the offscreen text-purpose overlay. Triggering the physical shortcut and copying its result still need a hand. |
+| Silent OCR shortcut | Ran | `keys press text FILE`, a virtual area drag and `overlay key return` returned 19 text rows in an offscreen session. The system shortcut and general pasteboard stayed untouched. |
 | Adjacent text file | Ran | `text FILE --accurate --plain --single-line --out receipt.txt` saved 184 bytes matching the returned text. After covering an email in a library item, `text ID --out visible.txt` omitted it. Supply a fresh path explicitly. |
 | Interactive correction | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
 | Click OCR regions to copy | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
@@ -494,8 +496,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Generate Aztec | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
 | Generate PDF417 | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
 | Code 128 round trip | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
-| Scan desktop | Pending | A full-display capture ran and found the requested dimensions. Its pixels did not show the fixture QR code at the expected location. |
-| Scan selected region | Pending | The installed app recognized one fixture code from a window capture. A desktop region returned the expected dimensions but did not contain the fixture code. |
+| Scan desktop | Pending | A full-display capture returned the expected dimensions. Other windows covered the fixture, so it supplied no known desktop QR to verify. |
+| Scan selected region | Pending | `capture region ... --from FILE` cropped a live capture of the fixture window to 640 × 380. OCR and QR both matched there. Confirm the direct desktop-region path on an unobstructed test target. |
 | Multiple results | Ran | `combine A.png B.png --gap 36 --fill '#FFFFFF' --out pair.png`, then `codes read pair.png` returned two QR payloads and their separate boxes. |
 | Seed QR from clipboard | Gap | The command needs explicit text and leaves decoded links inert. |
 | Fit QR to live preview | Gap | The command needs explicit text and leaves decoded links inert. |
@@ -518,7 +520,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Picker on frozen file | Ran | `overlay mode picker`, `overlay format oklch`, `overlay pick 20 20 --pasteboard NAME`. |
 | Choose copy format | Ran | `overlay mode picker`, `overlay format oklch`, `overlay pick 20 20 --pasteboard NAME`. |
 | Screen eyedropper | Ran | `color X Y` sampled an opaque screen point and returned an sRGB hex value through the installed app. |
-| Cursor pixel | Pending | `color` returned `refused` at the stationary system pointer. Verify with the pointer over a visible solid pixel. |
+| Cursor pixel | Pending | The installed app refused a transparent pixel at the stationary system pointer. Sampling under a pointer over an opaque test surface still needs a hand. |
 | Palette history | Gap | Only a subset of output formats is selectable in the file overlay. |
 | Standard swatches | Gap | Only a subset of output formats is selectable in the file overlay. |
 | Previous color | Gap | Only a subset of output formats is selectable in the file overlay. |
@@ -563,12 +565,12 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Click through | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
 | Close | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
 | Picture a pin without showing it | Ran | `pin shot --file FILE --out pin.png`. |
-| On-screen dragging | Pending | Live interaction was excluded. See `describe pin` for state commands. |
-| Double-click collapse | Ran | `pin collapse ID` and `pin expand ID` switched between 120 × 80 and 660 × 440. No physical double-click. |
-| Hover controls | Pending | Live interaction was excluded. See `describe pin` for state commands. |
-| Mouse wheel zoom | Ran | `pin wheel ID 1` raised zoom from 0.50 to 0.55. No hardware input. |
+| On-screen dragging | Pending | `pin set ID --x X --y Y` moved the visible pin while `key:false` stayed unchanged. Mouse dragging still needs a hand. |
+| Double-click collapse | Ran | On a visible pin, `pin collapse ID` showed a 96 × 64 thumbnail and `pin expand ID` restored 648 × 432. Both reported `key:false`. The hardware gesture remains unchecked. |
+| Hover controls | Gap | The pin is a picture panel. It supports movement and scaling without a separate hover toolbar. |
+| Mouse wheel zoom | Ran | `pin wheel ID 1` on a visible 600 × 400 pin raised zoom from 0.50 to 0.54 and returned 648 × 432. The hardware gesture remains unchecked. |
 | Reset | Ran | `pin reset ID` returned zoom and opacity to 1 on a hidden pin. |
-| Copy | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Copy | Gap | Use `clipboard write FILE --pasteboard NAME` for the pin's source image. There is no Copy action on the pin itself. |
 | Zoom step | Ran | `pin open FILE --hidden --zoom-step 10` and `pin wheel ID 1` raised the width by ten percent. |
 | Opacity step | Ran | `pin open FILE --hidden --opacity-step 5` and `pin wheel ID -2 --option` faded to 90 percent. |
 | Smoothing choice | Ran | `pin open FILE --hidden --no-smooth`, then `pin shot ID --out FILE` drew the thumbnail. `pin set ID --smooth` restored filtering. |
@@ -595,8 +597,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pause | Ran | `record pause` paused the live window at nine frames and 0.69 seconds. `record status` returned the same frame count and time 0.3 seconds later. |
 | Resume | Ran | `record resume` resumed the same window recording. It finished with 17 frames and 1.41 seconds of recorded time. |
 | Stop | Ran | `record stop --wait` finished the paused and resumed take. `tray press record-stop` finished a separate seven-frame live take and cleared the controls. |
-| Cursor visibility | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
-| Click effects | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| Cursor visibility | Pending | The installed app recorded with and without `--no-pointer`. Comparing cursor pixels requires a known pointer position on the fixture. |
+| Click effects | Ran | `record start --sample --clicks --duration 3 --fps 12 --no-controls --wait` stored 36 frames. `video edit ID show` counted one generated click. A physical click during a live recording remains unchecked. |
 | Capture duration | Ran | The generated countdown case ran. A 1.5-second live region recording also completed automatically with 15 frames at 10 fps. |
 | Recording controls | Ran | `tray state` exposed Stop Recording during a live window take, `record shot FILE` rendered the controls, and `tray press record-stop` cleared them. The generated countdown also canceled before capture. |
 | Capture rate | Ran | The installed app's window recording reported 12 fps and its audio-region recording measured 10 fps. The GIF re-encoded at eight fps. |
@@ -754,7 +756,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Wheel adjustment | Gap | Static file previews and a timed panel only. |
 | Hide controls | Gap | Static file previews and a timed panel only. |
 | Cycle patterns from keyboard | Gap | Static file previews and a timed panel only. |
-| Timed full-screen monitor test | Pending | `monitor test grid --display ID --seconds 10 --front`, `monitor status`, `monitor stop`. Excluded from proof. |
+| Timed full-screen monitor test | Ran | `monitor test grid --display 1 --seconds 1 --front` showed the pattern at 3456 × 2234. `monitor status` changed from `visible:true` to false after expiry, with foreground focus preserved. |
 | Automatic target | Gap | `network` supplies interface counters. These do not measure reachability. |
 | Per-target ping | Gap | `network` supplies interface counters. These do not measure reachability. |
 | Poll interval | Gap | `network` supplies interface counters. These do not measure reachability. |
@@ -776,21 +778,21 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Upload a file | Ran | `uploader test localdemo --file FILE` and `share latest --uploader localdemo` sent PNGs only to `tools/mock-host`. |
 | Upload a rendered capture | Ran | `uploader test localdemo --file FILE` and `share latest --uploader localdemo` sent PNGs only to `tools/mock-host`. |
 | Folder preview | Ran | `share folder DIR --uploader localdemo --dry-run`. Up to 100 visible regular files, no recursion. |
-| Upload folder | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
-| Upload clipboard image | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
-| Upload from URL | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
-| Drag and drop | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
-| Watch directory | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
-| URL shortening | Pending | Use a configured URL profile, `system share ID` or `share link ID open --front`. |
-| Share URL | Pending | Use a configured URL profile, `system share ID` or `share link ID open --front`. |
-| Open result | Pending | Use a configured URL profile, `system share ID` or `share link ID open --front`. |
+| Upload folder | Ran | `share folder DIR --uploader ID --yes` sent one synthetic PNG to a loopback receiver. Received bytes matched the original file. |
+| Upload clipboard image | Ran | `clipboard read --out FILE --pasteboard NAME` followed by `uploader test ID --file FILE` sent a 1200 × 800 PNG. The loopback receiver read those exact bytes. |
+| Upload from URL | Access | `share fetch URL_FILE --uploader ID --name FILE` needs an approved direct HTTPS source and a destination. No remote source was fetched in the installed check. |
+| Drag and drop | Pending | The command route sends the file. Dragging a file from Finder to an upload target still needs a hand. |
+| Watch directory | Ran | `watch add DIR WORKFLOW` imported and tagged one fixture after it stopped changing. A configured provider upload from a watch workflow remains unchecked. |
+| URL shortening | Ran | A loopback URLShortener profile returned HTTP 200 and a short link. The receiver verified the exact long URL supplied with `uploader test ID --input-file FILE`. |
+| Share URL | Ran | `share link RECEIPT copy --pasteboard NAME` copied the loopback result. The named pasteboard read back the same URL. |
+| Open result | Pending | `share link RECEIPT show` resolved the fixture URL. `share link RECEIPT open --front` requires putting a browser in the foreground. |
 | After-upload results | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
 | Link lookup | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
 | Copy URL | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
 | QR of URL | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
 | Cancel transfer | Ran | `uploader test slow34 --input-file FILE --transfer parity34slow` against `/slow`. `share status parity34slow` reported 32 bytes sent. `share cancel parity34slow` stopped the wait with exit 7. |
 | Progress by transfer ID | Ran | `uploader test slow34 --input-file FILE --transfer parity34slow` against `/slow`. `share status parity34slow` reported 32 bytes sent. `share cancel parity34slow` stopped the wait with exit 7. |
-| Send deletion request | Pending | `share delete ID --yes`. No deletion request made. |
+| Send deletion request | Access | `share delete ID --yes` requires a receipt with a deletion link and approval to remove that hosted item. |
 | SXCU import | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
 | Profile name | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
 | Image destination | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
@@ -823,16 +825,16 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Response URL | Ran | `uploader test query34 --input-file FILE` sent the same text via `/query` and reported the final URL after a redirect. |
 | XML body | Ran | `uploader test xml34 --file sample.png` sent the filename in XML to `/xml` and extracted the file URL with XPath. |
 | XML lookup | Ran | `uploader test xml34 --file sample.png` sent the filename in XML to `/xml` and extracted the file URL with XPath. |
-| Shortener destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md). No deletion requests. |
-| Link destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md). No deletion requests. |
-| DELETE | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md). No deletion requests. |
+| Shortener destination | Ran | An installed `uploader test` with a URLShortener profile used the loopback endpoint and returned the fixture's short URL. |
+| Link destination | Ran | The combined URLShortener and URLSharingService profile accepted a URL input and returned its hosted response URL. Only loopback was exercised. |
+| DELETE | Access | `share delete ID --yes --method DELETE` needs the host's deletion link and approval to perform the request. |
 | Random choice | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
 | Selection | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
 | Input prompt | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
 | Output prompt | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
 | Base64 | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
 | Error mapping | Ran | `uploader test error34 --file sample.png` on `/error` surfaced the mock refusal from JSON and HTTP 422. |
-| Deletion link | Pending | No deletion link stored or used. |
+| Deletion link | Access | The loopback receipts did not include a deletion link. Verifying a provider's deletion endpoint needs an approved receipt and host. |
 | Full JSONPath queries | Gap | Use keys and array indices. Requests take explicit choices and return results. |
 | Interactive prompt windows | Gap | Use keys and array indices. Requests take explicit choices and return results. |
 | Recursive folder upload | Gap | Use keys and array indices. Requests take explicit choices and return results. |
@@ -872,11 +874,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Read one key | Ran | `settings list`, `settings get after_select`, `settings apply '{"save_after_capture":false,"copy_after_capture":false,"toast":false,"sound":false}'` in the development home. |
 | Apply settings together | Ran | `settings list`, `settings get after_select`, `settings apply '{"save_after_capture":false,"copy_after_capture":false,"toast":false,"sound":false}'` in the development home. |
 | Task CLI alias | Ran | `examples/receipt.png -task ReadDemo` imported the receipt and ran the named workflow. |
-| Hotkey assignment | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
-| Custom workflow binding | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
-| Workflow CLI alias | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
-| Startup | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
-| Notification sounds | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
+| Hotkey assignment | Ran | The installed resident reported one registered shortcut before the test and two after a temporary workflow binding was assigned. No physical key was sent. |
+| Custom workflow binding | Ran | `workflow set NAME FILE` with a hotkey registered it. `keys press workflow.NAME` ran the bound 200 × 100 file-region workflow and tagged the second capture. |
+| Workflow CLI alias | Ran | `-workflow NAME` ran a configured file-region workflow and returned 200 × 100. `FILE -task NAME` imported a synthetic picture and ran the tag step. |
+| Startup | Ran | `up --dry-run` reported the existing login item. `restart` gave a different PID. Launchd reported that same PID under the installed login item. A fresh user login remains unverified. |
+| Notification sounds | Pending | Playback requires a hand or approval for an audible check. The installed run kept sound disabled. |
 | Multiple simultaneous installed instances | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
 | Portable configuration precedence | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
 | Per-launch shortcut suppression | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
@@ -908,7 +910,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Delete a mark | Ran | `edit ID remove m2` on the mark fixture. |
 | Shift+Delete all marks | Gap | `edit ID reset` also resets the document. There is no marks-only shortcut established here. |
 | Ctrl+C geometry | Ran | `overlay key cmd+c --pasteboard NAME` during a drag wrote `30 40 190 130` in points. After release use `overlay press geometry` or Shift-Command-C. |
-| Ctrl+V stamp or label | Pending | A named pasteboard read and an image mark ran separately. Direct paste in the editor needs a window run. |
+| Ctrl+V stamp or label | Pending | Named pasteboard reads and picture stamps ran. Test the editor's physical paste gesture with a disposable clipboard. |
 | Ctrl+D duplicate | Gap | Adding a new mark is possible. A dedicated duplicate operation was not found. |
 | Ctrl+Z and Ctrl+Y history | Ran | `edit ID undo` and `edit ID redo` on the file document. |
 | Arrows to move | Ran | `overlay key right` nudged a file selection one point. Use `edit ID move MARK DX DY` for a mark. |
@@ -922,33 +924,33 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Wheel to size the loupe | Ran | `overlay wheel 3` changed 13 columns to 19 in a file overlay. Hardware input is unverified. |
 | Ctrl to draw over existing shapes | Gap | No matching bindings verified in the selection tool. |
 | Release or Insert to finish | Ran | `overlay up 230 170` after down and move produced 185 × 125. |
-| Right button or Delete during a drag | Pending | Check the cancellation gesture separately from dismissing the overlay. |
+| Right button or Delete during a drag | Gap | Virtual Delete during a drag returned `usage`. Escape canceled the whole overlay. Right-click is wired to confirm in quick-selection mode. |
 | Ctrl-drag reposition | Ran | `overlay key space` during a drag, move and `overlay key space-up` translated a 270 × 270 selection without resizing it. |
 | Shift-drag equal dimensions | Ran | `overlay key square` then dragged a 270 × 270 square on a file. |
-| Alt-drag preset snap | Pending | Saved size ran separately. Snapping gestures need a window run. |
-| Click to select a mark | Pending | File edit commands cover move and removal. Check the hit targets on a real editor. |
-| Drag a selected mark | Pending | File edit commands cover move and removal. Check the hit targets on a real editor. |
-| Right-click mark removal | Pending | File edit commands cover move and removal. Check the hit targets on a real editor. |
+| Alt-drag preset snap | Gap | Use `overlay size saved` to recall fixed dimensions. Option targets a control in the capture overlay. |
+| Click to select a mark | Ran | In the installed editor, `window click` hit the rectangle's edge. The next drag moved the existing mark. |
+| Drag a selected mark | Ran | A 19 × 20 point virtual drag moved the existing rectangle from about (508, 177) to (537, 207) in image pixels. |
+| Right-click mark removal | Gap | `window key delete` removes a selected mark. The editor does not bind mark removal to right-click. |
 | Escape or secondary click to dismiss | Ran | `overlay key escape` ended the offscreen session. A subsequent `overlay close` returned unchanged. |
-| Tab or middle click to toggle tools | Pending | `overlay tool select` ran. The exact accelerator is a separate check. |
-| Space for all displays | Pending | The file run did not capture a display. See [capture](#capture-and-selection) for command routes. |
-| Number for one display | Pending | The file run did not capture a display. See [capture](#capture-and-selection) for command routes. |
-| Tilde for active display | Pending | The file run did not capture a display. See [capture](#capture-and-selection) for command routes. |
-| Return or double click for several areas | Pending | The file run did not capture a display. See [capture](#capture-and-selection) for command routes. |
-| Middle-button pan | Pending | Check viewport behavior in the editor window. |
-| Ctrl-wheel anchored zoom | Pending | Check viewport behavior in the editor window. |
-| Ctrl+plus to enlarge | Pending | Check viewport behavior in the editor window. |
-| Ctrl+minus to shrink | Pending | Check viewport behavior in the editor window. |
-| Ctrl+0 reset | Pending | Check viewport behavior in the editor window. |
-| Ctrl+Alt+0 fit | Pending | Check viewport behavior in the editor window. |
-| Enter to continue | Pending | The legacy task continuation keys need interactive proof. |
-| Space or secondary click to skip | Pending | The legacy task continuation keys need interactive proof. |
-| Escape to stop workflow | Pending | The legacy task continuation keys need interactive proof. |
+| Tab or middle click to toggle tools | Gap | `overlay tool select` switches the tool. Tab changes the release behavior during a quick drag, and there is no middle-click tool toggle. |
+| Space for all displays | Gap | `capture screen --all` ran on the installed app. Space moves the in-progress selection and has no all-displays capture binding. |
+| Number for one display | Gap | `capture screen --display ID` ran on the installed app. The selection overlay does not bind number keys to displays. |
+| Tilde for active display | Gap | `pointer` followed by `capture screen --display ID` ran on the installed app. The selection overlay has no tilde binding for this action. |
+| Return or double click for several areas | Ran | Two offscreen selections joined on virtual Return into one 430 × 180 capture with the alpha mask retained. Physical double-click remains unchecked. |
+| Middle-button pan | Pending | The Pan tool and virtual drag moved the installed editor's viewport. Middle-button pan remains unchecked. |
+| Ctrl-wheel anchored zoom | Pending | The installed editor's Command zoom worked. A physical modifier-wheel test is still needed for its anchor. |
+| Ctrl+plus to enlarge | Ran | The installed editor's `window key cmd+=` enlarged the image to 125%. |
+| Ctrl+minus to shrink | Ran | The installed editor accepted `window key cmd+-` and zoomed down. |
+| Ctrl+0 reset | Ran | The installed editor's `window key cmd+0` restored Fit. |
+| Ctrl+Alt+0 fit | Ran | Fit is the installed editor's `cmd+0` action. The accessibility tree read Fit after invoking it. |
+| Enter to continue | Gap | Return confirms an area. Shatter's workflows do not implement the legacy per-step continuation screen. |
+| Space or secondary click to skip | Gap | There is no skip action in a running workflow. A step may declare a condition in its saved workflow. |
+| Escape to stop workflow | Gap | Escape canceled the selection window. Running workflows have no Escape-to-stop action. |
 | Ctrl+S write | Ran | `save latest --folder DIR --pattern '%yy-%i{4}'` and `export latest --out FILE.png` wrote new files. |
 | Ctrl+Shift+S choose path | Ran | `save latest --folder DIR --pattern '%yy-%i{4}'` and `export latest --out FILE.png` wrote new files. |
 | Ctrl+C image | Ran | `clipboard write latest --pasteboard NAME` used an isolated board. |
 | Ctrl+U send | Ran | `share latest --uploader localdemo` reached the local mock host only. |
-| Ctrl+P paper output | Pending | `print ID --yes` was excluded. |
+| Ctrl+P paper output | Access | `print FILE --yes --dry-run` validated a fixture without sending it. Paper output requires an approved printer run. |
 | M select | Ran | `overlay tool select` on a file. The shared Mac selection key is V. |
 | O outlined text | Ran | `edit latest add text --x 90 --y 240 --text Test --outline --size 80`. |
 | T backed text | Ran | `edit latest add text --x 350 --y 240 --text Fill --fill '#FFFFFF' --size 80`. |
@@ -959,7 +961,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pin Ctrl-wheel fade | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
 | Pin Escape or secondary click | Ran | `pin close ID` closed a hidden pin. No physical click. |
 | Pin middle-button reset | Ran | `pin reset ID` restored 100 percent. Hardware input was excluded. |
-| Pin Ctrl+C | Pending | Reset and copy shortcuts need verification. |
+| Pin Ctrl+C | Gap | There is no copy shortcut on a non-key pin window. `clipboard write FILE --pasteboard NAME` copies the source picture. |
 | Pin double-click collapse | Ran | `pin collapse ID` and `pin expand ID` exercised the two thumbnail states without physical input. |
 | R tool, rect | Ran | `edit ID apply examples/marks.json` rendered `m8`. See [mark controls](edit.md). |
 | E tool, ellipse | Ran | `edit ID apply examples/marks.json` rendered `m9`. See [mark controls](edit.md). |
@@ -978,14 +980,14 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
-| 01 Library | Pending | `history list` ran. The window and its secondary menu need a visual pass. |
-| 02 Context actions | Pending | `history list` ran. The window and its secondary menu need a visual pass. |
+| 01 Library | Ran | `tray press library` opened the installed Library with foreground focus preserved. The accessibility tree reported the Library and its synthetic tile. |
+| 02 Context actions | Pending | Library selection and editing ran. Opening the tile's secondary-click menu remains unchecked. |
 | 03 Capture choices | Ran | `tray state` and `tray shot FILE` showed area, screen and last selection. No capture performed. |
-| 04 Send choices | Pending | A named board and mock host ran separately. No live menu selection. |
-| 05 Send clipboard image | Pending | A named board and mock host ran separately. No live menu selection. |
+| 04 Send choices | Ran | `system share ID` enumerated eight installed services. The Uploaders confirmation showed Upload and Cancel without making a request. |
+| 05 Send clipboard image | Ran | A named pasteboard image went through `clipboard read --out FILE` and `uploader test ID --file FILE`. The loopback receiver got the exact PNG. |
 | 06 Tools collection | Gap | `tray state` lists capture, text and scrolling actions but lacks the full toolbox menu. |
 | 07 Color conversion | Ran | `color convert '#087D3D'`. |
-| 08 Display eyedropper | Pending | `color pick FILE X Y` only sampled a file. |
+| 08 Display eyedropper | Ran | `color X Y` read an opaque screen point on the installed app. Transparent screen pixels returned a named refusal. |
 | 09 Video export | Ran | `video render FILE --mute --width 320 --out export.mp4` on generated frames. |
 | 10 Picture marks | Ran | `edit ID apply examples/marks.json` then `export ID --out FILE.png`. |
 | 11 Effects panel | Ran | `effects sheet FILE --out effects.png` rendered the samples. |
@@ -1002,11 +1004,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 22 Image settings | Ran | `image formats` listed encoders. Per-format settings are compared above. |
 | 23 Capture defaults | Ran | `settings apply '{"copy_after_capture":false,"save_after_capture":false}'` in development. |
 | 24 Selection behavior | Ran | `overlay open FILE --after-select adjust` kept the selected rectangle adjustable. |
-| 25 Recording defaults | Pending | Only generated videos were exercised. |
-| 26 Recording details | Pending | Only generated videos were exercised. |
+| 25 Recording defaults | Pending | Display, window, region, GIF and system audio settings ran by command. The ShareX recording defaults screen has no matched installed readback. |
+| 26 Recording details | Ran | Live `record status` reported active, paused and idle states, duration and frame counts. A separately rendered control image showed the active controls. |
 | 27 Shortcut table | Ran | `keys list` was inspected in development with no registrations. |
 | 28 Capture log | Ran | `history list` and `history search tag:demo`. |
-| 29 Picture grid | Pending | The gallery view needs a visual check. |
+| 29 Picture grid | Ran | An offscreen library render from the installed app showed a synthetic capture tile at 2240 × 1520. The tile also opened from the real Library window. |
 
 ## Published action recipes
 
@@ -1125,40 +1127,40 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 22](https://x.com/ShareX/status/2069905786566770876) | Ran | Comparison via `compare` |
 | [Post 23](https://x.com/ShareX/status/2069111712028979210) | Gap | Reconfigure tools and shortcuts |
 | [Post 24](https://x.com/ShareX/status/2061155932155895879) | Gap | Temporarily hide toolbars |
-| [Post 25](https://x.com/ShareX/status/2060915206973276617) | Pending | Circle rotation gesture |
+| [Post 25](https://x.com/ShareX/status/2060915206973276617) | Pending | No rotation gesture was sent to the installed editor. This still needs an interactive check. |
 | [Post 26](https://x.com/ShareX/status/2057462804118995010) | Gap | Custom application accent |
 | [Post 27](https://x.com/ShareX/status/2051684934868234331) | Gap | Choose between editor generations |
 | [Post 28](https://x.com/ShareX/status/2051268896234029473) | Gap | Arrow selector and interactive center handle |
 | [Post 29](https://x.com/ShareX/status/2041953520706875831) | Ran | Platform glyph via `edit ID add emoji`. No Windows artwork. |
 | [Post 30](https://x.com/ShareX/status/1972233757844525370) | Ran | Spotlight via `overlay tool spotlight` |
 | [Post 31](https://x.com/ShareX/status/1954367725108609092) | Gap | Import an entire image directory at once |
-| [Post 32](https://x.com/ShareX/status/1948417914949763484) | Pending | History context controls |
+| [Post 32](https://x.com/ShareX/status/1948417914949763484) | Pending | The Library and a synthetic tile were exercised. A secondary-click menu on the tile still needs verification. |
 | [Post 33](https://x.com/ShareX/status/1944475051455369299) | Ran | Favorite via `history tag latest favorite` |
 | [Post 34](https://x.com/ShareX/status/1942946957145563286) | Gap | Free editing of history metadata. Storage migration is product-specific. |
 | [Post 35](https://x.com/ShareX/status/1938432188464152825) | Note | Distribution packaging |
 | [Post 36](https://x.com/ShareX/status/1933237028709179609) | Gap | Automatically hide desktop icons |
-| [Post 37](https://x.com/ShareX/status/1927066634470011177) | Pending | Live QR selection |
+| [Post 37](https://x.com/ShareX/status/1927066634470011177) | Pending | A cropped area from an independently captured live window returned the fixture QR. A direct desktop selection still needs an unobstructed target. |
 | [Post 38](https://x.com/ShareX/status/1920392978343833909) | Ran | Read via `metadata` and re-encode via `image convert` |
-| [Post 39](https://x.com/ShareX/status/1918243985883029785) | Pending | Dark scrollbar visibility |
+| [Post 39](https://x.com/ShareX/status/1918243985883029785) | Pending | Scrollbar contrast needs a visual check on the dark Library while scrolling. |
 | [Post 40](https://x.com/ShareX/status/1868484159284392302) | Note | Obsolete profile syntax |
 | [Post 41](https://x.com/ShareX/status/1809810873847828676) | Gap | Sounds per action |
 | [Post 42](https://x.com/ShareX/status/1739498279048536202) | Pending | The installed app joined 14 frames from a self-scrolling window by command. The interactive scrolling controls still need a hand. |
-| [Post 43](https://x.com/ShareX/status/1739156529612198280) | Pending | QR controls in a window |
-| [Post 44](https://x.com/ShareX/status/1738778687363833873) | Pending | Recorder preferences window |
-| [Post 45](https://x.com/ShareX/status/1738465768424010021) | Pending | Hash result controls |
-| [Post 46](https://x.com/ShareX/status/1737300998865961232) | Pending | Inspection panel |
+| [Post 43](https://x.com/ShareX/status/1739156529612198280) | Pending | `codes make` and `codes read` ran by command. A dedicated QR-controls window was not exercised. |
+| [Post 44](https://x.com/ShareX/status/1738778687363833873) | Pending | Capture options were verified by command. A matching recorder preferences screen remains unchecked. |
+| [Post 45](https://x.com/ShareX/status/1738465768424010021) | Pending | Hash results, progress and cancellation have command evidence. The interactive hash-result controls remain unchecked. |
+| [Post 46](https://x.com/ShareX/status/1737300998865961232) | Pending | `inspect ID` reported known fixture bounds, process and title. A separate inspection panel was not exercised. |
 | [Post 47](https://x.com/ShareX/status/1730456717182259618) | Gap | Particle backgrounds and edge overlap |
 | [Post 48](https://x.com/ShareX/status/1711255752470405319) | Ran | Pin adjustment via `pin set` on a hidden fixture |
 | [Post 49](https://x.com/ShareX/status/1703405451755348381) | Windows | Desktop Duplication with NVIDIA encoding |
 | [Post 50](https://x.com/ShareX/status/1703405447821009408) | Windows | GPU path specific to Windows |
 | [Post 51](https://x.com/ShareX/status/1566471627000479745) | Gap | Move a paused selection |
 | [Post 52](https://x.com/ShareX/status/1566154367887183873) | Ran | Live window recording paused at nine frames, held that count, resumed, and finished at 17 frames. |
-| [Post 53](https://x.com/ShareX/status/1558720652768694273) | Pending | Appearance switching |
-| [Post 54](https://x.com/ShareX/status/1553798642523316224) | Pending | Change shortcuts from the primary window |
-| [Post 55](https://x.com/ShareX/status/1552138814973480962) | Pending | Launch pin from every listed surface |
+| [Post 53](https://x.com/ShareX/status/1558720652768694273) | Pending | A window appearance switch needs a separate interactive check. |
+| [Post 54](https://x.com/ShareX/status/1553798642523316224) | Pending | CLI assignment registered a temporary shortcut and its virtual route ran. Editing the shortcut in the primary window remains unchecked. |
+| [Post 55](https://x.com/ShareX/status/1552138814973480962) | Pending | A visible pin opened by command and the corner preview created a pin. Every listed source surface still needs individual verification. |
 | [Post 56](https://x.com/ShareX/status/1550406179003813894) | Ran | Pin via `pin open --hidden` |
 | [Post 57](https://x.com/ShareX/status/1428506941777715201) | Ran | Basic glow via `effects sheet`. Gradient controls differ. |
-| [Post 58](https://x.com/ShareX/status/1404424993660936193) | Pending | Quick combine from a multi-selection |
+| [Post 58](https://x.com/ShareX/status/1404424993660936193) | Pending | Multiple images can be combined by command. Quick combine from a Library multi-selection remains unchecked. |
 | [Post 59](https://x.com/ShareX/status/1300199776126996481) | Note | Community gallery |
 | [Post 60](https://x.com/ShareX/status/1295347012775358465) | Access | Verify paste into another application |
 | [Post 61](https://x.com/ShareX/status/1289192041398726659) | Gap | Portable effect packages |

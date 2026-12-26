@@ -1,4 +1,5 @@
 #import "bridge.h"
+#import "image.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <fcntl.h>
 #import <sys/stat.h>
@@ -92,8 +93,19 @@ static NSDictionary *Combine(NSDictionary *input, ShatterError error) {
     CGImageRef image = Pixels(item[@"path"], error);
     if (!image) { CGContextRelease(c); return nil; }
     CGFloat x = [item[@"x"] doubleValue], y = [item[@"y"] doubleValue];
-    CGContextDrawImage(c, CGRectMake(x, h-y-CGImageGetHeight(image), CGImageGetWidth(image), CGImageGetHeight(image)), image);
+    CGFloat width = item[@"w"] ? [item[@"w"] doubleValue] : CGImageGetWidth(image);
+    CGFloat height = item[@"h"] ? [item[@"h"] doubleValue] : CGImageGetHeight(image);
+    if (item[@"w"]) CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+    CGContextDrawImage(c, CGRectMake(x, h-y-height, width, height), image);
     CGImageRelease(image);
+  }
+  if (input[@"format"]) {
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    if (!image) return ShatterFail(error, @"failed", @"Could not draw the resized picture.");
+    NSDictionary *result = ShatterWritePicture(image, input, error);
+    CGImageRelease(image);
+    return result;
   }
   return SaveCanvas(c, input[@"out"], error);
 }

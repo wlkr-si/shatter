@@ -52,3 +52,49 @@ pub fn combine_layout(request: str, paths: Vec<str>, sizes: Vec<PictureSize>, ga
     if !fill.is_null() { data = put(data, "fill", fill.encode()) }
     put_text(data, "out", text(request, "out"))
 }
+
+pub fn resize_plan(request: str, path: str, w: u64, h: u64, max: u64) -> str {
+    let format = field(request, "format")
+    let kind = if format.is_null() { "png" } else { format.as_str() ?? "" }
+    if kind != "png" && kind != "jpeg" && kind != "webp" { return refuse("usage", "Use png, jpeg or webp.") }
+    let quality = field(request, "quality")
+    let percent = if quality.is_null() { 90 } else { quality.as_u64() ?? 101 }
+    if percent > 100 { return refuse("usage", "Choose quality from 0 to 100.") }
+    let options = "{\"format\":${quote(kind)},\"quality\":${percent.to_f64() / 100.0},\"exclusive\":true}"
+    let width = field(request, "width")
+    let height = field(request, "height")
+    let mode = field(request, "mode")
+    let fill = field(request, "fill")
+    if width.is_null() && height.is_null() && mode.is_null() && fill.is_null() {
+        options = put_text(options, "path", path)
+        return put_text(put(options, "max", "$max"), "ask", "image.thumb")
+    }
+    let cw = width.as_u64() ?? 0
+    let ch = height.as_u64() ?? 0
+    if cw < 1 || ch < 1 || cw > 32768 || ch > 32768 || !field(request, "max").is_null() {
+        return refuse("usage", "Choose width and height from 1 to 32768 without max, or use max alone.")
+    }
+    if cw * ch > 67108864 { return refuse("refused", "Choose a canvas up to 64 megapixels.") }
+    if !fill.is_null() {
+        let color = fill.as_str() ?? ""
+        if !hex_color(color) || (kind == "jpeg" && color.len() != 7) { return refuse("usage", "Use #RRGGBB, or #RRGGBBAA with PNG or WebP.") }
+        options = put(options, "fill", fill.encode())
+    } else if kind == "jpeg" {
+        options = put_text(options, "fill", "#FFFFFF")
+    }
+    let style = if mode.is_null() { "fit" } else { mode.as_str() ?? "" }
+    let dw = cw.to_f64()
+    let dh = ch.to_f64()
+    if style != "stretch" {
+        if style != "fit" && style != "fill" { return refuse("usage", "Use fit, fill or stretch.") }
+        if (cw * h <= ch * w) == (style == "fit") {
+            dh = dw * h.to_f64() / w.to_f64()
+        } else {
+            dw = dh * w.to_f64() / h.to_f64()
+        }
+    }
+    let x = (cw.to_f64() - dw) / 2.0
+    let y = (ch.to_f64() - dh) / 2.0
+    let tile = "{\"path\":${quote(path)},\"x\":$x,\"y\":$y,\"w\":$dw,\"h\":$dh}"
+    put(put(put(options, "w", "$cw"), "h", "$ch"), "tiles", "[$tile]")
+}

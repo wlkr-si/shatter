@@ -82,7 +82,11 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
                     tiles.push("{\"x\":$x,\"y\":$y,\"w\":${w * (col + 1) / cols - x},\"h\":${h * (row + 1) / rows - y},\"out\":${shatter.quote(dest)}}")
                 }
             }
-        } else if !resize {
+        } else if resize {
+            let plan = shatter.resize_plan(request, path, w, h, max)
+            if !shatter.text(plan, "error").is_empty() { return plan }
+            tiles.push(plan)
+        } else {
             sizes.push(shatter.PictureSize { w: w, h: h })
         }
     }
@@ -93,10 +97,10 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
     }
     if dry { return r#"{"dry":true,"changed":false}"# }
     if compare { return compare_pictures(shatter.put(shatter.put(request, "left", shatter.quote(paths[0])), "right", shatter.quote(paths[1]))) }
-    picture_folder(op, request, paths, tiles, max)?
+    picture_folder(op, request, paths, tiles)?
 }
 
-priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, max: u64) -> str needs { World } fails { std.sys.IoError } {
+priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>) -> str needs { World } fails { std.sys.IoError } {
     let folder = shatter.text(request, "folder")
     let target = std.sys.Fs.resolve(folder)?
     if shatter.guarded_path(target) { return shatter.refuse("refused", "Choose an output folder outside protected locations.") }
@@ -106,8 +110,13 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, 
     let items: Vec<str> = []
     if op == "image.resize" {
         for i in 0..paths.len() {
-            let name = "thumb-${i + 1}.png"
-            let reply = picture("{\"ask\":\"image.thumb\",\"path\":${shatter.quote(paths[i])},\"out\":${shatter.quote("$stage/$name")},\"max\":$max}")
+            let format = shatter.text(tiles[i], "format")
+            let ext = if format == "jpeg" { "jpg" } else { format.clone() }
+            let name = "thumb-${i + 1}.$ext"
+            let plan = shatter.put_text(tiles[i], "out", "$stage/$name")
+            let reply = if shatter.text(plan, "ask") == "image.thumb" { picture(plan) } else {
+                shatter.native.call("image.combine", picture_encoding(plan, "{}"))
+            }
             if !shatter.text(reply, "error").is_empty() { return reply }
             let dest = shatter.quote("$folder/$name")
             items.push(shatter.put(shatter.put(reply, "path", dest), "out", dest))

@@ -62,6 +62,14 @@ priv fn change_one(mut doc: EditDocument, action: str, request: str) fails { Edi
                 m.insert(key.clone(), v)
             }
         }
+        "duplicate" => {
+            let copy = m.clone()
+            let _ = copy.remove("id")
+            if mark_text(copy, "kind") != "cut" { shift_mark(mut copy, 12.0, 12.0) }
+            doc.marks.insert(index, m) catch { NotFound {} => fail EditError { message: "Invalid layer index." } }
+            doc.marks.push(copy)
+            return
+        }
         "move" => {
             let dx = field(request, "dx")
             let dy = field(request, "dy")
@@ -108,7 +116,15 @@ pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str,
             let v = field(request, "crop")
             doc.crop = if v.is_null() { .None } else { .Some(fields_from(v, "crop")?) }
         }
-        "move" | "set" | "remove" | "order" => change_one(mut doc, action, request)?,
+        "clear" => {
+            for mark in doc.marks {
+                if (mark.get("locked") ?? .Null).as_bool() ?? false {
+                    fail EditError { code: "refused", message: "Unlock ${mark_text(mark, "id")} before clearing marks." }
+                }
+            }
+            doc.marks.clear()
+        }
+        "duplicate" | "move" | "set" | "remove" | "order" => change_one(mut doc, action, request)?,
         _ => fail EditError { message: "Unknown edit action $action." },
     }
     if doc.preserve_alpha.is_none() { doc.preserve_alpha = preserve_alpha }

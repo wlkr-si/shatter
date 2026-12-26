@@ -290,7 +290,7 @@ pub fn edit(request: str) -> str needs { World } {
         let _ = shatter.native.call("toast.invalidate", "{\"id\":${shatter.quote(id)}}")
         let _ = shatter.native.call("pin.refresh", "{\"source_id\":${shatter.quote(id)},\"path\":$path}")
         let action = if op == "edit" { shatter.text(request, "action") } else { op[5..].clone() }
-        if action != "undo" && action != "remove" && action != "reset" { refresh_clipboard(id) }
+        if action != "undo" && action != "remove" && action != "clear" && action != "reset" { refresh_clipboard(id) }
     }
     copy_status(result)
 }

@@ -23,6 +23,8 @@ shatter text ID --plain
 shatter edit ID add redact --on-pattern email,phone
 shatter edit ID add arrow --on-text 'some words' --note 'Review this'
 shatter edit ID add step --on-text 'other words'
+shatter edit ID duplicate m1
+shatter edit ID clear
 shatter edit ID undo
 shatter export ID --out finished.png
 shatter compare FILE finished.png --view side --out diff.png

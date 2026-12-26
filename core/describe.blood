@@ -51,6 +51,8 @@ pub fn commands() -> Vec<Command> {
         entry("edit ID add cut (--x X --w W | --y Y --h H) [--edge straight|torn|waved]", "edit.add", "Remove a strip in original pixels", true),
         entry("edit ID set MARK JSON|--field VALUE", "edit.set", "Change mark fields", true),
         entry("edit ID move MARK DX DY", "edit.move", "Move a mark by a pixel offset", true),
+        entry("edit ID duplicate MARK", "edit.duplicate", "Copy a mark to the front with a new ID", true),
+        entry("edit ID clear", "edit.clear", "Clear all unlocked marks together. Unlock any locked marks first.", true),
         entry("edit ID remove MARK", "edit.remove", "Remove a mark", true),
         entry("edit ID order MARK INDEX|front|back|up|down", "edit.order", "Reorder a mark, bottom layer is zero", true),
         entry("edit ID crop X Y W H|clear", "edit.crop", "Crop in original coordinates or clear the crop", true),

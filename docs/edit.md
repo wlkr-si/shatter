@@ -76,6 +76,8 @@ A visual mark uses the first match in reading order and prefers whole words when
 
 Text-targeted redact, pixelate and blur default to every occurrence. A pattern always covers every match. Use `--on-pattern email`, comma-separated kinds such as `email,phone` or `private` for all six kinds (`email`, `phone`, `card`, `key`, `ip`, `url`). The reply gives a `counts` entry for each requested pattern, including zero. Cover padding stops at neighboring words.
 
+Use `edit ID duplicate MARK` (`edit.duplicate` with `mark_id`) to put a copy on top with a new ID, 12 pixels down and right. A cut copies in place. Use `edit ID clear` (`edit.clear`) to remove all marks together, keeping the crop, canvas margins, effects and backdrop. Unlock the affected marks first. Each command takes one undo.
+
 Edit replies include the capture's `revision`, which increases whenever an edit is saved, including undo and redo. Requests that change edits can pass `if_revision` to refuse a stale change. `edit.show` with `if_revision` returns `unchanged: true` and skips the document when the revision still matches. Undo and redo remember up to 50 changes each and trim older entries to keep the history bounded.
 
 ## Which version leaves the library
@@ -86,7 +88,7 @@ A replacement preview over a saved edit requires `render ID --edit DOCUMENT --or
 
 The path of an original, render, preview or thumbnail in the library means the same as the capture ID once it has an edit. This also holds for links to it and for image marks. Files left in the trash are refused.
 
-If the clipboard still holds the picture Shatter copied from this capture, an edit replaces it with the new render. Undo, remove and reset leave the clipboard alone, so they cannot put a covered part back on it.
+If the clipboard still holds the picture Shatter copied from this capture, an edit replaces it with the new render. Undo, remove, clear and reset leave the clipboard alone, so they cannot put a covered part back on it.
 
 The latest saved picture follows the edit by default. After about one second without another edit, Shatter replaces that file in one step, keeping its format, quality, creation and modification dates and Finder tags. Reset puts the original picture back. Export, copy, share, closing the editor and shutdown finish pending updates. Use `edit ID flush` to finish immediately. A pending edit reports `saved_pending:true`.
 

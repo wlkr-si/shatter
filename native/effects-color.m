@@ -122,13 +122,17 @@ static NSData *Cube(NSString *path, NSUInteger *side, double lo[3], double hi[3]
   if (!text) return nil;
   NSMutableData *result = [NSMutableData data];
   BOOL minimum = NO, maximum = NO;
-  for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+  NSLocale *locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+  for (NSUInteger at = 0; at < text.length;) @autoreleasepool {
+    NSUInteger start = at, end;
+    [text getLineStart:NULL end:&at contentsEnd:&end forRange:NSMakeRange(start, 0)];
+    NSString *line = [text substringWithRange:NSMakeRange(start, end - start)];
     NSRange comment = [line rangeOfString:@"#"];
     NSString *clean = [(comment.location != NSNotFound ? [line substringToIndex:comment.location] : line)
       stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!clean.length) continue;
     NSScanner *scanner = [NSScanner scannerWithString:clean];
-    scanner.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    scanner.locale = locale;
     if (!result.length && [scanner scanString:@"TITLE" intoString:nil]) continue;
     if (!result.length && !*side && [scanner scanString:@"LUT_3D_SIZE" intoString:nil]) {
       NSInteger size = 0;

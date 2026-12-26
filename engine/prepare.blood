@@ -41,12 +41,12 @@ priv fn prepare_issue(request: str) -> str {
     ""
 }
 
-priv fn prepare_source(request: str, dry: bool) -> str needs { World } {
+priv fn prepare_source(request: str, dry: bool, sources: Vec<SourceRevision>) -> str needs { World } {
     let path = shatter.text(request, "path")
     if !path.is_empty() {
         if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this picture through the Shatter command.") }
         if shatter.video_path(path) { return shatter.refuse("usage", "Choose a picture file or extract a video frame.") }
-        return ingest(path, "{\"dry\":$dry}")
+        return ingest(path, "{\"dry\":$dry}", sources)
     }
     let capture = "{\"ask\":\"capture\",\"save\":false,\"copy\":false,\"dry\":$dry}"
     let app = shatter.field(request, "app")
@@ -93,21 +93,28 @@ pub fn prepare(request: str, client: i32, disconnected: || -> bool) -> str needs
     let problem = png_destination(out)
     if !problem.is_empty() { return problem }
     let dry = shatter.flag(request, "dry")
-    let source = prepare_source(request, dry)
+    let sources: Vec<SourceRevision> = []
+    let file = source_revision(shatter.text(request, "path"))
+    if !file.id.is_empty() { sources.push(file) }
+    let source = prepare_source(request, dry, sources)
     if !shatter.text(source, "error").is_empty() { return source }
-    let path = shatter.quote(out)
-    if dry { return "{\"path\":$path,\"changed\":false,\"dry\":true}" }
+    if dry { return "{\"path\":${shatter.quote(out)},\"changed\":false,\"dry\":true}" }
     let id = shatter.text(source, "id")
     let encoded_id = shatter.quote(id)
+    let original = source_revision(id)
     let query = "{\"ask\":\"text.read\",\"id\":$encoded_id,\"accurate\":true}"
     let redact = !shatter.text(request, "redact").is_empty() || !shatter.text(request, "redact_text").is_empty()
     let reading = read_text(if redact { redaction_preferences(query) } else { query })
     if !shatter.text(reading, "error").is_empty() { return prepare_failure(reading, id, "read") }
+    let changed = check_sources(sources)
+    if !changed.is_empty() { return prepare_failure(changed, id, "read") }
     let (doc, report) = try { prepare_marks(request, reading)? } catch {
         shatter.EditError { code, message, wanted, counts } => {
             let reply = if wanted.is_empty() { shatter.refuse(code, message) } else { shatter.text_miss(reading, wanted) }
             if counts != "null" && !counts.is_empty() { reply = shatter.put(reply, "counts", counts) }
-            return prepare_failure(reply, id, "mark")
+            sources.push(original)
+            let stale = check_sources(sources)
+            return prepare_failure(if stale.is_empty() { reply } else { stale }, id, "mark")
         },
     }
     let miss = prepare_miss(report)
@@ -118,11 +125,20 @@ pub fn prepare(request: str, client: i32, disconnected: || -> bool) -> str needs
         if !shatter.text(applied, "error").is_empty() { return prepare_failure(applied, id, "mark") }
         revision = shatter.field(applied, "revision").as_u64() ?? 0
     }
-    let output = edit("{\"ask\":\"export\",\"id\":$encoded_id,\"out\":$path,\"if_revision\":$revision}")
+    sources.push(if doc.marks.is_empty() { original } else { source_revision(id) })
+    if disconnected() { return prepare_failure(shatter.refuse("refused", "The request was canceled."), id, "export") }
+    let stage = try { stage_folder(out)? } catch { std.sys.IoError { kind, .. } => return prepare_failure(file_error(kind), id, "export") }
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let path = shatter.quote("$stage/output.png")
+    let output = edit("{\"ask\":\"export\",\"id\":$encoded_id,\"out\":$path,\"if_revision\":$revision}", client)
     if !shatter.text(output, "error").is_empty() { return prepare_failure(output, id, "export") }
+    let visible = if doc.marks.is_empty() { reading.clone() } else { read_text("{\"ask\":\"text.read\",\"path\":$path,\"accurate\":true}") }
+    if disconnected() { return prepare_failure(shatter.refuse("refused", "The request was canceled."), id, "export") }
+    let moved = try { publish_pictures(sources, "$stage/output.png", out)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    if !shatter.text(moved, "error").is_empty() { return prepare_failure(moved, id, "export") }
+    output = shatter.put_text(shatter.put_text(output, "out", out), "path", out)
     let redactions = doc.marks.filter { mark => shatter.mark_text(mark, "kind") == "redact" }.len()
     let facts = shatter.placement_reply(shatter.put(shatter.put(output, "marks", "${doc.marks.len()}"), "redactions", "$redactions"), report)
-    let visible = if doc.marks.is_empty() { reading.clone() } else { read_text("{\"ask\":\"text.read\",\"path\":$path,\"accurate\":true}") }
     if !shatter.text(visible, "error").is_empty() {
         return shatter.put(facts, "text_error", visible)
     }
@@ -208,11 +224,13 @@ priv fn prepare_batch(request: str, client: i32, disconnected: || -> bool) -> st
     let totals = shatter.EditPlacement {}
     let marks: Vec<u64> = []
     let sources: Vec<std.sys.Stat> = []
+    let revisions: Vec<SourceRevision> = []
     for i in 0..paths.len() {
         if disconnected() { return shatter.refuse("refused", "The batch was canceled.") }
         let result = try {
             let issue = check_tool_path(paths[i], true)?
             if !issue.is_empty() { return shatter.put(issue, "index", "${i+1}") }
+            revisions.push(source_revision(paths[i]))
             let before = std.sys.Fs.lstat(paths[i])?
             sources.push(before)
             batch_picture(request, paths[i], before, "$stage/${i+1}.png", client, i + 1, mut totals)?
@@ -223,13 +241,13 @@ priv fn prepare_batch(request: str, client: i32, disconnected: || -> bool) -> st
         marks.push(option_count(result, "marks", 0))
     }
     for i in 0..paths.len() {
-        if !picture_unchanged(paths[i], sources[i]) {
+        if !picture_unchanged(paths[i], sources[i]) || !check_sources([revisions[i].clone()]).is_empty() {
             return shatter.put(shatter.refuse("conflict", "The picture changed during the batch. Try again."), "index", "${i+1}")
         }
     }
     if !dry {
         if disconnected() { return shatter.refuse("refused", "The batch was canceled.") }
-        let moved = move_copy(stage, target)
+        let moved = publish_pictures(revisions, stage, target)?
         if !shatter.text(moved, "error").is_empty() { return moved }
     }
     shatter.placement_reply("{\"changed\":${!dry},\"dry\":$dry,\"folder\":${shatter.quote(folder)},\"count\":${paths.len()},\"marks\":${std.json.encode(marks)}}", totals)

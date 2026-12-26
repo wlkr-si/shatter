@@ -3,6 +3,8 @@
 #import <ifaddrs.h>
 #import <net/if.h>
 #import <net/if_dl.h>
+#import <Vision/Vision.h>
+#import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -370,8 +372,89 @@ static NSDictionary *DisplayTool(NSDictionary *input, NSError **error) {
   return @{@"changed": @YES, @"visible": (front || current ? @YES : @NO), @"w": @(w), @"h": @(h), @"out": out ?: @""};
 }
 
+static NSDictionary *Icon(CGImageRef image, NSString *out, NSError **error) {
+  BOOL mac = [out.pathExtension.lowercaseString isEqual:@"icns"];
+  NSArray *sizes = mac ? @[@16,@32,@128,@256,@512,@32,@64,@256,@512,@1024] : @[@16,@32,@48,@64,@128,@256];
+  NSMutableData *data = [NSMutableData data];
+  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, mac ? CFSTR("com.apple.icns") : CFSTR("com.microsoft.ico"), sizes.count, NULL);
+  if (!dest) { *error = ShatterRefusal(@"refused", @"This Mac has no writer for this icon type."); return nil; }
+  CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  for (NSUInteger i = 0; i < sizes.count; i++) {
+    NSUInteger n = [sizes[i] unsignedIntegerValue];
+    CGContextRef c = Canvas(n,n,error);
+    if (!c) { CFRelease(dest); return nil; }
+    CGFloat scale = n / MAX(w,h);
+    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+    CGContextDrawImage(c, CGRectMake((n-w*scale)/2,(n-h*scale)/2,w*scale,h*scale), image);
+    CGImageRef frame = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    if (!frame) { CFRelease(dest); return nil; }
+    NSNumber *resolution = i >= 5 ? @144 : @72;
+    NSDictionary *dpi = mac ?
+      @{(__bridge NSString *)kCGImagePropertyDPIWidth: resolution, (__bridge NSString *)kCGImagePropertyDPIHeight: resolution} : nil;
+    CGImageDestinationAddImage(dest, frame, (__bridge CFDictionaryRef)dpi);
+    CGImageRelease(frame);
+  }
+  BOOL ok = CGImageDestinationFinalize(dest);
+  CFRelease(dest);
+  if (!ok) { *error = ShatterRefusal(@"failed", @"ImageIO could not encode the icon."); return nil; }
+  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
+  return @{@"out":out, @"changed":@YES, @"sizes":sizes, @"bytes":@(data.length)};
+}
+
+static NSDictionary *Isolate(CGImageRef image, NSString *out, NSError **error) {
+  VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
+  VNGenerateForegroundInstanceMaskRequest *request = [VNGenerateForegroundInstanceMaskRequest new];
+  if (![handler performRequests:@[request] error:error]) return nil;
+  VNInstanceMaskObservation *mask = request.results.firstObject;
+  if (!mask.allInstances.count) {
+    *error = ShatterRefusal(@"not-found", @"Vision found no foreground subject.");
+    return nil;
+  }
+  CVPixelBufferRef buffer = [mask generateMaskedImageOfInstances:mask.allInstances fromRequestHandler:handler croppedToInstancesExtent:NO error:error];
+  if (!buffer) return nil;
+  CIImage *result = [CIImage imageWithCVPixelBuffer:buffer];
+  CGImageRef pixels = [[CIContext contextWithOptions:nil] createCGImage:result fromRect:result.extent];
+  CVPixelBufferRelease(buffer);
+  BOOL saved = WritePNG(pixels, out, error);
+  CGImageRelease(pixels);
+  return saved ? @{@"changed":@YES, @"out":out, @"subjects":@(mask.allInstances.count)} : nil;
+}
+
+static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, NSError **error) {
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  CGRect box = CGRectMake([input[@"x"] doubleValue], [input[@"y"] doubleValue], [input[@"w"] doubleValue], [input[@"h"] doubleValue]);
+  CGRect dest = CGRectMake([input[@"x2"] doubleValue], h-[input[@"y2"] doubleValue]-box.size.height, box.size.width, box.size.height);
+  CGRect bounds = CGRectMake(0,0,w,h);
+  if (CGRectIsEmpty(box) || !CGRectContainsRect(bounds,box) || !CGRectContainsRect(bounds,dest)) {
+    *error = ShatterRefusal(@"usage", @"Keep both rectangles inside the picture.");
+    return nil;
+  }
+  CGContextRef c = Canvas(w,h,error);
+  if (!c) return nil;
+  CGImageRef sample = CGImageCreateWithImageInRect(image, box);
+  if (!sample) { CGContextRelease(c); return nil; }
+  CGContextSetBlendMode(c,kCGBlendModeCopy);
+  CGContextDrawImage(c,bounds,image);
+  CGContextDrawImage(c,dest,sample);
+  CGImageRelease(sample);
+  return SaveCanvas(c,input[@"out"],error);
+}
+
 void ShatterOpenTools(void) {
   ShatterRegisterMain(@"display.tool", ^NSDictionary *(NSDictionary *input, NSError **error) { return DisplayTool(input, error); });
+  for (NSString *op in @[@"image.icon", @"image.cutout", @"image.clone"]) {
+    ShatterRegister(op, ^NSDictionary *(NSDictionary *input, NSError **error) {
+      CGImageRef image = Pixels(input[@"path"], error);
+      if (!image) return nil;
+      NSDictionary *result;
+      if ([op isEqual:@"image.icon"]) result = Icon(image, input[@"out"], error);
+      else if ([op isEqual:@"image.clone"]) result = CloneRegion(image, input, error);
+      else result = Isolate(image, input[@"out"], error);
+      CGImageRelease(image);
+      return result;
+    });
+  }
   ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, NSError **error) { return Digest(input[@"path"], error); });
   ShatterRegister(@"color.convert", ^NSDictionary *(NSDictionary *input, NSError **error) { return Colour(input, error); });
   ShatterRegister(@"network", ^NSDictionary *(NSDictionary *input, NSError **error) { return Counters(error); });

@@ -79,6 +79,20 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if i != args.len() { return usage("Check the colour in describe.") }
             ask(input)
         }
+        "beautify" | "clone" | "cutout" | "icon" if args.len() >= 2 => {
+            req = shatter.put(req, "path", shatter.quote(absolute(args[1])))
+            let i: u64 = 2
+            if verb == "clone" {
+                if args.len() < 8 { return usage("Use clone FILE X Y W H X2 Y2 --out PNG.") }
+                for key in ["x","y","w","h","x2","y2"] {
+                    let n: Option<u64> = try std.num.parse_u64(args[i])
+                    let .Some(value) = n else { return usage("Use whole pixels for $key.") }
+                    req = shatter.put(req, key, "$value")
+                    i += 1
+                }
+            }
+            tool_flags(args, i, req, ["--out"])
+        }
         "compare" if args.len() >= 3 => {
             req = shatter.put(req, "left", shatter.quote(absolute(args[1])))
             req = shatter.put(req, "right", shatter.quote(absolute(args[2])))

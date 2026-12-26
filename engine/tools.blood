@@ -102,6 +102,9 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
 
 pub fn tool_request(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
+    if op == "image.icon" || op == "image.beautify" || op == "image.cutout" || op == "image.clone" {
+        return try { single_picture(op, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    }
     try { if op.starts_with("image.") { picture_tools(op, request)? } else { read_tool(op, request)? } } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
@@ -243,4 +246,40 @@ priv fn display_tool(op: str, req: str) -> str needs { World } fails { std.sys.I
     if shatter.flag(req, "dry") { return r#"{"changed":false,"dry":true}"# }
     let checked = shatter.put(req, "front", std.json.encode(shatter.flag(req, "front")))
     shatter.native.call("display.tool", shatter.put(checked, "seconds", "$seconds"))
+}
+
+priv fn single_picture(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
+    let path = shatter.text(req, "path")
+    let out = shatter.text(req, "out")
+    let source = check_tool_path(path, true)?
+    if !source.is_empty() { return source }
+    let dest = check_tool_path(out, false)?
+    if !dest.is_empty() { return dest }
+    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+    let ext = std.text.lower(out)
+    if op == "image.icon" {
+        if !ext.ends_with(".icns") && !ext.ends_with(".ico") { return shatter.refuse("usage", "Choose an .icns or .ico destination.") }
+    } else if !ext.ends_with(".png") { return shatter.refuse("usage", "Choose a new PNG.") }
+    let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
+    if !shatter.text(info, "error").is_empty() { return info }
+    let width = option_count(info, "w", 0)
+    let height = option_count(info, "h", 0)
+    if height == 0 || width == 0 || width > 67108864 / height { return shatter.refuse("refused", "Choose a picture up to 64 megapixels.") }
+    if op == "image.clone" {
+        let w = option_count(req, "w", 0)
+        let h = option_count(req, "h", 0)
+        if w == 0 || h == 0 || w > width || h > height ||
+            option_count(req,"x",width) > width-w || option_count(req,"x2",width) > width-w ||
+            option_count(req,"y",height) > height-h || option_count(req,"y2",height) > height-h {
+            return shatter.refuse("usage", "Keep both rectangles inside the picture.")
+        }
+    }
+    if shatter.flag(req, "dry") { return r#"{"dry":true,"changed":false}"# }
+    if op == "image.beautify" {
+        let edit = r#"{"backdrop":{"kind":"gradient","pad":64,"radius":16,"shadow":0.35}}"#
+        let result = shatter.native.call("render", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"edit\":$edit,\"exclusive\":true}")
+        if !shatter.text(result, "error").is_empty() { return result }
+        return shatter.put(result, "changed", "true")
+    }
+    shatter.native.call(op, req)
 }

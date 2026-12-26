@@ -37,6 +37,8 @@ Use `color convert '#087D3D'`, `color convert 8 125 61` or `color pick FILE X Y`
 
 Use `index DIR --recursive` for a local file inventory, `metadata FILE` for dates and embedded image information and `hash FILE --check SHA256` to check a digest. Omit --check to compute it. Treat metadata as private. Use `network` for interface byte counters.
 
+Use `cutout FILE --out subject.png` for Vision foreground isolation, `icon FILE --out app.icns` or .ico for icons, and `beautify FILE --out framed.png` for presentation. Use `clone FILE X Y W H X2 Y2 --out copy.png` to stamp an existing rectangle at a new top-left position. These tools leave the original intact.
+
 Use `combine A B --direction horizontal --gap 8 --out strip.png` to join files. Use `split FILE --columns 2 --rows 3 --folder NEW_DIR` for numbered PNG tiles or `resize FILE... --max 400 --folder NEW_DIR` for a batch of thumbnails. Choose a new local folder outside protected locations. Use `compare LEFT RIGHT --out diff.png` for a pink difference mask and similarity from 0 to 1. Omit --out for counts alone. --tolerance ignores differences up to that many levels per premultiplied sRGB channel including alpha.
 
 Check `screen permission`, `displays`, `windows` and `pointer` before capture. `color [X Y]` samples sRGB at global points, defaulting to the pointer. Coordinates start at the top left of the main display and can be negative.

@@ -45,6 +45,24 @@ priv fn effect_setting(value: std.json.Value, rule: std.json.Value) -> bool {
     let kind = (rule.get("kind") ?? .Null).as_str() ?? ""
     let max = rule.get("max") ?? .Null
     match kind {
+        "assets" => {
+            if !value.is_array() || value.len() > 32 { return false }
+            for i in 0..value.len() {
+                let asset = value.at(i) ?? .Null
+                let path = (asset.get("path") ?? .Null).as_str() ?? ""
+                if !asset.is_object() || asset.len() != 1 || !path.starts_with("/") || path.contains("\0") { return false }
+            }
+            true
+        }
+        "area" => {
+            if value.is_array() && value.len() == 0 { return true }
+            if !value.is_array() || value.len() != 4 { return false }
+            for i in 0..4 {
+                let n = (value.at(i) ?? .Null).as_u64() ?? 32769
+                if n > 32768 || (i >= 2 && n == 0) { return false }
+            }
+            true
+        }
         "curve" | "stops" | "weights" | "colors" => effect_array(value, kind),
         "boolean" => value.is_bool(),
         "color" => hex_color(value.as_str() ?? ""),

@@ -1,5 +1,6 @@
 #import "effects-color.h"
 #import <CoreText/CoreText.h>
+#import <CoreImage/CIFilterBuiltins.h>
 
 #define N(Key, Low, High, Default) @Key: @ {@"kind":@"number", @"min":@Low, @"max":@High, @"default":@Default}
 #define I(Key, Low, High, Default) @Key: @ {@"kind":@"integer", @"min":@Low, @"max":@High, @"default":@Default}
@@ -8,7 +9,7 @@
 #define P(Key) @Key: @ {@"kind":@"path", @"required":@YES}
 #define B(Key, Default) @Key: @ {@"kind":@"boolean", @"default":@Default}
 #define A(Key, Kind, ...) @Key: @ {@"kind":@Kind, @"default":@ __VA_ARGS__}
-#define E(Kind, Group, ...) @ {@"kind":@Kind, @"group":@Group, @"settings":@ {B("enabled", YES), __VA_ARGS__}}
+#define E(Kind, Group, ...) @ {@"kind":@Kind, @"group":@Group, @"settings":@ {B("enabled", YES), A("region", "area", []), S("label", "", 80), __VA_ARGS__}}
 
 static NSArray *Catalog(void) {
   static NSArray *catalog;
@@ -23,6 +24,10 @@ static NSArray *Catalog(void) {
       E("checkerboard", "draw", I("size", 1, 1024, 20), C("color", "#262D46"), C("other", "#454F70"), N("opacity", 0, 1, 0.45)),
       E("particles", "draw", I("count", 0, 2000, 35), I("size", 1, 256, 6), I("seed", 0, 2147483647, 24), I("bleed", 0, 512, 0), C("color", "#FFDE8AC0")),
       E("watermark-text", "draw", S("text", "Shatter", 4096), @"position":position, N("degrees", -360, 360, 0), N("opacity", 0, 1, 1), I("size", 1, 1024, 34), I("margin", 0, 2048, 10), C("color", "#FFFFFFFF")),
+      E("random-watermark", "draw", A("assets", "assets", []), S("folder", "", 4096), I("seed", 0, 2147483647, 24),
+        @"position":position, N("degrees", -360, 360, 0), N("scale", 0.01, 1, 0.3), N("opacity", 0, 1, 0.75), I("margin", 0, 2048, 12)),
+      E("scatter-images", "draw", A("assets", "assets", []), S("folder", "", 4096), I("seed", 0, 2147483647, 24),
+        I("count", 1, 64, 12), N("scale", 0.01, 1, 0.15), N("opacity", 0, 1, 0.8)),
       E("watermark-image", "draw", P("path"), @"position":position, N("degrees", -360, 360, 0), N("scale", 0.01, 1, 0.3), N("opacity", 0, 1, 0.75), I("margin", 0, 2048, 12)),
       E("auto-crop", "geometry", N("tolerance", 0, 1, 0.02), B("transparent", YES), I("padding", 0, 2048, 0)),
       E("canvas", "geometry", I("width", 0, 32768, 0), I("height", 0, 32768, 0), I("pad", 0, 2048, 24), C("color", "#39415A")),
@@ -406,6 +411,35 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, Shat
     return Origin([image imageByCompositingOverImage:frame]);
   }
   if ([kind isEqual:@"background"]) return [image imageByCompositingOverImage:Flat(Color(s[@"color"]), bounds)];
+  if ([kind isEqual:@"random-watermark"] || [kind isEqual:@"scatter-images"]) {
+    NSArray *assets = s[@"assets"];
+    if (!assets.count) return ShatterFail(error, @"usage", @"Choose a folder with pictures.");
+    uint32_t seed = [s[@"seed"] unsignedIntValue];
+    if ([kind isEqual:@"random-watermark"]) {
+      NSMutableDictionary *chosen = [s mutableCopy];
+      chosen[@"path"] = assets[Next(&seed) % assets.count][@"path"];
+      return DrawEffect(image, @"watermark-image", chosen, error);
+    }
+    NSMutableDictionary *pictures = [NSMutableDictionary dictionary];
+    CGSize max = CGSizeMake(bounds.size.width * [s[@"scale"] doubleValue], bounds.size.height * [s[@"scale"] doubleValue]);
+    for (NSUInteger i = 0; i < [s[@"count"] unsignedIntegerValue]; i++) {
+      NSString *path = assets[Next(&seed) % assets.count][@"path"];
+      CIImage *layer = pictures[path];
+      if (!layer) {
+        layer = Read(path, error);
+        if (!layer) return nil;
+        CGRect frame = Inside(layer.extent, CGRectMake(0, 0, max.width, max.height), YES);
+        layer = Sized(layer, frame.size.width, frame.size.height);
+        if (!layer) return nil;
+        layer = Alpha(layer, s[@"opacity"]);
+        pictures[path] = layer;
+      }
+      CGFloat x = (bounds.size.width - layer.extent.size.width) * (Next(&seed) / (double)UINT32_MAX);
+      CGFloat y = (bounds.size.height - layer.extent.size.height) * (Next(&seed) / (double)UINT32_MAX);
+      image = [Shift(layer, round(x), round(y)) imageByCompositingOverImage:image];
+    }
+    return [image imageByCroppingToRect:bounds];
+  }
   if ([kind isEqual:@"background-image"] || [kind isEqual:@"watermark-image"]) {
     CIImage *layer = Read(s[@"path"], error);
     if (!layer) return nil;
@@ -607,7 +641,10 @@ static CIImage *Finish(CIImage *image, NSString *kind, NSDictionary *s, ShatterE
   if ([kind isEqual:@"tile"]) {
     CGRect frame = CGRectMake(0, 0, w * [s[@"columns"] doubleValue], h * [s[@"rows"] doubleValue]);
     if (!Fits(frame)) return nil;
-    return [Filter(@"CIAffineTile", @{kCIInputImageKey:image}) imageByCroppingToRect:frame];
+    CIFilter<CIAffineTile> *tile = [CIFilter affineTileFilter];
+    tile.inputImage = image;
+    tile.transform = CGAffineTransformIdentity;
+    return [tile.outputImage imageByCroppingToRect:frame];
   }
   CGFloat size = [s[@"size"] doubleValue];
   if ([kind isEqual:@"multicolor-border"] || [kind isEqual:@"pixelated-border"]) {
@@ -694,6 +731,23 @@ static NSDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
           (![type isEqual:@"integer"] || number == trunc(number));
       }
     }
+    if ([type isEqual:@"assets"]) {
+      valid = [value isKindOfClass:NSArray.class] && [value count] <= 32;
+      if (valid) for (id asset in value) {
+        if (![asset isKindOfClass:NSDictionary.class] || [asset count] != 1 ||
+            ![asset[@"path"] isKindOfClass:NSString.class] || ![asset[@"path"] isAbsolutePath]) { valid = NO; break; }
+      }
+    }
+    if ([type isEqual:@"area"]) {
+      if (!effect[key] || ([value isKindOfClass:NSArray.class] && [value count] == 0)) continue;
+      valid = [value isKindOfClass:NSArray.class] && [value count] == 4;
+      if (valid) for (NSUInteger i = 0; i < 4; i++) {
+        id item = value[i];
+        if (![item isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)item) == CFBooleanGetTypeID()) { valid = NO; break; }
+        double n = [item doubleValue];
+        if (!(n >= (i >= 2 ? 1 : 0) && n <= 32768 && n == trunc(n))) { valid = NO; break; }
+      }
+    }
     if (!valid || (rule[@"choices"] && ![rule[@"choices"] containsObject:value])) return nil;
     settings[key] = value;
   }
@@ -712,6 +766,15 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, ShatterError error) {
     NSDictionary *settings = Settings(effect, spec[@"settings"]);
     if (!settings) return ShatterFail(error, @"usage", [NSString stringWithFormat:@"Check the settings for %@ in effects list.", kind]);
     if (![settings[@"enabled"] boolValue]) continue;
+    CIImage *whole = image;
+    NSArray *area = settings[@"region"];
+    CGRect region = CGRectNull;
+    if (area) {
+      CGFloat x = [area[0] doubleValue], y = [area[1] doubleValue], w = [area[2] doubleValue], h = [area[3] doubleValue];
+      region = CGRectMake(x, whole.extent.size.height - y - h, w, h);
+      if (!CGRectContainsRect(whole.extent, region)) return ShatterFail(error, @"usage", @"Keep the effect region inside the picture.");
+      image = Origin([whole imageByCroppingToRect:region]);
+    }
     NSString *group = spec[@"group"];
     if ([group isEqual:@"draw"]) image = DrawEffect(image, kind, settings, error);
     else if ([group isEqual:@"geometry"]) image = Geometry(image, kind, settings, error);
@@ -725,6 +788,12 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, ShatterError error) {
     }
     CGRect frame = CGRectIntegral(image.extent);
     image = Origin([image imageByCroppingToRect:frame]);
+    if (area) {
+      CIImage *clip = Flat(CIColor.whiteColor, region);
+      CIImage *outside = Filter(@"CISourceOutCompositing", @{kCIInputImageKey:whole, kCIInputBackgroundImageKey:clip});
+      CIImage *inside = Shift(image, region.origin.x, CGRectGetMaxY(region) - image.extent.size.height);
+      image = [[Mask(inside, clip) imageByCompositingOverImage:outside] imageByCroppingToRect:whole.extent];
+    }
   }
   return image;
 }
@@ -795,6 +864,7 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
   if (!canvas) return nil;
   CGContextSetRGBFillColor(canvas, 0.004, 0.004, 0.004, 1);
   CGContextFillRect(canvas, bounds);
+  NSMutableArray *samples = [NSMutableArray array];
   for (NSUInteger i = 0; i < count; i++) {
     @autoreleasepool {
       CGFloat x = gap + (i % columns) * (width + gap);
@@ -812,6 +882,8 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
         effect[@"height"] = @(MAX(1, floor(original.extent.size.height * 0.6)));
       } else if ([kind isEqual:@"background-image"] || [kind isEqual:@"watermark-image"]) {
         effect[@"path"] = input[@"path"];
+      } else if ([kind isEqual:@"random-watermark"] || [kind isEqual:@"scatter-images"]) {
+        effect[@"assets"] = @[@{@"path":input[@"path"]}];
       } else if ([kind isEqual:@"match-color"]) {
         effect[@"path"] = input[@"path"];
         image = Filter(@"CISepiaTone", @{kCIInputImageKey:original, kCIInputIntensityKey:@0.9});
@@ -846,7 +918,22 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
         CGContextRelease(canvas);
         return nil;
       }
-      CGContextDrawImage(canvas, Inside(image.extent, CGRectMake(x + 8, y + 27, width - 16, height - 35), NO), pixels);
+      NSNumber *seed = Specs()[kind][@"settings"][@"seed"][@"default"];
+      CGFloat foot = seed ? 42 : 27;
+      CGContextDrawImage(canvas, Inside(image.extent, CGRectMake(x + 8, y + foot, width - 16, height - foot - 8), NO), pixels);
+      if (seed) {
+        NSString *detail = [NSString stringWithFormat:@"Seed %@", effect[@"seed"] ?: seed];
+        Text(canvas, detail, x + 9, y + 23, 11, Color(@"#A0A0A0"), 0, nil);
+      }
+      if (i) {
+        NSDictionary *rules = Specs()[kind][@"settings"];
+        NSMutableDictionary *values = [NSMutableDictionary dictionary];
+        for (NSString *key in rules) {
+          id value = effect[key] ?: rules[key][@"default"];
+          if (value && ![key isEqual:@"path"] && ![key isEqual:@"assets"]) values[key] = value;
+        }
+        [samples addObject:@{@"kind":kind, @"settings":values}];
+      }
       CGImageRelease(pixels);
       Text(canvas, kind, x + 9, y + 8, 13, CIColor.whiteColor, 0, nil);
       NSString *dimensions = [NSString stringWithFormat:@"%.0f × %.0f", image.extent.size.width, image.extent.size.height];
@@ -859,6 +946,7 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
   NSMutableDictionary *reply = [Write(pixels, input, error) mutableCopy];
   CGImageRelease(pixels);
   reply[@"effects"] = @(Catalog().count);
+  reply[@"samples"] = samples;
   return reply;
 }
 

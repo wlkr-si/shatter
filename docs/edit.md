@@ -46,6 +46,20 @@ Both `watermark-text` and `watermark-image` accept `position` (top-left, top, to
 
 With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. An ordinary file path uses the file directly. Library paths follow the saved edit as described [below](#which-version-leaves-the-library).
 
+Every effect accepts a `label` of up to 80 bytes and an optional `region:[x,y,width,height]`. The region uses whole pixels of the picture at that step, measured from the top left. Shatter runs the effect on the region and clips the result to it. An empty region list restores the whole picture.
+
+Random watermark selects one picture. Scatter images places several. Both use a `seed` and read a `folder` of up to 32 regular pictures in filename order. The CLI resolves folder paths from the current directory. The folder must be outside the Shatter library and accessible to the resident. You can also give `assets:[{"path":"/absolute/picture.png"}]`. Saving an edit or preset copies the ordered assets, so the sequence stays the same when the source folder changes.
+
+Use `effects preset favorite NAME on`, `effects preset rename NAME NEW`, and `effects preset list --query WORDS --sort favorite`. Search ranks exact names before prefixes, then substrings and close spellings. `--sort recent` sorts presets by their last save when there is no query. `effects preset random SEED --favorites` chooses from favorites, and applying or adding effects with `--random SEED` chooses from all saved presets. The same seed and ordered set choose the same preset.
+
+Run `effects batch FILE ... --folder DIR --preset NAME --preview FIRST.png` to render the first result without creating the batch folder. Then run the same command without `--preview`. A completed batch reports `first`. On the installed app, `--reveal --front` selects that result in Finder after the folder is published.
+
+### Portable effect packages
+
+`effects preset pack NAME FILE.shatter-effects` writes a version 1 UTF-8 JSON object. It contains `version:1`, the ordered `effects` array and an `assets` object. Each asset key is `asset-` followed by the 64 lowercase hex digits of its BLAKE3 digest. Values are standard padded base64. Every effect asset path is one of those keys and has no directory component. An asset used twice is stored once. Packages carry at most 32 effects, 32 assets and 12 MiB of decoded asset bytes. They carry picture bytes or 3D lookup table text.
+
+`effects preset unpack NAME FILE.shatter-effects` validates the structure, references, digests and asset types before publishing under an unused preset name. It assigns the paths inside the receiving library. Add `--dry-run` to check a package without saving the preset. The receiving name, favorite and last-saved time are local.
+
 Use `effects add ID --preset NAME` to append a saved sequence in one undoable edit. When an effect reads an image through `path`, Shatter copies it into the capture for saved edits and into its effects folder for presets. Previews can use the original asset. Workflows can append effects with a step such as `{"ask":"effect.add","preset":"Finish"}` before saving or sharing.
 
 The CLI accepts a JSON object for `edit ID apply` and `render ID --edit`, and a JSON array for `--effects`. Give the JSON inline, a file path, `@PATH` or `-` for standard input. File and standard input reads are limited to 8 MiB for documents and 256 KiB for effect arrays. Relative image paths in `marks` and `effects` start in the directory where you ran the command, even when the JSON came from another directory.

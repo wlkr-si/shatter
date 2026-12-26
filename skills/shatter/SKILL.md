@@ -68,7 +68,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 ## Other tasks
 
 - `codes read FILE` and `codes make 'some text' --out code.png` read and make codes.
-- `effects list` gives effect fields. Use `effects preview FILE --effects '[{"kind":"border","size":12}]' --out framed.png` or `effects add ID --preset NAME` for an undoable edit.
+- `effects list` gives effect fields. Use `effects preview FILE --effects '[{"kind":"border","size":12}]' --out framed.png` or `effects add ID --preset NAME` for an undoable edit. Add `region:[x,y,w,h]` to an effect to limit it to an area. Use `effects preset list --query WORDS`, `effects preset pack NAME FILE` and `effects preset unpack NAME FILE`. Run `effects batch FILE ... --folder DIR --preset NAME --preview FIRST.png` for the first result before running the batch.
 - `combine A B --direction horizontal --out joined.png` joins pictures. `compare LEFT RIGHT` reports changed pixels, boxes and words. Add `--skip X Y W H` to exclude an area.
 - `settings set hide_desktop_icons true` omits Finder’s desktop icons from display and area captures and recordings. It leaves Finder alone.
 - `video keyframes PATH|ID` lists cut points. `video trim PATH|ID --lossless --from 2.4 --to 5 --out cut.mov` copies packets starting at or before 2.4. Read `from` and `to` for the kept interval. Saved edits render before cutting.

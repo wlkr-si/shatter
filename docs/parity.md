@@ -243,11 +243,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Apply | Ran | `effects preview FILE --preset FrameDemo --out preview.png` and `effects apply FILE --preset FrameDemo --out applied.png` both produced 1206 × 806. |
 | Import SXIE | Gap | The public page describes a package, without a full schema. The gallery files and artwork stayed closed. Shatter accepts effect JSON. |
 | Package SXIE with images | Gap | The public page describes a package, without a full schema. The gallery files and artwork stayed closed. Shatter accepts effect JSON. |
-| Random preset | Gap | Choose an explicit preset and workflow per use. |
-| Region-only toggle | Gap | Choose an explicit preset and workflow per use. |
-| Preset sort order | Gap | Choose an explicit preset and workflow per use. |
-| Search ranking | Gap | Choose an explicit preset and workflow per use. |
-| Individual custom effect names | Gap | Choose an explicit preset and workflow per use. |
+| Random preset | Ran | `effects preset random 39 --favorites` selected Studio colors. `effects apply FILE --random 39` rendered a 1200 × 800 PNG. |
+| Region-only toggle | Ran | `effects apply FILE` with `region:[0,0,60,80]` changed the selected rectangle. Both areas outside it matched the original pixel for pixel. |
+| Preset sort order | Ran | `effects preset list --sort favorite` put Studio colors first after it was favorited and renamed. |
+| Search ranking | Ran | `effects preset list --query "studio colrs"` ranked Studio colors above Studio contrast. |
+| Individual custom effect names | Ran | `effects preset save NAME` kept the label Cube detail on the lookup table through export and import. |
 | Watermark anchor grid | Ran | `effects apply FILE --effects '[{"kind":"watermark-image","path":"LOGO","scale":0.2,"margin":10,"degrees":90,"position":"top-left"}]' --out OUT.png` placed a 42 × 84 logo at 10,10. Verified all nine positions. |
 | Watermark rotation | Ran | `effects apply FILE --effects '[{"kind":"watermark-image","path":"LOGO","scale":0.2,"margin":10,"degrees":90,"position":"top-left"}]' --out OUT.png` placed a 42 × 84 logo at 10,10. Verified all nine positions. |
 | Watermark scale | Ran | `effects apply FILE --effects '[{"kind":"watermark-image","path":"LOGO","scale":0.2,"margin":10,"degrees":90,"position":"top-left"}]' --out OUT.png` placed a 42 × 84 logo at 10,10. Verified all nine positions. |
@@ -447,8 +447,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Batch WebP encoder | Ran | `image.resize` with `paths:[FILE]`, `mode:"stretch"`, `width:220`, `height:220`, `format:"webp"` and a new folder. |
 | Shrink without enlarging | Ran | `resize FILE --max 250 --folder DIR` produced 250 × 167. |
 | Source-name output pattern | Ran | `resize FILE latest --folder DIR --pattern '$index-$filename' --format jpeg` gave the previewed names with a neutral ID for the capture. Duplicate names were refused. |
-| Live batch preview | Gap | A dry run lists output paths. A completed batch returns the new files. |
-| Auto-select first output in Finder | Gap | A dry run lists output paths. A completed batch returns the new files. |
+| Live batch preview | Ran | `effects batch A B --folder DIR --preset NAME --preview FIRST.png` created only the preview. It matched the first output of the completed batch byte for byte. |
+| Auto-select first output in Finder | Pending | `effects batch A B --folder DIR` reported its first path. Finder selection with `--reveal --front` needs the installed app. |
 | Tile rows | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
 | Tile columns | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
 | Reading order | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
@@ -1163,11 +1163,11 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 58](https://x.com/ShareX/status/1404424993660936193) | Pending | Multiple images can be combined by command. Quick combine from a Library multi-selection remains unchecked. |
 | [Post 59](https://x.com/ShareX/status/1300199776126996481) | Note | Community gallery |
 | [Post 60](https://x.com/ShareX/status/1295347012775358465) | Access | Verify paste into another application |
-| [Post 61](https://x.com/ShareX/status/1289192041398726659) | Gap | Portable effect packages |
+| [Post 61](https://x.com/ShareX/status/1289192041398726659) | Ran | `effects preset pack` and `effects preset unpack` moved a lookup table and two pictures between isolated homes. The renders matched byte for byte. |
 | [Post 62](https://x.com/ShareX/status/1288114777181437956) | Gap | Gradient preset editor |
 | [Post 63](https://x.com/ShareX/status/1285734759251968001) | Ran | Draw text via `effects apply` |
 | [Post 64](https://x.com/ShareX/status/1239899819910541313) | Ran | Repair via `overlay tool erase`. Use opaque redaction for secrets. |
-| [Post 65](https://x.com/ShareX/status/1207023568854360066) | Gap | Scatter images chosen from a directory |
+| [Post 65](https://x.com/ShareX/status/1207023568854360066) | Ran | `effects apply FILE` used `scatter-images` with seed 71 and six placements. The packed preset produced the same pixels in another home. |
 
 ## Additional choices from release notes
 
@@ -1209,7 +1209,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Step tail | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m10 pointed from (127,629) to (228,547). |
 | Gradient lettering | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m3 used three colors across the title and m4 shaded down the column. |
 | Sawtooth cut | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m9 removed 30 rows and drew a zigzag seam, leaving 1200 × 770. |
-| Favorite effects | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Favorite effects | Ran | `effects preset favorite NAME on` persisted across rename and limited `effects preset random 39 --favorites` to Studio colors. |
 | Classic arrow selector | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m11 and m14 drew classic shafts with open and filled heads next to tapered arrows. |
 | Shadow per-mark offsets | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m5 cast a blue shadow 12 px right and 14 px down with blur 2. |
 | Sticker browser | Ran | `stickers add NAME FILE` and `stickers list` share a folder with the editor’s Picture tool. Saving and selecting a sticker offscreen produced an editable picture mark. |
@@ -1222,7 +1222,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Particles beyond edge | Ran | `effects apply FILE` with particles seed 39 and bleed 30 added 30 pixels on each side. Repeat output matched byte for byte. |
 | Tile effect | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Slice effect | Ran | `effects apply FILE` with `slice` seed 39 and particles seed 39 produced byte-identical repeats. |
-| Random watermark | Gap | None is a dedicated parameter in the effect catalog. |
+| Random watermark | Ran | `effects apply FILE` used `random-watermark` with seed 39 and two pictures. The packed preset produced the same pixels in another home. |
 | Multicolor border | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Selective color palette | Ran | `effects apply FILE --effects '[{"kind":"palette","colors":5}]' --out OUT.png` produced five colors. Two and sixteen colors also matched the requested count, with alpha preserved. |
 | JPEG chroma subsampling | Ran | `image convert FILE --out FILE.jpg --jpeg-chroma 4:4:4|4:2:2|4:2:0` with installed ffmpeg yielded yuvj444p, yuvj422p and yuvj420p in ffprobe. |

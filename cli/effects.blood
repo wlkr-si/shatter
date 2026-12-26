@@ -5,6 +5,12 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
     let batch = shatter.text(base, "ask") == "effects.batch"
     let i = start
     while i < args.len() {
+        if batch && (args[i] == "--reveal" || args[i] == "--front") {
+            let key = if args[i] == "--front" { "front" } else { "reveal" }
+            req = shatter.put(req, key, "true")
+            i += 1
+            continue
+        }
         let flag = picture_flag(args[i])
         if allow_out && !flag.is_empty() {
             req = shatter.put(req, flag, "true")
@@ -14,6 +20,7 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
         if i + 1 >= args.len() { return usage("Give ${args[i]} a value.") }
         let value = args[i + 1]
         match args[i] {
+            "--preview" if batch => { req = shatter.put_text(req, "out", absolute(value)) }
             "--folder" if batch => { req = shatter.put_text(req, "folder", absolute(value)) }
             "--pattern" if batch => { req = shatter.put_text(req, "pattern", value) }
             "--fill" if batch => { req = shatter.put_text(req, "fill", value) }
@@ -32,7 +39,21 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
                 let .List { items } = shatter.parse_json(json_input(value, "[", 262_144)) else {
                     return usage("Give --effects a JSON array, a readable JSON file or - for standard input.")
                 }
-                req = shatter.put(req, "effects", asset_paths(items))
+                let list: Vec<std.json.Value> = []
+                for i in 0..items.len() {
+                    let item = items[i]
+                    let updated = item.encode()
+                    let folder = shatter.text(updated, "folder")
+                    if !folder.is_empty() { updated = shatter.put_text(updated, "folder", absolute(folder)) }
+                    list.push(shatter.parse_json(updated))
+                }
+                let .List { items: normalized } = shatter.parse_json(std.json.encode(list)) else { return usage("Give a list of effects.") }
+                req = shatter.put(req, "effects", asset_paths(normalized))
+            }
+            "--random" if allow_effects => {
+                let seed = std.num.parse_u64(value) ?? 2_147_483_648
+                if seed > 2_147_483_647 { return usage("Give --random a seed from 0 to 2147483647.") }
+                req = shatter.put(req, "seed", "$seed")
             }
             "--preset" if allow_effects => { req = shatter.put_text(req, "preset", value) }
             _ => return usage("Check the effect options in shatter describe."),
@@ -44,13 +65,44 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
 
 priv fn preset_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(2) ?? "list"
-    if verb == "list" && args.len() <= 3 { return ask("{\"ask\":\"effects.preset.list\"}") }
+    if verb == "list" || verb == "random" {
+        let req = "{\"ask\":\"effects.preset.$verb\"}"
+        let i = 3
+        if verb == "random" {
+            let seed = std.num.parse_u64(args.get(i) ?? "") ?? 2_147_483_648
+            if seed > 2_147_483_647 { return usage("Give effects preset random a seed from 0 to 2147483647.") }
+            req = shatter.put(req, "seed", "$seed")
+            i += 1
+        }
+        while i < args.len() {
+            if args[i] == "--favorites" {
+                req = shatter.put(req, "favorites", "true")
+                i += 1
+            } else {
+                let value = args.get(i + 1) ?? ""
+                if value.is_empty() { return usage("Give the preset list option a value.") }
+                let key = match args[i] {
+                    "--sort" => "sort",
+                    "--query" => "query",
+                    _ => return usage("Use --sort name|recent|favorite, --query WORDS or --favorites."),
+                }
+                req = shatter.put_text(req, key, value)
+                i += 2
+            }
+        }
+        return ask(req)
+    }
     let name = shatter.quote(args.get(3) ?? "")
     let request = "{\"ask\":\"effects.preset.$verb\",\"name\":$name,\"dry\":$dry}"
+    let value = args.get(4) ?? ""
     match verb {
         "show" if args.len() == 4 => ask(request),
         "save" if args.len() > 4 => effect_options(args, 4, request, false, true),
-        _ => usage("Use effects preset list, effects preset show NAME, or effects preset save NAME --effects JSON|FILE|-."),
+        "rename" if args.len() == 5 => ask(shatter.put_text(request, "to", value)),
+        "favorite" if args.len() == 5 && (value == "on" || value == "off") => ask(shatter.put(request, "favorite", "${value == "on"}")),
+        "pack" if args.len() == 5 => ask(shatter.put_text(request, "out", absolute(value))),
+        "unpack" if args.len() == 5 => ask(shatter.put_text(request, "path", absolute(value))),
+        _ => usage("Run shatter describe for preset list, show, save, rename, favorite, pack or unpack."),
     }
 }
 

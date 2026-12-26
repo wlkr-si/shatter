@@ -14,7 +14,7 @@ pub fn guarded_path(path: str) -> bool {
 
 pub fn input_group(key: str) -> bool {
     match key {
-        "mark" | "marks" | "edit" | "effects" | "append_effects" | "layers" => true,
+        "mark" | "marks" | "edit" | "effects" | "append_effects" | "assets" | "layers" => true,
         _ => false,
     }
 }

@@ -60,7 +60,7 @@ static double Linear(double s) { return s <= 0.04045 ? s / 12.92 : pow((s + 0.05
 static double Gamma(double l) { return l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055; }
 static double Luma(double r, double g, double b) { return 0.2126 * r + 0.7152 * g + 0.0722 * b; }
 
-static CIImage *Ramp(CIImage *image, NSDictionary *settings, BOOL threshold) {
+static CIImage *Ramp(CIImage *image, NSDictionary *settings) {
   NSArray *stops = settings[@"stops"];
   BOOL linear = [settings[@"space"] isEqual:@"linear-srgb"];
   BOOL reverse = [settings[@"reverse"] boolValue];
@@ -76,18 +76,13 @@ static CIImage *Ramp(CIImage *image, NSDictionary *settings, BOOL threshold) {
   float *pixel = data.mutableBytes;
   for (NSUInteger i = 0; i < width; i++) {
     double x = i / (double)(width - 1);
-    if (threshold) {
-      float value = x >= [settings[@"level"] doubleValue] ? 1 : 0;
-      *pixel++ = value; *pixel++ = value; *pixel++ = value;
-    } else {
-      if (reverse) x = 1 - x;
-      NSUInteger right = 1;
-      while (right + 1 < count && x > positions[right]) right++;
-      double t = (x - positions[right - 1]) / (positions[right] - positions[right - 1]);
-      for (NSUInteger k = 0; k < 3; k++) {
-        double value = colors[right - 1][k] * (1 - t) + colors[right][k] * t;
-        *pixel++ = linear ? Gamma(value) : value;
-      }
+    if (reverse) x = 1 - x;
+    NSUInteger right = 1;
+    while (right + 1 < count && x > positions[right]) right++;
+    double t = (x - positions[right - 1]) / (positions[right] - positions[right - 1]);
+    for (NSUInteger k = 0; k < 3; k++) {
+      double value = colors[right - 1][k] * (1 - t) + colors[right][k] * t;
+      *pixel++ = linear ? Gamma(value) : value;
     }
     *pixel++ = 1;
   }
@@ -297,7 +292,8 @@ CIImage *ShatterColorEffect(CIImage *image, NSString *kind, NSDictionary *s, CIC
   if ([kind isEqual:@"channel-mixer"]) return Filter(@"CIColorMatrix", image, @{
     @"inputRVector":Weights(s[@"red"]), @"inputGVector":Weights(s[@"green"]), @"inputBVector":Weights(s[@"blue"])});
   if ([kind isEqual:@"photo-filter"]) {
-    double rgb[3]; RGB(s[@"color"], rgb);
+    double rgb[3] = {1, 1, 1};
+    RGB([s[@"color"] substringToIndex:7], rgb);
     return Filter(@"CIWhitePointAdjust", image, @{@"inputColor":[CIColor colorWithRed:1 - (1 - rgb[0]) * [s[@"amount"] doubleValue]
       green:1 - (1 - rgb[1]) * [s[@"amount"] doubleValue] blue:1 - (1 - rgb[2]) * [s[@"amount"] doubleValue]]});
   }
@@ -305,6 +301,10 @@ CIImage *ShatterColorEffect(CIImage *image, NSString *kind, NSDictionary *s, CIC
     if (s[@"path"]) return Lookup(image, s[@"path"], error);
     return Transform(image, ^(double *rgb) { double r = rgb[0]; rgb[0] = rgb[2]; rgb[2] = r; });
   }
-  if ([kind isEqual:@"threshold"] || [kind isEqual:@"gradient-map"]) return Ramp(image, s, [kind isEqual:@"threshold"]);
+  if ([kind isEqual:@"threshold"]) {
+    CIImage *gray = Filter(@"CIColorControls", image, @{kCIInputSaturationKey:@0});
+    return Filter(@"CIColorThreshold", gray, @{@"inputThreshold":s[@"level"]});
+  }
+  if ([kind isEqual:@"gradient-map"]) return Ramp(image, s);
   return Auto(image, kind, s, renderer, error);
 }

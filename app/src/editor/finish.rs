@@ -7,6 +7,9 @@ pub(super) struct Finish {
     group: String,
     query: TextEdit,
     name: TextEdit,
+    preset_query: TextEdit,
+    preset_sort: &'static str,
+    preset_rename: Option<String>,
     selected: Option<usize>,
     field: Option<(String, TextEdit)>,
     picture: Option<TextEdit>,
@@ -20,6 +23,9 @@ impl Default for Finish {
             group: String::new(),
             query: TextEdit::new(""),
             name: TextEdit::new(""),
+            preset_query: TextEdit::new(""),
+            preset_sort: "name",
+            preset_rename: None,
             selected: None,
             field: None,
             picture: None,
@@ -166,7 +172,7 @@ fn save_field(s: &mut Window, i: usize, kind: &str, tx: &mut Tx) {
             Ok(n) if n.is_number() => n,
             _ => return s.fail("Enter a number.".into()),
         },
-        "curve" | "stops" | "weights" | "colors" => match serde_json::from_str::<Value>(edit.text.trim()) {
+        "curve" | "stops" | "weights" | "colors" | "area" => match serde_json::from_str::<Value>(edit.text.trim()) {
             Ok(values) if values.is_array() => values,
             _ => return s.fail("Enter a JSON list.".into()),
         },
@@ -175,6 +181,9 @@ fn save_field(s: &mut Window, i: usize, kind: &str, tx: &mut Tx) {
     let mut effects = rows(&s.editor.doc, "effects");
     let Some(effect) = effects.get_mut(i) else { return };
     effect[key] = value;
+    if key == "folder" && !effect[key].as_str().unwrap_or("").is_empty() {
+        effect.as_object_mut().unwrap().remove("assets");
+    }
     tx.blur();
     set_effects(s, effects)
 }
@@ -182,7 +191,7 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
     let mut body = col().gap(3.).w_full();
     let Some(spec) = e.finish.catalog.iter().find(|x| x["kind"] == effect["kind"]).and_then(|x| x["settings"].as_object()) else { return body };
     for (key, setting) in spec {
-        if key == "enabled" {
+        if matches!(key.as_str(), "enabled" | "assets") {
             continue;
         }
         let kind = field(setting, "kind").to_owned();
@@ -204,7 +213,13 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
                     .on_submit(move |s: &mut Window, tx| save_field(s, i, &kind, tx)),
             ));
         } else {
-            let shown = if kind == "boolean" { if value == true { "On" } else { "Off" } } else { &text };
+            let shown = if kind == "boolean" {
+                if value == true { "On" } else { "Off" }
+            } else if key == "region" && value.as_array().is_some_and(Vec::is_empty) {
+                "Whole picture"
+            } else {
+                &text
+            };
             let shown = shown.to_owned();
             body = body.child(
                 control(k, &field_key, &title, move |s, tx| {
@@ -248,7 +263,8 @@ fn effects(e: &Editor, k: Look) -> El {
     let list = rows(&e.doc, "effects");
     let mut body = col().w_full().gap(5.);
     for (i, effect) in list.iter().enumerate() {
-        let title = kind(effect).replace('-', " ");
+        let label = field(effect, "label");
+        let title = if label.is_empty() { kind(effect).replace('-', " ") } else { label.to_owned() };
         let on = f.selected == Some(i);
         let mut item = row().w_full().center_y().child(
             control(k, &format!("effect-{i}"), &title, move |s, _| {
@@ -297,7 +313,21 @@ fn effects(e: &Editor, k: Look) -> El {
     let mut choices = col().w_full().gap(5.);
     let mut submit = None;
     let search = f.query.text.trim().to_lowercase();
-    let groups = e.finish.catalog.iter().map(|v| field(v, "group")).collect::<std::collections::BTreeSet<_>>();
+    let mut matches: Vec<_> = f.catalog.iter().filter_map(|spec| {
+        let key = kind(spec);
+        let title = key.replace('-', " ");
+        let score = if key == search || title == search { 0 }
+            else if key.starts_with(&search) || title.starts_with(&search) { 1 }
+            else if key.contains(&search) || title.contains(&search) { 2 }
+            else { return None };
+        Some((score, spec))
+    }).collect();
+    matches.sort_by_key(|(rank, spec)| (*rank, kind(spec)));
+    let groups = if search.is_empty() {
+        e.finish.catalog.iter().map(|v| field(v, "group")).collect::<std::collections::BTreeSet<_>>()
+    } else {
+        std::collections::BTreeSet::from([""])
+    };
     for group in groups {
         let group_name = group.to_owned();
         let show = f.group == group;
@@ -315,13 +345,10 @@ fn effects(e: &Editor, k: Look) -> El {
                 continue;
             }
         }
-        for spec in f.catalog.iter().filter(|v| field(v, "group") == group) {
+        for (_, spec) in matches.iter().filter(|(_, v)| !search.is_empty() || field(v, "group") == group) {
             let key = kind(spec).to_string();
             let title = key.replace('-', " ");
-            if !title.contains(&search) && !key.contains(&search) {
-                continue;
-            }
-            let is_file = spec["settings"]["path"]["required"] == true;
+            let is_file = spec["settings"]["path"]["required"] == true || spec["settings"].get("folder").is_some();
             if !search.is_empty() && (submit.is_none() || key == search || title == search) {
                 submit = Some((key.clone(), is_file));
             }
@@ -345,21 +372,26 @@ fn effects(e: &Editor, k: Look) -> El {
     });
     body = body.child(field_box(k, input)).child(choices);
     if let Some(path) = &f.picture
-        && f.catalog.iter().any(|v| v["kind"] == f.group && v["settings"]["path"]["required"] == true)
+        && let Some(spec) = f.catalog.iter().find(|v| v["kind"] == f.group &&
+            (v["settings"]["path"]["required"] == true || v["settings"].get("folder").is_some()))
     {
+        let folder = spec["settings"].get("folder").is_some();
+        let path_label = if folder { "Picture folder" } else if f.group == "lookup-table" { "Lookup table path" } else { "Picture path" };
         body = body.child(field_box(
             k,
             k.input(path, 13.)
                 .w_full()
                 .key("effect-path")
-                .label("Picture path")
-                .placeholder("Picture path", k.soft)
+                .label(path_label)
+                .placeholder(path_label, k.soft)
                 .on_edit_opt(|s: &mut Window| s.editor.finish.picture.as_mut())
-                .on_submit(|s: &mut Window, tx| {
+                .on_submit(move |s: &mut Window, tx| {
                     let mut list = rows(&s.editor.doc, "effects");
                     let f = &mut s.editor.finish;
                     let Some(path) = f.picture.take() else { return };
-                    list.push(json!({"kind":f.group,"path":path.text}));
+                    let mut effect = json!({"kind":f.group});
+                    effect[if folder { "folder" } else { "path" }] = json!(path.text);
+                    list.push(effect);
                     f.group.clear();
                     f.query = TextEdit::new("");
                     tx.blur();
@@ -373,37 +405,82 @@ fn capitalize(text: &str) -> String {
     let mut c = text.chars();
     c.next().map_or(String::new(), |first| format!("{}{}", first.to_uppercase(), c.as_str()))
 }
-fn save_preset(s: &mut Window, tx: &mut Tx) {
-    let name = s.editor.finish.name.text.trim().to_string();
-    let effects = rows(&s.editor.doc, "effects");
-    if name.is_empty() || effects.is_empty() {
-        return s.fail("Choose effects and a preset name.".into());
-    }
-    tx.blur();
+fn preset_request(finish: &Finish) -> Value {
+    json!({"ask":"effects.preset.list","query":finish.preset_query.text.trim(),"sort":finish.preset_sort})
+}
+fn refresh_presets(s: &mut Window, change: Option<Value>) {
+    let request = preset_request(&s.editor.finish);
     s.run(
         move || {
-            ask(json!({"ask":"effects.preset.save","name":name,"effects":effects}))?;
-            ask(json!({"ask":"effects.preset.list"}))
+            if let Some(change) = change {
+                ask(change)?;
+            }
+            ask(request)
         },
-        |s, v| {
-            s.editor.finish.presets = rows(&v, "items");
-            s.editor.finish.name = TextEdit::new("");
-            s.notice = "Preset saved".into()
-        },
+        |s, v| s.editor.finish.presets = rows(&v, "presets"),
     )
 }
+fn save_preset(s: &mut Window, tx: &mut Tx) {
+    let name = s.editor.finish.name.text.trim().to_string();
+    if name.is_empty() {
+        return s.fail("Enter a preset name.".into());
+    }
+    let request = if let Some(from) = s.editor.finish.preset_rename.take() {
+        json!({"ask":"effects.preset.rename","name":from,"to":name})
+    } else {
+        let effects = rows(&s.editor.doc, "effects");
+        if effects.is_empty() {
+            return s.fail("Choose effects for the preset.".into());
+        }
+        json!({"ask":"effects.preset.save","name":name,"effects":effects})
+    };
+    tx.blur();
+    s.editor.finish.name = TextEdit::new("");
+    refresh_presets(s, Some(request))
+}
 fn presets(e: &Editor, k: Look) -> El {
-    let mut body = col().w_full().gap(8.);
+    let search = k.input(&e.finish.preset_query, 13.)
+        .key("preset-search")
+        .label("Search presets")
+        .placeholder("Search presets", k.soft)
+        .w_full()
+        .on_edit(|s: &mut Window| &mut s.editor.finish.preset_query)
+        .on_submit(|s: &mut Window, _| refresh_presets(s, None));
+    let sort = match e.finish.preset_sort {
+        "name" => "By name",
+        "recent" => "Recent",
+        _ => "Favorites first",
+    };
+    let mut body = col().w_full().gap(8.)
+        .child(field_box(k, search))
+        .child(button(k, "preset-sort", sort, false, |s, _| {
+            s.editor.finish.preset_sort = match s.editor.finish.preset_sort {
+                "name" => "recent",
+                "recent" => "favorite",
+                _ => "name",
+            };
+            refresh_presets(s, None)
+        }));
     for entry in &e.finish.presets {
-        let Some(name) = entry.as_str() else { continue };
+        let name = entry.as_str().unwrap_or_else(|| field(entry, "name"));
         let preset = name.to_owned();
-        body = body.child(
-            control(k, &format!("preset-{name}"), name, move |s, _| s.edit(json!({"ask":"effect.add","preset":preset})))
-                .w_full()
+        let star_name = preset.clone();
+        let rename = preset.clone();
+        let favorite = entry["favorite"] == true;
+        body = body.child(row().w_full().center_y().gap(3.)
+            .child(control(k, &format!("preset-{name}"), name, move |s, _| s.edit(json!({"ask":"effect.add","preset":preset})))
+                .grow(1.)
                 .min_w(0.)
                 .justify_start()
-                .child(k.label(name, k.ink, 13., 500.).truncate().min_w(0.)),
-        )
+                .child(k.label(name, k.ink, 13., 500.).truncate().min_w(0.)))
+            .child(control(k, &format!("preset-favorite-{name}"), if favorite { "Remove favorite" } else { "Favorite" }, move |s, _| {
+                refresh_presets(s, Some(json!({"ask":"effects.preset.favorite","name":star_name,"favorite":!favorite})))
+            }).w(24.).child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.soft }, 14., 500.)))
+            .child(button(k, &format!("preset-rename-{name}"), "Rename", false, move |s, tx| {
+                s.editor.finish.preset_rename = Some(rename.clone());
+                s.editor.finish.name = TextEdit::new(&rename);
+                tx.focus_when_shown("preset-name", true)
+            })));
     }
     let input = k
         .input(&e.finish.name, 13.)
@@ -413,7 +490,16 @@ fn presets(e: &Editor, k: Look) -> El {
         .placeholder("Preset name", k.soft)
         .on_edit(|s: &mut Window| &mut s.editor.finish.name)
         .on_submit(save_preset);
-    body.child(field_box(k, input)).child(button(k, "save-preset", "Save effects", false, save_preset))
+    let mut actions = row().gap(6.).child(button(k, "save-preset",
+        if e.finish.preset_rename.is_some() { "Rename preset" } else { "Save effects" }, false, save_preset));
+    if e.finish.preset_rename.is_some() {
+        actions = actions.child(button(k, "cancel-preset-rename", "Cancel", false, |s, tx| {
+            s.editor.finish.preset_rename = None;
+            s.editor.finish.name = TextEdit::new("");
+            tx.blur()
+        }));
+    }
+    body.child(field_box(k, input)).child(actions)
 }
 pub(super) fn view(e: &Editor, k: Look) -> El {
     let mut tabs = row().w_full().flex_wrap().gap(8.);
@@ -426,7 +512,8 @@ pub(super) fn view(e: &Editor, k: Look) -> El {
             s.editor.finish.page = title;
             s.editor.finish.picture = None;
             s.editor.finish.field = None;
-            tx.scroll_to_y("inspector", 0.)
+            tx.scroll_to_y("inspector", 0.);
+            if title == "Presets" { refresh_presets(s, None) }
         })
         .a11y_selected(active)
         .child(k.label(title, if active { k.ink } else { k.soft }, 12., if active { 600. } else { 400. }).a11y_hidden());

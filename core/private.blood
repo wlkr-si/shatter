@@ -296,6 +296,14 @@ priv fn numeric_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
         return PrivateMatch { kind: "ssn", end: i, unsure: unsure || digits.len() != 9 }
     }
     if label == "card" && digits.len() >= 8 && !s.starts_with("+") {
+        if digits.len() == 10 {
+            let parts: Vec<str> = []
+            for j in start..i { parts.push(stripped(words[j].raw)) }
+            let groups = std.text.join(parts, "-").replace(".", "-").split("-")
+            if groups.len() == 3 && groups[0].len() == 3 && groups[1].len() == 3 && groups[2].len() == 4 {
+                return PrivateMatch { kind: "phone", end: i, unsure }
+            }
+        }
         return PrivateMatch { kind: "card", end: i, unsure: true }
     }
     if digits.len() >= 13 && !s.starts_with("+") && (label == "card" || digits.len() >= 16 || i - start == 4) {

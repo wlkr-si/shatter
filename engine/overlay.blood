@@ -402,7 +402,24 @@ priv fn act_pick(request: str) -> str needs { World } {
         if text_keys.contains(raw) { return shatter.put(current, "changed", "false") }
     }
     let axis_key = action == "key" && state.selection.mode == "ruler" && (raw == "h" || mods.shift && raw == "v")
-    if marking && (action == "ruler" || axis_key) {
+    if action == "wheel" {
+        let steps = shatter.field(request, "steps").as_i64() ?? 0
+        if steps == 0 || steps < -100 || steps > 100 { return shatter.refuse("usage", "Give 1 to 100 wheel steps, positive or negative.") }
+        if state.selection.mode == "ruler" {
+            state.selection.tolerance = std.num.clamp(state.selection.tolerance.to_i64() + steps, 0, 100).to_u64()
+        } else if state.selection.mode == "picker" {
+            state.selection.picker_loupe.wheel(steps, mods.option)
+        } else if mods.shift {
+            state.selection.dim = std.num.clamp(state.selection.dim + steps * 5, 0, 100)
+        } else {
+            state.selection.loupe.wheel(steps, mods.option)
+        }
+    } else if action == "key" && (key == "crosshair" || key == "c") {
+        state.selection.crosshair = !state.selection.crosshair
+    } else if action == "key" && (key == "loupe" || key == "/") && state.selection.mode != "ruler" {
+        if state.selection.mode == "picker" { state.selection.picker_loupe.visible = !state.selection.picker_loupe.visible }
+        else { state.selection.loupe.visible = !state.selection.loupe.visible }
+    } else if marking && (action == "ruler" || axis_key) {
         let axis = if !axis_key { raw.clone() } else if raw == "h" { "horizontal" } else { "vertical" }
         let tolerance = option_count(request, "tolerance", state.selection.tolerance)
         if (axis != "horizontal" && axis != "vertical") || tolerance > 100 {

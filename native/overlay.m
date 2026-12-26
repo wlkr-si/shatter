@@ -260,6 +260,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
       @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"add",@"Add area",@"plus.square",@"+"],
       @[@"remove-area",@"Remove area",@"minus.square",@"-"], @[@"joined",@"Join areas",@"square.on.square",@"J"],
       @[@"separate",@"Separate captures",@"rectangle.split.2x1",@"K"],
+      @[@"crosshair",@"Extend crosshair",@"scope",@"C"], @[@"loupe",@"Loupe",@"magnifyingglass",@"/"],
       @[@"geometry",@"Copy coordinates",@"number",@"⇧⌘C"],
       @[@"aspect",@"Lock aspect ratio",@"aspectratio",@"⇧A"], @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"lock.open",@"]"],
       @[@"save-size",@"Save size",@"bookmark",@"G"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
@@ -269,6 +270,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   if (picking) tools = [tools arrayByAddingObjectsFromArray:@[
     @[@"hex",@"HEX",@"",@"1"], @[@"rgb",@"RGB",@"",@"2"],
     @[@"hsl",@"HSL",@"",@"3"], @[@"oklch",@"OKLCH",@"",@"4"],
+    @[@"loupe",@"Loupe",@"magnifyingglass",@"/"],
     @[@"copy",@"Copy color",@"document.on.document",@"⌘C"]]];
   if (actionOnly) {
     tools = [f.purpose isEqual:@"record"] ? @[@[@"return",@"Start recording",@"record.circle",@"↩"]] :
@@ -296,6 +298,8 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     BOOL locked = !NSIsEmptyRect(Box(s[@"size"]));
     BOOL selected = [active isEqual:key] || [key isEqual:s[@"shape"] ?: @"rectangle"] ||
       [key isEqual:s[@"combine"] ?: @"joined"] || ([key isEqual:@"lock"] && locked) || ([key isEqual:@"aspect"] && [s[@"aspect"] boolValue]);
+    if ([key isEqual:@"crosshair"]) selected = [s[@"crosshair"] boolValue];
+    if ([key isEqual:@"loupe"]) selected = [s[picking ? @"picker_loupe" : @"loupe"][@"visible"] ?: @YES boolValue];
     [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":tool[3],
       @"bounds":Coordinates(rect),@"active":@(selected),@"enabled":@(enabled)}];
   }
@@ -454,7 +458,8 @@ static void DrawAreas(SHFrozen *f, NSRect screen, NSColor *accent, BOOL editingT
   NSBezierPath *shade = [NSBezierPath bezierPathWithRect:screen];
   if (mask) [shade appendBezierPath:mask];
   shade.windingRule = NSWindingRuleEvenOdd;
-  [[NSColor colorWithWhite:0 alpha:SHContrast() ? .54 : .40] setFill];
+  CGFloat dim = [s[@"dim"] ?: @40 doubleValue] / 100;
+  [[NSColor colorWithWhite:0 alpha:SHContrast() ? MAX(.54,dim) : dim] setFill];
   [shade fill];
   CGFloat weight = SHContrast() || [s[@"dragging"] boolValue] ? 2 : 1;
   for (NSDictionary *area in areas) {
@@ -596,6 +601,15 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       }
     }
   }
+  if ([s[@"crosshair"] boolValue] && !f.barPointer && !NSPointInRect(p,bar) && NSPointInRect(p,screen)) {
+    for (int i=1; i>=0; i--) {
+      [(i ? [NSColor colorWithWhite:0 alpha:.5] : [NSColor colorWithWhite:1 alpha:.85]) setFill];
+      NSRectFillUsingOperation(NSMakeRect(NSMinX(screen),p.y-i,p.x-NSMinX(screen)-4,1+2*i),NSCompositingOperationSourceOver);
+      NSRectFillUsingOperation(NSMakeRect(p.x+5,p.y-i,NSMaxX(screen)-p.x-5,1+2*i),NSCompositingOperationSourceOver);
+      NSRectFillUsingOperation(NSMakeRect(p.x-i,NSMinY(screen),1+2*i,p.y-NSMinY(screen)-4),NSCompositingOperationSourceOver);
+      NSRectFillUsingOperation(NSMakeRect(p.x-i,p.y+5,1+2*i,NSMaxY(screen)-p.y-5),NSCompositingOperationSourceOver);
+    }
+  }
   if (f.barPointer) p = f.barPointer.pointValue;
   DrawBar(buttons,p,accent,screen,picking ? 65 : 0);
   if (!NSPointInRect(p, screen)) return;
@@ -616,38 +630,45 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   }
   if (measuring || (!picking && [s[@"fixed"] boolValue] && ![s[@"dragging"] boolValue])) return;
   if ([s[@"tool"] length] && ![s[@"tool"] isEqual:@"select"]) return;
-  if (screen.size.width < 165 || screen.size.height < 180) return;
-  CGFloat lx = p.x+24+138 <= NSMaxX(screen) ? p.x+24 : p.x-162;
-  CGFloat ly = p.y+24+158 <= NSMaxY(screen) ? p.y+24 : p.y-182;
-  lx = Fit(lx,138,NSMinX(screen)+4,NSMaxX(screen)-4);
-  ly = Fit(ly,158,NSMinY(screen)+4,NSMaxY(screen)-4);
-  if (NSIntersectsRect(NSMakeRect(lx,ly,138,158),NSInsetRect(bar,-40,picking ? -68 : -4)))
-    ly = MAX(NSMinY(screen)+4,NSMinY(bar)-(picking ? 232 : 166));
-  Plate(NSMakeRect(lx,ly,138,158));
+  NSDictionary *loupe = s[picking ? @"picker_loupe" : @"loupe"];
+  if (loupe && ![loupe[@"visible"] boolValue]) return;
+  NSInteger columns = [loupe[@"pixels"] ?: @13 integerValue], rows = columns-2;
+  CGFloat cell = [loupe[@"scale"] ?: @10 doubleValue];
+  while (cell > 4 && (columns*cell+16 > NSWidth(screen) || rows*cell+56 > NSHeight(screen))) cell -= 2;
+  CGFloat w = MAX(138,columns*cell+8), h = rows*cell+48;
+  if (NSWidth(screen) < w+8 || NSHeight(screen) < h+8) return;
+  CGFloat lx = p.x+24+w <= NSMaxX(screen) ? p.x+24 : p.x-24-w;
+  CGFloat ly = p.y+24+h <= NSMaxY(screen) ? p.y+24 : p.y-24-h;
+  lx = Fit(lx,w,NSMinX(screen)+4,NSMaxX(screen)-4);
+  ly = Fit(ly,h,NSMinY(screen)+4,NSMaxY(screen)-4);
+  if (NSIntersectsRect(NSMakeRect(lx,ly,w,h),NSInsetRect(bar,-40,picking ? -68 : -4)))
+    ly = MAX(NSMinY(screen)+4,NSMinY(bar)-h-(picking ? 74 : 8));
+  Plate(NSMakeRect(lx,ly,w,h));
   NSPoint q = [f pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
-  NSRect lens = NSMakeRect(lx+4,ly+4,130,110);
+  NSRect lens = NSMakeRect(lx+(w-columns*cell)/2,ly+4,columns*cell,rows*cell);
   [NSGraphicsContext saveGraphicsState];
   [[NSBezierPath bezierPathWithRoundedRect:lens xRadius:3 yRadius:3] addClip];
-  NSRect patch = NSMakeRect(q.x-6,q.y-5,13,11);
+  NSRect patch = NSMakeRect(q.x-columns/2,q.y-rows/2,columns,rows);
   NSRect part = NSIntersectionRect(patch,NSMakeRect(0,0,f.pixels.pixelsWide,f.pixels.pixelsHigh));
   CGImageRef detail = CGImageCreateWithImageInRect((__bridge CGImageRef)f.image, part);
   if (detail) {
-    Paint(detail,NSMakeRect(lens.origin.x+10*(part.origin.x-patch.origin.x),lens.origin.y+10*(part.origin.y-patch.origin.y),
-                           part.size.width*10,part.size.height*10));
+    Paint(detail,NSMakeRect(lens.origin.x+cell*(part.origin.x-patch.origin.x),lens.origin.y+cell*(part.origin.y-patch.origin.y),
+                           part.size.width*cell,part.size.height*cell));
     CGImageRelease(detail);
   }
   [[NSColor colorWithWhite:0 alpha:0.14] setFill];
-  for (int i=1; i<13; i++) NSRectFillUsingOperation(NSMakeRect(lx+4+10*i,ly+4,1,110),NSCompositingOperationSourceOver);
-  for (int i=1; i<11; i++) NSRectFillUsingOperation(NSMakeRect(lx+4,ly+4+10*i,130,1),NSCompositingOperationSourceOver);
-  Frame(NSMakeRect(lx+62,ly+52,14,14),2,NSColor.blackColor);
-  Frame(NSMakeRect(lx+63,ly+53,12,12),1,accent);
+  for (int i=1; i<columns; i++) NSRectFillUsingOperation(NSMakeRect(NSMinX(lens)+cell*i,NSMinY(lens),1,NSHeight(lens)),NSCompositingOperationSourceOver);
+  for (int i=1; i<rows; i++) NSRectFillUsingOperation(NSMakeRect(NSMinX(lens),NSMinY(lens)+cell*i,NSWidth(lens),1),NSCompositingOperationSourceOver);
+  NSRect center = NSMakeRect(NSMidX(lens)-cell/2,NSMidY(lens)-cell/2,cell,cell);
+  Frame(NSInsetRect(center,-2,-2),2,NSColor.blackColor);
+  Frame(NSInsetRect(center,-1,-1),1,accent);
   [NSGraphicsContext restoreGraphicsState];
   NSString *position = [NSString stringWithFormat:@"%.0f, %.0f",p.x,p.y];
-  [position drawAtPoint:NSMakePoint(lx+10,ly+118) withAttributes:Type(12)];
-  [[f colorAt:q] drawAtPoint:NSMakePoint(lx+10,ly+136) withAttributes:Type(12)];
+  [position drawAtPoint:NSMakePoint(lx+10,ly+h-40) withAttributes:Type(12)];
+  [[f colorAt:q] drawAtPoint:NSMakePoint(lx+10,ly+h-22) withAttributes:Type(12)];
   const uint8_t *rgb = [f sampleX:q.x y:q.y];
   [[NSColor colorWithSRGBRed:rgb[0]/255. green:rgb[1]/255. blue:rgb[2]/255. alpha:1] setFill];
-  [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(lx+110,ly+133,18,18) xRadius:3 yRadius:3] fill];
+  [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(lx+w-28,ly+h-25,18,18) xRadius:3 yRadius:3] fill];
 }
 
 @interface SHPickPanel : NSPanel
@@ -679,6 +700,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 @property CADisplayLink *pacer;
 @property NSDictionary *pendingMove;
 @property BOOL barClick;
+@property CGFloat wheel;
 @property NSRect desktop;
 @property (weak) SHFrozen *frameSource;
 @property SHTextDraft *textEditor;
@@ -895,6 +917,19 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     [self flushPointer];
     ShatterEmit(@"overlay.input",input);
   }
+}
+- (void)scrollWheel:(NSEvent *)e {
+  CGFloat delta = e.scrollingDeltaY;
+  if (!delta && (e.modifierFlags & NSEventModifierFlagShift)) delta = e.scrollingDeltaX;
+  if (!_frameSource || !delta || e.momentumPhase != NSEventPhaseNone) return;
+  if (e.phase == NSEventPhaseBegan) _wheel = 0;
+  _wheel += e.hasPreciseScrollingDeltas ? delta / 18 : delta;
+  NSInteger steps = trunc(_wheel);
+  if (!steps) return;
+  _wheel -= steps;
+  [self flushPointer];
+  ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"wheel",@"steps":@(MAX(-100,MIN(100,steps))),
+    @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0),@"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0)});
 }
 - (void)mouseMoved:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (void)mouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }

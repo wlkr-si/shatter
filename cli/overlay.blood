@@ -94,6 +94,11 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "shot" if values.len() == 1 => ask("{\"ask\":\"overlay.shot\",\"out\":${shatter.quote(absolute(values[0]))},$flags}"),
         "state" | "close" if values.is_empty() => ask("{\"ask\":\"overlay.$action\",$flags}"),
         "move" | "up" | "down" | "pick" if values.len() == 2 => point_pick(action, values, 0, flags),
+        "wheel" if values.len() == 1 => {
+            let steps = std.num.parse_i64(values[0]) ?? 0
+            if steps == 0 || steps < -100 || steps > 100 { return usage("Give 1 to 100 wheel steps, positive or negative.") }
+            ask("{\"ask\":\"overlay.act\",\"action\":\"wheel\",\"steps\":$steps,$flags}")
+        }
         "size" if values.len() == 2 => {
             let w = std.num.parse_i64(values[0]) ?? 0
             let h = std.num.parse_i64(values[1]) ?? 0

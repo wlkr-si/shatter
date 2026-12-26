@@ -191,8 +191,25 @@ pub fn area_marks(areas: Vec<PickArea>, index: u64, scale: i64) -> str {
     "[${std.text.join(marks, ",")}]"
 }
 
+@derive(Copy, std.Json)
+pub struct Loupe {
+    pub visible: bool = true
+    pub pixels: i64 = 13
+    pub scale: i64 = 10
+}
+
+pub fn Loupe.wheel(mut lens: Loupe, steps: i64, option: bool) {
+    lens.visible = true
+    if option { lens.scale = std.num.clamp(lens.scale + steps * 2, 6, 18) }
+    else { lens.pixels = std.num.clamp(lens.pixels + steps * 2, 9, 25) }
+}
+
 @derive(std.Json)
 pub struct Selection {
+    pub loupe: Loupe = Loupe {}
+    pub picker_loupe: Loupe = Loupe {}
+    pub crosshair: bool = false
+    pub dim: i64 = 40
     pub shape: str = "rectangle"
     pub points: Vec<PickPoint> = []
     pub areas: Vec<PickArea> = []

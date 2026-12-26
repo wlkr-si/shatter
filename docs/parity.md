@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 491 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 499 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 110 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 295 | A useful behavior or option is missing or incomplete. |
+| Gap | 287 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -85,7 +85,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Compact toolbar | Gap | No corresponding user setting in the checked schema. |
 | Toolbar size | Gap | No corresponding user setting in the checked schema. |
 | Alternate tool shortcuts | Gap | No corresponding user setting in the checked schema. |
-| Scroll wheel action | Gap | No corresponding user setting in the checked schema. |
+| Scroll wheel action | Ran | `overlay wheel 3` enlarged the grid. Shift changes dimming, Option changes magnification and the ruler changes tolerance. No mouse remapping. |
 | Live scroll | Pending | `scroll start --area X Y W H`, `scroll status`, `scroll stop --out FILE.png`. |
 | Stop scroll | Pending | `scroll start --area X Y W H`, `scroll status`, `scroll stop --out FILE.png`. |
 | Automatic scrolling | Access | `scroll start --window ID --auto` needs approval for control of another app. |
@@ -525,7 +525,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Format template | Gap | Only a subset of output formats is selectable in the file overlay. |
 | Alternate click format | Gap | Only a subset of output formats is selectable in the file overlay. |
 | Info template | Gap | Only a subset of output formats is selectable in the file overlay. |
-| Magnifier visibility setting | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Magnifier visibility setting | Ran | `overlay press loupe` hid the picker grid. Slash toggles visibility in each mode for this overlay. |
 | Two-point measurement | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
 | Angle | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
 | Area | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
@@ -541,7 +541,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Clear readings | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
 | Preview run on hover | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
 | Middle-click axis | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
-| Mouse wheel tolerance | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
+| Mouse wheel tolerance | Ran | `overlay mode ruler` and `overlay wheel 2` set tolerance to two percent. Hardware input is unverified. |
 | Right-click individual line | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
 | Snap dragged area to content | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
 | Pointer highlight preview | Ran | `highlight start --out highlight.png --pressed` wrote a file. |
@@ -917,7 +917,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | End to bottom | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
 | Page Up one layer | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
 | Page Down one layer | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
-| Wheel to size the loupe | Gap | No matching bindings verified in the selection tool. |
+| Wheel to size the loupe | Ran | `overlay wheel 3` changed 13 columns to 19 in a file overlay. Hardware input is unverified. |
 | Ctrl to draw over existing shapes | Gap | No matching bindings verified in the selection tool. |
 | Release or Insert to finish | Ran | `overlay up 230 170` after down and move produced 185 × 125. |
 | Right button or Delete during a drag | Pending | Check the cancellation gesture separately from dismissing the overlay. |
@@ -1184,13 +1184,13 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Opus audio | Gap | Recording is session-based with a limited set of per-run controls. |
 | Preflight device menu | Gap | Recording is session-based with a limited set of per-run controls. |
 | Hide desktop icons | Gap | No equivalent keys in the settings schema. |
-| Capture crosshair setting | Gap | No equivalent keys in the settings schema. |
+| Capture crosshair setting | Ran | `overlay key c` extended the guide lines for this overlay. See `overlay shot FILE`. |
 | Restrict cursor to monitor | Gap | No equivalent keys in the settings schema. |
 | Region FPS cap | Gap | No equivalent keys in the settings schema. |
-| Per-tool magnifier size | Gap | No equivalent keys in the settings schema. |
-| Per-tool magnifier pixel count | Gap | No equivalent keys in the settings schema. |
+| Per-tool magnifier size | Ran | `overlay wheel 1 --option` changed capture cells to 12 points. The picker kept 10. Choices last for this overlay. |
+| Per-tool magnifier pixel count | Ran | `overlay wheel 3`, then `overlay mode picker` and `overlay wheel -2` gave 19 and 9 columns respectively. |
 | Selection animation switch | Gap | No equivalent keys in the settings schema. |
-| Region dim strength | Gap | No equivalent keys in the settings schema. |
+| Region dim strength | Ran | `overlay wheel 3 --shift` changed the surrounding shade from 40 to 55 percent. Increase Contrast sets a 54 percent minimum. |
 | Active monitor toolbar following | Gap | No equivalent keys in the settings schema. |
 | Scroll to top before start | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
 | Scrolling start delay | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |

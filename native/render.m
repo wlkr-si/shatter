@@ -1,4 +1,695 @@
 #import "bridge.h"
+#import <Accelerate/Accelerate.h>
+#import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <sys/stat.h>
+
+static NSArray *Kinds(void) {
+  return @[@"rect", @"ellipse", @"line", @"arrow", @"pen", @"marker", @"text", @"callout", @"step",
+           @"redact", @"pixelate", @"blur", @"spotlight", @"magnify", @"erase", @"image", @"cursor"];
+}
+
+static CGFloat Number(NSDictionary *d, NSString *key, CGFloat fallback) {
+  return d[key] ? [d[key] doubleValue] : fallback;
+}
+
+static NSColor *Color(NSString *hex) {
+  unsigned int rgba = 0;
+  [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgba];
+  if (hex.length == 7) rgba = (rgba << 8) | 255;
+  return [NSColor colorWithSRGBRed:(rgba >> 24) / 255.0 green:((rgba >> 16) & 255) / 255.0
+                            blue:((rgba >> 8) & 255) / 255.0 alpha:(rgba & 255) / 255.0];
+}
+
+static CGPoint ReadPoint(NSDictionary *a) {
+  return CGPointMake([a[@"x"] doubleValue], [a[@"y"] doubleValue]);
+}
+
+static CGRect Box(NSDictionary *m) {
+  return CGRectMake([m[@"x"] doubleValue], [m[@"y"] doubleValue], [m[@"w"] doubleValue], [m[@"h"] doubleValue]);
+}
+
+static CGPoint Mix(CGPoint a, CGPoint b, CGFloat t) {
+  return CGPointMake(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+}
+
+static CGFloat Distance(CGPoint a, CGPoint b) {
+  return hypot(b.x - a.x, b.y - a.y);
+}
+
+static CGPoint Offset(CGPoint p, CGPoint a, CGPoint b, CGFloat d) {
+  CGFloat k = d / MAX(0.0001, Distance(a, b));
+  return CGPointMake(p.x - (b.y - a.y) * k, p.y + (b.x - a.x) * k);
+}
+
+static NSBezierPath *Rounded(CGRect r, CGFloat radius) {
+  CGFloat v = MIN(radius, MIN(r.size.width, r.size.height) / 2);
+  return [NSBezierPath bezierPathWithRoundedRect:r xRadius:v yRadius:v];
+}
+
+static void Rotate(CGContextRef c, CGPoint center, CGFloat angle) {
+  if (!angle) return;
+  CGContextTranslateCTM(c, center.x, center.y);
+  CGContextRotateCTM(c, angle * M_PI / 180);
+  CGContextTranslateCTM(c, -center.x, -center.y);
+}
+
+static void Shadow(CGContextRef c, CGFloat v, CGFloat alpha) {
+  NSColor *ink = [NSColor colorWithWhite:0 alpha:alpha];
+  CGContextSetShadowWithColor(c, CGSizeMake(0, -v * 0.6), v * 1.35, ink.CGColor);
+}
+
+static void Stroke(NSBezierPath *p, CGFloat width, id dash) {
+  if (width <= 0) return;
+  p.lineWidth = width;
+  p.lineJoinStyle = NSLineJoinStyleRound;
+  p.lineCapStyle = NSLineCapStyleRound;
+  if ([dash isKindOfClass:NSArray.class]) {
+    CGFloat segments[32];
+    NSUInteger n = MIN([dash count], 32);
+    for (NSUInteger i = 0; i < n; i++) segments[i] = MAX(0.1, [dash[i] doubleValue]);
+    [p setLineDash:segments count:n phase:0];
+  } else if ([dash boolValue]) {
+    CGFloat segments[] = {width * 3.4, width * 2.1};
+    [p setLineDash:segments count:2 phase:0];
+  }
+  [p stroke];
+}
+
+static CGPoint Pair(NSArray *p) {
+  return CGPointMake([p[0] doubleValue], [p[1] doubleValue]);
+}
+
+static NSBezierPath *Ink(NSArray *points) {
+  NSBezierPath *p = NSBezierPath.bezierPath;
+  CGPoint a = Pair(points.firstObject);
+  [p moveToPoint:a];
+  for (NSUInteger i = 1; i + 1 < points.count; i++) {
+    CGPoint b = Pair(points[i]);
+    CGPoint end = Mix(b, Pair(points[i + 1]), 0.5);
+    [p curveToPoint:end controlPoint1:Mix(a, b, 2.0 / 3) controlPoint2:Mix(end, b, 2.0 / 3)];
+    a = end;
+  }
+  [p lineToPoint:Pair(points.lastObject)];
+  return p;
+}
+
+static NSBezierPath *Head(CGPoint tip, CGPoint base, CGFloat half) {
+  NSBezierPath *p = NSBezierPath.bezierPath;
+  CGPoint left = Offset(base, base, tip, half), right = Offset(base, base, tip, -half);
+  [p moveToPoint:tip];
+  [p lineToPoint:left];
+  [p curveToPoint:right controlPoint1:Mix(left, tip, 0.28) controlPoint2:Mix(right, tip, 0.28)];
+  [p closePath];
+  return p.bezierPathByReversingPath;
+}
+
+static void Connector(NSDictionary *m, CGFloat width) {
+  CGPoint a = ReadPoint(m), b = CGPointMake([m[@"x2"] doubleValue], [m[@"y2"] doubleValue]);
+  CGPoint mid = Mix(a, b, 0.5);
+  CGPoint control = m[@"bend"] ? Mix(mid, ReadPoint(m[@"bend"]), 2) : mid;
+  if ([m[@"kind"] isEqual:@"line"]) {
+    NSBezierPath *p = NSBezierPath.bezierPath;
+    [p moveToPoint:a];
+    [p curveToPoint:b controlPoint1:Mix(a, control, 2.0 / 3) controlPoint2:Mix(b, control, 2.0 / 3)];
+    Stroke(p, width, m[@"dash"]);
+    return;
+  }
+  BOOL start = [m[@"heads"] isEqual:@"start"] || [m[@"heads"] isEqual:@"both"];
+  BOOL end = ![m[@"heads"] isEqual:@"start"];
+  CGFloat length = Distance(a, mid) + Distance(mid, b);
+  if (m[@"bend"]) length = Distance(a, ReadPoint(m[@"bend"])) + Distance(ReadPoint(m[@"bend"]), b);
+  if (length < 0.25) return;
+  CGFloat head = MIN(width * 5.4, length * (start && end ? 0.34 : 0.54));
+  width = MIN(width, head / 2.5);
+  CGPoint first = Mix(a, control, MIN(1, head / MAX(0.01, Distance(a, control))));
+  CGPoint last = Mix(b, control, MIN(1, head / MAX(0.01, Distance(b, control))));
+  if (Distance(first, a) < head * 0.5) first = Mix(a, b, head / length);
+  if (Distance(last, b) < head * 0.5) last = Mix(b, a, head / length);
+  CGPoint from = start ? Mix(a, first, 0.68) : a;
+  CGPoint to = end ? Mix(b, last, 0.68) : b;
+  NSBezierPath *p = NSBezierPath.bezierPath;
+  if ([m[@"dash"] isKindOfClass:NSArray.class] || [m[@"dash"] boolValue]) {
+    [p moveToPoint:from];
+    [p curveToPoint:to controlPoint1:Mix(from, control, 2.0 / 3) controlPoint2:Mix(to, control, 2.0 / 3)];
+    Stroke(p, width, m[@"dash"]);
+    [p removeAllPoints];
+  } else {
+    for (int side = 0; side < 2; side++) {
+      for (int i = 0; i <= 96; i++) {
+        CGFloat t = (side ? 96 - i : i) / 96.0;
+        CGPoint u = Mix(from, control, t), v = Mix(control, to, t);
+        CGFloat taper = start && end ? 1 : 0.19 + 1.03 * (start ? 1 - t : t);
+        CGPoint q = Offset(Mix(u, v, t), u, v, width * taper * (side ? -0.5 : 0.5));
+        if (!side && !i) [p moveToPoint:q]; else [p lineToPoint:q];
+      }
+    }
+    [p closePath];
+  }
+  if (start) [p appendBezierPath:Head(a, first, head * 0.44)];
+  if (end) [p appendBezierPath:Head(b, last, head * 0.44)];
+  [p fill];
+}
+
+static void Disc(CGContextRef c, CGPoint center, CGFloat size, NSInteger n, NSColor *ink) {
+  NSString *s = [NSString stringWithFormat:@"%ld", (long)n];
+  CGFloat radius = size / 2;
+  NSFont *font = [NSFont systemFontOfSize:size * (s.length == 1 ? 0.60 : MIN(0.49, 1.18 / s.length)) weight:NSFontWeightBold];
+  NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:CGRectMake(center.x - radius, center.y - radius, size, size)];
+  [ink setFill];
+  [circle fill];
+  [NSColor.whiteColor setStroke];
+  Stroke(circle, MAX(1, size * 0.046), nil);
+  NSAttributedString *label = [[NSAttributedString alloc] initWithString:s attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:NSColor.whiteColor}];
+  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)label);
+  CGRect bounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+  CGContextSaveGState(c);
+  CGContextTranslateCTM(c, center.x, center.y);
+  CGContextScaleCTM(c, 1, -1);
+  CGContextSetTextMatrix(c, CGAffineTransformIdentity);
+  CGContextSetTextPosition(c, -CGRectGetMidX(bounds), -CGRectGetMidY(bounds));
+  CTLineDraw(line, c);
+  CGContextRestoreGState(c);
+  CFRelease(line);
+}
+
+static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
+  BOOL bubble = [m[@"kind"] isEqual:@"callout"];
+  NSFont *font = m[@"font"] ? [NSFont fontWithName:m[@"font"] size:size] : nil;
+  if (!font) font = [NSFont systemFontOfSize:size weight:[m[@"bold"] boolValue] ? NSFontWeightBold : NSFontWeightMedium];
+  NSFontDescriptorSymbolicTraits traits = font.fontDescriptor.symbolicTraits;
+  if ([m[@"bold"] boolValue]) traits |= NSFontDescriptorTraitBold;
+  if ([m[@"italic"] boolValue]) traits |= NSFontDescriptorTraitItalic;
+  font = [NSFont fontWithDescriptor:[font.fontDescriptor fontDescriptorWithSymbolicTraits:traits] size:size] ?: font;
+  NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+  if ([m[@"align"] isEqual:@"right"]) style.alignment = NSTextAlignmentRight;
+  if ([m[@"align"] isEqual:@"center"] || (bubble && !m[@"align"])) style.alignment = NSTextAlignmentCenter;
+  BOOL plate = bubble || m[@"fill"];
+  CGFloat pad = plate ? size * 0.44 : 0;
+  NSColor *fill = m[@"fill"] ? Color(m[@"fill"]) : ink;
+  NSMutableDictionary *attributes = [@{NSFontAttributeName:font, NSParagraphStyleAttributeName:style,
+    NSForegroundColorAttributeName:bubble && !m[@"fill"] ? NSColor.whiteColor : ink} mutableCopy];
+  if (m[@"outline"] && ![m[@"outline"] isEqual:@NO]) {
+    attributes[NSStrokeWidthAttributeName] = @(-3);
+    attributes[NSStrokeColorAttributeName] = [m[@"outline"] isKindOfClass:NSString.class] ? Color(m[@"outline"]) : NSColor.whiteColor;
+  }
+  NSAttributedString *text = [[NSAttributedString alloc] initWithString:m[@"text"] attributes:attributes];
+  CGRect r = Box(m);
+  CGFloat max = r.size.width ? MAX(1, r.size.width - 2 * pad) : 100000;
+  NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
+  NSRect fit = [text boundingRectWithSize:NSMakeSize(max, 100000) options:options];
+  if (!r.size.width) r.size.width = ceil(fit.size.width + 2 * pad + 1);
+  if (!r.size.height) r.size.height = ceil(fit.size.height + pad * 1.5);
+  if (plate) {
+    CGRect bounds = bubble ? CGRectUnion(r, (CGRect){ReadPoint(m[@"tip"]),{1,1}}) : r;
+    CGContextBeginTransparencyLayerWithRect(c, CGRectInset(bounds, -size, -size), NULL);
+    [fill setFill];
+    CGFloat rad = MIN(size * 0.43, MIN(r.size.width, r.size.height) / 2);
+    NSBezierPath *p = Rounded(r, rad);
+    if (bubble) {
+      CGPoint tip = ReadPoint(m[@"tip"]);
+      CGPoint center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+      CGFloat dx = tip.x - center.x, dy = tip.y - center.y;
+      if (!CGRectContainsPoint(r, tip)) {
+        BOOL vertical = fabs(dy) * r.size.width > fabs(dx) * r.size.height;
+        CGFloat half = MIN(size * 0.54, ((vertical ? r.size.width : r.size.height) - 2 * rad) / 2);
+        CGFloat x = vertical ? fmax(CGRectGetMinX(r) + rad + half, fmin(CGRectGetMaxX(r) - rad - half, tip.x)) : center.x + copysign(r.size.width / 2 - rad, dx);
+        CGFloat y = vertical ? center.y + copysign(r.size.height / 2 - rad, dy) : fmax(CGRectGetMinY(r) + rad + half, fmin(CGRectGetMaxY(r) - rad - half, tip.y));
+        NSBezierPath *tail = NSBezierPath.bezierPath;
+        [tail moveToPoint:CGPointMake(x - (vertical ? half : 0), y - (vertical ? 0 : half))];
+        [tail lineToPoint:tip];
+        [tail lineToPoint:CGPointMake(x + (vertical ? half : 0), y + (vertical ? 0 : half))];
+        [tail closePath];
+        [tail fill];
+      }
+    }
+    [p fill];
+  }
+  CGRect content = CGRectInset(r, pad, 0);
+  content.origin.y = round(CGRectGetMidY(r) - ceil(fit.size.height) / 2);
+  content.size.height = ceil(fit.size.height) + 1;
+  [text drawWithRect:content options:options];
+  if (plate) CGContextEndTransparencyLayer(c);
+}
+
+static CGContextRef Canvas(size_t w, size_t h) {
+  if (!w || !h || w > 134217728 / h) return NULL;
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef c = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space, kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst);
+  CGColorSpaceRelease(space);
+  if (c) {
+    CGContextTranslateCTM(c, 0, h);
+    CGContextScaleCTM(c, 1, -1);
+  }
+  return c;
+}
+
+static void Draw(CGContextRef c, CGImageRef image, CGRect rect) {
+  CGContextSaveGState(c);
+  CGContextTranslateCTM(c, rect.origin.x, CGRectGetMaxY(rect));
+  CGContextScaleCTM(c, 1, -1);
+  CGContextDrawImage(c, CGRectMake(0, 0, rect.size.width, rect.size.height), image);
+  CGContextRestoreGState(c);
+}
+
+static CGImageRef Decode(NSString *path, NSError **error) {
+  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+  if (!source) {
+    *error = ShatterRefusal(@"not-found", @"The picture could not be opened.");
+    return NULL;
+  }
+  NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+  NSUInteger w = [properties[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue];
+  NSUInteger h = [properties[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
+  if (!h || !w || w > 134217728 / h) {
+    CFRelease(source);
+    *error = ShatterRefusal(@"refused", @"Use a readable picture up to 128 megapixels.");
+    return NULL;
+  }
+  NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                            (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
+                            (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(MAX(w, h)),
+                            (__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES};
+  CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+  CFRelease(source);
+  if (!image) *error = ShatterRefusal(@"failed", @"The picture could not be decoded.");
+  return image;
+}
+
+static void Pixels(uint8_t *data, size_t w, size_t h, size_t block) {
+  for (size_t y = 0; y < h; y += block) {
+    size_t bottom = MIN(h, y + block);
+    for (size_t x = 0; x < w; x += block) {
+      size_t right = MIN(w, x + block);
+      uint64_t sums[4] = {0};
+      for (size_t j = y; j < bottom; j++) {
+        for (size_t i = x; i < right; i++) {
+          for (int k = 0; k < 4; k++) sums[k] += data[(j * w + i) * 4 + k];
+        }
+      }
+      uint8_t average[4];
+      int grain = (int)((x * 41 + y * 29 + (x * y) % 23) % 9) - 4;
+      for (int k = 3; k >= 0; k--) {
+        int channel = (int)(sums[k] / ((bottom - y) * (right - x)));
+        average[k] = k == 3 ? channel : MAX(0, MIN(average[3], channel + grain));
+      }
+      for (size_t j = y; j < bottom; j++) {
+        for (size_t i = x; i < right; i++) memcpy(data + (j * w + i) * 4, average, 4);
+      }
+    }
+  }
+}
+
+static void Heal(uint8_t *data, size_t w, size_t h, CGRect r, CGRect bounds) {
+  BOOL top = CGRectGetMinY(r) > 0, bottom = CGRectGetMaxY(r) < bounds.size.height;
+  BOOL left = CGRectGetMinX(r) > 0, right = CGRectGetMaxX(r) < bounds.size.width;
+  for (size_t y = 1; y + 1 < h; y++) {
+    CGFloat a = top ? 1.0 / (y * y) : 0;
+    CGFloat b = bottom ? 1.0 / ((h - y - 1) * (h - y - 1)) : 0;
+    for (size_t x = 1; x + 1 < w; x++) {
+      CGFloat d = left ? 1.0 / (x * x) : 0;
+      CGFloat e = right ? 1.0 / ((w - x - 1) * (w - x - 1)) : 0;
+      for (int k = 0; k < 4; k++) {
+        CGFloat sum = a * data[x * 4 + k] + b * data[((h - 1) * w + x) * 4 + k] +
+                      d * data[y * w * 4 + k] + e * data[(y * w + w - 1) * 4 + k];
+        data[(y * w + x) * 4 + k] = a + b + d + e > 0 ? round(sum / (a + b + d + e)) : 255;
+      }
+    }
+  }
+}
+
+static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
+  NSString *kind = m[@"kind"];
+  CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
+  BOOL heal = [kind isEqual:@"erase"];
+  BOOL lens = [kind isEqual:@"magnify"];
+  CGFloat angle = [m[@"rotate"] doubleValue];
+  if (!angle) r = CGRectIntersection(bounds, CGRectIntegral(r));
+  if (CGRectIsEmpty(r)) return YES;
+  if (heal) r = CGRectInset(r, -1, -1);
+  size_t w = ceil(r.size.width), h = ceil(r.size.height);
+  CGContextRef patch = Canvas(w, h);
+  if (!patch) return NO;
+  CGImageRef image = CGBitmapContextCreateImage(c);
+  CGContextTranslateCTM(patch, -r.origin.x, -r.origin.y);
+  Rotate(patch, CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)), -angle);
+  Draw(patch, image, bounds);
+  CGImageRelease(image);
+  uint8_t *data = CGBitmapContextGetData(patch);
+  if ([kind isEqual:@"pixelate"]) {
+    Pixels(data, w, h, MAX(2, MIN(32768, round(size))));
+  } else if ([kind isEqual:@"blur"]) {
+    vImage_Buffer a = {data, h, w, w * 4}, b = {malloc(w * h * 4), h, w, w * 4};
+    if (!b.data) { CGContextRelease(patch); return NO; }
+    uint32_t kernel = 2 * (uint32_t)MIN(MIN(w, h) / 2, MIN(512, MAX(1, round(size / 2)))) + 1;
+    BOOL ok = YES;
+    for (int i = 0; i < 4; i++) {
+      if (vImageBoxConvolve_ARGB8888(i % 2 ? &b : &a, i % 2 ? &a : &b, NULL, 0, 0, kernel, kernel, NULL, kvImageEdgeExtend)) ok = NO;
+    }
+    free(b.data);
+    if (!ok) { CGContextRelease(patch); return NO; }
+  } else if (heal) {
+    Heal(data, w, h, CGRectInset(r, 1, 1), bounds);
+    CGContextClipToRect(c, CGRectInset(r, 1, 1));
+  } else if (lens) {
+    CGPoint to = ReadPoint(m[@"to"]);
+    CGFloat zoom = Number(m, @"zoom", 2);
+    r.size.width *= zoom;
+    r.size.height *= zoom;
+    r.origin = CGPointMake(to.x - r.size.width / 2, to.y - r.size.height / 2);
+    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+  }
+  image = CGBitmapContextCreateImage(patch);
+  CGContextRelease(patch);
+  if (!lens && Number(m, @"opacity", 1) == 1) CGContextSetBlendMode(c, kCGBlendModeCopy);
+  Draw(c, image, r);
+  CGImageRelease(image);
+  return YES;
+}
+
+static void Spotlights(CGContextRef c, NSArray *spots) {
+  CGFloat dim = 0;
+  for (NSDictionary *m in spots) dim = MAX(dim, Number(m, @"dim", 0.55) * Number(m, @"opacity", 1));
+  CGContextBeginTransparencyLayer(c, NULL);
+  CGContextSetRGBFillColor(c, 0, 0, 0, dim);
+  CGContextFillRect(c, CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c)));
+  CGContextSetBlendMode(c, kCGBlendModeClear);
+  for (NSDictionary *m in spots) {
+    CGRect r = Box(m);
+    CGContextSaveGState(c);
+    Rotate(c, CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)), [m[@"rotate"] doubleValue]);
+    if ([m[@"shape"] isEqual:@"ellipse"]) CGContextFillEllipseInRect(c, r);
+    else [Rounded(r, [m[@"radius"] doubleValue]) fill];
+    CGContextRestoreGState(c);
+  }
+  CGContextEndTransparencyLayer(c);
+}
+
+static void Pointer(CGPoint origin, CGFloat size) {
+  CGFloat points[][2] = {{0,0}, {0,0.84}, {0.2,0.65}, {0.36,1}, {0.52,0.93}, {0.36,0.58}, {0.65,0.58}};
+  NSBezierPath *p = NSBezierPath.bezierPath;
+  [p moveToPoint:origin];
+  for (int i = 1; i < 7; i++) [p lineToPoint:CGPointMake(origin.x + size * points[i][0], origin.y + size * points[i][1])];
+  [p closePath];
+  [NSColor.whiteColor setStroke];
+  Stroke(p, size * 0.086, nil);
+  [p fill];
+}
+
+static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error) {
+  NSString *kind = m[@"kind"];
+  CGRect r = Box(m);
+  CGPoint center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+  BOOL connector = [kind isEqual:@"arrow"] || [kind isEqual:@"line"];
+  BOOL marker = [kind isEqual:@"marker"];
+  BOOL cover = [kind isEqual:@"redact"];
+  BOOL shape = [kind isEqual:@"rect"] || [kind isEqual:@"ellipse"];
+  BOOL label = [kind isEqual:@"text"] || [kind isEqual:@"callout"];
+  BOOL step = [kind isEqual:@"step"];
+  BOOL cursor = [kind isEqual:@"cursor"];
+  BOOL shadow = m[@"shadow"] ? [m[@"shadow"] boolValue] : connector || shape || step || label || cursor;
+  CGFloat width = Number(m, @"width", unit * (marker ? 4.5 : 1));
+  CGFloat size = Number(m, @"size", unit * (step ? 11 : cursor ? 9 : label ? 7 : 4));
+  if (connector) center = Mix(r.origin, CGPointMake([m[@"x2"] doubleValue], [m[@"y2"] doubleValue]), 0.5);
+  if (m[@"points"]) {
+    CGRect bounds = CGRectNull;
+    for (NSArray *point in m[@"points"]) bounds = CGRectUnion(bounds, (CGRect){Pair(point), {0,0}});
+    center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+  }
+  if ([kind isEqual:@"magnify"]) center = ReadPoint(m[@"to"]);
+  Rotate(c, center, [m[@"rotate"] doubleValue]);
+  NSColor *ink = Color(m[@"color"] ?: (marker ? @"#FFE600" : cover || cursor ? @"#000000" : @"#FF3B30"));
+  if (cover) {
+    CGContextSetShouldAntialias(c, false);
+    CGContextSetBlendMode(c, kCGBlendModeCopy);
+    [[ink colorWithAlphaComponent:1] setFill];
+    CGContextFillRect(c, CGRectIntegral(r));
+    return YES;
+  }
+  CGFloat opacity = Number(m, @"opacity", marker ? 0.58 : 1);
+  CGContextSetAlpha(c, opacity);
+  if (marker) CGContextSetBlendMode(c, kCGBlendModeMultiply);
+  if (shadow) Shadow(c, MAX(1.5, unit * 0.85), 0.32);
+  BOOL group = (shadow || opacity != 1) && ((shape && m[@"fill"]) || step || cursor);
+  if (group) {
+    CGRect area = r;
+    if (step || cursor) {
+      area = CGRectInset(r, -size, -size);
+    } else {
+      area = CGRectInset(area, -width, -width);
+    }
+    CGContextBeginTransparencyLayerWithRect(c, CGRectInset(area, -2, -2), NULL);
+  }
+  [ink set];
+  if (shape) {
+    NSBezierPath *p = [kind isEqual:@"ellipse"] ? [NSBezierPath bezierPathWithOvalInRect:r] : Rounded(r, [m[@"radius"] doubleValue]);
+    if (m[@"fill"]) { [Color(m[@"fill"]) setFill]; [p fill]; }
+    Stroke(p, width, m[@"dash"]);
+  } else if (connector) {
+    Connector(m, width);
+  } else if ([kind isEqual:@"pen"] || marker) {
+    if (m[@"points"]) Stroke(Ink(m[@"points"]), width, nil);
+    else CGContextFillRect(c, r);
+  } else if (label) {
+    Label(c, m, size, ink);
+  } else if (step) {
+    Disc(c, r.origin, size, [m[@"n"] integerValue], ink);
+  } else if (cursor) {
+    Pointer(r.origin, size);
+  } else if ([kind isEqual:@"image"]) {
+    CGImageRef image = Decode(m[@"path"], error);
+    if (!image) return NO;
+    Draw(c, image, r);
+    CGImageRelease(image);
+  } else if (!Filter(c, m, r, size)) {
+    *error = ShatterRefusal(@"failed", @"The selected area could not be rendered.");
+    return NO;
+  }
+  if (group) CGContextEndTransparencyLayer(c);
+  return YES;
+}
+
+static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) {
+  CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
+  CGRect crop = edit[@"crop"] ? CGRectIntegral(Box(edit[@"crop"])) : bounds;
+  NSDictionary *back = edit[@"backdrop"];
+  if (CGRectIsEmpty(crop) || !CGRectContainsRect(bounds, crop)) {
+    *error = ShatterRefusal(@"usage", @"Keep the crop inside the original picture.");
+    return NULL;
+  }
+  if (!back && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
+  CGFloat pad = round(Number(back, @"pad", back ? 64 : 0));
+  CGFloat radius = Number(back, @"radius", back ? 12 : 0);
+  CGRect outer = CGRectMake(0, 0, crop.size.width + pad * 2, crop.size.height + pad * 2);
+  if (pad < 0 || pad > 32768) return NULL;
+  CGContextRef result = Canvas(outer.size.width, outer.size.height);
+  if (!result) {
+    *error = ShatterRefusal(@"refused", @"The backdrop is too large.");
+    return NULL;
+  }
+  if (back) {
+    NSArray *colors = back[@"colors"] ?: @[@"#1E1E2E", @"#45475A"];
+    if ([back[@"kind"] isEqual:@"gradient"] && colors.count > 1) {
+      NSMutableArray *ramp = [NSMutableArray array];
+      for (NSString *s in colors) [ramp addObject:(__bridge id)Color(s).CGColor];
+      CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      CGGradientRef gradient = CGGradientCreateWithColors(rgb, (__bridge CFArrayRef)ramp, NULL);
+      CGContextDrawLinearGradient(result, gradient, CGPointZero, CGPointMake(outer.size.width, outer.size.height), 0);
+      CGGradientRelease(gradient);
+      CGColorSpaceRelease(rgb);
+    } else {
+      CGContextSetFillColorWithColor(result, Color(back[@"color"] ?: colors.firstObject).CGColor);
+      CGContextFillRect(result, outer);
+    }
+  }
+  CGRect frame = CGRectInset(outer, pad, pad);
+  CGFloat rad = MIN(radius, MIN(frame.size.width, frame.size.height) / 2);
+  CGPathRef border = CGPathCreateWithRoundedRect(frame, rad, rad, NULL);
+  CGFloat shadow = Number(back, @"shadow", back ? 0.4 : 0);
+  if (shadow > 0 && pad > 0) {
+    CGContextSaveGState(result);
+    CGContextAddRect(result, outer);
+    CGContextAddPath(result, border);
+    CGContextEOClip(result);
+    Shadow(result, pad * 0.46, shadow);
+    CGContextSetRGBFillColor(result, 0, 0, 0, 1);
+    CGContextAddPath(result, border);
+    CGContextFillPath(result);
+    CGContextRestoreGState(result);
+  }
+  CGContextAddPath(result, border);
+  CGContextClip(result);
+  CGPathRelease(border);
+  CGImageRef image = CGBitmapContextCreateImage(c);
+  Draw(result, image, CGRectOffset(bounds, pad - crop.origin.x, pad - crop.origin.y));
+  CGImageRelease(image);
+  return result;
+}
+
+static NSString *Stamp(NSString *path) {
+  struct stat s;
+  if (!path.length || stat(path.fileSystemRepresentation, &s) != 0 || !S_ISREG(s.st_mode)) return nil;
+  return [NSString stringWithFormat:@"%@:%llu:%lld:%ld:%ld:%ld:%ld", path, s.st_ino, s.st_size,
+          s.st_mtimespec.tv_sec, s.st_mtimespec.tv_nsec, s.st_ctimespec.tv_sec, s.st_ctimespec.tv_nsec];
+}
+
+static NSData *Snapshot(CGContextRef c) {
+  return [NSData dataWithBytes:CGBitmapContextGetData(c) length:CGBitmapContextGetBytesPerRow(c) * CGBitmapContextGetHeight(c)];
+}
+
+static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **error) {
+  static NSString *key;
+  static NSData *base, *prefix;
+  static NSArray *previous;
+  static NSUInteger w, h, depth;
+  NSString *stamp = Stamp(path);
+  if (!stamp) {
+    *error = ShatterRefusal(@"not-found", @"The original picture was not found.");
+    return NULL;
+  }
+  if (![key isEqual:stamp]) {
+    CGImageRef image = Decode(path, error);
+    if (!image) return NULL;
+    NSUInteger width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    CGContextRef decoded = Canvas(width, height);
+    if (decoded) Draw(decoded, image, CGRectMake(0, 0, width, height));
+    CGImageRelease(image);
+    if (!decoded) return NULL;
+    key = stamp;
+    w = width;
+    h = height;
+    base = Snapshot(decoded);
+    CGContextRelease(decoded);
+    prefix = nil;
+    previous = nil;
+    depth = 0;
+  }
+  NSMutableArray *layers = [NSMutableArray array], *spots = [NSMutableArray array];
+  NSInteger n = 0;
+  for (NSDictionary *m in edit[@"marks"]) {
+    NSString *kind = m[@"kind"];
+    if (![Kinds() containsObject:kind]) {
+      *error = ShatterRefusal(@"usage", [NSString stringWithFormat:@"Unknown mark kind %@.", kind]);
+      return NULL;
+    }
+    NSMutableDictionary *layer = [m mutableCopy];
+    if ([kind isEqual:@"step"]) {
+      n = m[@"n"] ? [m[@"n"] integerValue] : n + 1;
+      layer[@"n"] = @(n);
+    }
+    if ([m[@"hidden"] boolValue]) continue;
+    if ([kind isEqual:@"spotlight"]) {
+      if (!spots.count) [layers addObject:@{@"spots":spots}];
+      [spots addObject:m];
+    } else {
+      if ([kind isEqual:@"image"]) layer[@"stamp"] = Stamp(m[@"path"]) ?: @"";
+      [layers addObject:layer];
+    }
+  }
+  NSUInteger common = 0;
+  while (common < MIN(layers.count, previous.count) && [previous[common] isEqual:layers[common]]) common++;
+  NSUInteger target = layers.count ? MIN(layers.count - 1, common) : 0;
+  if (!previous.count) target = layers.count ? layers.count - 1 : 0;
+  if (base.length > 96 * 1024 * 1024) target = 0;
+  BOOL reuse = prefix && common >= depth && target >= depth;
+  NSUInteger start = reuse ? depth : 0;
+  CGContextRef c = Canvas(w, h);
+  if (!c) return NULL;
+  memcpy(CGBitmapContextGetData(c), (reuse ? prefix : base).bytes, base.length);
+  CGFloat unit = MAX(2, round(MIN(w, h) / 200.0));
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
+  BOOL ok = YES;
+  NSData *next = target == start && reuse ? prefix : nil;
+  @try {
+    for (NSUInteger i = start; i < layers.count; i++) {
+      if (i == target && target && !next) next = Snapshot(c);
+      NSDictionary *m = layers[i];
+      CGContextSaveGState(c);
+      if (m[@"spots"]) Spotlights(c, m[@"spots"]);
+      else ok = Paint(c, m, unit, error);
+      CGContextRestoreGState(c);
+      if (!ok) break;
+    }
+    if (ok) {
+      previous = layers;
+      prefix = next;
+      depth = target;
+    }
+    return ok ? Finish(c, edit, error) : NULL;
+  } @finally {
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(c);
+  }
+}
+
+static NSDictionary *Render(NSDictionary *input, NSError **error) {
+  NSString *path = input[@"path"] ?: input[@"in"] ?: input[@"source"];
+  NSString *out = input[@"out"];
+  NSDictionary *edit = input[@"edit"] ?: input[@"document"] ?: input;
+  if (!path.length || !out.length) {
+    *error = ShatterRefusal(@"usage", @"Give the original path and an out path.");
+    return nil;
+  }
+  struct stat a, b;
+  if ([path.stringByResolvingSymlinksInPath isEqual:out.stringByResolvingSymlinksInPath] ||
+      (!stat(path.fileSystemRepresentation, &a) && !stat(out.fileSystemRepresentation, &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino)) {
+    *error = ShatterRefusal(@"conflict", @"The output must be separate from the original.");
+    return nil;
+  }
+  if ([edit[@"effects"] count]) {
+    *error = ShatterRefusal(@"refused", @"Apply effects between rendering the crop and adding the backdrop.");
+    return nil;
+  }
+  NSString *format = [input[@"format"] ?: out.pathExtension lowercaseString];
+  if (!format.length) format = @"png";
+  if ([format isEqual:@"jpg"]) format = @"jpeg";
+  BOOL raw = [format isEqual:@"bgra"];
+  UTType *type = @{@"png":UTTypePNG, @"jpeg":UTTypeJPEG, @"tiff":UTTypeTIFF, @"heic":UTTypeHEIC} [format];
+  if (!type && !raw) {
+    *error = ShatterRefusal(@"usage", @"Choose png, jpeg, tiff, heic or bgra.");
+    return nil;
+  }
+  CGContextRef c;
+  static NSObject *lock;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ lock = [NSObject new]; });
+  @synchronized (lock) {
+    c = Composite(path, edit, error);
+  }
+  if (!c) return nil;
+  size_t w = CGBitmapContextGetWidth(c), h = CGBitmapContextGetHeight(c);
+  NSData *bytes = nil;
+  if (raw) {
+    bytes = [NSData dataWithBytesNoCopy:CGBitmapContextGetData(c) length:w * h * 4 freeWhenDone:NO];
+  } else {
+    NSMutableData *data = [NSMutableData data];
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)type.identifier, 1, NULL);
+    if (dest) {
+      CGFloat quality = Number(input, @"quality", 0.94);
+      NSDictionary *options = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality:@(quality > 1 ? quality / 100 : quality)};
+      CGImageDestinationAddImage(dest, image, (__bridge CFDictionaryRef)options);
+      if (CGImageDestinationFinalize(dest)) bytes = data;
+      CFRelease(dest);
+    }
+    CGImageRelease(image);
+  }
+  BOOL ok = [bytes writeToFile:out options:NSDataWritingAtomic error:error];
+  CGContextRelease(c);
+  if (!ok) {
+    if (!*error) *error = ShatterRefusal(@"failed", @"Could not write the rendered picture.");
+    return nil;
+  }
+  return @{@"path":out, @"out":out, @"format":format, @"w":@(w), @"h":@(h), @"bytes":@(bytes.length), @"stride":@(w * 4)};
+}
 
 void ShatterOpenRender(void) {
+  ShatterRegister(@"render.kinds", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return @{@"kinds":Kinds()};
+  });
+  ShatterRegister(@"render", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return Render(input, error);
+  });
 }

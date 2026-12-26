@@ -162,6 +162,10 @@ static CMTime TrimmedTime(CMSampleBufferRef sample, CFStringRef key) {
 
 static BOOL AppendAudio(AVAssetWriterInput *input, CMSampleBufferRef sample, CMTime start, CMTime end, BOOL *wrote) {
   CMItemCount count = CMSampleBufferGetNumSamples(sample);
+  CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sample);
+  const AudioStreamBasicDescription *audio = format ? CMAudioFormatDescriptionGetStreamBasicDescription(format) : NULL;
+  CMTime packetDuration = audio && audio->mSampleRate >= 1 && audio->mSampleRate <= INT32_MAX
+    ? CMTimeMake(audio->mFramesPerPacket, (int32_t)audio->mSampleRate) : kCMTimeZero;
   CMItemCount first = -1, last = 0;
   CMTime pts = CMSampleBufferGetOutputPresentationTimeStamp(sample);
   CMTime head = TrimmedTime(sample, kCMSampleBufferAttachmentKey_TrimDurationAtStart);
@@ -179,12 +183,12 @@ static BOOL AppendAudio(AVAssetWriterInput *input, CMSampleBufferRef sample, CMT
     CMSampleTimingInfo timing;
     if (CMSampleBufferGetSampleTimingInfo(sample, i, &timing) != noErr || !CMTIME_IS_NUMERIC(timing.duration) ||
         timing.duration.value <= 0 || !CMTIME_IS_NUMERIC(pts)) return NO;
-    CMTime next = CMTimeAdd(pts, timing.duration);
-    if (CMTimeCompare(pts, start) >= 0 && CMTimeCompare(next, end) <= 0) {
+    CMTime physicalEnd = CMTimeAdd(pts, CMTimeMaximum(timing.duration, packetDuration));
+    if (CMTimeCompare(pts, start) >= 0 && CMTimeCompare(physicalEnd, end) <= 0) {
       if (first < 0) first = i;
       last = i + 1;
     }
-    pts = next;
+    pts = CMTimeAdd(pts, timing.duration);
   }
   if (first < 0) return YES;
   CMSampleBufferRef part = sample;

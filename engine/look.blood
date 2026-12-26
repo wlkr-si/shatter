@@ -329,8 +329,10 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
         } else {
             let _ = std.sys.Fs.copy_file_with(file, path, std.sys.CopyOptions { overwrite: .FailIfExists })?
         }
-        if disconnected() { break }
-        let fingerprint = shatter.native.call("file.hash", "{\"path\":${shatter.quote(path)}}")
+        let elapsed = timer.elapsed_ns()
+        if elapsed >= limit || disconnected() { break }
+        let fingerprint = shatter.native.call("file.hash", "{\"path\":${shatter.quote(path)},\"client\":$client,\"wait_ns\":${limit - elapsed}}")
+        if shatter.text(fingerprint, "code") == "timeout" || disconnected() { break }
         if !shatter.text(fingerprint, "error").is_empty() { return fingerprint }
         let next = shatter.text(fingerprint, "sha256")
         frames += 1
@@ -340,7 +342,8 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
                 if left == 0 { break }
                 reading = look_read(path, request, false, client, (left + 999_999) / 1_000_000)
                 if shatter.reply_text(reading, "code") != "busy" { break }
-                std.time.sleep(std.time.millis(60))
+                let pause = std.num.min(limit - std.num.min(limit, timer.elapsed_ns()), 60_000_000)
+                std.time.sleep(std.time.millis(((pause + 999_999) / 1_000_000).to_i64()))
             }
             if timer.elapsed_ns() >= limit || disconnected() { break }
             if !shatter.reply_text(reading, "error").is_empty() { return reading }
@@ -374,7 +377,11 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
         digest = next.clone()
         if words { std.sys.Fs.remove(path)? } else { std.sys.Fs.rename(path, previous)? }
         let pause = std.num.min(limit - std.num.min(timer.elapsed_ns(), limit), 250_000_000)
-        std.time.sleep(std.time.millis(((pause + 999_999) / 1_000_000).to_i64()))
+        let poll_at = timer.elapsed_ns() + pause
+        while timer.elapsed_ns() < poll_at && !disconnected() {
+            let sleep_ns = std.num.min(poll_at - std.num.min(poll_at, timer.elapsed_ns()), 20_000_000)
+            std.time.sleep(std.time.millis(((sleep_ns + 999_999) / 1_000_000).to_i64()))
+        }
     }
     if disconnected() { return shatter.refuse("refused", "The wait caller disconnected.") }
     let elapsed = timer.elapsed_ns()

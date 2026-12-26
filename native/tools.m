@@ -493,6 +493,8 @@ static NSDictionary *HashControl(NSDictionary *input, BOOL cancel, ShatterError 
 
 static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *algorithm, BOOL stamp,
                             ShatterHashJob *job, NSUInteger file, ShatterError error) {
+  uint64_t budget = MIN([input[@"wait_ns"] unsignedLongLongValue], 300 * NSEC_PER_SEC);
+  uint64_t deadline = budget ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + budget : 0;
   NSString *path = input[file == 2 ? @"right" : @"path"];
   if (!ShatterPath(path) || !path.isAbsolutePath) return ShatterFail(error, @"usage", @"Give an absolute file path.");
   int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
@@ -514,6 +516,10 @@ static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *al
   uint64_t bytes = 0, length = before.st_size, next = 0;
   while (bytes < length) {
     if (bytes >= next) {
+      if (deadline && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadline) {
+        close(fd);
+        return ShatterFail(error, @"timeout", @"The file took too long to read.");
+      }
       if (!HashCheckpoint(job, input, file, bytes, length)) {
         close(fd);
         return ShatterFail(error, @"refused", @"The hash was canceled.");
@@ -553,7 +559,8 @@ static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *al
 static ShatterOp const HashFiles = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *algorithm = input[@"algorithm"] ?: @"sha256";
   if (![algorithm isKindOfClass:NSString.class] || (input[@"right"] && !ShatterPath(input[@"right"])) ||
-      (input[@"client"] && ![input[@"client"] isKindOfClass:NSNumber.class])) {
+      (input[@"client"] && ![input[@"client"] isKindOfClass:NSNumber.class]) ||
+      (input[@"wait_ns"] && ![input[@"wait_ns"] isKindOfClass:NSNumber.class])) {
     return ShatterFail(error, @"usage", @"Check the hash algorithm, comparison file and client.");
   }
   NSNumber *selected = [algorithm isEqual:@"sha256"] ? @(ChecksumSHA256) :

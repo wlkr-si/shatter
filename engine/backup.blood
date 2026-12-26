@@ -168,6 +168,36 @@ priv struct BackupError { why: str }
 
 priv fn backup_invalid(why: str) -> BackupError { BackupError { why: why.clone() } }
 
+priv const BACKUP_FILES: u64 = 65_536
+priv const BACKUP_BYTES: u64 = 68_719_476_736
+
+priv fn backup_limit(name: str) -> u64 {
+    if name.ends_with(".json") || name.ends_with(".sxcu") { return 8_388_608 }
+    if name.starts_with("sounds/") { return 480_044 }
+    if name.starts_with("effects/") { return 67_108_864 }
+    if shatter.video_path(name) { return 34_359_738_368 }
+    536_870_912
+}
+
+priv fn backup_size(name: str, size: u64) fails { BackupError } {
+    let limit = backup_limit(name)
+    if size == 0 || size > limit {
+        fail backup_invalid("Each backup entry must be nonempty and within its type’s size limit of $limit bytes.")
+    }
+}
+
+priv fn backup_budget(root: str, paths: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, BackupError } {
+    if paths.len() > BACKUP_FILES { fail backup_invalid("Choose at most 65536 files per backup.") }
+    let bytes: u64 = 1024
+    for name in paths {
+        let info = std.sys.Fs.lstat("$root/$name")?
+        if !(info.kind is .File) { fail backup_invalid("The backup can only include regular library files.") }
+        backup_size(name, info.len)?
+        bytes += 512 + (info.len + 511) / 512 * 512
+        if bytes > BACKUP_BYTES { fail backup_invalid("Choose a backup up to 64 GiB.") }
+    }
+}
+
 priv fn backup_member(path: str) -> bool {
     if path == "manifest.json" || path == "settings.json" || path == "uploaders/active.json" { return true }
     let parts = path.split("/")
@@ -186,7 +216,7 @@ priv fn backup_member(path: str) -> bool {
     (parts[0] == "workflows" || parts[0] == "effects") && name.ends_with(".json") && shatter.workflow_name(name[0..name.len() - 5])
 }
 
-priv fn backup_files(root: str, captures: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn backup_files(root: str, captures: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BackupError } {
     let names: Vec<str> = []
     if std.sys.Fs.exists("$root/settings.json")? { names.push("settings.json") }
     for folder in ["workflows", "uploaders", "effects", "sounds", "captures"] {
@@ -202,13 +232,15 @@ priv fn backup_files(root: str, captures: bool) -> Vec<str> needs { std.sys.Fs }
                     if shatter.backup_capture_file(member.name) { names.push("$file/${member.name}") }
                 }
             } else if backup_member(file) { names.push(file) }
+            if names.len() > BACKUP_FILES { fail backup_invalid("Choose at most 65536 files per backup.") }
         }
     }
     names.sort()
     names
 }
 
-priv fn backup_assets(value: std.json.Value, paths: BackupPaths, portable: bool, history: bool) -> std.json.Value needs { std.sys.Fs } fails { BackupError, std.sys.IoError } {
+priv fn backup_assets(value: std.json.Value, paths: BackupPaths, portable: bool, history: bool, depth: u64 = 0) -> std.json.Value needs { std.sys.Fs } fails { BackupError, std.sys.IoError } {
+    if depth > 16 { fail backup_invalid("An edit or preset is nested too deeply.") }
     match value {
         .Object { keys, values } => {
             let object = std.json.object()
@@ -224,13 +256,13 @@ priv fn backup_assets(value: std.json.Value, paths: BackupPaths, portable: bool,
                         fail backup_invalid("An edit or preset has a missing local asset.")
                     }
                     object.push(key, .Str { value: if portable { name } else { "${paths.base}/$name" } })
-                } else { object.push(key, backup_assets(child, paths, portable, history)?) }
+                } else { object.push(key, backup_assets(child, paths, portable, history, depth + 1)?) }
             }
             object.finish()
         }
         .List { items } => {
             let mapped: Vec<std.json.Value> = []
-            for i in 0..items.len() { mapped.push(backup_assets(items[i], paths, portable, history)?) }
+            for i in 0..items.len() { mapped.push(backup_assets(items[i], paths, portable, history, depth + 1)?) }
             std.json.decode<std.json.Value>(std.json.encode(mapped)) ?? .Null
         }
         _ => value.clone(),
@@ -247,8 +279,7 @@ priv struct BackupPaths { base: str, staged: str }
 
 priv fn backup_record(raw: str, name: str, paths: BackupPaths, portable: bool) -> str needs { std.sys.Fs } fails { BackupError, std.sys.IoError } {
     let .Ok(item) = try std.json.decode<shatter.Capture>(raw) else { fail backup_invalid("A capture record is unreadable.") }
-    let parts = item.original.split("/")
-    let original = parts[parts.len() - 1]
+    let original = std.path.file_name(item.original) ?? ""
     if item.id != name || !shatter.backup_original(original) ||
         !(std.sys.Fs.lstat("${paths.staged}/$original")?.kind is .File) || !(std.sys.Fs.lstat("${paths.staged}/thumb.jpg")?.kind is .File) {
         fail backup_invalid("A capture is missing its original or thumbnail.")
@@ -311,6 +342,7 @@ priv fn backup_metadata(roots: BackupPaths, name: str, raw: str, portable: bool)
     }
     if name.ends_with("/edit-history.json") {
         let .Ok(history) = try std.json.decode<shatter.EditHistory>(raw) else { fail backup_invalid("The undo history is unreadable.") }
+        if !shatter.edit_history_valid(history) { fail backup_invalid("The undo history exceeds the library limits.") }
         backup_stack(mut history.undo, paths, portable)?
         backup_stack(mut history.redo, paths, portable)?
         let result = std.json.encode(history)
@@ -339,18 +371,23 @@ priv fn backup_tar_end(mut writer: tar.Writer, fd: std.os.Fd) needs { std.sys.Fs
 
 priv fn backup_tar_file(mut writer: tar.Writer, fd: std.os.Fd, root: str, name: str) -> str needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
     let path = "$root/$name"
-    let info = std.sys.Fs.lstat(path)?
+    let source = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move source) ?? () }
+    let info = std.sys.Fs.stat_fd(source)?
     if !(info.kind is .File) { fail backup_invalid("The backup can only include regular library files.") }
+    backup_size(name, info.len)?
     if name.ends_with(".json") || name.ends_with(".sxcu") {
-        let raw = read_json(path)?
+        let raw = std.sys.Fs.read_exact_at(source, 0, info.len)?.to_str() ?? ""
+        let after = std.sys.Fs.stat_fd(source)?
+        if after.len != info.len || after.modified.ns != info.modified.ns { fail backup_invalid("A record changed during backup. Try again.") }
+        if raw.is_empty() { fail backup_invalid("A backup record is unreadable.") }
         let data = backup_metadata(BackupPaths { base: home(), staged: root.clone() }, name, raw, true)?
+        backup_size(name, data.len())?
         backup_tar_header(mut writer, fd, name, data.len())?
         std.sys.Fs.write_all(fd, writer.pass_data(data)?)?
         backup_tar_end(mut writer, fd)?
         return std.enc.hex_32(std.hash.blake3(data))
     }
-    let source = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
-    defer { std.sys.Fs.close(move source) ?? () }
     backup_tar_header(mut writer, fd, name, info.len)?
     let hash = std.hash.Blake3.new()
     let at: u64 = 0
@@ -361,6 +398,8 @@ priv fn backup_tar_file(mut writer: tar.Writer, fd: std.os.Fd, root: str, name: 
         std.sys.Fs.write_all(fd, writer.pass_data(data.view_of())?)?
         at += size
     }
+    let after = std.sys.Fs.stat_fd(source)?
+    if after.len != info.len || after.modified.ns != info.modified.ns { fail backup_invalid("A file changed during backup. Try again.") }
     backup_tar_end(mut writer, fd)?
     std.enc.hex_32(hash.finish())
 }
@@ -368,7 +407,10 @@ priv fn backup_tar_file(mut writer: tar.Writer, fd: std.os.Fd, root: str, name: 
 priv fn backup_pack(root: str, fd: std.os.Fd, items: Vec<str>, captures: bool) needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
     let writer = tar.Writer.new()
     let files: Map<str, str> = Map.new()
-    for name in items { files.insert(name.clone(), backup_tar_file(mut writer, fd, root, name)?) }
+    for name in items {
+        files.insert(name.clone(), backup_tar_file(mut writer, fd, root, name)?)
+        if std.sys.Fs.stat_fd(fd)?.len > BACKUP_BYTES { fail backup_invalid("Choose a backup up to 64 GiB.") }
+    }
     let index = std.json.encode(BackupIndex { format: 1, captures, files: move files })
     if index.len() > 8_388_608 { fail backup_invalid("This backup has too many files. Make a backup without captures.") }
     let tail: Vec<u8> = []
@@ -432,10 +474,12 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     if !dry { std.sys.Fs.create_dir_mode(snapshot, 448)? }
     defer { if !dry { std.sys.Fs.remove_tree(snapshot) ?? () } }
     let paths = if dry { backup_files(source, originals)? } else { backup_snapshot(snapshot, originals)? }
+    backup_budget(if dry { source } else { snapshot }, paths)?
     let kept: u64 = 0
     let flattened: u64 = 0
     if copies && !originals {
         for id in capture_ids("$source/captures")? {
+            if paths.len() > BACKUP_FILES - 3 { fail backup_invalid("Choose at most 65536 files per backup.") }
             let issue = backup_visible(snapshot, id, dry, mut paths, mut flattened)?
             if !issue.is_empty() { return issue }
             kept += 1
@@ -448,6 +492,7 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
         reply = shatter.put(shatter.put(reply, "flattened", "$flattened"), "note", shatter.quote(note))
     }
     if dry { return reply }
+    if flat { backup_budget(snapshot, paths)? }
     let stage = std.sys.AtomicFile.create(out, 384)?
     let (scratch, fd) = std.sys.AtomicFile.into_parts(move stage)
     defer {
@@ -455,6 +500,7 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
         std.sys.Fs.remove_os(scratch) ?? ()
     }
     backup_pack(snapshot, fd, paths, copies)?
+    if std.sys.Fs.stat_fd(fd)?.len > BACKUP_BYTES { fail backup_invalid("Choose a backup up to 64 GiB.") }
     std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out))?
     reply
 }
@@ -505,12 +551,20 @@ priv fn backup_unpack_file(mut state: BackupReader, fd: std.os.Fd, out: str) -> 
     }
 }
 
-priv fn backup_unpack(input: str, stage: str) -> BackupIndex needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
-    let stat = std.sys.Fs.lstat(input)?
-    if !(stat.kind is .File) { fail backup_invalid("Choose a regular backup file.") }
+priv fn backup_unpack(input: str, stage: str, free: u64) -> BackupIndex needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
     let fd = std.sys.Fs.open(input, .ReadNonBlockNoFollow)?
     defer { std.sys.Fs.close(move fd) ?? () }
-    let state = BackupReader { reader: tar.Reader.with_options(tar.Options.extract()), size: stat.len }
+    let stat = std.sys.Fs.stat_fd(fd)?
+    if !(stat.kind is .File) || stat.len > BACKUP_BYTES { fail backup_invalid("Choose a regular backup file up to 64 GiB.") }
+    if stat.len < 2048 || stat.len % 512 != 0 { fail backup_invalid("The backup is incomplete.") }
+    if free < 3_221_225_472 || stat.len > free - 3_221_225_472 {
+        fail backup_invalid("Leave at least 3 GiB free after unpacking the backup.")
+    }
+    let options = tar.Options.extract()
+    options.max_tracked_paths = BACKUP_FILES + 1
+    options.max_entry_bytes = 34_359_738_368
+    let state = BackupReader { reader: tar.Reader.with_options(options), size: stat.len }
+    let remaining = stat.len
     let actual: Map<str, str> = Map.new()
     loop {
         match backup_step(mut state, fd)? {
@@ -519,21 +573,23 @@ priv fn backup_unpack(input: str, stage: str) -> BackupIndex needs { World } fai
                 if !(header.kind is .Regular) || !backup_member(name) {
                     fail backup_invalid("The backup contains an unsupported path or file type.")
                 }
-                if name.starts_with("sounds/") && header.size > 480_044 {
-                    fail backup_invalid("The backup contains an oversized sound.")
-                }
-                if (name.ends_with(".json") || name.ends_with(".sxcu")) && header.size > 8_388_608 {
-                    fail backup_invalid("The backup contains an oversized record.")
-                }
+                if name != "manifest.json" && actual.len() >= BACKUP_FILES { fail backup_invalid("Choose at most 65536 files per backup.") }
+                backup_size(name, header.size)?
+                if header.size > remaining { fail backup_invalid("The backup is incomplete.") }
+                remaining -= header.size
                 let target = "$stage/$name"
                 std.sys.Fs.make_dir_all(std.path.parent(target) ?? "")?
                 let digest = backup_unpack_file(mut state, fd, target)?
+                let file = std.path.file_name(name) ?? ""
+                if shatter.backup_asset(file) && file != "asset-$digest" { fail backup_invalid("A backup asset differs from its saved digest.") }
                 if name != "manifest.json" { actual.insert(name.clone(), digest) }
             }
             .End => break,
             _ => fail backup_invalid("The backup file is incomplete."),
         }
     }
+    let after = std.sys.Fs.stat_fd(fd)?
+    if stat.len != after.len || stat.modified.ns != after.modified.ns { fail backup_invalid("The backup changed while it was being read.") }
     if !(std.sys.Fs.exists("$stage/manifest.json")?) { fail backup_invalid("The backup is missing its manifest.") }
     let raw = read_json("$stage/manifest.json")?
     let .Ok(index) = try std.json.decode<BackupIndex>(raw) else { fail backup_invalid("The backup manifest is unreadable.") }
@@ -559,14 +615,13 @@ priv fn backup_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fail
 
 priv fn backup_has(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { backup_stat(path)?.is_some() }
 
-priv fn backup_snapshot(stage: str, copies: bool) -> Vec<str> needs { World } fails { std.sys.IoError } {
+priv fn backup_snapshot(stage: str, copies: bool) -> Vec<str> needs { World } fails { std.sys.IoError, BackupError } {
     let root = home()
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let paths = backup_files(root, copies)?
     for name in paths {
         let source = "$root/$name"
-        if !(std.sys.Fs.lstat(source)?.kind is .File) { fail std.sys.IoError { kind: .Denied, path: source } }
         let out = "$stage/$name"
         std.sys.Fs.make_dir_all(std.path.parent(out) ?? "")?
         std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str(out))?
@@ -574,14 +629,78 @@ priv fn backup_snapshot(stage: str, copies: bool) -> Vec<str> needs { World } fa
     paths
 }
 
+priv fn backup_effects(effects: Vec<Map<str, std.json.Value>>, cubes: Set<str>) needs { World } fails { BackupError } {
+    let problem = check_effects(effects)
+    if !problem.is_empty() { fail backup_invalid(shatter.text(problem, "error")) }
+    for effect in effects {
+        if effect.contains("folder") { fail backup_invalid("The backup must include the pictures for each effect.") }
+        let cube = shatter.mark_text(effect, "kind") == "lookup-table"
+        let assets = package_references([effect.clone()])
+        for path in assets.items_view() {
+            if cube != cubes.contains(path) { fail backup_invalid("An effect references the wrong type of asset.") }
+        }
+    }
+}
+
+priv fn backup_edit(raw: str, source: shatter.FilmSource, cubes: Set<str>) needs { World } fails { BackupError, shatter.EditError } {
+    if raw.len() > 3_900_000 { fail backup_invalid("An edit is too large for the library.") }
+    let doc = shatter.edit_decode(raw)?
+    let history = shatter.EditHistory {}
+    if source.duration > 0.0 {
+        let _ = shatter.film_plan(mut doc, mut history, source, "{}")?
+    } else {
+        shatter.edit_validate(mut doc, mut history, source.w, source.h)?
+        backup_effects(doc.effects, cubes)?
+        for mark in doc.marks {
+            if cubes.contains(shatter.mark_text(mark, "path")) { fail backup_invalid("An image mark needs a picture asset.") }
+        }
+    }
+}
+
+priv fn backup_capture(dir: str, cubes: Set<str>) needs { World } fails { BackupError, std.sys.IoError, shatter.EditError } {
+    let .Ok(item) = try std.json.decode<shatter.Capture>(read_json("$dir/meta.json")?) else { fail backup_invalid("A capture record is unreadable.") }
+    let original = std.path.file_name(item.original) ?? ""
+    let video = shatter.video_path(original)
+    let op = if video { "video.info" } else { "image.info" }
+    let info = shatter.native.call(op, shatter.put_text("{}", "path", "$dir/$original"))
+    if system_problem(info) { fail backup_invalid(shatter.text(info, "error")) }
+    if item.kind != (if video { "video" } else { "image" }) || !(item.scale > 0.0) ||
+        item.w != (shatter.field(info, "w").as_u64() ?? 0) || item.h != (shatter.field(info, "h").as_u64() ?? 0) {
+        fail backup_invalid("A capture record disagrees with its original.")
+    }
+    let trace = optional_document("$dir/events.json")?
+    if !video && !trace.is_empty() { fail backup_invalid("Only a video can have recorded pointer events.") }
+    let source = if video { shatter.film_source(info, trace)? } else { shatter.FilmSource { duration: 0.0, w: item.w, h: item.h } }
+    let edit = optional_document("$dir/edit.json")?
+    if !edit.is_empty() { backup_edit(edit, source, cubes)? }
+    let stack = optional_document("$dir/edit-history.json")?
+    if stack.is_empty() { return }
+    if edit.is_empty() { fail backup_invalid("A capture has an undo history without an edit.") }
+    let .Ok(history) = try std.json.decode<shatter.EditHistory>(stack) else { fail backup_invalid("The undo history is unreadable.") }
+    for entry in history.undo { backup_edit(entry, source, cubes)? }
+    for entry in history.redo { backup_edit(entry, source, cubes)? }
+}
+
 priv fn backup_prepare(index: BackupIndex, stage: str, restore: bool) -> Vec<str> needs { World } fails { BackupError, std.sys.IoError } {
     let needs_secret: Vec<str> = []
     let captures: Set<str> = Set.new()
     let roots = BackupPaths { base: home(), staged: stage.clone() }
+    let cubes: Set<str> = Set.new()
+    let originals: Set<str> = Set.new()
+    for name in index.files.keys_view() {
+        if !shatter.backup_asset(std.path.file_name(name) ?? "") { continue }
+        let input = shatter.put_text("{}", "path", "$stage/$name")
+        if !system_problem(shatter.native.call("image.info", input)) { continue }
+        if system_problem(shatter.native.call("effects.cube.check", input)) {
+            fail backup_invalid("An asset is neither a readable picture nor a color lookup table.")
+        }
+        let _ = cubes.insert("${roots.base}/$name")
+    }
     for name in index.files.keys_view() {
         if name.starts_with("captures/") {
             let parts = name.split("/")
             let _ = captures.insert(parts[1].clone())
+            if shatter.backup_original(parts[2]) && !originals.insert(parts[1].clone()) { fail backup_invalid("A capture has more than one original.") }
         }
         if name.starts_with("sounds/") {
             let path = shatter.quote("$stage/$name")
@@ -595,10 +714,22 @@ priv fn backup_prepare(index: BackupIndex, stage: str, restore: bool) -> Vec<str
         if name.ends_with(".sxcu") && portable.contains(shatter.BACKUP_REQUIRED) {
             needs_secret.push(name[10..name.len() - 5].clone())
         }
-        if restore && raw != portable { std.sys.Fs.write_atomic(path, portable)? }
+        if name.starts_with("effects/") {
+            let .Ok(effects) = try std.json.decode<Vec<Map<str, std.json.Value>>>(shatter.field(portable, "effects").encode()) else {
+                fail backup_invalid("A saved effect chain is unreadable.")
+            }
+            backup_effects(effects, cubes)?
+        }
+        if name.ends_with("/text.json") { let _ = backup_document(portable, "A capture has an unreadable text index.")? }
+        backup_size(name, portable.len())?
+        if raw != portable { std.sys.Fs.write_atomic(path, portable)? }
     }
     for id in captures.items_view() {
         if !index.files.contains("captures/$id/meta.json") { fail backup_invalid("A capture is missing its record.") }
+        try { backup_capture("$stage/captures/$id", cubes)? } catch {
+            shatter.EditError { message, .. } => fail backup_invalid(message),
+            e => fail e,
+        }
         let digest = index.files.lookup("captures/$id/edit.json") ?? ""
         if restore && !digest.is_empty() && index.files.contains("captures/$id/text.json") {
             let dir = "$stage/captures/$id"
@@ -818,16 +949,12 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
     if !input.starts_with("/") { return shatter.refuse("usage", "Give an absolute backup path.") }
     let usage = shatter.native.call("system.space", "{\"path\":${shatter.quote(home())}}")
     if system_problem(usage) { return usage }
-    let size = std.sys.Fs.lstat(input)?.len
     let free = shatter.field(usage, "bytes").as_u64() ?? 0
-    if free < 3_221_225_472 || size > free - 3_221_225_472 {
-        return shatter.refuse("refused", "Leave at least 3 GiB free after unpacking the backup.")
-    }
     let token = std.sys.Clock.now()
     let stage = restore_stage(home(), token)
     std.sys.Fs.create_dir_mode(stage, 448)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
-    let index = backup_unpack(input, stage)?
+    let index = backup_unpack(input, stage, free)?
     let dry = shatter.flag(request, "dry")
     let restoring = action == "backup.restore"
     let secrets = backup_prepare(index, stage, restoring)?

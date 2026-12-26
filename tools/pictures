@@ -20,6 +20,7 @@ export SHATTER_DEV_HOME="$home"
 
 cleanup() {
   SHATTER_HOME="$home" "$bin" overlay close --json >/dev/null 2>&1 || true
+  SHATTER_HOME="$home" "$bin" window hide --json >/dev/null 2>&1 || true
   "$root/tools/dev" down >/dev/null 2>&1 || true
   if [ "$keep_work" = 0 ]; then rm -rf "$work"; fi
 }

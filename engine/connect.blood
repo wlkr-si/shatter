@@ -371,7 +371,7 @@ priv fn connect_change(agent: str, path: str, action: str, dry: bool) -> str nee
         toml.Error { .. } => return shatter.refuse("conflict", "Changing Shatter would also affect other agent settings."),
     }
     if checked.server != add { return shatter.refuse("conflict", "Changing Shatter would also affect other agent settings.") }
-    if dry { return connect_reply(agent, path, status, true, true, "") }
+    if dry { return connect_reply(agent, path, status, false, true, "") }
     connect_private()?
     let lock = state_lock()?
     defer { std.sys.Fs.close_quiet(move lock) }

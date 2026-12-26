@@ -223,8 +223,6 @@ priv fn matches_command(item: Command, topic: str) -> bool {
     topic.is_empty() || item.ask == topic || item.command == topic || item.command.starts_with("$topic ")
 }
 
-pub fn describe() -> str { describe_topic("") }
-
 pub fn describe_topic(topic: str) -> str {
     let items = commands().filter { item => matches_command(item, topic) }
     if topic == "rough" {

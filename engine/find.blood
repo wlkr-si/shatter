@@ -94,9 +94,7 @@ priv fn refresh_entry(mut cache: Catalog, folder: str, id: str) needs { std.sys.
     if item.id != id || !meta.starts_with("{") || !meta.ends_with("}") { return }
     let page = if stamp.is_empty() { shatter.FindPage {} } else { index_page(dir, stamp) }
     let date = std.time.parse_rfc3339(item.at) ?? std.time.Timestamp { ns: 0 }
-    let local = std.time.local(date) ?? std.time.utc(date)
-    let day = std.time.days_from_civil(local.date)
-    cache.entries.insert(id.clone(), shatter.search_entry(item, meta, page, day, std.time.format_civil(local, "%Y-%m-%d")))
+    cache.entries.insert(id.clone(), shatter.search_entry(item, meta, page, date))
     let _ = cache.unreadable.remove(id)
 }
 
@@ -106,10 +104,15 @@ priv struct RankedCapture {
     hit: shatter.SearchHit
 }
 
-priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str {
+priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str needs { std.sys.Clock } {
     let hits: Vec<RankedCapture> = []
     let entries = cache.entries.values_view()
     for i in 0..entries.len() {
+        if query.first != std.i64.MIN || query.last != std.i64.MAX {
+            let at = entries[i].at
+            let day = std.time.days_from_civil((std.time.local(at) ?? std.time.utc(at)).date)
+            if day < query.first || day > query.last { continue }
+        }
         if shatter.find_hit(entries[i], query) is .Some(hit) { hits.push(RankedCapture { index: i, hit }) }
     }
     hits.sort_by { a, b =>
@@ -118,7 +121,11 @@ priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str {
     }
     let rows: Vec<str> = []
     for hit in hits {
-        rows.push(shatter.find_result(entries[hit.index], query, hit.hit))
+        let entry = entries[hit.index]
+        let date = if query.terms.is_empty() && query.tags.is_empty() && query.apps.is_empty() && query.kinds.is_empty() {
+            std.time.format_civil(std.time.local(entry.at) ?? std.time.utc(entry.at), "%Y-%m-%d")
+        } else { "" }
+        rows.push(shatter.find_result(entry, query, hit.hit, date))
         if rows.len() == limit { break }
     }
     let json = "[${std.text.join(rows, ",")}]"
@@ -144,6 +151,9 @@ priv fn search_records(folder: str, raw: str, limit: u64) -> str needs { World }
                 for id in dirty.ids.items_view() { refresh_entry(mut cache, folder, id) }
             }
             let answer = if limit == 0 { "" } else { ranked(cache, query, limit) }
+            if limit == 0 { return answer }
+            let lock = try { state_lock()? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+            defer { std.sys.Fs.close(move lock) ?? () }
             if Search.generation() == dirty.generation { return answer }
         }
         shatter.refuse("busy", "The library is changing. Try the search again.")

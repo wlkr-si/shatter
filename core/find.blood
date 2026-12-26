@@ -9,9 +9,33 @@ pub struct FindQuery {
     last: i64 = std.i64.MAX
 }
 
+priv fn search_parts(raw: str) -> Vec<str> {
+    let input = std.text.lower(raw).replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    while start < input.len() {
+        if input.byte(start) == ' ' { start += 1; continue }
+        let end = start
+        while end < input.len() && input.byte(end) != ' ' && input.byte(end) != ':' { end += 1 }
+        let key = input[start..end]
+        if (key == "app" || key == "tag" || key == "kind") && end + 1 < input.len() && input.byte(end) == ':' && input.byte(end + 1) == '"' {
+            let value = end + 2
+            let close = value
+            while close < input.len() && input.byte(close) != '"' { close += 1 }
+            parts.push("${input[start..end]}:${input[value..close]}")
+            start = if close == input.len() { close } else { close + 1 }
+            continue
+        }
+        while end < input.len() && input.byte(end) != ' ' { end += 1 }
+        parts.push(input[start..end].clone())
+        start = end
+    }
+    parts
+}
+
 pub fn find_query(raw: str, today: i64) -> FindQuery {
     let q = FindQuery {}
-    let parts = std.text.lower(raw).replace("\n", " ").replace("\t", " ").split(" ").filter { part => !part.is_empty() }
+    let parts = search_parts(raw)
     let i: u64 = 0
     while i < parts.len() {
         let part = parts[i]
@@ -72,12 +96,11 @@ priv struct SearchLine {
 pub struct SearchEntry {
     pub id: str
     pub meta: str
-    pub day: i64
+    pub at: std.time.Timestamp
     app: str
     bundle: str
     tags: Vec<str>
     kind: str
-    date: str
     lines: Vec<SearchLine> = []
     w: i64
     h: i64
@@ -87,9 +110,9 @@ priv fn SearchEntry.add(mut e: SearchEntry, label: str, words: Vec<FoundWord>) {
     if !label.is_empty() { e.lines.push(SearchLine { text: label.clone(), folded: std.text.lower(label), words: words.clone() }) }
 }
 
-pub fn search_entry(item: Capture, meta: str, page: FindPage, day: i64, date: str) -> SearchEntry {
+pub fn search_entry(item: Capture, meta: str, page: FindPage, at: std.time.Timestamp) -> SearchEntry {
     let e = SearchEntry {
-        id: item.id.clone(), meta: meta.clone(), day, date: date.clone(), app: std.text.lower(item.app),
+        id: item.id.clone(), meta: meta.clone(), at, app: std.text.lower(item.app),
         bundle: std.text.lower(item.bundle), kind: item.kind.clone(), tags: item.tags.map { t => std.text.lower(t) },
         w: page.w, h: page.h,
     }
@@ -137,9 +160,8 @@ pub struct SearchHit {
 }
 
 pub fn find_hit(e: SearchEntry, q: FindQuery) -> Option<SearchHit> {
-    if e.day < q.first || e.day > q.last { return .None }
-    for app in q.apps { if !e.app.contains(app) && !e.bundle.contains(app) { return .None } }
-    for kind in q.kinds { if !e.kind.starts_with(kind) { return .None } }
+    for app in q.apps { if app.is_empty() || (!e.app.contains(app) && !e.bundle.contains(app)) { return .None } }
+    for kind in q.kinds { if kind.is_empty() || !e.kind.starts_with(kind) { return .None } }
     for tag in q.tags { if !e.tags.contains(tag) { return .None } }
     let hit = SearchHit { score: 0, line: 0 }
     let best: u64 = 0
@@ -157,12 +179,12 @@ pub fn find_hit(e: SearchEntry, q: FindQuery) -> Option<SearchHit> {
     .Some(hit)
 }
 
-pub fn find_result(e: SearchEntry, q: FindQuery, hit: SearchHit) -> str {
+pub fn find_result(e: SearchEntry, q: FindQuery, hit: SearchHit, date: str) -> str {
     let reason = if !q.terms.is_empty() { e.lines[hit.line].text.clone() }
         else if !q.tags.is_empty() { q.tags[0].clone() }
         else if !q.apps.is_empty() { if e.app.is_empty() { e.bundle.clone() } else { e.app.clone() } }
         else if !q.kinds.is_empty() { e.kind.clone() }
-        else { e.date.clone() }
+        else { date.clone() }
     let boxes: Vec<Vec<i64>> = []
     if !q.terms.is_empty() {
         for line in e.lines {

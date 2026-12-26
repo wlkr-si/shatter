@@ -14,7 +14,7 @@ By default, “When I let go” is set to “Take the picture.” Keep **Command
 
 ## The Library and editor
 
-The Library groups captures by day. Type words in any order to search names, apps, titles, tags, picture text and codes. Try `app:Safari receipt`, `tag:work yesterday`, `kind:video last week` or a date like `2026-12-25`. The best matches come first, with the matching line under each picture.
+The Library groups captures by day. Type words in any order to search names, apps, titles, tags, picture text and codes. Try `app:Safari receipt`, `app:"Visual Studio Code"`, `tag:work yesterday`, `kind:video last week` or a date like `2026-12-25`. The best matches come first, with the matching line under each picture.
 
 Shatter reads new captures and a still from each recording when the Mac is free. After an edit it drops the old words and reads the visible picture again. Switch off **Read words and codes for search** in Settings to stop new readings.
 

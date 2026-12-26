@@ -16,7 +16,30 @@ priv fn rpc_error(id: str, code: i64, message: str) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${shatter.quote(message)}}}"
 }
 
-priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str needs { World } {
+priv struct McpRead {
+    sources: Vec<shatter.engine.SourceRevision> = []
+    preview: str = ""
+}
+
+priv fn mcp_read_request(args: std.json.Value, mut read: McpRead) -> str needs { World } {
+    let op = (args.get("ask") ?? .Null).as_str() ?? ""
+    let request = args.encode()
+    if shatter.flag(request, "dry") { return request }
+    match op {
+        "look" | "wait" | "image.compare" | "since" | "text.read" | "text.view" | "codes.read" | "image.info" | "video.info" => {}
+        _ => return request,
+    }
+    let id = shatter.text(request, "id")
+    if !id.is_empty() { request = shatter.put_text(request, "id", shatter.engine.track_read(id, mut read.sources)) }
+    shatter.map_paths("", shatter.parse_json(request), false) { path, _ => shatter.engine.track_read(path, mut read.sources) }.encode()
+}
+
+priv fn mcp_content(id: str, reply: str, image: str = "") -> str {
+    let failed = !shatter.text(reply, "error").is_empty()
+    rpc_result(id, "{\"content\":[{\"type\":\"text\",\"text\":${shatter.quote(reply)}}$image],\"isError\":$failed}")
+}
+
+priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool, mut read: McpRead) -> str needs { World } {
     let name = (params.get("name") ?? .Null).as_str() ?? ""
     let args = params.get("arguments") ?? .Null
     let reply = match name {
@@ -50,15 +73,23 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str 
             if op == "file.metadata.open" || ((op == "text.link" || op == "uploader.test" || op.starts_with("share")) && shatter.flag(args.encode(), "front")) {
                 return rpc_error(id, -32602, "Ask the person to open the link. Return its address instead.")
             }
-            let request = args.encode()
+            let request = mcp_read_request(args, mut read)
             if op == "shot" || op.starts_with("window.") || op == "uploader.import" { request = shatter.put(request, "agent", "true") }
             ask_client(request, cancelled, true)
         }
         _ => return rpc_error(id, -32602, "Use a tool from tools/list."),
     }
     let failed = !shatter.text(reply, "error").is_empty()
-    let image = if !failed && name == "shatter_ask" { look_image(args, reply) } else { "" }
-    rpc_result(id, "{\"content\":[{\"type\":\"text\",\"text\":${shatter.quote(reply)}}$image],\"isError\":$failed}")
+    let image = if !failed && name == "shatter_ask" {
+        let op = (args.get("ask") ?? .Null).as_str() ?? ""
+        if op == "capture" && args.get_view("around").is_some() {
+            let _ = shatter.engine.track_read(shatter.text(reply, "id"), mut read.sources)
+        }
+        let preview = shatter.text(reply, "preview")
+        if !preview.is_empty() { read.preview = shatter.put_text("{}", "preview", preview) }
+        look_image(args, reply)
+    } else { "" }
+    mcp_content(id, reply, image)
 }
 
 priv fn mcp_inline(id: str, method: str, params: std.json.Value) -> str {
@@ -158,12 +189,21 @@ priv fn mcp_cancelled(active: std.sync.Mutex<Map<str, bool>>, closed: std.sync.A
 
 priv fn mcp_worker(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>, closed: std.sync.Atomic<bool>) needs { World, std.sys.Poll } {
     while (try calls.recv()) is .Ok(job) {
+        let read = McpRead {}
         let reply = if mcp_cancelled(active, closed, job.id) { "" } else {
-            mcp_call(job.id, job.params, { => mcp_cancelled(active, closed, job.id) })
+            mcp_call(job.id, job.params, { => mcp_cancelled(active, closed, job.id) }, mut read)
         }
         writer.with { _ =>
             let cancelled = active.with { mut pending => pending.remove(job.id) ?? true }
-            if !cancelled && !closed.load(.SeqCst) { mcp_write(reply) }
+            if cancelled || closed.load(.SeqCst) { shatter.engine.discard_preview(read.preview) }
+            else {
+                let issue = shatter.engine.finish_read(read.sources)
+                if issue.is_empty() { mcp_write(reply) }
+                else {
+                    shatter.engine.discard_preview(read.preview)
+                    mcp_write(mcp_content(job.id, issue))
+                }
+            }
         }
     }
 }

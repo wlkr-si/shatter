@@ -127,7 +127,7 @@ priv fn look_revision(request: str) -> SourceRevision needs { World } {
     source_revision(if id.is_empty() { shatter.text(request, "path") } else { id })
 }
 
-priv fn discard_preview(reply: str) needs { std.sys.Fs, std.sys.Env } {
+pub fn discard_preview(reply: str) needs { std.sys.Fs, std.sys.Env } {
     let preview = shatter.text(reply, "preview")
     if preview.starts_with("${home()}/run/outbox/transfer-look-") { std.sys.Fs.remove(preview) ?? () }
 }
@@ -137,9 +137,15 @@ priv fn stale_look(reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
     shatter.refuse("conflict", "The picture changed while reading it. Try again.")
 }
 
-priv fn checked_look(revision: SourceRevision, input: str, reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
+priv fn checked_look(revision: SourceRevision, input: str, reply: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if shatter.text(input, "kind").is_empty() && shatter.text(input, "id") != revision.id { return stale_look(reply) }
-    if !revision.id.is_empty() && !check_sources([revision.clone()]).is_empty() { return stale_look(reply) }
+    if !revision.id.is_empty() {
+        let issue = finish_read([revision.clone()])
+        if !issue.is_empty() {
+            discard_preview(reply)
+            return issue
+        }
+    }
     reply.clone()
 }
 

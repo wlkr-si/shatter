@@ -183,6 +183,24 @@ priv fn check_sources(sources: Vec<SourceRevision>) -> str needs { std.sys.Fs, s
     ""
 }
 
+pub fn finish_read(sources: Vec<SourceRevision>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if sources.is_empty() { return "" }
+    try {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        check_sources(sources)
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+pub fn track_read(source: str, mut sources: Vec<SourceRevision>) -> str needs { World } {
+    let id = if source.starts_with("/") { library_owner(std.sys.Fs.resolve(source) ?? source) ?? "" }
+        else if source == "latest" { shatter.text(capture(source), "id") }
+        else if shatter.capture_id(source) { source.clone() } else { "" }
+    if id.is_empty() { return source.clone() }
+    if !sources.any({ item => item.id == id }) { sources.push(source_revision(id)) }
+    if source == "latest" { id } else { source.clone() }
+}
+
 priv fn visible_path(path: str, dry: bool, client: i32 = -1, keep_video: bool = false) -> str needs { World } fails { HeldBack } {
     if !path.starts_with("/") || path.contains("\0") { return path.clone() }
     try {

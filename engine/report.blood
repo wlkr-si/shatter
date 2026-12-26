@@ -12,7 +12,7 @@ pub fn report_problem(out: str, suffix: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-priv fn publish_report(out: str, source: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn publish_report(out: str, source: str, sources: Vec<SourceRevision>) -> str needs { World } fails { std.sys.IoError } {
     let stage = std.sys.AtomicFile.create(out, 384)?
     let (scratch, fd) = std.sys.AtomicFile.into_parts(move stage)
     defer {
@@ -20,12 +20,18 @@ priv fn publish_report(out: str, source: str) needs { std.sys.Fs } fails { std.s
         std.sys.Fs.remove_os(scratch) ?? ()
     }
     std.sys.Fs.write_all(fd, std.bytes.of_str(source))?
-    publish_copy(scratch.to_str() ?? "", out)?
+    let path = scratch.to_str() ?? ""
+    if sources.is_empty() {
+        publish_copy(path, out)?
+        return "{}"
+    }
+    publish_pictures(sources, path, out)?
 }
 
-pub fn report_result(reply: str, out: str, source: str, dry: bool) -> str needs { std.sys.Fs } {
+pub fn report_result(reply: str, out: str, source: str, dry: bool, sources: Vec<SourceRevision> = []) -> str needs { World } {
     if !dry {
-        try { publish_report(out, source)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+        let result = try { publish_report(out, source, sources)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+        if !shatter.text(result, "error").is_empty() { return result }
     }
     let result = shatter.put_text(reply, "out", out)
     shatter.put(shatter.put(result, "dry", "$dry"), "changed", "${!dry}")

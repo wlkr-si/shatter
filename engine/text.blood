@@ -43,13 +43,23 @@ priv fn shape_usage() -> str { shatter.refuse("usage", "Choose auto, text, code 
 
 pub fn read_text(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "text.languages" { return shatter.native.call("text.read", "{\"list\":true}") }
-    if shatter.field(request, "out").is_null() { return recognize_text(request) }
+    let file = !shatter.field(request, "out").is_null()
     let out = shatter.text(request, "out")
-    let problem = report_problem(out, ".txt")
-    if !problem.is_empty() { return problem }
-    let reply = recognize_text(request)
-    if !shatter.text(reply, "error").is_empty() { return reply }
-    report_result(reply, out, shatter.text(reply, "text"), shatter.flag(request, "dry"))
+    if file {
+        let problem = report_problem(out, ".txt")
+        if !problem.is_empty() { return problem }
+    }
+    let owner = word_capture(request)
+    let sources: Vec<SourceRevision> = if owner.is_empty() { [] } else { [source_revision(owner)] }
+    let input = if owner.is_empty() { request.clone() } else { shatter.put_text(request, "id", owner) }
+    let reply = recognize_text(input)
+    let dry = shatter.flag(request, "dry")
+    if !dry {
+        let issue = finish_read(sources)
+        if !issue.is_empty() { return issue }
+    }
+    if !file || !shatter.text(reply, "error").is_empty() { return reply }
+    report_result(reply, out, shatter.text(reply, "text"), dry, sources)
 }
 
 priv fn recognize_text(request: str) -> str needs { World } {
@@ -172,12 +182,14 @@ pub fn png_destination(out: str) -> str needs { std.sys.Fs } {
 pub fn codes(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "codes.read" {
         let owner = word_capture(request)
-        let dir = "${home()}/captures/$owner"
-        let stamp = if owner.is_empty() { "" } else { words_stamp(dir) }
+        let sources: Vec<SourceRevision> = if owner.is_empty() { [] } else { [source_revision(owner)] }
         let input = picture_request(if owner.is_empty() { request.clone() } else { shatter.put_text(request, "id", owner) })
         if !shatter.text(input, "error").is_empty() { return input }
         let result = decoded_codes(input)
-        if !owner.is_empty() && (stamp.is_empty() || stamp != words_stamp(dir)) { return words_conflict() }
+        if !shatter.flag(request, "dry") {
+            let issue = finish_read(sources)
+            if !issue.is_empty() { return issue }
+        }
         if shatter.flag(input, "edited") { return shatter.put(result, "edited", "true") }
         return result
     }

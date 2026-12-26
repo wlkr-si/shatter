@@ -141,7 +141,24 @@ fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
 
 fn targets(m: &Value, frame: Frame) -> Vec<Point> {
     let mut targets = handles(m, frame).into_iter().map(|p| frame.map(p)).collect::<Vec<_>>();
-    if targets.len() >= 4 {
+    if let [a, b, rest @ ..] = targets.as_mut_slice()
+        && rest.len() <= 1
+    {
+        let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+        let length = dx.hypot(dy);
+        let span = if rest.is_empty() { 20. } else { 32. };
+        if length < span {
+            let [x, y] = Bounds(*a, *b).center();
+            let [ux, uy] = if length > 0. { [dx / length, dy / length] } else { [1., 0.] };
+            *a = [x - ux * span / 2., y - uy * span / 2.];
+            *b = [x + ux * span / 2., y + uy * span / 2.];
+            if let Some(mid) = rest.first_mut()
+                && (mid[0] - x).hypot(mid[1] - y) < 10.
+            {
+                *mid = [x + uy * 12., y - ux * 12.];
+            }
+        }
+    } else {
         let b = frame.bounds(m);
         let [_, _, w, h] = b.rect();
         if w.min(h) * frame.scale < 20. {
@@ -150,8 +167,12 @@ fn targets(m: &Value, frame: Frame) -> Vec<Point> {
             let y = h.max(20. / frame.scale) * 0.5;
             let rotation = Rotation::new(m, b);
             let expanded = Bounds([cx - x, cy - y], [cx + x, cy + y]);
-            for (target, corner) in targets.iter_mut().zip(expanded.corners()) {
-                *target = frame.map(rotation.apply(corner));
+            if targets.len() == 1 {
+                targets[0] = frame.map(rotation.apply(expanded.1));
+            } else {
+                for (target, corner) in targets.iter_mut().zip(expanded.corners()) {
+                    *target = frame.map(rotation.apply(corner));
+                }
             }
         }
     }
@@ -186,6 +207,7 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
             tx.scroll_to_instant("inspector", 0., 0.);
             e.selected = found.as_ref().map(|m| field(m, "id").to_owned()).unwrap_or_default();
             if let Some(m) = found {
+                inspector::reveal(e, tx);
                 if d.clicks >= 2 && matches!(kind(&m), "emoji" | "text" | "callout") {
                     e.edit_field("text", None, field(&m, "text"), tx);
                     return None;
@@ -450,12 +472,19 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
     }
     if let Some(m) = live.or_else(|| e.current()).filter(|m| m["hidden"] != true && m["locked"] != true) {
         let b = f.bounds(m);
-        if !matches!(kind(m), "line" | "arrow" | "rect") {
+        let handles = targets(m, f);
+        let [_, _, w, h] = b.rect();
+        if let [a, b, c, d, ..] = handles.as_slice()
+            && w.min(h) * f.scale < 20.
+        {
+            let outline = [*a, *b, *c, *d, *a];
+            shape = shape.stroke(outline, 2.5, Color::WHITE).stroke(outline, 1., k.focus);
+        } else if !matches!(kind(m), "line" | "arrow" | "rect") {
             let rotation = Rotation::new(m, b);
             let [a, b, c, d] = b.corners().map(|p| f.map(rotation.apply(p)));
             shape = shape.stroke([a, b, c, d, a], 2.5, Color::WHITE).stroke([a, b, c, d, a], 1., k.focus);
         }
-        for [x, y] in targets(m, f) {
+        for [x, y] in handles {
             shape = shape.rounded_rect([x - 4., y - 4., 8., 8.], 2., k.focus).rounded_rect([x - 2.5, y - 2.5, 5., 5.], 1., Color::WHITE);
         }
     }

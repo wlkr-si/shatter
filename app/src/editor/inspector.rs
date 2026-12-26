@@ -9,8 +9,11 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
         _ => ("Text", "Text", "Apply"),
     };
     let multiline = input.key == "text" && !emoji;
-    let text_input =
-        if multiline { rune::text_input(&input.edit, k.text(13., 400.)).color(k.ink).min_h(46.).no_focus_ring() } else { k.input(&input.edit, 13.) };
+    let text_input = if multiline {
+        rune::text_input(&input.edit, k.text(13., 400.)).color(k.ink).wrap_anywhere().min_h(46.).no_focus_ring()
+    } else {
+        k.input(&input.edit, 13.)
+    };
     let text_input = text_input
         .key(format!("edit-{}", input.key))
         .label(hint)
@@ -94,7 +97,7 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
         }
     }
     let field = if multiline {
-        ui::scroll("mark-text").min_h(76.).max_h(76.).py(6.).clip_rounded(6.).focus_ring_for("edit-text", 2., 1., k.focus)
+        ui::scroll("mark-text").min_h(76.).max_h(76.).py(6.).clip_rounded(6.).focus_within_ring(2., -2., k.focus)
     } else {
         row().h(k.field_height()).center_y()
     };
@@ -158,20 +161,13 @@ fn set_number(s: &mut Window, key: &'static str, value: f32) {
     }
 }
 
-pub(super) fn number(e: &Editor, k: Look, key: &'static str, title: &'static str, value: f32, min: f32, max: f32) -> El {
-    let suffix = match key {
-        "shadow" | "view" => "%",
-        "zoom" => "×",
-        _ => "",
-    };
-    let width = 58. * k.scale;
-    let text = format!("{}", (value * 1000.).round() / 1000.);
-    let display = format!("{text}{suffix}");
-    if let Some((active, field)) = &e.number
-        && *active == key
-    {
-        return k
-            .input(field, 13.)
+fn number_input(e: &Editor, k: Look, key: &'static str, title: &'static str, width: f32) -> Option<El> {
+    let (active, field) = e.number.as_ref()?;
+    if *active != key {
+        return None;
+    }
+    Some(
+        k.input(field, 13.)
             .key(format!("edit-{key}"))
             .label(title)
             .w(width)
@@ -183,33 +179,48 @@ pub(super) fn number(e: &Editor, k: Look, key: &'static str, title: &'static str
                 if !focus && s.editor.number.as_ref().is_some_and(|(id, _)| *id == key) {
                     s.editor.number = None;
                 }
-            })
-            .on_submit(move |s: &mut Window, tx| {
-                let Some((_, edit)) = &s.editor.number else { return };
-                let raw = edit.text.trim();
-                let next = raw.strip_suffix(suffix).unwrap_or(raw).trim().parse::<f32>();
-                let Some(next) = next.ok().filter(|v| v.is_finite() && (min..=max).contains(v)) else {
-                    return s.fail(format!("Enter a value from {min} to {max:.2}."));
-                };
-                s.editor.number = None;
-                tx.blur();
-                if next != value {
-                    set_number(s, key, next)
-                }
-            });
+            }),
+    )
+}
+
+fn begin_number(e: &mut Editor, tx: &mut Tx, key: &'static str, text: &str) {
+    let mut edit = TextEdit::new(text);
+    edit.set_selection(0, edit.text.len());
+    e.number = Some((key, edit));
+    tx.focus_when_shown(format!("edit-{key}"), true)
+}
+
+pub(super) fn number(e: &Editor, k: Look, key: &'static str, title: &'static str, value: f32, min: f32, max: f32) -> El {
+    let suffix = match key {
+        "shadow" | "view" => "%",
+        "zoom" => "×",
+        _ => "",
+    };
+    let width = 58. * k.scale;
+    let text = value.to_string();
+    let display = format!("{text}{suffix}");
+    if let Some(input) = number_input(e, k, key, title, width) {
+        return input.on_submit(move |s: &mut Window, tx| {
+            let Some((_, edit)) = &s.editor.number else { return };
+            let raw = edit.text.trim();
+            let next = raw.strip_suffix(suffix).unwrap_or(raw).trim().parse::<f32>();
+            let Some(next) = next.ok().filter(|v| v.is_finite() && (min..=max).contains(v)) else {
+                return s.fail(format!("Enter a value from {min} to {max:.2}."));
+            };
+            s.editor.number = None;
+            tx.blur();
+            if next != value {
+                set_number(s, key, next)
+            }
+        });
     }
-    control(k, &format!("{key}-value"), &format!("{title} {display}"), move |s, tx| {
-        let mut edit = TextEdit::new(&text);
-        edit.set_selection(0, edit.text.len());
-        s.editor.number = Some((key, edit));
-        tx.focus_when_shown(format!("edit-{key}"), true)
-    })
-    .help(format!("Edit {title} · {display}"))
-    .w(width)
-    .h(k.field_height() - 4.)
-    .fill(k.mat)
-    .border(1., k.line)
-    .child(measure(k, &display, k.ink).a11y_hidden())
+    control(k, &format!("{key}-value"), &format!("{title} {display}"), move |s, tx| begin_number(&mut s.editor, tx, key, &text))
+        .help(format!("Edit {title} · {display}"))
+        .w(width)
+        .h(k.field_height() - 4.)
+        .fill(k.mat)
+        .border(1., k.line)
+        .child(measure(k, &display, k.ink).truncate().min_w(0.).a11y_hidden())
 }
 
 pub(super) fn stepper(e: &Editor, k: Look, key: &'static str, title: &'static str, value: f32, step: f32, max: f32) -> El {
@@ -217,8 +228,9 @@ pub(super) fn stepper(e: &Editor, k: Look, key: &'static str, title: &'static st
     let min = if matches!(key, "zoom" | "size") { 0.01 } else { 0. };
     let adjust = |up: bool| {
         let id = if backdrop { format!("{key}-{}", if up { "more" } else { "less" }) } else { (if up { "thicker" } else { "thinner" }).to_owned() };
-        let next = (value + if up { step } else { -step }).clamp(if backdrop { 0. } else { 1. }, max);
-        let disabled = if up { value >= max } else { value <= if backdrop { 0. } else { 1. } };
+        let floor = if backdrop { 0. } else { 1. };
+        let next = (value + if up { step } else { -step }).clamp(floor, max);
+        let disabled = if up { value >= max } else { value <= floor };
         glyph(
             k,
             &id,
@@ -530,6 +542,42 @@ fn options(e: &Editor, k: Look) -> El {
     box_
 }
 
+const VIRTUAL_THRESHOLD: usize = 80;
+
+pub(super) fn reveal(e: &Editor, tx: &mut Tx) {
+    tx.scroll_into_view(if e.marks().len() > VIRTUAL_THRESHOLD { format!("layer-rows/{}", e.selected) } else { format!("row-{}", e.selected) });
+}
+
+fn layer_count(e: &Editor, k: Look) -> El {
+    let count = e.marks().len();
+    let label = measure(k, &count.to_string(), k.soft);
+    if count < 2 {
+        return label;
+    }
+    if let Some(input) = number_input(e, k, "layer", "Layer ID", 88. * k.scale) {
+        return input.placeholder("Layer ID", k.soft).on_submit(|s: &mut Window, tx| {
+            let Some((_, field)) = &s.editor.number else { return };
+            let raw = field.text.trim();
+            let id = format!("m{}", raw.strip_prefix('m').unwrap_or(raw));
+            if !s.editor.marks().iter().any(|m| m["id"] == id) {
+                return s.fail("Enter an existing layer ID.".into());
+            }
+            tx.blur();
+            s.editor.select(&id);
+            tx.scroll_to_instant("inspector", 0., 0.);
+            reveal(&s.editor, tx);
+        });
+    }
+    control(k, "go-to-layer", &format!("{count} layers, go to layer"), |s, tx| {
+        begin_number(&mut s.editor, tx, "layer", "");
+    })
+    .help("Go to layer by ID")
+    .min_w(32.)
+    .h(24.)
+    .justify_end()
+    .child(label.a11y_hidden())
+}
+
 pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32, height: f32) -> El {
     if let Some(panel) = tools::inspector(e, k, pane) {
         return panel;
@@ -561,13 +609,9 @@ pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32, height: 
         body = body.child(finish::view(e, k).key("picture-options"))
     }
     let count = e.marks().len();
-    let head = row().w_full().center_y().justify_between().child(k.label("Layers", k.ink, 14., 600.).role("heading")).child(measure(
-        k,
-        &count.to_string(),
-        k.soft,
-    ));
+    let head = row().w_full().center_y().justify_between().child(k.label("Layers", k.ink, 14., 600.).role("heading")).child(layer_count(e, k));
     let mut list = ui::scroll("layer-list").w_full().gap(2.).pb(8.);
-    if count > 80 {
+    if count > VIRTUAL_THRESHOLD {
         let h = k.field_height();
         list = list.child(
             col()
@@ -575,10 +619,13 @@ pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32, height: 
                 .key("layer-rows")
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
-                    count,
+                    count + 1,
                     h,
-                    |s: &Window, i| std::borrow::Cow::Borrowed(s.editor.marks().iter().rev().nth(i).map_or("", |m| field(m, "id"))),
-                    move |s: &Window, i| s.editor.marks().iter().rev().nth(i).map_or_else(el, |m| col().w_full().h(h).child(layer(&s.editor, k, m))),
+                    |s: &Window, i| std::borrow::Cow::Borrowed(s.editor.marks().iter().rev().nth(i).map_or("original", |m| field(m, "id"))),
+                    move |s: &Window, i| {
+                        let row = s.editor.marks().iter().rev().nth(i).map_or_else(|| original(k), |m| layer(&s.editor, k, m));
+                        col().w_full().h(h).child(row)
+                    },
                 )
                 .virtual_rows_version((e.revision, count, h.to_bits()))
                 .virtual_overscan(0.25, 0.1),
@@ -587,23 +634,25 @@ pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32, height: 
         for mark in e.marks().iter().rev() {
             list = list.child(layer(e, k, mark));
         }
+        list = list.child(original(k));
     }
-    list = list.child(
-        control(k, "original", "Original", |s, tx| {
-            tx.blur();
-            tx.scroll_to_instant("inspector", 0., 0.);
-            s.editor.select("")
-        })
-        .w_full()
-        .justify_start()
-        .gap(6.)
-        .pl(6.)
-        .child(rune::icon(&IMAGE, 14.).color(k.soft))
-        .child(k.label("Original", k.soft, 13., 400.)),
-    );
     let layers = col().key("layers").w_full().grow(1.).min_h(0.).gap(6.).pl(16.).pr(24.).child(head).child(list);
     let reserve = if count == 0 { 74. } else { 114. };
     col().w(pane).min_w(pane).max_w(pane).h(height).gap(6.).child(body.max_h((height - reserve).max(90.))).child(layers)
+}
+
+fn original(k: Look) -> El {
+    control(k, "original", "Original", |s, tx| {
+        tx.blur();
+        tx.scroll_to_instant("inspector", 0., 0.);
+        s.editor.select("")
+    })
+    .w_full()
+    .justify_start()
+    .gap(6.)
+    .pl(6.)
+    .child(rune::icon(&IMAGE, 14.).color(k.soft))
+    .child(k.label("Original", k.soft, 13., 400.))
 }
 
 fn layer(e: &Editor, k: Look, m: &Value) -> El {
@@ -620,7 +669,7 @@ fn layer(e: &Editor, k: Look, m: &Value) -> El {
         tx.blur();
         tx.scroll_to_instant("inspector", 0., 0.);
         s.editor.select(&select);
-        tx.scroll_into_view(format!("row-{select}"));
+        reveal(&s.editor, tx);
     })
     .help(if title == name { label } else { format!("{label} · {title}") })
     .a11y_selected(on)

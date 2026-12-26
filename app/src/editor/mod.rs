@@ -940,6 +940,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         46.
     };
     let h = (height - 52. - toolbar_height - 16. - warning_height).max(100.);
+    let max_zoom = e.max_zoom();
     let mut actions = row()
         .center_y()
         .gap(4.)
@@ -955,9 +956,20 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .disabled(!e.redo)
                 .opacity(if e.redo { 1. } else { 0.32 }),
         )
-        .child(glyph(k, "zoom-out", "Zoom out", &MINUS, |s, _| s.editor.zoom(0.8)).help(e.palette.help("zoom-out", "Zoom out")).ml(12.))
-        .child(inspector::number(e, k, "view", "Zoom", (e.zoom * 100.).round(), 10., 100. * e.max_zoom()))
-        .child(glyph(k, "zoom-in", "Zoom in", &PLUS, |s, _| s.editor.zoom(1.25)).help(e.palette.help("zoom-in", "Zoom in")))
+        .child(
+            glyph(k, "zoom-out", "Zoom out", &MINUS, |s, _| s.editor.zoom(0.8))
+                .help(e.palette.help("zoom-out", "Zoom out"))
+                .disabled(e.zoom <= 0.1)
+                .opacity(if e.zoom <= 0.1 { 0.32 } else { 1. })
+                .ml(12.),
+        )
+        .child(inspector::number(e, k, "view", "Zoom", (e.zoom * 100.).round(), 10., 100. * max_zoom))
+        .child(
+            glyph(k, "zoom-in", "Zoom in", &PLUS, |s, _| s.editor.zoom(1.25))
+                .help(e.palette.help("zoom-in", "Zoom in"))
+                .disabled(e.zoom >= max_zoom)
+                .opacity(if e.zoom >= max_zoom { 0.32 } else { 1. }),
+        )
         .child(
             control(k, "fit", "Fit", |s, _| s.editor.zoom(0.))
                 .w(36. * k.scale)

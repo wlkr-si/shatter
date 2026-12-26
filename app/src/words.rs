@@ -451,6 +451,7 @@ fn qr_view(q: &Qr, k: Look) -> El {
     let input = rune::text_input(&q.edit, k.text(14., 400.))
         .color(k.ink)
         .min_h(50.)
+        .wrap_anywhere()
         .no_focus_ring()
         .key("words-qr-text")
         .label("QR code text")
@@ -503,7 +504,7 @@ fn qr_view(q: &Qr, k: Look) -> El {
                         .fill(k.mat)
                         .clip_rounded(6.)
                         .border(1., k.line)
-                        .focus_ring_for("words-qr-text", 2., 1., k.focus)
+                        .focus_within_ring(2., -2., k.focus)
                         .child(input),
                 )
                 .child(button(k, "words-qr-make", "Make code", true, |s, _| qr_preview(s, 0)).disabled(q.edit.text.trim().is_empty()))

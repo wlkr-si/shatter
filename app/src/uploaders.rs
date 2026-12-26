@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use rune::{TextStyle, text_input};
+use rune::{SecretInput, TextStyle, secret_input, text_input};
 use settings::{field_box, page};
 use ui::glyph;
 
@@ -10,17 +10,32 @@ pub struct Uploaders {
     active: String,
     recent: Vec<Value>,
     confirm: bool,
+    profile: Option<Profile>,
+    test: Option<(String, TextEdit)>,
+    deleting: Option<String>,
 }
 
 impl Uploaders {
     pub fn new() -> Self {
-        Self { path: TextEdit::new(""), profiles: Vec::new(), active: String::new(), recent: Vec::new(), confirm: false }
+        Self {
+            path: TextEdit::new(""),
+            profiles: Vec::new(),
+            active: String::new(),
+            recent: Vec::new(),
+            confirm: false,
+            profile: None,
+            test: None,
+            deleting: None,
+        }
     }
 }
 
 impl Window {
     pub fn uploaders(&mut self) {
         self.uploaders.confirm = false;
+        self.uploaders.deleting = None;
+        self.uploaders.test = None;
+        self.uploaders.profile = None;
         self.run(
             || {
                 let profiles = ask(json!({"ask":"uploader.list"}))?;
@@ -63,6 +78,10 @@ impl Window {
 
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let u = &s.uploaders;
+    let w = (width - 72.).min(740.);
+    if let Some(profile) = &u.profile {
+        return storage(profile, k, width, w);
+    }
     let input = text_input(&u.path, TextStyle::new(13., 400.))
         .key("uploader-path")
         .label("Uploader path")
@@ -75,25 +94,89 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .on_submit(|s: &mut Window, tx| s.import_profile(tx));
     let import = row()
         .w_full()
-        .gap(12.)
+        .gap(8.)
         .center_y()
-        .child(field_box(k, (width - 72.).min(740.) - 98., input).grow(1.).on_drop_files(|s: &mut Window, paths, tx| {
-            if let Some(file) = paths.first() {
-                s.uploaders.path = TextEdit::new(file.display().to_string());
-                tx.focus("uploader-path", false);
-            }
+        .child(field_box(k, w - 186., input).grow(1.))
+        .child(button(k, "choose-uploader", "Choose…", false, |_, tx| {
+            tx.open_file(rune::FileDialogOptions::new().filter("Uploader", &["sxcu", "json"]), |s: &mut Window, result, tx| {
+                if let Ok(Some(path)) = result {
+                    s.uploaders.path = TextEdit::new(path.to_string_lossy());
+                    tx.focus("uploader-path", false)
+                }
+            })
         }))
-        .child(button(k, "import-uploader", "Import", true, |s, tx| s.import_profile(tx)));
-    let mut list = col().w_full().gap(10.).child(import);
+        .child(button(k, "import-uploader", "Import", true, Window::import_profile));
+    let mut kinds = row().center_y().gap(6.).child(label("Storage", k.soft, 13., 500.).mr(8.));
+    for (kind, title) in [("folder", "Folder"), ("sftp", "SFTP"), ("s3", "S3"), ("webdav", "WebDAV")] {
+        kinds = kinds.child(button(k, &format!("storage-{kind}"), title, false, move |s, tx| {
+            s.uploaders.profile = Some(Profile::new(kind, title));
+            tx.focus_when_shown("storage-name", true)
+        }))
+    }
+    let mut list = col().w_full().gap(12.).child(import).child(kinds).child(label("Destinations", k.ink, 16., 600.).role("heading").mt(14.));
     for id in &u.profiles {
         let name = id.clone();
+        let test = id.clone();
         let active = u.active == *id;
         let action = if active {
             label("Default", k.focus, 13., 500.).mr(12.).key(format!("active-{id}")).role("status")
         } else {
             button(k, &format!("use-{id}"), "Set as default", false, move |s, _| s.use_profile(name.clone()))
         };
-        list = list.child(row().h(42.).w_full().center_y().justify_between().child(label(id, k.ink, 14., 500.).min_w(0.).truncate()).child(action));
+        list =
+            list.child(
+                row().h(36.).w_full().gap(8.).center_y().child(label(id, k.ink, 14., 500.).min_w(0.).grow(1.).truncate()).child(action).child(
+                    button(k, &format!("test-{id}"), "Test…", false, move |s, tx| {
+                        s.uploaders.test = Some((test.clone(), TextEdit::new("")));
+                        tx.focus_when_shown("test-file", true)
+                    }),
+                ),
+            );
+        if let Some((target, edit)) = &u.test
+            && target == id
+        {
+            let file = text_input(edit, TextStyle::new(13., 400.))
+                .key("test-file")
+                .label("Test file path")
+                .w_full()
+                .single_line()
+                .color(k.ink)
+                .placeholder("File to upload", k.soft)
+                .on_edit_opt(|s: &mut Window| s.uploaders.test.as_mut().map(|(_, f)| f));
+            list = list.child(
+                row()
+                    .center_y()
+                    .gap(8.)
+                    .w_full()
+                    .child(field_box(k, w - 278., file).grow(1.))
+                    .child(button(k, "pick-test", "Choose…", false, |_, tx| {
+                        tx.open_file(rune::FileDialogOptions::new(), |s: &mut Window, result, _| {
+                            if let Ok(Some(path)) = result
+                                && let Some((_, edit)) = &mut s.uploaders.test
+                            {
+                                *edit = TextEdit::new(path.to_string_lossy())
+                            }
+                        })
+                    }))
+                    .child(button(k, "cancel-test", "Cancel", false, |s, _| s.uploaders.test = None))
+                    .child(button(k, "send-test", "Upload test", true, |s, tx| {
+                        let Some((id, edit)) = &s.uploaders.test else { return };
+                        let id = id.clone();
+                        let path = edit.text.trim().to_owned();
+                        if path.is_empty() {
+                            return tx.focus("test-file", false);
+                        }
+                        tx.blur();
+                        s.run(
+                            move || line::file_command(&["uploader", "test", &id, "--file", &path]),
+                            |s, _| {
+                                s.uploaders();
+                                s.notice = "Test uploaded".into()
+                            },
+                        )
+                    })),
+            )
+        }
     }
     if u.profiles.is_empty() {
         list = list.child(label("No uploaders", k.soft, 14., 400.).mt(16.))
@@ -120,18 +203,163 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if !u.recent.is_empty() {
         list = list.child(label("Recent uploads", k.ink, 16., 600.).mt(20.).role("heading"));
         for item in &u.recent {
-            let url = field(item, "url").to_owned();
-            let copy = url.clone();
-            list = list.child(
-                row()
-                    .w_full()
-                    .gap(10.)
-                    .center_y()
-                    .child(label(field(item, "uploader"), k.ink, 13., 500.).w(146.).truncate())
-                    .child(label(&url, k.soft, 13., 400.).min_w(0.).grow(1.).truncate())
-                    .child(glyph(k, &format!("copy-{}", field(item, "id")), "Copy link", &icons::COPY, move |_, tx| tx.copy(copy.clone()))),
-            );
+            let id = field(item, "id").to_owned();
+            let url = field(item, "url");
+            let mut record = row().w_full().gap(10.).center_y().child(label(field(item, "uploader"), k.ink, 13., 500.).w(126.).truncate());
+            let title = if url.is_empty() { field(item, "key") } else { url };
+            record = record.child(label(title, k.soft, 13., 400.).min_w(0.).grow(1.).truncate());
+            if item["deleted"] == true {
+                record = record.child(label("Deleted", k.soft, 13., 400.))
+            } else if u.deleting.as_ref() == Some(&id) {
+                record = record.child(button(k, "cancel-delete", "Cancel", false, |s, _| s.uploaders.deleting = None)).child(button(
+                    k,
+                    "confirm-delete",
+                    "Delete from host",
+                    true,
+                    move |s, _| {
+                        let id = id.clone();
+                        s.run(move || ask(json!({"ask":"share.delete","id":id,"yes":true})), |s, _| s.uploaders())
+                    },
+                ))
+            } else {
+                if !url.is_empty() {
+                    let copy = url.to_string();
+                    record = record.child(glyph(k, &format!("copy-{id}"), "Copy link", &icons::COPY, move |_, tx| tx.copy(copy.clone())))
+                }
+                if !field(item, "storage").is_empty() || !field(item, "deletion").is_empty() {
+                    record = record.child(glyph(k, &format!("delete-{id}"), "Delete from host", &icons::TRASH2, move |s, _| {
+                        s.uploaders.deleting = Some(id.clone())
+                    }))
+                }
+            }
+            list = list.child(record)
         }
     }
+    let list = list.on_drop_files(|s: &mut Window, paths, tx| {
+        if let Some(file) = paths.first()
+            && file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sxcu"))
+        {
+            s.uploaders.path = TextEdit::new(file.to_string_lossy());
+            s.import_profile(tx)
+        }
+    });
     page(width, k, "Uploaders", rune::el(), list)
+}
+
+struct Profile {
+    kind: &'static str,
+    title: &'static str,
+    fields: Vec<(&'static str, &'static str, TextEdit)>,
+    secrets: Vec<(&'static str, &'static str, SecretInput)>,
+}
+impl Profile {
+    fn new(kind: &'static str, title: &'static str) -> Self {
+        let mut keys = vec![("name", "Name")];
+        let mut hidden = vec![];
+        if kind == "sftp" {
+            keys.extend([("Host", "Host"), ("Port", "Port")])
+        }
+        keys.push((
+            "Endpoint",
+            match kind {
+                "folder" => "Folder",
+                "sftp" => "Remote folder",
+                _ => "HTTPS endpoint",
+            },
+        ));
+        if kind == "s3" {
+            keys.extend([("Region", "Region"), ("Expires", "Link lifetime (s)")]);
+            hidden.extend([("AccessKey", "Access key"), ("SecretKey", "Secret key")])
+        }
+        if kind == "webdav" {
+            hidden.push(("Authorization", "Authorization"))
+        }
+        keys.extend([("Folder", "Subfolder"), ("Link", "Public link pattern")]);
+        Self {
+            kind,
+            title,
+            fields: keys.into_iter().map(|(key, label)| (key, label, TextEdit::new(""))).collect(),
+            secrets: hidden.into_iter().map(|(key, label)| (key, label, SecretInput::empty().single_line())).collect(),
+        }
+    }
+    fn request(&self) -> Reply<Value> {
+        let mut doc = json!({"Storage":self.kind});
+        let id = self.fields[0].2.text.trim();
+        if id.is_empty() {
+            return Err("Name the destination.".into());
+        }
+        for (key, title, edit) in self.fields.iter().skip(1) {
+            let value = edit.text.trim();
+            if value.is_empty() {
+                continue;
+            }
+            doc[key] = if matches!(*key, "Port" | "Expires") {
+                json!(value.parse::<u64>().map_err(|_| format!("Enter a number for {title}."))?)
+            } else {
+                json!(value)
+            }
+        }
+        for (key, _, input) in &self.secrets {
+            if !input.is_empty() {
+                input.expose_secret(|value| doc[key] = json!(value))
+            }
+        }
+        Ok(json!({"ask":"uploader.import","id":id,"source":doc.to_string()}))
+    }
+}
+fn storage(p: &Profile, k: Look, width: f32, w: f32) -> El {
+    let mut form = col().gap(10.).w_full();
+    for (i, (key, title, edit)) in p.fields.iter().enumerate() {
+        let input = text_input(edit, TextStyle::new(13., 400.))
+            .single_line()
+            .spellcheck(false)
+            .color(k.ink)
+            .w_full()
+            .key(format!("storage-{key}"))
+            .label(*title)
+            .on_edit_opt(move |s: &mut Window| s.uploaders.profile.as_mut()?.fields.get_mut(i).map(|f| &mut f.2));
+        let picker = *key == "Endpoint" && p.kind == "folder";
+        let mut item = row().gap(10.).w_full().center_y().child(label(title, k.ink, 14., 400.).w(160.)).child(field_box(
+            k,
+            w - 170. - if picker { 100. } else { 0. },
+            input,
+        ));
+        if picker {
+            item = item.child(button(k, "storage-choose", "Choose…", false, move |_, tx| {
+                tx.open_folder(rune::FileDialogOptions::new(), move |s: &mut Window, result, _| {
+                    if let Ok(Some(path)) = result
+                        && let Some(p) = &mut s.uploaders.profile
+                    {
+                        p.fields[i].2 = TextEdit::new(path.to_string_lossy())
+                    }
+                })
+            }))
+        }
+        form = form.child(item)
+    }
+    for (i, (key, title, secret)) in p.secrets.iter().enumerate() {
+        let input = secret_input(secret, TextStyle::new(13., 400.))
+            .color(k.ink)
+            .w_full()
+            .key(format!("storage-{key}"))
+            .label(*title)
+            .on_secret_edit_opt(move |s: &mut Window| s.uploaders.profile.as_mut()?.secrets.get_mut(i).map(|f| &mut f.2));
+        form = form.child(row().gap(10.).center_y().w_full().child(label(title, k.ink, 14., 400.).w(160.)).child(field_box(k, w - 170., input)))
+    }
+    let actions = row().gap(8.).child(button(k, "cancel-storage", "Cancel", false, |s, _| s.uploaders.profile = None)).child(button(
+        k,
+        "save-storage",
+        "Add",
+        true,
+        |s, tx| {
+            let Some(p) = &s.uploaders.profile else { return };
+            let request = match p.request() {
+                Ok(request) => request,
+                Err(why) => return s.fail(why),
+            };
+            tx.blur();
+            s.run(move || ask(request), |s, _| s.uploaders())
+        },
+    ));
+    page(width, k, p.title, actions, form)
 }

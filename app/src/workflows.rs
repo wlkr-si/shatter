@@ -439,7 +439,7 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                 "pattern" => "Filename pattern",
                 _ => "",
             };
-            let text = input(value, k, &control_key, hint).on_edit_opt(move |s: &mut Window| {
+            let text = input(value, k, &control_key, hint).label(title.clone()).on_edit_opt(move |s: &mut Window| {
                 let item = s.workflows.draft.as_mut()?.steps.get_mut(i)?;
                 if is_condition { item.conditions.get_mut(&field) } else { item.fields.get_mut(&field) }
             });

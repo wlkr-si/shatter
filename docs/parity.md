@@ -184,7 +184,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Corner rounding | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
 | Shadow | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
 | Clone rectangle | Ran | `clone FILE 25 25 50 50 95 95 --out clone.png` creates a separate file. |
-| Redact matching words | Ran | `shot editor.png --page Editor --do 'press tool-redact' --do 'press redact-private'` added 15 covers and asked for review in two places. `edit latest undo` removed all 15. |
+| Redact matching words | Ran | `shot review.png --page Editor --theme THEME --pasteboard shatter-91-proof --do 'press tool-redact' --do 'press redact-private' --do 'wait Check 1 of 2' --do 'press review-next' --do 'wait Check 2 of 2' --do 'press redact-place' --do 'wait Check 1 of 1'` in both themes moved to the second outline, added one solid mark and left one place. `edit latest undo` took two marks back to one. |
 | Pan | Ran | In the installed editor, zoom in, send `window key h`, then `window drag`. The capture viewport moved. A before-and-after comparison found 1,684,230 changed pixels. |
 | Cursor zoom | Ran | A virtual Control-wheel over a marker enlarged it from 53 to 67 pixels. Its center stayed at the same pixel in the installed editor. |
 | Fit | Ran | `window key cmd+0` restored Fit in the installed editor. |
@@ -466,7 +466,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | --- | --- | --- |
 | Read a file | Ran | `text examples/receipt.png --accurate --on-pattern email` returned matching boxes. |
 | Accurate recognition | Ran | `text examples/receipt.png --accurate --on-pattern email` returned matching boxes. |
-| Match sensitive patterns | Ran | `prepare batch FILE --redact private --folder NEW` fully covered 262 of 300 fresh invented values at `9cddfbc`. Check the whole export before sharing. See [private words](../wiki/private-words.md). |
+| Match sensitive patterns | Ran | `prepare batch FILE --redact private --folder NEW --json` at `c23e299` fully covered 133/200 new invented values and outlined all exposed ink on 64 of the remaining 67. Three went unwarned and 24/150 clean pictures raised warnings. Check the whole export. See [private words](../wiki/private-words.md). |
 | Language list | Ran | `text languages` reports the available Vision recognizers. |
 | Single line | Ran | `text FILE --accurate --plain --single-line` or `--paragraphs`. Both returned 16 observations on the sample. Paragraph spacing is an estimate. |
 | Separate paragraphs | Ran | `text FILE --accurate --plain --single-line` or `--paragraphs`. Both returned 16 observations on the sample. Paragraph spacing is an estimate. |

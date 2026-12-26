@@ -1,5 +1,58 @@
 # Private words
 
+Shatter covered **67 to 87 in 100 private values** by itself on pictures it had not seen. On the latest set, it outlined every exposed pixel for 64 of the 67 misses and partial covers. Check every outline and the whole picture before sharing.
+
+The earlier set had 15 groups centered on the automatic patterns and 398 of 420 pictures at 2×. The final set had 20 groups and 70 of 350 pictures at 1×. It gave one-time codes, record IDs, unlabeled random strings and multiword passwords ten pictures each. Only four of those 40 were covered in full. The other 160 had 129 full covers. The two rates describe different mixes of values and layouts. The finder stayed the same for this work.
+
+## Warnings at the exposed words, 2026-12-26
+
+**Build `c23e299` left 3 of 200 values with some exposed ink outside every warning box. 24 of 150 clean pictures raised a warning.** That meets the 2% limit for silent misses (1.5%). The 16% clean warning rate misses both the 10% goal and the 15% fallback. The automatic finder fully covered 133 values, partly covered 12 and missed 55. A warning adds no cover. Check the whole export, even when Shatter gives no warning.
+
+[Issue #91](https://github.com/wlkr-si/shatter/issues/91) changed how Shatter asks for review. The finder still decides which values get automatic covers. [Step through the outlines](../docs/edit.md#private-words) in the editor and press **Redact this place** for a solid mark with its own Undo. For agents, `review` gives rectangles and reasons without quoting the suspect words. A limited reading or an edit that moved the picture calls for a whole-picture check.
+
+| Final blind sample | Full | Partial | Miss | Any exposed ink outside the outlines |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary, 120 | 79 | 7 | 34 | 1 |
+| Hard, 80 | 54 | 5 | 21 | 2 |
+| All, 200 | 133 | 12 | 55 | 3 |
+
+The three failures gave no place warning anywhere. They were a wrapped MAC address, a passport number with a mistyped label and 46 pixels of a partly covered private key block. Tracking numbers accounted for seven of the 24 clean warnings. Separately, the finder covered nine public links and one passcode help message on ten clean pictures.
+
+### What another warning costs
+
+We compared the final rules with narrower and broader choices on the same exported pixels. The narrower choice keeps only the listed reasons. The broader choices add a padded box around each recognized line meeting the digit count, regardless of what the number means.
+
+| Review rule | Values with ink still outside, out of 200 | Clean pictures warned, out of 150 |
+| --- | ---: | ---: |
+| No outlines | 67 | 0 |
+| Fields, unusual values, incomplete keys, unverified numbers and continuations only | 8 | 7 |
+| **Frozen rules** | **3** | **24** |
+| Frozen plus lines with at least nine digits | 3 | 62 |
+| Frozen plus lines with at least six digits | 2 | 89 |
+| Frozen plus lines with any digits | 1 | 135 |
+| Frozen plus every line | 1 | 150 |
+
+We kept the frozen rules. The narrower choice would have left five more values exposed without a warning. Broadening the rule to lines with six digits would have brought one more exposed value inside the outlines and warned on 65 more clean pictures. Neither alternative met both goals.
+
+### How we measured
+
+We first used the four earlier sets to tune warnings. At the first freeze, `74de6f8`, every exposed pixel on the seven second-set and 38 fourth-set partials and misses fit inside review rectangles. The clean warning counts in order were 2/100, 3/88, 4/130 and 6/120. This was a replay against saved masks and exports, with new readings on the missed or partial pictures and controls.
+
+The **first blind set** at `74de6f8` had 139 full covers, 16 partials and 45 misses. In 24/200 cases some exposed ink fell outside all review boxes. In 22 of those no warning even touched the exposed ink and 19 pictures had no warning anywhere. Of 150 clean pictures, 29 received warnings and 12 received covers. Nine one-time codes and ten record IDs accounted for 19 of the 24 failures. Ordinary file paths accounted for ten clean warnings. Adding every row with at least six digits would have reduced 24 to five at the cost of 97 clean warnings.
+
+For the **second and final freeze** we used field labels and nearby text, preferred a same-row value over the label below, checked continuations and distinguished ordinary paths from paths containing a user name or key. We then drew new pictures with different values, fonts, spacing, colors and surrounding text. No picture or private value was repeated across the two sets. No warning rules changed after that second draw.
+
+Each blind set has ten examples each of 20 value kinds and 15 clean look-alikes. Six in ten are ordinary. The rest have small type, wrapping, faint ink, a slight tilt, cropping, tight spacing or a mistyped label. A single invented value appears in a message, chat, invoice, form, terminal or properties view. We drew the page with and without that value to locate its ink, saved the shuffled order and file hashes, then ran one picture at a time on the signed development app with automatic language selection and 100% text scale.
+
+```sh
+tools/dev prepare batch "$picture" --redact private --folder "$new_folder" --json
+tools/dev text "$picture" --on-pattern private --json
+```
+
+The first command supplied the flattened PNG and review coordinates. A no-match refusal left all the value exposed. The second supplied line boxes for the alternative rules. Starting from the RGB difference mask, ignore pixels already black in the input, subtract pixels black in the output, then subtract the union of place warnings on that picture. A single pixel left counts as a failure. A general reminder, a refusal and a whole-picture warning get no credit. Any warning on a clean picture counts, including a whole-picture warning. We corrected the mask for pre-existing black pixels when bicubic tilt first produced one during the first run. The pictures and order stayed fixed.
+
+The wave scratch folder `work/91` holds the first draw, `second` the final one. Each has `freeze`, `draw.py`, `manifest.json`, `frozen-sample.sha`, `score.py`, `report.py`, `collect.py`, `curve.py` and the saved results in `unseen.noindex`. From the repository root, run each of the last four scripts in order with a new run name and the wave's Pillow environment. The final manifest SHA-256 starts with `9881fda067a5ecdb`. Real screens can differ from these invented pictures.
+
 ## First sight on the fourth set, 2026-12-26
 
 **On these invented pictures at `9cddfbc`, Shatter found 270/300 private values (90.0%) and fully covered 262/300 (87.3%).** It fully covered 165/180 ordinary values (91.7%) and 97/120 hard values (80.8%). **Look at the whole export before sharing.** Check both ends of each cover and read the visible text, even when Shatter gives no warning.

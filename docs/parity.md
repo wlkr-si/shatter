@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 548 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
-| Pending | 75 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 273 | A useful behavior or option is missing or incomplete. |
+| Ran | 552 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Pending | 73 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 271 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -646,13 +646,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | FFmpeg arguments | Gap | No matching encoder choice in `describe video`. |
 | Lossless trim selector | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
 | Keyframe seek | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
-| Twelve-frame scrub preview | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
-| Play | Pending | See [video edits](edit.md#videos) for the muted editor preview. |
-| Pause | Ran | `record pause` paused the live window at nine frames and 0.69 seconds. `record status` returned the same frame count and time 0.3 seconds later. |
-| Seek | Pending | See [video edits](edit.md#videos) for the muted editor preview. |
+| Twelve-frame scrub preview | Ran | `shot FILE --page Editor --do "wait Playhead"` showed twelve samples across the timeline of a generated video. |
+| Play | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play"` changed Play to Pause on a silent sample. |
+| Pause | Ran | After `--do "press play"` add `--do "wait Pause" --do "key space"`. The offscreen control returned to Play. |
+| Seek | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "click 560 680"` moved to 0.29 of 0.57 seconds at the default size. |
 | Playback volume | Gap | The editor is a muted preview. |
 | Full-screen player | Gap | The editor is a muted preview. |
-| Frame-step keys | Gap | The editor is a muted preview. |
+| Frame-step keys | Ran | With a generated video, `shot FILE --page Editor --tree --do "wait Playhead" --do "key right"` gave 0.03 s, a second Right 0.07 and Left 0.03. Steps use nominal frame rate. |
 | Frame by time | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
 | Frame width | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
 | Contact sheet grid | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |

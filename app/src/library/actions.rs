@@ -51,14 +51,29 @@ impl Window {
                 l.tag = Some(TextEdit::new(""));
                 tx.focus_when_shown("tag-name", true)
             }
-            "join" => self.run(
-                move || join(&ids),
-                |s, _| {
-                    s.library.picks.clear();
-                    s.search();
-                    s.notice = "Joined".into()
-                },
-            ),
+            "join" => {
+                tx.blur();
+                let picked = l.picks.clone();
+                let query = l.query.text.clone();
+                let filters = l.filters.clone();
+                self.run(
+                    move || join(&ids),
+                    move |s, joined| {
+                        let l = &mut s.library;
+                        if l.picks != picked || l.query.text != query || l.filters != filters {
+                            return;
+                        }
+                        l.anchor = field(&joined, "id").to_owned();
+                        l.picks = BTreeSet::from([l.anchor.clone()]);
+                        l.selected = Some(joined);
+                        l.details = false;
+                        l.query = TextEdit::new("");
+                        l.filters = Default::default();
+                        s.search();
+                        s.notice = "Joined".into()
+                    },
+                )
+            }
             "history.remove" | "restore" | "save" | "history.tag" => {
                 let tag = l.tag.as_ref().map(|t| t.text.trim().to_owned()).unwrap_or_default();
                 if action == "history.tag" && tag.is_empty() {

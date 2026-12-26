@@ -226,6 +226,9 @@ impl Library {
             tx.scroll_center_unless_visible_in_instant("captures", format!("capture-rows/{}", self.items[self.visible[rows[i].0]].id()));
         }
     }
+    pub fn awaiting_selection(&self) -> bool {
+        self.selected.is_some() && self.position().is_none()
+    }
     fn position(&self) -> Option<usize> {
         let id = field(self.selected.as_ref()?, "id");
         self.positions.get(id).copied()
@@ -273,6 +276,7 @@ impl Library {
     }
     fn update(&mut self, entries: Vec<Item>, cache: Option<&ImageCache>) {
         if self.in_grid
+            && !self.awaiting_selection()
             && !self.large
             && !self.items.is_empty()
             && self.query.text.is_empty()

@@ -116,14 +116,19 @@ impl Window {
                 handle.update(move |s, tx| {
                     let page = s.page;
                     let version = s.library.version();
+                    let reveal = s.library.awaiting_selection();
                     let generation = s.editor_generation();
                     let loading = s.movie.is_none() && s.editor.loading();
                     done(s, result);
                     if page != s.page || generation != s.editor_generation() || version != s.library.version() || loading {
                         tx.animated();
                         tx.unclipped_flights();
-                        if page != s.page && s.page == "Library" {
-                            s.library.restore_scroll(tx);
+                        if s.page == "Library" {
+                            if reveal && !s.library.awaiting_selection() {
+                                tx.scroll_to_instant("captures", 0., 0.);
+                            } else if page != s.page {
+                                s.library.restore_scroll(tx);
+                            }
                         }
                     }
                 });

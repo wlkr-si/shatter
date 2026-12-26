@@ -190,7 +190,7 @@ pub fn commands() -> Vec<Command> {
         entry("video frame PATH --out PNG [--at SEC] [--width PX]", "video.frame", "Save one movie or GIF frame", true),
         entry("video sheet PATH --out PNG [--columns N] [--rows N] [--width PX]", "video.sheet", "Make a contact sheet with times", true),
         entry("video trim PATH --out MP4 [--from SEC] [--to SEC]", "video.trim", "Save a segment of a movie or GIF as MP4", true),
-        entry("video gif PATH --out GIF [--fps N] [--width PX] [--max-bytes N]", "video.gif", "Make a looping GIF within a byte limit", true),
+        entry("video gif PATH --out GIF [--from SEC] [--to SEC] [--fps N] [--width PX] [--max-bytes N]", "video.gif", "Make a looping GIF within a byte limit", true),
         entry("pin open PATH|ID [--x X --y Y --zoom N --opacity N --click-through --hidden]", "pin.open", "Float a picture on every space without taking focus", true),
         entry("pin list", "pin.list", "Read each pin and its position", false),
         entry("pin set ID [--x X --y Y --zoom N --opacity N --click-through|--no-click-through --hidden|--show]", "pin.set", "Move, scale, fade, hide or show a pin", true),

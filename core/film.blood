@@ -205,6 +205,69 @@ pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSo
     plan
 }
 
+pub fn film_gif_clip(plan: FilmPlan, request: str) -> FilmPlan fails { EditError } {
+    let from = field(request,"from").as_f64() ?? 0.0
+    let to = field(request,"to").as_f64() ?? plan.duration
+    if from < 0.0 || std.num.min<f64>(to,plan.duration)-from < 0.000002 || to > plan.duration + 0.000001 {
+        fail EditError { message:"Choose start and end times inside the movie in seconds." }
+    }
+    let length = std.num.min<f64>(to, plan.duration)
+    let clipped = FilmPlan { width:plan.width, pointer:plan.pointer, volume:0.0, duration:length-from }
+    for span in plan.spans {
+        let end = span.at + (span.to-span.from)/span.rate
+        let a = std.num.max<f64>(from,span.at)
+        let b = std.num.min<f64>(length,end)
+        if a >= b { continue }
+        clipped.spans.push(FilmSpan {
+            from:span.from+(a-span.at)*span.rate, to:std.num.min<f64>(span.to,span.from+(b-span.at)*span.rate),
+            at:a-from, rate:span.rate,
+        })
+    }
+    clipped
+}
+
+priv fn film_gif_source(plan: FilmPlan, at: f64) -> f64 {
+    for span in plan.spans {
+        let end = span.at + (span.to-span.from)/span.rate
+        if at < end { return std.num.min<f64>(span.to,span.from+std.num.max<f64>(0.0,at-span.at)*span.rate) }
+    }
+    plan.spans[plan.spans.len()-1].to
+}
+
+pub fn film_gif_covers(mut doc: EditDocument, plan: FilmPlan, fps: u64) -> bool {
+    let duration = std.f64.floor(plan.duration*600000.0+0.5)/600000.0
+    let ticks = std.num.max<f64>(2.0,std.f64.floor(duration*100.0+0.5))
+    let frames = std.num.max<f64>(1.0,std.num.min<f64>(std.f64.floor(ticks/2.0),std.f64.floor(duration*fps.to_f64()+0.5)))
+    let step = duration/frames
+    let timed = false
+    for mark in mut doc.marks {
+        let kind = mark_text(mark,"kind")
+        if (kind != "redact" && kind != "pixelate") || (!mark.contains("from") && !mark.contains("to")) { continue }
+        let from = film_number(mark,"from",0.0)
+        let to = film_number(mark,"to",plan.spans[plan.spans.len()-1].to)
+        let a = plan.duration
+        let b = 0.0
+        for span in plan.spans {
+            let lo = std.num.max<f64>(from,span.from)
+            let hi = std.num.min<f64>(to,span.to)
+            if hi <= lo { continue }
+            a = std.num.min<f64>(a,span.at+(lo-span.from)/span.rate)
+            b = std.num.max<f64>(b,span.at+(hi-span.from)/span.rate)
+        }
+        if a >= b { continue }
+        let first_tick = std.f64.floor(a*100.0)+1.0
+        let last_tick = -std.f64.floor(-b*100.0)
+        let first_frame = -std.f64.floor(-(first_tick-0.5)*frames/ticks)-1.0
+        let last_frame = -std.f64.floor(-(last_tick-0.5)*frames/ticks)
+        let first = film_gif_source(plan,first_frame*step-0.00001)
+        let last = film_gif_source(plan,if last_frame >= frames { plan.duration } else { last_frame*step-0.00001 })
+        mark.insert("from",std.json.Value.parse("$first") ?? .Null)
+        mark.insert("to",std.json.Value.parse("$last") ?? .Null)
+        timed = true
+    }
+    timed
+}
+
 priv fn film_add(mut doc: EditDocument, json: str) fails { EditError } {
     let mark = fields_from(parse_json(json),"movie mark")?
     if mark.contains("id") { fail EditError { message:"Leave out the mark id when adding a movie edit." } }

@@ -87,12 +87,7 @@ pub fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     playing || update
 }
 fn encode(path: &str, from: f64, to: f64, out: &str) -> Reply<Value> {
-    let temp = line::temporary("mp4");
-    let clipped = temp.to_string_lossy();
-    let result = file_command(&["video", "trim", path, "--from", &from.to_string(), "--to", &to.to_string(), "--out", &clipped])
-        .and_then(|_| file_command(&["video", "gif", &clipped, "--width", "640", "--fps", "12", "--out", out]));
-    let _ = std::fs::remove_file(temp);
-    result
+    file_command(&["video", "gif", path, "--from", &from.to_string(), "--to", &to.to_string(), "--width", "640", "--fps", "12", "--out", out])
 }
 impl Window {
     pub fn load_movie(&mut self, meta: Value) {
@@ -205,7 +200,9 @@ impl Window {
     }
     fn video_output(&mut self, op: &'static str, tx: &mut Tx) {
         let Some(v) = self.movie.as_mut() else { return };
-        v.player.pause();
+        if op == "frame" {
+            v.player.pause();
+        }
         v.export = Some((op, TextEdit::new("")));
         tx.focus_when_shown("video-out", true);
         if op != "gif" || v.bytes.is_some() {

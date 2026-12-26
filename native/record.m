@@ -562,8 +562,8 @@ static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL 
   return right < left ? CGRectZero : CGRectMake(left, top, right - left + 1, bottom - top + 1);
 }
 
-static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSUInteger limit,
-                         int *written, NSDate *until, ShatterError error) {
+static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, double from, double duration,
+                         NSUInteger limit, NSDictionary *input, int *written, NSDate *until, ShatterError error) {
   uint8_t header[] = {'G','I','F','8','9','a', w, w >> 8, h, h >> 8, 0x70, 0, 0,
       0x21, 0xff, 11, 'N','E','T','S','C','A','P','E','2','.','0', 3, 1, 0, 0, 0};
   NSMutableData *gif = [NSMutableData dataWithBytes:header length:sizeof(header)];
@@ -575,10 +575,12 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSU
   int last = 0;
   *written = 0;
   for (int i = 0; i < count; i++) {
+    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
     if (until.timeIntervalSinceNow <= 0) return ShatterFail(error, @"timeout", @"Try a shorter video or smaller GIF.");
     int start = (int)llround((double)i * ticks / count);
     int end = (int)llround((double)(i + 1) * ticks / count);
-    CGImageRef frame = CopyFrame(frames, CMTimeMultiplyByRatio(movie.duration, i, count), error);
+    CMTime at = CMTimeMake(llround((from + i * duration / count) * 600000), 600000);
+    CGImageRef frame = CopyFrame(frames, at, error);
     if (!frame) return nil;
     CGContextRef ctx = Bitmap(pixels.mutableBytes, w, h, w * 4);
     if (!ctx) {
@@ -624,7 +626,11 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   NSDictionary *info = Info(movie);
   int width = [input[@"width"] ?: @960 intValue], fps = [input[@"fps"] ?: @15 intValue];
   int original = [info[@"w"] intValue], height = [info[@"h"] intValue];
-  double duration = CMTimeGetSeconds(movie.duration);
+  double length = CMTimeGetSeconds(movie.duration);
+  double from = [input[@"from"] doubleValue], to = [input[@"to"] ?: @(length) doubleValue];
+  if (!(from >= 0 && from < MIN(length,to) && to <= length + .000001))
+    return ShatterFail(error, @"usage", @"Choose start and end times inside the video, in seconds.");
+  double duration = MIN(length,to)-from;
   long long budget = [input[@"max_bytes"] ?: @134217728 longLongValue];
   if (width < 1 || width > 4096 || fps < 1 || fps > 50 || budget < 1)
     return ShatterFail(error, @"usage", @"Use 1–50 fps, a width of 1–4096 and a positive byte limit.");
@@ -634,6 +640,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   int count = MAX(1, MIN(ticks / 2, (int)llround(duration * fps)));
   int readable = MIN(w, 320);
   NSUInteger limit = MIN(budget, 134217728);
+  BOOL fixed = [input[@"fixed_fps"] boolValue];
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
   for (;;) {
     int h = MAX(1, (int)llround((double)w * height / original));
@@ -641,7 +648,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
     int written;
     NSData *data;
     NSError *failure = nil;
-    @autoreleasepool { data = Animation(movie, w, h, count, ticks, limit, &written, until, &failure); }
+    @autoreleasepool { data = Animation(movie, w, h, count, ticks, from, duration, limit, input, &written, until, &failure); }
     if (data) {
       NSError *cause = nil;
       if (![data writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
@@ -653,9 +660,9 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
       return nil;
     }
     if (w > readable) w = MAX(readable, w * 3 / 4);
-    else if (count > MAX(2, duration * 4)) count = MAX(2, count * 2 / 3);
+    else if (!fixed && count > MAX(2, duration * 4)) count = MAX(2, count * 2 / 3);
     else if (w > 48) w = MAX(48, w * 3 / 4);
-    else if (count > 2 && ticks <= 65535 * (count / 2)) count = MAX(2, count / 2);
+    else if (!fixed && count > 2 && ticks <= 65535 * (count / 2)) count = MAX(2, count / 2);
     else return ShatterFail(error, @"refused", @"The GIF cannot fit. Increase the byte limit or trim the video.");
   }
 }

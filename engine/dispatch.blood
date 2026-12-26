@@ -13,6 +13,7 @@ pub fn answer(input: str) -> str needs { World } {
 }
 
 pub fn answer_client(input: str, client: i32) -> str needs { World } {
+    if shatter.text(input,"ask") == "video.gif" && edited_gif(input,client) is .Some(reply) { return reply }
     let request = visible_request(input) catch { HeldBack { reply } => return reply }
     let name = shatter.text(request, "ask")
     match name {

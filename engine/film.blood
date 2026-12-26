@@ -37,6 +37,58 @@ priv fn film_save(item: FilmSnapshot, after: str, history: shatter.EditHistory, 
     ""
 }
 
+priv fn film_publish(item: FilmSnapshot, stage: str, out: str, cached: bool, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    if client >= 0 {
+        let waiting = shatter.native.call("film.check-client","{\"client\":$client}")
+        if !shatter.text(waiting,"code").is_empty() { return waiting }
+    }
+    if !item.id.is_empty() {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        if !film_current(item)? { return shatter.refuse("conflict","The movie edit changed during rendering. Try again.") }
+        if cached { std.sys.Fs.rename(stage,out)? }
+    }
+    if !cached { let _ = std.sys.Fs.copy_file_with(stage,out,std.sys.CopyOptions { overwrite:.FailIfExists })? }
+    ""
+}
+
+priv fn film_gif(item: FilmSnapshot, mut doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, request: str, client: i32) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
+    let out = shatter.text(request,"out")
+    if !std.text.lower(out).ends_with(".gif") { return shatter.refuse("usage","Give a new --out FILE.gif.") }
+    if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) {
+        return shatter.refuse("refused","Use the Shatter command to save in this folder.")
+    }
+    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict","Choose a new output file.") }
+    let fps = shatter.field(request,"fps").as_u64() ?? 15
+    let width = shatter.field(request,"width").as_u64() ?? 960
+    if fps < 1 || fps > 50 || width < 1 || width > 4096 {
+        return shatter.refuse("usage","Use 1–50 fps and a width of 1–4096.")
+    }
+    let clip = shatter.film_gif_clip(plan,request)?
+    clip.width = std.num.min<u64>(clip.width,std.num.max<u64>(16,width))
+    if clip.duration * fps.to_f64() > 18000.0 {
+        return shatter.refuse("refused","Trim the video first or use a lower frame rate.")
+    }
+    if shatter.flag(request,"dry") {
+        return "{\"changed\":false,\"dry\":true,\"duration\":${clip.duration},\"path\":${shatter.quote(out)}}"
+    }
+    let fixed = shatter.film_gif_covers(mut doc,clip,fps)
+    let base = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}"
+    let movie = "$base.mp4"
+    let gif = "$base.gif"
+    defer { std.sys.Fs.remove(movie) ?? () }
+    defer { std.sys.Fs.remove(gif) ?? () }
+    let rendered = film_draw("film.render",item,doc,clip,source,movie,0,client)
+    if !shatter.text(rendered,"code").is_empty() { return rendered }
+    let max = shatter.field(request,"max_bytes").as_u64() ?? 134217728
+    let options = "{\"path\":${shatter.quote(movie)},\"out\":${shatter.quote(gif)},\"fps\":$fps,\"width\":$width,\"max_bytes\":$max,\"fixed_fps\":$fixed,\"client\":$client}"
+    let result = shatter.native.call("video.gif",options)
+    if !shatter.text(result,"code").is_empty() { return result }
+    let refused = film_publish(item,gif,out,false,client)?
+    if !refused.is_empty() { return refused }
+    shatter.put_text(result,"path",out)
+}
+
 priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, request: str, revision: u64, audio: bool, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request,"dry")
     let out = shatter.text(request,"out")
@@ -72,17 +124,8 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     if !shatter.field(request,"max_duration").is_null() && (shatter.field(result,"duration").as_f64() ?? 0.0) > (shatter.field(request,"max_duration").as_f64() ?? 0.0) + 0.000001 {
         return shatter.refuse("refused","The encoded movie exceeds the duration limit. Try a shorter trim.")
     }
-    if client >= 0 {
-        let waiting = shatter.native.call("film.check-client","{\"client\":$client}")
-        if !shatter.text(waiting,"code").is_empty() { return waiting }
-    }
-    if !item.id.is_empty() {
-        let lock = state_lock()?
-        defer { std.sys.Fs.close(move lock) ?? () }
-        if !film_current(item)? { return shatter.refuse("conflict","The movie edit changed during rendering. Try again.") }
-        if cached { std.sys.Fs.rename(stage,out)? }
-    }
-    if !cached { let _ = std.sys.Fs.copy_file_with(stage,out,std.sys.CopyOptions { overwrite:.FailIfExists })? }
+    let refused = film_publish(item,stage,out,cached,client)?
+    if !refused.is_empty() { return refused }
     let reply = shatter.put_text(result,"path",out)
     reply = shatter.put_text(reply,"id",item.id)
     reply = shatter.put(reply,"revision","$revision")
@@ -128,7 +171,8 @@ priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } f
     } else if editing && action != "show" {
         shatter.edit_action(mut doc,mut history,action,request)?
     }
-    let plan = shatter.film_plan(mut doc,mut history,source,request)?
+    let plan = shatter.film_plan(mut doc,mut history,source,if op == "video.gif" { "{}" } else { request })?
+    if op == "video.gif" { return film_gif(item,mut doc,plan,source,request,client)? }
     if !editing { return film_output(item,doc,plan,source,request,history.revision,(shatter.field(info,"audio_tracks").as_u64() ?? 0)>0,client)? }
     let after = std.json.encode(doc)
     let dry = shatter.flag(request,"dry")
@@ -159,6 +203,19 @@ priv fn film_result(meta: str, request: str, client: i32) -> str needs { World }
         std.sys.IoError { kind, .. } => file_error(kind),
         shatter.EditError { code,message } => shatter.refuse(code,message),
     }
+}
+
+priv fn edited_gif(request: str, client: i32) -> Option<str> needs { World } {
+    let path = shatter.text(request,"path")
+    if !path.starts_with("/") || path.contains("\0") { return .None }
+    let resolved = std.sys.Fs.resolve(path) ?? path.clone()
+    let id = library_owner(resolved) ?? ""
+    if id.is_empty() || !has_edit("${home()}/captures/$id") { return .None }
+    let item = capture(id)
+    if shatter.text(item,"kind") != "video" { return .None }
+    let issue = media_options(request,["path","out","width","fps","max_bytes","from","to"])
+    if !issue.is_empty() { return .Some(shatter.refuse("usage",issue)) }
+    .Some(film_result(item,request,client))
 }
 
 pub fn video_edit(request: str, client: i32) -> str needs { World } {

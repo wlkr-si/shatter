@@ -402,7 +402,7 @@ fn table(b: &Browser, k: Look) -> El {
         header = header.child(if w == 0. { cell.grow(1.).min_w(0.) } else { cell.w(w) });
     }
     let mut table = col().w_full().gap(2.).child(header).child(rune::el().w_full().h(1.).fill(k.line));
-    for (i, item) in rows(&b.listing, "items").iter().enumerate() {
+    for (i, item) in line::items(&b.listing, "items").iter().enumerate() {
         let name = field(item, "name").to_owned();
         let kind = field(item, "kind");
         let mut line = row().w_full().center_y().min_h(38.).radius(6.).hover(k.mat);

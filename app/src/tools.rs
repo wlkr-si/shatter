@@ -574,7 +574,7 @@ fn field_box(k: Look, id: &str, label: &str, value: &TextEdit, placeholder: &str
 
 fn graph(k: Look, width: f32, s: &Value, start: f64, end: f64) -> El {
     let h = 96.;
-    let samples = line::rows(s, "samples");
+    let samples = line::items(s, "samples");
     let peak = samples.iter().filter_map(|x| x["latency_ms"].as_f64()).fold(0.1_f64, f64::max);
     let top = if peak > 1. { peak.ceil() } else { (peak * 10.).ceil() / 10. };
     let mut plot = Shape::new();
@@ -583,13 +583,13 @@ fn graph(k: Look, width: f32, s: &Value, start: f64, end: f64) -> El {
     }
     let span = (end - start).max(1.);
     let at_x = |ms: f64| ((ms - start) / span * f64::from(width)).clamp(0., f64::from(width)) as f32;
-    for outage in line::rows(s, "outages") {
+    for outage in line::items(s, "outages") {
         let left = at_x(outage["from_ms"].as_f64().unwrap_or(start));
         let right = at_x(outage["through_ms"].as_f64().unwrap_or(end));
         plot = plot.rect([left, 0., (right - left).max(1.).min(width - left), h], k.danger.alpha(0.16));
     }
     let mut prev = None;
-    for sample in &samples {
+    for sample in samples {
         let ms = sample["at_ms"].as_f64().unwrap_or(start);
         let x = at_x(ms).clamp(2., width - 2.);
         if let Some(latency) = sample["latency_ms"].as_f64() {
@@ -684,7 +684,7 @@ fn network_panel(s: &Window, k: Look, width: f32) -> El {
         );
     }
     let mut body = col().w_full().gap(16.).child(form);
-    let targets = line::rows(&n.reply, "targets");
+    let targets = line::items(&n.reply, "targets");
     if targets.is_empty() {
         return body;
     }
@@ -706,10 +706,10 @@ fn network_panel(s: &Window, k: Look, width: f32) -> El {
     }
     body = body.child(header);
     for target in targets {
-        let host = field(&target, "host");
+        let host = field(target, "host");
         let port = target["port"].as_u64().unwrap_or(0);
         let address = if port == 0 { host.to_owned() } else { format!("{host}:{port}") };
-        let target_name = format!("{}  ·  {address}", field(&target, "name"));
+        let target_name = format!("{}  ·  {address}", field(target, "name"));
         let availability = target["availability"].as_f64().map_or("—".to_owned(), |pct| format!("{pct:.1}% available"));
         let latency = target["latest"].as_f64().map_or("—".to_owned(), |ms| if ms < 1. { "<1 ms".to_owned() } else { format!("{ms:.0} ms") });
         let mut card = col()
@@ -733,8 +733,8 @@ fn network_panel(s: &Window, k: Look, width: f32) -> El {
                     .child(k.label(&latency, k.soft, 12., 400.))
                     .child(k.label(&availability, k.ink, 12., 500.)),
             )
-            .child(graph(k, (width - 62.).max(40.), &target, begin, end));
-        for outage in line::rows(&target, "outages").into_iter().rev() {
+            .child(graph(k, (width - 62.).max(40.), target, begin, end));
+        for outage in line::items(target, "outages").iter().rev() {
             let began = outage["from_ms"].as_f64().unwrap_or(begin) / 1000.;
             let ended = outage["through_ms"].as_f64().unwrap_or(end) / 1000.;
             card = card.child(row().center_y().justify_between().child(k.label("Outage", k.danger, 12., 500.)).child(k.label(
@@ -775,7 +775,7 @@ fn format_title(typ: &str) -> &'static str {
 
 fn clipboard_panel(s: &Window, k: Look) -> El {
     let c = &s.tools.clipboard;
-    let items = line::rows(&c.reply, "items");
+    let items = line::items(&c.reply, "items");
     let mut pane = col().w_full().gap(10.);
     if !rune::is_headless() {
         pane = pane.key("private-clipboard");
@@ -786,12 +786,12 @@ fn clipboard_panel(s: &Window, k: Look) -> El {
     if items.is_empty() && !c.reply.is_null() {
         pane = pane.child(k.status("Clipboard is empty", 14.));
     }
-    for v in &items {
+    for v in items {
         let i = v["item"].as_u64().unwrap_or_default();
         if items.len() > 1 {
             pane = pane.child(k.label(&format!("Item {}", i + 1), k.soft, 12., 500.));
         }
-        let types = line::rows(v, "types");
+        let types = line::items(v, "types");
         for (j, typ) in types.iter().filter_map(Value::as_str).enumerate() {
             let on = c.format["item"] == i && c.format["type"] == typ;
             let title = format_title(typ);
@@ -970,7 +970,7 @@ fn metadata_panel(s: &Window, k: Look) -> El {
                     .disabled(t.metadata_path.text.is_empty() || s.pending > 0),
             ),
     );
-    let links = line::rows(&t.metadata, "links");
+    let links = line::items(&t.metadata, "links");
     if !t.metadata.is_null() && links.is_empty() {
         body = body.child(k.status("No links in this picture", 13.));
     }

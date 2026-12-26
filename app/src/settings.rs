@@ -1,5 +1,5 @@
 use super::*;
-use line::{ask, field, rows};
+use line::{ask, field, items, rows};
 use rune::el;
 use std::collections::BTreeSet;
 use ui::{control, field_box, glyph};
@@ -31,6 +31,7 @@ struct Setting {
     kind: String,
     title: String,
     meaning: String,
+    search: String,
     group: &'static str,
     order: usize,
     choices: Vec<(String, String)>,
@@ -153,42 +154,49 @@ impl Window {
                     menu_items: rows(&tray, "choices"),
                     ..Default::default()
                 };
-                let fields = rows(&v, "settings");
+                let fields = items(&v, "settings");
                 if let Some(actions) = fields.iter().find(|item| item["key"] == "sound_actions") {
                     s.settings.sound_actions = rows(&actions["value"], "value");
                 }
                 s.settings.fields = fields
-                    .into_iter()
+                    .iter()
                     .filter(|item| item["key"] != "sound_actions" && item["key"] != "library_columns")
                     .filter_map(|item| {
-                        let key = field(&item, "key").to_owned();
+                        let key = field(item, "key").to_owned();
                         let value = item["value"].clone();
-                        let meaning = field(&item, "meaning").to_owned();
+                        let meaning = field(item, "meaning").to_owned();
                         let (order, &(_, title, group)) = SETTINGS.iter().enumerate().find(|(_, (name, _, _))| *name == key)?;
-                        let mut choices: Vec<_> = rows(&item, "choices")
+                        let mut choices: Vec<_> = items(item, "choices")
                             .iter()
                             .map(|choice| (field(choice, "value").to_owned(), field(choice, "title").to_owned()))
                             .collect();
                         if key == "toast_display" {
-                            choices.extend(rows(&displays, "displays").iter().map(|d| (d["id"].to_string(), field(d, "name").to_owned())));
+                            choices.extend(items(&displays, "displays").iter().map(|d| (d["id"].to_string(), field(d, "name").to_owned())));
                         }
                         if key == "text_language" {
-                            choices.extend(rows(&languages, "languages").iter().filter_map(|v| {
+                            choices.extend(items(&languages, "languages").iter().filter_map(|v| {
                                 let code = v.as_str()?;
                                 let name = languages["names"][code].as_str()?;
                                 Some((code.to_owned(), name.to_owned()))
                             }));
                         }
-                        let name = title.to_owned();
+                        if key == "default_workflow" {
+                            choices = vec![(String::new(), "Use settings below".into())];
+                            choices.extend(s.settings.workflows.iter().map(|workflow| {
+                                let name = field(workflow, "name").to_owned();
+                                (name.clone(), name)
+                            }));
+                        }
                         let edit = TextEdit::new(setting_text(&key, &value));
                         Some(Setting {
-                            title: name,
+                            search: format!("{title}\n{meaning}").to_lowercase(),
+                            title: title.to_owned(),
                             key,
                             meaning,
                             group,
                             order,
                             choices,
-                            kind: field(&item, "kind").to_owned(),
+                            kind: field(item, "kind").to_owned(),
                             cleared: None,
                             edit,
                             value,
@@ -310,6 +318,9 @@ impl Window {
                 if requested.starts_with("hotkey_") && previous != next {
                     item.cleared = (next == "").then(|| display(previous));
                 }
+                if requested.starts_with("hotkey_") {
+                    s.library.prefs[&requested] = next.clone();
+                }
                 item.value = next.clone();
                 ui::appearance_setting(&requested, &item.value);
                 if item.edit.text == edit {
@@ -425,24 +436,6 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     s.save_setting(i, tx);
     true
 }
-fn choices<'a>(s: &'a Window, key: &str) -> Vec<(&'a str, &'a str)> {
-    match key {
-        "default_uploader" => s.settings.profiles.iter().filter_map(Value::as_str).map(|name| (name, name)).collect(),
-        "default_workflow" => std::iter::once(("", "Use settings below"))
-            .chain(s.settings.workflows.iter().map(|v| {
-                let name = field(v, "name");
-                (name, name)
-            }))
-            .collect(),
-        _ => s
-            .settings
-            .fields
-            .iter()
-            .find(|item| item.key == key)
-            .map_or_else(Vec::new, |item| item.choices.iter().map(|(value, title)| (value.as_str(), title.as_str())).collect()),
-    }
-}
-
 const FRIENDLY_NUMBERS: &[(&str, i64, &str)] = &[
     ("record_countdown", -1, "Automatic"),
     ("library_scrollbar", 0, "System"),
@@ -475,8 +468,8 @@ fn numeric_value(key: &str, kind: &str, text: &str) -> Option<Value> {
 }
 
 pub(super) fn refresh_values(s: &mut Window, reply: &Value) {
-    for row in rows(reply, "settings") {
-        if let Some(item) = s.settings.fields.iter_mut().find(|item| item.key == field(&row, "key")) {
+    for row in items(reply, "settings") {
+        if let Some(item) = s.settings.fields.iter_mut().find(|item| item.key == field(row, "key")) {
             item.value = row["value"].clone();
             item.edit = TextEdit::new(setting_text(&item.key, &item.value));
         }
@@ -487,41 +480,56 @@ fn sound_choice(key: &str) -> bool {
     matches!(key, "sound_capture" | "sound_copy" | "sound_share" | "sound_error")
 }
 
+fn selector(k: Look, key: &str, title: &str, shown: &str, open: bool, i: usize) -> El {
+    let text = library_text(shown);
+    control(k, &format!("setting-{key}"), &format!("{title}, {shown}"), move |s, _| {
+        s.settings.choices = (!open).then_some(i);
+        s.settings.options = Directory::default();
+    })
+    .expanded(open)
+    .w_full()
+    .px(9.)
+    .gap(6.)
+    .fill(k.mat)
+    .justify_between()
+    .child(k.label(&text, k.ink, 13., 500.).truncate_middle().min_w(0.).help_when_truncated(text))
+    .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft))
+}
+
 fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     let profile = i == s.settings.fields.len();
     let key = if profile { "default_uploader" } else { s.settings.fields[i].key.as_str() };
-    let names = choices(s, key);
-    let shown = names.iter().find(|(value, _)| *value == active).map_or(
-        if profile && active.is_empty() {
+    let shown = if profile {
+        if active.is_empty() {
             "None"
-        } else if matches!(key, "overlay_format_template" | "overlay_info_template") {
-            "Custom format"
-        } else if key == "text_language" || key == "toast_display" {
-            "Unavailable"
+        } else if s.settings.profiles.iter().any(|v| v == active) {
+            active
         } else {
             "Choose…"
-        },
-        |(_, title)| *title,
-    );
-    let label = format!("{}, {shown}", if profile { "Default uploader" } else { &s.settings.fields[i].title });
+        }
+    } else {
+        s.settings.fields[i].choices.iter().find(|(value, _)| value == active).map_or(
+            if matches!(key, "overlay_format_template" | "overlay_info_template") {
+                "Custom format"
+            } else if key == "text_language" || key == "toast_display" {
+                "Unavailable"
+            } else {
+                "Choose…"
+            },
+            |(_, title)| title.as_str(),
+        )
+    };
+    let title = if profile { "Default uploader" } else { &s.settings.fields[i].title };
     let open = s.settings.choices == Some(i);
-    let mut choices = col().gap(4.).w(w).child(
-        control(k, &format!("setting-{key}"), &label, move |s, _| {
-            s.settings.choices = if open { None } else { Some(i) };
-            s.settings.options = Directory::default();
-        })
-        .expanded(open)
-        .w_full()
-        .px(9.)
-        .gap(6.)
-        .fill(k.mat)
-        .justify_between()
-        .child(k.label(&library_text(shown), k.ink, 13., 500.).truncate_middle().min_w(0.).help_when_truncated(library_text(shown)))
-        .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
-    );
+    let mut choices = col().gap(4.).w(w).child(selector(k, key, title, shown, open, i));
     if !open {
         return choices;
     }
+    let names: Vec<_> = if profile {
+        s.settings.profiles.iter().filter_map(Value::as_str).map(|name| (name, name)).collect()
+    } else {
+        s.settings.fields[i].choices.iter().map(|(name, title)| (name.as_str(), title.as_str())).collect()
+    };
     if names.is_empty() {
         return choices.child(button(k, "manage-uploaders", "Add uploader…", false, |s, _| s.go("Uploaders")));
     }
@@ -585,19 +593,7 @@ fn retention(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         |(_, title)| (*title).to_owned(),
     );
     let open = s.settings.choices == Some(i);
-    let mut menu = col().gap(4.).w(w).child(
-        control(k, &format!("setting-{}", item.key), &format!("{}, {shown}", item.title), move |s, _| {
-            s.settings.choices = if open { None } else { Some(i) }
-        })
-        .w_full()
-        .px(9.)
-        .gap(6.)
-        .fill(k.mat)
-        .justify_between()
-        .help(item.meaning.clone())
-        .child(k.label(&shown, k.ink, 13., 500.).min_w(0.).truncate())
-        .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
-    );
+    let mut menu = col().gap(4.).w(w).child(selector(k, &item.key, &item.title, &shown, open, i).help(item.meaning.clone()));
     if open {
         for &(value, title) in choices {
             let key = format!("choose-{}-{value}", item.key);
@@ -1013,10 +1009,10 @@ fn upload_types(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
 }
 
 fn sound_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
-    let tones = choices(s, &item.key);
+    let tones = &item.choices;
     let action = item.key.trim_start_matches("sound_").to_owned();
     let current = if s.settings.sound_actions.iter().any(|v| v == &action) { item.value.as_str().unwrap_or("default") } else { "none" };
-    let label = tones.iter().find(|(tone, _)| *tone == current).map_or("Default", |(_, label)| *label);
+    let label = tones.iter().find(|(tone, _)| tone == current).map_or("Default", |(_, label)| label.as_str());
     let key = &item.key;
     let open = s.settings.choices == Some(i);
     let mut list = col().w(w).gap(4.).child(disclosure(k, &format!("setting-{key}"), label, open, i, w));
@@ -1204,7 +1200,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         }
     } else if matches!(item.key.as_str(), "keep_days" | "keep_bytes") {
         tail = tail.child(retention(s, k, i, item, w))
-    } else if !choices(s, &item.key).is_empty() {
+    } else if !item.choices.is_empty() {
         tail = tail.child(menu(s, k, i, &display(&item.value), w))
     } else if item.key.contains("folder") && s.settings.folder != Some(i) {
         let path = display(&item.value);
@@ -1307,14 +1303,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             }),
     );
     for title in ["After capture", "Selection", "Recording", "Editor", "Words", "Library", "Uploads", "Menu", "Sounds", "Appearance", "Advanced"] {
-        let group_matches = title.to_lowercase().contains(&query);
+        let group_matches = query.is_empty() || title.to_lowercase().contains(&query);
         let fields = s.settings.fields.iter().enumerate().filter(|(_, item)| {
             item.group == title
                 && (!query.is_empty() || title != "Sounds" || sound || item.key == "sound")
-                && (group_matches
-                    || item.title.to_lowercase().contains(&query)
-                    || item.meaning.to_lowercase().contains(&query)
-                    || item.key.contains(&query))
+                && (group_matches || item.search.contains(&query) || item.key.contains(&query))
         });
         let show_uploader = (group_matches || "default uploader".contains(&query)) && title == "Uploads";
         let mut fields = fields.peekable();

@@ -1,5 +1,5 @@
 use super::*;
-use line::{ask, field};
+use line::{ask, field, items};
 use rune::{Drag, Phase, Pixels, SurfaceFit, el};
 use std::{os::unix::fs::MetadataExt, path::Path};
 use ui::{control, glyph, scroll};
@@ -579,10 +579,6 @@ fn picture(w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
         );
     }
     canvas
-}
-
-fn items<'a>(page: &'a Value, field: &str) -> &'a [Value] {
-    page[field].as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
 fn lines(w: &Words, page: &Value, k: Look) -> El {

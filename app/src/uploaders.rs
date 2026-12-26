@@ -99,7 +99,7 @@ impl Window {
                 Ok((profiles, receipts, records))
             },
             |s, (profiles, recent, records)| {
-                s.uploaders.profiles = rows(&profiles, "items").into_iter().filter_map(|p| p.as_str().map(str::to_owned)).collect();
+                s.uploaders.profiles = line::strings(&profiles, "items").map(str::to_owned).collect();
                 if s.uploaders.directory.start >= s.uploaders.directory.matches(s.uploaders.profiles.iter().map(String::as_str)).len() {
                     s.uploaders.directory.start = 0;
                 }
@@ -589,7 +589,7 @@ impl Uploaders {
                 continue;
             }
             answers[field(&prompt.item, "name")] =
-                if rows(&prompt.item, "choices").is_empty() { json!(prompt.edit.text) } else { json!(prompt.choice) };
+                if line::items(&prompt.item, "choices").is_empty() { json!(prompt.edit.text) } else { json!(prompt.choice) };
         }
         answers
     }
@@ -629,7 +629,7 @@ fn prompt_view(k: Look, u: &Uploaders) -> El {
     let mut form = col().w_full().gap(8.).key("upload-prompts");
     for (i, prompt) in u.prompts.iter().enumerate() {
         let label = field(&prompt.item, "label");
-        let choices = rows(&prompt.item, "choices");
+        let choices = line::items(&prompt.item, "choices");
         let mut line = row().w_full().center_y().gap(8.).child(k.label(label, k.ink, 13., 500.).w(136.).truncate());
         if choices.is_empty() {
             let input = k

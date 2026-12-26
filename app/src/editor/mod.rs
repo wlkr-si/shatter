@@ -6,6 +6,7 @@ use geometry::*;
 use icons::*;
 use line::{ask, field, rows};
 use rune::{Icon, Pixels};
+use std::time::Duration;
 use ui::{control, glyph};
 
 const TOOLS: [(&str, &str, char, &Icon); 21] = [
@@ -42,6 +43,7 @@ pub struct Editor {
     id: String,
     name: String,
     doc: Value,
+    revision: Option<u64>,
     image: Option<Pixels>,
     size: Point,
     selected: String,
@@ -63,6 +65,7 @@ impl Default for Editor {
             id: String::new(),
             name: String::new(),
             doc: Value::Null,
+            revision: None,
             image: None,
             size: [1., 1.],
             selected: String::new(),
@@ -108,7 +111,84 @@ impl Editor {
     }
 }
 
+fn edit_picture(reply: &Value) -> Reply<Pixels> {
+    let shown = field(reply, "path");
+    let path = if shown.ends_with(".png") && std::path::Path::new(shown).is_file() {
+        shown.to_owned()
+    } else {
+        field(&ask(json!({"ask":"render","id":reply["id"],"if_revision":reply["revision"]}))?, "path").to_owned()
+    };
+    let bytes = std::fs::read(path).map_err(|_| "Could not open the render.")?;
+    let (w, h, pixels) = rune::image::png_rgba_bytes_srgb(&bytes).ok_or("Could not decode the render.")?;
+    Ok(Pixels::from_rgba(w, h, pixels))
+}
+
+pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<(String, u64)>> {
+    let (send, receive) = mpsc::channel::<Option<(String, u64)>>();
+    std::thread::spawn(move || {
+        let mut active = None;
+        loop {
+            let update = if active.is_some() {
+                receive.recv_timeout(Duration::from_millis(850))
+            } else {
+                receive.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            };
+            match update {
+                Ok(next) => active = next,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let Some((id, revision)) = active.clone() else { continue };
+                    let Ok(reply) = ask(json!({"ask":"edit.show","id":id,"if_revision":revision})) else { continue };
+                    if reply["unchanged"] == true {
+                        continue;
+                    }
+                    let Ok(picture) = edit_picture(&reply) else { continue };
+                    let Ok(current) = ask(json!({"ask":"edit.show","id":id,"if_revision":reply["revision"]})) else { continue };
+                    if current["unchanged"] != true {
+                        continue;
+                    }
+                    handle.update(move |s, _| {
+                        let editor = &mut s.editor;
+                        if s.page == "Editor" && editor.id == id && editor.revision == Some(revision) && s.pending == 0 && editor.drag.is_none() {
+                            let input = editor.input.take();
+                            editor.load(&reply, picture);
+                            if editor.selected.is_empty() || editor.current().is_some() {
+                                editor.input = input;
+                            } else {
+                                editor.selected.clear();
+                            }
+                            s.watch_editor();
+                        }
+                    });
+                }
+            }
+        }
+    });
+    send
+}
+
+impl Editor {
+    fn load(&mut self, reply: &Value, picture: Pixels) {
+        self.doc = reply["edit"].clone();
+        self.revision = reply["revision"].as_u64();
+        let (w, h) = picture.size();
+        self.size = [w as f32, h as f32];
+        self.image = Some(picture);
+        self.undo = n(reply, "undo") > 0.;
+        self.redo = n(reply, "redo") > 0.;
+        self.words.clear();
+        self.picked.clear();
+        self.input = None;
+    }
+}
+
 impl Window {
+    fn watch_editor(&self) {
+        if let (Some(watch), Some(revision)) = (&self.editor_watch, self.editor.revision) {
+            let _ = watch.send(Some((self.editor.id.clone(), revision)));
+        }
+    }
+
     pub fn open_editor(&mut self) {
         let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
         self.editor = Editor::default();
@@ -133,44 +213,38 @@ impl Window {
         }
         let id = self.editor.id.clone();
         action["id"] = json!(id);
+        if action["ask"] != "edit.show" {
+            action["if_revision"] = json!(self.editor.revision);
+        }
         let add = action["ask"] == "edit.add";
         let crop = action["ask"] == "edit.crop";
         self.run(
             move || {
-                let result = if action["mark"]["path"].is_string() {
-                    let mut args = vec!["edit", field(&action, "id"), if add { "add" } else { "set" }];
-                    if !add {
-                        args.push(field(&action, "mark_id"))
+                let mut reply = if action["mark"]["path"].is_string() {
+                    if let Some(path) = action["mark"]["path"].as_str()
+                        && !std::path::Path::new(path).is_absolute()
+                    {
+                        let path = std::path::absolute(path).map_err(|_| "Could not resolve the image path.")?;
+                        action["mark"]["path"] = json!(path);
                     }
-                    let payload = action["mark"].to_string();
-                    args.push(&payload);
-                    line::file_command(&args)?
+                    line::file_command(&["ask", &action.to_string()])?
                 } else {
                     ask(action)?
                 };
-                let path = if result["changed"] == true && field(&result, "path").ends_with("/render.png") {
-                    field(&result, "path").to_owned()
-                } else {
-                    field(&ask(json!({"ask":"render","id":result["id"]}))?, "path").to_owned()
-                };
-                let bytes = std::fs::read(path).map_err(|_| "Could not open the render.")?;
-                let (w, h, pixels) = rune::image::png_rgba_bytes_srgb(&bytes).ok_or("Could not decode the render.")?;
-                Ok((result, Pixels::from_rgba(w, h, pixels)))
+                let mut picture = edit_picture(&reply)?;
+                let current = ask(json!({"ask":"edit.show","id":reply["id"],"if_revision":reply["revision"]}))?;
+                if current["unchanged"] != true {
+                    reply = current;
+                    picture = edit_picture(&reply)?;
+                }
+                Ok((reply, picture))
             },
             move |s, (reply, picture)| {
                 let e = &mut s.editor;
-                if e.id != id {
+                if s.page != "Editor" || e.id != id {
                     return;
                 }
-                e.doc = reply["edit"].clone();
-                let (w, h) = picture.size();
-                e.size = [w as f32, h as f32];
-                e.image = Some(picture);
-                e.undo = n(&reply, "undo") > 0.;
-                e.redo = n(&reply, "redo") > 0.;
-                e.words.clear();
-                e.picked.clear();
-                e.input = None;
+                e.load(&reply, picture);
                 if add {
                     let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
                     e.select(&new);
@@ -180,6 +254,7 @@ impl Window {
                 if crop {
                     e.zoom(0.)
                 }
+                s.watch_editor();
             },
         )
     }

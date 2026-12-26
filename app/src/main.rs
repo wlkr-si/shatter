@@ -30,11 +30,13 @@ struct Window {
     workflows: workflows::Workflows,
     cache: Option<ImageCache>,
     worker: Option<(AppHandle<Window>, mpsc::Sender<Job>)>,
+    editor_watch: Option<mpsc::Sender<Option<(String, u64)>>>,
     pending: usize,
 }
 
 impl Window {
     fn new(handle: AppHandle<Self>) -> Self {
+        let editor_watch = (!rune::is_headless()).then(|| editor::watch(handle.clone()));
         let worker = if rune::is_headless() {
             None
         } else {
@@ -57,6 +59,7 @@ impl Window {
             workflows: workflows::Workflows::default(),
             cache: None,
             worker,
+            editor_watch,
             pending: 0,
         }
     }
@@ -89,6 +92,9 @@ impl Window {
     }
 
     fn go(&mut self, page: &'static str) {
+        if let Some(watch) = &self.editor_watch {
+            let _ = watch.send(None);
+        }
         self.page = page;
         self.notice.clear();
         self.error = false;

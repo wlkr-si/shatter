@@ -3,7 +3,7 @@
   "marks": [
     {"id":"m1", "kind":"erase", "x":44, "y":413, "w":235, "h":51},
     {"id":"m2", "kind":"redact", "x":1044, "y":23, "w":116, "h":38},
-    {"id":"m3", "kind":"pixelate", "x":437, "y":279, "w":130, "h":61, "size":11},
+    {"id":"m3", "kind":"pixelate", "x":437, "y":279, "w":130, "h":61},
     {"id":"m4", "kind":"blur", "x":808, "y":280, "w":170, "h":58, "size":16},
     {"id":"m5", "kind":"spotlight", "x":39, "y":215, "w":373, "h":160, "radius":24, "dim":0.12},
     {"id":"m6", "kind":"marker", "x":45, "y":141, "w":284, "h":32},

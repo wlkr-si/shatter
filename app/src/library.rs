@@ -327,7 +327,16 @@ impl Window {
                         let path = if edited { render } else { dir.join("thumb.jpg") };
                         let duration = if meta["kind"] == "video" {
                             let path = field(&meta, "original");
-                            if !Path::new(path).is_file() {
+                            if edited {
+                                ask(json!({"ask":"video.edit","id":meta["id"],"action":"show"}))
+                                    .ok()
+                                    .and_then(|v| v["plan"]["duration"].as_f64())
+                                    .map(|seconds| {
+                                        let n = seconds.round() as u64;
+                                        format!("▶ {}:{:02}", n / 60, n % 60)
+                                    })
+                                    .unwrap_or_else(|| "Unavailable".into())
+                            } else if !Path::new(path).is_file() {
                                 "Missing video".into()
                             } else if let Some(seconds) = ask(json!({"ask":"video.info","path":path})).ok().and_then(|v| v["duration"].as_f64()) {
                                 let seconds = seconds.round() as u64;

@@ -1,3 +1,4 @@
+mod timeline;
 use super::*;
 use line::{ask, field, file_command};
 use rune::{Drag, MediaSource, Phase, Player, SurfaceFit, Thumbnails, el, text_input};
@@ -5,6 +6,13 @@ use std::time::Duration;
 
 pub struct Movie {
     path: String,
+    state: Value,
+    output: [f64; 2],
+    selected: String,
+    tool: &'static str,
+    drawing: Option<[f32; 4]>,
+    label: Option<(Value, TextEdit)>,
+    updating: bool,
     player: Player,
     strip: Thumbnails,
     frames: usize,
@@ -16,6 +24,7 @@ pub struct Movie {
     export: Option<(&'static str, TextEdit)>,
     bytes: Option<u64>,
     poster: Option<rune::Image>,
+    still: Option<Thumbnails>,
 }
 impl Movie {
     pub fn path(&self) -> &str {
@@ -31,9 +40,21 @@ impl Movie {
             self.player.play()
         }
     }
+    fn preview(&mut self) {
+        if !rune::is_headless() {
+            return;
+        }
+        let request = Thumbnails::request(MediaSource::File(self.path.clone().into())).at(self.at).max_size(1440).start();
+        let deadline = std::time::Instant::now() + Duration::from_millis(350);
+        while request.completed() == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(4))
+        }
+        self.still = Some(request)
+    }
     fn seek(&mut self, at: f64) {
         self.player.pause();
         self.at = at.clamp(0., (self.length - self.step).max(0.));
+        self.preview();
         self.player.seek(self.at)
     }
     fn set_end(&mut self, start: bool, at: f64) {
@@ -75,34 +96,78 @@ fn encode(path: &str, from: f64, to: f64, out: &str) -> Reply<Value> {
 }
 impl Window {
     pub fn load_movie(&mut self, meta: Value) {
-        let path = field(&meta, "original").to_owned();
-        self.library.selected = Some(meta.clone());
-        if !std::path::Path::new(&path).is_file() {
-            self.fail("The video file is missing.".into());
-            return;
+        self.library.selected = Some(meta);
+        self.reload_movie()
+    }
+    pub(crate) fn reload_movie(&mut self) {
+        self.movie_request(json!({"action":"show"}))
+    }
+    fn movie_request(&mut self, mut action: Value) {
+        let Some(meta) = self.library.selected.as_ref() else { return };
+        let id = field(meta, "id").to_owned();
+        if let Some(v) = self.movie.as_mut() {
+            if v.updating {
+                return;
+            }
+            v.updating = true;
+            v.player.pause();
+            if action["action"] != "show" {
+                action["if_revision"] = v.revision().clone()
+            }
         }
+        action["ask"] = json!("video.edit");
+        action["id"] = json!(id);
         let generation = self.editor_generation;
         self.run(
-            move || ask(json!({"ask":"video.info","path":path})),
-            move |s, info| {
+            move || {
+                Ok((|| -> Reply<_> {
+                    let state = ask(action)?;
+                    let meta = ask(json!({"ask":"history.show","id":id}))?;
+                    let info = if meta["edited"] == true {
+                        ask(json!({"ask":"render","id":id,"if_revision":state["revision"]}))?
+                    } else {
+                        let path = field(&meta, "original");
+                        json!({"path":path,"w":state["w"],"h":state["h"],"duration":state["duration"]})
+                    };
+                    Ok((meta, state, info))
+                })())
+            },
+            move |s, result| {
                 if s.page != "Editor" || s.editor_generation != generation {
                     return;
                 }
+                let (meta, state, info) = match result {
+                    Ok(value) => value,
+                    Err(why) => {
+                        if let Some(v) = &mut s.movie {
+                            v.updating = false;
+                        }
+                        s.watch_editor();
+                        return s.fail(why);
+                    }
+                };
                 let length = info["duration"].as_f64().unwrap_or_default();
-                if length <= 0. {
-                    return s.fail("The video has no frames.".into());
+                let path = field(&info, "path").to_owned();
+                if length <= 0. || !std::path::Path::new(&path).is_file() {
+                    return s.fail("The video file is missing.".into());
                 }
-                let step = (1. / info["fps"].as_f64().unwrap_or(30.).max(1.)).min(length);
-                let path = field(&meta, "original").to_owned();
+                let step = (1. / state["fps"].as_f64().unwrap_or(30.).max(1.)).min(length);
+                let at = s.movie.as_ref().map_or(0., |v| v.at.min((length - step).max(0.)));
+                let output = [info["w"].as_f64().unwrap_or(1.), info["h"].as_f64().unwrap_or(1.)];
+                let selected = s.movie.as_ref().map_or(String::new(), |v| v.selected.clone());
+                s.library.selected = Some(meta.clone());
                 let source = MediaSource::File(path.clone().into());
                 let player = Player::new(source.clone());
                 player.set_muted(true);
+                if at > 0. {
+                    player.seek(at)
+                }
                 let mut request = Thumbnails::request(source).times((0..12).map(move |i| length * (i as f64 + 0.5) / 12.)).max_size(180);
                 if let Some(w) = &s.waker {
                     player.set_waker(w.clone());
                     request = request.waker(w.clone())
                 }
-                let poster = s.cache.as_ref().map(|c| c.file_scaled(field(&meta, "thumb"), 640., 1.));
+                let poster = s.cache.as_ref().map(|c| c.file_scaled(field(&meta, "thumb"), 1280., 1.));
                 s.movie = Some(Movie {
                     path,
                     player,
@@ -112,11 +177,28 @@ impl Window {
                     step,
                     from: 0.,
                     to: length,
-                    at: 0.,
+                    at,
+                    state,
+                    selected,
+                    output,
+                    tool: "",
+                    drawing: None,
+                    label: None,
+                    updating: false,
                     export: None,
                     bytes: None,
                     poster,
+                    still: None,
                 });
+                if let Some(v) = s.movie.as_mut()
+                    && rune::is_headless()
+                {
+                    v.preview();
+                    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+                    while v.strip.completed() < 12 && std::time::Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(5))
+                    }
+                }
                 s.watch_editor();
             },
         )
@@ -183,10 +265,15 @@ impl Window {
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(v) = &mut s.movie else { return false };
     match &e.key {
+        Key::Command('z') => s.movie_request(json!({"action":if e.mods.shift {"redo"} else {"undo"}})),
         Key::Text(t) if t == " " => v.toggle(),
         Key::Left => v.seek(v.at - v.step),
         Key::Right => v.seek(v.at + v.step),
         Key::Escape => {
+            v.tool = "";
+            v.label = None;
+            v.drawing = None;
+            v.selected.clear();
             v.export = None;
             tx.blur()
         }
@@ -264,52 +351,7 @@ fn track(v: &Movie, k: Look, w: f32) -> El {
 }
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let v = s.movie.as_ref().unwrap();
-    let name = s.library.selected.as_ref().map(|x| field(x, "name")).unwrap_or("Video");
-    let stage = el().w_full().grow(1.).min_h(0.).fill(k.mat).key("movie").label(name.to_owned()).role("image");
-    let stage = if rune::is_headless()
-        && let Some(img) = &v.poster
-    {
-        stage.pixels_fit(img.pixels(), SurfaceFit::Fit)
-    } else {
-        stage.video(&v.player, SurfaceFit::Fit)
-    };
-    let mut actions = row()
-        .gap(8.)
-        .center_y()
-        .child(button(k, "play", if v.player.is_playing() { "Pause" } else { "Play" }, true, |s, _| {
-            if let Some(v) = &mut s.movie {
-                v.toggle()
-            }
-        }))
-        .child(k.label(&format!("{:.2} s", v.at), k.ink, 13., 500.).w(72.));
-    for (key, title) in [("trim", "Trim…"), ("frame", "Save frame…"), ("gif", "Save GIF…")] {
-        actions = actions.child(button(k, key, title, false, move |s, tx| s.video_output(key, tx)))
-    }
-    let mut page = col()
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .px(32.)
-        .pb(20.)
-        .gap(10.)
-        .child(
-            row().w_full().h(36.).center_y().justify_between().gap(12.).child(k.label(name, k.ink, 16., 600.).truncate().min_w(0.)).child(k.label(
-                &format!("{:.2} s", v.length),
-                k.soft,
-                13.,
-                400.,
-            )),
-        )
-        .child(stage)
-        .child(track(v, k, width - 64.))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .child(actions)
-                .child(k.label(&format!("{:.2} – {:.2} s", v.from, v.to), k.soft, 13., 500.).key("trim-range")),
-        );
+    let mut page = timeline::page(s, v, k, width);
     if let Some((op, input)) = &v.export {
         let hint = match *op {
             "gif" => "GIF path",

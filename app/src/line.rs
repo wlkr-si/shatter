@@ -11,7 +11,7 @@ pub fn home() -> PathBuf {
 pub fn ask(request: Value) -> Reply<Value> {
     let mut socket =
         UnixStream::connect(home().join("run/shatter.sock")).map_err(|_| "Shatter is offline. Start the resident and try again.".to_owned())?;
-    let timeout = Some(Duration::from_secs(12));
+    let timeout = Some(Duration::from_secs(if matches!(field(&request, "ask"), "render" | "video.edit") { 150 } else { 12 }));
     let failed = |_: std::io::Error| "Shatter did not answer.".to_owned();
     socket.set_read_timeout(timeout).map_err(failed)?;
     socket.set_write_timeout(timeout).map_err(failed)?;

@@ -246,6 +246,22 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                     let Some(Watch { id, revision, source }) = active.clone() else { continue };
                     let entry = folder.join(&id);
                     let missing = !entry.is_dir() || source.as_ref().is_some_and(|path| !std::path::Path::new(path).is_file());
+                    if source.is_some() && entry.is_dir() {
+                        let stamp = ["edit-history.json", "meta.json"].map(|name| library::stamp(&entry.join(name)));
+                        if !missing && checked == Some(stamp) {
+                            continue;
+                        }
+                        if let Ok(reply) = ask(json!({"ask":"video.edit","action":"show","id":id})) {
+                            checked = Some(stamp);
+                            let revision = reply["revision"].clone();
+                            handle.update(move |s, _| {
+                                if s.page == "Editor" && s.editor.id == id && s.movie.as_ref().is_some_and(|v| missing || v.revision() != &revision) {
+                                    s.reload_movie();
+                                }
+                            });
+                            continue;
+                        }
+                    }
                     if missing {
                         handle.update(move |s, _| {
                             if s.page == "Editor" && s.editor.id == id {

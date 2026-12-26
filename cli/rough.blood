@@ -376,7 +376,7 @@ priv fn Rough.probe(mut r: Rough, name: str, reply: str) fails { BenchError } {
     if !message.is_empty() {
         let idle_recording = ((name == "record.restart" || name == "record.discard" || name == "record.move") && message == "Start a recording first.") ||
             (name == "record.press" && message == "Open record setup first.")
-        require_rough(code != "failed" && code != "timeout" && (code != "not-running" || name == "window.tree" || idle_recording) && !message.contains("closed the connection"), "$name lost its resident: $code.")?
+        require_rough(code != "failed" && code != "timeout" && (code != "not-running" || name == "window.tree" || idle_recording) && !message.contains("closed the connection"), "Batch ${r.batches} $name returned $reply")?
         require_rough(!code.is_empty(), "Unnamed refusal from $name.")?
         r.refused += 1
     }

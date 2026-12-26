@@ -176,6 +176,12 @@ Screen recordings sample pointer positions, button-down changes and the app owni
 
 The video page starts muted. The playback slider changes only the preview. Press `player-sound` to mute or restore the previous level. Drag `player-volume` to set a percentage. Press `movie-full-size` to fill the window with the player and press Escape to return. Offscreen playback stays silent. Space toggles playback. Left and Right pause and step by the reciprocal of the reported frame rate. This is a time step on variable-rate footage. The strip shows twelve preview samples. The green handles select a playback range. Drag on the video with Redact, Pixelate, Arrow or Crop, or pick a spot for text or a zoom. The page converts the selection back to original time and pixels. Choose a zoom in the list or on its bar to move it, set its range or remove it. Trim, Cut and 2× use the selected range. All expands it again. `window tree` lists the controls, including `movie-demo`, `movie-pr`, `movie-edit-m3`, `move-zoom`, `movie-redact` and `movie-undo`. Use `window wait Playhead` for the finished preview.
 
+Click the playhead time or either selection time to enter seconds, minutes and seconds, or hours, minutes and seconds. Return applies and Escape cancels. Press [ or ] to focus the start or end handle and use Left and Right to move it one frame. Plus and Minus zoom the strip around the playhead. Page Up and Page Down move through a zoomed clip. Press 0 or click the magnification to fit the whole clip. The strip and edit list use playback time. Select a timed edit to change its original times, including a removed section. Click the edit count and enter an ID such as m500 to jump to an edit. The video edit reply reports the source audio track count in `audio_tracks`.
+
+```sh
+shatter shot clip.png --page Editor --do 'press start-value' --do 'type 0.25' --do 'key enter' --do 'press timeline-in' --tree
+```
+
 ## Picture editor
 
 Open the editor menu beside Export or right-click the canvas. A right-click on a mark selects it. Choose Arrange tools for layout, automatic window fitting and optional right-click removal. Drag the toolbar grip to any edge. Lock toolbar holds it in place. Use the arrows to reorder buttons, Group with the tool above to share a button, and Separate tools to undo the grouping. Reset toolbar restores the original edge, size and groups. Backslash hides and restores both tools and inspector. Shift-R rotates the view a quarter turn clockwise. Exports stay upright. Drag with the middle button to pan a zoomed picture.

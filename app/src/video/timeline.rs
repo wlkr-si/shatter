@@ -22,7 +22,7 @@ impl Movie {
     pub(crate) fn revision(&self) -> &Value {
         &self.state["revision"]
     }
-    fn marks(&self) -> &[Value] {
+    pub(super) fn marks(&self) -> &[Value] {
         self.state["edit"]["marks"].as_array().map_or(&[], Vec::as_slice)
     }
     fn find(&self, kind: &str) -> Option<&Value> {
@@ -149,7 +149,7 @@ fn draw(s: &mut Window, d: &mut Drag, tx: &mut Tx) {
     s.movie_request(json!({"action":"add","mark":mark}))
 }
 
-fn select(s: &mut Window, id: &str, tx: &mut Tx) {
+pub(super) fn select(s: &mut Window, id: &str, tx: &mut Tx) {
     let Some(v) = s.movie.as_mut() else { return };
     v.tool = "";
     if v.selected == id {
@@ -157,6 +157,8 @@ fn select(s: &mut Window, id: &str, tx: &mut Tx) {
         return;
     }
     v.selected = id.to_owned();
+    v.label = None;
+    v.export = None;
     if let Some(m) = v.selected() {
         let time = v.playback(number(m, "from"));
         let end = v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration")));
@@ -227,7 +229,42 @@ fn adjust(k: Look, m: &Value, key: &str, label: &str, [fallback, step, min, max]
     )
 }
 
+fn is_timed(kind: &str) -> bool {
+    !matches!(kind, "pointer" | "audio" | "size" | "crop" | "backdrop")
+}
+
+fn mark_name(kind: &str) -> &'static str {
+    match kind {
+        "trim" => "Trim",
+        "cut" => "Cut",
+        "speed" => "Speed",
+        "zoom" => "Zoom",
+        "pointer" => "Pointer",
+        "audio" => "Volume",
+        "size" => "Width",
+        "crop" => "Crop",
+        "arrow" => "Arrow",
+        "redact" => "Redact",
+        "pixelate" => "Pixelate",
+        "text" => "Text",
+        "rect" => "Rectangle",
+        "ellipse" => "Ellipse",
+        "step" => "Step",
+        "line" => "Line",
+        "callout" => "Callout",
+        "pen" => "Pen",
+        "triangle" => "Triangle",
+        "polygon" => "Polygon",
+        "star" => "Star",
+        "freeform" => "Freeform",
+        "emoji" => "Emoji",
+        "cursor" => "Cursor",
+        "backdrop" => "Backdrop",
+        _ => "Mark",
+    }
+}
 fn inspector(v: &Movie, k: Look, width: f32) -> El {
+    let sound = number(&v.state, "audio_tracks") > 0.;
     let title = |name: &str| k.label(name, k.ink, 13., 600.);
     let mut pane = scroll("movie-edits").grow(0.).w(width).min_w(width).max_w(width).gap(7.).pt(6.).pb(12.);
     if v.removed {
@@ -263,15 +300,30 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
     pane = pane.child(
         row()
             .gap(6.)
-            .child(apply(k, "movie-mute", if number(&v.state["plan"], "volume") == 0. { "Unmute" } else { "Mute" }, mute).w(column))
+            .child(
+                apply(
+                    k,
+                    "movie-mute",
+                    if !sound {
+                        "Silent"
+                    } else if number(&v.state["plan"], "volume") == 0. {
+                        "Unmute"
+                    } else {
+                        "Mute"
+                    },
+                    mute,
+                )
+                .px(4.)
+                .w(column)
+                .disabled(!sound),
+            )
             .child(apply(k, "movie-idle", "Cut stills", json!({"action":"add","idle":"cut"})).w(2. * column + 6.)),
     );
-    pane = pane.child(row().w_full().center_y().justify_between().pt(7.).child(title("Edits")).child(k.label(
-        &v.marks().len().to_string(),
-        k.soft,
-        12.,
-        500.,
-    )));
+    pane = pane.child(row().w_full().center_y().justify_between().pt(7.).child(title("Edits")).child(if v.marks().is_empty() {
+        k.label("0", k.soft, 12., 500.)
+    } else {
+        clock(v, k, Time::Edit, 0.)
+    }));
     if let Some(m) = v.selected() {
         let kind = field(m, "kind");
         let id = &m["id"];
@@ -285,6 +337,19 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
             "text" | "pixelate" => edit = edit.child(adjust(k, m, "size", "Size", [24., 4., 8., 512.])),
             _ => {}
         }
+        if is_timed(kind) {
+            edit = edit
+                .child(row().w_full().center_y().justify_between().child(title(mark_name(kind))).child(k.label("Original time", k.soft, 12., 400.)))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(4.)
+                        .center_y()
+                        .child(clock(v, k, Time::OriginalStart, number(m, "from")))
+                        .child(k.label("–", k.soft, 12., 400.))
+                        .child(clock(v, k, Time::OriginalEnd, m["to"].as_f64().unwrap_or(number(&v.state, "duration")))),
+                );
+        }
         let mut actions = row().gap(4.).center_y();
         if kind == "zoom" {
             actions = actions.child(
@@ -296,7 +361,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
                 .px(7.),
             )
         }
-        if matches!(kind, "zoom" | "speed" | "text" | "arrow" | "redact" | "pixelate" | "trim") {
+        if is_timed(kind) && kind != "cut" {
             actions = actions.child(apply(k, "apply-range", "Set range", json!({"action":"set","mark_id":id,"mark":v.range()})).px(6.));
         }
         let remove = json!({"action":"remove","mark_id":id});
@@ -308,24 +373,12 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
     for m in v.marks() {
         let id = field(m, "id").to_owned();
         let on = id == v.selected;
-        let name = match field(m, "kind") {
-            "trim" => "Trim",
-            "cut" => "Cut",
-            "speed" => "Speed",
-            "zoom" => "Zoom",
-            "pointer" => "Pointer",
-            "audio" => "Volume",
-            "size" => "Width",
-            "crop" => "Crop",
-            "arrow" => "Arrow",
-            "redact" => "Redact",
-            "pixelate" => "Pixelate",
-            "text" => "Text",
-            _ => "Backdrop",
-        };
-        let when = if m["from"].is_number() { format!("{:.2} s", number(m, "from")) } else { String::new() };
+        let name = mark_name(field(m, "kind"));
+        let when = if m["from"].is_number() { format!("{:.2} s", v.playback(number(m, "from"))) } else { String::new() };
+        let caption = format!("{name} {id} {when}");
         pane = pane.child(
-            control(k, &format!("movie-edit-{id}"), &format!("{name} {when}"), move |s, tx| select(s, &id, tx))
+            control(k, &format!("movie-edit-{id}"), &caption, move |s, tx| select(s, &id, tx))
+                .help(caption)
                 .px(7.)
                 .w_full()
                 .justify_between()
@@ -342,9 +395,13 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
 }
 
 fn title_bar(s: &Window, v: &Movie, k: Look, small: bool) -> El {
-    let name = s.library.selected.as_ref().map(library::name).unwrap_or("Recording");
-    let mut bar =
-        row().w_full().center_y().h(36_f32.max(k.field_height())).gap(6.).child(k.label(name, k.ink, 16., 600.).truncate().min_w(0.).grow(1.));
+    let name = editor::caption(s.library.selected.as_ref().map(library::name).unwrap_or("Recording"));
+    let mut bar = row()
+        .w_full()
+        .center_y()
+        .h(36_f32.max(k.field_height()))
+        .gap(6.)
+        .child(k.label(&name, k.ink, 16., 600.).help(name).truncate().min_w(0.).grow(1.));
     for (key, name, icon) in [("undo", "Undo", &UNDO2), ("redo", "Redo", &REDO2)] {
         let enabled = number(&v.state, key) > 0.;
         bar = bar.child(
@@ -353,6 +410,7 @@ fn title_bar(s: &Window, v: &Movie, k: Look, small: bool) -> El {
                     s.movie_request(json!({"action":key}))
                 }
             })
+            .disabled(!enabled)
             .opacity(if enabled { 1. } else { 0.3 }),
         )
     }
@@ -387,18 +445,21 @@ fn stage(v: &Movie, k: Look, id: &str) -> El {
 fn lanes(v: &Movie, k: Look, w: f32) -> El {
     let mut strip = el().w(w);
     let mut ends = Vec::new();
-    let scale = w / v.length as f32;
+
     let mut marks: Vec<_> = v.marks().iter().collect();
     marks.sort_by(|a, b| number(a, "from").total_cmp(&number(b, "from")));
     for m in marks {
         let kind = field(m, "kind");
-        if !matches!(kind, "speed" | "zoom" | "redact" | "pixelate" | "text" | "arrow" | "cut") {
+        if !is_timed(kind) {
             continue;
         }
-        let x = scale * v.playback(number(m, "from")) as f32;
-        let end = scale * v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration"))) as f32;
-        let x = x.min(w - 4.);
-        let width = (end - x).max(4.).min(w - x);
+        let x = v.position(v.playback(number(m, "from")), w);
+        let end = v.position(v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration"))), w);
+        if end < 0. || x > w {
+            continue;
+        }
+        let x = x.clamp(0., w - 20.);
+        let width = (end - x).max(20.).min(w - x);
         let row = ends.iter().position(|&right| right <= x).unwrap_or(ends.len());
         if row == ends.len() {
             ends.push(0.);
@@ -406,7 +467,7 @@ fn lanes(v: &Movie, k: Look, w: f32) -> El {
         ends[row] = x + width;
         let id = field(m, "id").to_owned();
         let active = v.selected == id;
-        let lower = matches!(kind, "redact" | "pixelate" | "arrow" | "text");
+        let lower = !matches!(kind, "speed" | "zoom" | "cut" | "trim");
         let color = if active {
             k.focus
         } else if lower {
@@ -419,17 +480,18 @@ fn lanes(v: &Movie, k: Look, w: f32) -> El {
                 .role("button")
                 .feedback(k)
                 .label(format!("{kind} {id}"))
-                .help(kind.to_owned())
+                .help(format!("{} {id} · {:.2} s", mark_name(kind), v.playback(number(m, "from"))))
                 .a11y_selected(active)
-                .size(width, 6.)
-                .absolute(x, row as f32 * 8.)
+                .size(width, 20.)
+                .absolute(x, row as f32 * 22.)
                 .radius(2.)
-                .fill(color)
+                .center_y()
+                .child(el().w_full().h(if active { 9. } else { 6. }).fill(color).radius(2.))
                 .on_press(move |s: &mut Window, tx: &mut Tx| select(s, &id, tx)),
         )
     }
-    let height = ends.len().max(2) as f32 * 8. - 2.;
-    col().key("movie-ranges").size(w, height.min(46.)).scroll(rune::ScrollSpec::default()).child(strip.h(height).min_h(height))
+    let height = ends.len() as f32 * 22.;
+    col().key("movie-ranges").size(w, height.min(44.)).scroll(rune::ScrollSpec::default()).child(strip.h(height).min_h(height))
 }
 
 fn add_label(s: &mut Window, tx: &mut Tx) {
@@ -444,6 +506,9 @@ fn add_label(s: &mut Window, tx: &mut Tx) {
 }
 
 fn volume(v: &Movie, k: Look) -> El {
+    if number(&v.state, "audio_tracks") == 0. || number(&v.state["plan"], "volume") == 0. {
+        return k.label(if number(&v.state, "audio_tracks") == 0. { "No audio" } else { "Audio muted" }, k.soft, 12., 500.).key("player-silent");
+    }
     let value = v.volume;
     let caption = if value == 0. { "Muted".to_owned() } else { format!("{:.0}%", value * 100.) };
     let sound = control(k, "player-sound", if value == 0. { "Unmute playback" } else { "Mute playback" }, |s, _| {
@@ -485,7 +550,7 @@ fn volume(v: &Movie, k: Look) -> El {
 
 pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
     let small = width < 900. * k.scale;
-    let side = (if small { 176. } else { 196. }) * k.scale.min(1.55);
+    let side = (if small { 194. } else { 216. }) * k.scale.min(1.55);
     let w = width - 40.;
     let frame = stage(v, k, s.library.selected.as_ref().map_or("movie", |m| field(m, "id")));
     let mut body = row().w_full().min_h(0.).grow(1.).gap(14.);
@@ -517,51 +582,69 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
                 .child(button(k, "apply-title", "Add text", true, add_label)),
         )
     }
-    let mut actions = row()
-        .gap(12.)
+    let actions = row()
+        .gap(6.)
         .center_y()
-        .child(button(k, "play", if v.player.is_playing() { "Pause" } else { "Play" }, true, |s, _| {
-            if let Some(v) = &mut s.movie {
-                v.toggle()
-            }
-        }))
-        .child(k.label(&format!("{:.2} / {:.2} s", v.at, v.length), k.ink, 13., 500.).key("movie-time"));
-    if !v.full && !small && !v.tool.is_empty() {
-        let name = TOOLS.iter().find(|t| t.0 == v.tool).map_or("Move zoom", |t| t.1);
-        actions = actions.child(k.label(name, k.focus, 13., 500.))
+        .child(
+            button(k, "play", if v.player.is_playing() { "Pause" } else { "Play" }, true, |s, _| {
+                if let Some(v) = &mut s.movie {
+                    v.toggle()
+                }
+            })
+            .w(62. * k.scale)
+            .px(4.),
+        )
+        .child(clock(v, k, Time::Head, v.at))
+        .child(k.label(&format!("/ {:.2} s", v.length), k.soft, 12., 400.).font(k.text(12., 400.).mono()).key("movie-time"));
+    let range = row()
+        .key("trim-range")
+        .center_y()
+        .gap(5.)
+        .child(clock(v, k, Time::Start, v.from))
+        .child(k.label("–", k.soft, 12., 400.))
+        .child(clock(v, k, Time::End, v.to))
+        .child(
+            button(k, "movie-all", "All", false, |s, _| {
+                if let Some(v) = &mut s.movie {
+                    v.from = 0.;
+                    v.to = v.length;
+                    v.bytes = None;
+                    v.export = None;
+                }
+            })
+            .px(8.),
+        );
+    if !v.full && v.marks().iter().any(|m| is_timed(field(m, "kind"))) {
+        page = page.child(row().px(timing::GRIP).child(lanes(v, k, w - 2. * timing::GRIP)))
     }
-    let range = row().gap(8.).center_y().child(k.label(&format!("{:.2} – {:.2} s", v.from, v.to), k.soft, 13., 500.).key("trim-range")).child(
-        button(k, "movie-all", "All", false, |s, _| {
-            if let Some(v) = &mut s.movie {
-                v.from = 0.;
-                v.to = v.length;
-                v.bytes = None;
-                v.export = None
-            }
-        }),
-    );
-    if !v.updating {
-        if !v.full {
-            page = page.child(lanes(v, k, w))
+    let mut ruler = row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .child(k.label(&format!("{:.2} s", v.left), k.soft, 12., 400.).font(k.text(12., 400.).mono()))
+        .child(timing::zoom_controls(v, k))
+        .child(k.label(&format!("{:.2} s", v.left + v.span), k.soft, 12., 400.).font(k.text(12., 400.).mono()));
+    let full_size = button(k, "movie-full-size", if v.full { "Exit full size" } else { "Full size" }, false, |s, tx| {
+        tx.blur();
+        if let Some(v) = &mut s.movie {
+            v.full = !v.full;
+            v.drawing = None
         }
-        page = page.child(track(v, k, w))
+    })
+    .px(8.);
+    let stacked = width < 690. * k.scale;
+    if stacked {
+        ruler = ruler.child(volume(v, k));
     }
-    let mut right = row().gap(12.).center_y();
-    if !v.full || v.from > 0. || v.to < v.length {
-        right = right.child(range);
+    page = page.child(ruler).child(track(v, k, w));
+    let mut bottom = row().w_full().center_y().justify_between().child(actions);
+    if !stacked {
+        bottom = bottom.child(volume(v, k))
     }
-    if v.full || !v.has_form() {
-        let full_size = button(k, "movie-full-size", if v.full { "Exit full size" } else { "Full size" }, false, |s, tx| {
-            tx.blur();
-            if let Some(v) = &mut s.movie {
-                v.full = !v.full;
-                v.drawing = None
-            }
-        });
-        if v.full {
-            return page.child(row().w_full().center_y().gap(12.).child(full_size).child(actions).child(volume(v, k)).child(right))
-        }
-        right = right.child(full_size);
+    bottom = bottom.child(range);
+    if !v.has_form() || v.full {
+        bottom = bottom.child(full_size)
     }
-    page.child(row().w_full().center_y().justify_between().child(actions).child(volume(v, k)).child(right))
+    let page = page.child(bottom);
+    if v.updating { page.inert() } else { page }
 }

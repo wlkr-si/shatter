@@ -192,7 +192,8 @@ priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } f
     let clicks: u64 = 0
     for point in source.events { if point[3] == 1 { clicks += 1 } }
     let fps = shatter.field(info,"fps").as_f64() ?? 30.0
-    let summary = "\"fps\":$fps,\"points\":${source.events.len()},\"clicks\":$clicks,\"burned\":${source.burned},\"truncated\":${source.truncated}"
+    let tracks = shatter.field(info,"audio_tracks").as_u64() ?? 0
+    let summary = "\"audio_tracks\":$tracks,\"fps\":$fps,\"points\":${source.events.len()},\"clicks\":$clicks,\"burned\":${source.burned},\"truncated\":${source.truncated}"
     let state = "\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"edited\":${!doc.marks.is_empty()}"
     "{\"id\":\"$id\",\"w\":${source.w},\"h\":${source.h},\"duration\":${source.duration},\"plan\":${std.json.encode(plan)},\"edit\":$after,$summary,$state,\"changed\":$changed,\"dry\":$dry}"
 }

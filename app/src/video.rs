@@ -1,8 +1,10 @@
 mod timeline;
+mod timing;
 use super::*;
 use line::{ask, field, file_command};
 use rune::{Drag, MediaSource, Phase, Player, SurfaceFit, Thumbnails, el};
 use std::time::Duration;
+use timing::{Time, clock, track};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Gif {
@@ -34,6 +36,10 @@ pub struct Movie {
     full: bool,
     strip: Thumbnails,
     frames: usize,
+    left: f64,
+    span: f64,
+    wake: Option<rune::Waker>,
+    input: Option<(Time, TextEdit)>,
     length: f64,
     step: f64,
     from: f64,
@@ -71,7 +77,8 @@ impl Movie {
     fn seek(&mut self, at: f64) {
         self.player.pause();
         self.at = at.clamp(0., (self.length - self.step).max(0.));
-        self.player.seek(self.at)
+        self.player.seek(self.at);
+        self.reveal(self.at)
     }
     fn set_end(&mut self, start: bool, at: f64) {
         self.bytes = None;
@@ -96,6 +103,7 @@ pub fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     v.frames = count;
     if playing {
         v.at = v.player.time();
+        v.reveal(v.at);
         if v.at >= v.to {
             v.seek(v.to - v.step)
         }
@@ -180,7 +188,7 @@ impl Window {
                 if length <= 0. || !std::path::Path::new(&path).is_file() {
                     return s.fail("The video file is missing.".into());
                 }
-                let step = (1. / state["fps"].as_f64().unwrap_or(30.).max(1.)).min(length);
+                let step = (1. / state["fps"].as_f64().filter(|n| *n > 0.).unwrap_or(30.)).min(length);
                 let at = s.movie.as_ref().map_or(0., |v| v.at.min((length - step).max(0.)));
                 let output = [info["w"].as_f64().unwrap_or(1.), info["h"].as_f64().unwrap_or(1.)];
                 let selected = s.movie.as_ref().map_or(String::new(), |v| v.selected.clone());
@@ -196,18 +204,22 @@ impl Window {
                 if at > 0. {
                     player.seek(at)
                 }
-                let mut request = Thumbnails::request(source).times((0..12).map(move |i| length * (i as f64 + 0.5) / 12.)).max_size(180);
                 if let Some(w) = &s.waker {
-                    player.set_waker(w.clone());
-                    request = request.waker(w.clone())
+                    player.set_waker(w.clone())
                 }
+                let span = prior.filter(|v| v.span < v.length).map_or(length, |v| v.span.min(length));
+                let left = prior.map_or(0., |v| v.left.min(length - span));
                 s.movie = Some(Movie {
                     path,
                     player,
                     volume,
                     unmuted,
                     full,
-                    strip: request.start(),
+                    strip: timing::samples(source, left, span, &s.waker),
+                    wake: s.waker.clone(),
+                    left,
+                    span,
+                    input: None,
                     frames: 0,
                     length,
                     step,
@@ -313,6 +325,12 @@ impl Window {
 }
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(v) = &mut s.movie else { return false };
+    if v.updating {
+        return true;
+    }
+    if timing::key(v, e, tx) {
+        return true;
+    }
     match &e.key {
         Key::Command('z') => s.movie_request(json!({"action":if e.mods.shift {"redo"} else {"undo"}})),
         Key::Text(t) if t == " " => v.toggle(),
@@ -335,80 +353,6 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return false,
     }
     true
-}
-fn track(v: &Movie, k: Look, w: f32) -> El {
-    let scale = w / v.length as f32;
-    let x = |t: f64| t as f32 * scale;
-    let mut strip = row().key("filmstrip").size(w, 48.).clip_rounded(5.).fill(k.mat);
-    for thumb in v.strip.frames() {
-        let tile = el().size(w / 12., 48.);
-        strip = strip.child(if thumb.is_ready() { tile.pixels_fit(thumb.pixels(), SurfaceFit::Fill) } else { tile })
-    }
-    let mut bar = el()
-        .key("timeline")
-        .size(w, 56.)
-        .child(strip.absolute(0., 4.))
-        .child(el().size(x(v.from), 48.).absolute(0., 4.).fill(k.page.alpha(0.75)))
-        .child(el().size((w - x(v.to)).max(0.), 48.).absolute(x(v.to), 4.).fill(k.page.alpha(0.75)))
-        .child(el().size(x(v.to - v.from), 52.).absolute(x(v.from), 2.).border(2., k.focus).radius(4.))
-        .child(el().size(3., 54.).absolute(x(v.at), 1.).fill(rune::Color::WHITE).border(0.5, rune::Color::BLACK))
-        .child(
-            el().key("scrub")
-                .label("Playhead")
-                .role("slider")
-                .focusable(true)
-                .hover(k.ink.alpha(0.07))
-                .press(k.ink.alpha(0.12))
-                .press_motion(motion::PRESS, motion::PRESS)
-                .range_value(v.at, 0., v.length)
-                .range_step(v.step)
-                .size(w, 56.)
-                .on_step(|s: &mut Window, steps, _| {
-                    if let Some(v) = &mut s.movie {
-                        v.seek(v.at + v.step * steps as f64)
-                    }
-                })
-                .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
-                    tx.instant();
-                    if let Some(v) = &mut s.movie {
-                        v.seek((d.x / scale) as f64)
-                    }
-                }),
-        );
-    for (start, key, title, at) in [(true, "trim-start", "Start", v.from), (false, "trim-end", "End", v.to)] {
-        let handle = el()
-            .key(key)
-            .label(title)
-            .role("slider")
-            .focusable(true)
-            .hover(k.ink.alpha(0.07))
-            .press(k.ink.alpha(0.12))
-            .press_motion(motion::PRESS, motion::PRESS)
-            .range_value(at, 0., v.length)
-            .range_step(v.step)
-            .on_step(move |s: &mut Window, steps, _| {
-                if let Some(v) = &mut s.movie {
-                    v.set_end(start, at + v.step * steps as f64)
-                }
-            })
-            .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
-                tx.instant();
-                if let Some(v) = &mut s.movie {
-                    if d.phase == Phase::Down {
-                        d.data = at as f32
-                    }
-                    v.set_end(start, (d.data + if d.cancelled() { 0. } else { d.dx / scale }) as f64)
-                }
-            })
-            .size(24., 56.)
-            .absolute((x(at) - 12.).clamp(0., w - 24.), 0.)
-            .radius(5.)
-            .fill(k.focus)
-            .center()
-            .child(el().size(2., 19.).radius(1.).fill(k.page));
-        bar = bar.child(handle)
-    }
-    bar
 }
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let v = s.movie.as_ref().unwrap();

@@ -22,6 +22,17 @@ fn mark(e: &Editor, g: &Gesture) -> Value {
     let mut m = match e.tool {
         "line" | "arrow" => json!({"x":x,"y":y,"x2":x2,"y2":y2}),
         "pen" | "marker" => json!({"points":g.path}),
+        "cut" => {
+            let mut v = strip(e.cut_columns, g.start, g.end);
+            v["edge"] = json!(e.cut_edge);
+            v
+        }
+        "emoji" => {
+            let side = (x - x2).abs().max((y - y2).abs());
+            let mut v = json!({"x":x.min(x2),"y":y.min(y2)});
+            v["size"] = json!(if side > 8. { side } else { 14. * e.width });
+            v
+        }
         "cursor" | "step" => json!({"x":x,"y":y}),
         "text" => {
             let mut v = json!({"x":x.min(x2),"y":y.min(y2)});
@@ -56,14 +67,14 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
     match e.tool {
         "select" => {
             if let Some(m) = e.current().filter(|m| m["locked"] != true && m["hidden"] != true)
-                && let Some(i) = handles(m).iter().position(|q| (p[0] - q[0]).hypot(p[1] - q[1]) * frame.scale < 8.)
+                && let Some(i) = handles(m, frame).iter().position(|q| (p[0] - q[0]).hypot(p[1] - q[1]) * frame.scale < 8.)
             {
                 return Some(Operation::Resize(m.clone(), i));
             }
-            let found = e.marks().iter().rev().find(|m| hit(m, p, 5. / frame.scale)).cloned();
+            let found = e.marks().iter().rev().find(|m| hit(m, p, 5. / frame.scale, frame)).cloned();
             e.selected = found.as_ref().map(|m| field(m, "id").to_owned()).unwrap_or_default();
             if let Some(m) = found {
-                if d.clicks >= 2 && matches!(kind(&m), "text" | "callout") {
+                if d.clicks >= 2 && matches!(kind(&m), "emoji" | "text" | "callout") {
                     e.edit_field("text", None, field(&m, "text"), tx);
                     return None;
                 }
@@ -102,7 +113,10 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame) {
         return;
     }
     g.end = p;
-    let delta = [p[0] - g.start[0], p[1] - g.start[1]];
+    let mut delta = [p[0] - g.start[0], p[1] - g.start[1]];
+    if matches!(&g.op,Operation::Move(m) if kind(m)=="cut") {
+        delta = delta.map(f32::round)
+    }
     let moved = d.dx.hypot(d.dy) > 2.;
     g.mark = match &g.op {
         Operation::Move(m) => shift(m, delta),
@@ -142,12 +156,12 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame) {
         Operation::Move(_) if moved => json!({"ask":"edit.move","mark_id":e.selected,"dx":delta[0],"dy":delta[1]}),
         Operation::Resize(m, i) if moved => json!({"ask":"edit.set","mark_id":e.selected,"mark":resize(&m,i,p)}),
         Operation::Draw => {
-            if !moved && !matches!(e.tool, "step" | "cursor" | "text" | "callout") {
+            if !moved && !matches!(e.tool, "emoji" | "step" | "cursor" | "text" | "callout") {
                 return;
             }
             match e.tool {
                 "crop" => json!({"ask":"edit.crop","crop":Bounds(g.start,p).patch()}),
-                "image" | "text" | "callout" => {
+                "emoji" | "image" | "text" | "callout" => {
                     if !moved && e.tool == "callout" {
                         g.mark["w"] = json!(220);
                         g.mark["h"] = json!(80);
@@ -169,7 +183,7 @@ fn outline(shape: Shape, b: Bounds, w: f32, c: Color) -> Shape {
     shape.stroke([a, u, v, d, a], w, c)
 }
 fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
-    let b = bounds(m);
+    let b = f.bounds(m);
     let b = Bounds(f.map(b.0), f.map(b.1));
     let color = rune::hex(field(m, "color")).unwrap_or(k.focus);
     let width = (n(m, "width") * f.scale).max(1.5);
@@ -217,17 +231,26 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
             shape = shape.rect(r.rect(), k.focus.alpha(if e.picked.contains(&index) { 0.42 } else { 0.09 }));
         }
     }
+    if e.editing_marks() {
+        for m in e.marks().iter().filter(|m| kind(m) == "cut" && m["hidden"] != true) {
+            if field(m, "id") == e.selected && e.drag.is_some() {
+                continue;
+            }
+            let b = f.bounds(m);
+            shape = shape.rect(Bounds(f.map(b.0), f.map(b.1)).rect(), k.danger.alpha(0.24));
+        }
+    }
     let live = e.drag.as_ref().map(|g| &g.mark).filter(|m| !m.is_null()).or_else(|| e.input.as_ref()?.draft.as_ref());
     if let Some(m) = live {
         shape = stroke(shape, m, f, k)
     }
     if let Some(m) = live.or_else(|| e.current()).filter(|m| m["hidden"] != true && m["locked"] != true) {
-        let b = bounds(m);
+        let b = f.bounds(m);
         if !matches!(kind(m), "line" | "arrow") {
             let rect = Bounds(f.map(b.0), f.map(b.1));
             shape = outline(outline(shape, rect, 2.5, Color::WHITE), rect, 1., k.focus);
         }
-        for point in handles(m) {
+        for point in handles(m, f) {
             let [x, y] = f.map(point);
             shape = shape.rounded_rect([x - 4., y - 4., 8., 8.], 2., k.focus).rounded_rect([x - 2.5, y - 2.5, 5., 5.], 1., Color::WHITE);
         }

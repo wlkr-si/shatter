@@ -10,7 +10,7 @@ use rune::{Icon, Pixels};
 use std::time::Duration;
 use ui::{control, glyph};
 
-const TOOLS: [(&str, &str, char, &Icon); 21] = [
+const TOOLS: [(&str, &str, char, &Icon); 23] = [
     ("select", "Select", 'v', &MOUSEPOINTER2),
     ("hand", "Pan", 'h', &HAND),
     ("arrow", "Arrow", 'a', &ARROWUPRIGHT),
@@ -31,6 +31,8 @@ const TOOLS: [(&str, &str, char, &Icon); 21] = [
     ("erase", "Erase", 'e', &ERASER),
     ("image", "Image", 'j', &IMAGE),
     ("crop", "Crop", 'c', &CROP),
+    ("emoji", "Emoji", 'u', &SMILE),
+    ("cut", "Cut", 'd', &CUT),
     ("words", "Words", 'w', &SCANTEXT),
 ];
 
@@ -50,6 +52,8 @@ pub struct Editor {
     editing: bool,
     selected: String,
     tool: &'static str,
+    cut_columns: bool,
+    cut_edge: &'static str,
     color: String,
     width: f32,
     zoom: f32,
@@ -74,6 +78,8 @@ impl Default for Editor {
             editing: false,
             selected: String::new(),
             tool: "select",
+            cut_columns: false,
+            cut_edge: "straight",
             color: "#FF3B30".into(),
             width: 4.,
             zoom: 1.,
@@ -129,29 +135,35 @@ impl Editor {
 fn edit_picture(reply: &Value) -> Reply<(Pixels, Option<Pixels>)> {
     let finished = read_picture(reply)?;
     let mut doc = reply["edit"].clone();
-    if !rows(&doc, "effects").iter().any(|v| {
-        v["enabled"] != false
-            && matches!(
-                kind(v),
-                "auto-crop"
-                    | "canvas"
-                    | "crop"
-                    | "flip"
-                    | "force-proportions"
-                    | "resize"
-                    | "rotate"
-                    | "scale"
-                    | "skew"
-                    | "border"
-                    | "reflection"
-                    | "shadow"
-                    | "glow"
-                    | "outline"
-                    | "torn-edge"
-                    | "wave-edge"
-            )
-    }) {
+    let cuts = rows(&doc, "marks").iter().any(|m| kind(m) == "cut" && m["hidden"] != true);
+    if !cuts
+        && !rows(&doc, "effects").iter().any(|v| {
+            v["enabled"] != false
+                && matches!(
+                    kind(v),
+                    "auto-crop"
+                        | "canvas"
+                        | "crop"
+                        | "flip"
+                        | "force-proportions"
+                        | "resize"
+                        | "rotate"
+                        | "scale"
+                        | "skew"
+                        | "border"
+                        | "reflection"
+                        | "shadow"
+                        | "glow"
+                        | "outline"
+                        | "torn-edge"
+                        | "wave-edge"
+                )
+        })
+    {
         return Ok((finished, None));
+    }
+    if let Some(marks) = doc["marks"].as_array_mut() {
+        marks.retain(|m| kind(m) != "cut");
     }
     doc["effects"] = json!([]);
     let path = line::temporary("png");
@@ -356,6 +368,10 @@ impl Window {
             )
         }
     }
+    fn copy_words(&mut self) {
+        let copy = json!({"ask":"clipboard.write","text":self.editor.selection(),"source_id":self.editor.id,"if_revision":self.editor.revision});
+        self.run(move || ask(copy), |s, _| s.notice = "Copied".into())
+    }
     fn submit(&mut self, tx: &mut Tx) {
         let Some(input) = &self.editor.input else { return };
         let value = input.edit.text.trim().to_owned();
@@ -397,10 +413,7 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('z') => s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}})),
         Key::Command('e') => s.export_field(tx),
-        Key::Command('c') if !s.editor.picked.is_empty() => {
-            let copy = json!({"ask":"clipboard.write","text":s.editor.selection(),"source_id":s.editor.id,"if_revision":s.editor.revision});
-            s.run(move || ask(copy), |s, _| s.notice = "Copied".into())
-        }
+        Key::Command('c') if !s.editor.picked.is_empty() => s.copy_words(),
         Key::Command('=' | '+') => s.editor.zoom(1.25),
         Key::Command('-') => s.editor.zoom(0.8),
         Key::Command('0') => s.editor.zoom(0.),
@@ -425,7 +438,7 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn palette(e: &Editor, k: Look) -> El {
-    let mut rail = col().w(82.).min_w(82.).pt(8.).pl(10.).gap(3.);
+    let mut rail = ui::scroll("tools").grow(0.).w(82.).min_w(82.).max_w(82.).pt(8.).pl(10.).pb(8.).gap(1.);
     for pair in TOOLS.chunks(2) {
         let mut line = row().gap(3.);
         for &(tool, title, shortcut, art) in pair {
@@ -433,7 +446,7 @@ fn palette(e: &Editor, k: Look) -> El {
             let tint = if on { k.focus } else { k.ink };
             line = line.child(
                 control(k, &format!("tool-{tool}"), title, move |s, tx| s.choose(tool, tx))
-                    .w(30.)
+                    .size(30., 29.)
                     .a11y_selected(on)
                     .help(format!("{title}  {}", shortcut.to_ascii_uppercase()))
                     .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })

@@ -1,8 +1,9 @@
 use super::*;
 use rune::{TextStyle, el, text_input};
 
-fn form(k: Look, input: &Field) -> El {
+fn form(k: Look, input: &Field, emoji: bool) -> El {
     let (title, hint, verb) = match input.key {
+        "text" if emoji => ("Emoji", "Emoji", "Place"),
         "path" => ("Image", "Image path", "Place"),
         "out" => ("Export", "Output path", "Save"),
         _ => ("Text", "Text", "Apply"),
@@ -17,15 +18,29 @@ fn form(k: Look, input: &Field) -> El {
         .placeholder(hint, k.soft)
         .on_edit_opt(|s: &mut Window| s.editor.input.as_mut().map(|f| &mut f.edit))
         .on_submit(|s: &mut Window, tx| s.submit(tx));
-    col()
-        .w_full()
-        .gap(10.)
-        .child(label(title, k.ink, 14., 600.))
-        .child(row().fill(k.mat).border(1., k.line).w_full().h(32.).px(8.).center_y().radius(4.).child(field))
-        .child(row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
+    let mut body = col().w_full().gap(10.).child(label(title, k.ink, 14., 600.));
+    if emoji {
+        let mut choices = row().gap(2.);
+        for (i, text) in ["👍", "👀", "✅", "🔥", "⚠️"].into_iter().enumerate() {
+            choices = choices.child(
+                control(k, &format!("emoji-{i}"), text, move |s, tx| {
+                    if let Some(f) = &mut s.editor.input {
+                        f.edit = TextEdit::new(text);
+                        s.submit(tx)
+                    }
+                })
+                .w(30.)
+                .child(label(text, k.ink, 18., 400.)),
+            )
+        }
+        body = body.child(choices)
+    }
+    body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(32.).px(8.).center_y().radius(4.).child(field)).child(
+        row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
             tx.blur();
             s.editor.input = None
-        })))
+        })),
+    )
 }
 
 fn colors(e: &Editor, k: Look) -> El {
@@ -135,11 +150,31 @@ fn options(e: &Editor, k: Look) -> El {
     if tool == "words" {
         let words = e.selection();
         if !words.is_empty() {
-            box_ = box_
-                .child(label(&words, k.ink, 13., 400.).wrap().w_full())
-                .child(button(k, "copy-words", "Copy", false, |s, tx| tx.copy(s.editor.selection())));
+            box_ = box_.child(label(&words, k.ink, 13., 400.).wrap().w_full()).child(button(k, "copy-words", "Copy", false, |s, _| s.copy_words()));
         }
         return box_;
+    }
+    if tool == "cut" {
+        if mark.is_none() {
+            let mut axes = row().gap(4.);
+            for (columns, title) in [(false, "Rows"), (true, "Columns")] {
+                axes = axes.child(button(k, &format!("cut-{}", title.to_lowercase()), title, e.cut_columns == columns, move |s, _| {
+                    s.editor.cut_columns = columns
+                }))
+            }
+            box_ = box_.child(axes)
+        }
+        let edge = mark.map(|m| m["edge"].as_str().unwrap_or("straight")).unwrap_or(e.cut_edge);
+        let mut edges = row().gap(3.);
+        for (id, name) in [("straight", "Straight"), ("torn", "Torn"), ("waved", "Waved")] {
+            edges = edges.child(
+                button(k, &format!("edge-{id}"), name, edge == id, move |s, _| {
+                    if s.editor.current().is_some() { s.patch_mark(json!({"edge":id})) } else { s.editor.cut_edge = id }
+                })
+                .px(4.),
+            )
+        }
+        box_ = box_.child(edges);
     }
     if tool == "crop" && e.doc["crop"].is_object() {
         box_ = box_.child(button(k, "uncrop", "Remove crop", false, |s, _| s.edit(json!({"ask":"edit.crop","crop":null}))))
@@ -160,7 +195,7 @@ fn options(e: &Editor, k: Look) -> El {
         if matches!(tool, "arrow" | "line" | "rect" | "ellipse" | "step" | "cursor" | "spotlight" | "text" | "callout") {
             box_ = box_.child(finish(m, k));
         }
-        if matches!(tool, "text" | "callout") {
+        if matches!(tool, "emoji" | "text" | "callout") {
             let text = field(m, "text").to_owned();
             box_ = box_.child(button(k, "change-text", "Edit text", false, move |s, tx| s.editor.edit_field("text", None, &text, tx)))
         }
@@ -183,7 +218,7 @@ fn options(e: &Editor, k: Look) -> El {
 pub fn view(e: &Editor, k: Look, pane: f32) -> El {
     let mut body = ui::scroll("inspector").w(pane).min_w(pane).max_w(pane).px(16.).pt(12.).pb(16.).gap(24.);
     if let Some(input) = &e.input {
-        body = body.child(form(k, input))
+        body = body.child(form(k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))
     } else if e.current().is_some() || e.tool != "select" {
         body = body.child(options(e, k))
     } else {

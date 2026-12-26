@@ -50,6 +50,8 @@ shatter share ID --uploader ID --retries 2 --fallback OTHER
 shatter share folder DIR --uploader ID --recursive --dry-run
 ```
 
+Use solid Redact for private words. Check `warning` and `weak_filters` on edit replies. Blur and Pixelate can leave text readable even when Vision finds no words. Leave IDs out of new marks and keep the saved `drawing` field on existing ones.
+
 Use `edit ID add triangle`, `star`, `polygon` or `freeform` for shapes. `edit ID apply FILE` reads an edit document, and `effects preset pack NAME FILE.shatter-effects` makes a portable finish with its assets. Keep originals intact; exports render a new file.
 
 Use `prepare batch DIR --arrow "Review" --step "Send" --folder NEW` or list files in place of DIR. Add `--redact private` for patterns or `--redact-text WORDS` for every matching phrase, also available on single pictures. For MCP use `{"ask":"prepare","paths":["/absolute/incoming"],"folder":"/absolute/finished","redact":"private"}`. Up to 32 pictures become 1.png, 2.png and so on, in argument or filename order, without imports. Check `marks` in that order and totals in `counts` and `matches`. A missing match, failed read or changed input stops the batch with a one-based `index`. Batch redaction reads at full size or larger even if `text_scale` is lower. If automatic language detection fails and you know the language, set `text_language` to a code from `text languages` before retrying. Restore the prior setting afterward. Try `dry:true` first, then inspect every cover. Check `warning` and `review` for unclear areas, with one-based picture `index` in batches. In the editor press `tool-redact` then `redact-private` for one undoable edit.

@@ -424,7 +424,7 @@ fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
             path.push(path[0]);
         }
         if path.len() > 1 {
-            shape = shape.stroke(path, width, if kind(m) == "marker" { color.alpha(0.48) } else { color })
+            shape = shape.stroke(path, width, if kind(m) == "marker" { color.alpha(m["opacity"].as_f64().unwrap_or(0.32) as f32) } else { color })
         }
         return shape;
     }

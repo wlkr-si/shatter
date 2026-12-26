@@ -688,6 +688,16 @@ static void Pointer(CGPoint origin, CGFloat size) {
   [p fill];
 }
 
+static CGPoint PathCenter(NSArray *points) {
+  CGRect bounds = CGRectNull;
+  for (NSArray *point in points) bounds = CGRectUnion(bounds, (CGRect){Pair(point), {0,0}});
+  return CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+}
+
+static CGFloat MarkerOpacity(NSDictionary *mark) {
+  return Number(mark, @"opacity", Revised(mark) ? 0.32 : 0.58);
+}
+
 static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError error) {
   NSString *kind = m[@"kind"];
   CGRect r = ShatterRect(m);
@@ -715,11 +725,7 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   CGFloat size = Number(m, @"size", defaultSize);
   if (emoji) center = CGPointMake(r.origin.x + size/2, r.origin.y + size/2);
   if (connector) center = Mix(r.origin, CGPointMake([m[@"x2"] doubleValue], [m[@"y2"] doubleValue]), 0.5);
-  if (m[@"points"]) {
-    CGRect bounds = CGRectNull;
-    for (NSArray *point in m[@"points"]) bounds = CGRectUnion(bounds, (CGRect){Pair(point), {0,0}});
-    center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
-  }
+  if (m[@"points"]) center = PathCenter(m[@"points"]);
   if ([kind isEqual:@"magnify"]) center = ReadPoint(m[@"to"]);
   Rotate(c, center, [m[@"rotate"] doubleValue]);
   NSColor *ink = ShatterColor(m[@"color"] ?: (marker ? @"#FFE600" : cover || cursor ? @"#000000" : @"#FF3B30"));
@@ -730,9 +736,9 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
     CGContextFillRect(c, CGRectIntegral(r));
     return YES;
   }
-  CGFloat opacity = Number(m, @"opacity", marker ? 0.58 : 1);
+  CGFloat opacity = marker ? MarkerOpacity(m) : Number(m, @"opacity", 1);
   CGContextSetAlpha(c, opacity);
-  if (marker) CGContextSetBlendMode(c, kCGBlendModeMultiply);
+  if (marker && !Revised(m)) CGContextSetBlendMode(c, kCGBlendModeMultiply);
   CGFloat shade = MAX(1.5, unit * 0.85);
   if (shadow && customShadow) {
     NSColor *color = m[@"shadow-color"] ? ShatterColor(m[@"shadow-color"]) : [NSColor colorWithWhite:0 alpha:0.32];
@@ -1151,18 +1157,14 @@ static BOOL GroupMarker(NSDictionary *m) {
 static void Markers(CGContextRef c, NSArray *run, CGFloat unit) {
   NSDictionary *first = run.firstObject;
   NSColor *color = ShatterColor(first[@"color"] ?: @"#FFE600");
-  CGContextSetBlendMode(c, kCGBlendModeMultiply);
-  CGContextSetAlpha(c, Number(first, @"opacity", 0.58) * color.alphaComponent);
+  CGContextSetAlpha(c, MarkerOpacity(first) * color.alphaComponent);
   CGContextBeginTransparencyLayer(c, NULL);
   [[color colorWithAlphaComponent:1] set];
   for (NSDictionary *m in run) {
     CGContextSaveGState(c);
     CGRect bounds = ShatterRect(m);
-    if (m[@"points"]) {
-      bounds = CGRectNull;
-      for (NSArray *point in m[@"points"]) bounds = CGRectUnion(bounds, (CGRect){Pair(point), {0,0}});
-    }
-    Rotate(c, CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds)), [m[@"rotate"] doubleValue]);
+    CGPoint center = m[@"points"] ? PathCenter(m[@"points"]) : CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+    Rotate(c, center, [m[@"rotate"] doubleValue]);
     if (m[@"points"]) Freehand(m, Number(m, @"width", unit * 4));
     else CGContextFillRect(c, bounds);
     CGContextRestoreGState(c);
@@ -1224,7 +1226,7 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
       NSMutableArray *run = last[@"markers"];
       NSDictionary *prior = run ? run.lastObject : last;
       if (GroupMarker(prior) && [(prior[@"color"] ?: @"#FFE600") isEqual:(m[@"color"] ?: @"#FFE600")] &&
-          Number(prior, @"opacity", 0.58) == Number(m, @"opacity", 0.58)) {
+          MarkerOpacity(prior) == MarkerOpacity(m)) {
         if (!run) {
           run = [NSMutableArray arrayWithObject:last];
           layers[layers.count-1] = @{@"markers":run};

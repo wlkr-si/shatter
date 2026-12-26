@@ -209,18 +209,18 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Flatten into source | Out of scope | Marks stay beside the original; Shatter never writes an edit into source pixels. |
 | Rectangle | Ran | `edit latest apply examples/marks.json` → `m8` (x, y, w, h, width, radius). |
 | Ellipse | Ran | `edit latest apply examples/marks.json` → `m9` (x, y, w, h, width). |
-| Line | Ran | `edit latest apply examples/marks.json` → `m12` (x, y, x2, y2, width, color, shadow). |
-| Arrow | Ran | `edit latest apply examples/marks.json` → `m14` (x, y, x2, y2, bend, width). |
-| Pen | Ran | `edit latest apply examples/marks.json` → `m7` (points, width, color). |
-| Highlighter | Ran | `edit latest apply examples/marks.json` → `m6` (x, y, w, h). |
-| Text | Ran | `edit latest apply examples/marks.json` → `m11` (x, y, text, size, bold, color, shadow). |
-| Speech bubble | Ran | `edit latest apply examples/marks.json` → `m13` (x, y, w, h, text, tip, color, size, bold). |
-| Numbered step | Ran | `edit latest apply examples/marks.json` → `m10` (x, y, size). |
-| Opaque cover | Ran | `edit latest apply examples/marks.json` → `m2` (x, y, w, h). |
-| Pixelation | Ran | `edit latest apply examples/marks.json` → `m3` (x, y, w, h). |
-| Blur | Ran | `edit latest apply examples/marks.json` → `m4` (x, y, w, h, size). |
-| Spotlight | Ran | `edit latest apply examples/marks.json` → `m5` (x, y, w, h, radius, dim). |
-| Magnifier | Ran | `edit latest apply examples/marks.json` → `m15` (x, y, w, h, zoom, to, shadow). |
+| Line | Ran | `tools/probe render` on a 3 px horizontal line at y=960.3 gave three solid rows after snapping, without a fringe. |
+| Arrow | Ran | `edit ID apply FILE` and `export ID --out NEW.png` drew short, bent and long arrows on eight pictures, 480 × 320 through 5120 × 2880. |
+| Pen | Ran | `edit ID apply FILE` followed by `export ID --out NEW.png` smoothed 320 slow samples along a wave on eight pictures. |
+| Highlighter | Ran | `tools/probe render` on two crossing strokes gave identical RGB (252, 244, 170) across each stroke and their intersection. |
+| Text | Ran | `edit ID apply FILE` and `export ID --out NEW.png` put English and Arabic labels on contrasting plates. Default sizes were 14, 27, 53 and 96 px. |
+| Speech bubble | Ran | `tools/probe render` drew twelve semitransparent callouts with tips at 30° intervals, including fully rounded sides. |
+| Numbered step | Ran | `edit ID apply FILE` and `export ID --out NEW.png` centered 1, 17 and 128 at 24, 44, 88 and 158 px diameters. |
+| Opaque cover | Ran | `render ID --edit FILE --out NEW.png` and `text NEW.png --accurate` read 0 of 20 words through solid Redact. |
+| Pixelation | Ran | `render ID --edit FILE --out NEW.png` and `text NEW.png --accurate` read 0 of 20 words at default and 9 at size 8. [Sizes](edit.md#what-survived-blur-and-pixelate). |
+| Blur | Ran | `render ID --edit FILE --out NEW.png` and `text NEW.png --accurate` read 0 of 20 words at the new default, down from 10. [Sizes](edit.md#what-survived-blur-and-pixelate). |
+| Spotlight | Ran | `edit ID apply FILE` and `export ID --out NEW.png` showed a soft edge across four pixels at 1200 × 800. |
+| Magnifier | Ran | `edit ID apply FILE` and `export ID --out NEW.png` showed rounded default lenses and soft shadows on eight backgrounds. |
 | Smart erase | Ran | `edit latest apply examples/marks.json` → `m1` (x, y, w, h). |
 | Image stamp | Ran | `edit latest apply examples/marks.json` → `m16` (x, y, w, h, path, shadow). |
 | Cursor | Ran | `edit latest apply examples/marks.json` → `m17` (x, y, size). |

@@ -16,6 +16,17 @@
 
 All positions are pixels of the original, origin at the top left, so cropping never moves a mark. When automatic placement needs extra room, the optional `outset` object records how many transparent pixels were added on each side (`left`, `top`, `right`, `bottom`). Marks still use the original origin and may have negative coordinates in that margin. A crop between pixels keeps only the whole pixels inside it. `marks` draw in order, first at the bottom. Then `crop`, then visible `cut` strips, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
 
+### What survived Blur and Pixelate
+
+On macOS 27.3 the accurate Vision reader found all five words in “Maple amber north river stone” at 14, 24, 48 and 96 pixels in Helvetica. The source was a 1640 × 568 white picture with black type. Each mark covered one row at 1.25 times its font size, rounded to whole pixels. Run `render ID --edit FILE --out NEW.png`, then `text NEW.png --accurate`. Count exact words per line, ignoring case, out of 20 across the four rows.
+
+| Size in pixels | 2 | 4 | 6 | 8 | 12 | 16 | 24 | 32 | 48 | Default in 32116a7 | New default |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blur | 20 | 15 | 14 | 10 | 10 | 4 | 0 | 0 | 0 | 10 | 0 |
+| Pixelate | 20 | 11 | 10 | 9 | 4 | 2 | 0 | 0 | 0 | 0 | 0 |
+
+Solid Redact left zero words. The earlier default Blur left both larger rows completely readable. A zero means this reader missed the words in this sample. Someone may still recognize the text or infer it from block averages. Use solid Redact to remove the original pixels.
+
 ### Canvas and crop
 
 `settings set auto_grow_canvas true` lets new, moved, duplicated or changed marks extend an uncropped picture. The default is off. Shatter records the resulting margins in `outset` so reopening, sharing and undoing keep the same canvas. Each side can grow by up to 8192 pixels within the 128 megapixel limit. Moving back or clearing marks keeps that space. Undo restores the earlier size.
@@ -87,7 +98,7 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30` unless n
 | `line` | `x y x2 y2`, `width`, `dash`, `bend` | A line. `bend` is `{x, y}`, a point it curves through |
 | `arrow` | as `line`, `heads`: `end`, `start`, `both`, `radius` to round the head | Choose `style` tapered (default) or classic for a uniform shaft. Choose `head` filled (default), open, circle or diamond. Move its midpoint with `edit ID set MARK --bend '{"x":150,"y":80}'` |
 | `pen` | `points` as `[[x, y], ...]`, `width`, `dash`, optional `heads` and `radius` as for arrow | A smoothed freehand stroke |
-| `marker` | `points` or `x y w h`, `width` | A highlighter that multiplies, default `#FFE600` |
+| `marker` | `points` or `x y w h`, `width` | A highlighter at 32% opacity on both light and dark pictures, default `#FFE600` |
 | `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `underline`, `align`, `fill`, `outline`, `vertical`, `colors` | Text on a contrasting plate, wrapped at `w` when given or at 24 times the font size |
 | `callout` | as `text` with optional `h`, `radius`, `tail` and a required `tip` as `{x, y}`. Set `tail:false` to hide the pointer | A speech bubble pointing at `tip` |
 | `step` | `x y`, `n`, `size`, `style`, `bold`, optional `tip` as `{x,y}` for a pointer (`tail:false` hides it) | A disc counting from the last step when `n` is omitted. Use `decimal` (default, zero allowed), `letters`, `lower-letters`, `roman` or `lower-roman`. Letters start at 1 and continue past Z. Roman numerals take 1–3999 |

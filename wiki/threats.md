@@ -106,7 +106,7 @@ Tried on the signed development resident with no window or shortcuts and made fi
 | --- | --- | --- |
 | A restore interrupted by a restart, with the library on a volume that comes back under another device number | The journal compared device numbers, so startup could not tell the moved files apart and would have stopped with an error each time | The journal compares file numbers inside the home. Journals from earlier builds still recover |
 | A backup with one odd file: a pipe or folder in place of a record, an asset path outside the capture, a damaged workflow or preset | The whole backup or restore stopped without naming the file | The capture ID or file is listed as skipped and the rest is kept. Unsafe paths in an incoming archive still stop the restore |
-| One capture that could not be exported during a flattened backup | The whole backup stopped | Skipped by ID. A full disk or a timeout still stops it and names the capture |
+| One capture that could not be exported during a flattened backup | The whole backup stopped | Skipped by ID. A write failure or a timeout still stops it and names the capture. This path was read, not forced |
 | Restoring a flattened backup over the same library | Finished pictures replaced the captures that still had their edits and undo | A readable local original stays, listed in `kept_ids` |
 | A 4,200-frame GIF at 960 by 600, under five minutes at the default recording width | Refused for its total pixels, although Shatter's own GIF writer allows it | Accepted. The limits per frame, on frame count and on duration remain |
 | A complete GIF or movie with a few extra bytes after its end | Refused as incomplete | Accepted. Cut files are still refused |
@@ -118,8 +118,8 @@ Held:
 
 - 109,320 operations on damaged PNG, APNG, JPEG, WebP, GIF, TIFF, HEIC, BMP, MP4, MOV, fragmented MP4, WAV, M4A and cube files, seeds 1 to 4, with the address and undefined-behavior sanitizers. No report, crash, hang or leftover file. They went through info, conversion, thumbnails, metadata, effects, rendering, stitching, frames, sheets, GIF, trimming, cutting and still detection.
 - 34,390 damaged edit documents through the resident, the slowest 0.25 seconds, and 120 damaged effect packages. None was published.
-- Fourteen altered archives: parent and absolute paths, links, pipes, repeats, other letter case, a false size, a wrong digest and stray manifest pages. The library was unchanged after each.
-- A restore stopped after each of its 24 steps. Startup gave back the exact earlier library before the last move and the finished one after it.
+- Fifteen altered archives: parent and absolute paths, links, pipes, repeats, other letter case, a false size, a wrong digest and stray manifest pages. The library was unchanged after each.
+- A restore stopped after each of its 24 steps. Startup gave back the exact earlier library until the replaced files had reached trash, and kept the finished one from then on.
 - The resident killed 25 times during imports, edits, settings changes and restores. All 116 imports it had confirmed were still there, and no record was half-written.
 - Startup with links named like its own leftovers, hard links, live and dead process IDs, future dates and unknown files. Nothing outside the home changed. A second resident on the same home stops at the lock before any cleanup. A link in place of trash stops startup, and one in place of a capture is refused.
 - An input swapped for a link 400 times during 25 imports. No import held the other file.

@@ -240,3 +240,21 @@ scope {
 ```
 
 The 0.0.21 program recorded 238 interrupt wakes while both tasks slept. Removing the fork and join and leaving one sleep gave 119. These timers are observable without Shatter. This example does not attribute all of the resident's wakes to a particular runtime function.
+
+## Second wave compared with 577c9d3
+
+On December 26 I ran signed, optimised development bundles with private libraries and no live capture. The first pass at `b70bad3` looked slower than `577c9d3` (16.42 vs 11.89 ms for status). I repeated `tools/dev bench --library --runs 11 --scratch DIR --json` in the order old, new, new, old. These are medians of the 22 repeat calls per build in milliseconds. Load varied from 44 to 72.
+
+| Command | 577c9d3 | b70bad3 |
+| --- | ---: | ---: |
+| Status on an empty library | 13.42 | 13.13 |
+| Status with 5,000 captures | 12.58 | 13.03 |
+| Area from a file | 22.08 | 21.62 |
+| Oldest match in 5,000 | 15.01 | 15.02 |
+| List with 5,000 captures | 66.15 | 61.75 |
+| Preview | 19.99 | 20.70 |
+| Read text | 38.47 | 35.83 |
+
+The initial slowdown did not persist. Five minutes of `bench --idle` recorded 1,910 and 1,900 interrupt wakes, zero package wakes and 96.34 and 82.67 ms of CPU time respectively. The bundle grew from 43,224 to 46,048 KiB (6.5%). The main executable grew by 1,622,576 bytes and the window helper by 1,253,680 bytes. Together they account for nearly all the increase.
+
+For memory at rest I started fresh residents without the window helper, requested status and waited five seconds before `tools/dev ask '{"ask":"bench"}' --json`. The footprint went from 10,142,416 bytes at `577c9d3` to 10,650,344 bytes at `133668c`, an increase of 0.48 MiB. These measurements precede the later clipboard writer changes. See [the mixed run](rough.md) for those.

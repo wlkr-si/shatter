@@ -81,6 +81,9 @@ priv fn exchange(request: str, patience: u64) -> str needs { World } fails { std
         return shatter.refuse("refused", "Record into Shatter history, then export the finished file to this folder.")
     }
     let reply = talk(door(), prepared, patience)
+    if !shatter.flag(request, "dry") && (op == "edit.flush" || ((op.starts_with("edit.") || op == "edit" || op == "effect.add") && shatter.flag(reply, "changed"))) {
+        reply = shatter.engine.command_copy(reply)
+    }
     if !transfer.target.is_empty() {
         if !shatter.flag(request, "dry") && shatter.text(reply, "error").is_empty() {
             let overwrite: std.sys.CopyOverwrite = if replace { .Replace } else { .FailIfExists }

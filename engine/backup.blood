@@ -83,6 +83,7 @@ priv fn system_share(request: str) -> str needs { World } fails { std.sys.IoErro
     let dry = shatter.flag(request, "dry")
     let share = "{\"path\":${shatter.quote(out)},\"front\":${front && !dry}}"
     if dry { return outgoing(id, r#"{"dry":true}"#) }
+    let _ = finish_copy(id, "", false)
     if !front {
         let file = outgoing(id, "{}")
         if system_problem(file) { return file }

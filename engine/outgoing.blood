@@ -23,6 +23,14 @@ pub fn outgoing(id: str, options: str) -> str needs { World } {
     let meta = capture(id)
     if !shatter.text(meta, "error").is_empty() { return meta }
     let key = shatter.text(meta, "id")
+    if !shatter.flag(options, "dry") && !shatter.text(options, "out").is_empty() && shatter.field(options, "edit").is_null() {
+        let _ = finish_copy(key, "", false)
+    }
+    render_outgoing(meta, options)
+}
+
+priv fn render_outgoing(meta: str, options: str) -> str needs { World } {
+    let key = shatter.text(meta, "id")
     let op = shatter.text(options, "ask")
     if op == "export" && shatter.text(options, "out").is_empty() { return shatter.refuse("usage", "Give a new output path.") }
     if shatter.text(meta, "kind") == "video" {
@@ -73,7 +81,7 @@ priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
                 "title" | "app" | "bundle" | "original" | "saved" | "shared" => result.push(key, .Str { value: "" }),
                 "name" => result.push(key, .Str { value: "Shatter-$id" }),
                 "thumb" => result.push(key, .Str { value: if shatter.text(meta, "kind") == "video" { "" } else { "$dir/render.png" } }),
-                "edited" | "target" => {}
+                "edited" | "target" | "saved_file" => {}
                 _ => result.push(key, values[i]),
             }
         }

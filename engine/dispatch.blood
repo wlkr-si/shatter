@@ -61,7 +61,7 @@ pub fn answer(input: str) -> str needs { World } {
         "native" => {
             if !dev() { return shatter.refuse("refused", "Use tools/dev for native operations.") }
             let op = shatter.text(request, "op")
-            if op == "keys.set" || op == "system.trash" || op == "system.stop" || op.starts_with("system.size") || op == "system.workflow-uses" || op.starts_with("secret.") { return shatter.refuse("refused", "That operation is unavailable in development.") }
+            if op.starts_with("saved.") || op == "keys.set" || op == "system.trash" || op == "system.stop" || op.starts_with("system.size") || op == "system.workflow-uses" || op.starts_with("secret.") { return shatter.refuse("refused", "That operation is unavailable in development.") }
             if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true}" }
             shatter.native.call(op, std.json.encode(shatter.field(request, "input")))
         }
@@ -71,6 +71,11 @@ pub fn answer(input: str) -> str needs { World } {
 
 pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
+        "saved.shutdown" => {
+            finish_copies()
+            let _ = shatter.native.call("saved.terminate", json)
+        }
+        "saved.ready" => { let _ = finish_copy(shatter.text(json, "id"), shatter.text(json, "token"), false) }
         "record.control" => { let _ = record(json) }
         "record.ended" => recorded(json),
         "scroll.tick" => { let _ = scroll(json) }

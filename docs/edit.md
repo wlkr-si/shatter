@@ -69,4 +69,6 @@ The path of an original, render, preview or thumbnail in the library means the s
 
 If the clipboard still holds the picture Shatter copied from this capture, an edit replaces it with the new render. Undo, remove and reset leave the clipboard alone, so they cannot put a covered part back on it.
 
-Copies already sent or saved before an edit remain separate files. When there is a saved copy, the edit reply gives its path as `earlier_copy`. Request the capture by ID for the latest version.
+The latest saved picture follows the edit by default. After about one second without another edit, Shatter replaces that file in one step, keeping its format, quality, creation and modification dates and Finder tags. Reset puts the original picture back. Export, copy, share, closing the editor and shutdown finish pending updates. Use `edit ID flush` to finish immediately. A pending edit reports `saved_pending:true`.
+
+Shatter only updates a file whose identity, size, modification time and SHA-256 match its last write. A moved, replaced or changed file stays untouched. An edit never creates a missing file. The command can update a protected destination when it makes the edit. Other callers get the path in `earlier_copy`, also returned when Shatter cannot verify or update the file or when `update_saved_copy` is off. Check for this field even on an unchanged `edit.show` reply. Copies already sent and separate exports stay independent.

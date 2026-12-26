@@ -60,12 +60,12 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     let output = if staged { "${home()}/run/outbox/transfer-workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
     defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }
     let target = "\"out\":${shatter.quote(output)},\"dry\":$dry"
-    let quality = std.json.encode((shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0)
+    let quality = (shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0
     let result = outgoing(id, "{\"quality\":$quality,$target}")
     if !shatter.text(result, "error").is_empty() { return result }
     if !dry {
         if staged { let _ = std.sys.Fs.copy_file_with(output, path, std.sys.CopyOptions { overwrite: .FailIfExists })? }
-        record_saved(id, path)?
+        record_saved(id, path, quality, shatter.field(result, "revision").as_u64() ?? 0)?
     }
     shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
 }
@@ -124,6 +124,7 @@ pub fn file_task(request: str) -> str needs { World } {
         let meta = capture(shatter.text(request, "id"))
         if !shatter.text(meta, "error").is_empty() { return meta }
         let id = shatter.text(meta, "id")
+        if !dry && (op == "copy.path" || op == "copy.folder") { let _ = finish_copy(id, "", false) }
         if op != "copy.folder" && (op == "print" || has_edit("${home()}/captures/$id")) {
             let result = outgoing(id, "{\"dry\":$dry}")
             if !shatter.text(result, "error").is_empty() || dry { return result }

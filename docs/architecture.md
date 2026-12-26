@@ -38,7 +38,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `bench.m` | `bench.sample` |
 | `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.convert` `image.thumb` `clipboard.read` `clipboard.write` |
-| `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `file.metadata` `file.download` `link.open` |
+| `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, event `overlay.done` |
 | `render.m` | `render` `render.kinds` |
 | `effects.m` | `effects.apply` `effects.list` `effects.sheet` |
@@ -48,7 +48,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` |
 | `motion.m` | `sound.play` `sound.render` |
 | `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `toast.invalidate` `open.path`, events `key` `tray` `toast` |
-| `system.m` | `system.pick` `system.release` `system.share`, events `system.files` `system.link` |
+| `system.m` | `system.pick` `system.release` `system.share` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |
 | `store.m` | `secret.store-http` `secret.store-trash` and storage profile validation through `secret.import` |
 | `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.status` `net.cancel` `net.regex` `net.xml` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many` |
 
@@ -73,9 +73,12 @@ captures/20261225-213012-4f2a/
   thumb.jpg
 workflows/  uploaders/  effects/  trash/
 run/shatter.sock  run/window.sock  run/shatter.log
+run/saved/       pending saved picture updates, replayed on startup
 run/clipboard/   current clean PNG for each clipboard used by Shatter
 run/clipboard.json   which capture each clipboard holds, so an edit can refresh it
 ```
+
+The saved file record in `meta.json` keeps format, quality, revision and a fingerprint of the last write. The engine checks the pending edit and the file again before an atomic exchange. The next fingerprint is recorded before the exchange so a restart can recognize either side. Files opened through Finder or Services go through the same visibility rule as a path before staging.
 
 The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter` by default. The folder names in `captures` are the IDs and sort by time. `latest` works wherever an ID does.
 

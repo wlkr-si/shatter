@@ -42,6 +42,9 @@ priv fn write_clipboard(request: str) -> str needs { World } {
         let check = edit("{\"ask\":\"edit.show\",\"id\":${shatter.quote(source)},\"if_revision\":$revision}")
         if !shatter.flag(check, "unchanged") { return shatter.refuse("conflict", "The picture changed. Select its words again.") }
     }
+    if shatter.field(request, "if_change").is_null() {
+        let _ = finish_copy(if source.is_empty() { shatter.text(request, "id") } else { source.clone() }, "", false)
+    }
     let reply = shatter.native.call("clipboard.write", shatter.put(request, "file_cache", shatter.quote("${home()}/run/clipboard")))
     let id = if shatter.field(request, "text").is_null() { shatter.text(request, "id") } else { "" }
     if shatter.flag(reply, "changed") { remember_clipboard(shatter.text(request, "pasteboard"), id, shatter.field(reply, "change").encode()) }
@@ -203,19 +206,11 @@ priv fn save_refusal() -> str {
     shatter.refuse("refused", "Save to this protected folder from a single capture command or export the picture from history.")
 }
 
-priv fn record_saved(id: str, out: str) needs { World } fails { std.sys.IoError } {
-    let lock = state_lock()?
-    defer { std.sys.Fs.close(move lock) ?? () }
-    let path = "${home()}/captures/$id/meta.json"
-    let meta = read_json(path)?
-    std.sys.Fs.write_atomic(path, shatter.put(meta, "saved", shatter.quote(out)))?
-}
-
 pub fn published_still(reply: str) -> str needs { World } {
     let out = shatter.text(reply, "out")
     let id = shatter.text(reply, "id")
     if out.is_empty() || !shatter.capture_id(id) || !shatter.text(reply, "error").is_empty() { return reply.clone() }
-    try { record_saved(id, out)? } catch {
+    try { record_saved(id, out, 0.9, 0)? } catch {
         std.sys.IoError { kind, .. } => return shatter.put(file_error(kind), "id", shatter.quote(id))
     }
     shatter.put(reply, "saved", shatter.quote(out))
@@ -250,7 +245,7 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
         if out.starts_with("${home()}/run/outbox/transfer-") {
             result = shatter.put(result, "out", shatter.quote(out))
         } else {
-            record_saved(id, out)?
+            record_saved(id, out, 0.9, 0)?
             result = shatter.put(result, "saved", shatter.quote(out))
         }
     }

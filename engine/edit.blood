@@ -121,7 +121,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     if action.is_empty() { action = "show" }
     let dry = shatter.flag(request, "dry")
     let expected = shatter.field(request, "if_revision")
-    let (saved, old_stack) = edit_snapshot(path, stack, !render || !expected.is_null())?
+    let (saved, old_stack) = edit_snapshot(path, stack, !render || !expected.is_null() || !shatter.text(request, "out").is_empty())?
     let history = shatter.EditHistory {}
     if !old_stack.is_empty() {
         history = std.json.decode<shatter.EditHistory>(old_stack) catch { std.json.Bad { .. } => return shatter.refuse("failed", "The undo history could not be read.") }
@@ -155,7 +155,9 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         if !problem.is_empty() { return problem }
         let result = edit_output(item, dir, request, doc, saved)?
         let edited = !doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some()
-        return shatter.put(result, "edited", "$edited")
+        let answer = shatter.put(result, "edited", "$edited")
+        if shatter.text(request, "out").is_empty() { return answer }
+        return shatter.put(answer, "revision", "${history.revision}")
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     let before = std.json.encode(doc)
@@ -197,6 +199,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         if std.sys.Fs.exists("$dir/render.png")? { std.sys.Fs.remove("$dir/render.png")? }
         std.sys.Fs.write_atomic(stack, records)?
         errdefer { if old_stack.is_empty() { std.sys.Fs.remove(stack) ?? () } else { std.sys.Fs.write_atomic(stack, old_stack) ?? () } }
+        queue_copy(item.id, history.revision, after)?
         std.sys.Fs.write_atomic(path, after)?
         errdefer { if saved.is_empty() { std.sys.Fs.remove(path) ?? () } else { std.sys.Fs.write_atomic(path, saved) ?? () } }
         std.sys.Fs.rename(stage, "$dir/render.png")?
@@ -212,6 +215,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
 
 pub fn edit(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
+    if op == "edit.flush" { return flush_edit(request) }
     if op == "render" || op == "export" { return outgoing(shatter.text(request, "id"), request) }
     let result = edit_result(request)
     if shatter.flag(result, "changed") {
@@ -222,10 +226,8 @@ pub fn edit(request: str) -> str needs { World } {
         let _ = shatter.native.call("toast.invalidate", "{\"id\":${shatter.quote(id)}}")
         let _ = shatter.native.call("pin.refresh", "{\"source_id\":${shatter.quote(id)},\"path\":$path}")
         if op != "edit.undo" && op != "edit.remove" && op != "edit.reset" { refresh_clipboard(id) }
-        let saved = shatter.text(capture(id), "saved")
-        if !saved.is_empty() { result = shatter.put(result, "earlier_copy", shatter.quote(saved)) }
     }
-    result
+    copy_status(result)
 }
 
 priv fn edit_result(request: str) -> str needs { World } {

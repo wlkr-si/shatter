@@ -85,7 +85,7 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
 pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if args[0] != "edit" { return export_command(args, dry) }
     if args.len() == 2 && args[1] == "kinds" { return ask("{\"ask\":\"edit.kinds\"}") }
-    if args.len() < 2 { return usage("Use edit ID [show|add|set|move|remove|order|crop|apply|undo|redo|reset].") }
+    if args.len() < 2 { return usage("Use edit ID [show|add|set|move|remove|order|crop|apply|undo|redo|reset|flush].") }
     let action = args.get(2) ?? "show"
     let request = "{\"ask\":${shatter.quote("edit.$action")},\"id\":${shatter.quote(args[1])},\"dry\":$dry}"
     let count = args.len()
@@ -95,7 +95,7 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     match action {
         "show" if count <= 3 => {}
-        "undo" | "redo" | "reset" if count == 3 => {}
+        "undo" | "redo" | "reset" | "flush" if count == 3 => {}
         "remove" if count == 4 => {}
         "add" | "set" => {
             let i: u64 = if action == "set" { 4 } else { 3 }

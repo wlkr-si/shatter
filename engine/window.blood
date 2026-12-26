@@ -537,6 +537,7 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
         }
         "window.hide" | "window.close" => {
             if dry { return unchanged }
+            finish_copies()
             let before = look_at_window()
             if before.running {
                 let _ = rune(door, "quit", "{\"confirm\":true}")?

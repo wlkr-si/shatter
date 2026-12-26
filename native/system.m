@@ -104,6 +104,10 @@ void ShatterSystemTray(NSView *view) {
 @end
 
 @implementation ShatterSystemDelegate
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+  ShatterEmit(@"saved.shutdown", @{});
+  return NSTerminateLater;
+}
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
   NSMutableArray *files = [NSMutableArray array];
   for (NSURL *url in urls) {
@@ -130,6 +134,11 @@ void ShatterSystemStart(NSApplication *app) {
   delegate = [ShatterSystemDelegate new];
   app.delegate = delegate;
   app.servicesProvider = delegate;
+  static dispatch_source_t termination;
+  signal(SIGTERM, SIG_IGN);
+  termination = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+  dispatch_source_set_event_handler(termination, ^{ ShatterEmit(@"saved.shutdown", @{@"signal":@YES}); });
+  dispatch_resume(termination);
 }
 
 static NSDictionary *CopiedPick(NSDictionary *input, NSError **error) {
@@ -265,6 +274,13 @@ void ShatterOpenSystem(void) {
       return nil;
     }
     return @{@"changed":@YES};
+  });
+  ShatterRegisterMain(@"saved.terminate", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if ([input[@"signal"] boolValue]) {
+      signal(SIGTERM, SIG_DFL);
+      raise(SIGTERM);
+    } else [NSApp replyToApplicationShouldTerminate:YES];
+    return @{};
   });
   ShatterRegister(@"system.pick", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return CopiedPick(input, error);

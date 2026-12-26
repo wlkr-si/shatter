@@ -48,6 +48,7 @@ pub fn commands() -> Vec<Command> {
         entry("edit ID apply JSON|FILE|-", "edit.apply", "Apply and render a whole document as one change", true),
         entry("edit ID undo", "edit.undo", "Undo the last change", true),
         entry("edit ID redo", "edit.redo", "Repeat an undone change", true),
+        entry("edit ID flush", "edit.flush", "Finish updating the saved picture and report an earlier copy", true),
         entry("edit ID reset", "edit.reset", "Return to the untouched original", true),
         entry("render ID [--edit JSON|FILE [--original]] [--out PATH] [--format png|bgra]", "render", "Render current pixels. Replacing a saved edit in a preview requires --original", true),
         entry("export ID --out PATH [--format png|jpeg|tiff|heic|bgra] [--quality NUMBER]", "export", "Write a flattened picture without original metadata", true),

@@ -2,6 +2,8 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <fcntl.h>
 #import <sys/stat.h>
+#import <sys/attr.h>
+#import <sys/xattr.h>
 #import <unistd.h>
 #import <ifaddrs.h>
 #import <net/if.h>
@@ -175,7 +177,57 @@ static NSDictionary *Compare(NSDictionary *input, NSError **error) {
   return result;
 }
 
-static NSDictionary *Digest(NSString *path, NSError **error) {
+static NSString *Instant(struct timespec t) {
+  return [NSString stringWithFormat:@"%lld.%09ld", (long long)t.tv_sec, t.tv_nsec];
+}
+
+static NSString *Identity(struct stat info) {
+  return [NSString stringWithFormat:@"%d-%llu", info.st_dev, info.st_ino];
+}
+
+static BOOL Matches(NSString *path, NSDictionary *receipt, BOOL exact) {
+  struct stat info;
+  NSDictionary *stamp = receipt[@"stamp"];
+  return lstat(path.fileSystemRepresentation, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1 &&
+    [Identity(info) isEqual:stamp[@"identity"]] && [@(info.st_size) isEqual:stamp[@"bytes"]] &&
+    [Instant(info.st_mtimespec) isEqual:stamp[@"modified"]] &&
+    (!exact || [Instant(info.st_ctimespec) isEqual:receipt[@"ctime"]]);
+}
+
+static BOOL Preserve(int source, int target) {
+  struct stat info;
+  if (fstat(source, &info) || !S_ISREG(info.st_mode) || fchmod(target, info.st_mode & 0777)) return NO;
+  const char *key = "com.apple.metadata:_kMDItemUserTags";
+  ssize_t count = fgetxattr(source, key, NULL, 0, 0, 0);
+  if (count < 0 && errno != ENOATTR && errno != ENOTSUP) return NO;
+  if (count > 0) {
+    NSMutableData *tags = [NSMutableData dataWithLength:count];
+    if (fgetxattr(source, key, tags.mutableBytes, count, 0, 0) != count ||
+        fsetxattr(target, key, tags.bytes, count, 0, 0)) return NO;
+  }
+  struct attrlist attrs = { .bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_CRTIME | ATTR_CMN_MODTIME };
+  struct timespec times[] = {info.st_birthtimespec, info.st_mtimespec};
+  return fsetattrlist(target, &attrs, times, sizeof(times), 0) == 0 && fsync(target) == 0;
+}
+
+static NSDictionary *Exchange(NSDictionary *input, NSError **error) {
+  NSString *path = input[@"path"], *stage = input[@"stage"];
+  NSDictionary *before = input[@"before"], *after = input[@"after"];
+  if (!Matches(stage, after, YES) || !Matches(path, before, YES) ||
+      renamex_np(stage.fileSystemRepresentation, path.fileSystemRepresentation, RENAME_SWAP)) {
+    *error = ShatterRefusal(@"conflict", @"The saved copy could not be replaced.");
+    return nil;
+  }
+  if (!Matches(stage, before, NO)) {
+    if (Matches(path, after, NO)) renamex_np(stage.fileSystemRepresentation, path.fileSystemRepresentation, RENAME_SWAP);
+    *error = ShatterRefusal(@"conflict", @"The saved copy changed.");
+    return nil;
+  }
+  unlink(stage.fileSystemRepresentation);
+  return @{@"changed":@YES};
+}
+
+static NSDictionary *Digest(NSString *path, BOOL stamp, NSError **error) {
   if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
     *error = ShatterRefusal(@"usage", @"Give an absolute file path.");
     return nil;
@@ -225,6 +277,14 @@ static NSDictionary *Digest(NSString *path, NSError **error) {
   CC_SHA256_Final(digest, &ctx);
   NSMutableString *hex = [NSMutableString string];
   for (size_t i = 0; i < sizeof(digest); i++) [hex appendFormat:@"%02x", digest[i]];
+  if (stamp) {
+    if (before.st_nlink != 1 || ![Instant(before.st_ctimespec) isEqual:Instant(after.st_ctimespec)]) {
+      *error = ShatterRefusal(@"conflict", @"The saved copy changed or has another link.");
+      return nil;
+    }
+    return @{@"stamp":@{@"sha256":hex, @"bytes":@(bytes), @"modified":Instant(after.st_mtimespec),
+                        @"identity":Identity(after)}, @"ctime":Instant(after.st_ctimespec)};
+  }
   return @{@"sha256": hex, @"bytes": @(bytes)};
 }
 
@@ -599,7 +659,27 @@ void ShatterOpenTools(void) {
       return result;
     });
   }
-  ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, NSError **error) { return Digest(input[@"path"], error); });
+  ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, NSError **error) { return Digest(input[@"path"], NO, error); });
+  ShatterRegister(@"saved.stamp", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return Digest(input[@"path"], YES, error);
+  });
+  ShatterRegister(@"saved.preserve", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    int source = open([input[@"path"] fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    int target = open([input[@"stage"] fileSystemRepresentation], O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    BOOL ok = source >= 0 && target >= 0 && Preserve(source, target);
+    if (source >= 0) close(source);
+    if (target >= 0) close(target);
+    if (ok) return @{};
+    *error = ShatterRefusal(@"failed", @"The dates or Finder tags could not be kept.");
+    return nil;
+  });
+  ShatterRegister(@"saved.exchange", ^NSDictionary *(NSDictionary *input, NSError **error) { return Exchange(input, error); });
+  ShatterRegister(@"saved.schedule", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      ShatterEmit(@"saved.ready", input);
+    });
+    return @{};
+  });
   ShatterRegister(@"color.convert", ^NSDictionary *(NSDictionary *input, NSError **error) { return Colour(input, error); });
   ShatterRegister(@"network", ^NSDictionary *(NSDictionary *input, NSError **error) { return Counters(error); });
   ShatterRegister(@"file.metadata", ^NSDictionary *(NSDictionary *input, NSError **error) {

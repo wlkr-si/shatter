@@ -1,0 +1,175 @@
+namespace shatter.engine
+
+priv fn saved_queue() -> str needs { std.sys.Env } { "${home()}/run/saved" }
+
+priv fn saved_ticket(id: str) -> str needs { std.sys.Env } { "${saved_queue()}/$id" }
+
+priv fn follows_edits() -> bool needs { std.sys.Fs, std.sys.Env } {
+    setting_value("update_saved_copy").as_bool() ?? true
+}
+
+priv fn copy_stamp(path: str) -> str needs { World } {
+    shatter.native.call("saved.stamp", shatter.put_text("{}", "path", path))
+}
+
+priv fn same_stamp(a: str, b: str) -> bool {
+    if shatter.text(a, "sha256").is_empty() { return false }
+    for key in ["identity", "modified", "bytes", "sha256"] {
+        if shatter.field(a, key).encode() != shatter.field(b, key).encode() { return false }
+    }
+    true
+}
+
+priv fn saved_format(out: str) -> str {
+    let parts = std.text.lower(out).split(".")
+    let ext = parts[parts.len()-1]
+    match ext {
+        "jpg" => "jpeg",
+        "tif" => "tiff",
+        "heif" => "heic",
+        _ => ext.clone(),
+    }
+}
+
+priv fn record_saved(id: str, out: str, quality: f64, revision: u64) needs { World } fails { std.sys.IoError } {
+    let stamp = if shatter.video_path(out) { "null" } else { shatter.field(copy_stamp(out), "stamp").encode() }
+    let format = shatter.quote(saved_format(out))
+    let file = "{\"stamp\":$stamp,\"format\":$format,\"quality\":$quality,\"revision\":$revision}"
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let path = "${home()}/captures/$id/meta.json"
+    let meta = shatter.put_text(read_json(path)?, "saved", out)
+    std.sys.Fs.write_atomic(path, shatter.put(meta, "saved_file", file))?
+}
+
+priv fn queue_copy(id: str, revision: u64, doc: str) needs { World } fails { std.sys.IoError } {
+    let meta = read_json("${home()}/captures/$id/meta.json")?
+    if shatter.text(meta, "saved").is_empty() { return }
+    if !follows_edits() || !shatter.field(meta, "saved_file").is_object() {
+        std.sys.Fs.remove(saved_ticket(id)) ?? ()
+        return
+    }
+    let digest = std.enc.hex_32(std.hash.blake3(std.bytes.of_str(doc)))
+    let ticket = "{\"id\":\"$id\",\"revision\":$revision,\"digest\":\"$digest\",\"token\":\"${std.sys.Clock.now()}\"}"
+    std.sys.Fs.write_atomic(saved_ticket(id), ticket)?
+    let _ = shatter.native.call("saved.schedule", ticket)
+}
+
+priv fn copy_guarded(path: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    guarded_save(std.path.parent(path) ?? "/")
+}
+
+priv fn copy_status(reply: str) -> str needs { World } {
+    let id = shatter.text(reply, "id")
+    if !shatter.capture_id(id) { return reply.clone() }
+    let meta = capture(id)
+    let path = shatter.text(meta, "saved")
+    if path.is_empty() { return reply.clone() }
+    let file = shatter.field(meta, "saved_file").encode()
+    let revision = shatter.field(reply, "revision").as_u64() ?? 0
+    if (shatter.field(file, "revision").as_u64() ?? 0) == revision { return reply.clone() }
+    if (std.sys.Fs.exists(saved_ticket(id)) ?? false) && !copy_guarded(path) && follows_edits() {
+        if !shatter.flag(reply, "changed") || same_stamp(shatter.field(copy_stamp(path), "stamp").encode(), shatter.field(file, "stamp").encode()) {
+            return shatter.put(reply, "saved_pending", "true")
+        }
+    }
+    shatter.put_text(reply, "earlier_copy", path)
+}
+
+priv fn replace_saved(ticket: str, meta: str) -> bool needs { World } fails { std.sys.IoError } {
+    let id = shatter.text(ticket, "id")
+    let dir = "${home()}/captures/$id"
+    let path = shatter.text(meta, "saved")
+    let file = shatter.field(meta, "saved_file").encode()
+    let revision = shatter.field(ticket, "revision").as_u64() ?? 0
+    let doc = read_json("$dir/edit.json")?
+    if std.enc.hex_32(std.hash.blake3(std.bytes.of_str(doc))) != shatter.text(ticket, "digest") { return false }
+    let format = shatter.text(file, "format")
+    let formats: Vec<str> = ["png", "jpeg", "heic", "tiff"]
+    if !formats.contains(format) { return false }
+    let quality = shatter.field(file, "quality").as_f64() ?? 0.94
+    let temp = "${home()}/run/outbox/transfer-saved-${std.sys.Process.pid()}-${std.sys.Clock.now()}.$format"
+    defer { std.sys.Fs.remove(temp) ?? () }
+    let options = "{\"id\":\"$id\",\"ask\":\"render\",\"out\":${shatter.quote(temp)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"if_revision\":$revision}"
+    let made = render_outgoing(meta, options)
+    if !shatter.text(made, "error").is_empty() { return false }
+    let before = copy_stamp(path)
+    let actual = shatter.field(before, "stamp").encode()
+    let recovering = same_stamp(actual, shatter.field(file, "next").encode())
+    if !recovering && !same_stamp(actual, shatter.field(file, "stamp").encode()) { return false }
+    let stage = temp.clone()
+    if std.sys.Fs.lstat(path)?.dev != std.sys.Fs.lstat(temp)?.dev {
+        stage = "${std.path.parent(path) ?? "/"}/.shatter-$id-${std.sys.Clock.now()}"
+        let _ = std.sys.Fs.copy_file_with(temp, stage, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    }
+    defer { if stage != temp { std.sys.Fs.remove(stage) ?? () } }
+    let pair = "{\"path\":${shatter.quote(path)},\"stage\":${shatter.quote(stage)}}"
+    if !shatter.text(shatter.native.call("saved.preserve", pair), "error").is_empty() { return false }
+    let after = copy_stamp(stage)
+    let stamp = shatter.field(after, "stamp").encode()
+    if !shatter.field(after, "stamp").is_object() { return false }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if (read_json(saved_ticket(id)) ?? "") != ticket || !follows_edits() { return false }
+    if read_json("$dir/edit.json")? != doc { return false }
+    let current = read_json("$dir/meta.json")?
+    if shatter.text(current, "saved") != path || shatter.field(current, "saved_file").encode() != file { return false }
+    let prepared = shatter.put(shatter.put(file, "stamp", actual), "next", stamp)
+    std.sys.Fs.write_atomic("$dir/meta.json", shatter.put(current, "saved_file", prepared))?
+    let input = shatter.put(shatter.put(pair, "before", before), "after", after)
+    let result = shatter.native.call("saved.exchange", input)
+    if !shatter.flag(result, "changed") { return false }
+    let done = shatter.put(shatter.put(shatter.put(file, "stamp", stamp), "revision", "$revision"), "next", "null")
+    std.sys.Fs.write_atomic("$dir/meta.json", shatter.put(current, "saved_file", done))?
+    std.sys.Fs.remove(saved_ticket(id))?
+    true
+}
+
+priv fn finish_copy(id: str, token: str, command: bool) -> bool needs { World } {
+    if !shatter.capture_id(id) { return false }
+    let ticket = read_json(saved_ticket(id)) ?? ""
+    if ticket.is_empty() || shatter.text(ticket, "id") != id || (!token.is_empty() && shatter.text(ticket, "token") != token) { return false }
+    let meta = capture(id)
+    let path = shatter.text(meta, "saved")
+    if !path.is_empty() && follows_edits() {
+        if copy_guarded(path) && !command { return false }
+        if replace_saved(ticket, meta) ?? false { return true }
+    }
+    let .Ok(lock) = try state_lock() else { return false }
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if (read_json(saved_ticket(id)) ?? "") == ticket {
+        std.sys.Fs.remove(saved_ticket(id)) ?? ()
+        note("saved", "refused")
+    }
+    false
+}
+
+pub fn finish_copies() needs { World } {
+    for entry in std.sys.Fs.list(saved_queue()) ?? [] {
+        let _ = finish_copy(entry.name, "", false)
+    }
+}
+
+priv fn flush_edit(request: str) -> str needs { World } {
+    let meta = capture(shatter.text(request, "id"))
+    if !shatter.text(meta, "error").is_empty() { return meta }
+    let id = shatter.text(meta, "id")
+    let dry = shatter.flag(request, "dry")
+    let changed = !dry && finish_copy(id, "", false)
+    let history = read_json("${home()}/captures/$id/edit-history.json") ?? "{}"
+    let revision = shatter.field(history, "revision").as_u64() ?? 0
+    copy_status("{\"id\":\"$id\",\"revision\":$revision,\"changed\":$changed,\"dry\":$dry}")
+}
+
+pub fn command_copy(reply: str) -> str needs { World } {
+    let id = shatter.text(reply, "id")
+    let path = shatter.text(reply, "earlier_copy")
+    if path.is_empty() || !copy_guarded(path) || !finish_copy(id, "", true) { return reply.clone() }
+    let obj = std.json.object()
+    if shatter.parse_json(reply) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != "earlier_copy" { obj.push(keys[i], values[i]) }
+        }
+    }
+    shatter.put(obj.finish().encode(), "changed", "true")
+}

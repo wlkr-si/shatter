@@ -273,6 +273,7 @@ impl Library {
         } else {
             self.selected = None;
             self.details = false;
+            self.draft = None;
             self.end_preview();
         }
         if self.picks.is_empty() {
@@ -810,7 +811,7 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
             s.run(move || line::file_command(&["save", &capture]), |s, response| s.notice = format!("Saved {}", field(&response, "path")))
         })
     } else {
-        button(k, "edit", "Edit", true, |s, _| s.go("Editor"))
+        button(k, "edit", "Edit", false, |s, _| s.go("Editor"))
     };
     let name_text = library_text(name(v));
     let mut pane = scroll("details")
@@ -818,34 +819,39 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
         .gap(14.)
         .padding(4.)
         .child(k.label(&name_text, k.ink, 15., 500.).w_full().truncate_middle().help_when_truncated(name_text));
-    pane = details::form(l, v, k, pane);
-    if l.draft.is_some() {
-        return panel.child(pane);
+    if let Some(draft) = l.draft.as_ref().filter(|draft| draft.matches(v)) {
+        return panel.child(details::form(draft, v, k, pane));
     }
-    if v["kind"] != "video" {
-        pane = pane.child(button(k, "compare-cutout", "Compare cutout", false, compare::cutout));
-    }
-    for (title, item) in [
+    let facts = [
         ("Size", format!("{} × {}", v["w"], v["h"])),
         ("App", field(v, "app").to_owned()),
         ("Captured", captured(field(v, "at"))),
+        ("Source", source(field(v, "source"))),
+    ];
+    let other = [
         ("File name", field(v, "name").to_owned()),
         ("Title", field(v, "title").to_owned()),
         ("Notes", field(v, "notes").to_owned()),
-        ("Source", source(field(v, "source"))),
         ("Saved", place(field(v, "saved"))),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
-    ] {
-        if !item.is_empty() && !(title == "File name" && item == name(v) && item.chars().count() < 30) {
-            let text = library_text(&item);
-            let mut value = k.label(&text, k.ink, 13., 400.).w_full().wrap_anywhere();
-            if title == "Size" {
-                value = value.font(k.text(13., 400.).mono());
-            }
-            pane = pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(value))
-        }
+    ];
+    let mut actions = row().w_full().gap(4.).child(action.px(5.)).child(details::edit_button(k).px(5.));
+    if v["kind"] != "video" {
+        actions = actions.child(button(k, "compare-cutout", "Compare cutout", false, compare::cutout).px(5.));
     }
-    panel.child(action.w_full()).child(pane)
+    let add_fact = |pane: El, (title, item): (&str, String)| {
+        if item.is_empty() || title == "File name" && item == name(v) && item.chars().count() < 30 {
+            return pane;
+        }
+        let text = library_text(&item);
+        let mut value = k.label(&text, k.ink, 13., 400.).w_full().wrap_anywhere();
+        if title == "Size" {
+            value = value.font(k.text(13., 400.).mono());
+        }
+        pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(value))
+    };
+    pane = facts.into_iter().fold(pane, add_fact).child(actions);
+    panel.child(other.into_iter().fold(pane, add_fact))
 }
 
 impl Library {
@@ -1392,7 +1398,7 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
     let pane = l.picks.len() == 1 && !l.details && l.prefs["library_preview"] == true;
     let cols = ((width - 34.) / (218. * k.scale.min(1.4))).floor();
     let pane_w = if inspected.is_some() {
-        (width * 0.32).clamp(240., 340.)
+        (width * 0.32).clamp((240. + 34. * k.scale).min(340.), 340.)
     } else if !pane {
         0.
     } else if l.list() || cols < 2. {

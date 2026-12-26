@@ -44,16 +44,13 @@ impl Library {
                     _ => 64.,
                 }
         };
-        let mut needed = cols.iter().map(|c| minimum(c.0)).sum::<f32>();
-        while needed > available && cols.len() > 1 {
-            let i = cols.iter().rposition(|c| c.0 != "name").unwrap_or(cols.len() - 1);
-            needed -= minimum(cols.remove(i).0);
-        }
+        let needed = cols.iter().map(|c| minimum(c.0)).sum::<f32>();
+        let fit = (available / needed.max(1.)).clamp(0., 1.);
         let extra = cols.iter().map(|c| (c.1 - minimum(c.0)).max(0.)).sum::<f32>();
         let ratio = ((available - needed) / extra.max(1.)).clamp(0., 1.);
         for (key, width) in &mut cols {
             let min = minimum(key);
-            *width = (min + (*width - min).max(0.) * ratio).floor().min(available);
+            *width = (min * fit + (*width - min).max(0.) * ratio).floor();
         }
         let spare = available - cols.iter().map(|c| c.1).sum::<f32>();
         if let Some(name) = cols.iter_mut().find(|c| c.0 == "name") {

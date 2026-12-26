@@ -10,6 +10,9 @@ impl Draft {
         let saved = Path::new(field(v, "saved")).file_name().and_then(|name| name.to_str()).unwrap_or_default();
         Self { id: field(v, "id").to_owned(), fields: [field(v, "title"), field(v, "source"), field(v, "notes"), saved].map(TextEdit::new) }
     }
+    pub(super) fn matches(&self, v: &Value) -> bool {
+        self.id == field(v, "id")
+    }
 }
 
 fn save(s: &mut Window, rename: bool, tx: &mut Tx) {
@@ -36,16 +39,17 @@ fn save(s: &mut Window, rename: bool, tx: &mut Tx) {
     )
 }
 
-pub(super) fn form(l: &Library, v: &Value, k: Look, mut pane: El) -> El {
-    let Some(d) = l.draft.as_ref().filter(|d| d.id == field(v, "id")) else {
-        return pane.child(button(k, "edit-details", "Edit details", false, |s, tx| {
-            s.library.draft = s.library.selected.as_ref().map(Draft::new);
-            tx.focus_when_shown(
-                if s.library.selected.as_ref().is_some_and(|v| v["edited"] == true) { "detail-source" } else { "detail-title" },
-                true,
-            );
-        }));
-    };
+pub(super) fn edit_button(k: Look) -> El {
+    button(k, "edit-details", "Edit details", false, |s, tx| {
+        s.library.draft = s.library.selected.as_ref().map(Draft::new);
+        tx.focus_when_shown(
+            if s.library.selected.as_ref().is_some_and(|v| v["edited"] == true) { "detail-source" } else { "detail-title" },
+            true,
+        );
+    })
+}
+
+pub(super) fn form(d: &Draft, v: &Value, k: Look, mut pane: El) -> El {
     let can_rename = v["can_rename_saved"] == true || (!field(v, "saved").is_empty() && v["saved_file"]["stamp"].is_object());
     for (i, (key, title)) in [("title", "Title"), ("source", "Source"), ("notes", "Notes"), ("saved", "Saved copy")].into_iter().enumerate() {
         if i == 0 && v["edited"] == true {

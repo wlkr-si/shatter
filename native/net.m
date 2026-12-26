@@ -848,7 +848,7 @@ static BOOL TransferBusy(NSString *identifier) {
   return Transfers.count + Pipes.count >= 8 || Transfers[identifier] || Pipes[identifier];
 }
 
-static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, ShatterError error);
+static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, double deadline, NSSet *used, ShatterError error);
 
 BOOL ShatterTransferCancelled(NSString *identifier) {
   if (!identifier.length) return NO;
@@ -859,6 +859,9 @@ BOOL ShatterTransferCancelled(NSString *identifier) {
 }
 
 static NSDictionary *Send(NSDictionary *input, ShatterError error) {
+  NSNumber *limit = [input[@"wait_ns"] isKindOfClass:NSNumber.class] ? input[@"wait_ns"] : nil;
+  double budget = MIN(limit.unsignedLongLongValue, 120 * NSEC_PER_SEC) / (double)NSEC_PER_SEC;
+  double deadline = budget > 0 ? NSProcessInfo.processInfo.systemUptime + budget : 0;
   NSMutableSet<NSString *> *used = [NSMutableSet set];
   NSString *urlTemplate = String(input[@"url"]) ?: @"";
   NSString *origin = TemplateOrigin(urlTemplate);
@@ -918,10 +921,12 @@ static NSDictionary *Send(NSDictionary *input, ShatterError error) {
     }
     [request setValue:headers[key] forHTTPHeaderField:key];
   }
-  return PerformHTTP(request, body, String(input[@"id"]), seconds, used, error);
+  return PerformHTTP(request, body, String(input[@"id"]), seconds, deadline, used, error);
 }
 
-static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, ShatterError error) {
+static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, double deadline, NSSet *used, ShatterError error) {
+  if (deadline && deadline <= NSProcessInfo.processInfo.systemUptime)
+    return ShatterFail(error, @"timeout", @"The upload reached its time limit.");
   NSURLSessionConfiguration *configuration = ShatterSessionConfiguration(seconds);
   configuration.HTTPShouldSetCookies = NO;
   configuration.timeoutIntervalForRequest = seconds;
@@ -944,25 +949,24 @@ static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *
     return ShatterFail(error, @"busy", @"The transfer is already running or all upload slots are in use.");
   }
   [task resume];
-  BOOL expired = dispatch_semaphore_wait(transfer.done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seconds + 1) * NSEC_PER_SEC))) != 0;
-  [session finishTasksAndInvalidate];
+  double left = deadline ? MAX(0, deadline - NSProcessInfo.processInfo.systemUptime) : seconds + 1;
+  BOOL expired = dispatch_semaphore_wait(transfer.done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(left * NSEC_PER_SEC))) != 0;
+  if (expired) [session invalidateAndCancel];
+  else [session finishTasksAndInvalidate];
   [TransferLock lock];
   [Transfers removeObjectForKey:transfer.identifier];
   [TransferLock unlock];
-  if (expired) {
-    [task cancel];
-    transfer.failure = ShatterRefusal(@"timeout", @"The server took too long to answer.");
-  }
-  if (transfer.failure) {
+  NSError *failure = expired ? ShatterRefusal(@"timeout", @"The server took too long to answer.") : transfer.failure;
+  if (failure) {
     if (task.countOfBytesSent > 0) {
-      if (!used) return @{@"code":transfer.failure.domain, @"error":transfer.failure.localizedDescription, @"sent":@(task.countOfBytesSent)};
-      return @{@"code":transfer.failure.domain, @"error":transfer.failure.localizedDescription, @"unconfirmed":@YES};
+      if (!used) return @{@"code":failure.domain, @"error":failure.localizedDescription, @"sent":@(task.countOfBytesSent)};
+      return @{@"code":failure.domain, @"error":failure.localizedDescription, @"unconfirmed":@YES};
     }
     if (transfer.notConnected && !expired) {
-      return @{@"code":@"failed", @"error":transfer.failure.localizedDescription, @"not_connected":@YES};
+      return @{@"code":@"failed", @"error":failure.localizedDescription, @"not_connected":@YES};
     }
-    if (used) return @{@"code":transfer.failure.domain, @"error":transfer.failure.localizedDescription, @"unconfirmed":@YES};
-    if (error) *error = transfer.failure;
+    if (used) return @{@"code":failure.domain, @"error":failure.localizedDescription, @"unconfirmed":@YES};
+    if (error) *error = failure;
     return nil;
   }
   NSHTTPURLResponse *response = (NSHTTPURLResponse *)task.response;
@@ -982,7 +986,7 @@ static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *
 }
 
 NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, ShatterError error) {
-  return PerformHTTP(request, body, identifier, seconds, nil, error);
+  return PerformHTTP(request, body, identifier, seconds, 0, nil, error);
 }
 
 static NSDictionary *SealLink(NSDictionary *input, ShatterError error) {

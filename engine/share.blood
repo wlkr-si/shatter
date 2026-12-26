@@ -468,7 +468,7 @@ priv fn without_answers(text: str, answers: Vec<str>) -> str {
     clean
 }
 
-priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, transfer: str, request: str) -> str needs { World } fails { shatter.SxcuError } {
+priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, transfer: str, request: str, until: u64) -> str needs { World } fails { shatter.SxcuError } {
     let url = share_template(spec.request_url, spec, context)?
     let headers = request_fields(spec.headers, spec, context)?
     let parameters = request_fields(spec.parameters, spec, context)?
@@ -495,11 +495,14 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
         if given.len() >= 4 { unclear.push(given.clone()) }
     }
     let args = "{\"private\":${std.json.encode(secrets)},\"url\":${shatter.quote(url)},\"method\":${shatter.quote(spec.method)},\"timeout\":$timeout,\"id\":${shatter.quote(transfer)},\"headers\":$headers,\"parameters\":$query,\"fields\":$fields,\"body\":${shatter.quote(spec.body)},\"fileField\":${shatter.quote(spec.file_field)},\"filename\":${shatter.quote(context.filename)},\"file\":${shatter.quote(file)},\"data\":${shatter.quote(data)}}"
+    let now = std.sys.Clock.now()
+    if now >= until { return shatter.refuse("timeout", "The upload reached its time limit.") }
+    if until != std.u64.MAX { args = shatter.put(args, "wait_ns", "${until - now}") }
     let result = shatter.native.call("net.send", args)
     if share_problem(result) { return result }
     let status = shatter.field(result, "status").as_u64() ?? 0
     let warnings: Vec<str> = []
-    let budget = ResponseBudget { until:std.sys.Clock.now()+4_000_000_000 }
+    let budget = ResponseBudget { until:std.num.min(until, std.sys.Clock.now()+4_000_000_000) }
     let response = ShareContext {
         input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
         names: context.names.clone(), answers, prompt: context.prompt.clone(), response: true, stamp: context.stamp,
@@ -581,7 +584,7 @@ priv fn receipt_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
     }
 }
 
-priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn share_run(id: str, request: str, stored: bool, until: u64 = std.u64.MAX) -> str needs { World } fails { std.sys.IoError } {
     let destination = shatter.text(request, "to")
     let raw = if destination.is_empty() { read_json(profile(id))? } else {
         let spec = "{\"Storage\":\"folder\",\"Endpoint\":${shatter.quote(destination)},\"StoreID\":\"folder\"}"
@@ -721,7 +724,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put_text(request, "transfer", transfer)) catch {
             std.sys.IoError { kind, .. } => file_error(kind),
         }
-    } else { send_uploader(spec, context, source, transfer, request) catch {
+    } else { send_uploader(spec, context, source, transfer, request, until) catch {
         shatter.SxcuError { field } => shatter.refuse("usage", "Check the $field."),
     } }
     if !prediction.is_empty() && (share_problem(reply) || shatter.text(reply, "url") != prediction) {
@@ -939,7 +942,8 @@ priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { 
         if now + 1_000_000_000 >= until { return shatter.refuse("timeout", "The upload reached its time limit.") }
         let seconds = std.num.min(timeout, (until - now) / 1_000_000_000)
         if attempts > 0 && ((target == id && read_json(profile(target))? != original) || (target != id && read_json(profile(target))? != secondary)) { return shatter.refuse("conflict","The uploader changed. Review it before sending again.") }
-        result = share_run(target, shatter.put(input, "timeout", "$seconds"), stored)?
+        let deadline = if shatter.field(request, "timeout").is_null() { std.u64.MAX } else { now + seconds * 1_000_000_000 }
+        result = share_run(target, shatter.put(input, "timeout", "$seconds"), stored, deadline)?
         if dry {
             if !fallback.is_empty() { result = shatter.put_text(result, "fallback", fallback) }
             return shatter.put_text(shatter.put(result, "retries", "$retries"), "after", after)

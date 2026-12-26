@@ -761,6 +761,8 @@ static ShatterRecording *current;
 - (void)end:(NSError *)reason {
   if (_finishing) return;
   _finishing = YES;
+  if (!_paused) _pauseTime = HostTime();
+  _paused = YES;
   _canShow = NO;
   CloseBar();
   double duration = [self elapsed];
@@ -785,20 +787,21 @@ static ShatterRecording *current;
         gif[@"path"] = self.url.path;
         gif[@"out"] = self.options[@"gif_out"];
         gif[@"fps"] = self.options[@"gif_fps"] ?: @(MIN(15, self->_fps));
-        result = GIF(gif, &issue);
+        NSDictionary *animation = GIF(gif, &issue);
+        if (animation) result = animation;
+        else if (!issue) issue = ShatterRefusal(@"failed", @"Could not finish the GIF.");
       }
     }
     NSMutableDictionary *report = [state mutableCopy];
     [report addEntriesFromDictionary:self.location ?: @{}];
     if (result) [report addEntriesFromDictionary:result];
+    report[@"state"] = result ? @"saving" : @"failed";
+    report[@"temporary"] = self.options[@"temporary"] ?: @NO;
     if (issue || reason || !result) {
       NSError *problem = issue ?: reason;
-      report[@"state"] = @"failed";
-      report[@"code"] = [problem.domain isEqual:@"refused"] ? @"refused" : @"failed";
-      report[@"error"] = problem.localizedDescription ?: @"Could not finish the recording.";
-    } else {
-      report[@"state"] = @"saving";
-      report[@"temporary"] = self.options[@"temporary"] ?: @NO;
+      NSString *code = [@[@"refused", @"timeout", @"conflict", @"permission"] containsObject:problem.domain] ? problem.domain : @"failed";
+      report[result ? @"completion_code" : @"code"] = code;
+      report[result ? @"completion_error" : @"error"] = problem.localizedDescription ?: @"Could not finish the recording.";
     }
     dispatch_async(recorderQueue, ^{
       if (current != self) return;
@@ -878,8 +881,14 @@ static ShatterRecording *current;
   if (!ok) [self end:_writer.file.error ?: ShatterRefusal(@"failed", @"Could not record the audio track.")];
 }
 
+- (void)streamDidBecomeInactive:(SCStream *)stream {
+  dispatch_async(recorderQueue, ^{ if (current == self && self.options[@"window"]) [self end:nil]; });
+}
+
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
-  dispatch_async(recorderQueue, ^{ if (current == self) [self end:error]; });
+  BOOL stopped = [error.domain isEqual:SCStreamErrorDomain] &&
+      (error.code == SCStreamErrorUserStopped || error.code == SCStreamErrorNoCaptureSource);
+  dispatch_async(recorderQueue, ^{ if (current == self) [self end:stopped ? nil : error]; });
 }
 
 - (NSDictionary *)start:(NSDictionary *)options error:(NSError **)error {
@@ -985,7 +994,9 @@ static void OpenRecorder(void) {
     NSMutableDictionary *completed = [input mutableCopy];
     [completed removeObjectForKey:@"event"];
     [completed removeObjectForKey:@"temporary"];
-    if ([completed[@"state"] isEqual:@"idle"]) [completed removeObjectForKey:@"movie"];
+    [completed removeObjectForKey:@"completion_code"];
+    [completed removeObjectForKey:@"completion_error"];
+    if (completed[@"capture"]) [completed removeObjectForKey:@"movie"];
     lastRecording = completed;
     return @{@"changed":@YES};
   });

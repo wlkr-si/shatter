@@ -133,7 +133,13 @@ pub fn recorded(event: str) needs { World } {
         result = shatter.put(result, "code", shatter.quote(shatter.text(capture, "code")))
         result = shatter.put(result, "error", shatter.quote(shatter.text(capture, "error")))
     } else {
-        result = shatter.put(result, "state", shatter.quote("idle"))
+        let issue = shatter.text(event, "completion_error")
+        if issue.is_empty() { result = shatter.put(result, "state", shatter.quote("idle")) }
+        else {
+            result = shatter.put(result, "state", shatter.quote("failed"))
+            result = shatter.put(result, "code", shatter.quote(shatter.text(event, "completion_code")))
+            result = shatter.put(result, "error", shatter.quote("$issue The movie is in history as ${shatter.text(capture, "id")}."))
+        }
         result = shatter.put(result, "capture", capture)
         if shatter.flag(event, "temporary") {
             result = shatter.put(result, "path", shatter.quote(shatter.text(capture, "original")))

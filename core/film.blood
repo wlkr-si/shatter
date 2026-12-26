@@ -27,7 +27,7 @@ pub fn film_source(info: str, trace: str) -> FilmSource fails { EditError } {
         duration: field(info, "duration").as_f64() ?? 0.0,
         w: field(info, "w").as_u64() ?? 0, h: field(info, "h").as_u64() ?? 0,
     }
-    if source.duration <= 0.0 || source.w < 2 || source.h < 2 || source.w > 32768 || source.h > 32768 || source.w * source.h > 36_000_000 {
+    if !(source.duration > 0.0 && source.duration <= 86400.0) || source.w < 2 || source.h < 2 || source.w > 32768 || source.h > 32768 || source.w * source.h > 36_000_000 {
         fail EditError { code: "refused", message: "Choose a readable video up to 36 megapixels." }
     }
     if trace.is_empty() { return source }
@@ -39,6 +39,7 @@ pub fn film_source(info: str, trace: str) -> FilmSource fails { EditError } {
     source.events = std.json.decode<Vec<Vec<i64>>>((data.get("events") ?? std.json.Value.Null).encode()) catch {
         std.json.Bad { .. } => fail EditError { code: "failed", message: bad.clone() }
     }
+    if source.events.len() > 150_000 { fail EditError { code: "refused", message: "Use up to 150000 pointer events." } }
     let last: i64 = -1
     for point in source.events {
         if point.len() != 5 || point[0] < 0 || point[0] < last || point[1] < -1 || point[2] < -1 || point[1] >= source.w.to_i64() || point[2] >= source.h.to_i64() {
@@ -245,6 +246,7 @@ pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSo
     let seconds = limit.as_f64() ?? 0.0
     if !limit.is_null() && seconds < 0.1 { fail EditError { message: "Give a duration of at least 0.1 seconds." } }
     film_timeline(doc, source.duration, seconds, mut plan)?
+    if plan.duration > 86400.0 { fail EditError { code: "refused", message: "Keep the finished video within 24 hours." } }
     film_cover_ticks(doc, plan, source.duration)?
     plan
 }

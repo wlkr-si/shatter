@@ -1,4 +1,5 @@
 #import "image.h"
+#import "convert.h"
 #import "motion.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreText/CoreText.h>
@@ -73,22 +74,6 @@ static NSURL *VideoURL(NSDictionary *input, NSString *key, ShatterError error) {
   return url;
 }
 
-AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error) {
-  NSURL *url = VideoURL(input, @"path", error);
-  if (!url) return nil;
-  AVURLAsset *movie = [AVURLAsset URLAssetWithURL:url options:@{
-    AVURLAssetPreferPreciseDurationAndTimingKey : @YES,
-    AVURLAssetReferenceRestrictionsKey : @(AVAssetReferenceRestrictionForbidAll)
-  }];
-  for (AVAssetTrack *track in movie.tracks) {
-    if (!track.selfContained) return ShatterFail(error, @"refused", @"This video takes its picture or sound from another file. Choose one that holds its own.");
-  }
-  for (AVAssetTrack *track in movie.tracks) {
-    if ([track.mediaType isEqual:AVMediaTypeVideo] && CMTIME_IS_NUMERIC(movie.duration) && movie.duration.value > 0) return movie;
-  }
-  return ShatterFail(error, @"refused", @"Choose a readable video.");
-}
-
 static NSDictionary *Info(AVURLAsset *movie) {
   AVAssetTrack *video = nil;
   int audio = 0;
@@ -96,15 +81,15 @@ static NSDictionary *Info(AVURLAsset *movie) {
     if ([track.mediaType isEqual:AVMediaTypeVideo] && !video) video = track;
     if ([track.mediaType isEqual:AVMediaTypeAudio]) audio++;
   }
-  CGSize size = CGSizeApplyAffineTransform(video.naturalSize, video.preferredTransform);
+  CGSize size = CGRectApplyAffineTransform((CGRect){CGPointZero, video.naturalSize}, video.preferredTransform).size;
   CMFormatDescriptionRef format = (__bridge CMFormatDescriptionRef)video.formatDescriptions.firstObject;
   uint32_t code = CFSwapInt32HostToBig(format ? CMFormatDescriptionGetMediaSubType(format) : 0);
   NSString *codec = [[NSString alloc] initWithBytes:&code length:4 encoding:NSASCIIStringEncoding];
   NSNumber *bytes = nil;
   [movie.URL getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
-  return @{@"path":movie.URL.path, @"w":@(lround(fabs(size.width))), @"h":@(lround(fabs(size.height))),
+  return @{@"path":ShatterMoviePath(movie), @"w":@(lround(fabs(size.width))), @"h":@(lround(fabs(size.height))),
            @"duration":@(CMTimeGetSeconds(movie.duration)), @"fps":@(video.nominalFrameRate),
-           @"bitrate":@(llround(MAX(0,video.estimatedDataRate))), @"audio_tracks":@(audio), @"codec":codec ?: @"unknown", @"bytes":bytes ?: @0};
+           @"bitrate":@(llround(fmin(1e12, fmax(0, video.estimatedDataRate)))), @"audio_tracks":@(audio), @"codec":codec ?: @"unknown", @"bytes":bytes ?: @0};
 }
 
 @interface ShatterGIF : NSObject

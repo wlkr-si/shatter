@@ -1,5 +1,7 @@
-#import "support.h"
-#import <AVFoundation/AVFoundation.h>
+#import "convert.h"
+#import <objc/runtime.h>
+#import <sys/clonefile.h>
+#import <libkern/OSByteOrder.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <spawn.h>
@@ -8,8 +10,145 @@
 #include <signal.h>
 #include <unistd.h>
 
-extern AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error);
 extern BOOL ShatterFilmClientGone(NSDictionary *input);
+
+static BOOL CompleteMovie(int fd, uint64_t size) {
+  uint64_t at = 0;
+  for (NSUInteger count = 0; at < size; count++) {
+    uint8_t bytes[16];
+    if (count == 1000000 || size - at < 8 || pread(fd, bytes, 8, at) != 8) return NO;
+    uint64_t length = OSReadBigInt32(bytes, 0);
+    if (!length) return YES;
+    if (length == 1) {
+      if (size - at < 16 || pread(fd, bytes + 8, 8, at + 8) != 8) return NO;
+      length = OSReadBigInt64(bytes, 8);
+      if (length < 16) return NO;
+    }
+    if (length < 8 || length > size - at) return NO;
+    at += length;
+  }
+  return YES;
+}
+
+static NSFileHandle *ShatterMovieInput(NSString *path, BOOL quickTime, ShatterError error) {
+  if (!ShatterPath(path) || !path.isAbsolutePath) return ShatterFail(error, @"usage", @"Give an absolute video path.");
+  int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ENOENT) return ShatterFail(error, @"not-found", @"The video was not found.");
+    if (errno == EPERM || errno == EACCES) return ShatterFail(error, @"permission", @"Check access to the video.");
+    return ShatterFail(error, @"refused", @"Choose a readable local video.");
+  }
+  NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+  struct stat info;
+  if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > 32LL * 1024 * 1024 * 1024)
+    return ShatterFail(error, @"refused", @"Choose a nonempty regular video up to 32 GiB.");
+  if (quickTime && !CompleteMovie(fd, info.st_size))
+    return ShatterFail(error, @"refused", @"The video is incomplete. Choose a complete MP4 or MOV.");
+  return file;
+}
+
+BOOL ShatterMovieSize(double width, double height) {
+  return width >= 1 && height >= 1 && width <= 32768 && height <= 32768 && ceil(width) * ceil(height) <= 36000000;
+}
+
+BOOL ShatterMovieRate(double duration, double fps) {
+  return duration > 0 && duration <= ShatterMovieSeconds && fps >= 0 && fps <= 480 && duration * fps <= ShatterFrameLimit;
+}
+
+@interface ShatterMovieCopy : NSObject
+@property NSString *folder;
+@property NSString *original;
+@end
+
+@implementation ShatterMovieCopy
+- (void)dealloc {
+  if (_folder) [NSFileManager.defaultManager removeItemAtPath:_folder error:nil];
+}
+@end
+
+static char MovieCopyKey;
+
+NSString *ShatterMoviePath(AVURLAsset *movie) {
+  ShatterMovieCopy *copy = objc_getAssociatedObject(movie, &MovieCopyKey);
+  return copy.original ?: movie.URL.path;
+}
+
+static BOOL CopyMedia(NSFileHandle *source, NSString *path) {
+  struct stat start, end;
+  int fd = source.fileDescriptor;
+  if (fstat(fd, &start) || start.st_size <= 0 || start.st_size > 32LL * 1024 * 1024 * 1024) return NO;
+  if (fclonefileat(fd, AT_FDCWD, path.fileSystemRepresentation, CLONE_NOOWNERCOPY)) {
+    int dest = open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (dest < 0) return NO;
+    NSFileHandle *out = [[NSFileHandle alloc] initWithFileDescriptor:dest closeOnDealloc:YES];
+    for (off_t left = start.st_size; left > 0;) @autoreleasepool {
+      NSData *block = [source readDataUpToLength:MIN(left, 1048576) error:nil];
+      if (!block.length || ![out writeData:block error:nil]) return NO;
+      left -= block.length;
+    }
+    if (![out closeAndReturnError:nil]) return NO;
+  }
+  return !fstat(fd, &end) && start.st_size == end.st_size &&
+      start.st_mtimespec.tv_sec == end.st_mtimespec.tv_sec && start.st_mtimespec.tv_nsec == end.st_mtimespec.tv_nsec;
+}
+
+AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error) {
+  NSString *path = input[@"path"];
+  NSFileHandle *source = ShatterMovieInput(path, YES, error);
+  if (!source) return nil;
+  NSString *root = NSProcessInfo.processInfo.environment[@"SHATTER_HOME"];
+  NSString *outbox = root.length ? [root stringByAppendingPathComponent:@"run/outbox"] : NSTemporaryDirectory();
+  NSString *dir = [outbox stringByAppendingPathComponent:[@"transfer-media-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+  if (mkdir(dir.fileSystemRepresentation, 0700)) return ShatterFail(error, @"failed", @"Could not prepare a private video folder.");
+  ShatterMovieCopy *copy = [ShatterMovieCopy new];
+  copy.folder = dir;
+  copy.original = path;
+  NSString *name = [path.pathExtension.lowercaseString isEqual:@"mov"] ? @"source.mov" : @"source.mp4";
+  NSURL *url = [NSURL fileURLWithPath:[dir stringByAppendingPathComponent:name]];
+  if (!CopyMedia(source, url.path)) return ShatterFail(error, @"failed", @"Could not stage the video. Check the file and free space.");
+  AVURLAsset *movie = [AVURLAsset URLAssetWithURL:url options:@{
+    AVURLAssetPreferPreciseDurationAndTimingKey : @YES,
+    AVURLAssetReferenceRestrictionsKey : @(AVAssetReferenceRestrictionForbidAll)
+  }];
+  if (!movie) return ShatterFail(error, @"refused", @"Choose a readable video.");
+  objc_setAssociatedObject(movie, &MovieCopyKey, copy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  double duration = CMTimeGetSeconds(movie.duration);
+  if (!CMTIME_IS_NUMERIC(movie.duration) || !ShatterMovieRate(duration, 0) || movie.tracks.count > ShatterTrackLimit)
+    return ShatterFail(error, @"refused", @"Choose a readable video up to 24 hours with at most 32 tracks.");
+  BOOL found = NO;
+  for (AVAssetTrack *track in movie.tracks) {
+    double trackSeconds = CMTimeGetSeconds(track.timeRange.duration);
+    if (!(trackSeconds >= 0 && trackSeconds <= ShatterMovieSeconds))
+      return ShatterFail(error, @"refused", @"Choose tracks with readable durations up to 24 hours.");
+    if (!track.selfContained) return ShatterFail(error, @"refused", @"This video takes its picture or sound from another file. Choose one that holds its own.");
+    if (track.formatDescriptions.count > 128)
+      return ShatterFail(error, @"refused", @"Choose a track with fewer format changes.");
+    if ([track.mediaType isEqual:AVMediaTypeAudio]) {
+      for (id entry in track.formatDescriptions) {
+        const AudioStreamBasicDescription *format = CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)entry);
+        if (!format || !format->mChannelsPerFrame || format->mChannelsPerFrame > 32 ||
+            !(format->mSampleRate > 0 && format->mSampleRate <= 384000))
+          return ShatterFail(error, @"refused", @"Choose audio up to 32 channels and 384 kHz.");
+      }
+    }
+    if (![track.mediaType isEqual:AVMediaTypeVideo]) continue;
+    CGSize size = track.naturalSize;
+    CGAffineTransform transform = track.preferredTransform;
+    CGRect bounds = CGRectApplyAffineTransform((CGRect){CGPointZero,size}, transform);
+    if (!ShatterMovieSize(size.width, size.height) || !ShatterMovieSize(bounds.size.width, bounds.size.height) ||
+        !isfinite(bounds.origin.x) || !isfinite(bounds.origin.y) || !track.formatDescriptions.count)
+      return ShatterFail(error, @"refused", @"Choose a video up to 36 million pixels and 32768 pixels per side.");
+    for (id entry in track.formatDescriptions) {
+      CMVideoDimensions pixels = CMVideoFormatDescriptionGetDimensions((__bridge CMVideoFormatDescriptionRef)entry);
+      if (!ShatterMovieSize(pixels.width, pixels.height))
+        return ShatterFail(error, @"refused", @"Choose a video with smaller encoded frames.");
+    }
+    if (!ShatterMovieRate(MAX(duration, trackSeconds), track.nominalFrameRate))
+      return ShatterFail(error, @"refused", @"Choose a video up to 480 fps and 10 million frames.");
+    found = YES;
+  }
+  return found ? movie : ShatterFail(error, @"refused", @"Choose a readable video.");
+}
 
 static NSUInteger AudioCount(AVAsset *asset) {
   NSUInteger count = 0;
@@ -44,11 +183,17 @@ static NSArray<NSValue *> *SyncTimes(AVURLAsset *movie, NSDictionary *input, Sha
   if (![reader startReading]) { *error = reader.error; return nil; }
   NSMutableArray *times = [NSMutableArray array];
   double until = VideoClock() + 30;
+  NSUInteger frames = 0;
   for (;;) @autoreleasepool {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"Keyframe search canceled.");
     if (VideoClock() >= until) return ShatterFail(error, @"timeout", @"Try a shorter video.");
     CMSampleBufferRef buffer = [packets copyNextSampleBuffer];
     if (!buffer) break;
+    if (++frames > ShatterFrameLimit) {
+      CFRelease(buffer);
+      [reader cancelReading];
+      return ShatterFail(error, @"refused", @"Choose a video up to 10 million frames.");
+    }
     CMTime stamp = CMSampleBufferGetOutputPresentationTimeStamp(buffer);
     if (CMSampleBufferGetTotalSampleSize(buffer) && SyncPacket(buffer) &&
         CMTIME_IS_NUMERIC(stamp) && stamp.value >= 0 && CMTimeCompare(stamp, movie.duration) < 0)
@@ -427,14 +572,10 @@ uint8_t shatter_codec_worker(const uint8_t *bytes, size_t length) {
   }
 }
 
-static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *job, double until, ShatterError error) {
-  int inputFD = open([input[@"path"] fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-  struct stat info;
-  if (inputFD < 0 || fstat(inputFD, &info) != 0 || !S_ISREG(info.st_mode)) {
-    if (inputFD >= 0) close(inputFD);
-    return ShatterFail(error, @"not-found", @"Choose a readable local video.");
-  }
-  NSFileHandle *source = [[NSFileHandle alloc] initWithFileDescriptor:inputFD closeOnDealloc:YES];
+static NSData *RunTool(NSDictionary *input, NSFileHandle *source, NSArray *args, NSMutableDictionary *job, double until, ShatterError error) {
+  if (lseek(source.fileDescriptor, 0, SEEK_SET) != 0)
+    return ShatterFail(error, @"refused", @"Choose a seekable local video file.");
+  BOOL probing = [[input[@"binary"] lastPathComponent] isEqual:@"ffprobe"];
   double seconds = until - VideoClock();
   if (Stopped(input, job, until, error)) return nil;
   NSDictionary *plan = @{@"binary":input[@"binary"], @"args":args, @"parent":@(getpid()),
@@ -469,7 +610,7 @@ static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *
       if (n > 0) {
         if (output.length + n > 1024 * 1024) return ShatterFail(error, @"refused", @"The video has too much metadata.");
         [output appendBytes:bytes length:n];
-        if (job) {
+        if (!probing) {
           NSString *chunk = [[NSString alloc] initWithData:output encoding:NSUTF8StringEncoding];
           NSArray *lines = [chunk componentsSeparatedByString:@"\n"];
           for (NSUInteger i = 0; i + 1 < lines.count; i++) {
@@ -488,14 +629,13 @@ static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *
     if (task.terminationStatus == 127)
       return ShatterFail(error, @"not-found", @"Cannot run the selected FFmpeg tools. Check ffmpeg_path.");
     if (task.terminationStatus != 0)
-      return ShatterFail(error, @"refused", job ? @"FFmpeg could not write this format. Check the tracks, encoder options and available codecs." : @"FFprobe could not read these video tags.");
+      return ShatterFail(error, @"refused", probing ? @"FFprobe could not read this video." : @"FFmpeg could not write this format. Check the tracks, encoder options and available codecs.");
     return output;
   } @finally {
     if (task.running) {
       [task terminate];
       [task waitUntilExit];
     }
-    [source closeFile];
     [pipe.fileHandleForReading closeFile];
   }
 }
@@ -503,8 +643,51 @@ static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *
 static NSArray *FileInput(NSDictionary *input) {
   NSString *demuxer = input[@"demuxer"];
   NSArray *options = [demuxer isEqual:@"mov"] ? @[@"-enable_drefs", @"0", @"-use_absolute_path", @"0"] : @[];
-  return [@[@"-protocol_whitelist", @"fd", @"-f", demuxer, @"-fd", @"0"]
+  return [@[@"-max_alloc", @"268435456", @"-max_pixels", @"36000000", @"-max_streams", @"32",
+            @"-protocol_whitelist", @"fd", @"-f", demuxer, @"-fd", @"0"]
           arrayByAddingObjectsFromArray:[options arrayByAddingObjectsFromArray:@[@"-i", @"fd:"]]];
+}
+
+static NSDictionary *InspectVideo(NSDictionary *input, NSFileHandle *file, NSMutableDictionary *job, double until, ShatterError error) {
+  NSMutableDictionary *probe = [input mutableCopy];
+  if (job) {
+    NSString *binary = [input[@"binary"] stringByDeletingLastPathComponent];
+    probe[@"binary"] = [binary stringByAppendingPathComponent:@"ffprobe"];
+    if (![NSFileManager.defaultManager isExecutableFileAtPath:probe[@"binary"]])
+      return ShatterFail(error, @"not-found", @"Choose an ffmpeg with ffprobe beside it to check video limits.");
+    [probe removeObjectForKey:@"folder"];
+  }
+  NSString *fields = @"format=duration:stream=index,codec_type,width,height,coded_width,coded_height,nb_frames,avg_frame_rate,r_frame_rate,duration,channels,sample_rate";
+  if (!job) fields = [fields stringByAppendingString:@":format_tags:stream_tags"];
+  NSMutableArray *args = [@[@"-v", @"error", @"-show_entries", fields, @"-of", @"json"] mutableCopy];
+  [args addObjectsFromArray:FileInput(input)];
+  NSData *raw = RunTool(probe, file, args, job, MIN(until, VideoClock() + 15), error);
+  if (!raw) return nil;
+  NSDictionary *info = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
+  if (![info isKindOfClass:NSDictionary.class] || ![info[@"streams"] isKindOfClass:NSArray.class])
+    return ShatterFail(error, @"refused", @"Could not read the video tracks.");
+  double duration = [info[@"format"][@"duration"] doubleValue];
+  NSArray *tracks = info[@"streams"];
+  if (!tracks.count || tracks.count > ShatterTrackLimit || !ShatterMovieRate(duration, 0))
+    return ShatterFail(error, @"refused", @"Choose a video up to 24 hours with at most 32 tracks.");
+  for (NSDictionary *stream in tracks) {
+    double seconds = MAX(duration, [stream[@"duration"] doubleValue]);
+    if (!ShatterMovieRate(seconds, 0) || [stream[@"channels"] intValue] > 32 || [stream[@"sample_rate"] doubleValue] > 384000)
+      return ShatterFail(error, @"refused", @"Choose a shorter track with at most 32 channels and a sample rate up to 384 kHz.");
+    if (![stream[@"codec_type"] isEqual:@"video"]) continue;
+    double w = MAX([stream[@"width"] doubleValue], [stream[@"coded_width"] doubleValue]);
+    double h = MAX([stream[@"height"] doubleValue], [stream[@"coded_height"] doubleValue]);
+    if (!ShatterMovieSize(w, h)) return ShatterFail(error, @"refused", @"Choose video frames up to 36 million pixels.");
+    double fps = 0;
+    for (NSString *key in @[@"avg_frame_rate", @"r_frame_rate"]) {
+      NSArray *rate = [stream[key] componentsSeparatedByString:@"/"];
+      if (rate.count == 2 && [rate[1] doubleValue] > 0) fps = [rate[0] doubleValue] / [rate[1] doubleValue];
+      if (fps > 0) break;
+    }
+    if (!ShatterMovieRate(seconds, fps) || [stream[@"nb_frames"] doubleValue] > ShatterFrameLimit)
+      return ShatterFail(error, @"refused", @"Choose a video up to 480 fps and 10 million frames.");
+  }
+  return info;
 }
 
 static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
@@ -521,6 +704,8 @@ static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
     if (apple) {
       if (!AppleExport(input, job, until, error)) return nil;
     } else {
+      NSFileHandle *file = ShatterMovieInput(input[@"path"], [input[@"demuxer"] isEqual:@"mov"], error);
+      if (!file || !InspectVideo(input, file, job, until, error)) return nil;
       for (int pass = 1; !dry && pass <= passes; pass++) {
         @synchronized (jobs) { job[@"pass"] = @(pass); job[@"seconds"] = @0; }
         NSMutableArray *args = [@[@"-nostdin", @"-n", @"-v", @"error", @"-xerror", @"-nostats", @"-progress", @"pipe:1",
@@ -530,7 +715,7 @@ static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
         if (passes == 2) [args addObjectsFromArray:@[@"-pass", @(pass).stringValue, @"-passlogfile", @"stats"]];
         if (pass < passes) [args addObjectsFromArray:@[@"-an", @"-f", @"null", @"-"]];
         else [args addObjectsFromArray:@[@"-f", input[@"mux"], input[@"out"]]];
-        if (!RunTool(input, args, job, until, error)) return nil;
+        if (!RunTool(input, file, args, job, until, error)) return nil;
       }
     }
     @synchronized (jobs) {
@@ -557,12 +742,10 @@ static NSDictionary *Tags(NSDictionary *input, ShatterError error) {
     }
     return @{@"tags":tags};
   }
-  NSMutableArray *args = [@[@"-v", @"error", @"-show_entries", @"format_tags:stream_tags:stream=index", @"-of", @"json"] mutableCopy];
-  [args addObjectsFromArray:FileInput(input)];
-  NSData *raw = RunTool(input, args, nil, VideoClock() + 15, error);
-  if (!raw) return nil;
-  NSDictionary *info = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
-  if (![info isKindOfClass:NSDictionary.class]) return ShatterFail(error, @"failed", @"Could not read video tags.");
+  NSFileHandle *file = ShatterMovieInput(input[@"path"], NO, error);
+  if (!file) return nil;
+  NSDictionary *info = InspectVideo(input, file, nil, VideoClock() + 15, error);
+  if (!info) return nil;
   NSMutableDictionary *tags = [info[@"format"][@"tags"] mutableCopy] ?: [NSMutableDictionary dictionary];
   for (NSDictionary *stream in info[@"streams"]) {
     if (stream[@"tags"]) tags[[NSString stringWithFormat:@"track-%@", stream[@"index"]]] = stream[@"tags"];

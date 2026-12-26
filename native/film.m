@@ -1,9 +1,8 @@
 #import "image.h"
-#import <AVFoundation/AVFoundation.h>
+#import "convert.h"
 #include <poll.h>
 #include <sys/socket.h>
 
-extern AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error);
 extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha);
 
 static const CMTimeScale FilmTimeScale = 600000;
@@ -56,6 +55,7 @@ static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *in
   AVAssetReaderTrackOutput *frames = Frames(reader, video, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, error);
   if (!frames) return nil;
   NSMutableArray *ranges = [NSMutableArray array];
+  NSUInteger count = 0;
   double start = 0, next = 0;
   uint8_t previous[72][128] = {};
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:60];
@@ -73,6 +73,11 @@ static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *in
       CMSampleBufferRef sample = [frames copyNextSampleBuffer];
       if (!sample) break;
       double t = Presentation(sample);
+      if (!isfinite(t) || ++count > ShatterFrameLimit) {
+        CFRelease(sample);
+        [reader cancelReading];
+        return ShatterFail(error, @"refused", @"Choose a video with readable times and up to 10 million frames.");
+      }
       if (t >= next) {
         CVPixelBufferRef pixel = CMSampleBufferGetImageBuffer(sample);
         failed = !pixel || CVPixelBufferLockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
@@ -80,6 +85,12 @@ static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *in
           size_t w = CVPixelBufferGetWidthOfPlane(pixel, 0), h = CVPixelBufferGetHeightOfPlane(pixel, 0);
           size_t stride = CVPixelBufferGetBytesPerRowOfPlane(pixel, 0);
           const uint8_t *luma = CVPixelBufferGetBaseAddressOfPlane(pixel, 0);
+          if (!luma || !ShatterMovieSize(w, h) || stride < w || stride > SIZE_MAX / h) {
+            CVPixelBufferUnlockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
+            CFRelease(sample);
+            [reader cancelReading];
+            return ShatterFail(error, @"refused", @"Could not read the video frame.");
+          }
           int changes = 0;
           for (int y = 0; y < 72; y++) for (int x = 0; x < 128; x++) {
             uint8_t v = luma[((2*y+1)*h/144)*stride + (2*x+1)*w/256];
@@ -197,11 +208,11 @@ static CIColor *Color(NSString *hex) {
   }
   CGFloat pad = back ? round([back[@"pad"] ?: @64 doubleValue]) : 0;
   CGFloat w = _crop.size.width + 2*pad, h = _crop.size.height + 2*pad;
-  CGFloat scale = MIN(1, MIN(MIN([plan[@"width"] doubleValue]/w, 4096./h), sqrt(9437184./(w*h))));
-  if (CGRectIsEmpty(_crop)) {
+  if (CGRectIsEmpty(_crop) || !CGRectContainsRect((CGRect){CGPointZero,_source}, _crop) || !(pad >= 0 && pad <= 32768)) {
     ShatterFail(error, @"refused", @"Choose a different crop or a smaller output width.");
     return NO;
   }
+  CGFloat scale = MIN(1, MIN(MIN([plan[@"width"] doubleValue]/w, 4096./h), sqrt(9437184./(w*h))));
   CGFloat width = MAX(2, 2*floor(w*scale/2)), height = MAX(2, 2*floor(h*scale/2));
   _canvas = CGRectMake(0, 0, MAX(16, width), MAX(16, height));
   CGFloat padX = (_canvas.size.width-width)/2 + MIN(round(pad*scale), width/2-1);
@@ -430,7 +441,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   if (![film prepare:plan track:track error:error]) return nil;
   NSArray *spans = plan[@"spans"];
   double duration = [plan[@"duration"] doubleValue];
-  if (!spans.count || duration <= 0 || !ShatterPath(plan[@"out"])) return ShatterFail(error, @"usage", @"Choose a time range and output.");
+  if (!spans.count || spans.count > 4001 || !ShatterMovieRate(duration, 0) || !ShatterPath(plan[@"out"])) return ShatterFail(error, @"usage", @"Choose a time range and output.");
   NSURL *out = [NSURL fileURLWithPath:plan[@"out"]];
   NSError *cause = nil;
   AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:&cause];
@@ -473,7 +484,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   [writer startSessionAtSourceTime:kCMTimeZero];
   BOOL ended = NO, silent = !sound;
   NSArray<NSNumber *> *edges = VisualEdges(film.marks);
-  NSUInteger index = 0, edge = 0, count = 0;
+  NSUInteger index = 0, edge = 0, count = 0, read = 0;
   CMTime last = kCMTimeInvalid, end = Stamp(duration);
   double boundary = [spans.firstObject[@"from"] doubleValue];
   BOOL exhausted = NO;
@@ -518,6 +529,10 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
         if (!pending && !exhausted) {
           pending = [frames copyNextSampleBuffer];
           if (!pending && reader.status != AVAssetReaderStatusCompleted) { failure = reader.error; return nil; }
+          if (pending && (++read > ShatterFrameLimit || !isfinite(Presentation(pending)) || !CMSampleBufferGetImageBuffer(pending))) {
+            failure = ShatterRefusal(@"refused", @"Choose a video with readable frames and times, up to 10 million frames.");
+            return nil;
+          }
           exhausted = !pending;
         }
         NSDictionary *span = spans[index];
@@ -540,6 +555,10 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
           if (t == boundary && boundary < to) continue;
         }
         if (t < from) continue;
+        if (count >= ShatterFrameLimit) {
+          failure = ShatterRefusal(@"refused", @"Choose an output with up to 10 million frames.");
+          return nil;
+        }
         CMTime stamp = Stamp(at + (t-from)/rate);
         if (CMTimeCompare(stamp, end) >= 0 || (count && CMTimeCompare(stamp, last) <= 0)) continue;
         if (!forced && (CMTimeCompare(stamp, Stamp(at + (boundary-from)/rate)) >= 0 ||

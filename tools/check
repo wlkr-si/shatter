@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+tools/dev home >/dev/null
+tools/parity --check
 awk -F'"' '
   FNR == NR && /^[[:space:]]*setting\("/ { schema[$2] = $4; next }
   FNR == NR { next }

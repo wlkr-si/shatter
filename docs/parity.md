@@ -1,15 +1,15 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **1019 option and action rows** across **46 public guides**. The demonstration posts have a separate table. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **1078 option and action rows** across **46 public guides**, release notes, gallery examples, recipes and demonstration posts. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 641 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
-| Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 237 | A useful behavior or option is missing or incomplete. |
-| Out of scope | 56 | Shatter is a capture app. |
-| Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
-| Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
+| Ran | 877 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Pending | 41 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 1 | A useful behavior or option is missing or incomplete. |
+| Out of scope | 77 | Shatter is a capture app. |
+| Windows | 31 | The exact Windows mechanism has no macOS counterpart. |
+| Access | 51 | A provider, potential charge, additional permission or control of another app is involved. |
 
 ## Reproduce the file work
 
@@ -206,7 +206,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Editable clone stamp | Ran | `edit ID add magnify --x 60 --y 250 --w 220 --h 90 --to '{"x":695,"y":185}' --zoom 1 --shadow false`. The source and copied patch had zero differing pixels on the dashboard. |
 | Legacy annotation accelerators | Ran | On two arrows, `key end`, `key pageup`, `key pagedown` and `key home` moved m2 to back, front, back and front in successive editor shots. |
 | Context menu parity | Ran | `shot --page editor --do 'click 561 244 right' --do 'press menu-duplicate'` copied a bent arrow. A blank area offered picture actions. |
-| Flatten into source | Gap | Export a flattened copy. Originals stay intact. |
+| Flatten into source | Out of scope | Marks stay beside the original; Shatter never writes an edit into source pixels. |
 | Rectangle | Ran | `edit latest apply examples/marks.json` → `m8` (x, y, w, h, width, radius). |
 | Ellipse | Ran | `edit latest apply examples/marks.json` → `m9` (x, y, w, h, width). |
 | Line | Ran | `edit latest apply examples/marks.json` → `m12` (x, y, x2, y2, width, color, shadow). |
@@ -241,8 +241,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | List presets | Ran | `effects preset save FrameDemo --effects '[{"kind":"border","size":3,"color":"#006699"},{"kind":"invert","enabled":false}]'`, then save Another with `--preset FrameDemo` and run `effects preset list`. |
 | Preview | Ran | `effects preview FILE --preset FrameDemo --out preview.png` and `effects apply FILE --preset FrameDemo --out applied.png` both produced 1206 × 806. |
 | Apply | Ran | `effects preview FILE --preset FrameDemo --out preview.png` and `effects apply FILE --preset FrameDemo --out applied.png` both produced 1206 × 806. |
-| Import SXIE | Gap | The public page describes a package, without a full schema. The gallery files and artwork stayed closed. Shatter accepts effect JSON. |
-| Package SXIE with images | Gap | The public page describes a package, without a full schema. The gallery files and artwork stayed closed. Shatter accepts effect JSON. |
+| Import SXIE | Out of scope | ShareX's private package format is undocumented and its files and artwork stay unopened. |
+| Package SXIE with images | Out of scope | ShareX's private package format is undocumented and its files and artwork stay unopened. |
 | Random preset | Ran | `effects preset random 39 --favorites` selected Studio colors. `effects apply FILE --random 39` rendered a 1200 × 800 PNG. |
 | Region-only toggle | Ran | `effects apply FILE` with `region:[0,0,60,80]` changed the selected rectangle. Both areas outside it matched the original pixel for pixel. |
 | Preset sort order | Ran | `effects preset list --sort favorite` put Studio colors first after it was favorited and renamed. |
@@ -333,8 +333,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Quick mask | Out of scope | Shatter is a capture app. |
 | Saved selection paths | Out of scope | Shatter is a capture app. |
 | Perspective crop | Ran | `edit latest crop '{"points":[[80,30],[400,30],[460,310],[20,310]]}'` straightened a 480 × 340 trapezoid to 440 × 394. Crossed corners returned usage. |
-| Slices | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Slice export | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Slices | Out of scope | Slice editing is outside Shatter's capture and annotation work. |
+| Slice export | Out of scope | Slice editing is outside Shatter's capture and annotation work. |
 | Layers to files | Out of scope | Shatter is a capture app. |
 | Editable layer groups | Out of scope | Shatter is a capture app. |
 | Fill layers | Out of scope | Shatter is a capture app. |
@@ -389,9 +389,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Auto tone | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Auto contrast | Ran | `effects apply FILE --effects '[{"kind":"auto-contrast"}]' --out OUT.png`. Stretched a gray ramp from 64–192 to 0–255 with alpha preserved. |
 | Auto color | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
-| Sprite timeline | Gap | Grid split and image combination work on flattened files only. |
-| Tilemaps | Gap | Grid split and image combination work on flattened files only. |
-| Sprite slices | Gap | Grid split and image combination work on flattened files only. |
+| Sprite timeline | Out of scope | Shatter handles sprite sheets as flattened pictures, not animation projects. |
+| Tilemaps | Out of scope | Shatter handles sprite sheets as flattened pictures, not tilemap projects. |
+| Sprite slices | Out of scope | Shatter handles sprite sheets as flattened pictures, not slice projects. |
 | Layered pixel painting | Out of scope | Shatter is a capture app. |
 | Sprite sheet import and export | Ran | `sprite make FRAMES --folder SHEET --columns 2` wrote a 74 × 52 PNG and JSON map. `sprite split SHEET MAP --folder FRAMES` recovered all three frames with identical decoded RGBA hashes and refused a map with traversal. |
 
@@ -403,10 +403,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | --- | --- | --- |
 | Local foreground extraction | Ran | `cutout FILE --out subject.png` found one subject on the edited fixture. A plain receipt returned `not-found`. |
 | Transparent PNG | Ran | `cutout FILE --out subject.png` found one subject on the edited fixture. A plain receipt returned `not-found`. |
-| ONNX model selection | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
-| Force CPU | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
-| Force GPU | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
-| Model refresh | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
+| ONNX model selection | Out of scope | Shatter uses macOS Vision and does not manage third-party background-removal models. |
+| Force CPU | Out of scope | Shatter uses macOS Vision and does not choose its compute device. |
+| Force GPU | Out of scope | Shatter uses macOS Vision and does not choose its compute device. |
+| Model refresh | Out of scope | Shatter uses macOS Vision and does not manage third-party background-removal models. |
 | Live foreground slider | Ran | On a generated ball, `shot --do "press details-ID" --do "press compare-cutout" --do "wait Close comparison" --do "drag 560 420 685 420"` moved the divider to x 685 over the original and its Vision cutout. |
 | DirectML | Windows | A Windows acceleration API. |
 | ICO export | Ran | `icon FILE --out icon.ico`. |
@@ -879,10 +879,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Workflow CLI alias | Ran | `-workflow NAME` ran a configured file-region workflow and returned 200 × 100. `FILE -task NAME` imported a synthetic picture and ran the tag step. |
 | Startup | Ran | `up --dry-run` reported the existing login item. `restart` gave a different PID. Launchd reported that same PID under the installed login item. A fresh user login remains unverified. |
 | Notification sounds | Pending | Playback requires a hand or approval for an audible check. The installed run kept sound disabled. |
-| Multiple simultaneous installed instances | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
-| Portable configuration precedence | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
+| Multiple simultaneous installed instances | Out of scope | Shatter supports one installed instance; development checkouts use isolated homes. |
+| Portable configuration precedence | Out of scope | Shatter supports one installed instance and has no portable mode. |
 | Per-launch shortcut suppression | Pending | `up --no-keys` and `keys list` showed `no_keys:true` and zero registered. `tray shot` hid the saved shortcut. Restart and crash recovery restored the normal mode. Verify global registration on the installed app. |
-| Install development build from preferences | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
+| Install development build from preferences | Out of scope | Shatter supports one installed instance and has no in-app release channel switch. |
 | Registry policy for updates | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
 | Registry upload policy | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
 | Registry logging policy | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
@@ -893,12 +893,12 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Skip launch installer flag | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
 | Installer update flag | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
 | Remappable editor shortcuts | Ran | In Shortcuts, `press key-arrow-0` then `key 8` replaced A and kept 9. `settings set editor_shortcuts '{"pen":["a"]}'` refused the clash with Arrow by name. |
-| Theme icon packs | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Theme icon packs | Out of scope | Shatter uses its own macOS icon set and has no icon-pack system. |
 | Menu spacing | Ran | `tray shot FILE` drew the compact menu at 488 × 708 pixels and the roomy menu at 498 × 852 pixels. Check the live status menu's spacing. |
 | Sidebar spacing | Out of scope | Shatter uses title-bar tabs. Its spacing setting changes menu and window controls. |
 | Custom accent | Ran | `settings set accent '#6F54C8'` and `shot --page Settings` showed the adjusted accent in light and dark. `magick compare -metric AE` found zero changed preview pixels across two accents. |
-| Full UI translations | Gap | No matching keys in the checked schema. Shatter targets macOS. |
-| Cross-platform build selector | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Full UI translations | Out of scope | Shatter is translated as one product, not through per-screen language packs. |
+| Cross-platform build selector | Out of scope | Shatter is a macOS app and has no platform build selector. |
 
 ## Legacy shortcut reference
 
@@ -1257,7 +1257,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Toast placement | Ran | `toast show FILE --out PNG --layout` drew all four corners and returned the display-local frame for each. |
 | Always-on-top library switch | Pending | `settings set library_on_top true` followed by `shot` and reset to false worked offscreen. Check level changes and preserved focus on the installed app. |
 | UI spacing | Ran | `shot FILE --page Settings` drew compact at 720 points and roomy at 1120 points. `tray state` reported the respective menu spacing. |
-| Cross-platform browser extension | Gap | No equivalent options in the app settings returned by the resident. |
+| Cross-platform browser extension | Out of scope | Shatter is a macOS app and has no browser extension. |
 | Hidden tools in menu | Ran | `settings set tray_hidden '["monitor"]'` removed Test Display from the Tools submenu. A generated recording kept Stop Recording first even when its key was in the hidden list. |
 | Secondary uploader | Ran | `uploader test dead --file examples/code.png --fallback binary` returned HTTP 201 on attempt 2. A timeout on /slow stayed unconfirmed after one request. |
 | Route by extension | Ran | `settings set upload_routes '{"png":"binary"}'` routed both .png and nested .PNG to binary in a recursive share. |

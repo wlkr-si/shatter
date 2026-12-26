@@ -1,35 +1,49 @@
-# Known gaps
+# Known gaps, 2026-12-26
 
-Open after the December 26 build. Record proofs and changes in [log.md](log.md).
+This list follows the closeout comments on [#35](https://github.com/wlkr-si/shatter/issues/35) through [#49](https://github.com/wlkr-si/shatter/issues/49). [#50](https://github.com/wlkr-si/shatter/issues/50) is still landing fixes and has no final review comment yet. Evidence from files, generated frames, named pasteboards, offscreen pictures and loopback services does not count as a live check.
 
-## Live use still to check
+## Live checks still needed
 
-- Pressing the hotkey on a real keyboard, dragging with a real mouse or trackpad, pinch and momentum, and the feel at the display's own refresh rate. Everything was driven by command and filmed offscreen.
-- Focus going back to the app in front after the selection screen was used by hand, full-screen apps, and other Spaces.
-- Playing the capture cues. The WAV files were generated and measured silently.
-- Dragging a preview, a pin or a tile into another app, dropping files on the menu bar icon, the Services menu, the share sheet with a real app, printing, and System Settings opening from the button.
-- A second display, displays of different scale, unplugging one, sleep and wake, logging out and in, Low Power Mode, VoiceOver.
-- Microphone and audible system sound, and automatic scrolling with existing Accessibility access.
+- [#35](https://github.com/wlkr-si/shatter/issues/35): On the installed app, check muted playback, volume changes, full-size exit and Escape, then confirm closing the window stops playback.
+- [#36](https://github.com/wlkr-si/shatter/issues/36): Check the default recording hotkey and menu action, same-display movement, cross-display refusal, resumed frame timing and audio sync, and stream cleanup after an error. Try system sound and microphone separately. With desktop icons hidden, check stills, frozen selections and recordings across a Finder relaunch while regular Finder windows remain. Check the opt-in login halo and Stop.
+- [#37](https://github.com/wlkr-si/shatter/issues/37): Check activation and focus return, real keyboard and mouse input on mixed-scale displays, slider drags, redraw pacing and the animation switch. Check pointer confinement and release after confirmation, Escape, display change, failure and process exit.
+- [#38](https://github.com/wlkr-si/shatter/issues/38): Check the arrow midpoint and head, duplicate and clear shortcuts with undo, and a covered capture against its export after live capture is approved.
+- [#39](https://github.com/wlkr-si/shatter/issues/39): Check a capture through a preset, gradient stop editing and selecting the finished file in Finder. The foreground mask slider remains open.
+- [#40](https://github.com/wlkr-si/shatter/issues/40): The reviewed upload and credential paths used loopback fixtures. No outside host was used.
+- [#41](https://github.com/wlkr-si/shatter/issues/41): Check full-screen navigation, Finder drag-out of a covered picture, playback while the window is hidden, and preview level changes in both directions while another app has focus.
+- [#42](https://github.com/wlkr-si/shatter/issues/42): Check a dated threshold save and an approved archive workflow after covering part of a capture.
+- [#43](https://github.com/wlkr-si/shatter/issues/43): Check physical Tab and Escape in fields and menus, middle drag, secondary click, reassigned keys, and automatic fit on Retina and an external display.
+- [#44](https://github.com/wlkr-si/shatter/issues/44): Check trusted explicit and implicit FTPS hosts, and a rename followed by deletion on a real WebDAV or S3 service.
+- [#45](https://github.com/wlkr-si/shatter/issues/45): Check physical shortcuts, focus, close and sleep/wake across the deadline, Mark up and visible Pin.
+- [#46](https://github.com/wlkr-si/shatter/issues/46): Confirm link and search open the address shown, Close works after search, and opening Words on a focused window leaves the general clipboard alone with auto-copy enabled. A person still needs to check live scrolling smoothness.
+- [#47](https://github.com/wlkr-si/shatter/issues/47): Check macOS shortcut refusal and rollback, display removal while menu and preview are open, physical clicks and focus, hover and drag timing, live appearance changes, the file picker and approved audible playback.
+- [#48](https://github.com/wlkr-si/shatter/issues/48): Check router and chosen-host probes through name failure, silent hosts, sleep/wake and network changes. Check live clipboard focus, blur and stale confirmation with disposable content. Check real refresh-rate motion, wheel, hidden controls, Escape and display removal, then manually confirm a browser address.
+- [#49](https://github.com/wlkr-si/shatter/issues/49): Check live scroll preview drag, wheel, Retry and Discard, top with existing Accessibility access and no prompt when unavailable, and interruption by hand or focus change. Check real pin keys and focus return after edit, Escape, close and outside click, and confirm command pins stay non-key.
+- [#50](https://github.com/wlkr-si/shatter/issues/50): Wait for the final fix and review comment before recording its remaining installed checks, idle wake-rate numbers and rough-run findings.
 
-## Not tried outside this Mac
+## Known limits from the reviews
 
-- A real upload host, S3, WebDAV or SFTP server. All of it ran against local ones.
-- A power cut and a really full system disk.
+- [#35](https://github.com/wlkr-si/shatter/issues/35): A lossless cut can end early at a B-frame dependency. Shatter refuses a range without a usable starting keyframe or whole packets for every audio track. Discontinuous or retimed edit lists need a rendered trim.
+- [#36](https://github.com/wlkr-si/shatter/issues/36): Bytes still buffered at interruption can be lost. A take stopped before its first fragment may be unreadable.
+- [#37](https://github.com/wlkr-si/shatter/issues/37): The generated overlay checks did not measure physical confinement or native panel lifetime.
+- [#38](https://github.com/wlkr-si/shatter/issues/38): Legacy edit documents receive the same new complexity limits. The review did not use live capture.
+- [#39](https://github.com/wlkr-si/shatter/issues/39): Effects retain a 64-megapixel limit. The review did not test hostile packages or live capture.
+- [#40](https://github.com/wlkr-si/shatter/issues/40): Provider receipt and behavior remain unverified outside loopback fixtures.
+- [#41](https://github.com/wlkr-si/shatter/issues/41): Direct GPU texture counts remain unmeasured.
+- [#42](https://github.com/wlkr-si/shatter/issues/42): The review did not run adversarial archive tests or live capture.
+- [#43](https://github.com/wlkr-si/shatter/issues/43): Generated checks do not establish physical shortcut, pointer or Retina behavior.
+- [#44](https://github.com/wlkr-si/shatter/issues/44): An FTPS server requiring both TLS 1.3 and TLS session reuse is incompatible with the system curl behavior observed. FTP rename stays off unless the server enforces no replacement and its owner sets `NoOverwrite`.
+- [#45](https://github.com/wlkr-si/shatter/issues/45): A waiting workflow has a shared 60-second default budget. Installed focus and sleep/wake behavior remains unverified.
+- [#46](https://github.com/wlkr-si/shatter/issues/46): Very large decoded links are refused. The proof used generated readings and did not verify physical link handoff.
+- [#47](https://github.com/wlkr-si/shatter/issues/47): Sound checks rendered files only. Display removal, physical controls, live appearance and picker behavior remain unverified.
+- [#48](https://github.com/wlkr-si/shatter/issues/48): Each network lookup and probe has a 900 ms limit. MCP cannot start a chosen-host watch. Browser opening requires focused, unscripted confirmation.
+- [#49](https://github.com/wlkr-si/shatter/issues/49): Failed scrolling retains up to 256 frames and 256 MiB for at most one day. Estimates stay marked as guessed. Command pins do not take keyboard focus.
+- [#50](https://github.com/wlkr-si/shatter/issues/50): The final review has not been posted, so no new limit is recorded here.
 
-## Not built, on purpose
+## Left out on purpose
 
-- A photo editor with layers, masks and brushes. Shatter is a capture app.
-- ShareX's .sxie effect files: their format is not in the public documentation.
-- Uploaders that need an account with one company, and JSONPath filters, slices and scripts in .sxcu files.
+The [second-wave choices](second-wave.md) leave these outside the product: photo-editor layers, slices, tilemaps and sprite timelines; selecting or refreshing background-removal models; writing marks into source pixels; multiple installed copies; icon packs; a browser extension; and translating the whole app. Shatter also leaves the undocumented ShareX `.sxie` format unopened. See the matching [parity rows](../docs/parity.md) for each reason.
 
-## Not built yet
+## Other open parity rows
 
-- The rows marked Gap in [parity.md](../docs/parity.md). Most are single options.
-- More video encoders, and cutting an MP4 without encoding it again.
-- Updates come from the repository with `tools/install`. There is no notarized download.
-- The idle program is woken about six times a second by the Blood runtime.
-
-## Accepted
-
-- Any program running as the same person, outside a sandbox, can ask Shatter for the screen. See [threats.md](threats.md).
-- macOS asks a second time about direct screen access, and again now and then. See [macos-picker-dialog.md](macos-picker-dialog.md).
+The one remaining `Gap` row is the request to choose between editor generations in a ShareX demonstration post. Other unfinished product rows remain `Pending`, `Windows` or `Access` in [parity.md](../docs/parity.md), with the reason in each row.

@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+root = Path(__file__).resolve().parent.parent
+home = root / "tools" / "dev"
+
+subprocess.run([str(home), "home"], check=True, stdout=subprocess.DEVNULL)
+path = root / "docs" / "parity.md"
+statuses = ("Ran", "Pending", "Gap", "Out of scope", "Windows", "Access")
+counts = Counter()
+sections = defaultdict(Counter)
+declared = Counter()
+section = "(before first section)"
+rows_started = False
+
+for line in path.read_text().splitlines():
+    if line.startswith("## "):
+        section = line[3:].strip()
+        if section == "Changelog index":
+            break
+        rows_started = True
+        continue
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    if not rows_started and len(cells) == 3 and cells[0] in statuses:
+        if cells[1].isdigit():
+            declared[cells[0]] = int(cells[1])
+        continue
+    if rows_started and len(cells) >= 3 and cells[1] in statuses:
+        counts[cells[1]] += 1
+        sections[section][cells[1]] += 1
+
+print("Rows by status")
+for status in statuses:
+    print(f"{status}: {counts[status]}")
+print("Rows by section")
+for name in sections:
+    summary = ", ".join(f"{status} {sections[name][status]}" for status in statuses if sections[name][status])
+    print(f"{name}: {summary}")
+print(f"Total: {sum(counts.values())}")
+
+if "--check" in sys.argv[1:]:
+    errors = []
+    for status in statuses:
+        if declared[status] != counts[status]:
+            errors.append(f"{status}: table says {declared[status]}, rows say {counts[status]}")
+    if errors:
+        print("Totals table does not match parity rows: " + "; ".join(errors), file=sys.stderr)
+        sys.exit(1)

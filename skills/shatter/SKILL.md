@@ -50,6 +50,8 @@ shatter share ID --uploader ID --retries 2 --fallback OTHER
 shatter share folder DIR --recursive --dry-run
 ```
 
+Use `edit ID add triangle`, `star`, `polygon` or `freeform` for shapes. `edit ID apply FILE` reads an edit document, and `effects preset pack NAME FILE.shatter-effects` makes a portable finish with its assets. Keep originals intact; exports render a new file.
+
 Use the returned IDs. `latest` follows the newest capture. OCR can miss words. Try `text PATH --accurate` before targeting a missed word, then inspect the exported picture before sharing. `edit add --on-text` and `prepare` accept `--match N` for an occurrence in reading order or `--match all`. Covers default to all occurrences. Solid Redact hides pixels. Blur and Pixelate retain information about them.
 
 Picture commands use the visible edit for library IDs and paths. History search also uses visible words. `history search 'kind:image tag:work today'` can combine text with filters. `earlier_copy` in an edit reply names a saved file that may still show covered pixels. Use `edit ID flush` to finish pending updates. Use `clipboard write finished.png --pasteboard NAME` and `clipboard read --pasteboard NAME` for a private round trip.
@@ -75,6 +77,8 @@ shatter wait FILE --until 'some words' --timeout 3
 ```
 
 `look` returns original-pixel boxes. Use `--text-only` for rows without a preview and `--max 640` to shrink just the preview. `wait` also accepts `--gone WORDS`, `--change` or `--still SECONDS`. A timeout exits 9. `since ID --from NEW_FILE` repeats a file-region capture and compares it.
+
+For a lossless clip cut, use `video trim PATH --lossless --from SECONDS --to SECONDS --out FILE.mov` and read the returned interval. `video convert PATH --out FILE.webm` needs an FFmpeg already installed on the Mac. Set `ffmpeg_path` to choose it.
 
 For approved live capture, `screen permission` checks access without prompting, and `displays` and `windows` list targets. Use `capture window --app APP --no-save --no-copy` or `capture region X Y W H --no-save --no-copy` in screen points. Both flags leave the library original. Add `--around WORDS` to crop to a match. `look` and `wait` also accept a window, screen or region. Use the installed app for live work.
 
@@ -104,8 +108,10 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `record start --sample --audio-only --duration 2 --out take.m4a` generates AAC without a live input. M4A uses system sound by default or a single `--microphone`. Read `path` for the saved audio file. For video, compare `requested_codec` with `encoder` when `fallback` is true.
 - `record start --sample --area 0 0 320 180 --highlight`, `record pause`, `record move 120 60` and `record resume` keep one file. Set `record_highlight` to draw the halo in every take. The separate `highlight_on_login` shows the live halo for up to a day on installed startup. `highlight stop` ends it sooner.
 - `record start --sample --duration 3 --no-controls --wait --out sample.mp4` makes silent generated frames. `video gif sample.mp4 --width 320 --max-bytes 300000 --out sample.gif` makes a bounded GIF. `video info sample.gif` checks it.
+- `record setup --sample` prepares recording controls without opening a screen or audio input. Use `record shot FILE.png` to draw them and `record press KEY` to drive that sample.
 - `pin open FILE --hidden` rehearses a pin. `pin shot ID --hover --out pin.png` draws it and `pin close ID` closes it.
 - `workflow set NAME JSON`, `workflow check NAME` and `workflow run NAME FILE` save, check and run steps. Use request names from `describe`. Inspect required approvals before running.
+- A workflow step with `"wait":true` pauses for a choice. Use `workflow next RUN`, `workflow skip RUN` or `workflow stop RUN` to continue, skip or stop it.
 - Use `"wait":true` on a workflow step to pause before it runs. Read `workflow runs [RUN]`, then use `workflow next RUN`, `workflow skip RUN` or `workflow stop RUN`. Return continues, Space or secondary click skips, and Escape stops. Use `shot proof.png --page workflows --tree` to see the prompt. Ask the person to approve programs in the window or Terminal.
 - Turn on `ask_after_capture` to choose Send, Mark up, Keep, Read or Pin after a still capture. Rehearse on a file with `workflow goal FILE`, then use `workflow choose RUN send|markup|keep|read|pin`.
 - In the picture editor, `press editor-menu` opens mark and view actions. `press Shapes` opens the default shape group. Use `press layer-m1`, `key cmd+d`, `key shift+delete` and `key cmd+z` to select, duplicate, clear marks and undo. `settings get editor_shortcuts` lists defaults under `initial` and overrides under `value`. Use `settings set editor_shortcuts '{"arrow":["a","9"]}'` then reopen the editor. Use `press arrange-tools` for layout.
@@ -124,6 +130,8 @@ For approved live capture, `screen permission` checks access without prompting, 
 Use `connect AGENT --dry-run` for a setup preview. `connect status` checks connections. `shatter mcp` serves tools over stdio. Call `shatter_status`, `shatter_describe` with a topic like `capture region`, or `shatter_ask` with a request such as `{"ask":"text.read","path":"/absolute/sample.png","plain":true}`. Use absolute paths for files.
 
 For Library views use `settings set library_view grid|list`. Choose and size columns with `library_columns` such as `name:212,size:112,tags:144,time:84` or press `columns` and `column-source`. Other keys include `library_click` (open, preview or select), `library_title` (above, below or hidden), `library_preview`, `library_animation`, `library_scrollbar` (0 or 4–16), `library_on_top` and `viewer_keep_zoom`. Press `favorite-ID` to toggle the favorite tag, or `details-ID` then `edit-details`. Select two pictures with `select-ID` and press `compare`, then drag across the picture. To compare a picture with its foreground, press `details-ID` and `compare-cutout`. Double-click the divider to center it. Press `browse-folder`, type a picture path and press `folder-open`. Use `zoom-in`, `zoom-out`, `zoom-fit`, `folder-full-screen` and scroll to the next picture. Use `import-folder` to count pictures before `confirm-import`.
+
+Use `remote list ID [FOLDER]` to browse a storage server and `remote download ID FILE --out NEW` to fetch a copy. FTP listings need MLSD. Remote deletion is not available. `settings list` shows the named defaults for the Library, overlay, recording, preview and tools menu.
 
 For a failed scrolling capture, use `scroll status` to find the bad pairs. Preview a repair with `scroll retry --skip FRAME --dry-run`, or supply a known `--step PX` or `--overlap PX`. Rerun to save the joined page, or use `scroll discard` to clear the private frames.
 

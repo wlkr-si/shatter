@@ -229,6 +229,9 @@ fn adjust(k: Look, m: &Value, key: &str, label: &str, [fallback, step, min, max]
 fn inspector(v: &Movie, k: Look, width: f32) -> El {
     let title = |name: &str| k.label(name, k.ink, 13., 600.);
     let mut pane = scroll("movie-edits").grow(0.).w(width).min_w(width).max_w(width).gap(7.).pt(6.).pb(12.);
+    if v.removed {
+        pane = pane.child(ui::undo(k, "undo-remove-edit", |s, _| s.movie_request(json!({"action":"undo"}))));
+    }
     pane = pane.child(title("Presets")).child(
         row().gap(6.).child(apply(k, "movie-demo", "Demo", json!({"action":"add","preset":"demo"}))).child(apply(
             k,
@@ -245,7 +248,8 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
     )));
     let column = (width - 12.) / 3.;
     pane = pane.child(
-        row().gap(6.)
+        row()
+            .gap(6.)
             .child(timed(k, v, "trim", "Trim").w(column))
             .child(timed(k, v, "cut", "Cut").w(column))
             .child(timed(k, v, "speed", "2×").w(column)),
@@ -256,12 +260,10 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
         json!({"action":"add","mark":{"kind":"audio","volume":0}})
     };
     pane = pane.child(
-        row().gap(6.).child(apply(k, "movie-mute", if number(&v.state["plan"], "volume") == 0. { "Unmute" } else { "Mute" }, mute).w(column)).child(apply(
-            k,
-            "movie-idle",
-            "Cut stills",
-            json!({"action":"add","idle":"cut"}),
-        ).w(2. * column + 6.)),
+        row()
+            .gap(6.)
+            .child(apply(k, "movie-mute", if number(&v.state["plan"], "volume") == 0. { "Unmute" } else { "Mute" }, mute).w(column))
+            .child(apply(k, "movie-idle", "Cut stills", json!({"action":"add","idle":"cut"})).w(2. * column + 6.)),
     );
     pane = pane.child(row().w_full().center_y().justify_between().pt(7.).child(title("Edits")).child(k.label(
         &v.marks().len().to_string(),
@@ -408,6 +410,7 @@ fn lanes(v: &Movie, k: Look, w: f32) -> El {
         strip = strip.child(
             el().key(format!("movie-range-{id}"))
                 .role("button")
+                .feedback(k)
                 .label(format!("{kind} {id}"))
                 .help(kind.to_owned())
                 .size((end - x).max(4.).min(w), 6.)

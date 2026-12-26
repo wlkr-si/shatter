@@ -55,7 +55,14 @@ fn title(key: &str) -> String {
 impl Window {
     pub fn settings(&mut self) {
         self.run(
-            || Ok((ask(json!({"ask":"settings.list"}))?, ask(json!({"ask":"workflow.list"}))?, ask(json!({"ask":"uploader.list"}))?, ask(json!({"ask":"image.formats"}))?)),
+            || {
+                Ok((
+                    ask(json!({"ask":"settings.list"}))?,
+                    ask(json!({"ask":"workflow.list"}))?,
+                    ask(json!({"ask":"uploader.list"}))?,
+                    ask(json!({"ask":"image.formats"}))?,
+                ))
+            },
             |s, (v, workflows, profiles, formats)| {
                 s.settings = Settings {
                     formats: rows(&formats, "formats").iter().filter_map(Value::as_str).map(str::to_uppercase).collect(),
@@ -238,7 +245,7 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     };
     let label = if key == "after_select" { format!("When I let go, {shown}") } else { shown.to_owned() };
     let open = s.settings.choices == Some(i);
-    let mut choices = col().gap(4.).w(w).child(
+    let choices = col().gap(4.).w(w).child(
         control(k, &format!("setting-{key}"), &label, move |s, _| s.settings.choices = if open { None } else { Some(i) })
             .w_full()
             .px(9.)
@@ -264,9 +271,10 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     if names.is_empty() {
         return choices.child(button(k, "manage-uploaders", "Add uploader…", false, |s, _| s.go("Uploaders")));
     }
+    let mut menu = col().w_full().gap(4.).key(format!("options-{key}")).panel(k, 0.5, 0.);
     for (name, title) in names {
         let value = name.to_owned();
-        choices = choices.child(
+        menu = menu.child(
             control(k, &format!("choose-{key}-{name}"), title, move |s, tx| {
                 s.settings.choices = None;
                 if profile {
@@ -283,7 +291,7 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
             .child(k.label(title, if name == active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate()),
         )
     }
-    choices
+    choices.child(menu)
 }
 fn retention(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let days = item.key == "keep_days";
@@ -452,9 +460,15 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
             }
         }
         if title == "Files" && !s.settings.formats.is_empty() {
-            body = body.child(row().w_full().center_y().justify_between().gap(12.)
-                .child(k.label("Export formats", k.ink, 14., 400.))
-                .child(k.label(&s.settings.formats.join(", "), k.soft, 13., 400.).min_w(0.).wrap()));
+            body = body.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .gap(12.)
+                    .child(k.label("Export formats", k.ink, 14., 400.))
+                    .child(k.label(&s.settings.formats.join(", "), k.soft, 13., 400.).min_w(0.).wrap()),
+            );
         }
         if title == "Sharing" {
             body = body.child(row().w_full().center_y().justify_between().child(k.label("Default uploader", k.ink, 14., 400.)).child(menu(

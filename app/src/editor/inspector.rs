@@ -17,7 +17,7 @@ fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
         .placeholder(hint, k.soft)
         .on_edit_opt(|s: &mut Window| s.editor.input.as_mut().map(|f| &mut f.edit))
         .on_submit(|s: &mut Window, tx| s.submit(tx));
-    let mut body = col().w_full().gap(10.).child(k.label(title, k.ink, 14., 600.));
+    let mut body = col().w_full().gap(10.).key(format!("form-{}", input.key)).panel(k, 1., 0.).child(k.label(title, k.ink, 14., 600.));
     if emoji {
         let mut choices = row().gap(2.);
         for (i, text) in ["👍", "👀", "✅", "🔥", "⚠️"].into_iter().enumerate() {
@@ -41,11 +41,15 @@ fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
                 let value = format.clone();
                 let name = format.to_uppercase();
                 let selected = e.export_format == *format;
-                choices = choices.child(control(k, &format!("export-{format}"), &name, move |s, _| {
-                    s.editor.export_format = if s.editor.export_format == value { String::new() } else { value.clone() };
-                }).a11y_selected(selected).grow(1.).min_w(0.).child(k.label(
-                    &name, if selected { k.focus } else { k.ink }, 12., 500.,
-                )));
+                choices = choices.child(
+                    control(k, &format!("export-{format}"), &name, move |s, _| {
+                        s.editor.export_format = if s.editor.export_format == value { String::new() } else { value.clone() };
+                    })
+                    .a11y_selected(selected)
+                    .grow(1.)
+                    .min_w(0.)
+                    .child(k.label(&name, if selected { k.focus } else { k.ink }, 12., 500.)),
+                );
             }
             body = body.child(choices);
         }
@@ -232,6 +236,9 @@ fn options(e: &Editor, k: Look) -> El {
 
 pub fn view(e: &Editor, k: Look, pane: f32) -> El {
     let mut body = ui::scroll("inspector").w(pane).min_w(pane).max_w(pane).pl(16.).pr(24.).pt(12.).pb(16.).gap(24.);
+    if e.removed && e.undo {
+        body = body.child(ui::undo(k, "undo-remove", |s, _| s.edit(json!({"ask":"edit.undo"}))));
+    }
     if let Some(input) = &e.input {
         body = body.child(form(e, k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))
     } else if e.current().is_some() || e.tool != "select" {

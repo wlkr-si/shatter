@@ -460,13 +460,11 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .help(title.to_owned())
         .role("button")
         .a11y_selected(selected)
-        .focusable(true)
-        .press_on_return()
+        .feedback(k)
         .w(w)
         .padding(3.)
         .radius(7.)
         .border(2., if selected { k.focus } else { rune::Color::TRANSPARENT })
-        .hover(k.ink.alpha(0.055))
         .on_press(move |s: &mut Window| s.open_capture(i))
         .on_key(move |s: &mut Window, event, tx| {
             if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down) {

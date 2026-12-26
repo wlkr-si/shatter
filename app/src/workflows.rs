@@ -17,6 +17,7 @@ struct Draft {
     shortcut: TextEdit,
     settings: Value,
     steps: Vec<Step>,
+    removed: Option<(usize, Step)>,
     search: TextEdit,
     choosing: bool,
 }
@@ -221,6 +222,7 @@ impl Draft {
             settings,
             search: TextEdit::new(""),
             choosing: false,
+            removed: None,
         }
     }
     fn encode(&self) -> Reply<Value> {
@@ -465,7 +467,17 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
         },
     )));
     if d.choosing {
-        body = body.child(picker(d, commands, k, w))
+        body = body.child(picker(d, commands, k, w).key("step-picker").panel(k, 1., 0.))
+    }
+    if d.removed.is_some() {
+        body = body.child(ui::undo(k, "undo-remove-step", |s, tx| {
+            if let Some(d) = &mut s.workflows.draft
+                && let Some((i, step)) = d.removed.take()
+            {
+                d.steps.insert(i.min(d.steps.len()), step);
+                tx.scroll_into_view(format!("step-{i}"))
+            }
+        }));
     }
     for (i, step) in d.steps.iter().enumerate() {
         let title = name(field(&step.spec, "ask"));
@@ -497,7 +509,7 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
                     tx.blur();
                     if let Some(d) = &mut s.workflows.draft {
                         if target == i {
-                            d.steps.remove(i);
+                            d.removed = Some((i, d.steps.remove(i)));
                         } else {
                             d.steps.swap(i, target)
                         }

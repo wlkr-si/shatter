@@ -65,6 +65,7 @@ pub struct Editor {
     words: Vec<Value>,
     picked: Vec<usize>,
     finish: finish::Finish,
+    removed: bool,
     undo: bool,
     redo: bool,
     earlier_copy: String,
@@ -94,6 +95,7 @@ impl Default for Editor {
             words: vec![],
             picked: vec![],
             finish: Default::default(),
+            removed: false,
             undo: false,
             redo: false,
             earlier_copy: String::new(),
@@ -323,6 +325,7 @@ impl Editor {
         self.revision = reply["revision"].as_u64();
         self.before_effects = plain;
         self.image = Some(picture);
+        self.removed = false;
         self.undo = n(reply, "undo") > 0.;
         self.redo = n(reply, "redo") > 0.;
         self.earlier_copy = field(reply, "earlier_copy").into();
@@ -391,6 +394,10 @@ impl Window {
         }
         let add = action["ask"] == "edit.add";
         let crop = action["ask"] == "edit.crop";
+        let removing = action["ask"] == "edit.remove"
+            || (action["ask"] == "edit.apply"
+                && (rows(&action["edit"], "effects").len() < rows(&self.editor.doc, "effects").len()
+                    || (self.editor.doc["backdrop"].is_object() && !action["edit"]["backdrop"].is_object())));
         self.run(
             move || {
                 let mut reply = if action["mark"]["path"].is_string() || rows(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
@@ -405,21 +412,24 @@ impl Window {
                     ask(action)?
                 };
                 let mut picture = edit_picture(&reply)?;
+                let mut removed = removing && reply["changed"] != false;
                 let current = ask(json!({"ask":"edit.show","id":reply["id"],"if_revision":reply["revision"]}))?;
                 if current["unchanged"] != true {
+                    removed = false;
                     reply = current;
                     picture = edit_picture(&reply)?;
                 } else {
                     reply["earlier_copy"] = current["earlier_copy"].clone();
                 }
-                Ok((reply, picture))
+                Ok((reply, picture, removed))
             },
-            move |s, (reply, picture)| {
+            move |s, (reply, picture, removed)| {
                 let e = &mut s.editor;
                 if s.page != "Editor" || s.editor_generation != generation || e.id != id {
                     return;
                 }
                 e.load(&reply, picture);
+                e.removed = removed;
                 if add {
                     let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
                     e.select(&new);
@@ -633,7 +643,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let warning_height = if e.earlier_copy.is_empty() { 0. } else { 36. * k.scale };
     let stacked = k.scale > 1.35 && width < 1050.;
     let toolbar_height = if stacked { k.field_height() * 2. } else { 46. };
-    let h = (height - 52. - toolbar_height - 16. - warning_height - if s.notice.is_empty() { 0. } else { k.field_height() }).max(100.);
+    let h = (height - 52. - toolbar_height - 16. - warning_height).max(100.);
     let mut actions = row()
         .center_y()
         .gap(4.)

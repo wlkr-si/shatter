@@ -11,12 +11,14 @@ pub struct Look {
     pub focus: Color,
     pub danger: Color,
     pub scale: f32,
+    pub reduced: bool,
 }
 impl Look {
-    pub fn new(dark: bool, scale: f32) -> Self {
+    pub fn new(dark: bool, scale: f32, reduced: bool) -> Self {
         let shade = |day: &str, night: &str| rune::hex(if dark { night } else { day }).unwrap();
         Self {
             scale: scale.max(1.),
+            reduced,
             page: shade("#ffffff", "#010101"),
             mat: shade("#f7f7f7", "#0a0a0a"),
             ink: shade("#010101", "#f7f7f7"),
@@ -35,7 +37,13 @@ impl Look {
     }
 
     pub fn input(self, edit: &TextEdit, size: f32) -> El {
-        text_input(edit, self.text(size, 400.)).single_line().min_h(24.).align_y(Align::Center).color(self.ink)
+        text_input(edit, self.text(size, 400.))
+            .single_line()
+            .hover(self.ink.alpha(0.035))
+            .focus_ring(2., 2., self.focus)
+            .min_h(24.)
+            .align_y(Align::Center)
+            .color(self.ink)
     }
 
     pub fn field_height(self) -> f32 {
@@ -43,18 +51,7 @@ impl Look {
     }
 }
 pub fn control(k: Look, key: &str, name: &str, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
-    row()
-        .key(key.to_owned())
-        .label(name.to_owned())
-        .role("button")
-        .focusable(true)
-        .press_on_return()
-        .h(30_f32.max(17. * k.scale + 6.))
-        .center()
-        .radius(6.)
-        .hover(k.ink.alpha(0.07))
-        .press_scale(0.97)
-        .on_press(act)
+    row().key(key.to_owned()).label(name.to_owned()).role("button").feedback(k).h(30_f32.max(17. * k.scale + 6.)).center().radius(6.).on_press(act)
 }
 pub fn button(k: Look, key: &str, name: &str, primary: bool, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
     control(k, key, name, act)
@@ -68,4 +65,8 @@ pub fn scroll(key: &str) -> El {
 
 pub fn glyph(k: Look, key: &str, name: &str, art: &'static rune::Icon, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
     control(k, key, name, act).size(30., 30.).help(name.to_owned()).child(rune::icon(art, 16.).color(k.ink).a11y_hidden())
+}
+
+pub fn undo(k: Look, key: &str, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
+    button(k, key, "Undo removal", false, act).panel(k, 0.5, 0.)
 }

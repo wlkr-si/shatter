@@ -5,12 +5,14 @@ mod editor;
 mod icons;
 mod library;
 mod line;
+mod motion;
 mod settings;
 mod ui;
 mod uploaders;
 mod video;
 mod workflows;
 
+use motion::Motion;
 use rune::{App, AppHandle, AppSpec, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, col, row};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -162,7 +164,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
-    let k = Look::new(cx.system_dark(), cx.system_text_scale());
+    let k = Look::new(cx.system_dark(), cx.system_text_scale(), cx.is_reduced_motion());
     cx.focus_ring(2., 2., k.focus);
     let width = cx.window_width();
     let stacked = k.scale > 1.35 && width < 450. * k.scale + 100.;
@@ -175,15 +177,11 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .label(page)
                 .role("tab")
                 .a11y_selected(on)
-                .focusable(true)
-                .press_on_return()
+                .feedback(k)
                 .h(30_f32.max(18. * k.scale + 4.))
                 .center()
                 .radius(4.)
-                .on_press(move |s: &mut Window, tx: &mut Tx| {
-                    tx.instant();
-                    s.go(page)
-                })
+                .on_press(move |s: &mut Window| s.go(page))
                 .child(k.label(page, if on { k.ink } else { k.soft }, 14., if on { 600. } else { 400. }).a11y_hidden()),
         );
     }
@@ -205,12 +203,28 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             s.library()
         }
     });
+    root = root.child(match s.page {
+        "Library" => library::view(s, k, cx.window_width()),
+        "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
+        "Editor" => editor::view(s, k, width, editor_height),
+        "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
+        "Uploaders" => uploaders::view(s, k, cx.window_width()),
+        _ => workflows::view(s, k, cx.window_width()),
+    });
     if !s.notice.is_empty() {
+        let span = (width - 48.).min(480. * k.scale);
         root = root.child(
             row()
-                .px(24.)
+                .key("message")
+                .absolute((width - span) / 2., cx.window_height() - k.field_height() - 32.)
+                .panel(k, 0.5, 1.)
+                .w(span)
+                .padding(6.)
+                .pl(14.)
+                .radius(8.)
+                .fill(k.page)
+                .border(1., k.line)
                 .gap(12.)
-                .w_full()
                 .center_y()
                 .justify_between()
                 .child(
@@ -224,14 +238,6 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .child(button(k, "dismiss", "Dismiss", false, |s, _| s.notice.clear())),
         );
     }
-    root = root.child(match s.page {
-        "Library" => library::view(s, k, cx.window_width()),
-        "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
-        "Editor" => editor::view(s, k, width, editor_height),
-        "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
-        "Uploaders" => uploaders::view(s, k, cx.window_width()),
-        _ => workflows::view(s, k, cx.window_width()),
-    });
     if s.capture_menu {
         root = root.child(capture::choices(k, &s.capture_keys));
     }

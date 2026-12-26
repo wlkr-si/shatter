@@ -12,6 +12,7 @@ pub struct Movie {
     tool: &'static str,
     drawing: Option<[f32; 4]>,
     label: Option<(Value, TextEdit)>,
+    removed: bool,
     updating: bool,
     player: Player,
     strip: Thumbnails,
@@ -110,6 +111,7 @@ impl Window {
                 action["if_revision"] = v.revision().clone()
             }
         }
+        let removed = action["action"] == "remove";
         action["ask"] = json!("video.edit");
         action["id"] = json!(id);
         let generation = self.editor_generation;
@@ -179,6 +181,7 @@ impl Window {
                     tool: "",
                     drawing: None,
                     label: None,
+                    removed,
                     updating: false,
                     export: None,
                     bytes: None,
@@ -303,6 +306,9 @@ fn track(v: &Movie, k: Look, w: f32) -> El {
                 .label("Playhead")
                 .role("slider")
                 .focusable(true)
+                .hover(k.ink.alpha(0.07))
+                .press(k.ink.alpha(0.12))
+                .press_motion(motion::PRESS, motion::PRESS)
                 .range_value(v.at, 0., v.length)
                 .range_step(v.step)
                 .size(w, 56.)
@@ -324,6 +330,9 @@ fn track(v: &Movie, k: Look, w: f32) -> El {
             .label(title)
             .role("slider")
             .focusable(true)
+            .hover(k.ink.alpha(0.07))
+            .press(k.ink.alpha(0.12))
+            .press_motion(motion::PRESS, motion::PRESS)
             .range_value(at, 0., v.length)
             .range_step(v.step)
             .on_step(move |s: &mut Window, steps, _| {
@@ -359,7 +368,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             "frame" => "PNG path",
             _ => "MP4 path",
         };
-        let mut form = row().gap(8.).center_y().w_full();
+        let mut form = row().key("movie-export-form").panel(k, 1., 0.).gap(8.).center_y().w_full();
         if *op == "gif" {
             let size = v.bytes.map_or_else(|| "Measuring…".into(), |n| format!("GIF  {:.1} KB", n as f64 / 1000.));
             form = form.child(k.label(&size, k.soft, 13., 500.).key("gif-size"))

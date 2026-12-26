@@ -36,6 +36,7 @@ const CHOICES: [(&str, &str); 6] =
 pub fn choices(k: Look, keys: &BTreeMap<String, String>) -> El {
     let mut menu = col()
         .key("capture-menu")
+        .panel(k, 1., 0.)
         .label("Capture")
         .role("menu")
         .focus_return("capture")

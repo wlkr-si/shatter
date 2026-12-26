@@ -73,6 +73,21 @@ priv fn generated_stamp(stamp: str) -> bool {
     (try std.time.parse_rfc3339(utc)) is .Ok
 }
 
+priv fn atomic_target(name: str, receipt: bool) -> Option<(str, u64)> {
+    let parts = name.split(".blood-tmp-")
+    if parts.len() != 2 { return .None }
+    let leaf = parts[0]
+    if receipt {
+        if leaf.len() != 37 || !leaf.starts_with(".share-") || !leaf.ends_with(".json") || !generated_stamp(leaf[7..32]) { return .None }
+    } else if leaf != ".settings.json" { return .None }
+    let tag = parts[1].split("-")
+    if tag.len() != 2 { return .None }
+    let pid = std.num.parse_u64(tag[0]) ?? { return .None }
+    let nonce = std.num.parse_u64(tag[1]) ?? { return .None }
+    if parts[1] != "$pid-$nonce" || pid <= 1 || pid > 2147483647 { return .None }
+    .Some((leaf[1..leaf.len()].clone(), pid))
+}
+
 priv fn abandoned_file(folder: str, name: str) -> Option<str> needs { std.sys.Process } {
     if folder == "run" {
         if name.len() != 36 || !name.starts_with("record-") ||
@@ -80,18 +95,9 @@ priv fn abandoned_file(folder: str, name: str) -> Option<str> needs { std.sys.Pr
         if generated_stamp(name[7..32]) { return .Some("") }
         return .None
     }
-    let parts = name.split(".blood-tmp-")
-    if parts.len() != 2 { return .None }
-    let leaf = parts[0]
-    if folder == "uploaders" {
-        if leaf.len() != 37 || !leaf.starts_with(".share-") || !leaf.ends_with(".json") || !generated_stamp(leaf[7..32]) { return .None }
-    } else if leaf != ".settings.json" { return .None }
-    let tag = parts[1].split("-")
-    if tag.len() != 2 { return .None }
-    let pid = std.num.parse_u64(tag[0]) ?? { return .None }
-    let nonce = std.num.parse_u64(tag[1]) ?? { return .None }
-    if parts[1] != "$pid-$nonce" || !writer_gone(pid) { return .None }
-    .Some(leaf[1..leaf.len()].clone())
+    let .Some((leaf, pid)) = atomic_target(name, folder == "uploaders") else { return .None }
+    if writer_gone(pid) { return .Some(leaf) }
+    .None
 }
 
 priv fn finished_json(path: str, leaf: str) -> bool needs { std.sys.Fs } {

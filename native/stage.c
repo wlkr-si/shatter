@@ -13,7 +13,9 @@ enum StageResult {
   NotEmpty, Recent, NoTrash, MoveFailed, RemoveFailed
 };
 
-static uint8_t Finish(int root, int dir, const char *name, uint64_t dev, uint64_t inode, bool recording, bool recover) {
+enum StageAction { Check, Remove, Recover };
+
+static uint8_t Finish(int root, int dir, const char *name, uint64_t dev, uint64_t inode, bool recording, enum StageAction action) {
   struct stat st;
   if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW)) return Missing;
   if (!S_ISREG(st.st_mode)) return NotFile;
@@ -24,7 +26,8 @@ static uint8_t Finish(int root, int dir, const char *name, uint64_t dev, uint64_
     if (st.st_size != 0) return NotEmpty;
     if (st.st_mtimespec.tv_sec >= time(NULL) - 3600) return Recent;
   }
-  if (!recover) return unlinkat(dir, name, 0) ? RemoveFailed : Done;
+  if (action == Check) return Done;
+  if (action == Remove) return unlinkat(dir, name, 0) ? RemoveFailed : Done;
   int trash = openat(root, "trash", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (trash < 0) return NoTrash;
   char rescued[NAME_MAX + 1];
@@ -34,8 +37,8 @@ static uint8_t Finish(int root, int dir, const char *name, uint64_t dev, uint64_
   return moved ? Done : MoveFailed;
 }
 
-uint8_t shatter_finish_stage(int32_t root, uint8_t folder, const uint8_t *bytes, size_t len, uint64_t dev, uint64_t inode, bool recover) {
-  const char *folders[] = {".", "uploaders", "run"};
+static uint8_t Stage(int32_t root, uint8_t folder, const uint8_t *bytes, size_t len, uint64_t dev, uint64_t inode, enum StageAction action) {
+  const char *folders[] = {".", "uploaders", "run", "trash"};
   if (folder >= sizeof folders / sizeof *folders) return BadFolder;
   if (!len || len > NAME_MAX || memchr(bytes, '/', len) || memchr(bytes, 0, len)) return BadName;
   char name[NAME_MAX + 1];
@@ -44,7 +47,17 @@ uint8_t shatter_finish_stage(int32_t root, uint8_t folder, const uint8_t *bytes,
   if (strstr(name, "..") || !strcmp(name, ".")) return BadName;
   int dir = openat(root, folders[folder], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (dir < 0) return NoFolder;
-  uint8_t result = Finish(root, dir, name, dev, inode, folder == 2, recover);
+  uint8_t result = Finish(root, dir, name, dev, inode, folder == 2, action);
   close(dir);
   return result;
+}
+
+uint8_t shatter_finish_stage(int32_t root, uint8_t folder, const uint8_t *bytes, size_t len, uint64_t dev, uint64_t inode, bool recover) {
+  if (folder > 2) return BadFolder;
+  return Stage(root, folder, bytes, len, dev, inode, recover ? Recover : Remove);
+}
+
+uint8_t shatter_recovered_stage(int32_t root, const uint8_t *bytes, size_t len, uint64_t dev, uint64_t inode, bool remove) {
+  if (len <= 10 || memcmp(bytes, "recovered.", 10)) return BadName;
+  return Stage(root, 3, bytes, len, dev, inode, remove ? Remove : Check);
 }

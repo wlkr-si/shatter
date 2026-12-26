@@ -1,6 +1,36 @@
 namespace shatter.engine
 
-priv fn purge_candidates(folder: str, days: u64) -> Vec<str> needs { World } fails { std.sys.IoError } {
+priv fn recovery_file(name: str, info: std.sys.Stat, remove: bool) -> bool needs { World } {
+    let root = std.sys.Fs.open(home(), .ReadNonBlockNoFollow) ?? { return false }
+    defer { std.sys.Fs.close(move root) ?? () }
+    shatter.native.Apple.recovered_stage(root.borrow().raw_fd(), std.bytes.of_str(name), info.dev, info.inode, remove) == 0
+}
+
+priv fn recovered_files(folder: str, days: u64) -> Map<str, std.sys.Stat> needs { World } fails { std.sys.IoError } {
+    let files: Map<str, std.sys.Stat> = Map.new()
+    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder.clone() } }
+    let before = std.sys.Clock.wall().ns - days.to_i64() * 86_400_000_000_000
+    for entry in std.sys.Fs.list(folder)? {
+        let name = entry.name
+        if !(entry.kind is .File) || !name.starts_with("recovered.") { continue }
+        let stage = name[9..name.len()].clone()
+        if atomic_target(stage, stage.starts_with(".share-")).is_none() { continue }
+        let info = std.sys.Fs.lstat("$folder/$name") ?? { continue }
+        if info.changed.ns < before && recovery_file(name, info, false) { files.insert(name.clone(), info) }
+    }
+    files
+}
+
+pub fn trash_list(request: str) -> str needs { World } {
+    let reply = history(request)
+    if !shatter.text(reply, "error").is_empty() { return reply }
+    let files = recovered_files("${home()}/trash", 0) catch {
+        std.sys.IoError { kind, .. } => return file_error(kind),
+    }
+    shatter.put(reply, "recovered_files", "${files.len()}")
+}
+
+priv fn purge_candidates(folder: str, days: u64, recoveries: Map<str, std.sys.Stat>) -> Vec<str> needs { World } fails { std.sys.IoError } {
     let before = std.sys.Clock.wall().ns - days.to_i64() * 86_400_000_000_000
     let names: Vec<str> = []
     if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder.clone() } }
@@ -26,6 +56,7 @@ priv fn purge_candidates(folder: str, days: u64) -> Vec<str> needs { World } fai
             if share_id_valid(name[9..name.len() - 5]) { names.push(name.clone()) }
         }
     }
+    for name in recoveries.keys_view() { names.push(name.clone()) }
     names.sort()
     names
 }
@@ -38,13 +69,16 @@ priv fn purge(request: str) -> str needs { World } fails { std.sys.IoError } {
     let folder = "${home()}/trash"
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
-    let names = purge_candidates(folder, days)?
+    let recoveries = recovered_files(folder, days)?
+    let names = purge_candidates(folder, days, recoveries)?
     let removed: Vec<str> = []
     if !dry {
         for name in names {
             let path = "$folder/$name"
             let problem = try {
-                if shatter.capture_id(name) {
+                if recoveries.get_view(name) is .Some(info) {
+                    if recovery_file(name, info, true) { "" } else { shatter.refuse("conflict", "A recovered file changed. Preview trash again.") }
+                } else if shatter.capture_id(name) {
                     std.sys.Fs.remove_tree(path)?
                     ""
                 } else if backup_trash_name(name) { purge_backup(path)? }
@@ -58,14 +92,14 @@ priv fn purge(request: str) -> str needs { World } fails { std.sys.IoError } {
                 }
             } catch { std.sys.IoError { kind, .. } => file_error(kind) }
             if !problem.is_empty() {
-                let reply = shatter.put(problem, "removed", std.json.encode(removed))
+                let reply = shatter.put(shatter.put(problem, "removed", std.json.encode(removed)), "recovered_files", "${recoveries.len()}")
                 return shatter.put(reply, "changed", "${!removed.is_empty()}")
             }
             removed.push(name.clone())
             size_change(["trash/$name"])
         }
     }
-    "{\"older\":$days,\"dry\":$dry,\"changed\":${!removed.is_empty()},\"count\":${names.len()},\"items\":${std.json.encode(names)},\"removed\":${std.json.encode(removed)}}"
+    "{\"older\":$days,\"dry\":$dry,\"changed\":${!removed.is_empty()},\"count\":${names.len()},\"recovered_files\":${recoveries.len()},\"items\":${std.json.encode(names)},\"removed\":${std.json.encode(removed)}}"
 }
 
 pub fn empty_trash(request: str) -> str needs { World } {

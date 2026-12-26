@@ -125,6 +125,7 @@ Held:
 - An input swapped for a link 400 times during 25 imports. No import held the other file.
 - Takes copied while they were being written opened up to the last fragment, 4K at 60 fps included.
 - A 6K picture, a 1,800 by 60,000 page and a one-hour movie through import and backup. The page exported, and the movie was cut without encoding.
+- A timed-out word reading that is tried again. With a word covered before the retry, and covered while the retry waited, the new reading and search left it out. An uncovered copy in the same queue got its words back.
 - Archives written by 32116a7 restored, with their damaged captures named.
 - 76 unfinished connections, 30 slow readers, a 9 MB line and two million brackets, with status answering within 0.02 seconds.
 

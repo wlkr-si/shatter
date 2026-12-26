@@ -192,6 +192,8 @@ static void RegisterInventory(void) {
 @property(nonatomic) CGRect frame;
 @property(nonatomic) CGRect source;
 @property(nonatomic) CGFloat scale;
+@property(nonatomic) CGDirectDisplayID display;
+@property(nonatomic) CGRect displayFrame;
 @property(nonatomic) BOOL window;
 @property(nonatomic) NSError *failure;
 @property(nonatomic) CGImageRef pixels;
@@ -392,6 +394,8 @@ static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect 
     ShatterTile *tile = [ShatterTile new];
     tile.filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:excluded exceptingWindows:@[]];
     tile.scale = MAX(1, tile.filter.pointPixelScale);
+    tile.display = screen.displayID;
+    tile.displayFrame = frame;
     tile.frame = part;
     tile.source = CGRectOffset(part, -frame.origin.x, -frame.origin.y);
     [tiles addObject:tile];
@@ -495,8 +499,20 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
       *error = ShatterRefusal(@"not-found", @"The display geometry changed during capture. Try again.");
       return nil;
     }
-    if (!display && tiles.count == 1) display = At(tiles.firstObject.frame.origin);
+    if (!display && tiles.count == 1) display = tiles.firstObject.display;
     meta[@"display"] = @(display);
+    NSArray<ShatterTile *> *ordered = [tiles sortedArrayUsingComparator:^NSComparisonResult(ShatterTile *a, ShatterTile *b) {
+      return [@(a.display) compare:@(b.display)];
+    }];
+    NSMutableArray *layout = [NSMutableArray arrayWithCapacity:ordered.count];
+    for (ShatterTile *tile in ordered) {
+      CGRect frame = tile.frame;
+      CGRect full = tile.displayFrame;
+      [layout addObject:@[@(tile.display), @(frame.origin.x), @(frame.origin.y),
+                          @(frame.size.width), @(frame.size.height), @(tile.scale),
+                          @(full.origin.x), @(full.origin.y), @(full.size.width), @(full.size.height)]];
+    }
+    meta[@"display_layout"] = layout;
   }
   CGFloat scale = 1;
   for (ShatterTile *tile in tiles) scale = MAX(scale, tile.scale);

@@ -178,19 +178,22 @@ pub fn around_box(reading: str, words: str) -> str {
     let .Some(hit) = matches.get_view(0) else { return refuse("not-found", "The words were not found. Try a shorter phrase.") }
     let .Ok(page) = try std.json.decode<Reading>(reading) else { return refuse("failed", "Could not read the picture.") }
     let row = hit.clone()
+    let height: i64 = 0
     for line in page.lines {
         let next = line_box(line)
+        if boxes_touch(hit, next, 0) { height = std.num.max(height, std.num.min(hit.h, next.h)) }
         if same_row(hit, next) && line.confidence >= 0.5 { row = union_box(row, next) }
     }
+    if height == 0 { height = hit.h }
     let block = row
-    let gap = row.h * 3 / 2
+    let gap = height * 3 / 2
     let margin = std.num.max(page.w / 8, gap)
     for line in page.lines {
         let next = line_box(line)
         let within_row = next.y < row.y + row.h + gap && row.y < next.y + next.h + gap
         if line.confidence >= 0.5 && within_row && boxes_touch(row, next, margin) { block = union_box(block, next) }
     }
-    let pad = std.num.max<i64>(16, hit.h * 2)
+    let pad = std.num.max<i64>(16, height * 2)
     let x = std.num.max<i64>(0, block.x - pad)
     let y = std.num.max<i64>(0, block.y - pad)
     let w = std.num.min(page.w, block.x + block.w + pad) - x
@@ -220,5 +223,7 @@ pub fn repeat_target(input: str, frame: str) -> str {
     } else if flag(input, "all") || text(input, "display") == "all" {
         target = put(target, "all", "true")
     } else { target = put(target, "display", field(frame, "display").encode()) }
+    let layout = field(frame, "display_layout")
+    if !layout.is_null() { target = put(target, "display_layout", layout.encode()) }
     target
 }

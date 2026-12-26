@@ -230,6 +230,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
     let matched = false
     let matches = r#"{"boxes":[]}"#
     let digest = ""
+    let layout = ""
     let reading = ""
     let timer = std.time.Timer.start()
     let source = if shatter.text(input, "kind") == "window" { selected_window(input) } else { input.clone() }
@@ -244,6 +245,9 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
                 frame = take_picture(source, path)
             }
             if !shatter.text(frame, "error").is_empty() { return frame }
+            let current_layout = shatter.field(frame, "display_layout").encode()
+            if frames > 0 && layout != current_layout { return display_moved() }
+            layout = current_layout.clone()
         } else {
             let _ = std.sys.Fs.copy_file_with(file, path, std.sys.CopyOptions { overwrite: .FailIfExists })?
         }
@@ -351,6 +355,10 @@ priv fn around_picture(path: str, words: str) -> str needs { World } {
     crop_frame(path, crop)
 }
 
+priv fn display_moved() -> str {
+    shatter.refuse("refused", "The display layout changed. Choose the target again before comparing pictures.")
+}
+
 pub fn since_picture(request: str) -> str needs { World } {
     let meta = capture(shatter.text(request, "id"))
     if !shatter.text(meta, "error").is_empty() { return meta }
@@ -381,6 +389,8 @@ pub fn since_picture(request: str) -> str needs { World } {
         if file { input = shatter.put(input, "from", shatter.quote(from)) }
         let frame = take_picture(input, temp)
         if !shatter.text(frame, "error").is_empty() { return frame }
+        let layout = shatter.field(input, "display_layout")
+        if !layout.is_null() && layout.encode() != shatter.field(frame, "display_layout").encode() { return display_moved() }
         let crop = shatter.field(input, "crop")
         if crop.is_object() {
             let result = crop_frame(temp, crop.encode())

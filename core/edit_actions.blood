@@ -144,8 +144,8 @@ pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
         let matches = text_boxes(reading, std.json.encode(on))
         if !text(matches, "error").is_empty() { fail EditError { message: text(matches, "error") } }
         let boxes = std.json.decode<Vec<PickBox>>(std.json.encode(field(matches, "boxes"))) ?? []
-        if boxes.is_empty() { fail EditError { code: "not-found", message: "No matching words found. Check the picture with shatter text." } }
         let kind = mark_text(m, "kind")
+        if boxes.is_empty() { fail EditError { code: "not-found", message: "No words matched the $kind mark. Check the picture with shatter text --accurate." } }
         for i in 0..boxes.len() {
             let copy = m.clone()
             let _ = copy.remove("on")

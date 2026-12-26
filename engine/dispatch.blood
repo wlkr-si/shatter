@@ -17,6 +17,7 @@ pub fn answer(request: str) -> str needs { World } {
         "scroll.start" | "scroll.status" | "scroll.stop" => scroll(request),
         "stitch" => stitch(request),
         "capture" => capture_still(request),
+        "prepare" => prepare(request),
         "capture.status" | "capture.stop" => timed_control(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "monitor" | "highlight" => tool_request(request),

@@ -29,6 +29,7 @@ Usage: shatter COMMAND [OPTIONS]
 
   capture window --app APP     Capture a window by app name
   capture region X Y W H       Capture an area in screen points
+  prepare --file FILE --out PNG  Read, mark up and export in one call
   text PATH|ID                Read the words in a picture
   edit ID add KIND            Mark up or redact a picture
   export ID --out FILE        Write a flattened picture
@@ -66,6 +67,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "scroll" => scroll_command(args, dry),
         "stitch" => stitch_command(args, dry),
         "capture" => capture_command(args, dry),
+        "prepare" => prepare_command(args, dry),
         "color" if args.len() > 1 && (args[1] == "convert" || args[1] == "pick" || args[1] == "copy") => tools_command(args, dry),
         "displays" | "windows" | "pointer" | "color" | "screen" => screen_command(args),
         "clipboard" if args.len() > 1 && args[1] == "view" => tools_command(args, dry),

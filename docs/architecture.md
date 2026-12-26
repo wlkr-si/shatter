@@ -78,6 +78,8 @@ The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter
 
 Every source (hotkey, command, overlay, import, watch folder, recording, scroll) ends in one function in the engine, which stores the capture and then runs a workflow: a list of steps such as save, copy, edit, read text, pin, upload. The default workflow saves and copies.
 
+`prepare` takes a window, region or picture file, keeps the original in the library and reads it for history. It resolves the requested marks together, applies them as one undoable edit and exports a flattened PNG. It bypasses the default after-capture actions. A missing match stops before export and returns the capture ID. Its reply reports the text read from the exported picture.
+
 ## The window
 
 The window is a separate Rune program that talks to `shatter.sock` like any other client and listens on `run/window.sock` for Rune's inspector. `shatter window` and `shatter shot` drive it, as in Body's `cli/window.blood`. The editor shows pictures made by `render`, so the screen, the file and the upload are always the same pixels.

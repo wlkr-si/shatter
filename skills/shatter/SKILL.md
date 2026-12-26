@@ -12,6 +12,14 @@ Get approval before live capture, audio recording, replacing the general clipboa
 ## Capture, read and share
 
 ```sh
+shatter prepare --file FILE --redact email --arrow 'some words' --step 'other words' --out finished.png
+```
+
+Use `--app APP` or `--area X Y W H` for approved live capture. The result gives the flattened PNG path, its size, text read from the output and mark counts. If a requested match is missing, Shatter keeps the library capture and stops before export.
+
+Or run the steps separately.
+
+```sh
 shatter capture window --app APP --no-save --no-copy
 shatter capture region X Y W H --no-save --no-copy
 shatter import FILE

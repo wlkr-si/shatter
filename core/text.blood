@@ -143,12 +143,18 @@ priv fn cover_words(words: Vec<ReadWord>, start: u64, end: u64) -> PickBox {
     PickBox { x, y, w: right - x, h: bottom - y }
 }
 
+pub fn text_pattern(kind: str) -> bool {
+    match kind {
+        "email" | "phone" | "card" | "key" | "ip" | "url" => true,
+        _ => false,
+    }
+}
+
 pub fn text_boxes(reading: str, on: str) -> str {
     let literal = std.text.lower(text(on, "text").trim())
     let kind = text(on, "pattern")
     if literal.is_empty() == kind.is_empty() { return refuse("usage", "Choose one of text or pattern.") }
-    let kinds: Vec<str> = ["email", "phone", "card", "key", "ip", "url"]
-    if !kind.is_empty() && !kinds.contains(kind) {
+    if !kind.is_empty() && !text_pattern(kind) {
         return refuse("usage", "Choose email, phone, card, key, ip or url.")
     }
     let .Ok(page) = try std.json.decode<Reading>(reading) else { return refuse("failed", "Could not read the word boxes.") }

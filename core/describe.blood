@@ -63,6 +63,7 @@ pub fn commands() -> Vec<Command> {
         entry("scroll status", "scroll.status", "Read scroll progress and the finished capture ID", false),
         entry("scroll stop [--out FILE.png]", "scroll.stop", "Join the frames and keep the page in history", true),
         entry("stitch FILES [--step PIXELS] [--out FILE.png]", "stitch", "Join overlapping pictures in scroll order and keep the page in history", true),
+        entry("prepare (--file FILE|--app APP|--area X Y W H) --out PNG [--redact KIND] [--arrow WORDS] [--step WORDS]", "prepare", "Capture or import, read, mark and write a flattened PNG", true),
         entry("capture screen [--display ID|--all] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Capture the main display, one display or the full desktop", true),
         entry("capture window [--id ID|--app APP|--title TEXT] [--shadow] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture the first matching window even when covered", true),
         entry("capture region X Y W H [--from FILE] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture global points across displays or pixels in a file", true),
@@ -203,5 +204,13 @@ pub fn describe_topic(topic: str) -> str {
     for code in ["failed", "usage", "not-found", "permission", "busy", "conflict", "refused", "not-running", "timeout"] {
         codes.insert(code.clone(), exit_code(code))
     }
-    "{\"version\":\"$VERSION\",\"commands\":${std.json.encode(items)},\"codes\":${std.json.encode(codes)}}"
+    let result = "{\"version\":\"$VERSION\",\"commands\":${std.json.encode(items)},\"codes\":${std.json.encode(codes)}}"
+    let example = match topic {
+        "prepare" => r#"{"ask":"prepare","path":"/absolute/sample.png","redact":"email","arrow":"Title","step":"Review","out":"/absolute/finished.png"}"#,
+        "capture" | "capture region" => r#"{"ask":"capture","kind":"region","x":0,"y":0,"w":400,"h":300,"save":false,"copy":false}"#,
+        "capture window" => r#"{"ask":"capture","kind":"window","app":"Finder","save":false,"copy":false}"#,
+        "text" | "text.read" => r#"{"ask":"text.read","id":"latest","accurate":true}"#,
+        _ => "",
+    }
+    if example.is_empty() { result } else { put(result, "example", example) }
 }

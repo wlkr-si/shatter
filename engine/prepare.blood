@@ -1,0 +1,96 @@
+namespace shatter.engine
+
+priv fn prepare_issue(request: str) -> str {
+    let .Object { keys, values } = std.json.Value.parse(request) ?? .Null else { return "Give a prepare request object." }
+    let sources: u64 = 0
+    for i in 0..keys.len() {
+        let key = keys[i]
+        let value = values[i]
+        let text = value.as_str() ?? ""
+        let valid = match key {
+            "ask" => true,
+            "dry" => value.is_bool(),
+            "rect" => value.is_object(),
+            "path" | "out" => text.starts_with("/"),
+            "app" | "arrow" | "step" => !text.trim().is_empty(),
+            "redact" => shatter.text_pattern(text),
+            _ => return "Unknown prepare field $key.",
+        }
+        if !valid {
+            if key == "redact" { return "Choose email, phone, card, key, ip or url for --redact." }
+            return "Invalid prepare field $key. See shatter describe prepare."
+        }
+        if key == "path" || key == "app" || key == "rect" { sources += 1 }
+    }
+    if sources != 1 { return "Choose one of --file FILE, --app APP or --area X Y W H." }
+    ""
+}
+
+priv fn prepare_source(request: str, dry: bool) -> str needs { World } {
+    let path = shatter.text(request, "path")
+    if !path.is_empty() {
+        if shatter.guarded_path(path) { return shatter.refuse("refused", "Pass this picture through the Shatter command.") }
+        if shatter.video_path(path) { return shatter.refuse("usage", "Choose a picture file or extract a movie frame.") }
+        return ingest(path, "{\"dry\":$dry}")
+    }
+    let capture = "{\"ask\":\"capture\",\"save\":false,\"copy\":false,\"dry\":$dry}"
+    let app = shatter.field(request, "app")
+    if app.is_str() { return capture_still(shatter.put(shatter.put(capture, "kind", r#""window""#), "app", app.encode())) }
+    capture_still(shatter.put(shatter.put(capture, "kind", r#""region""#), "rect", shatter.field(request, "rect").encode()))
+}
+
+priv fn prepare_marks(request: str, reading: str) -> shatter.EditDocument fails { shatter.EditError } {
+    let doc = shatter.EditDocument {}
+    for kind in ["arrow", "step", "redact"] {
+        let value = shatter.field(request, kind)
+        if value.is_null() { continue }
+        let on = std.json.object()
+        on.push(if kind == "redact" { "pattern" } else { "text" }, value)
+        let mark: Map<str, std.json.Value> = Map.new()
+        mark.insert("kind", .Str { value: kind.clone() })
+        mark.insert("on", on.finish())
+        doc.marks.push(mark)
+    }
+    shatter.edit_place(mut doc, reading)?
+    doc
+}
+
+priv fn prepare_failure(reply: str, id: str, stage: str) -> str {
+    shatter.put(shatter.put(shatter.put(reply, "id", shatter.quote(id)), "stage", shatter.quote(stage)), "changed", "true")
+}
+
+pub fn prepare(request: str) -> str needs { World } {
+    let issue = prepare_issue(request)
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    let out = shatter.text(request, "out")
+    if out.is_empty() { return shatter.refuse("usage", "Give prepare a new PNG path with --out FILE.png.") }
+    let problem = png_destination(out)
+    if !problem.is_empty() { return problem }
+    let dry = shatter.flag(request, "dry")
+    let source = prepare_source(request, dry)
+    if !shatter.text(source, "error").is_empty() { return source }
+    let path = shatter.quote(out)
+    if dry { return "{\"path\":$path,\"changed\":false,\"dry\":true}" }
+    let id = shatter.text(source, "id")
+    let encoded_id = shatter.quote(id)
+    let reading = read_text("{\"ask\":\"text.read\",\"id\":$encoded_id,\"accurate\":true}")
+    if !shatter.text(reading, "error").is_empty() { return prepare_failure(reading, id, "read") }
+    let doc = try { prepare_marks(request, reading)? } catch {
+        shatter.EditError { code, message } => return prepare_failure(shatter.refuse(code, message), id, "mark"),
+    }
+    let revision = 0
+    if !doc.marks.is_empty() {
+        let applied = edit("{\"ask\":\"edit.apply\",\"id\":$encoded_id,\"if_revision\":0,\"edit\":${std.json.encode(doc)}}")
+        if !shatter.text(applied, "error").is_empty() { return prepare_failure(applied, id, "mark") }
+        revision = shatter.field(applied, "revision").as_u64() ?? 0
+    }
+    let output = edit("{\"ask\":\"export\",\"id\":$encoded_id,\"out\":$path,\"if_revision\":$revision}")
+    if !shatter.text(output, "error").is_empty() { return prepare_failure(output, id, "export") }
+    let redactions = doc.marks.filter { mark => shatter.mark_text(mark, "kind") == "redact" }.len()
+    let facts = shatter.put(shatter.put(output, "marks", "${doc.marks.len()}"), "redactions", "$redactions")
+    let visible = if doc.marks.is_empty() { reading.clone() } else { read_text("{\"ask\":\"text.read\",\"path\":$path,\"accurate\":true}") }
+    if !shatter.text(visible, "error").is_empty() {
+        return shatter.put(facts, "text_error", visible)
+    }
+    shatter.put(facts, "text", shatter.quote(shatter.text(visible, "text")))
+}

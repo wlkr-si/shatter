@@ -51,6 +51,8 @@ impl Item {
     }
 }
 pub struct Library {
+    pub denied: bool,
+    shortcut: String,
     query: TextEdit,
     items: Vec<Item>,
     pub selected: Option<Value>,
@@ -75,6 +77,8 @@ impl Library {
     }
     pub fn new() -> Self {
         Self {
+            denied: false,
+            shortcut: String::new(),
             query: TextEdit::new(""),
             items: vec![],
             selected: None,
@@ -191,6 +195,20 @@ pub fn watch(handle: AppHandle<Window>) {
 }
 
 impl Window {
+    pub fn library(&mut self) {
+        self.run(
+            || {
+                let denied = ask(json!({"ask":"screen.permission"}))?["granted"] == false;
+                let hotkey = ask(json!({"ask":"settings.get","key":"hotkey_region"}))?;
+                Ok((denied, field(&hotkey, "value").to_owned()))
+            },
+            |s, (denied, hotkey)| {
+                s.library.denied = denied;
+                s.library.shortcut = hotkey
+            },
+        );
+        self.search()
+    }
     pub fn search(&mut self) {
         let query = self.library.query.text.clone();
         self.library.generation += 1;
@@ -430,6 +448,20 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
     }
     bar
 }
+fn permission(k: Look) -> El {
+    row().center().gap(14.).h(48.).w_full().child(label("Shatter needs Screen Recording access to capture.", k.ink, 14., 500.)).child(button(
+        k,
+        "screen-settings",
+        "Open System Settings",
+        true,
+        |s, _| {
+            if !s.focused {
+                return s.fail("Bring Shatter forward to open System Settings.".into());
+            }
+            s.run(|| ask(json!({"ask":"window.permission","front":true})), |_, _| {})
+        },
+    ))
+}
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let l = &s.library;
     if l.large
@@ -448,6 +480,16 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 |s, _| s.library.large = false,
             )))
             .child(image(s, k, it, true).w_full().min_h(0.).grow(1.));
+    }
+    if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() {
+        let body = col().w_full().grow(1.).center().pb(52.);
+        return if l.denied {
+            body.child(permission(k))
+        } else if !l.shortcut.is_empty() && s.pending == 0 {
+            body.child(label(&settings::symbols(&l.shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"))
+        } else {
+            body
+        };
     }
     let input = text_input(&l.query, TextStyle::new(13., 400.))
         .key("search")
@@ -500,6 +542,9 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         )))
         .child(row().gap(12.).center_y().child(filters(l, k, width)).child(search));
     let mut page = col().grow(1.).min_h(0.).w_full().child(bar);
+    if l.denied {
+        page = page.child(permission(k))
+    }
     if let Some(i) = l.menu {
         let mut choices = scroll("choices").max_h(150.).px(24.).gap(2.);
         for (j, option) in std::iter::once(String::new()).chain(l.choices[i].iter().cloned()).enumerate() {
@@ -519,13 +564,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let free = width - 48. - if l.details { 212. } else { 0. };
     let mut body = row().grow(1.).min_h(0.).w_full();
     if l.visible.is_empty() {
-        if s.pending == 0 {
-            body = body.center().child(label(
-                if l.query.text.is_empty() && l.items.is_empty() { "No captures" } else { "No matches" },
-                k.soft,
-                16.,
-                500.,
-            ))
+        if s.pending == 0 && (!l.query.text.is_empty() || !l.items.is_empty()) {
+            body = body.center().child(label("No matches", k.soft, 16., 500.))
         }
     } else {
         body = body.child(grid(s, k, free))

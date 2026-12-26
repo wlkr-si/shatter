@@ -115,7 +115,7 @@ impl Window {
         self.error = false;
         match page {
             "Editor" => self.open_editor(),
-            "Library" => self.search(),
+            "Library" => self.library(),
             "Settings" => self.settings(),
             "Uploaders" => self.uploaders(),
             "Workflows" => self.workflows(),
@@ -180,7 +180,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(bar).on_window_focus(|s: &mut Window, on, _| {
         s.focused = on;
         if on && s.page == "Library" {
-            s.search()
+            s.library()
         }
     });
     if s.capture_menu {

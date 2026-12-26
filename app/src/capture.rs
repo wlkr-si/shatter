@@ -3,6 +3,9 @@ use line::ask;
 use std::time::Duration;
 
 pub fn button_bar(s: &Window, k: Look) -> El {
+    if s.library.denied && s.page == "Library" {
+        return rune::el();
+    }
     let mut actions = row().center_y().gap(12.);
     if s.pending > 0 {
         actions = actions.child(label("Working…", k.soft, 12., 400.).role("status").key("working"))
@@ -64,6 +67,9 @@ fn take(handle: &AppHandle<Window>, kind: &str, front: bool) -> Reply<()> {
 impl Window {
     fn capture(&mut self, kind: &'static str) {
         self.capture_menu = false;
+        if self.library.denied {
+            return self.go("Library");
+        }
         let Some((handle, _)) = &self.worker else { return self.fail("Use the live window to capture.".into()) };
         if self.pending > 0 {
             return self.fail("Wait for the current action to finish.".into());

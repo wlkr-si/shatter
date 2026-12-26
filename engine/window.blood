@@ -493,7 +493,14 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
     let tree = shatter.flag(request, "tree")
     let door = window_door()
     let unchanged = "{\"dry\":true,\"changed\":false}"
-    if front && name != "window.show" { return shatter.refuse("usage", "Only window show accepts --front.") }
+    if name == "window.permission" {
+        if !front { return shatter.refuse("refused", "Use --front to open System Settings.") }
+        if dry { return unchanged }
+        let opened = launch_window("/usr/bin/open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"])?
+        if !(opened.status is .Code { code: 0 }) { return shatter.refuse("failed", "Could not open Screen Recording in System Settings.") }
+        return "{\"changed\":true}"
+    }
+    if front && name != "window.show" { return shatter.refuse("usage", "Only window show and window permission accept --front.") }
     if !target.is_empty() { clear_way(target, replace)? }
     let path = if replace && !target.is_empty() { "$target.${std.sys.Clock.now()}.png" } else { target.clone() }
     match name {

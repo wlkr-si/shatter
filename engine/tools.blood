@@ -533,6 +533,9 @@ priv fn single_picture(op: str, req: str) -> str needs { World } fails { std.sys
     let ext = std.text.lower(out)
     if op == "image.icon" {
         if !ext.ends_with(".icns") && !ext.ends_with(".ico") { return shatter.refuse("usage", "Choose an .icns or .ico destination.") }
+        if !shatter.field(req, "depth").is_null() && (!ext.ends_with(".ico") || option_count(req, "depth", 0) != 8) {
+            return shatter.refuse("usage", "Use depth 8 with ICO output.")
+        }
         if !shatter.field(req, "sizes").is_null() {
             if !ext.ends_with(".ico") { return shatter.refuse("usage", "Use custom sizes with .ico output.") }
             let sizes = std.json.decode<Vec<u64>>(shatter.field(req, "sizes").encode()) ?? []

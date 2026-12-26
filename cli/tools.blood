@@ -150,7 +150,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
                     i += 1
                 }
             }
-            tool_flags(args, i, req, if verb == "icon" { ["--out","--sizes"] } else { ["--out"] })
+            tool_flags(args, i, req, if verb == "icon" { ["--out","--sizes","--depth"] } else { ["--out"] })
         }
         "compare" => compare_command(args, dry),
         "split" if args.len() >= 2 => {

@@ -808,7 +808,41 @@ static CGImageRef IconFrame(CGImageRef image, NSUInteger size, ShatterError erro
   return pixels;
 }
 
-static NSData *SizedICO(CGImageRef image, NSArray<NSNumber *> *sizes, ShatterError error) {
+static NSData *PaletteIconFrame(CGImageRef image, NSUInteger side, ShatterError error) {
+  NSMutableData *palette = [NSMutableData data];
+  NSData *indices = ShatterIndexedPixels(image, 256, NO, palette, error);
+  if (!indices) return nil;
+  size_t stride = (side + 3) & ~3UL, maskStride = ((side + 31) / 32) * 4;
+  NSMutableData *data = [NSMutableData dataWithLength:40 + 1024 + (stride + maskStride) * side];
+  uint8_t *dib = data.mutableBytes;
+  OSWriteLittleInt32(dib, 0, 40);
+  OSWriteLittleInt32(dib, 4, (uint32_t)side);
+  OSWriteLittleInt32(dib, 8, (uint32_t)(2 * side));
+  OSWriteLittleInt16(dib, 12, 1);
+  OSWriteLittleInt16(dib, 14, 8);
+  OSWriteLittleInt32(dib, 20, (uint32_t)((stride + maskStride) * side));
+  const uint8_t (*colors)[4] = palette.bytes;
+  for (size_t i = 0; i < palette.length / 4; i++) {
+    uint8_t *entry = dib + 40 + 4 * i;
+    if (colors[i][3] >= 128) {
+      entry[0] = colors[i][2];
+      entry[1] = colors[i][1];
+      entry[2] = colors[i][0];
+    }
+  }
+  const uint8_t *pixels = indices.bytes;
+  for (size_t row = 0; row < side; row++) {
+    const uint8_t *source = pixels + (side - row - 1) * side;
+    uint8_t *output = dib + 40 + 1024 + row * stride;
+    uint8_t *mask = dib + 40 + 1024 + stride * side + row * maskStride;
+    memcpy(output, source, side);
+    for (size_t x = 0; x < side; x++)
+      if (colors[source[x]][3] < 128) mask[x / 8] |= 0x80 >> (x % 8);
+  }
+  return data;
+}
+
+static NSData *SizedICO(CGImageRef image, NSArray<NSNumber *> *sizes, BOOL indexed, ShatterError error) {
   NSMutableData *data = [NSMutableData dataWithLength:6 + 16 * sizes.count];
   OSWriteLittleInt16(data.mutableBytes, 2, 1);
   OSWriteLittleInt16(data.mutableBytes, 4, (uint16_t)sizes.count);
@@ -816,16 +850,16 @@ static NSData *SizedICO(CGImageRef image, NSArray<NSNumber *> *sizes, ShatterErr
     NSUInteger size = sizes[i].unsignedIntegerValue;
     CGImageRef frame = IconFrame(image, size, error);
     if (!frame) return nil;
-    NSData *png = ShatterEncodeImage(frame, UTTypePNG, nil);
+    NSData *payload = indexed ? PaletteIconFrame(frame, size, error) : ShatterEncodeImage(frame, UTTypePNG, nil);
     CGImageRelease(frame);
-    if (!png) return ShatterFail(error, @"failed", @"Could not encode the icon frame.");
+    if (!payload) return ShatterFail(error, @"failed", @"Could not encode the icon frame.");
     uint8_t *entry = (uint8_t *)data.mutableBytes + 6 + 16 * i;
     entry[0] = entry[1] = (uint8_t)size;
     OSWriteLittleInt16(entry, 4, 1);
-    OSWriteLittleInt16(entry, 6, 32);
-    OSWriteLittleInt32(entry, 8, (uint32_t)png.length);
+    OSWriteLittleInt16(entry, 6, indexed ? 8 : 32);
+    OSWriteLittleInt32(entry, 8, (uint32_t)payload.length);
     OSWriteLittleInt32(entry, 12, (uint32_t)data.length);
-    [data appendData:png];
+    [data appendData:payload];
   }
   return data;
 }
@@ -836,6 +870,9 @@ static NSDictionary *Icon(CGImageRef image, NSDictionary *input, ShatterError er
     return ShatterFail(error, @"usage", @"Give an absolute ICO or ICNS destination.");
   }
   BOOL mac = [out.pathExtension.lowercaseString isEqual:@"icns"];
+  id depth = input[@"depth"];
+  BOOL indexed = [depth isEqual:@8] && !mac;
+  if (depth && !indexed) return ShatterFail(error, @"usage", @"Use depth 8 with ICO output.");
   id requested = input[@"sizes"];
   NSArray<NSNumber *> *sizes = mac ? @[@16,@32,@128,@256,@512,@32,@64,@256,@512,@1024] : @[@16,@32,@48,@64,@128,@256];
   if (requested && requested != NSNull.null) {
@@ -852,9 +889,11 @@ static NSDictionary *Icon(CGImageRef image, NSDictionary *input, ShatterError er
       return ShatterFail(error, @"usage", @"Choose distinct icon sizes.");
     }
     sizes = [requested sortedArrayUsingSelector:@selector(compare:)];
-    NSData *data = SizedICO(image, sizes, error);
+  }
+  if (indexed || (requested && requested != NSNull.null)) {
+    NSData *data = SizedICO(image, sizes, indexed, error);
     if (!data || !ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
-    return @{@"out":out, @"changed":@YES, @"sizes":sizes, @"bytes":@(data.length)};
+    return @{@"out":out, @"changed":@YES, @"sizes":sizes, @"bytes":@(data.length), @"depth":indexed ? @8 : @32};
   }
   NSMutableData *data = [NSMutableData data];
   CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, mac ? CFSTR("com.apple.icns") : CFSTR("com.microsoft.ico"), sizes.count, NULL);

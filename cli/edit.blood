@@ -87,6 +87,10 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
                 request = shatter.put(request, "quality", std.json.encode(quality / 100.0))
             }
+            "--png-colors" | "--png-level" | "--png-filter" | "--jpeg-chroma" | "--bmp-depth" => {
+                request = picture_option(request, args[i], value)
+                if !shatter.text(request, "code").is_empty() { return request }
+            }
             "--edit" => {
                 let doc = object_input(value)
                 if !shatter.parse_json(doc).is_object() { return usage("Give --edit a JSON document or a readable file.") }

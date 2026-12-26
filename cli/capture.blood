@@ -57,6 +57,10 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if quality > 100 { return usage("Give a quality from 0 to 100.") }
                 input = shatter.put(input, "quality", std.json.encode(quality.to_f64() / 100.0))
             }
+            "--png-colors" | "--png-level" | "--png-filter" | "--jpeg-chroma" | "--bmp-depth" if op == "image.convert" => {
+                input = picture_option(input, option, value)
+                if !shatter.text(input, "code").is_empty() { return input }
+            }
             _ => return usage("Unknown $op option $option."),
         }
         i += 1

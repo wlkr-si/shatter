@@ -21,7 +21,7 @@ priv fn movie_output_format(format: str) -> bool {
 
 priv fn picture_encoding(base: str, source: str) -> str needs { std.sys.Fs, std.sys.Env } {
     let input = base.clone()
-    for key in ["lossless", "max_bytes", "optimize_png"] {
+    for key in ["lossless", "max_bytes", "optimize_png", "png_colors", "png_level", "png_filter", "dither", "jpeg_chroma", "bmp_depth", "jpeg_above_bytes"] {
         let option = shatter.field(source, key)
         if !option.is_null() { input = shatter.put(input, key, option.encode()) }
     }

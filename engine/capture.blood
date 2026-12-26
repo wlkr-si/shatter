@@ -10,6 +10,7 @@ pub fn picture(input: str) -> str needs { World } {
         if !shatter.text(request, "error").is_empty() { return request }
     }
     let op = shatter.text(request, "ask")
+    if !shatter.field(request, "jpeg_above_bytes").is_null() { return shatter.refuse("usage", "Use save with a JPEG threshold to choose the file extension.") }
     let out = shatter.text(request, "out")
     if op.starts_with("clipboard.") && !shatter.field(request, "pasteboard").is_null() && shatter.text(request, "pasteboard").trim().is_empty() {
         return shatter.refuse("usage", "Give a private pasteboard name or omit it.")

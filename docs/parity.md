@@ -411,7 +411,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | DirectML | Windows | A Windows acceleration API. |
 | ICO export | Ran | `icon FILE --out icon.ico`. |
 | Pick ICO resolutions | Ran | `icon FILE --sizes 1,24,48,73,256 --out icon.ico` wrote five PNG frames with exactly those dimensions. The Workflows form exposes Sizes. |
-| 8-bit palette ICO | Gap | ICO frames use full color and alpha. |
+| 8-bit palette ICO | Ran | `icon FILE --out FILE.ico --depth 8 --sizes 16,48,256` produced three 8-bit DIB frames checked by Python. |
 | Order inputs | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
 | Pixel spacing | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
 | Wrap into rows | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
@@ -1017,7 +1017,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
 | WebP quality 75 | Ran | `image convert FILE --quality 75 --out act.webp` returned WebP and 22,806 bytes. |
-| Palette-quantized PNG | Gap | The PNG optimizer preserves pixels. It does not expose a lossy palette selector. |
+| Palette-quantized PNG | Ran | `image convert FILE --out FILE.png --png-colors 32 --dither` wrote an indexed PNG with 32 PLTE entries. Dither changed the indexed pixels. |
 | Lossless PNG optimization | Ran | `image convert FILE --optimize-png --out act.png` gave 55,784 bytes and no changed pixels. |
 | JPEG at 90 | Ran | `image convert FILE --quality 90 --out act90.jpg` and quality 85 returned 114,156 and 109,744 bytes. External engines and exact chroma settings are separate. |
 | JPEG at 85 | Ran | `image convert FILE --quality 90 --out act90.jpg` and quality 85 returned 114,156 and 109,744 bytes. External engines and exact chroma settings are separate. |
@@ -1225,11 +1225,11 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Random watermark | Gap | None is a dedicated parameter in the effect catalog. |
 | Multicolor border | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Selective color palette | Ran | `effects apply FILE --effects '[{"kind":"palette","colors":5}]' --out OUT.png` produced five colors. Two and sixteen colors also matched the requested count, with alpha preserved. |
-| JPEG chroma subsampling | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
-| PNG compression level | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
-| PNG filter picker | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
-| BMP bit depth | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
-| Auto-switch PNG to JPEG | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
+| JPEG chroma subsampling | Ran | `image convert FILE --out FILE.jpg --jpeg-chroma 4:4:4|4:2:2|4:2:0` with installed ffmpeg yielded yuvj444p, yuvj422p and yuvj420p in ffprobe. |
+| PNG compression level | Ran | `image convert FILE --out FILE.png --png-filter none --png-level 0|9` produced different sizes and identical decoded RGBA. |
+| PNG filter picker | Ran | `image convert FILE --out FILE.png --png-filter FILTER` produced PNG scanline filters 0 through 4 as requested. Decoded RGBA matched across all five. |
+| BMP bit depth | Ran | `image convert FILE --out FILE.bmp --bmp-depth BITS` produced BMP headers at 1, 4, 8, 16, 24 and 32 bits in file. |
+| Auto-switch PNG to JPEG | Ran | `save ID --jpeg-above-kb 1` saved JPEG and `--jpeg-above-kb 1024` saved PNG for the same capture. file confirmed both. |
 | GIF quantizer control | Ran | Movie GIF export and generated GIF recording accept `--palette adaptive` for sampled median cut or `gray` for grayscale with `--colors 2..256`. No still GIF encoder controls claimed. |
 | Column widths | Gap | The CLI supports search, tagging and capture details. |
 | Dedicated favorite button | Gap | The CLI supports search, tagging and capture details. |

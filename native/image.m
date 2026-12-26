@@ -5,6 +5,8 @@
 #import <zlib.h>
 #import <copyfile.h>
 #import <fcntl.h>
+#import <limits.h>
+#import <signal.h>
 #import <libkern/OSByteOrder.h>
 #import <sys/stat.h>
 #import <unistd.h>
@@ -23,7 +25,7 @@ static NSString *Format(NSString *extension) {
 
 static NSDictionary *PictureTypes(void) {
   return @{@"png": UTTypePNG.identifier, @"jpeg": UTTypeJPEG.identifier, @"heic": UTTypeHEIC.identifier,
-           @"tiff": UTTypeTIFF.identifier, @"gif": UTTypeGIF.identifier, @"webp": UTTypeWebP.identifier,
+           @"bmp": UTTypeBMP.identifier, @"tiff": UTTypeTIFF.identifier, @"gif": UTTypeGIF.identifier, @"webp": UTTypeWebP.identifier,
            @"avif": @"public.avif", @"apng": UTTypePNG.identifier};
 }
 
@@ -36,7 +38,13 @@ static NSArray *Writers(void) {
 
 static BOOL CanWrite(NSString *format) {
   NSString *type = PictureTypes()[format];
-  return type && ([format isEqual:@"webp"] || [Writers() containsObject:type]);
+  return type && ([@[@"bmp", @"webp"] containsObject:format] || [Writers() containsObject:type]);
+}
+
+static BOOL IntegerOption(id value, NSInteger low, NSInteger high) {
+  if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return NO;
+  double n = [value doubleValue];
+  return isfinite(n) && n >= low && n <= high && n == floor(n);
 }
 
 NSDictionary *ShatterPictureOptions(NSDictionary *input, BOOL thumb, ShatterError error) {
@@ -68,8 +76,44 @@ NSDictionary *ShatterPictureOptions(NSDictionary *input, BOOL thumb, ShatterErro
   if (lossless.boolValue && ![format isEqual:@"webp"])
     return ShatterFail(error, @"usage", @"Use lossless with WebP.");
   BOOL keep = [input[@"profile"] isEqual:@"source"] || [input[@"preserve"] boolValue];
-  return @{@"path": out, @"format": format, @"quality": @(quality), @"max": @(limit),
-           @"keep": @(keep), @"lossless": lossless, @"optimize_png": optimize, @"max_bytes": budget ?: @0};
+  NSMutableDictionary *options = [@{@"path": out, @"format": format, @"quality": @(quality), @"max": @(limit),
+      @"keep": @(keep), @"lossless": lossless, @"optimize_png": optimize, @"max_bytes": budget ?: @0} mutableCopy];
+  NSDictionary *limits = @{@"png_colors": @[@2, @256], @"png_level": @[@0, @9], @"jpeg_above_bytes": @[@1, @2147483647]};
+  for (NSString *key in limits) {
+    id value = input[key];
+    if (!value) continue;
+    if (![format isEqual:@"png"] || !IntegerOption(value, [limits[key][0] integerValue], [limits[key][1] integerValue]))
+      return ShatterFail(error, @"usage", @"PNG options take 2–256 colors, compression level 0–9 and a positive JPEG threshold in bytes.");
+    options[key] = value;
+  }
+  id filter = input[@"png_filter"];
+  if (filter) {
+    NSArray *filters = @[@"none", @"sub", @"up", @"average", @"paeth"];
+    NSUInteger choice = [filters indexOfObject:filter];
+    if (![format isEqual:@"png"] || choice == NSNotFound)
+      return ShatterFail(error, @"usage", @"Choose a PNG filter of none, sub, up, average or paeth.");
+    options[@"png_filter"] = filter;
+    options[@"filter_id"] = @(choice);
+  }
+  id dither = input[@"dither"];
+  if (dither) {
+    if (!options[@"png_colors"] || CFGetTypeID((__bridge CFTypeRef)dither) != CFBooleanGetTypeID())
+      return ShatterFail(error, @"usage", @"Use true or false for dither with a PNG palette.");
+    options[@"dither"] = dither;
+  }
+  id chroma = input[@"jpeg_chroma"];
+  if (chroma) {
+    if ((!options[@"jpeg_above_bytes"] && ![format isEqual:@"jpeg"]) || ![@[@"4:4:4", @"4:2:2", @"4:2:0"] containsObject:chroma])
+      return ShatterFail(error, @"usage", @"Choose JPEG chroma 4:4:4, 4:2:2 or 4:2:0.");
+    options[@"jpeg_chroma"] = chroma;
+  }
+  id depth = input[@"bmp_depth"];
+  if (depth) {
+    if (![format isEqual:@"bmp"] || !IntegerOption(depth, 1, 32) || ![@[@1, @4, @8, @16, @24, @32] containsObject:depth])
+      return ShatterFail(error, @"usage", @"Choose a BMP depth of 1, 4, 8, 16, 24 or 32.");
+    options[@"bmp_depth"] = depth;
+  }
+  return options;
 }
 
 static CGImageSourceRef OpenPicture(NSString *path, ShatterError error) {
@@ -212,7 +256,330 @@ static NSData *ImageIOStill(CGImageRef image, NSString *type, NSDictionary *opti
   return ok ? data : nil;
 }
 
-static NSData *RecompressPNG(NSData *data, CGImageRef image) {
+typedef struct {
+  uint64_t sum[4];
+  uint32_t count;
+  uint16_t bin;
+  uint8_t rgba[4];
+} PaletteColor;
+
+typedef struct {
+  size_t first, count;
+  unsigned axis, range;
+} PaletteBox;
+
+static size_t ColorBin(const uint8_t *p) {
+  return ((p[0] >> 4) << 11) | ((p[1] >> 4) << 7) | ((p[2] >> 4) << 3) | (p[3] >> 5);
+}
+
+static PaletteBox DescribeBox(PaletteColor *colors, size_t first, size_t count) {
+  PaletteBox box = {first, count, 0, 0};
+  for (unsigned c = 0; c < 4; c++) {
+    unsigned low = 255, high = 0;
+    for (size_t i = first; i < first + count; i++) {
+      low = MIN(low, colors[i].rgba[c]);
+      high = MAX(high, colors[i].rgba[c]);
+    }
+    if (high - low > box.range) {
+      box.axis = c;
+      box.range = high - low;
+    }
+  }
+  return box;
+}
+
+static int CompareColor(void *context, const void *left, const void *right) {
+  unsigned axis = *(unsigned *)context;
+  const PaletteColor *a = left, *b = right;
+  int difference = (int)a->rgba[axis] - b->rgba[axis];
+  return difference ? difference : (int)a->bin - b->bin;
+}
+
+static unsigned ClosestColor(const uint8_t *pixel, const uint8_t (*colors)[4], unsigned count) {
+  unsigned distance = UINT_MAX, best = 0;
+  for (unsigned i = 0; i < count; i++) {
+    unsigned next = 0;
+    for (unsigned c = 0; c < 4; c++) {
+      int delta = (int)pixel[c] - colors[i][c];
+      next += delta * delta * (c == 3 ? 2 : 1);
+    }
+    if (next < distance) { best = i; distance = next; }
+  }
+  return best;
+}
+
+NSData *ShatterIndexedPixels(CGImageRef image, unsigned limit, BOOL dither,
+                              NSMutableData *palette, ShatterError error) {
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image), count = w * h;
+  if (count > 67108864) return ShatterFail(error, @"refused", @"Choose a palette picture up to 64 megapixels.");
+  NSMutableData *pixels = [NSMutableData dataWithLength:count * 4];
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(pixels.mutableBytes, w, h, 8, w * 4, space,
+      kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+  CGColorSpaceRelease(space);
+  if (!ctx) return ShatterFail(error, @"failed", @"Could not prepare the palette picture.");
+  CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+  CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
+  CGContextRelease(ctx);
+  uint8_t (*rgba)[4] = pixels.mutableBytes;
+  NSMutableData *indexes = [NSMutableData dataWithLength:count];
+  uint8_t *indices = indexes.mutableBytes;
+  uint32_t keys[1024] = {0};
+  uint16_t slots[1024] = {0};
+  uint8_t colors[256][4];
+  unsigned used = 0;
+  BOOL exact = YES;
+  for (size_t i = 0; i < count; i++) {
+    uint8_t *pixel = rgba[i];
+    unsigned alpha = pixel[3];
+    if (alpha && alpha < 255)
+      for (unsigned c = 0; c < 3; c++) pixel[c] = MIN(255, (pixel[c] * 255 + alpha / 2) / alpha);
+    if (!exact) continue;
+    uint32_t key;
+    memcpy(&key, pixel, sizeof key);
+    unsigned slot = (key * 2654435761U) >> 22;
+    while (slots[slot] && keys[slot] != key) slot = (slot + 1) & 1023;
+    if (!slots[slot]) {
+      if (used == limit) { exact = NO; continue; }
+      keys[slot] = key;
+      memcpy(colors[used], pixel, 4);
+      slots[slot] = ++used;
+    }
+    indices[i] = slots[slot] - 1;
+  }
+  if (!exact) {
+    const size_t bins = 32768;
+    NSMutableData *histogram = [NSMutableData dataWithLength:bins * sizeof(PaletteColor)];
+    PaletteColor *entries = histogram.mutableBytes;
+    for (size_t i = 0; i < count; i++) {
+      PaletteColor *entry = &entries[ColorBin(rgba[i])];
+      entry->count++;
+      for (unsigned c = 0; c < 4; c++) entry->sum[c] += rgba[i][c];
+    }
+    size_t active = 0;
+    for (size_t i = 0; i < bins; i++) {
+      if (!entries[i].count) continue;
+      entries[i].bin = i;
+      for (unsigned c = 0; c < 4; c++) entries[i].rgba[c] = entries[i].sum[c] / entries[i].count;
+      entries[active++] = entries[i];
+    }
+    PaletteBox boxes[256] = {DescribeBox(entries, 0, active)};
+    used = 1;
+    while (used < limit) {
+      unsigned largest = 0, range = 0;
+      for (unsigned i = 0; i < used; i++) {
+        if (boxes[i].count > 1 && boxes[i].range > range) { largest = i; range = boxes[i].range; }
+      }
+      if (!range) break;
+      PaletteBox box = boxes[largest];
+      PaletteColor *begin = entries + box.first;
+      qsort_r(begin, box.count, sizeof *begin, &box.axis, CompareColor);
+      uint64_t total = 0, before = begin[0].count;
+      for (size_t i = 0; i < box.count; i++) total += begin[i].count;
+      size_t split = 1;
+      while (split + 1 < box.count && before < total / 2) before += begin[split++].count;
+      boxes[largest] = DescribeBox(entries, box.first, split);
+      boxes[used++] = DescribeBox(entries, box.first + split, box.count - split);
+    }
+    for (unsigned i = 0; i < used; i++) {
+      PaletteBox box = boxes[i];
+      uint64_t weight = 0, totals[4] = {0};
+      for (size_t j = box.first; j < box.first + box.count; j++) {
+        weight += entries[j].count;
+        for (unsigned c = 0; c < 4; c++) totals[c] += entries[j].sum[c];
+      }
+      for (unsigned c = 0; c < 4; c++) colors[i][c] = (totals[c] + weight / 2) / weight;
+    }
+    uint16_t lookup[32768] = {0};
+    const int bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    for (size_t i = 0; i < count; i++) {
+      uint8_t p[4];
+      memcpy(p, rgba[i], 4);
+      if (dither && p[3]) {
+        int shift = (bayer[(i / w % 4) * 4 + i % w % 4] * 2 - 15) * 2;
+        for (unsigned c = 0; c < 3; c++) p[c] = MIN(255, MAX(0, (int)p[c] + shift));
+      }
+      size_t bin = ColorBin(p);
+      if (!lookup[bin]) {
+        uint8_t center[4] = { (p[0] & 240) + 8, (p[1] & 240) + 8, (p[2] & 240) + 8, (p[3] & 224) + 16 };
+        lookup[bin] = ClosestColor(center, colors, used) + 1;
+      }
+      indices[i] = lookup[bin] - 1;
+    }
+  }
+  [palette appendBytes:colors length:used * 4];
+  return indexes;
+}
+
+static void AppendChunk(NSMutableData *data, const char *type, NSData *payload);
+
+static unsigned PNGPredict(unsigned a, unsigned b, unsigned c, unsigned filter) {
+  switch (filter) {
+    case 1: return a;
+    case 2: return b;
+    case 3: return (a + b) / 2;
+    case 4: {
+      int p = (int)a + (int)b - (int)c;
+      int pa = abs(p - (int)a), pb = abs(p - (int)b), pc = abs(p - (int)c);
+      return pa <= pb && pa <= pc ? a : (pb <= pc ? b : c);
+    }
+    default: return 0;
+  }
+}
+
+static NSData *PalettePNG(CGImageRef image, NSDictionary *options, ShatterError error) {
+  NSMutableData *palette = [NSMutableData data];
+  unsigned limit = [options[@"png_colors"] unsignedIntValue];
+  NSData *indices = ShatterIndexedPixels(image, limit, [options[@"dither"] boolValue], palette, error);
+  if (!indices) return nil;
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  NSMutableData *raw = [NSMutableData dataWithLength:(w + 1) * h];
+  const uint8_t *pixels = indices.bytes;
+  uint8_t *rows = raw.mutableBytes;
+  unsigned filter = [options[@"filter_id"] unsignedIntValue];
+  for (size_t y = 0; y < h; y++) {
+    uint8_t *row = rows + y * (w + 1);
+    row[0] = filter;
+    for (size_t x = 0; x < w; x++) {
+      size_t i = y * w + x;
+      row[x + 1] = pixels[i] - PNGPredict(x ? pixels[i - 1] : 0, y ? pixels[i - w] : 0,
+                                          x && y ? pixels[i - w - 1] : 0, filter);
+    }
+  }
+  uLongf size = compressBound(raw.length);
+  NSMutableData *compressed = [NSMutableData dataWithLength:size];
+  int level = options[@"png_level"] ? [options[@"png_level"] intValue] : Z_DEFAULT_COMPRESSION;
+  if (compress2(compressed.mutableBytes, &size, raw.bytes, raw.length, level) != Z_OK)
+    return ShatterFail(error, @"failed", @"Could not compress the palette PNG.");
+  compressed.length = size;
+  NSMutableData *png = [NSMutableData dataWithBytes:"\x89PNG\r\n\x1a\n" length:8];
+  uint8_t header[13] = {0};
+  OSWriteBigInt32(header, 0, (uint32_t)w);
+  OSWriteBigInt32(header, 4, (uint32_t)h);
+  header[8] = 8;
+  header[9] = 3;
+  NSMutableData *rgb = [NSMutableData data], *alpha = [NSMutableData data];
+  const uint8_t (*colors)[4] = palette.bytes;
+  BOOL translucent = NO;
+  for (size_t i = 0; i < palette.length / 4; i++) {
+    [rgb appendBytes:colors[i] length:3];
+    [alpha appendBytes:colors[i] + 3 length:1];
+    translucent |= colors[i][3] < 255;
+  }
+  uint8_t intent = 0;
+  AppendChunk(png, "IHDR", [NSData dataWithBytes:header length:sizeof header]);
+  AppendChunk(png, "sRGB", [NSData dataWithBytes:&intent length:1]);
+  AppendChunk(png, "PLTE", rgb);
+  if (translucent) AppendChunk(png, "tRNS", alpha);
+  AppendChunk(png, "IDAT", compressed);
+  AppendChunk(png, "IEND", [NSData data]);
+  return png;
+}
+
+static NSData *Bitmap(CGImageRef image, unsigned depth, ShatterError error) {
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image), stride = ((w * depth + 31) / 32) * 4;
+  unsigned capacity = depth <= 8 ? 1U << depth : 0;
+  size_t offset = 54 + capacity * 4;
+  NSMutableData *data = [NSMutableData dataWithLength:offset + stride * h];
+  uint8_t *header = data.mutableBytes;
+  header[0] = 'B';
+  header[1] = 'M';
+  OSWriteLittleInt32(header, 2, (uint32_t)data.length);
+  OSWriteLittleInt32(header, 10, (uint32_t)offset);
+  OSWriteLittleInt32(header, 14, 40);
+  OSWriteLittleInt32(header, 18, (uint32_t)w);
+  OSWriteLittleInt32(header, 22, (uint32_t)h);
+  OSWriteLittleInt16(header, 26, 1);
+  OSWriteLittleInt16(header, 28, depth);
+  OSWriteLittleInt32(header, 34, (uint32_t)(stride * h));
+  OSWriteLittleInt32(header, 46, capacity);
+  if (capacity) {
+    NSMutableData *palette = [NSMutableData data];
+    NSData *indexed = ShatterIndexedPixels(image, capacity, NO, palette, error);
+    if (!indexed) return nil;
+    const uint8_t (*colors)[4] = palette.bytes;
+    for (size_t i = 0; i < palette.length / 4; i++) {
+      uint8_t *out = header + 54 + i * 4;
+      out[0] = colors[i][2]; out[1] = colors[i][1]; out[2] = colors[i][0];
+    }
+    const uint8_t *pixels = indexed.bytes;
+    for (size_t y = 0; y < h; y++) {
+      uint8_t *row = header + offset + (h - 1 - y) * stride;
+      for (size_t x = 0; x < w; x++) row[x * depth / 8] |= pixels[y * w + x] << (8 - depth - x * depth % 8);
+    }
+    return data;
+  }
+  NSMutableData *rgba = [NSMutableData dataWithLength:w * h * 4];
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(rgba.mutableBytes, w, h, 8, w * 4, space,
+      kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+  CGColorSpaceRelease(space);
+  if (!ctx) return ShatterFail(error, @"failed", @"Could not prepare the bitmap.");
+  CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
+  CGContextRelease(ctx);
+  const uint8_t (*pixels)[4] = rgba.bytes;
+  for (size_t y = 0; y < h; y++) {
+    uint8_t *row = header + offset + (h - 1 - y) * stride;
+    for (size_t x = 0; x < w; x++) {
+      const uint8_t *p = pixels[y * w + x];
+      uint8_t *out = row + x * (depth / 8);
+      if (depth == 16) {
+        OSWriteLittleInt16(out, 0, ((p[0] >> 3) << 10) | ((p[1] >> 3) << 5) | (p[2] >> 3));
+      } else {
+        out[0] = p[2]; out[1] = p[1]; out[2] = p[0];
+      }
+    }
+  }
+  return data;
+}
+
+static NSData *SampledJPEG(CGImageRef image, double quality, NSDictionary *options, ShatterError error) {
+  NSArray *dirs = @[@"/opt/homebrew/bin", @"/usr/local/bin", @"/opt/local/bin", @"/usr/bin"];
+  NSString *program = nil;
+  NSFileManager *files = NSFileManager.defaultManager;
+  for (NSString *dir in dirs) {
+    NSString *path = [dir stringByAppendingPathComponent:@"ffmpeg"];
+    if ([files isExecutableFileAtPath:path]) { program = path; break; }
+  }
+  if (!program) return ShatterFail(error, @"not-found", @"JPEG chroma selection needs an installed ffmpeg.");
+  NSData *png = ImageIOStill(image, UTTypePNG.identifier, nil);
+  if (!png) return ShatterFail(error, @"failed", @"Could not prepare pixels for ffmpeg.");
+  NSString *template = [NSTemporaryDirectory() stringByAppendingPathComponent:@"shatter-jpeg.XXXXXX"];
+  char *folder = strdup(template.fileSystemRepresentation);
+  if (!folder) return ShatterFail(error, @"failed", @"Could not prepare a JPEG work folder.");
+  NSString *dir = mkdtemp(folder) ? [files stringWithFileSystemRepresentation:folder length:strlen(folder)] : nil;
+  free(folder);
+  if (!dir) return ShatterFail(error, @"failed", @"Could not prepare a JPEG work folder.");
+  @try {
+    NSString *inPath = [dir stringByAppendingPathComponent:@"input.png"];
+    NSString *outPath = [dir stringByAppendingPathComponent:@"output.jpg"];
+    if (!ShatterWriteImage(png, inPath, NSDataWritingWithoutOverwriting, error)) return nil;
+    NSString *sampling = [options[@"jpeg_chroma"] stringByReplacingOccurrencesOfString:@":" withString:@""];
+    int scale = 2 + lround((1.0 - quality) * 29);
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:program];
+    task.arguments = @[@"-nostdin", @"-v", @"error", @"-n", @"-threads", @"1", @"-filter_threads", @"1",
+                       @"-i", inPath, @"-map_metadata", @"-1", @"-frames:v", @"1", @"-c:v", @"mjpeg",
+                       @"-threads", @"1", @"-pix_fmt", [NSString stringWithFormat:@"yuvj%@p", sampling],
+                       @"-q:v", [NSString stringWithFormat:@"%d", scale], @"-update", @"1", outPath];
+    task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+    task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    task.terminationHandler = ^(NSTask *finished) { dispatch_semaphore_signal(done); };
+    if (![task launchAndReturnError:nil]) return ShatterFail(error, @"failed", @"Could not start ffmpeg.");
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC))) {
+      if (task.running) kill(task.processIdentifier, SIGKILL);
+      [task waitUntilExit];
+      return ShatterFail(error, @"timeout", @"ffmpeg exceeded the JPEG encoding time limit.");
+    }
+    NSData *jpeg = task.terminationStatus == 0 ? [NSData dataWithContentsOfFile:outPath] : nil;
+    return jpeg.length ? jpeg : ShatterFail(error, @"failed", @"ffmpeg could not write the requested JPEG chroma.");
+  } @finally {
+    [files removeItemAtPath:dir error:nil];
+  }
+}
+
+static NSData *RecompressPNG(NSData *data, CGImageRef image, int level, BOOL smallerOnly) {
   const uint8_t *png = data.bytes;
   NSUInteger start = 0, end = 0;
   NSMutableData *stream = [NSMutableData data];
@@ -235,8 +602,8 @@ static NSData *RecompressPNG(NSData *data, CGImageRef image) {
   if (uncompress(raw.mutableBytes, &rawSize, stream.bytes, stream.length) != Z_OK) return data;
   uLongf compressedSize = compressBound(rawSize);
   NSMutableData *compressed = [NSMutableData dataWithLength:compressedSize];
-  if (compress2(compressed.mutableBytes, &compressedSize, raw.bytes, rawSize, Z_BEST_COMPRESSION) != Z_OK ||
-      compressedSize + 12 >= end - start) return data;
+  if (compress2(compressed.mutableBytes, &compressedSize, raw.bytes, rawSize, level) != Z_OK ||
+      (smallerOnly && compressedSize + 12 >= end - start)) return data;
   uint32_t length = CFSwapInt32HostToBig((uint32_t)compressedSize);
   uLong checksum = crc32(0, (const Bytef *)"IDAT", 4);
   uint32_t crc = CFSwapInt32HostToBig((uint32_t)crc32(checksum, compressed.bytes, (uInt)compressedSize));
@@ -249,20 +616,30 @@ static NSData *RecompressPNG(NSData *data, CGImageRef image) {
   return result;
 }
 
-static NSData *EncodePicture(CGImageRef image, NSString *format, double quality, BOOL lossless,
-                             BOOL keep, BOOL optimize, ShatterError error) {
+static NSData *EncodePicture(CGImageRef image, NSDictionary *settings, double quality, ShatterError error) {
+  NSString *format = settings[@"format"];
   NSString *type = PictureTypes()[format];
+  BOOL lossless = [settings[@"lossless"] boolValue], keep = [settings[@"keep"] boolValue];
   if ([format isEqual:@"webp"] && (lossless || ![Writers() containsObject:type]))
     return WebPStill(image, quality, lossless, keep, error);
+  if ([format isEqual:@"bmp"]) return Bitmap(image, settings[@"bmp_depth"] ? [settings[@"bmp_depth"] unsignedIntValue] : 24, error);
+  if ([format isEqual:@"jpeg"] && settings[@"jpeg_chroma"]) return SampledJPEG(image, quality, settings, error);
+  if ([format isEqual:@"png"] && settings[@"png_colors"]) return PalettePNG(image, settings, error);
   NSDictionary *options = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(quality)};
   if ([format isEqual:@"tiff"]) {
     options = @{(__bridge NSString *)kCGImagePropertyTIFFDictionary:
                     @{(__bridge NSString *)kCGImagePropertyTIFFCompression: @5}};
   }
+  const long filters[] = {IMAGEIO_PNG_FILTER_NONE, IMAGEIO_PNG_FILTER_SUB, IMAGEIO_PNG_FILTER_UP,
+                          IMAGEIO_PNG_FILTER_AVG, IMAGEIO_PNG_FILTER_PAETH};
+  if (settings[@"filter_id"]) {
+    NSNumber *filter = @(filters[[settings[@"filter_id"] unsignedIntValue]]);
+    options = @{(__bridge NSString *)kCGImagePropertyPNGDictionary:
+                    @{(__bridge NSString *)kCGImagePropertyPNGCompressionFilter: filter}};
+  }
   NSData *best = ImageIOStill(image, type, options);
-  if (optimize && [format isEqual:@"png"]) {
-    const long filters[] = {IMAGEIO_PNG_FILTER_NONE, IMAGEIO_PNG_FILTER_SUB, IMAGEIO_PNG_FILTER_UP,
-                            IMAGEIO_PNG_FILTER_AVG, IMAGEIO_PNG_FILTER_PAETH};
+  BOOL optimize = [format isEqual:@"png"] && [settings[@"optimize_png"] boolValue];
+  if (optimize && !settings[@"filter_id"]) {
     for (size_t i = 0; i < sizeof filters / sizeof *filters; i++) {
       @autoreleasepool {
         NSDictionary *png = @{(__bridge NSString *)kCGImagePropertyPNGCompressionFilter: @(filters[i])};
@@ -270,8 +647,9 @@ static NSData *EncodePicture(CGImageRef image, NSString *format, double quality,
         if (next && (!best || next.length < best.length)) best = next;
       }
     }
-    if (best) best = RecompressPNG(best, image);
   }
+  if (best && settings[@"png_level"]) best = RecompressPNG(best, image, [settings[@"png_level"] intValue], NO);
+  else if (best && optimize) best = RecompressPNG(best, image, Z_BEST_COMPRESSION, YES);
   return best ?: ShatterFail(error, @"failed", @"ImageIO could not encode this picture.");
 }
 
@@ -281,10 +659,9 @@ static NSData *AtSize(CGImageRef image, size_t side, NSDictionary *options, doub
   BOOL keep = [options[@"keep"] boolValue];
   NSString *format = options[@"format"];
   CGImageRef pixels = Normalize(image, MAX(1, lround(w * scale)), MAX(1, lround(h * scale)),
-                                [format isEqual:@"jpeg"], keep, error);
+                                [@[@"jpeg", @"bmp"] containsObject:format], keep, error);
   if (!pixels) return nil;
-  NSData *data = EncodePicture(pixels, format, quality, [options[@"lossless"] boolValue],
-                               keep, [options[@"optimize_png"] boolValue], error);
+  NSData *data = EncodePicture(pixels, options, quality, error);
   CGImageRelease(pixels);
   return data;
 }
@@ -294,7 +671,10 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   size_t longest = MAX(w, h), side = longest;
   NSString *format = options[@"format"];
-  BOOL lossless = [options[@"lossless"] boolValue] || [@[@"png", @"tiff"] containsObject:format];
+  CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
+  BOOL opaque = alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNoneSkipLast;
+  BOOL lossless = [options[@"lossless"] boolValue] || ([format isEqual:@"png"] && !options[@"png_colors"]) || [format isEqual:@"tiff"] ||
+      ([format isEqual:@"bmp"] && opaque && (!options[@"bmp_depth"] || [options[@"bmp_depth"] intValue] >= 24));
   BOOL qualityControl = !lossless && [@[@"jpeg", @"heic", @"avif", @"webp"] containsObject:format];
   if ([format isEqual:@"webp"] && side > WEBP_MAX_DIMENSION)
     return ShatterFail(error, @"refused", @"Choose a WebP picture up to 16383 pixels per side.");
@@ -302,6 +682,14 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   double quality = [options[@"quality"] doubleValue], chosen = quality;
   NSData *bytes = AtSize(image, side, options, quality, error);
   if (!bytes) return nil;
+  NSUInteger threshold = [options[@"jpeg_above_bytes"] unsignedIntegerValue];
+  if (threshold && bytes.length > threshold) {
+    NSMutableDictionary *fallback = [options mutableCopy];
+    fallback[@"format"] = @"jpeg";
+    for (NSString *key in @[@"png_colors", @"png_level", @"png_filter", @"filter_id", @"dither", @"jpeg_above_bytes"])
+      [fallback removeObjectForKey:key];
+    return WritePixels(image, input, fallback, error);
+  }
   if (budget && bytes.length > budget) {
     NSUInteger minimumSide = [@[@"heic", @"avif"] containsObject:format] ? MIN(longest, 16) : 1;
     double lowest = qualityControl ? 0 : quality;
@@ -354,6 +742,8 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
                                     @"bytes": @(bytes.length), @"lossless": lossless ? @YES : @NO} mutableCopy];
   if (qualityControl) result[@"quality"] = @(chosen * 100);
   if ([format isEqual:@"png"]) result[@"optimize_png"] = options[@"optimize_png"];
+  for (NSString *key in @[@"png_colors", @"png_level", @"png_filter", @"dither", @"jpeg_chroma", @"bmp_depth"])
+    if (options[key]) result[key] = options[key];
   if (budget) result[@"max_bytes"] = @(budget);
   return result;
 }
@@ -655,7 +1045,7 @@ static NSDictionary *Copy(NSDictionary *input, ShatterError error) {
     if (!pixels) return nil;
     CGImageRef clean = Normalize(pixels, CGImageGetWidth(pixels), CGImageGetHeight(pixels), NO, NO, error);
     if (clean) {
-      data = EncodePicture(clean, @"png", 1, NO, NO, NO, error);
+      data = EncodePicture(clean, @{@"format": @"png"}, 1, error);
       CGImageRelease(clean);
     }
     CGImageRelease(pixels);
@@ -975,7 +1365,7 @@ void ShatterOpenImage(void) {
   });
   ShatterRegister(@"image.formats", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSMutableArray *formats = [NSMutableArray array];
-    for (NSString *format in @[@"png", @"jpeg", @"heic", @"tiff", @"gif", @"avif", @"webp", @"apng"]) {
+    for (NSString *format in @[@"png", @"jpeg", @"heic", @"tiff", @"gif", @"avif", @"webp", @"apng", @"bmp"]) {
       if (CanWrite(format)) [formats addObject:format];
     }
     return @{@"formats": formats};

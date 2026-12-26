@@ -15,6 +15,7 @@ pub struct FilmSpan { pub from: f64, pub to: f64, pub at: f64, pub rate: f64 }
 @derive(std.Json)
 pub struct FilmPlan {
     pub spans: Vec<FilmSpan> = []
+    @std.Json(omit_empty: true) pub overlays: Map<str, str> = Map.new()
     pub duration: f64 = 0.0
     pub width: u64 = 4096
     pub volume: f64 = 1.0
@@ -53,16 +54,24 @@ priv fn film_number(m: Map<str, std.json.Value>, key: str, fallback: f64) -> f64
     fallback
 }
 
-priv fn film_fields(m: Map<str, std.json.Value>, source: FilmSource) fails { EditError } {
+priv fn film_fields(m: Map<str, std.json.Value>, source: FilmSource, mut overlays: EditDocument) fails { EditError } {
     let kind = mark_text(m, "kind")
+    let painted = false
     let fields = match kind {
         "trim" | "cut" => "from to",
         "speed" => "from to rate",
         "zoom" => "from to x y zoom",
         "redact" => "from to x y w h color",
         "pixelate" => "from to x y w h size",
-        "text" => "from to x y size color text fill bold italic font align w shadow",
-        "arrow" => "from to x y x2 y2 color width heads shadow",
+        "text" | "arrow" | "line" | "step" | "callout" | "triangle" | "polygon" | "star" | "freeform" | "rect" | "ellipse" | "pen" | "emoji" | "cursor" => {
+            if m.contains("note") { fail EditError { message: "Video marks do not have a note below the picture." } }
+            painted = true
+            let drawing = m.clone()
+            let _ = drawing.remove("from")
+            let _ = drawing.remove("to")
+            overlays.marks.push(drawing)
+            "from to"
+        }
         "pointer" => "size smooth",
         "crop" => "x y w h",
         "backdrop" => "style color colors pad radius shadow",
@@ -72,6 +81,7 @@ priv fn film_fields(m: Map<str, std.json.Value>, source: FilmSource) fails { Edi
     }
     let allowed = "id kind $fields".split(" ")
     for key in m.keys_view() {
+        if painted && key != "from" && key != "to" { continue }
         if !allowed.contains(key) { fail EditError { message: "Unknown $kind field $key." } }
         let v = m.get(key) ?? std.json.Value.Null
         let n = v.as_f64() ?? -1.0
@@ -95,8 +105,6 @@ priv fn film_fields(m: Map<str, std.json.Value>, source: FilmSource) fails { Edi
         "trim" | "cut" => "from to",
         "zoom" => "from to x y zoom",
         "redact" | "pixelate" | "crop" => "x y w h",
-        "text" => "x y text",
-        "arrow" => "x y x2 y2",
         "audio" => "volume",
         "size" => "width",
         "backdrop" => "style",
@@ -176,13 +184,14 @@ pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSo
     }
     let plan = FilmPlan {}
     let seen: Set<str> = Set.new()
+    let overlays = EditDocument {}
     for m in mut doc.marks {
-        film_fields(m, source)?
         if !m.contains("id") { m.insert("id", .Str { value:"m${history.next}" }) }
         let id = mark_text(m,"id")
         let n = mark_number(id)?
         history.next = std.num.max(history.next,n+1)
         if !seen.insert(id.clone()) { fail EditError { message: "Duplicate video mark $id." } }
+        film_fields(m, source, mut overlays)?
         let kind = mark_text(m,"kind")
         match kind {
             "audio" => { plan.volume = film_number(m,"volume",1.0) }
@@ -192,6 +201,17 @@ pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSo
             _ => continue,
         }
         if !seen.insert(kind.clone()) { fail EditError { message: "Change the existing $kind with video edit set." } }
+    }
+    if !overlays.marks.is_empty() {
+        let local = EditHistory {}
+        edit_validate(mut overlays, mut local, source.w, source.h)?
+        for m in overlays.marks {
+            if (m.get("hidden") ?? .Null).as_bool() ?? false { continue }
+            let label = if mark_text(m,"kind") == "step" {
+                step_label((m.get("n") ?? .Null).as_u64() ?? 1, mark_text(m,"style"))
+            } else { "" }
+            plan.overlays.insert(mark_text(m,"id"), label)
+        }
     }
     if flag(options,"mute") { plan.volume = 0.0 }
     if !field(options,"width").is_null() {
@@ -212,7 +232,7 @@ pub fn film_gif_clip(plan: FilmPlan, request: str) -> FilmPlan fails { EditError
         fail EditError { message:"Choose start and end times inside the video in seconds." }
     }
     let length = std.num.min<f64>(to, plan.duration)
-    let clipped = FilmPlan { width:plan.width, pointer:plan.pointer, volume:0.0, duration:length-from }
+    let clipped = FilmPlan { overlays:plan.overlays.clone(), width:plan.width, pointer:plan.pointer, volume:0.0, duration:length-from }
     for span in plan.spans {
         let end = span.at + (span.to-span.from)/span.rate
         let a = std.num.max<f64>(from,span.at)

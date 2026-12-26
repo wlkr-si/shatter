@@ -154,12 +154,15 @@ Use `video.edit` with `id`, `action` and an optional `if_revision`. The actions 
 | zoom | `from to x y zoom`, up to 12×. Use `--zooms` to make editable zooms at recorded clicks. |
 | pointer | `size smooth`. Requires a recording made without a baked-in pointer. |
 | redact, pixelate | `x y w h`, optional `from to`. Redact accepts `color`, always opaque. Pixelate accepts `size` of at least 8. |
-| text | `x y text`, optional `from to w size color fill bold italic font align shadow`. |
-| arrow | `x y x2 y2`, optional `from to width heads color shadow`. |
+| text, callout, step | Picture mark fields, including vertical type, gradient colors and step tips, plus optional `from to`. |
+| arrow, line, pen | Picture mark fields, including arrow style, head and bend, plus optional `from to`. |
+| rect, ellipse, triangle, polygon, star, freeform, emoji, cursor | Picture mark fields plus optional `from to`. |
 | crop | `x y w h` in whole pixels. |
 | backdrop | `style` is `gradient` or `solid`. Use picture backdrop `color colors pad radius shadow`. |
 | audio | `volume` 0 to 1. Zero removes sound. |
 | size | `width` caps the output at 16 to 4096 pixels. |
+
+The drawing commands use the picture renderer for both movie posters and frames. Use `video edit ID add star --x 50 --y 60 --w 90 --h 90 --from 0.2 --to 0.8` for a timed star. All drawing marks accept per-mark shadows. Below-picture notes, image stamps, strip cuts and perspective crops belong to still pictures. A video cut removes time.
 
 `video.render` takes a video `id` or absolute `path` and an `out` MP4. It adds the same optional marks and presets to the saved edit for this export only. `demo` adds a backdrop, click zooms and a pointer when available. `pr` mutes, limits width to 960 and plays still stretches at double speed. `idle` can be `speed` or `cut`. Shatter samples picture changes about four times a second, leaving a quarter second at either end of stretches of at least 1.5 seconds. Check the ranges before removing quiet scenes with speech. `max_duration` speeds up the timeline as needed. `max_bytes` budgets the encoder and refuses an oversized result before publication. Alternatively, `bitrate` targets an average video rate of 32000 to 100000000 bits per second. Unedited MP4 recordings keep their encoded tracks on `record export` and `record start --out`. Edited recordings always render the saved changes. `mute`, `width` and `if_revision` also apply to that render only.
 

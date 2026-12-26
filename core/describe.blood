@@ -231,7 +231,7 @@ pub fn commands() -> Vec<Command> {
         entry("record shot PNG", "record.shot", "Picture a recording with controls enabled. Works with generated samples.", true),
         entry("record status", "record.status", "Read elapsed time, state, path and the last capture", false),
         entry("video edit ID show", "video.edit", "Read original dimensions, pointer and click counts, marks, timeline and revision", false),
-        entry("video edit ID add [KIND --field VALUE ... | JSON] [--mark JSON] [--preset demo|pr] [--idle speed|cut] [--zooms] [--if-revision N]", "video.edit", "Add trim, cut, speed, zoom, pointer, backdrop, redact, pixelate, text, arrow, crop, audio or size in original seconds and pixels", true),
+        entry("video edit ID add [KIND --field VALUE ... | JSON] [--mark JSON] [--preset demo|pr] [--idle speed|cut] [--zooms] [--if-revision N]", "video.edit", "Add timed shapes, arrows, lettering, steps, pen, emoji, cursor, redact or pixelate, or edit trim, cut, speed, zoom, pointer, backdrop, crop, audio or size", true),
         entry("video edit ID set MARK_ID (JSON | --field VALUE ...) [--if-revision N]", "video.edit", "Change a video mark, including an automatic zoom", true),
         entry("video edit ID remove MARK_ID [--if-revision N]", "video.edit", "Remove a video mark", true),
         entry("video edit ID undo|redo|reset [--if-revision N]", "video.edit", "Undo, redo or clear a video edit", true),

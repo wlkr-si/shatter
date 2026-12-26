@@ -163,7 +163,16 @@ static CIColor *Color(NSString *hex) {
 @implementation ShatterFilm
 - (BOOL)prepare:(NSDictionary *)plan track:(AVAssetTrack *)track error:(ShatterError)error {
   _context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO, kCIContextWorkingColorSpace:NSNull.null}];
-  _marks = plan[@"marks"];
+  NSMutableArray *marks = [NSMutableArray array];
+  for (NSDictionary *m in plan[@"marks"]) {
+    NSString *label = plan[@"overlays"][m[@"id"]];
+    if (label) {
+      NSMutableDictionary *overlay = [m mutableCopy];
+      overlay[@"label"] = label;
+      [marks addObject:overlay];
+    } else [marks addObject:m];
+  }
+  _marks = marks;
   _events = plan[@"events"];
   CGSize natural = track.naturalSize;
   CGAffineTransform flip = CGAffineTransformMake(1,0,0,-1,0,natural.height);
@@ -288,7 +297,7 @@ static CIColor *Color(NSString *hex) {
       CGFloat blend = f*f*(3-2*f);
       view = CGRectMake(view.origin.x + (target.origin.x-view.origin.x)*blend, view.origin.y + (target.origin.y-view.origin.y)*blend,
                         view.size.width + (target.size.width-view.size.width)*blend, view.size.height + (target.size.height-view.size.height)*blend);
-    } else if ([kind isEqual:@"text"] || [kind isEqual:@"arrow"]) [labels addObject:m];
+    } else if (m[@"label"]) [labels addObject:m];
   }
   if (_cursor) image = [self pointer:t over:image];
   if (![_visible isEqual:labels]) {
@@ -390,10 +399,10 @@ static NSDictionary *Poster(AVAsset *movie, AVAssetTrack *track, NSDictionary *p
 }
 
 static NSArray<NSNumber *> *VisualEdges(NSArray *marks) {
-  NSSet *visual = [NSSet setWithArray:@[@"redact", @"pixelate", @"zoom", @"text", @"arrow"]];
+  NSSet *visual = [NSSet setWithArray:@[@"redact", @"pixelate", @"zoom"]];
   NSMutableSet *edges = [NSMutableSet set];
   for (NSDictionary *mark in marks) {
-    if (![visual containsObject:mark[@"kind"]]) continue;
+    if (!mark[@"label"] && ![visual containsObject:mark[@"kind"]]) continue;
     if (mark[@"from"]) [edges addObject:mark[@"from"]];
     if (mark[@"to"]) [edges addObject:mark[@"to"]];
   }
@@ -463,7 +472,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   if (![writer startWriting]) { *error = writer.error; return nil; }
   [writer startSessionAtSourceTime:kCMTimeZero];
   BOOL ended = NO, silent = !sound;
-  NSArray<NSNumber *> *edges = VisualEdges(plan[@"marks"] ?: @[]);
+  NSArray<NSNumber *> *edges = VisualEdges(film.marks);
   NSUInteger index = 0, edge = 0, count = 0;
   CMTime last = kCMTimeInvalid, end = Stamp(duration);
   double boundary = [spans.firstObject[@"from"] doubleValue];

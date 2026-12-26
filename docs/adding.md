@@ -81,6 +81,8 @@ Send file arguments through `ask(request)` in `cli/main.blood`. It calls `staged
 
 For a guarded folder the command clones the selected input to a private directory in run/inbox, retaining the basename. Write outputs to the supplied out and return only when done. The command publishes from run/outbox without overwriting an existing file, and replaces temporary names in the reply. Persistent assets must be copied into the capture folder before replying. The next launch sweeps abandoned transfers and unfinished imports.
 
+Folder reports refuse the Shatter library and its children as inputs. When a report starts in an enclosing folder, it skips the library altogether. Use `history` for the visible capture list.
+
 ## Sending a capture out
 
 Call `outgoing(id, options)` in the engine. Give it a JSON object such as `{}` for a current render or `{"out":"/absolute/new.png"}` for a file. Check the refusal before using `path`. The same call takes `dry`, `if_revision`, `format` and `quality` for pictures. Videos export to MP4. The video renderer applies saved edits to every frame and checks the revision again before publishing. See [video edits](edit.md#videos).

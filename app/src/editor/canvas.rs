@@ -374,8 +374,9 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
 pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
     let frame = Frame::new(e, w, h);
     let mut mat = el().key("canvas").role("image").label(format!("{} canvas", e.name)).size(w, h).fill(k.mat).clip_rounded(4.);
+    let mut picture =
+        el().picture(&e.id).instant_changes().absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).a11y_hidden();
     if let Some(image) = e.displayed() {
-        let mut picture = el().picture(&e.id).absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).a11y_hidden();
         for (i, &(offset, ref tile)) in image.tiles.iter().enumerate() {
             let [x, y] = std::array::from_fn(|axis| frame.offset[axis] + offset[axis] * frame.scale);
             let (tw, th) = tile.size();
@@ -419,16 +420,7 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
                 true
             });
     } else if let Some(poster) = &e.poster {
-        let [iw, ih] = poster.size().unwrap_or([1, 1]).map(|n| n as f32);
-        let fit = ((w - 32.) / iw).min((h - 32.) / ih);
-        let (pw, ph) = (fit * iw, fit * ih);
-        mat = mat.child(
-            el().picture(&e.id)
-                .absolute((w - pw) / 2., (h - ph) / 2.)
-                .size(pw, ph)
-                .a11y_hidden()
-                .child(el().key("render-0").absolute(0., 0.).size(pw, ph).pixels_fit(poster.pixels(), rune::SurfaceFit::Fit)),
-        );
+        mat = mat.child(picture.pixels_fit(poster.pixels(), rune::SurfaceFit::Fit));
     }
     mat
 }

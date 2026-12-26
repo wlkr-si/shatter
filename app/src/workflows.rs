@@ -354,7 +354,13 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
             body = body.child(button(
                 k,
                 &format!("when-{i}"),
-                if step.conditional { "Remove conditions" } else { "Add conditions" },
+                if step.conditional {
+                    "Remove conditions"
+                } else if step.conditions.values().any(|v| !v.text.is_empty()) {
+                    "Restore conditions"
+                } else {
+                    "Add conditions"
+                },
                 false,
                 move |s, _| {
                     if let Some(item) = s.workflows.draft.as_mut().and_then(|d| d.steps.get_mut(i)) {

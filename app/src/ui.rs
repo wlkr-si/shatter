@@ -57,7 +57,9 @@ pub fn control(k: Look, key: &str, name: &str, act: impl Fn(&mut Window, &mut Tx
     row().key(key.to_owned()).label(name.to_owned()).role("button").feedback(k).h(30_f32.max(17. * k.scale + 6.)).center().radius(6.).on_press(act)
 }
 pub fn button(k: Look, key: &str, name: &str, primary: bool, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
-    control(k, key, name, act)
+    let button = control(k, key, name, act);
+    let button = if primary { button.hover(k.page.alpha(0.10)).press(k.page.alpha(0.16)) } else { button };
+    button
         .px(12.)
         .fill(if primary { k.ink } else { k.ink.alpha(0.055) })
         .child(k.label(name, if primary { k.page } else { k.ink }, 13., 500.).a11y_hidden())

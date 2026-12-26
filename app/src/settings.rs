@@ -21,6 +21,7 @@ struct Setting {
     title: String,
     meaning: String,
     value: Value,
+    cleared: Option<String>,
     edit: TextEdit,
 }
 
@@ -82,6 +83,7 @@ impl Window {
                             key,
                             meaning: field(&item, "meaning").to_owned(),
                             kind: field(&item, "kind").to_owned(),
+                            cleared: None,
                             edit: TextEdit::new(display(&value)),
                             value,
                         }
@@ -122,6 +124,9 @@ impl Window {
                 if let Some(item) = s.settings.fields.get_mut(index)
                     && item.key == requested
                 {
+                    if requested.starts_with("hotkey_") && item.value != reply["value"] {
+                        item.cleared = (reply["value"] == "").then(|| display(&item.value));
+                    }
                     item.value = reply["value"].clone();
                     item.edit = TextEdit::new(display(&item.value));
                 }
@@ -386,6 +391,16 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 s.settings.fields[i].edit = TextEdit::new("");
                 s.save_setting(i, tx)
             }))
+        } else if let Some(previous) = &item.cleared {
+            let previous = previous.clone();
+            tail = tail.child(
+                glyph(k, &format!("undo-clear-{}", item.key), "Undo clearing shortcut", &icons::UNDO2, move |s, tx| {
+                    s.settings.recording = None;
+                    s.settings.fields[i].edit = TextEdit::new(&previous);
+                    s.save_setting(i, tx)
+                })
+                .panel(k, 0.5, 0.5),
+            )
         } else {
             tail = tail.child(el().w(30.))
         }

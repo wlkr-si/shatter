@@ -108,9 +108,10 @@ impl Window {
                 handle.update(move |s, tx| {
                     let page = s.page;
                     let version = s.library.version();
+                    let generation = s.editor_generation;
                     let loading = s.movie.is_none() && s.editor.loading();
                     done(s, result);
-                    if page != s.page || version != s.library.version() || loading {
+                    if page != s.page || generation != s.editor_generation || version != s.library.version() || loading {
                         tx.animated();
                         tx.unclipped_flights();
                         if page != s.page && s.page == "Library" {

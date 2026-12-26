@@ -50,6 +50,7 @@ pub struct Editor {
     revision: Option<u64>,
     image: Option<Picture>,
     poster: Option<rune::Image>,
+    poster_size: Point,
     before_effects: Option<Picture>,
     editing: bool,
     selected: String,
@@ -85,6 +86,7 @@ impl Default for Editor {
             revision: None,
             image: None,
             poster: None,
+            poster_size: [1., 1.],
             before_effects: None,
             editing: false,
             selected: String::new(),
@@ -124,7 +126,7 @@ impl Editor {
         if self.editing_marks() { self.before_effects.as_ref() } else { self.image.as_ref() }
     }
     fn size(&self) -> Point {
-        self.displayed().map_or([1., 1.], |picture| picture.size)
+        self.displayed().map_or(self.poster_size, |picture| picture.size)
     }
     pub fn cancel_drag(&mut self) {
         self.coast = None;
@@ -401,6 +403,7 @@ impl Window {
         let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
         if let Some(meta) = self.library.picture() {
             self.editor.name = library::name(meta).into();
+            self.editor.poster_size = [n(meta, "w").max(1.), n(meta, "h").max(1.)];
             self.editor.poster = self.cache.as_ref().and_then(|cache| self.library.poster(cache));
             self.editor.id = id.clone();
         }
@@ -672,6 +675,7 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.go("Editor")
             }
         }
+        _ if s.editor.loading() => return false,
         Key::Command('z') => s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}})),
         Key::Command('e') => s.export_field(tx),
         Key::Command('c') if !s.editor.picked.is_empty() => s.copy_words(),
@@ -736,14 +740,6 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let stacked = k.scale > 1.35 && width < 1050.;
     let toolbar_height = if stacked { k.field_height() * 2. } else { 46. };
     let h = (height - 52. - toolbar_height - 16. - warning_height).max(100.);
-    if e.image.is_none() {
-        return col()
-            .key("editor")
-            .w_full()
-            .grow(1.)
-            .child(row().key("editor-title").px(24.).center_y().w_full().h(toolbar_height).child(k.label(&e.name, k.ink, 16., 600.).truncate()))
-            .child(row().key("editor-workspace").w_full().h(h).pl(82.).child(canvas::view(e, k, w, h)));
-    }
     let mut actions = row()
         .center_y()
         .gap(4.)
@@ -798,5 +794,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .child(button(k, "reveal-saved-copy", "Reveal", false, |s, _| s.reveal_earlier_copy())),
         );
     }
-    page.child(row().key("editor-workspace").w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, k, pane)))
+    page = page
+        .child(row().key("editor-workspace").w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, k, pane)));
+    if e.loading() { page.inert() } else { page }
 }

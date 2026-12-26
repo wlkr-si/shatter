@@ -17,7 +17,7 @@ priv fn base_keys(stored: std.json.Value) -> str {
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
     let available = shatter.commands()
-    for name in ["region", "screen", "last", "", "record", "record-screen", "record-stop", "text", "scroll", "scroll-stop", "", "edit-last", "library", "settings"] {
+    for name in ["region", "screen", "last", "", "record", "record-screen", "record-stop", "text", "scroll", "scroll-stop", "", "edit-last", "share-last", "library", "settings"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
@@ -34,6 +34,7 @@ priv fn menu_for(table: str) -> str needs { World } {
             "scroll" => "Capture Scrolling Area",
             "scroll-stop" => "Finish Scroll Capture",
             "edit-last" => "Edit Last Capture",
+            "share-last" => "Share Last Capture…",
             "library" => "Library",
             _ => "Settings…",
         }
@@ -205,6 +206,9 @@ priv fn desk_action(input: str) -> str needs { World } {
     }
     if event == "tray" && name == "record-stop" { return record(r#"{"ask":"record.stop"}"#) }
     if event == "tray" && name == "scroll-stop" { return answer(r#"{"ask":"scroll.stop"}"#) }
+    if event == "tray" && name == "share-last" {
+        return system_request("{\"ask\":\"system.share\",\"id\":\"latest\",\"front\":$front}")
+    }
     if event == "tray" && name == "edit-last" {
         let folder = "${home()}/captures"
         let ids = capture_ids(folder) ?? []

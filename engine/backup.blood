@@ -1,0 +1,138 @@
+namespace shatter.engine
+
+priv fn system_problem(reply: str) -> bool { !shatter.text(reply, "error").is_empty() }
+
+priv fn system_open(request: str) -> str needs { World } {
+    let path = shatter.text(request, "path")
+    let action = shatter.text(request, "action")
+    let dry = shatter.flag(request, "dry")
+    if !path.starts_with("/") { return shatter.refuse("usage", "Choose an absolute file path.") }
+    let actions: Vec<str> = ["import", "edit", "text", "pin", "upload"]
+    if !actions.contains(action) {
+        return shatter.refuse("usage", "Choose import, edit, text, pin or upload.")
+    }
+    if std.text.lower(path).ends_with(".sxcu") && action == "import" {
+        let parts = path.split("/")
+        let name = parts[parts.len() - 1]
+        let base = std.text.lower(name[0..name.len() - 5])
+        let id = base.replace(" ", "-")
+        let key = if share_id_valid(id) { id } else { "finder-${std.sys.Clock.now()}" }
+        return uploader_request("{\"ask\":\"uploader.import\",\"path\":${shatter.quote(path)},\"id\":${shatter.quote(key)},\"dry\":$dry}")
+    }
+    if action == "text" || action == "pin" {
+        if dry { return "{\"dry\":true,\"changed\":false}" }
+        let args = "{\"path\":${shatter.quote(path)}}"
+        if action == "pin" { return pin(shatter.put(args, "ask", "\"pin.open\"")) }
+        let words = read_text(args)
+        if system_problem(words) || !shatter.flag(request, "copy") { return words }
+        let copied = picture("{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(shatter.text(words, "text"))}}")
+        if system_problem(copied) { return copied }
+        return shatter.put(words, "changed", "true")
+    }
+    let args = "{\"source\":\"finder\",\"dry\":$dry}"
+    let imported = ingest(path, args)
+    if dry || system_problem(imported) || action == "import" { return imported }
+    let id = shatter.text(imported, "id")
+    let result = if action == "edit" { open_capture_editor(id, shatter.flag(request, "front")) }
+        else { answer("{\"ask\":\"share\",\"id\":${shatter.quote(id)}}") }
+    if system_problem(result) { return shatter.put(shatter.put(result, "id", shatter.quote(id)), "changed", "true") }
+    result
+}
+
+priv fn system_link(request: str) -> str needs { World } {
+    let url = shatter.text(request, "url")
+    let dry = shatter.flag(request, "dry")
+    if !url.starts_with("shatter://") { return shatter.refuse("usage", "Use shatter://capture/ID, shatter://window/PAGE or shatter://overlay.") }
+    let parts = url[10..url.len()].clone().split("/")
+    let verb = parts.get(0) ?? ""
+    let key = parts.get(1) ?? ""
+    if verb == "overlay" && parts.len() == 1 {
+        let permission = shatter.native.call("screen.permission", "{}")
+        if !dry && !shatter.flag(permission, "granted") {
+            return shatter.refuse("permission", "Allow screen recording in System Settings before opening the overlay.")
+        }
+        return overlay("overlay.open", "{\"dry\":$dry}")
+    }
+    if verb == "window" && parts.len() == 2 && (key == "library" || key == "editor" || key == "settings" || key == "workflows" || key == "uploaders") {
+        return window_request("{\"ask\":\"window.show\",\"page\":${shatter.quote(key)},\"dry\":$dry}")
+    }
+    if verb == "capture" && parts.len() == 2 && (key == "latest" || shatter.capture_id(key)) {
+        let item = capture(key)
+        if system_problem(item) { return item }
+        let id = shatter.text(item, "id")
+        if dry { return "{\"id\":${shatter.quote(id)},\"dry\":true,\"changed\":false}" }
+        if shatter.text(item, "kind") == "video" { return window_request(r#"{"ask":"window.show","page":"library"}"#) }
+        return open_capture_editor(id, false)
+    }
+    shatter.refuse("refused", "Use shatter://capture/ID, shatter://window/PAGE or shatter://overlay.")
+}
+
+priv fn system_share(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let item = capture(shatter.text(request, "id"))
+    if system_problem(item) { return item }
+    let id = shatter.text(item, "id")
+    let video = shatter.text(item, "kind") == "video"
+    let ext = if video { "mp4" } else { "png" }
+    let original = shatter.text(item, "original")
+    let folder = "${home()}/run/system-share"
+    let out = "$folder/$id-${std.sys.Clock.now()}.$ext"
+    let front = shatter.flag(request, "front")
+    let dry = shatter.flag(request, "dry")
+    let share = "{\"path\":${shatter.quote(out)},\"front\":${front && !dry}}"
+    if dry || !front {
+        let shown = shatter.native.call("system.share", shatter.put(share, "path", shatter.quote(original)))
+        return shatter.put(shatter.put(shown, "id", shatter.quote(id)), "dry", "$dry")
+    }
+    library_dir(folder)?
+    let before = std.sys.Clock.wall().ns - 86_400_000_000_000
+    for file in std.sys.Fs.list(folder)? {
+        let path = "$folder/${file.name}"
+        let stat = std.sys.Fs.lstat(path)?
+        if stat.kind is .File && stat.modified.ns < before { std.sys.Fs.remove(path)? }
+    }
+    let rendered = outgoing(id, shatter.put("{}", "out", shatter.quote(out)))
+    if system_problem(rendered) { return rendered }
+    let shown = shatter.native.call("system.share", share)
+    if system_problem(shown) { std.sys.Fs.remove(out) ?? () }
+    shatter.put(shown, "id", shatter.quote(id))
+}
+
+pub fn system_request(request: str) -> str needs { World } {
+    match shatter.text(request, "ask") {
+        "system.open" => system_open(request),
+        "system.link" => system_link(request),
+        "system.share" => try { system_share(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) },
+        _ => shatter.refuse("usage", "Choose system open, link or share."),
+    }
+}
+
+priv fn system_files(event: str) -> str needs { World } fails { std.sys.IoError } {
+    let batch = shatter.text(event, "batch")
+    let labels = std.json.decode<Vec<str>>(std.json.encode(shatter.field(event, "names"))) ?? []
+    defer { let _ = shatter.native.call("system.release", event) }
+    let root = "${home()}/run/inbox/transfer-system-$batch"
+    std.sys.Fs.create_dir_mode(root, 448)?
+    defer { std.sys.Fs.remove_tree(root) ?? () }
+    let problem = ""
+    for i in 0..labels.len() {
+        let name = labels[i]
+        if name.is_empty() || name == "." || name == ".." || name.contains("/") { continue }
+        let folder = "$root/$i"
+        std.sys.Fs.create_dir_mode(folder, 448)?
+        let path = shatter.quote("$folder/$name")
+        let staged = shatter.native.call("system.pick", "{\"batch\":${shatter.quote(batch)},\"index\":$i,\"out\":$path}")
+        let result = if system_problem(staged) { staged } else {
+            system_open("{\"path\":$path,\"action\":${shatter.quote(shatter.text(event, "action"))},\"copy\":true}")
+        }
+        if system_problem(result) { problem = result }
+    }
+    problem
+}
+
+pub fn system_event(event: str) needs { World } {
+    let action = shatter.text(event, "event")
+    let result = if action == "system.link" { system_link(event) }
+        else { try { system_files(event)? } catch { std.sys.IoError { kind, .. } => file_error(kind) } }
+    let code = shatter.text(result, "code")
+    note(action, if code.is_empty() { "ok" } else { code })
+}

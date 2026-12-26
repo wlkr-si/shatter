@@ -68,3 +68,5 @@ Use `look window --app APP --find 'Save changes'` for just the matching boxes. R
 `compare LEFT RIGHT --view overlay --out diff.png` accepts files and capture IDs. `changes` marks only changed pixels in pink, `overlay` blends both pictures and `side` places them next to each other. Repeat `--skip X Y W H` for blinking cursors and clocks. The reply includes joined pixel boxes and words added, removed or changed. MCP uses `image.compare` with `left`, `right` and an optional `skip` array of `{x,y,w,h}` objects.
 
 `wait window ID --until 'Ready' --timeout 15` checks a small picture first and reads only new frames. Use any look source and one of `--until WORDS`, `--gone WORDS`, `--change` or `--still SECONDS`. It returns the last preview, matching boxes and counts of frames and reads. Timeout exits 9. MCP example `{"ask":"wait","kind":"window","window":123,"until":"Ready","timeout":15}`.
+
+Use `system open FILE [import|edit|text|pin|upload]` for Finder actions, `system link URL` for supported `shatter://` links and `system share ID [--front]` for the macOS sharing options.

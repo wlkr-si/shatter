@@ -27,6 +27,7 @@ static void Open(void) {
     ShatterOpenRecord();
     ShatterOpenStitch();
     ShatterOpenDesk();
+    ShatterOpenSystem();
     ShatterOpenNet();
   });
 }
@@ -147,6 +148,7 @@ void shatter_app_run(void) {
   @autoreleasepool {
     NSApplication *app = NSApplication.sharedApplication;
     [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    ShatterSystemStart(app);
     [app run];
   }
 }

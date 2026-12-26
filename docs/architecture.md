@@ -47,6 +47,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `record.m` | `record.start` `record.pause` `record.stop` `record.state` `video.info` `video.gif` `video.trim` `video.frame`, event `record.ended` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` |
 | `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `toast.invalidate` `sound.play` `open.path`, events `key` `tray` `toast` |
+| `system.m` | `system.pick` `system.release` `system.share`, events `system.files` `system.link` |
 | `store.m` | `secret.store-http` `secret.store-trash` and storage profile validation through `secret.import` |
 | `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.status` `net.cancel` `net.regex` `net.xml` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many` |
 

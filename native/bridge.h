@@ -23,6 +23,9 @@ void ShatterOpenPin(void);
 void ShatterOpenRecord(void);
 void ShatterOpenStitch(void);
 void ShatterOpenDesk(void);
+void ShatterOpenSystem(void);
+void ShatterSystemStart(NSApplication *app);
+void ShatterSystemTray(NSView *_Nullable view);
 void ShatterOpenNet(void);
 
 uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, size_t json_length);

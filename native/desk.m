@@ -477,8 +477,10 @@ void ShatterOpenDesk(void) {
       statusItem.button.image = [NSImage imageWithSystemSymbolName:@"viewfinder" accessibilityDescription:@"Shatter"];
       statusItem.button.accessibilityLabel = @"Shatter";
       statusItem.button.accessibilityIdentifier = @"tray";
+      ShatterSystemTray(statusItem.button);
     }
     if (!visible && statusItem) {
+      ShatterSystemTray(nil);
       [NSStatusBar.systemStatusBar removeStatusItem:statusItem];
       statusItem = nil;
     }

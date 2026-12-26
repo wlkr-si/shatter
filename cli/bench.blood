@@ -164,12 +164,23 @@ priv fn Bench.measure(b: Bench) -> str needs { World } fails { BenchError, std.s
     let id = shatter.text(seed, "id")
     if b.library {
         b.seed(seed)?
+        let started = std.sys.Clock.now()
         let (ready, duration) = b.run(["restart"])?
         if !shatter.flag(ready, "dev") || shatter.text(ready, "home") != b.root {
             fail BenchError { message: "Could not reopen the benchmark library." }
         }
-        before = b.sample()?
         rows.insert("restart_5000", times([duration]))
+        loop {
+            let info = shatter.field(b.request(r#"{"ask":"status"}"#)?, "library")
+            if (info.get("ready") ?? .Null).as_bool() ?? false {
+                if ((info.get("captures") ?? .Null).as_u64() ?? 0) == 0 { fail BenchError { message: "The benchmark library is empty." } }
+                break
+            }
+            if std.sys.Clock.now() - started > 30_000_000_000 { fail BenchError { code: "timeout", message: "The library size was not ready." } }
+            std.time.sleep(std.time.millis(20))
+        }
+        rows.insert("ready_5000", times([std.sys.Clock.now() - started]))
+        before = b.sample()?
         rows.insert("status_5000", b.series(["status"])?)
         rows.insert("list_5000", b.series(["history", "list", "--limit", "100"])?)
         rows.insert("search_5000", b.series(["history", "search", "needle"])?)

@@ -24,6 +24,7 @@ pub fn schema() -> Vec<Setting> {
         setting("auto_grow_canvas", "boolean", .Bool { value: false }, "Expand the canvas to keep marks past the edges visible"),
         setting("update_saved_copy", "boolean", .Bool { value: true }, "Keep the saved picture up to date with edits"),
         setting("copy_after_capture", "boolean", .Bool { value: true }, "Copy new captures when no default workflow is selected"),
+        setting("ffmpeg_path", "string", .Str { value: "" }, "Local ffmpeg executable for movie formats Apple cannot write. Leave empty to search the usual paths"),
         setting("save_folder", "string", .Str { value: "~/Pictures/Shatter" }, "Where to save copies"),
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),
@@ -111,6 +112,12 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
     if def.key == "default_workflow" {
         let name = value.as_str() ?? ""
         if !name.is_empty() && !workflow_name(name) { return "Give a valid workflow name or leave the setting empty." }
+    }
+    if def.key == "ffmpeg_path" {
+        let path = value.as_str() ?? ""
+        if !path.is_empty() && (!path.starts_with("/") || !path.ends_with("/ffmpeg") || path.contains("\0") || guarded_path(path)) {
+            return "Give an absolute local path ending in /ffmpeg, or leave it empty."
+        }
     }
     if def.key == "save_folder" {
         let path = value.as_str() ?? ""

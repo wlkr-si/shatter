@@ -1,0 +1,171 @@
+namespace shatter
+
+pub fn movie_demuxer(ext: str) -> str {
+    match std.text.lower(ext) {
+        "mp4" | "mov" | "m4v" => "mov",
+        "mkv" | "webm" => "matroska",
+        "avi" => "avi",
+        "wmv" | "asf" => "asf",
+        _ => "",
+    }
+}
+
+priv fn extra_valid(args: Vec<str>) -> bool {
+    if args.len() > 24 || args.len() % 2 != 0 { return false }
+    let i: u64 = 0
+    while i < args.len() {
+        let value = args[i+1]
+        let n = std.num.parse_u64(value) ?? std.u64.MAX
+        let valid = match args[i] {
+            "-crf" => n <= 63,
+            "-q:v" => n >= 1 && n <= 31,
+            "-cpu-used" => n <= 8,
+            "-g" => n > 0 && n <= 600,
+            "-b:v" => n >= 32000 && n <= 100000000,
+            "-b:a" => n >= 8000 && n <= 512000,
+            "-deadline" => value == "good" || value == "best" || value == "realtime",
+            _ => false,
+        }
+        if !valid || value.contains("\0") { return false }
+        i += 2
+    }
+    true
+}
+
+priv fn push_args(mut args: Vec<str>, values: Vec<str>) {
+    for value in values { args.push(value.clone()) }
+}
+
+pub fn movie_plan(request: str, ext: str, demuxer: str) -> str {
+    let strip = text(request, "ask") == "file.metadata.strip"
+    if demuxer.is_empty() { return refuse("usage", "Choose an MP4, M4V, MOV, MKV, WebM, AVI, ASF or WMV file.") }
+    if parse_json(request) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let valid = match keys[i] {
+                "ask" | "path" | "out" => values[i].is_str(),
+                "dry" => values[i].is_bool(),
+                "preset" | "codec" | "audio" | "hardware" | "tone_map" | "job" => !strip && !(values[i].as_str() ?? "").is_empty(),
+                "two_pass" => !strip && values[i].is_bool(),
+                "args" => !strip && values[i].is_array(),
+                "timeout" => !strip && (values[i].as_u64() ?? 0) > 0 && (values[i].as_u64() ?? 151) <= 150,
+                _ => false,
+            }
+            if !valid { return refuse("usage", "Check the video option ${keys[i]}.") }
+        }
+    }
+    let extra = std.json.decode<Vec<str>>(field(request, "args").encode()) catch {
+        std.json.Bad { .. } => {
+            if !field(request, "args").is_null() { return refuse("usage", "Give --args a list of strings.") }
+            []
+        }
+    }
+    if !extra_valid(extra) { return refuse("refused", "Use encoder tuning pairs only. See describe video.convert.") }
+    let job = field(request, "job").as_str() ?? "convert"
+    if !workflow_name(job) { return refuse("usage", "Choose a short job name.") }
+    let default_codec = match ext {
+        "mp4" | "mov" | "m4v" => "h264",
+        "mkv" | "webm" => "vp9",
+        "avi" => "xvid",
+        "ogg" | "opus" | "mp3" | "m4a" => "audio",
+        "asf" | "wmv" if strip => "copy",
+        _ => return refuse("usage", "Choose MP4, MOV, MKV, WebM, AVI, M4A, MP3, OGG or Opus output."),
+    }
+    let preset = field(request, "preset").as_str() ?? default_codec
+    let codec = if strip { "copy" } else { field(request, "codec").as_str() ?? preset.split("-")[0].clone() }
+    let audio = if strip { "copy" } else { field(request, "audio").as_str() ?? (match codec {
+        "vp8" | "vp9" => "vorbis",
+        "av1" => "opus",
+        "mpeg4" | "xvid" => "mp3",
+        "audio" if ext == "ogg" => "vorbis",
+        "audio" if ext == "opus" || ext == "mp3" => ext.clone(),
+        _ => "aac",
+    }) }
+    if !strip && !field(request, "preset").is_null() && (preset != codec && preset != "$codec-$audio" || !field(request, "codec").is_null()) {
+        return refuse("usage", "Choose a preset or codec, with matching audio.")
+    }
+    let apple_codec = codec == "hevc" || codec == "h264"
+    let web = codec == "vp8" || codec == "vp9" || codec == "av1"
+    let legacy = codec == "mpeg4" || codec == "xvid"
+    let compatible = match ext {
+        "webm" => web && (audio == "vorbis" || audio == "opus" || audio == "none"),
+        "mkv" => web || legacy || apple_codec,
+        "mp4" | "mov" | "m4v" => (apple_codec || codec == "mpeg4") && (audio == "aac" || audio == "mp3" || audio == "none"),
+        "avi" => legacy && (audio == "mp3" || audio == "none"),
+        "ogg" => codec == "audio" && (audio == "vorbis" || audio == "opus"),
+        "mp3" | "opus" => codec == "audio" && audio == ext,
+        "m4a" => codec == "audio" && audio == "aac",
+        _ => false,
+    }
+    if !strip && !compatible { return refuse("usage", "Match the video and audio codecs to the output extension.") }
+    let mode = field(request, "hardware").as_str() ?? "auto"
+    if extra.contains("-crf") && apple_codec && mode != "software" { return refuse("usage", "Use --hardware software for H.264 or HEVC with -crf.") }
+    let tone = field(request, "tone_map").as_str() ?? "off"
+    let twice = flag(request, "two_pass")
+    if mode != "auto" && mode != "software" && (mode != "hardware" || !apple_codec) {
+        return refuse("usage", "Choose auto, software or hardware. Hardware needs H.264 or HEVC.")
+    }
+    if tone != "off" && ((tone != "hable" && tone != "reinhard" && tone != "clip") || codec == "audio") {
+        return refuse("usage", "Choose off, hable, reinhard or clip for video tone mapping.")
+    }
+    if twice && codec != "vp8" && codec != "vp9" && !legacy {
+        return refuse("usage", "Two passes need VP8, VP9 or MPEG-4 Part 2.")
+    }
+    let apple = demuxer == "mov" && mode == "auto" && extra.is_empty() && tone == "off" &&
+        ((apple_codec && (ext == "mov" || ext == "mp4") && audio == "aac") || ext == "m4a" || (strip && (ext == "mp4" || ext == "mov")))
+    let args: Vec<str> = ["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1", "-sn", "-dn", "-threads", "3"]
+    if strip {
+        push_args(mut args, ["-map", "0:V", "-map", "0:a?", "-c", "copy"])
+    } else {
+        if codec != "audio" {
+            let encoder = match codec {
+                "vp8" => "libvpx",
+                "vp9" => "libvpx-vp9",
+                "av1" => "libsvtav1",
+                "h264" if mode == "software" => "libx264",
+                "hevc" if mode == "software" => "libx265",
+                "h264" | "hevc" => "${codec}_videotoolbox",
+                _ => "mpeg4",
+            }
+            push_args(mut args, ["-map", "0:V:0", "-c:v", encoder, "-b:v", "2500000"])
+            if codec == "xvid" { push_args(mut args, ["-vtag", "XVID"]) }
+            if codec == "hevc" && ext != "mkv" { push_args(mut args, ["-tag:v", "hvc1"]) }
+            if codec == "av1" { push_args(mut args, ["-preset", "10", "-svtav1-params", "lp=3"]) }
+            if codec == "vp8" || codec == "vp9" { push_args(mut args, ["-deadline", "good", "-cpu-used", "4"]) }
+            if mode == "auto" && apple_codec { push_args(mut args, ["-allow_sw", "1"]) }
+            if tone != "off" {
+                let filter = "scale=out_transfer=linear:out_primaries=bt709,format=gbrpf32le,tonemap=tonemap=$tone:desat=0,scale=out_transfer=bt709:out_color_matrix=bt709,format=yuv420p"
+                push_args(mut args, ["-vf", filter, "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709"])
+            }
+        }
+        if audio != "none" {
+            let encoder = match audio {
+                "aac" => "aac_at",
+                "mp3" => "libmp3lame",
+                "opus" => "libopus",
+                "vorbis" => "vorbis",
+                _ => return refuse("usage", "Choose AAC, MP3, Opus, Vorbis or none."),
+            }
+            push_args(mut args, ["-map", if codec == "audio" { "0:a:0" } else { "0:a?" }, "-c:a", encoder, "-b:a", "128000"])
+            if audio == "vorbis" { push_args(mut args, ["-strict", "experimental", "-ac", "2"]) }
+        }
+        push_args(mut args, extra)
+    }
+    let mux = match ext {
+        "mkv" => "matroska",
+        "m4a" => "ipod",
+        "m4v" => "mp4",
+        "wmv" => "asf",
+        _ => ext.clone(),
+    }
+    let passes: u64 = if twice { 2 } else { 1 }
+    let timeout = field(request, "timeout").as_u64() ?? 120
+    let options = std.json.object()
+    for (key, value) in [("codec",codec),("audio",audio),("hardware",mode),("tone_map",tone),("job",job),("mux",mux),("demuxer",demuxer.clone())] {
+        options.push(key, .Str { value: value.clone() })
+    }
+    let plan = options.finish().encode()
+    plan = put(plan, "apple", "$apple")
+    plan = put(plan, "passes", "$passes")
+    plan = put(plan, "timeout", "$timeout")
+    put(plan, "arguments", std.json.encode(args))
+}

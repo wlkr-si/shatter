@@ -68,7 +68,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
 | `record.m` | `record.inputs` `record.start` `record.move` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
 | `animation.m` | `video.webp` `video.apng` |
-| `cut.m` | `video.keyframes` `video.cut` |
+| `cut.m` | `video.keyframes` `video.cut` `cut.tags` `cut.convert` `cut.status` `cut.cancel` |
 | `film.m` | `film.still` `film.render` `film.poster` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop`, event `scroll.tick` |
 | `motion.m` | `motion.film` `sound.play` `sound.render` |
@@ -137,6 +137,16 @@ Conversions, rendered edits and effect output share one writer. ImageIO reports 
 `metadata strip FILE --out NEW` writes a new PNG or JPEG in the source format. It copies the JPEG scans and PNG image chunks without decoding or recompressing pixels. It drops comments, previews, descriptive tags and trailing data. It keeps orientation, PNG transparency and animation. Embedded ICC profiles must match a macOS system color profile byte for byte. Shatter replaces the PNG profile name and refuses custom or multipart profiles because they can carry personal information. For a flattened export from a capture edit, use `export`.
 
 `view FILE` finds the picture and its neighbors in filename order. It skips hidden files and symlinks. The command lists the folder of an explicitly chosen file with the caller’s access, then sends just the selected picture to the resident for `image.view.file`. The Library viewer uses this route for its fitted preview. Direct `image.view` requests use the resident’s file access.
+
+## Movie files
+
+`video keyframes` reads sync samples in presentation time. `video trim --lossless` starts at the last sync sample at or before the requested start. The reply gives the actual playback interval. AVFoundation can keep extra packets needed to decode the visible frames. A cut is unsuitable for hiding material near its boundaries. Use a saved redact or a rendered edit for that. The engine renders edited captures before cutting or converting and checks the revision again before publication.
+
+`video convert` uses Apple export sessions for standard MP4, MOV and M4A presets. WebM and MKV default to VP9 with Vorbis, AVI to MPEG-4 Part 2 with an XVID tag and MP3. Use `--preset vp8-vorbis`, `vp9-vorbis`, `av1-opus`, `xvid-mp3`, `h264` or `hevc`. An OGG, Opus, MP3 or M4A filename selects audio only. Two passes work on finished files with VP8, VP9 or MPEG-4 Part 2. Choose `--hardware hardware` for VideoToolbox or `software` for a software encoder. macOS chooses the device. `--tone-map hable`, `reinhard` and `clip` convert HDR to BT.709. These controls apply only to the new copy.
+
+FFmpeg and FFprobe are optional local executables. Set `ffmpeg_path` to the full path of ffmpeg or leave it empty for the Homebrew, MacPorts and system paths. The tools must support seekable fd input. The bridge starts them directly with a single open file, a fixed demuxer and only the fd input protocol enabled. The encoder writes into a private transfer directory. Pass logs stay there. `--args '["-cpu-used","5"]'` accepts only the encoder pairs listed in `describe video.convert`. A workflow needs explicit approval for this step. The job name defaults to `convert`. Status reports progress until completion. Cancel, a disconnected client or the time limit stops the job before publication.
+
+`metadata` reads descriptive tags with AVFoundation for MP4 and MOV and FFprobe for MKV, WebM, ASF and AVI. `metadata strip` writes only a new copy, preserving encoded video and audio. New container and track information such as encoder and creation time may remain.
 
 ## Backups
 

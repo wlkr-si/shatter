@@ -23,14 +23,32 @@ priv fn movie_file(request: str, client: i32) -> str needs { World } fails { std
     let path = shatter.text(request, "path")
     let out = shatter.text(request, "out")
     let ext = std.text.lower(output_extension(out))
-    let list = shatter.text(request, "ask") == "video.keyframes"
-    let issue = media_options(request, if list { ["path"] } else { ["path", "out", "lossless", "from", "to"] })
-    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    let op = shatter.text(request, "ask")
+    let demuxer = shatter.movie_demuxer(output_extension(path))
+    let list = op == "video.keyframes"
+    let cut = op == "video.trim"
+    let dry = shatter.flag(request, "dry")
+    let plan = "{}"
+    if list || cut {
+        let issue = media_options(request, if list { ["path"] } else { ["path", "out", "lossless", "from", "to"] })
+        if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    } else if op == "file.metadata" {
+        return movie_tags(request, demuxer, client)
+    } else {
+        if op == "file.metadata.strip" && ext != std.text.lower(output_extension(path)) { return shatter.refuse("usage", "Use the same video extension for the new copy.") }
+        plan = shatter.movie_plan(request, ext, demuxer)
+        if !shatter.text(plan, "code").is_empty() { return plan }
+        if !shatter.flag(plan, "apple") {
+            let binary = encoder_path("ffmpeg")
+            if binary.is_empty() { return missing_tool("ffmpeg") }
+            plan = shatter.put_text(plan, "binary", binary)
+        }
+    }
     let checked = check_tool_path(path, true)?
     if !checked.is_empty() { return checked }
     let input = shatter.put(request, "client", "$client")
     if list { return shatter.native.call("video.keyframes", input) }
-    if ext != "mov" && ext != "mp4" { return shatter.refuse("usage", "Choose a new MP4 or MOV path.") }
+    if cut && ext != "mov" && ext != "mp4" { return shatter.refuse("usage", "Choose a new MP4 or MOV path.") }
     let dest = check_tool_path(out, false)?
     if !dest.is_empty() { return dest }
     if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
@@ -41,11 +59,22 @@ priv fn movie_file(request: str, client: i32) -> str needs { World } fails { std
     if !item.saved.is_empty() && item.path != "${item.dir}/render.mp4" {
         return shatter.refuse("conflict", "The video changed. Try the capture ID again.")
     }
-    let stage = "${home()}/run/outbox/transfer-cut-${std.sys.Clock.now()}.$ext"
-    defer { std.sys.Fs.remove(stage) ?? () }
-    let result = shatter.native.call("video.cut", shatter.put_text(input, "out", stage))
+    let folder = "${home()}/run/outbox/transfer-video-${std.sys.Clock.now()}"
+    if !dry { std.sys.Fs.create_dir_mode(folder, 448)? }
+    defer { if !dry { std.sys.Fs.remove_tree(folder) ?? () } }
+    let stage = "$folder/output.$ext"
+    let result = if cut { shatter.native.call("video.cut", shatter.put_text(input, "out", stage)) } else {
+        plan = shatter.put_text(plan, "path", item.path)
+        plan = shatter.put_text(plan, "folder", folder)
+        plan = shatter.put_text(plan, "out", stage)
+        plan = shatter.put(shatter.put(plan, "client", "$client"), "dry", "$dry")
+        shatter.native.call("cut.convert", plan)
+    }
     if !shatter.text(result, "code").is_empty() { return result }
-    if !shatter.flag(request, "dry") {
+    if !dry {
+        let bytes = std.sys.Fs.lstat(stage)?.len
+        if bytes == 0 { return shatter.refuse("refused", "The encoder returned an empty movie.") }
+        result = shatter.put(result, "bytes", "$bytes")
         let refused = film_publish(item, stage, out, false, client)?
         if !refused.is_empty() { return refused }
     }
@@ -56,7 +85,49 @@ pub fn movie_request(input: str, client: i32) -> str needs { World } {
     let request = movie_input(input, client)
     if !shatter.text(request, "code").is_empty() { return request }
     if shatter.text(request, "ask") == "video.trim" && (!shatter.flag(request, "lossless") || std.text.lower(shatter.text(request, "out")).ends_with(".gif")) {
+        if std.text.lower(shatter.text(request, "out")).ends_with(".mov") { return shatter.refuse("usage", "Choose --lossless for MOV cuts or export as MP4.") }
         return video(request, client)
     }
     try { movie_file(request, client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn encoder_path(tool: str) -> str needs { World } {
+    let custom = setting_value("ffmpeg_path").as_str() ?? ""
+    let folders: Vec<str> = if custom.is_empty() { ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"] } else { [std.path.parent(custom) ?? ""] }
+    for dir in folders {
+        let path = "$dir/$tool"
+        if !shatter.guarded_path(path) && (std.sys.Fs.exists(path) ?? false) && !shatter.guarded_path(std.sys.Fs.resolve(path) ?? path) { return path }
+    }
+    ""
+}
+
+priv fn missing_tool(tool: str) -> str {
+    shatter.put_text(shatter.refuse("not-found", "Cannot find $tool. Set ffmpeg_path to an installed ffmpeg with ffprobe beside it."), "reason", "missing-$tool")
+}
+
+priv fn movie_tags(request: str, demuxer: str, client: i32) -> str needs { World } {
+    let plain = shatter.put_text("{}", "path", shatter.text(request, "path"))
+    let result = tool_request(shatter.put_text(plain, "ask", "file.metadata"))
+    if !shatter.text(result, "code").is_empty() { return result }
+    let query = std.text.lower(shatter.text(request, "find").trim())
+    if !shatter.field(request, "find").is_null() && (query.is_empty() || query.len() > 512) { return shatter.refuse("usage", "Give search text up to 512 bytes.") }
+    let input = shatter.put_text(shatter.put(plain, "client", "$client"), "demuxer", demuxer)
+    if demuxer != "mov" {
+        let binary = encoder_path("ffprobe")
+        if binary.is_empty() { return missing_tool("ffprobe") }
+        input = shatter.put_text(input, "binary", binary)
+    }
+    let reply = shatter.native.call("cut.tags", input)
+    if !shatter.text(reply, "code").is_empty() { return reply }
+    result = shatter.put(result, "tags", shatter.field(reply, "tags").encode())
+    if query.is_empty() { result } else { shatter.find_metadata(result, query) }
+}
+
+pub fn movie_control(request: str) -> str needs { World } {
+    let name = shatter.field(request, "job")
+    if !name.is_null() && !name.is_str() { return shatter.refuse("usage", "Give a job name.") }
+    let job = name.as_str() ?? "convert"
+    if !shatter.workflow_name(job) { return shatter.refuse("usage", "Choose a short job name.") }
+    let action = if shatter.text(request, "ask") == "video.convert.cancel" { "cancel" } else { "status" }
+    shatter.native.call("cut.$action", shatter.put_text(request, "job", job))
 }

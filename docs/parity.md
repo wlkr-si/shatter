@@ -635,17 +635,17 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | GIF crop | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --out cropped.gif` retained two frames at 350 ms each and 3 plays. |
 | Inclusive frame range | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --out cropped.gif` retained two frames at 350 ms each and 3 plays. |
 | Lossless GIF trim | Ran | `video trim FILE.gif --first 0 --last 5 --lossless --out six.gif` kept six frames and 0.53 s, with zero changed pixels. Frames 1–2 from a full-frame GIF kept 100 and 200 ms and three plays. A dependent start was refused. |
-| VP8 | Gap | No matching encoder choice in `describe video`. |
-| VP9 | Gap | No matching encoder choice in `describe video`. |
-| AV1 | Gap | No matching encoder choice in `describe video`. |
-| MPEG-4 Part 2 | Gap | No matching encoder choice in `describe video`. |
-| WebM | Gap | No matching encoder choice in `describe video`. |
-| MKV | Gap | No matching encoder choice in `describe video`. |
-| AVI | Gap | No matching encoder choice in `describe video`. |
-| Manual GPU selection | Gap | No matching encoder choice in `describe video`. |
+| VP8 | Ran | `video convert latest --preset vp8-vorbis --out covered.webm` gave VP8 in FFprobe. |
+| VP9 | Ran | `video convert latest --preset vp9-vorbis --two-pass --out covered.mkv` gave VP9 in FFprobe. |
+| AV1 | Ran | `video convert latest --preset av1-opus --out covered-av1.webm` gave AV1 in FFprobe. |
+| MPEG-4 Part 2 | Ran | `video convert base.mp4 --codec mpeg4 --out mpeg4.avi` gave MPEG-4 Part 2 with FMP4 and two MP3 tracks. |
+| WebM | Ran | `ffprobe covered.webm` found VP8 and Vorbis. All 144 decoded frames kept the cover black. |
+| MKV | Ran | `ffprobe covered.mkv` found VP9 and Vorbis. All 144 decoded frames kept the cover black. |
+| AVI | Ran | `ffprobe covered.avi` found XVID and MP3. All 144 decoded frames kept the cover black. |
+| Manual GPU selection | Ran | `video convert latest --hardware hardware --out covered-hw.mp4` used VideoToolbox. `--hardware software` used libx264. macOS picks the physical encoder. |
 | Target bitrate | Ran | `video sample --bitrate 96000` and `--bitrate 2000000` produced 109499 and 1767981 bps at 640 × 360. `video render --bitrate 180000` gave 184691 bps. `record start --sample --codec hevc --bitrate 260000 --out FILE.mp4` preserved the encoded HEVC stream. Targets are averages. |
-| HDR tone-mapping control | Gap | No matching encoder choice in `describe video`. |
-| FFmpeg arguments | Gap | No matching encoder choice in `describe video`. |
+| HDR tone-mapping control | Ran | `video convert hdr.mp4 --tone-map hable --out hable.mp4` converted HEVC BT.2020 PQ to H.264 BT.709 primaries, matrix and transfer per FFprobe. |
+| FFmpeg arguments | Ran | `video convert latest --args '["-cpu-used","5"]' --two-pass --out covered.mkv` wrote VP9. `-i` was refused and `workflow check` required approval. |
 | Lossless trim selector | Ran | `video trim rotated.mov --lossless --from 2.4 --to 5 --out cut.mov` kept 2–5 s and 90° rotation. MP4 and MOV each matched 73 source video and 2 × 143 audio packet digests. A saved cover rendered before trimming. |
 | Keyframe seek | Ran | `video keyframes rotated.mov` returned 0, 2 and 4 seconds, matching the sync packets in FFprobe. |
 | Twelve-frame scrub preview | Ran | `shot FILE --page Editor --do "wait Playhead"` showed twelve samples across the timeline of a generated video. |
@@ -713,12 +713,12 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Tag filter | Ran | `metadata examples/receipt.png --find pixelwidth` returned 1200. |
 | Filter by value | Ran | `metadata examples/receipt.png --find IEC61966` returned the color profile. |
 | Movie properties | Ran | `metadata FILE.mp4 --find AVC1` matched the codec. The full report included size, duration, frame rate and audio track count. |
-| Extended movie tags | Gap | Shatter reports basic properties on supported movies. |
-| AVI and ASF tags | Gap | Shatter reports basic properties on supported movies. |
-| Matroska tags | Gap | Shatter reports basic properties on supported movies. |
+| Extended movie tags | Ran | `metadata rotated.mov --find title` and the MP4 equivalent returned Cut example. |
+| AVI and ASF tags | Ran | `metadata tag.avi --find title` and `metadata tag.asf --find title` returned the matching Studio sample title. |
+| Matroska tags | Ran | `metadata tag.mkv --find title` found Studio sample mkv. |
 | Open metadata links | Gap | Tag values are data. Shatter does not launch embedded addresses. |
 | Lossless tag removal | Ran | `metadata strip FILE --out NEW.png` or `NEW.jpg` removed author, GPS, XMP and comments. PNG chunks and JPEG scans matched byte for byte. A two-frame APNG kept both frames and their timing. |
-| Container-specific video tag removal | Gap | No in-place modification of originals. |
+| Container-specific video tag removal | Ran | `metadata strip tag.mkv --out clean-tag.mkv` left zero title matches. Also checked MP4, MOV, AVI and ASF copies. The source files retained their titles. |
 | Clipboard formats | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read text | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read image | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
@@ -1022,11 +1022,11 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | JPEG at 90 | Ran | `image convert FILE --quality 90 --out act90.jpg` and quality 85 returned 114,156 and 109,744 bytes. External engines and exact chroma settings are separate. |
 | JPEG at 85 | Ran | `image convert FILE --quality 90 --out act90.jpg` and quality 85 returned 114,156 and 109,744 bytes. External engines and exact chroma settings are separate. |
 | AVC conversion | Ran | `video render FILE --mute --width 320 --out export.mp4`. File conversion only. Encoder flags and AAC settings differ. |
-| HEVC transcoding preset | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
-| VP8 with Vorbis | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
-| VP9 with Vorbis | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
-| AV1 with Opus | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
-| Xvid with MP3 | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
+| HEVC transcoding preset | Ran | `video convert latest --preset hevc --out covered-hevc.mp4` used Apple’s encoder. FFprobe reported hvc1 and AAC. |
+| VP8 with Vorbis | Ran | `video convert latest --preset vp8-vorbis --out covered.webm` wrote both tracks, verified with FFprobe. |
+| VP9 with Vorbis | Ran | `video convert latest --preset vp9-vorbis --two-pass --out covered.mkv` wrote both tracks, verified with FFprobe. |
+| AV1 with Opus | Ran | `video convert latest --preset av1-opus --out covered-av1.webm` wrote both tracks, verified with FFprobe. |
+| Xvid with MP3 | Ran | `video convert latest --preset xvid-mp3 --out covered.avi` used FFmpeg’s MPEG-4 Part 2 encoder with XVID tag and MP3 audio. |
 | Animated GIF recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
 | Animated WebP recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
 | Animated PNG recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
@@ -1183,9 +1183,9 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Automatic codec fallback | Gap | Recording is session-based with a limited set of per-run controls. |
 | GIF palette selection | Ran | `video gif FILE --colors 16 --palette adaptive --out FILE.gif` limited colors across the animation. Gray palettes of two, four and eight colors decoded as requested. `record start --sample --gif --colors 32` also ran. |
 | Dither mode | Ran | `video gif FILE --colors 16 --dither none` wrote 69,203 bytes versus 82,662 with `ordered`. The Export GIF bar also switches dithering. |
-| Two-pass recording | Gap | Recording is session-based with a limited set of per-run controls. |
+| Two-pass recording | Ran | `video convert latest --two-pass --out covered.mkv` encoded a finished clip in two passes. `video convert status run35` reported pass 2 during a separate conversion. The second pass requires a completed recording. |
 | Audio-only capture | Gap | Recording is session-based with a limited set of per-run controls. |
-| Opus audio | Gap | Recording is session-based with a limited set of per-run controls. |
+| Opus audio | Ran | `video convert latest --out sound.opus` wrote Opus in Ogg. `--preset av1-opus` also produced Opus in WebM. |
 | Preflight device menu | Ran | `tray shot FILE` showed Record Screen with Sound. `tray press record-audio` and `record inputs` found one default input. `record start --microphone-id ID --system-audio --dry-run` selected both. No audio was recorded. Physical menu choice needs a live check. |
 | Hide desktop icons | Pending | `hide_desktop_icons` also applies to display captures and frozen selections. Check icons against the installed app. |
 | Capture crosshair setting | Ran | `overlay key c` extended the guide lines for this overlay. See `overlay shot FILE`. |

@@ -6,10 +6,46 @@ pub struct EffectSpec {
     pub settings: Map<str, std.json.Value>
 }
 
+priv fn effect_array(value: std.json.Value, kind: str) -> bool {
+    if !value.is_array() { return false }
+    let count = value.len()
+    if kind == "weights" || kind == "colors" {
+        if kind == "weights" && count != 3 { return false }
+        if kind == "colors" && (count == 0 || count > 8) { return false }
+        for i in 0..count {
+            let item = value.at(i) ?? .Null
+            if kind == "weights" {
+                let n = item.as_f64() ?? -3.0
+                if n < -2.0 || n > 2.0 { return false }
+            } else if !hex_color(item.as_str() ?? "") { return false }
+        }
+        return true
+    }
+    if count < 2 || count > (if kind == "curve" { 5 } else { 16 }) { return false }
+    let previous = -1.0
+    for i in 0..count {
+        let pair = value.at(i) ?? .Null
+        if !pair.is_array() || pair.len() != 2 { return false }
+        let at = (pair.at(0) ?? .Null).as_f64() ?? -1.0
+        let stop = pair.at(1) ?? .Null
+        if at <= previous || at > 1.0 || (i == 0 && at != 0.0) { return false }
+        if kind == "curve" {
+            let y = stop.as_f64() ?? -1.0
+            if y < 0.0 || y > 1.0 { return false }
+        } else {
+            let color = stop.as_str() ?? ""
+            if color.len() != 7 || !hex_color(color) { return false }
+        }
+        previous = at
+    }
+    previous == 1.0
+}
+
 priv fn effect_setting(value: std.json.Value, rule: std.json.Value) -> bool {
     let kind = (rule.get("kind") ?? .Null).as_str() ?? ""
     let max = rule.get("max") ?? .Null
     match kind {
+        "curve" | "stops" | "weights" | "colors" => effect_array(value, kind),
         "boolean" => value.is_bool(),
         "color" => hex_color(value.as_str() ?? ""),
         "path" => {

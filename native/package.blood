@@ -4,6 +4,7 @@ Package {
         symbols: ["shatter_*"]
         macos: Link {
             c_sources: [
+                "effects-color.m",
                 "cut.m",
                 "bridge.m", "bench.m", "capture.m", "image.m", "animation.m", "tools.m", "overlay.m", "render.m", "effects.m", "text.m", "pin.m", "record.m", "film.m", "stitch.m", "desk.m", "motion.m", "system.m", "net.m", "store.m",
                 "vendor/libwebp-1.6.0/sharpyuv/sharpyuv.c",

@@ -166,6 +166,10 @@ fn save_field(s: &mut Window, i: usize, kind: &str, tx: &mut Tx) {
             Ok(n) if n.is_number() => n,
             _ => return s.fail("Enter a number.".into()),
         },
+        "curve" | "stops" | "weights" | "colors" => match serde_json::from_str::<Value>(edit.text.trim()) {
+            Ok(values) if values.is_array() => values,
+            _ => return s.fail("Enter a JSON list.".into()),
+        },
         _ => json!(edit.text),
     };
     let mut effects = rows(&s.editor.doc, "effects");
@@ -341,7 +345,7 @@ fn effects(e: &Editor, k: Look) -> El {
     });
     body = body.child(field_box(k, input)).child(choices);
     if let Some(path) = &f.picture
-        && f.group.ends_with("-image")
+        && f.catalog.iter().any(|v| v["kind"] == f.group && v["settings"]["path"]["required"] == true)
     {
         body = body.child(field_box(
             k,

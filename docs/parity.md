@@ -372,23 +372,23 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Custom shapes | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m6–m8 drew a six-sided polygon, star and closed freeform path. |
 | Rotate view | Gap | No equivalent editable paths or type masks. |
 | Levels | Ran | `effects apply FILE --effects '[{"kind":"levels","black-point":0.25,"white-point":0.75,"gamma":2}]' --out OUT.png`. The offscreen editor added Levels and exposed all three values. |
-| Curves | Gap | See the effect samples above for supported adjustments. |
-| Exposure | Gap | See the effect samples above for supported adjustments. |
-| Vibrance | Gap | See the effect samples above for supported adjustments. |
+| Curves | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Exposure | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Vibrance | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Color balance | Ran | `effects apply FILE --effects '[{"kind":"color-balance","green":0.2}]' --out OUT.png`. A neutral pixel went from RGB 128,128,128 to 128,179,128. The capture edit matched the file output. |
-| Photo filters | Gap | See the effect samples above for supported adjustments. |
-| Channel mixer | Gap | See the effect samples above for supported adjustments. |
-| Lookup tables | Gap | See the effect samples above for supported adjustments. |
-| Threshold | Gap | See the effect samples above for supported adjustments. |
-| Gradient map | Gap | See the effect samples above for supported adjustments. |
+| Photo filters | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Channel mixer | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Lookup tables | Ran | `effects apply FILE --preset Swap --out OUT.png` matched the direct 3D .cube render byte for byte at 1200 × 800. |
+| Threshold | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Gradient map | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Selective color | Ran | `effects apply FILE --effects '[{"kind":"selective-color","source-color":"#BB5533","tolerance":0.25,"green":0.2}]' --out OUT.png`. Shifted the chosen patch and kept the blue and neutral patches. |
-| Shadows and highlights | Gap | See the effect samples above for supported adjustments. |
-| HDR toning | Gap | See the effect samples above for supported adjustments. |
-| Match color | Gap | See the effect samples above for supported adjustments. |
-| Equalize | Gap | See the effect samples above for supported adjustments. |
-| Auto tone | Gap | See the effect samples above for supported adjustments. |
+| Shadows and highlights | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| HDR toning | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Match color | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Equalize | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Auto tone | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Auto contrast | Ran | `effects apply FILE --effects '[{"kind":"auto-contrast"}]' --out OUT.png`. Stretched a gray ramp from 64–192 to 0–255 with alpha preserved. |
-| Auto color | Gap | See the effect samples above for supported adjustments. |
+| Auto color | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Sprite timeline | Gap | Grid split and image combination work on flattened files only. |
 | Tilemaps | Gap | Grid split and image combination work on flattened files only. |
 | Sprite slices | Gap | Grid split and image combination work on flattened files only. |
@@ -1110,7 +1110,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 5](https://x.com/ShareX/status/2115021425107202191) | Ran | Local statistics and PNG via `history stats today --out counts.png` |
 | [Post 6](https://x.com/ShareX/status/2108596557125910733) | Gap | Full recorder setup on a floating bar |
 | [Post 7](https://x.com/ShareX/status/2107940507393613826) | Access | Camera overlay needs consent |
-| [Post 8](https://x.com/ShareX/status/2107861375238434984) | Gap | CRT preset |
+| [Post 8](https://x.com/ShareX/status/2107861375238434984) | Ran | `effects sheet examples/dashboard.png` rendered a CRT sample with scanlines. |
 | [Post 9](https://x.com/ShareX/status/2107454339803414603) | Access | Simultaneous system and microphone audio needs consent |
 | [Post 10](https://x.com/ShareX/status/2105598038114746418) | Ran | GIF ranges via `video trim` |
 | [Post 11](https://x.com/ShareX/status/2105296998295380345) | Gap | Theme switch in the title bar |
@@ -1149,7 +1149,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 44](https://x.com/ShareX/status/1738778687363833873) | Pending | Capture options were verified by command. A matching recorder preferences screen remains unchecked. |
 | [Post 45](https://x.com/ShareX/status/1738465768424010021) | Pending | Hash results, progress and cancellation have command evidence. The interactive hash-result controls remain unchecked. |
 | [Post 46](https://x.com/ShareX/status/1737300998865961232) | Pending | `inspect ID` reported known fixture bounds, process and title. A separate inspection panel was not exercised. |
-| [Post 47](https://x.com/ShareX/status/1730456717182259618) | Gap | Particle backgrounds and edge overlap |
+| [Post 47](https://x.com/ShareX/status/1730456717182259618) | Ran | `effects apply FILE` with particles seed 39 and bleed 30 produced a 1260 × 860 output. |
 | [Post 48](https://x.com/ShareX/status/1711255752470405319) | Ran | Pin adjustment via `pin set` on a hidden fixture |
 | [Post 49](https://x.com/ShareX/status/1703405451755348381) | Windows | Desktop Duplication with NVIDIA encoding |
 | [Post 50](https://x.com/ShareX/status/1703405447821009408) | Windows | GPU path specific to Windows |
@@ -1213,17 +1213,17 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Classic arrow selector | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m11 and m14 drew classic shafts with open and filled heads next to tapered arrows. |
 | Shadow per-mark offsets | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m5 cast a blue shadow 12 px right and 14 px down with blur 2. |
 | Sticker browser | Ran | `stickers add NAME FILE` and `stickers list` share a folder with the editor’s Picture tool. Saving and selecting a sticker offscreen produced an editable picture mark. |
-| Individual gradient stop positions | Gap | None is a dedicated parameter in the effect catalog. |
-| Reverse stops | Gap | None is a dedicated parameter in the effect catalog. |
-| Interpolation choice | Gap | None is a dedicated parameter in the effect catalog. |
-| Compositing mode | Gap | None is a dedicated parameter in the effect catalog. |
-| Auto-crop padding | Gap | None is a dedicated parameter in the effect catalog. |
-| Pixelation border | Gap | None is a dedicated parameter in the effect catalog. |
-| Particles beyond edge | Gap | None is a dedicated parameter in the effect catalog. |
-| Tile effect | Gap | None is a dedicated parameter in the effect catalog. |
-| Slice effect | Gap | None is a dedicated parameter in the effect catalog. |
+| Individual gradient stop positions | Ran | `effects apply FILE` rendered stops at 0, 0.3 and 1 to a 1200 × 800 PNG. |
+| Reverse stops | Ran | `effects apply FILE` rendered the three-stop gradient with `reverse:true`. |
+| Interpolation choice | Ran | `effects apply FILE` rendered the three-stop gradient in `linear-srgb`. |
+| Compositing mode | Ran | `effects apply FILE` rendered the three-stop gradient using `multiply`. |
+| Auto-crop padding | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Pixelation border | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Particles beyond edge | Ran | `effects apply FILE` with particles seed 39 and bleed 30 added 30 pixels on each side. Repeat output matched byte for byte. |
+| Tile effect | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
+| Slice effect | Ran | `effects apply FILE` with `slice` seed 39 and particles seed 39 produced byte-identical repeats. |
 | Random watermark | Gap | None is a dedicated parameter in the effect catalog. |
-| Multicolor border | Gap | None is a dedicated parameter in the effect catalog. |
+| Multicolor border | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Selective color palette | Ran | `effects apply FILE --effects '[{"kind":"palette","colors":5}]' --out OUT.png` produced five colors. Two and sixteen colors also matched the requested count, with alpha preserved. |
 | JPEG chroma subsampling | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
 | PNG compression level | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |

@@ -26,6 +26,12 @@ Use `shatter effects list --json` for one catalog of effect kinds, settings and 
 
 `palette` maps shadows to `dark-color` and highlights to `light-color`. It uses two colors by default. Set `colors` from 2 to 16 to keep intermediate tones.
 
+Curves use two to five ordered `[input, output]` points in 0–1, with first and last input at 0 and 1. Five points use the Core Image tone curve. Other counts use linear interpolation. Exposure uses `ev`. Vibrance and the photo filter use `amount`. The channel mixer takes three RGB weights per output channel. Lookup tables accept UTF-8 3D .cube files with sides 2–64 and an optional input domain. Match color takes a reference picture and matches channel means and spreads. Auto tone stretches sampled luminance, equalize redistributes it, and auto color balances channel means. HDR toning compresses highlights and lifts shadows on a single picture. Shadows and highlights also accepts separate strength and radius.
+
+Gradient map takes two to sixteen ordered `[position, "#RRGGBB"]` stops from 0 to 1. Choose `reverse`, `srgb` or `linear-srgb` for `space`, and `normal`, `multiply`, `screen` or `overlay` for `blend`. Save a named gradient as an effect preset.
+
+CRT draws scanlines with adjustable spacing and amount. Tile repeats the picture into rows and columns. Slice offsets horizontal bands with a seed. A multicolor border takes a list of colors, ordered from inside out. A pixelated border extends the edge pixels into blocks. Auto-crop padding keeps pixels up to the source edge. Particles can extend the canvas with `bleed`.
+
 Both `watermark-text` and `watermark-image` accept `position` (top-left, top, top-right, left, center, right, bottom-left, bottom or bottom-right), `degrees` clockwise, `margin` in pixels and `opacity` from 0 to 1. Positions use the rotated bounds. The default unrotated text still uses the bottom-right baseline. Marks larger than the image clip at the canvas edges.
 
 With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. An ordinary file path uses the file directly. Library paths follow the saved edit as described [below](#which-version-leaves-the-library).

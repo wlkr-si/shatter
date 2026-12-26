@@ -39,7 +39,8 @@ pub fn effect_assets(mut effects: Vec<Map<str, std.json.Value>>, dir: str, mode:
         if !problem.is_empty() { return problem }
         let source = std.sys.Fs.resolve(path)?
         if mode is .Save && !source.starts_with("$dir/asset-") {
-            let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
+            let op = if shatter.mark_text(effect, "kind") == "lookup-table" { "effects.cube.check" } else { "image.info" }
+            let info = shatter.native.call(op, "{\"path\":${shatter.quote(source)}}")
             if !shatter.text(info, "error").is_empty() { return info }
             let data = std.sys.Fs.read_regular_bounded(source, 67_108_864)?
             let hash = std.enc.hex_32(std.hash.blake3(data.view_of()))

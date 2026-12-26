@@ -20,6 +20,7 @@
 #import <sys/sysctl.h>
 #import <net/if_dl.h>
 #import <Vision/Vision.h>
+#import <QuartzCore/CADisplayLink.h>
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -875,12 +876,21 @@ static void PaintPattern(CGContextRef c, NSDictionary *input, size_t w, size_t h
 
 @implementation ShatterPatternPanel
 - (BOOL)canBecomeKeyWindow { return YES; }
+- (void)sendEvent:(NSEvent *)event {
+  if (event.type == NSEventTypeKeyDown && event.keyCode == 53 && self == patternPanel) Dismiss(self);
+  else [super sendEvent:event];
+}
+- (void)resignKeyWindow {
+  [super resignKeyWindow];
+  if (self == patternPanel) Dismiss(self);
+}
 @end
 
 @interface ShatterPatternView : NSView
 @property NSMutableDictionary *plan;
 @property NSImage *still;
-@property NSTimer *tick;
+@property CADisplayLink *tick API_AVAILABLE(macos(14.0));
+@property NSTimer *fallback;
 @property double clockBase;
 @property double position;
 @property NSInteger speed;
@@ -893,12 +903,22 @@ static void PaintPattern(CGContextRef c, NSDictionary *input, size_t w, size_t h
 @implementation ShatterPatternView
 - (BOOL)acceptsFirstResponder { return YES; }
 
-- (void)viewWillMoveToWindow:(NSWindow *)next {
-  if (!next) {
+- (void)stopDrawing {
+  if (@available(macOS 14.0, *)) {
     [self.tick invalidate];
     self.tick = nil;
   }
+  [self.fallback invalidate];
+  self.fallback = nil;
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)next {
+  if (!next) [self stopDrawing];
   [super viewWillMoveToWindow:next];
+}
+
+- (void)drawFrame:(id)sender {
+  self.needsDisplay = YES;
 }
 
 - (double)offset {
@@ -913,17 +933,19 @@ static void PaintPattern(CGContextRef c, NSDictionary *input, size_t w, size_t h
 }
 
 - (void)refresh {
-  [self.tick invalidate];
-  self.tick = nil;
+  [self stopDrawing];
   if ([self.plan[@"pattern"] isEqual:@"motion"]) {
     self.still = nil;
     if (self.speed) {
-      __weak ShatterPatternView *view = self;
-      self.tick = [NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
-        if (!view) [timer invalidate];
-        else if (!ShatterCallback(^{ view.needsDisplay = YES; })) [timer invalidate];
-      }];
-      [NSRunLoop.mainRunLoop addTimer:self.tick forMode:NSRunLoopCommonModes];
+      NSInteger rate = self.window.screen.maximumFramesPerSecond ?: 60;
+      if (@available(macOS 14.0, *)) {
+        self.tick = [self displayLinkWithTarget:self selector:@selector(drawFrame:)];
+        self.tick.preferredFrameRateRange = CAFrameRateRangeMake(MIN(60,rate), rate, rate);
+        [self.tick addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+      } else {
+        self.fallback = [NSTimer timerWithTimeInterval:1.0/rate target:self selector:@selector(drawFrame:) userInfo:nil repeats:YES];
+        [NSRunLoop.mainRunLoop addTimer:self.fallback forMode:NSRunLoopCommonModes];
+      }
     }
   } else {
     CGFloat scale = self.window.backingScaleFactor ?: 1;
@@ -1010,8 +1032,7 @@ static void PaintPattern(CGContextRef c, NSDictionary *input, size_t w, size_t h
 
 static void StopPattern(NSPanel *panel) {
   ShatterPatternView *view = (ShatterPatternView *)panel.contentView;
-  [view.tick invalidate];
-  view.tick = nil;
+  [view stopDrawing];
 }
 
 static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
@@ -1064,6 +1085,7 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
     view.position = [input[@"at_ms"] doubleValue] * view.speed / 1000;
     view.clockBase = NSProcessInfo.processInfo.systemUptime;
     panel.contentView = view;
+    view.plan[@"display"] = screen.deviceDescription[@"NSScreenNumber"];
     [view refresh];
     patternPanel = panel;
     [panel makeFirstResponder:view];
@@ -1522,6 +1544,17 @@ static NSDictionary *PictureLinks(NSDictionary *input, ShatterError error) {
 }
 
 void ShatterOpenTools(void) {
+  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
+    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+      ShatterCallback(^{
+        if (!patternPanel) return;
+        ShatterPatternView *view = (ShatterPatternView *)patternPanel.contentView;
+        for (NSScreen *screen in NSScreen.screens) {
+          if ([screen.deviceDescription[@"NSScreenNumber"] isEqual:view.plan[@"display"]]) return;
+        }
+        Dismiss(patternPanel);
+      });
+    }];
   HashLock = [NSLock new];
   HashJobs = [NSMutableDictionary dictionary];
   ShatterRegister(@"file.download", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Download(input,error); });

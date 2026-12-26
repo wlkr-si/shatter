@@ -439,8 +439,8 @@ impl Editor {
         }
         self.coast = None;
         self.pan = [0.; 2];
-        let b = bounds(place);
         let f = Frame::new(self, w, h);
+        let b = if place["reason"] == "Incomplete reading" { f.crop } else { bounds(place) };
         let [_, _, width, height] = Bounds(f.map(b.0), f.map(b.1)).rect();
         let fit = ((w - 32.) / width.max(1.)).min((h - 32.) / height.max(1.));
         if fit < 1. {
@@ -471,7 +471,7 @@ pub(super) fn outlines(e: &Editor, frame: Frame, k: Look) -> rune::Shape {
             if (i == e.review.step) != active {
                 continue;
             }
-            let b = bounds(place);
+            let b = if place["reason"] == "Incomplete reading" { frame.crop } else { bounds(place) };
             let [x, y, w, h] = Bounds(frame.map(b.0), frame.map(b.1)).rect();
             let [a, b, c, d] = Bounds([x - 2., y - 2.], [x + w + 2., y + h + 2.]).corners();
             let line = [a, b, c, d, a];

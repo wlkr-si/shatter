@@ -56,9 +56,16 @@ Use `prepare batch DIR --arrow "Review" --step "Send" --folder NEW` or list file
 
 Use the returned IDs. `latest` follows the newest capture. Save a tracked copy with `save ID --folder DIR` before using `history rename ID COPY.png`. Use `history links ID --pasteboard NAME` after the capture has a confirmed web share. OCR can miss words. Try `text PATH --accurate` before targeting a missed word, then inspect the exported picture before sharing. `edit add --on-text` and `prepare` accept `--match N` for an occurrence in reading order or `--match all`. Covers default to all occurrences. Solid Redact hides pixels. Blur and Pixelate retain information about them.
 
-Picture commands use the visible edit for library IDs and paths. History search also uses visible words. `history search 'kind:image tag:work today'` can combine text with filters. `earlier_copy` in an edit reply names a saved file that may still show covered pixels. Use `edit ID flush` to finish pending updates. Use `clipboard write finished.png --pasteboard NAME` and `clipboard read --pasteboard NAME` for a private round trip.
+Picture commands use the visible edit for library IDs and paths. History search uses indexed visible words. After an edit, check `status.indexing` if the first search misses. For an immediate reading use `text ID --plain`. `history search 'kind:image tag:work today'` can combine text with filters. `earlier_copy` in an edit reply names a saved file that may still show covered pixels. Use `edit ID flush` to finish pending updates. Use `clipboard write finished.png --pasteboard NAME` and `clipboard read --pasteboard NAME` for a private round trip.
 
 `share ID --to FOLDER` writes to an existing folder and returns a receipt. Use `uploader inputs ID` before sharing. Text answers are private by default. An SXCU may list ordinary labels in `"PlainInputs":["Title"]`. Credentials and authentication fields stay private even if listed. Pipe a JSON object of public answers into `share ID --answers-stdin` or `uploader test ID --answers-stdin`. Choices start at zero. For credentials, use only `uploader import - --id ID`. Edit a copy with `uploader export ID --out NEW.sxcu`. Replace REPLACE_CREDENTIAL before importing. Pipe a public JSON or XML draft into `uploader format -` to indent it.
+
+In a development checkout, run `tools/mock-host --port 48778`. In another shell, import this local example, then use a generated PNG. The test should return HTTP 200 and a loopback URL.
+
+```sh
+echo '{"Name":"Local","RequestURL":"http://127.0.0.1:48778/multipart","Body":"MultipartFormData","FileFormName":"file","Arguments":{"title":"sample.png"},"URL":"{json:files[0].url}"}' | tools/dev uploader import - --id local
+tools/dev uploader test local --file sample.png --after none
+```
 
 Check a public SXCU with `uploader import FILE --id NEW --dry-run` before sending. A syntax refusal names the response field. For example, `{json:files[(@.length-1)].url}` reads the last file's link. A successful upload with a warning may already be on the host. Check its receipt before retrying.
 
@@ -119,6 +126,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `record start --sample --area 0 0 320 180 --highlight --no-controls`, `record pause`, `record move 120 60` and `record resume` keep one take. Finish it with `record stop --wait`. Set `record_highlight` to draw the halo in every take. The separate `highlight_on_login` shows the live halo for up to a day on installed startup. `highlight stop` ends it sooner.
 - `record start --sample --duration 3 --no-controls --wait --out sample.mp4` makes silent generated frames. `video gif sample.mp4 --width 320 --max-bytes 300000 --out sample.gif` makes a bounded GIF. `video info sample.gif` checks it.
 - `pin open FILE --hidden` rehearses a pin. `pin shot ID --hover --out pin.png` draws it and `pin close ID` closes it.
+- Try `workflow set read '{"steps":[{"ask":"text.read","id":"%id","plain":true}]}'` and `workflow run read latest`. Use `describe workflow set` for the full request.
 - `workflow set NAME JSON`, `workflow check NAME` and `workflow run NAME FILE` save, check and run steps. Use request names from `describe`. Inspect required approvals before running.
 - Use `"wait":true` on a workflow step to pause before it runs. Read `workflow runs [RUN]`, then use `workflow next RUN`, `workflow skip RUN` or `workflow stop RUN`. Return continues, Space or secondary click skips, and Escape stops. While the run is waiting, use `shot proof.png --page workflows --tree` to see the prompt. Ask the person to approve programs in the window or Terminal.
 - Turn on `ask_after_capture` to choose Send, Mark up, Keep, Read or Pin after a still capture. Rehearse on a file with `workflow goal FILE`, then use `workflow choose RUN send|markup|keep|read|pin`.

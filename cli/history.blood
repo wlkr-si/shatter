@@ -15,7 +15,11 @@ pub fn import_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         i += 2
     }
-    ask(shatter.put(request, "tags", std.json.encode(tags)))
+    let reply = ask(shatter.put(request, "tags", std.json.encode(tags)))
+    if shatter.reply_text(reply, "code") == "not-found" && !args.contains("--workflow") {
+        return shatter.put_text(reply, "error", "File not found. Run shatter import FILE with an existing picture or video.")
+    }
+    reply
 }
 
 pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
@@ -91,6 +95,7 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if act == "show" && args.len() == at + 2 && args[at+1] == "--original" {
                 request = shatter.put(request, "original", "true")
             } else if args.len() != at + 1 { return usage("Give $act a capture ID or latest.") }
+            if act == "show" && !shatter.capture_reference(args[at]) { return usage("Use latest or an ID from shatter history list.") }
             request = shatter.put_text(request, "id", args[at])
         }
         "tag" => {

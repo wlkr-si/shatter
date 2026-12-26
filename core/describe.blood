@@ -79,9 +79,9 @@ pub fn commands() -> Vec<Command> {
         entry("edit ID flush", "edit.flush", "Finish updating the saved picture and report an earlier copy", true),
         entry("edit ID reset", "edit.reset", "Return to the untouched original", true),
         entry("render ID [--edit JSON|FILE [--original]] [--out PATH] [--format png|bgra]", "render", "Render current pixels. Replacing a saved edit in a preview requires --original", true),
-        entry("export ID --out PATH [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png] [--png-colors N] [--dither] [--png-level 0-9] [--png-filter FILTER] [--jpeg-chroma CHROMA] [--bmp-depth BITS]", "export", "Write a flattened picture or clip without original metadata", true),
+        entry("export ID --out PATH [--edit JSON] [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png] [--png-colors N] [--dither] [--png-level 0-9] [--png-filter FILTER] [--jpeg-chroma CHROMA] [--bmp-depth BITS]", "export", "Write a flattened picture or clip without original metadata", true),
         entry("history list [--limit N] [--before ID]", "history.list", "List captures newest first. Pass next_before to continue", false),
-        entry("history search QUERY [--limit N]", "history.search", "Rank words in names, apps, titles, tags, IDs, sources, text and codes. Use * or ? in name:, title: and app:. Filter by kind:, tag:, today, yesterday, last week or YYYY-MM-DD", false),
+        entry("history search QUERY [--limit N]", "history.search", "Search names, apps, titles, tags, IDs, sources and indexed words and codes. New edits need time to index. Check status.indexing or read the capture with text ID --plain. Use * or ? in name:, title: and app:. Filter by kind:, tag:, today, yesterday, last week or YYYY-MM-DD", false),
         entry("history stats [QUERY] [--out FILE.png]", "history.stats", "Count visible history by kind, source, app and tag, excluding trash. Optionally save a PNG with the top eight in each group", true),
         entry("history show ID [--original]", "history.show", "Read the capture record. Request --original for private source metadata", false),
         entry("history complete PREFIX", "history.complete", "Suggest visible tags, apps and names as search filters", false),
@@ -213,7 +213,7 @@ pub fn commands() -> Vec<Command> {
         entry("overlay close", "overlay.close", "Cancel the selection", true),
         entry("settings list", "settings.list", "Read every setting and its meaning", false),
         entry("settings get KEY", "settings.get", "Read one setting. editor_shortcuts lists default keys under initial and overrides under value. editor_groups lists tools by button", false),
-        entry("settings set KEY VALUE", "settings.set", "Change one setting", true),
+        entry("settings set KEY VALUE", "settings.set", "Change one setting. For example, settings set record_format gif", true),
         entry("settings apply JSON", "settings.apply", "Validate and apply values together", true),
         entry("uploader presets", "uploader.presets", "List documented upload settings and verification status", false),
         entry("uploader import FILE [--id ID] | uploader import - --id ID", "uploader.import", "Import a storage or SXCU profile from a file or pipe. A dry run checks response expressions without saving or sending", true),
@@ -337,15 +337,80 @@ priv fn matches_command(item: Command, topic: str) -> bool {
     topic.is_empty() || item.ask == topic || item.command == topic || item.command.starts_with("$topic ")
 }
 
+priv fn nearest_word(word: str, choices: Vec<str>) -> str {
+    if word.len() < 2 || word.len() > 64 || choices.contains(word) { return "" }
+    let best: u64 = 3
+    let answer = ""
+    for candidate in choices {
+        if candidate.len() > word.len() + 2 || word.len() > candidate.len() + 2 { continue }
+        let distance = text_distance(word, candidate)
+        if distance < best {
+            answer = candidate.clone()
+            best = distance
+        }
+    }
+    answer
+}
+
+pub fn command_hint(args: Vec<str>) -> str {
+    if args.is_empty() { return "" }
+    let verbs: Vec<str> = []
+    let actions: Vec<str> = []
+    let options: Vec<str> = ["--json", "--dry-run"]
+    let second = args.get(1) ?? ""
+    let catalog = commands()
+    for item in catalog {
+        let words = item.command.split(" ")
+        if !verbs.contains(words[0]) { verbs.push(words[0].clone()) }
+        if words[0] != args[0] || words.len() < 2 { continue }
+        let action = words[1]
+        if !action.is_empty() && action.byte(0) >= 'a' && action.byte(0) <= 'z' && !actions.contains(action) { actions.push(action.clone()) }
+    }
+    if !verbs.contains(args[0]) {
+        let verb = nearest_word(args[0], verbs)
+        if !verb.is_empty() { return "shatter $verb" }
+        return ""
+    }
+    let topic = if actions.contains(second) { "${args[0]} $second" } else { args[0].clone() }
+    if topic == args[0] && !second.starts_with("-") {
+        let action = nearest_word(second, actions)
+        if !action.is_empty() { return "shatter $topic $action" }
+    }
+    for item in catalog {
+        if !item.command.starts_with("$topic ") { continue }
+        let parts = item.command.split("--")
+        for i in 1..parts.len() {
+            let part = parts[i]
+            let n: u64 = 0
+            while n < part.len() {
+                let c = part.byte(n)
+                if c != '-' && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') { break }
+                n += 1
+            }
+            if n > 0 { options.push("--${part[0..n]}") }
+        }
+    }
+    for arg in args {
+        if !arg.starts_with("--") || options.contains(arg) { continue }
+        return nearest_word(arg, options)
+    }
+    ""
+}
+
 pub fn describe_topic(topic: str) -> str {
     let items = commands().filter { item => matches_command(item, topic) }
-    if items.is_empty() { return refuse("not-found", "No command or request matches. Run shatter --help or shatter describe.") }
+    if items.is_empty() {
+        let hint = command_hint(topic.split(" "))
+        if !hint.is_empty() { return refuse("not-found", "Did you mean $hint?") }
+        return refuse("not-found", "No command or request matches. Run shatter --help or shatter describe.")
+    }
     let codes: Map<str, u8> = Map.new()
     for code in ["failed", "usage", "not-found", "permission", "busy", "conflict", "refused", "not-running", "timeout"] {
         codes.insert(code.clone(), exit_code(code))
     }
     let result = "{\"version\":\"$VERSION\",\"commands\":${std.json.encode(items)},\"codes\":${std.json.encode(codes)}}"
     let example = match topic {
+        "workflow" | "workflow set" | "workflow.set" => r#"{"ask":"workflow.set","name":"read","workflow":{"steps":[{"ask":"text.read","id":"%id","plain":true}]}}"#,
         "prepare" => r#"{"ask":"prepare","path":"/absolute/sample.png","redact":"email","arrow":"Title","step":"Review","out":"/absolute/finished.png"}"#,
         "compare" | "image.compare" => r#"{"ask":"image.compare","left":"/absolute/approved.png","right":"/absolute/new.png","check":true,"skip":[{"x":0,"y":0,"w":100,"h":30}],"areas":{"chart":{"x":0,"y":30,"w":400,"h":200}}}"#,
         "since" => r#"{"ask":"since","id":"latest","from":"/absolute/new.png","check":true,"areas":{"status":{"x":0,"y":0,"w":200,"h":40}}}"#,

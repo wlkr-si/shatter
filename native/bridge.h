@@ -1,0 +1,31 @@
+#import <AppKit/AppKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NSDictionary *_Nullable (^ShatterOp)(NSDictionary *input, NSError **error);
+
+void ShatterRegister(NSString *name, ShatterOp op);
+void ShatterRegisterMain(NSString *name, ShatterOp op);
+void ShatterEmit(NSString *event, NSDictionary *detail);
+NSError *ShatterRefusal(NSString *code, NSString *message);
+
+void ShatterOpenCapture(void);
+void ShatterOpenImage(void);
+void ShatterOpenOverlay(void);
+void ShatterOpenRender(void);
+void ShatterOpenEffects(void);
+void ShatterOpenText(void);
+void ShatterOpenPin(void);
+void ShatterOpenRecord(void);
+void ShatterOpenStitch(void);
+void ShatterOpenDesk(void);
+void ShatterOpenNet(void);
+
+uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, size_t json_length);
+uint64_t shatter_event(double seconds);
+size_t shatter_size(uint64_t reply);
+void shatter_take(uint64_t reply, uint8_t *out, size_t length);
+void shatter_app_run(void);
+void shatter_app_stop(void);
+
+NS_ASSUME_NONNULL_END

@@ -1,0 +1,17 @@
+#!/bin/bash
+set -uo pipefail
+dir=/tmp/shatter-slots
+mkdir -p "$dir"
+free=$(df -g / | awk 'NR==2 {print $4}')
+if [ "$free" -lt 60 ]; then
+  echo "Only $free GB free and the floor is 60. Clear build output first." >&2
+  exit 75
+fi
+while :; do
+  for n in 1 2; do
+    /usr/bin/lockf -s -t 0 -k "$dir/$n" nice -n 10 "$@"
+    code=$?
+    [ "$code" -ne 75 ] && exit "$code"
+  done
+  sleep 2
+done

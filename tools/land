@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ -z "${SHATTER_LANDING:-}" ]; then
+  exec env SHATTER_LANDING=1 /usr/bin/lockf -k /tmp/shatter-land.lock "$0" "$@"
+fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Commit your work first." >&2
+  exit 1
+fi
+git fetch -q origin main
+git rebase origin/main
+tools/check
+git push origin HEAD:main
+git log --oneline -1

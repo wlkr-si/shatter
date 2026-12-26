@@ -1,0 +1,142 @@
+#import "bridge.h"
+
+static NSMutableDictionary<NSString *, ShatterOp> *ops;
+static NSMutableDictionary<NSNumber *, NSData *> *replies;
+static NSMutableArray<NSData *> *events;
+static NSCondition *gate;
+static uint64_t next_reply;
+
+static void Open(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    ops = [NSMutableDictionary dictionary];
+    replies = [NSMutableDictionary dictionary];
+    events = [NSMutableArray array];
+    gate = [NSCondition new];
+    ShatterOpenCapture();
+    ShatterOpenImage();
+    ShatterOpenOverlay();
+    ShatterOpenRender();
+    ShatterOpenEffects();
+    ShatterOpenText();
+    ShatterOpenPin();
+    ShatterOpenRecord();
+    ShatterOpenStitch();
+    ShatterOpenDesk();
+    ShatterOpenNet();
+  });
+}
+
+static NSData *Encode(NSDictionary *value) {
+  if (![NSJSONSerialization isValidJSONObject:value]) {
+    value = @{@"code" : @"failed", @"error" : @"The answer could not be written as JSON."};
+  }
+  return [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingWithoutEscapingSlashes error:nil];
+}
+
+static uint64_t Keep(NSData *data) {
+  [gate lock];
+  uint64_t reply = ++next_reply;
+  replies[@(reply)] = data;
+  [gate unlock];
+  return reply;
+}
+
+void ShatterRegister(NSString *name, ShatterOp op) { ops[name] = op; }
+
+void ShatterRegisterMain(NSString *name, ShatterOp op) {
+  ops[name] = ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (NSThread.isMainThread) return op(input, error);
+    __block NSDictionary *answer = nil;
+    __block NSError *refusal = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      NSError *inner = nil;
+      answer = op(input, &inner);
+      refusal = inner;
+    });
+    if (error) *error = refusal;
+    return answer;
+  };
+}
+
+NSError *ShatterRefusal(NSString *code, NSString *message) {
+  return [NSError errorWithDomain:code code:1 userInfo:@{NSLocalizedDescriptionKey : message}];
+}
+
+void ShatterEmit(NSString *event, NSDictionary *detail) {
+  NSMutableDictionary *whole = [detail mutableCopy];
+  whole[@"event"] = event;
+  NSData *data = Encode(whole);
+  [gate lock];
+  [events addObject:data];
+  [gate signal];
+  [gate unlock];
+}
+
+uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, size_t json_length) {
+  Open();
+  @autoreleasepool {
+    NSString *name = [[NSString alloc] initWithBytes:op length:op_length encoding:NSUTF8StringEncoding];
+    ShatterOp run = name ? ops[name] : nil;
+    if (!run) return Keep(Encode(@{@"code" : @"usage", @"error" : [NSString stringWithFormat:@"There is no native operation called %@.", name]}));
+    NSData *data = json_length ? [NSData dataWithBytes:json length:json_length] : [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *input = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![input isKindOfClass:NSDictionary.class]) return Keep(Encode(@{@"code" : @"usage", @"error" : @"The input is not a JSON object."}));
+    NSError *error = nil;
+    NSDictionary *answer = nil;
+    @try {
+      answer = run(input, &error);
+    } @catch (NSException *trouble) {
+      error = ShatterRefusal(@"failed", trouble.reason ?: trouble.name);
+      answer = nil;
+    }
+    if (answer) return Keep(Encode(answer));
+    NSSet *known = [NSSet setWithArray:@[ @"usage", @"not-found", @"permission", @"busy", @"conflict", @"refused", @"failed", @"not-running", @"timeout" ]];
+    NSString *code = error && [known containsObject:error.domain] ? error.domain : @"failed";
+    return Keep(Encode(@{@"code" : code, @"error" : error.localizedDescription ?: @"It failed without saying why."}));
+  }
+}
+
+uint64_t shatter_event(double seconds) {
+  Open();
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+  [gate lock];
+  while (events.count == 0 && [gate waitUntilDate:until]) {
+  }
+  NSData *data = events.firstObject;
+  if (data) [events removeObjectAtIndex:0];
+  [gate unlock];
+  return data ? Keep(data) : 0;
+}
+
+size_t shatter_size(uint64_t reply) {
+  [gate lock];
+  size_t size = replies[@(reply)].length;
+  [gate unlock];
+  return size;
+}
+
+void shatter_take(uint64_t reply, uint8_t *out, size_t length) {
+  [gate lock];
+  NSData *data = replies[@(reply)];
+  [data getBytes:out length:MIN(length, data.length)];
+  [replies removeObjectForKey:@(reply)];
+  [gate unlock];
+}
+
+void shatter_app_run(void) {
+  Open();
+  @autoreleasepool {
+    NSApplication *app = NSApplication.sharedApplication;
+    [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    [app run];
+  }
+}
+
+void shatter_app_stop(void) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [NSApp stop:nil];
+    NSEvent *nudge = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+    [NSApp postEvent:nudge atStart:YES];
+  });
+}

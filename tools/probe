@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build/probe
+for f in native/*.m; do
+  o=build/probe/$(basename "$f").o
+  if [ ! -e "$o" ] || [ "$f" -nt "$o" ] || [ native/bridge.h -nt "$o" ]; then
+    clang -fobjc-arc -O1 -Wall -Werror -mmacosx-version-min=15.0 -c "$f" -o "$o"
+  fi
+done
+clang -mmacosx-version-min=15.0 native/probe.c build/probe/*.o -o build/probe/native -framework AppKit -framework Foundation -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework Vision -framework Carbon -framework Security -framework QuartzCore -framework VideoToolbox -framework Accelerate -framework ApplicationServices
+exec build/probe/native "$@"

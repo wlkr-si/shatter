@@ -1,0 +1,75 @@
+# How Shatter fits together
+
+```
+agents ── MCP ──┐
+you ── command ─┼── shatter.sock ── resident (Shatter.app) ── engine ──┬── core     decisions, no side effects
+the window ─────┘                        │                              ├── native   Apple frameworks, one JSON door
+hotkeys, menu bar, overlay, pins ────────┘                              └── ~/.shatter
+```
+
+| Folder | Package | What it holds |
+| --- | --- | --- |
+| `core/` | `shatter` | Pure Blood: settings schema, edit document, name patterns, selection geometry, workflows, uploader files, refusal codes. No files, clock, network or processes |
+| `native/` | `shatter.native` | `bridge.blood` and one Objective-C file for each Apple area |
+| `engine/` | `shatter.engine` | Files, history, state and answers to requests |
+| `cli/` | `shatter.cli` | `cli/main.blood` is the one executable: command, resident, MCP server, login setup |
+| `app/` | Rust, Rune | The window: library, editor, settings. Its own process, built as `Contents/Helpers/Shatter Window.app` |
+
+## One executable, two ways to run
+
+`Shatter.app/Contents/MacOS/Shatter` is the Blood program. `shatter` on the path is a link to it. Run as `Shatter serve` by launchd (label `si.wlkr.shatter`) or opened from Finder, it is the resident: Blood forks the server onto its own thread and gives the main thread to `shatter_app_run`, which runs AppKit as an accessory app. Run as `shatter COMMAND`, it sends a request to the resident. Commands that need the screen start the resident if it is not running, because macOS gives the permission to Shatter and not to the terminal. Commands that only read files or render may answer in process.
+
+Long requests must not hold up short ones. The server reads each request on its own task; screen, render and record work runs beside it, and engine state is behind one lock held only for state.
+
+## Requests
+
+One line of JSON with `ask`, answered by one line of JSON. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.
+
+## The native door
+
+`native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. No Blood callbacks, no pointers in Blood. Pixels never cross the door: operations read and write files by path.
+
+Each file registers its operations in one function named in `bridge.h`. Operations run on the caller's thread and may block it; `ShatterRegisterMain` runs one on the main thread. Rectangles for the screen are global points with the origin at the top left of the main display. Rectangles inside an image are pixels with the origin at the top left.
+
+| File | Operations |
+| --- | --- |
+| `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` |
+| `image.m` | `image.info` `image.convert` `image.thumb` `image.compare` `image.combine` `image.split` `clipboard.read` `clipboard.write` |
+| `overlay.m` | `overlay.open` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, event `overlay.done` |
+| `render.m` | `render` `render.kinds` |
+| `effects.m` | `effects.apply` `effects.list` |
+| `text.m` | `text.read` `codes.read` `codes.make` |
+| `pin.m` | `pin.open` `pin.list` `pin.set` `pin.shot` `pin.close`, event `pin.closed` |
+| `record.m` | `record.start` `record.pause` `record.stop` `record.state` `video.info` `video.gif` `video.trim` `video.frame`, event `record.ended` |
+| `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` |
+| `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `sound.play` `open.path`, events `key` `tray` `toast` |
+| `net.m` | `net.send` `secret.set` `secret.has` `secret.remove` |
+
+`net.send` takes secret names, and `net.m` swaps in the values itself, so secrets never pass through Blood, JSON or logs.
+
+## Files
+
+`~/.shatter`, or `SHATTER_HOME`:
+
+```
+settings.json
+captures/20261225-213012-4f2a/
+  original.png or original.mp4
+  meta.json      id, at, kind, w, h, scale, x, y, display, app, bundle, title, source, name, tags, saved, shared
+  edit.json      the edit document, absent until edited
+  render.png     made from original and edit, safe to delete
+  text.json      words with boxes, absent until read
+  thumb.jpg
+workflows/  uploaders/  trash/
+run/shatter.sock  run/window.sock  run/shatter.log
+```
+
+The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter` by default. The folder names in `captures` are the IDs and sort by time. `latest` works wherever an ID does.
+
+## After a capture
+
+Every source (hotkey, command, overlay, import, watch folder, recording, scroll) ends in one function in the engine, which stores the capture and then runs a workflow: a list of steps such as save, copy, edit, read text, pin, upload. The default workflow saves and copies.
+
+## The window
+
+The window is a separate Rune program that talks to `shatter.sock` like any other client and listens on `run/window.sock` for Rune's inspector. `shatter window` and `shatter shot` drive it, as in Body's `cli/window.blood`. The editor shows pictures made by `render`, so the screen, the file and the upload are always the same pixels.

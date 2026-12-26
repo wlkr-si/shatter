@@ -1,0 +1,45 @@
+# The edit document
+
+`edit.json` sits beside an untouched original. The window, the commands and agents all write the same document, and `render` is the only thing that draws it.
+
+```json
+{
+  "version": 1,
+  "crop": {"x": 0, "y": 0, "w": 1200, "h": 800},
+  "marks": [
+    {"id": "m1", "kind": "arrow", "x": 40, "y": 60, "x2": 300, "y2": 200, "color": "#FF3B30", "width": 6}
+  ],
+  "effects": [{"kind": "border", "size": 2, "color": "#000000"}],
+  "backdrop": {"kind": "gradient", "colors": ["#1E1E2E", "#45475A"], "pad": 64, "radius": 12, "shadow": 0.4}
+}
+```
+
+All positions are pixels of the original, origin at the top left, so cropping never moves a mark. `marks` draw in order, first at the bottom. Then `crop`, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
+
+Sizes left out are chosen from the picture: `unit = max(2, round(min(w, h) / 200))`, line width `unit`, text size `7 * unit`.
+
+Every mark has `id` and `kind`, and may have `color` (`#RRGGBB` or `#RRGGBBAA`, default `#FF3B30`), `opacity` 0 to 1, `rotate` degrees, `shadow` true or false (default true for arrow, line, shapes, text and step), `locked` and `hidden`.
+
+| Kind | Fields | Draws |
+| --- | --- | --- |
+| `rect` | `x y w h`, `width`, `fill`, `radius`, `dash` | A box, outlined, filled or both |
+| `ellipse` | `x y w h`, `width`, `fill`, `dash` | An ellipse inside the box |
+| `line` | `x y x2 y2`, `width`, `dash`, `bend` | A line. `bend` is `{x, y}`, a point it curves through |
+| `arrow` | as `line`, `heads`: `end`, `start`, `both` | An arrow, tapered, head sized to the width |
+| `pen` | `points` as `[[x, y], ...]`, `width` | A smoothed freehand stroke |
+| `marker` | `points` or `x y w h`, `width` | A highlighter that multiplies, default `#FFE600` |
+| `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `align`, `fill`, `outline` | Text, wrapped at `w` when given, on a plate when `fill` is given |
+| `callout` | as `text` with `h`, `tip` as `{x, y}` | A speech bubble pointing at `tip` |
+| `step` | `x y`, `n`, `size` | A numbered disc. `n` left out counts up from the last one |
+| `redact` | `x y w h`, `color` default `#000000` | A solid cover. The way to hide something for certain |
+| `pixelate` | `x y w h`, `size` | Coarse blocks, each a single average, with slight noise |
+| `blur` | `x y w h`, `size` | A blur. For looks, not for secrets |
+| `spotlight` | `x y w h`, `radius`, `shape`: `rect`, `ellipse`, `dim` 0 to 1 | Darkens everything else. Several share one dimming |
+| `magnify` | `x y w h`, `to` as `{x, y}`, `zoom` | An enlarged copy of the area, centred on `to` |
+| `erase` | `x y w h` | Fills the area from the colours around its edge |
+| `image` | `x y w h`, `path` | Another picture. The engine copies it in beside the original |
+| `cursor` | `x y`, `size` | An arrow pointer |
+
+`redact`, `pixelate`, `blur`, `spotlight`, `magnify` and `erase` act on the picture and every mark below them.
+
+Instead of numbers, commands may place a mark on words: `{"kind":"redact","on":{"text":"sk-live"}}` covers every match found by reading the picture, and `{"on":{"pattern":"email"}}` covers a known kind: `email`, `phone`, `card`, `key`, `ip`, `url`. The engine turns these into plain marks before saving.

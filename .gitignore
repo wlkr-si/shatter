@@ -1,0 +1,5 @@
+build/
+.blood/
+target/
+.DS_Store
+*.log

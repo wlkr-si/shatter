@@ -544,12 +544,37 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, NSError **error) {
   return image;
 }
 
-CGImageRef ShatterApplyEffects(CGImageRef image, NSArray *effects, NSError **error) {
-  CIImage *output = Pipeline([CIImage imageWithCGImage:image], effects, error);
+CGContextRef ShatterApplyEffects(CGImageRef image, NSArray *effects, NSError **error) {
+  size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+  CGColorSpaceRef space = CGImageGetColorSpace(image);
+  CGBitmapInfo layout = kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst;
+  NSMutableData *data = [NSMutableData dataWithLength:width * height * 4];
+  CGContextRef bitmap = CGBitmapContextCreate(data.mutableBytes, width, height, 8, width * 4, space, layout);
+  if (!bitmap) {
+    *error = ShatterRefusal(@"failed", @"Could not read the composite pixels.");
+    return NULL;
+  }
+  CGContextSetBlendMode(bitmap, kCGBlendModeCopy);
+  CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), image);
+  CGContextRelease(bitmap);
+  CIImage *input = [CIImage imageWithBitmapData:data bytesPerRow:width * 4 size:CGSizeMake(width, height)
+                                         format:kCIFormatBGRA8 colorSpace:space];
+  CIImage *output = Pipeline(input, effects, error);
   if (!output) return NULL;
-  CGImageRef pixels = [Renderer() createCGImage:output fromRect:output.extent];
-  if (!pixels) *error = ShatterRefusal(@"failed", @"Could not render the effects.");
-  return pixels;
+  size_t w = output.extent.size.width, h = output.extent.size.height;
+  CGContextRef result = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space, layout);
+  if (result) {
+    CIRenderDestination *target = [[CIRenderDestination alloc] initWithBitmapData:CGBitmapContextGetData(result)
+        width:w height:h bytesPerRow:w * 4 format:kCIFormatBGRA8];
+    target.flipped = YES;
+    target.alphaMode = CIRenderDestinationAlphaPremultiplied;
+    target.colorSpace = space;
+    CIRenderTask *task = [Renderer() startTaskToRender:output toDestination:target error:nil];
+    if ([task waitUntilCompletedAndReturnError:nil]) return result;
+    CGContextRelease(result);
+  }
+  *error = ShatterRefusal(@"failed", @"Could not render the effects.");
+  return NULL;
 }
 
 static NSDictionary *Write(CGImageRef image, NSString *out, NSError **error) {

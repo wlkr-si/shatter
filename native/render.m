@@ -662,10 +662,15 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) 
     }
   }
   if (effects.count) {
-    CGImageRef filtered = ShatterApplyEffects(image, effects, error);
+    CGContextRef filtered = ShatterApplyEffects(image, effects, error);
     CGImageRelease(image);
-    image = filtered;
-    if (!image) return NULL;
+    if (!filtered || !back) return filtered;
+    image = CGBitmapContextCreateImage(filtered);
+    CGContextRelease(filtered);
+    if (!image) {
+      *error = ShatterRefusal(@"failed", @"Could not read the filtered picture.");
+      return NULL;
+    }
   }
   CGContextRef result;
   if (back) {

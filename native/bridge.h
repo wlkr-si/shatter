@@ -15,7 +15,7 @@ void ShatterOpenTools(void);
 void ShatterOpenOverlay(void);
 void ShatterOpenRender(void);
 void ShatterOpenEffects(void);
-CGImageRef _Nullable ShatterApplyEffects(CGImageRef image, NSArray *effects, NSError **error) CF_RETURNS_RETAINED;
+CGContextRef _Nullable ShatterApplyEffects(CGImageRef image, NSArray *effects, NSError **error) CF_RETURNS_RETAINED;
 void ShatterOpenText(void);
 void ShatterOpenPin(void);
 void ShatterOpenRecord(void);

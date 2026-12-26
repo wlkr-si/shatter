@@ -72,6 +72,7 @@ static void Warm(void) {
 
 static SCShareableContent *Content(BOOL fresh, ShatterError error) {
   if (!Allowed()) {
+    if (Resident() && !ShatterLiveRestriction()) InvalidateInventory();
     *error = ShatterLiveRestriction() ?: ScreenError(nil);
     return nil;
   }
@@ -253,6 +254,7 @@ static void RegisterInventory(void) {
 @property(nonatomic) CGDirectDisplayID display;
 @property(nonatomic) CGRect displayFrame;
 @property(nonatomic) BOOL window;
+@property(nonatomic) BOOL onscreen;
 @property(nonatomic) NSError *failure;
 @property(nonatomic) CGImageRef pixels;
 @end
@@ -263,11 +265,14 @@ static void RegisterInventory(void) {
 }
 @end
 
+static BOOL Empty(CGImageRef image);
+
 @interface ShatterFrame : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic) SCStream *stream;
 @property(nonatomic) dispatch_group_t group;
 @property(nonatomic) id image;
 @property(nonatomic) NSError *failure;
+@property(nonatomic) CGSize expectedSize;
 @end
 
 @implementation ShatterFrame
@@ -290,7 +295,7 @@ static void RegisterInventory(void) {
   NSNumber *status = notes.firstObject[SCStreamFrameInfoStatus];
   if (![status isKindOfClass:NSNumber.class]) return;
   if (status.integerValue == SCFrameStatusStopped) {
-    [self end:NULL error:ShatterRefusal(@"failed", @"The stream stopped before a picture arrived.")];
+    [self end:NULL error:ShatterRefusal(@"refused", @"The stream stopped before a picture arrived.")];
     return;
   }
   if (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted) return;
@@ -298,7 +303,14 @@ static void RegisterInventory(void) {
   CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
   CGImageRef image = NULL;
   if (buffer) VTCreateCGImageFromCVPixelBuffer(buffer, NULL, &image);
-  if (!image && status.integerValue == SCFrameStatusStarted) return;
+  if (status.integerValue == SCFrameStatusStarted) {
+    CGSize expected = self.expectedSize;
+    if (!image || (expected.width && (CGImageGetWidth(image) != expected.width || CGImageGetHeight(image) != expected.height)) ||
+        Empty(image)) {
+      CGImageRelease(image);
+      return;
+    }
+  }
   [self end:image error:image ? nil : ShatterRefusal(@"failed", @"Could not read the captured picture.")];
   CGImageRelease(image);
 }
@@ -326,19 +338,20 @@ static void TakeFrame(SCContentFilter *filter, SCStreamConfiguration *config, Sh
   }];
 }
 
+static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL shadow);
+
 static BOOL Empty(CGImageRef image) {
-  if (!image) return NO;
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   uint8_t alpha = 0;
   CGContextRef pixel = CGBitmapContextCreate(&alpha, 1, 1, 8, 1, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
-  if (!pixel) return YES;
+  if (!pixel) return !WindowBounds(image, NULL, 1, NO);
   for (int i = 0; i < 9 && !alpha; ++i) {
     CGImageRef sample = CGImageCreateWithImageInRect(image, CGRectMake(w * (i % 3 + 1) / 4, h * (i / 3 + 1) / 4, 1, 1));
     if (sample) CGContextDrawImage(pixel, CGRectMake(0, 0, 1, 1), sample);
     CGImageRelease(sample);
   }
   CGContextRelease(pixel);
-  return !alpha;
+  return !alpha && !WindowBounds(image, NULL, 1, NO);
 }
 
 static void Take(ShatterTile *tile, NSUInteger way, BOOL cursor, BOOL shadow, ShatterFrame *frame) {
@@ -377,14 +390,17 @@ static void Take(ShatterTile *tile, NSUInteger way, BOOL cursor, BOOL shadow, Sh
   if (tile.window) {
     config.ignoreShadowsSingleWindow = !shadow;
     config.ignoreGlobalClipSingleWindow = YES;
+    config.includeChildWindows = NO;
     config.shouldBeOpaque = NO;
   } else {
     config.sourceRect = tile.source;
     config.pixelFormat = kCVPixelFormatType_32BGRA;
     config.captureDynamicRange = SCCaptureDynamicRangeSDR;
   }
-  if (way == 2) TakeFrame(tile.filter, config, frame);
-  else [SCScreenshotManager captureImageWithFilter:tile.filter configuration:config completionHandler:^(CGImageRef image, NSError *failure) {
+  if (way == 2) {
+    if (!tile.window) frame.expectedSize = CGSizeMake(width, height);
+    TakeFrame(tile.filter, config, frame);
+  } else [SCScreenshotManager captureImageWithFilter:tile.filter configuration:config completionHandler:^(CGImageRef image, NSError *failure) {
     [frame end:image error:failure];
   }];
 }
@@ -477,6 +493,7 @@ static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, p
     if (window.windowID != number || !Selectable(window, shatter) || (pid && window.owningApplication.processID != pid)) continue;
     ShatterTile *tile = [ShatterTile new];
     tile.window = YES;
+    tile.onscreen = window.isOnScreen;
     tile.filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     tile.scale = MAX(1, tile.filter.pointPixelScale);
     tile.frame = window.frame;
@@ -539,28 +556,29 @@ static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect 
 
 static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL shadow) {
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-  size_t width = lround(bounds->size.width * scale), height = lround(bounds->size.height * scale);
   CGContextRef mask = CGBitmapContextCreate(NULL, w, h, 8, 0, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
-  if (!mask) return NO;
-  CGContextDrawImage(mask, CGRectMake(0, 0, w, h), image);
-  const uint8_t *alpha = CGBitmapContextGetData(mask);
-  size_t stride = CGBitmapContextGetBytesPerRow(mask);
   size_t top = h, bottom = 0;
-  BOOL visible = NO;
-  for (size_t y = 0; y < h; ++y) {
-    const uint8_t *row = alpha + y * stride;
-    if (row[w / 2] >= 242) {
-      top = MIN(top, y);
-      bottom = y + 1;
-    }
-    if (!visible) {
-      for (size_t x = 0; x < w; ++x) {
-        if (row[x] > 8) { visible = YES; break; }
+  BOOL visible = !mask;
+  if (mask) {
+    CGContextDrawImage(mask, CGRectMake(0, 0, w, h), image);
+    const uint8_t *alpha = CGBitmapContextGetData(mask);
+    size_t stride = CGBitmapContextGetBytesPerRow(mask);
+    for (size_t y = 0; y < h && (shadow || !visible); ++y) {
+      const uint8_t *row = alpha + y * stride;
+      if (shadow && row[w / 2] >= 242) {
+        top = MIN(top, y);
+        bottom = y + 1;
+      }
+      if (!visible) {
+        for (size_t x = 0; x < w; ++x) {
+          if (row[x]) { visible = YES; break; }
+        }
       }
     }
+    CGContextRelease(mask);
   }
-  CGContextRelease(mask);
   if (shadow) {
+    size_t width = lround(bounds->size.width * scale), height = lround(bounds->size.height * scale);
     CGFloat y = (h - (CGFloat)height) / 2;
     if (bottom > top && fabs((CGFloat)(bottom - top) - height) <= 2) y = ((CGFloat)top + bottom - height) / 2;
     bounds->origin.x -= (w - (CGFloat)width) / (2 * scale);
@@ -588,7 +606,7 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
       *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
       return NO;
     }
-    dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, MIN(left, 2) * NSEC_PER_SEC);
+    dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, MIN(left, window && !tried ? 5 : 2) * NSEC_PER_SEC);
     dispatch_group_t group = dispatch_group_create();
     NSMutableArray<ShatterFrame *> *frames = [NSMutableArray array];
     for (ShatterTile *tile in pending) {
@@ -619,6 +637,10 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
         *error = ScreenError(failure);
         return NO;
       }
+      if ([failure.domain isEqual:@"refused"]) {
+        *error = failure;
+        return NO;
+      }
       if ([failure.domain isEqual:SCStreamErrorDomain] && failure.code == SCStreamErrorUserStopped) {
         *error = ShatterRefusal(@"refused", @"Screen capture was stopped.");
         return NO;
@@ -627,10 +649,15 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
       if (!window && image && !failure && (CGImageGetWidth(image) != (size_t)lround(tile.frame.size.width * tile.scale) ||
                                            CGImageGetHeight(image) != (size_t)lround(tile.frame.size.height * tile.scale)))
         failure = ShatterRefusal(@"failed", @"The display changed size during capture. Try again.");
-      BOOL empty = image && !failure && Empty(image);
-      if (window && image && !failure && (shadow || empty)) {
+      BOOL empty = NO;
+      if (image && !failure) {
         CGRect rect = tile.frame;
-        empty = !WindowBounds(image, &rect, tile.scale, shadow);
+        empty = shadow ? !WindowBounds(image, &rect, tile.scale, YES) : Empty(image);
+        if (empty && window && tile.onscreen) {
+          CGFloat w = lround(rect.size.width * tile.scale), h = lround(rect.size.height * tile.scale);
+          CGFloat dx = CGImageGetWidth(image) - w, dy = CGImageGetHeight(image) - h;
+          if (dx >= -1 && dy >= -1 && (shadow || (dx <= 1 && dy <= 1))) empty = NO;
+        }
         if (!empty) tile.frame = rect;
       }
       if (failure || !image || empty) {
@@ -701,6 +728,9 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   }
   NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 5;
   SCShareableContent *content = Content(window || color || hideDesktopIcons, error);
+  if (generation != inventoryGeneration && ![(*error).domain isEqual:@"permission"]) {
+    return ShatterFail(error, @"conflict", @"The desktop changed during capture. Try again.");
+  }
   if (!content) return nil;
   NSMutableDictionary *meta = [@{@"kind": kind, @"app": @"", @"bundle": @"", @"title": @""} mutableCopy];
   NSArray<ShatterTile *> *tiles;
@@ -751,6 +781,15 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   if (!taken) return nil;
   CGImageRef image = Compose(tiles, bounds, scale, error);
   if (!image) return nil;
+  if (!Allowed()) {
+    CGImageRelease(image);
+    *error = ScreenError(nil);
+    return nil;
+  }
+  if (generation != inventoryGeneration) {
+    CGImageRelease(image);
+    return ShatterFail(error, @"conflict", @"The desktop changed during capture. Try again.");
+  }
   if (color) {
     NSDictionary *result = Sample(image, point, bounds, scale, display, error);
     CGImageRelease(image);

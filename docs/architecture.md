@@ -154,6 +154,8 @@ A `remote` request stops when its caller disconnects, and `share cancel` stops F
 
 ## Files
 
+See [File limits](file-limits.md) for the bounds on media, edits, effect packages and archives, how each writer publishes a result and which refusals to expect.
+
 `~/.shatter`, or `SHATTER_HOME`:
 
 ```
@@ -224,6 +226,8 @@ FFmpeg and FFprobe are optional local executables. Set `ffmpeg_path` to the full
 `metadata` reads descriptive tags with AVFoundation for MP4 and MOV and FFprobe for MKV, WebM, ASF and AVI. `metadata strip` writes only a new copy, preserving encoded video and audio. New container and track information such as encoder and creation time may remain.
 
 ## Backups
+
+Check `skipped_count`, `skipped_ids` and `skipped_files` after making, checking or restoring a backup. One unreadable capture leaves the other captures available. A skipped ID never replaces a local capture. Bad archive paths, unsupported file types, digest mismatches and size violations stop the operation. Version 1 backups remain readable. Above 32768 files the writer uses [version 2 manifest pages](file-limits.md#backups).
 
 `backup make FILE [--captures --originals|--flattened]` writes a tar archive with a versioned manifest and a digest for each file. On the same volume it packs inside the private inbox, closes the archive, reads back the manifest and links the finished file into place without replacement. Another volume or a refused link needs a temporary file beside the destination. `backup check FILE` validates the archive in a private staging directory. Restore checks paths, file types and the manifest before writing to the library. It rewrites capture and asset paths for the destination library. Before changing the library, restore writes a private journal with the identities of the incoming and live entries. Each replacement uses an atomic exchange. One final rename commits the restore and publishes replaced entries under `trash/backup-…`. After a process stop, startup rolls back an uncommitted restore or keeps the committed result before accepting requests or sweeping transfers. A file error triggers rollback. If rollback cannot finish, writes stay blocked until startup can complete recovery.
 

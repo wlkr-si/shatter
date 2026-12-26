@@ -208,7 +208,7 @@ priv fn Rough.drive(mut r: Rough) -> str needs { World } fails { BenchError, std
     let names = shatter.rough_names(r.call(r#"{"ask":"describe"}"#)?)
     let total = names.len()
     if r.files_only {
-        names.retain({ name => name != "windows" && name != "window.inspect" && name != "pointer" && name != "displays" })
+        names.retain({ name => name != "windows" && name != "window.inspect" && name != "pointer" && name != "displays" && name != "record.inputs" })
     }
     require_rough(!names.is_empty(), "The command catalog was empty.")?
     let check = shatter.RoughFiles { dir: r.dir.clone(), capture: "", movie: "", movie_id: "" }

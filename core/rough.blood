@@ -37,7 +37,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
     let folder = quote("$dir/tiles")
     let watch = quote("$dir/drop")
     let fields = match name {
-        "status" | "describe" | "skill" | "logs" | "settings.list" | "watch.list" | "workflow.list" |
+        "status" | "describe" | "skill" | "logs" | "settings.list" | "watch.list" | "workflow.list" | "stickers.list" |
         "history.list" | "history.stats" | "trash" | "edit.kinds" | "image.formats" | "effects.list" | "effects.preset.list" |
         "screen.permission" | "displays" | "windows" | "pointer" | "network" | "scroll.status" | "scroll.stop" |
         "capture.status" | "capture.stop" | "text.languages" | "record.pause" | "record.resume" | "record.discard" | "record.restart" | "record.stop" |
@@ -76,7 +76,8 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "effect.add" => "{\"id\":$id,\"effects\":[{\"kind\":\"border\",\"size\":2}]}",
         "effects.preset.save" | "effects.preset.show" => r#"{"name":"Rough","effects":[{"kind":"border","size":2}]}"#,
         "effects.preview" | "effects.apply" => "{\"path\":$small,\"out\":$out,\"effects\":[{\"kind\":\"border\",\"size\":2}]}",
-        "image.info" | "file.metadata" | "file.hash" | "import" | "toast.open" | "overlay.open" => "{\"path\":$file}",
+        "stickers.add" => "{\"path\":$small,\"name\":\"Rough\"}",
+        "image.view" | "image.info" | "file.metadata" | "file.hash" | "import" | "toast.open" | "overlay.open" => "{\"path\":$file}",
         "file.metadata.strip" | "image.convert" | "image.thumb" | "image.beautify" | "image.cutout" | "effects.sheet" |
         "overlay.film" | "toast.film" |
         "toast.show" | "pin.shot" | "prepare" => "{\"path\":$small,\"out\":$out}",

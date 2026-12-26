@@ -47,10 +47,54 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
         }
         body = body.child(choices)
     }
+    if input.key == "out" {
+        let mut formats = col().key("export-formats").w_full().gap(8.).min_h(3. * (k.field_height() - 2.) + 16.);
+        for (i, line) in e.export_formats.chunks(3).enumerate() {
+            let mut choices = row().key(format!("formats-{i}")).w_full().gap(4.);
+            for format in line {
+                let value = format.clone();
+                let name = ui::format_name(format);
+                let selected = e.export_format == *format;
+                choices = choices.child(
+                    control(k, &format!("export-{format}"), &name, move |s, _| {
+                        s.editor.export_format = if s.editor.export_format == value { String::new() } else { value.clone() };
+                    })
+                    .a11y_selected(selected)
+                    .fill(if selected { k.focus.alpha(0.12) } else { k.mat })
+                    .w(0.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .child(k.label(&name, k.ink, 12., 500.)),
+                );
+            }
+            formats = formats.child(choices);
+        }
+        body = body.child(formats);
+    }
+    let field_box = if multiline {
+        ui::scroll("mark-text").min_h(76.).max_h(76.).py(6.).clip_rounded(6.).focus_within_ring(2., -2., k.focus)
+    } else {
+        row().key("form-input").h(k.field_height()).center_y()
+    };
+    let mut body = body.w_full().child(field_box.fill(k.mat).border(1., k.line).w_full().px(8.).radius(6.).child(text_input)).child(
+        row().w_full().flex_wrap().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(
+            k,
+            "cancel",
+            "Cancel",
+            false,
+            |s, tx| {
+                tx.blur();
+                s.editor.input = None
+            },
+        )),
+    );
+    if input.key == "path" && !input.edit.text.trim().is_empty() {
+        body = body.child(button(k, "save-sticker", "Save sticker", false, |s, tx| s.save_sticker(tx)));
+    }
     if input.key == "path" && !e.stickers.is_empty() {
         body = body.child(k.label("Stickers", k.soft, 12., 500.));
-        for line in e.stickers.chunks(2) {
-            let mut choices = row().gap(4.).w_full();
+        for (i, line) in e.stickers.chunks(2).enumerate() {
+            let mut choices = row().key(format!("stickers-{i}")).gap(4.).w_full();
             for item in line {
                 let name = field(item, "name");
                 let path = field(item, "path").to_owned();
@@ -74,50 +118,7 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
             body = body.child(choices);
         }
     }
-    if input.key == "out" {
-        for line in e.export_formats.chunks(3) {
-            let mut choices = row().w_full().gap(4.);
-            for format in line {
-                let value = format.clone();
-                let name = ui::format_name(format);
-                let selected = e.export_format == *format;
-                choices = choices.child(
-                    control(k, &format!("export-{format}"), &name, move |s, _| {
-                        s.editor.export_format = if s.editor.export_format == value { String::new() } else { value.clone() };
-                    })
-                    .a11y_selected(selected)
-                    .fill(if selected { k.focus.alpha(0.12) } else { k.mat })
-                    .w(0.)
-                    .grow(1.)
-                    .min_w(0.)
-                    .child(k.label(&name, k.ink, 12., 500.)),
-                );
-            }
-            body = body.child(choices);
-        }
-    }
-    let field = if multiline {
-        ui::scroll("mark-text").min_h(76.).max_h(76.).py(6.).clip_rounded(6.).focus_within_ring(2., -2., k.focus)
-    } else {
-        row().h(k.field_height()).center_y()
-    };
-    let body = body.w_full().child(field.fill(k.mat).border(1., k.line).w_full().px(8.).radius(6.).child(text_input)).child(
-        row().w_full().flex_wrap().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(
-            k,
-            "cancel",
-            "Cancel",
-            false,
-            |s, tx| {
-                tx.blur();
-                s.editor.input = None
-            },
-        )),
-    );
-    if input.key == "path" && !input.edit.text.trim().is_empty() {
-        body.child(button(k, "save-sticker", "Save sticker", false, |s, tx| s.save_sticker(tx)))
-    } else {
-        body
-    }
+    body
 }
 
 fn colors(e: &Editor, k: Look) -> El {

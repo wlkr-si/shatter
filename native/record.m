@@ -1253,6 +1253,14 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   }
 }
 
+static NSColor *ControlTint(BOOL record) {
+  return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+    BOOL dark = [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua,NSAppearanceNameAqua]] isEqual:NSAppearanceNameDarkAqua];
+    unsigned rgb = record ? (dark ? 0xff938a : 0xb42318) : (dark ? 0x33f282 : 0x087d3d);
+    return [NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
+  }];
+}
+
 @interface ShatterRecordBar : NSView
 @property NSString *session;
 @property NSTextField *time;
@@ -1260,6 +1268,11 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
 @property NSButton *stopButton;
 @property NSButton *restartButton;
 @property NSButton *discardButton;
+@property BOOL setup;
+@property BOOL showTimer;
+@property BOOL labels;
+@property BOOL audio;
+@property NSDictionary *plan;
 @property BOOL paused;
 @property BOOL starting;
 @property BOOL stopped;
@@ -1285,6 +1298,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   self = [super initWithFrame:NSMakeRect(0, 0, 200, 44)];
   if (!self) return nil;
   _session = session;
+  _showTimer = YES;
   _starting = YES;
   _time = [NSTextField labelWithString:@"Starting"];
   _time.font = [NSFont fontWithName:@"GeistMono-Medium" size:14] ?: [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightMedium];
@@ -1300,13 +1314,95 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   return self;
 }
 
+- (void)resizeBar:(CGFloat)width {
+  if (width == NSWidth(self.bounds)) return;
+  if (self.window) {
+    NSRect rect = self.window.frame;
+    rect.origin.x += round((NSWidth(rect)-width)/2);
+    rect.size.width = width;
+    NSScreen *screen = self.window.screen ?: NSScreen.mainScreen;
+    rect.origin.x = MAX(NSMinX(screen.visibleFrame),MIN(rect.origin.x,NSMaxX(screen.visibleFrame)-width));
+    [self.window setFrame:rect display:YES];
+  } else [self setFrameSize:NSMakeSize(width,44)];
+}
+
+- (void)layoutControls {
+  BOOL paused = _paused && !_audio;
+  _time.hidden = !_starting && (!_showTimer || paused);
+  _restartButton.hidden = _discardButton.hidden = !paused;
+  CGFloat x = _time.hidden ? 34 : 122;
+  if (paused && !_labels) x = 46;
+  for (NSButton *button in @[_restartButton,_discardButton,_pauseButton,_stopButton]) {
+    if (button.hidden) continue;
+    if (_labels) {
+      button.imagePosition = NSImageLeading;
+      button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+      button.title = button == _restartButton ? @"Restart" : button == _discardButton ? @"Trash" : button.accessibilityLabel;
+    }
+    CGFloat width = _labels ? ceil(button.intrinsicContentSize.width)+12 : 32;
+    button.frame = NSMakeRect(x,6,width,32);
+    x += width+6;
+  }
+  [self resizeBar:x+2];
+  self.needsDisplay = YES;
+}
+
+- (void)configure:(NSDictionary *)options {
+  _showTimer = [options[@"timer"] ?: @YES boolValue];
+  _labels = [options[@"labels"] boolValue];
+  _audio = [options[@"format"] isEqual:@"m4a"];
+  _setup = [options[@"ask"] isEqual:@"record.setup"];
+  _plan = options[@"start_request"];
+  if (!_setup) { [self layoutControls]; return; }
+  for (NSView *view in self.subviews.copy) [view removeFromSuperview];
+  BOOL gif = [options[@"format"] isEqual:@"gif"];
+  BOOL sound = [options[@"system_audio"] boolValue], mic = [options[@"microphone"] boolValue];
+  BOOL highlight = [options[@"highlight"] boolValue];
+  NSString *area = options[@"w"] ? [NSString stringWithFormat:@"%@ × %@",options[@"w"],options[@"h"]] : options[@"window"] ? @"Window" : @"Screen";
+  NSString *seconds = [NSString stringWithFormat:@"%@ s",options[@"countdown"]];
+  NSString *fps = [NSString stringWithFormat:@"%@ fps",options[@"fps"]];
+  NSArray *buttons = @[
+    @[@"area",@"Choose area",options[@"w"] ? @"crop" : @"display",area,@YES,@(!_audio)],
+    @[@"system_audio",@"System sound",sound ? @"speaker.wave.2.fill" : @"speaker.slash",_labels ? @"Sound" : @"",@(sound),@(!gif)],
+    @[@"microphone",@"Microphone",mic ? @"mic.fill" : @"mic.slash",_labels ? @"Mic" : @"",@(mic),@(!gif)],
+    @[@"countdown",@"Countdown",@"timer",seconds,@YES,@YES],
+    @[@"fps",@"Frame rate",@"",fps,@YES,@(!_audio)],
+    @[@"format",@"Format",@"",[options[@"format"] uppercaseString],@YES,@YES],
+    @[@"highlight",@"Highlight pointer",highlight ? @"cursorarrow.rays" : @"cursorarrow",_labels ? @"Highlight" : @"",@(highlight),@(!_audio)],
+    @[@"start",@"Record",@"record.circle.fill",@"Record",@YES,@YES],
+    @[@"cancel",@"Cancel",@"xmark",@"",@NO,@YES]
+  ];
+  CGFloat x = 8;
+  for (NSArray *item in buttons) {
+    NSString *key = item[0], *symbol = item[2], *title = item[3];
+    if (![item[5] boolValue]) continue;
+    NSButton *button = [self button:[@"record." stringByAppendingString:key] label:item[1] symbol:symbol.length ? symbol : @"circle" x:x];
+    button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    button.title = title;
+    if (!symbol.length) button.image = nil;
+    button.imagePosition = !symbol.length ? NSNoImage : title.length ? NSImageLeading : NSImageOnly;
+    if ([key isEqual:@"start"]) button.contentTintColor = ControlTint(YES);
+    else if ([@[@"system_audio",@"microphone",@"highlight"] containsObject:key]) {
+      button.contentTintColor = [item[4] boolValue] ? ControlTint(NO) : NSColor.secondaryLabelColor;
+      button.accessibilityValue = item[4];
+      button.toolTip = [NSString stringWithFormat:@"%@ · %@",item[1],[item[4] boolValue] ? @"On" : @"Off"];
+    }
+    CGFloat width = title.length ? ceil(button.intrinsicContentSize.width)+12 : 32;
+    button.frame = NSMakeRect(x,6,width,32);
+    x += width+4;
+  }
+  [self resizeBar:x+4];
+  self.needsDisplay = YES;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
   [[NSColor.windowBackgroundColor colorWithAlphaComponent:1] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
   [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? 1 : .2] setStroke];
   [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:6 yRadius:6] stroke];
   [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? .8 : .15] setFill];
-  if (!_paused) NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
+  if (_setup) return;
+  if (!_time.hidden) NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
   NSRect light = NSMakeRect(13,17,10,10);
   [NSColor.labelColor setFill];
   if (_stopped) NSRectFill(light);
@@ -1326,10 +1422,11 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
 
 - (void)finish {
   _stopped = YES;
+  if (_setup) return;
   _pauseButton.enabled = NO;
   _stopButton.enabled = NO;
   _discardButton.hidden = _restartButton.hidden = YES;
-  _time.hidden = NO;
+  _time.hidden = NSMinX(_pauseButton.frame) < 115;
   _time.stringValue = @"Stopped";
   self.needsDisplay = YES;
 }
@@ -1340,23 +1437,23 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
     _starting = NO;
     self.needsDisplay = YES;
     _pauseButton.enabled = YES;
+    [self layoutControls];
   }
   _time.stringValue = ShatterElapsed(elapsed);
   if (_paused == paused) return;
   _paused = paused;
-  _time.hidden = paused;
-  _restartButton.hidden = _discardButton.hidden = !paused;
   NSString *label = paused ? @"Resume" : @"Pause";
   _pauseButton.image = [NSImage imageWithSystemSymbolName:paused ? @"play.fill" : @"pause.fill" accessibilityDescription:label];
   _pauseButton.identifier = paused ? @"record.resume" : @"record.pause";
   _pauseButton.accessibilityIdentifier = _pauseButton.identifier;
   _pauseButton.accessibilityLabel = label;
   _pauseButton.toolTip = label;
-  self.needsDisplay = YES;
+  [self layoutControls];
 }
 
 - (void)press:(NSButton *)sender {
-  ShatterEmit(@"record.control", @{@"ask":sender.identifier, @"recording":_session});
+  if (_setup) ShatterEmit(@"record.control", @{@"ask":@"record.press",@"key":[sender.identifier substringFromIndex:7],@"recording":_session});
+  else ShatterEmit(@"record.control", @{@"ask":sender.identifier, @"recording":_session});
 }
 @end
 
@@ -1432,15 +1529,17 @@ static void ShowMoveArea(NSString *session, CGRect bounds, CGRect display) {
   [movePanel orderFrontRegardless];
 }
 
-static CGWindowID StartBar(NSString *identifier, BOOL visible) {
+static CGWindowID StartBar(NSString *identifier, BOOL visible, NSDictionary *options) {
   __block CGWindowID number;
   if (!ShatterMain(^{
     if ([bar.session isEqual:identifier]) {
+      if (bar.setup) [bar configure:options];
       number = (CGWindowID)recordPanel.windowNumber;
       return;
     }
     [recordPanel orderOut:nil];
     bar = [[ShatterRecordBar alloc] initWithSession:identifier];
+    [bar configure:options];
     NSRect desktop = NSScreen.mainScreen.visibleFrame;
     NSRect rect = bar.bounds;
     rect.origin = NSMakePoint(round(NSMidX(desktop) - rect.size.width / 2), NSMaxY(desktop) - rect.size.height - 16);
@@ -1472,7 +1571,8 @@ static void CloseBar(void) {
     ShatterTrayRecording(nil, 0);
     ShowMoveArea(nil, CGRectZero, CGRectZero);
     [bar finish];
-    SHStopBar(recordPanel);
+    if (bar.setup) [recordPanel orderOut:nil];
+    else SHStopBar(recordPanel);
     recordPanel = nil;
     bar = nil;
   });
@@ -1482,17 +1582,36 @@ static NSDictionary *BarShot(NSDictionary *input, ShatterError error) {
   if (!bar) return ShatterFail(error, @"not-running", @"Start a recording first.");
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
-  NSBitmapImageRep *bitmap = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
-  [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:bitmap];
+  NSAppearance *previous = bar.appearance;
+  __block NSBitmapImageRep *bitmap;
+  @try {
+    if (input[@"theme"]) bar.appearance = [NSAppearance appearanceNamed:[input[@"theme"] isEqual:@"light"] ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    [bar.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      bitmap = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
+      [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:bitmap];
+    }];
+  } @finally { bar.appearance = previous; }
   NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
   NSError *cause = nil;
   if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
-  return @{@"changed":@YES, @"path":out.path, @"w":@(bitmap.pixelsWide), @"h":@(bitmap.pixelsHigh),
-      @"visible":@(recordPanel.visible), @"x":@(NSMinX(recordPanel.frame)),
-      @"y":@(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(recordPanel.frame)), @"elapsed":bar.time.stringValue, @"keys":bar.paused ? @[@"record.restart",@"record.discard",@"record.resume",@"record.stop"] : @[bar.pauseButton.identifier, @"record.stop"]};
+  NSMutableArray *keys = [NSMutableArray array];
+  NSMutableDictionary *titles = [NSMutableDictionary dictionary];
+  for (NSView *view in [bar.subviews sortedArrayUsingComparator:^NSComparisonResult(NSView *a, NSView *b) {
+    return [@(NSMinX(a.frame)) compare:@(NSMinX(b.frame))];
+  }]) {
+    if (view.hidden || ![view isKindOfClass:NSButton.class]) continue;
+    [keys addObject:view.identifier];
+    titles[view.identifier] = view.toolTip;
+  }
+  return @{@"changed":@YES,@"path":out.path,@"w":@(bitmap.pixelsWide),@"h":@(bitmap.pixelsHigh),
+      @"visible":@(recordPanel.visible),@"x":@(NSMinX(recordPanel.frame)),
+      @"y":@(NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(recordPanel.frame)),@"elapsed":bar.setup || bar.time.hidden ? @"" : bar.time.stringValue,
+      @"recording":bar.session,@"keys":keys,@"titles":titles,@"timer":@(bar.showTimer),@"labels":@(bar.labels),
+      @"setup":@(bar.setup),@"plan":bar.plan ?: @{}};
 }
 
 static dispatch_queue_t recorderQueue;
+static NSDictionary *setupState;
 static NSDictionary *lastRecording;
 static NSDictionary *recordTrace;
 
@@ -1571,7 +1690,7 @@ static ShatterRecording *current;
   NSString *device = _options[@"microphone_id"];
   if (device && !ConnectedMicrophone(device)) return ShatterFail(error, @"not-found", @"The selected microphone is no longer connected.");
   BOOL controls = [_options[@"controls"] ?: @YES boolValue];
-  CGWindowID panel = controls ? StartBar(_identifier, YES) : 0;
+  CGWindowID panel = controls ? StartBar(_identifier, YES, _options) : 0;
   if (controls && !panel) return ShatterFail(error, @"failed", @"Could not create the recording controls.");
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block SCShareableContent *content;
@@ -1756,9 +1875,11 @@ static ShatterRecording *current;
   BOOL paused = _paused;
   CGRect area = paused && !_audioOnly && _stream && _options[@"w"] ? _bounds : CGRectZero;
   CGRect display = _displayFrame;
+  NSDictionary *plan = _options[@"start_request"];
   ShatterAfter(DISPATCH_TIME_NOW, ^{
     ShatterTrayRecording(self.identifier, second);
     if (![bar.session isEqual:self.identifier]) return;
+    bar.plan = plan;
     if (bar.paused != paused || paused) ShowMoveArea(self.identifier,area,display);
     [bar showTime:second paused:paused];
   });
@@ -2145,10 +2266,16 @@ static ShatterRecording *current;
   }
   __block BOOL reserved = NO;
   __block BOOL cancelled = NO;
+  __block BOOL expired = NO;
   __block NSDictionary *waiting;
   int seconds = [options[@"countdown"] intValue];
   if (seconds < 0 || seconds > 30) return ShatterFail(error, @"usage", @"Use a countdown from 0 to 30 seconds.");
   dispatch_sync(recorderQueue, ^{
+    if (options[@"setup_id"] && ![setupState[@"recording"] isEqual:options[@"setup_id"]]) {
+      expired = YES;
+      return;
+    }
+    if (setupState && !options[@"setup_id"]) return;
     BOOL saving = [lastRecording[@"state"] isEqual:@"saving"];
     BOOL replacing = options[@"prior"] && saving && [lastRecording[@"recording"] isEqual:options[@"prior"]];
     if (replacing && ![lastRecording[@"restart_pending"] boolValue]) {
@@ -2157,12 +2284,16 @@ static ShatterRecording *current;
     }
     if (!current && (options[@"prior"] ? replacing : !saving)) {
       if (replacing) recordTrace = nil;
+      if (setupState) {
+        setupState = nil;
+        CloseBar();
+      }
       self->_starting = YES;
       current = self;
       reserved = YES;
       ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterTrayRecording(self.identifier, 0); });
       if (seconds) {
-        if ([options[@"controls"] ?: @YES boolValue] && NSApp && !StartBar(self.identifier, ![options[@"source"] isEqual:@"sample"])) {
+        if ([options[@"controls"] ?: @YES boolValue] && NSApp && !StartBar(self.identifier, ![options[@"source"] isEqual:@"sample"], options)) {
           current = nil;
           CloseBar();
           return;
@@ -2179,6 +2310,7 @@ static ShatterRecording *current;
       }
     }
   });
+  if (expired) return ShatterFail(error, @"conflict", @"Those controls have closed.");
   if (cancelled) return @{@"cancelled":@YES,@"changed":@NO};
   if (!reserved) return ShatterFail(error, @"busy", @"Stop the current recording and wait for it to finish.");
   if (seconds) return waiting ?: ShatterFail(error, @"failed", @"Could not create the countdown.");
@@ -2273,7 +2405,7 @@ static ShatterRecording *current;
   _started = NSProcessInfo.processInfo.systemUptime;
   BOOL controls = [_options[@"controls"] ?: @YES boolValue];
   _canShow = _canShow && controls;
-  if (!_canShow && NSApp && controls && !StartBar(_identifier, NO)) {
+  if (!_canShow && NSApp && controls && !StartBar(_identifier, NO, _options)) {
     _startupFailure = ShatterRefusal(@"failed", @"Could not create the recording controls.");
     return nil;
   }
@@ -2323,7 +2455,25 @@ static void OpenRecorder(void) {
     if (NSThread.isMainThread) return ShatterFail(error, @"refused", @"Start recording through the resident request socket.");
     return [[ShatterRecording new] start:input error:error];
   });
+  RecordOp(@"record.setup", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    BOOL sample = [input[@"source"] isEqual:@"sample"];
+    if (!sample && (*error = ShatterLiveRestriction())) return nil;
+    if (input[@"setup_id"] && ![setupState[@"recording"] isEqual:input[@"setup_id"]])
+      return ShatterFail(error, @"conflict", @"Those controls have closed.");
+    if (current || [lastRecording[@"state"] isEqual:@"saving"] || (setupState && !input[@"setup_id"]))
+      return ShatterFail(error, @"busy", @"Finish the current recording or setup first.");
+    BOOL changed = ![setupState[@"plan"] isEqual:input[@"start_request"]];
+    NSString *identifier = input[@"setup_id"] ?: NSUUID.UUID.UUIDString;
+    if (changed && (!NSApp || !StartBar(identifier, !sample && [input[@"front"] boolValue], input)))
+      return ShatterFail(error, @"failed", @"Could not create the recording controls.");
+    setupState = @{@"state":@"setup",@"active":@YES,@"recording":identifier,@"plan":input[@"start_request"],
+        @"target":input[@"target"],@"changed":@NO};
+    NSMutableDictionary *reply = [setupState mutableCopy];
+    reply[@"changed"] = @(changed);
+    return reply;
+  });
   RecordOp(@"record.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (setupState) return setupState;
     if (current) return [current state:NO];
     NSMutableDictionary *state = [lastRecording mutableCopy] ?: [@{@"state":@"idle"} mutableCopy];
     state[@"changed"] = @NO;
@@ -2343,6 +2493,14 @@ static void OpenRecorder(void) {
     return [current pause:[input[@"paused"] ?: @YES boolValue]];
   });
   RecordOp(@"record.stop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (setupState) {
+      if (input[@"recording"] && ![setupState[@"recording"] isEqual:input[@"recording"]]) return ShatterFail(error, @"conflict", @"Those controls have closed.");
+      if (![input[@"ask"] isEqual:@"record.stop"]) return ShatterFail(error, @"busy", @"Start the recording first.");
+      NSString *identifier = setupState[@"recording"];
+      setupState = nil;
+      CloseBar();
+      return @{@"state":@"idle",@"recording":identifier,@"active":@NO,@"changed":@YES,@"cancelled":@YES};
+    }
     BOOL restart = [input[@"ask"] isEqual:@"record.restart"];
     if (restart || [input[@"ask"] isEqual:@"record.discard"]) {
       if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return ShatterFail(error, @"conflict", @"That recording ended.");

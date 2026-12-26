@@ -1108,7 +1108,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 3](https://x.com/ShareX/status/2118463384874279315) | Ran | WebP via `image convert` |
 | [Post 4](https://x.com/ShareX/status/2116491626273280239) | Out of scope | Layered photo editor. Shatter is a capture app. |
 | [Post 5](https://x.com/ShareX/status/2115021425107202191) | Ran | Local statistics and PNG via `history stats today --out counts.png` |
-| [Post 6](https://x.com/ShareX/status/2108596557125910733) | Gap | Full recorder setup on a floating bar |
+| [Post 6](https://x.com/ShareX/status/2108596557125910733) | Ran | `record setup --sample` and `record press KEY` changed area, sound, microphone, countdown, frame rate, format and highlight. `record shot` showed MP4, GIF and M4A controls. Start produced one MP4 with both generated audio tracks. |
 | [Post 7](https://x.com/ShareX/status/2107940507393613826) | Access | Camera overlay needs consent |
 | [Post 8](https://x.com/ShareX/status/2107861375238434984) | Ran | `effects sheet examples/dashboard.png` rendered a CRT sample with scanlines. |
 | [Post 9](https://x.com/ShareX/status/2107454339803414603) | Access | Simultaneous system and microphone audio needs consent |
@@ -1178,8 +1178,8 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Camera overlay | Access | Camera permission and explicit consent are required. No camera was used. |
 | Restart recording | Ran | `record start --sample --countdown 1`, `record restart` and `record status` showed a new ID and countdown. `record discard ID` rejected a stale ID. Restored a discarded MP4 and GIF from Trash. |
 | Move paused area | Ran | `record start --sample --area 0 0 448 270 --fps 15 --clicks --duration 4`, pause, `record move 120 70` and resume kept one 448 × 270 file with 60 decoded frames in 4 seconds. Repeating the move returned unchanged. |
-| Timer visibility switch | Gap | Recording is session-based with a limited set of per-run controls. |
-| Button label switch | Gap | Recording is session-based with a limited set of per-run controls. |
+| Timer visibility switch | Ran | `settings apply` with `record_timer` false hid elapsed time in `record shot` and kept the countdown. Reset to true showed 0:00. |
+| Button label switch | Ran | `record_labels` true showed Sound, Mic and Highlight on the setup bar, Pause and Stop during recording, then Restart, Trash, Resume and Stop when paused. Verified in light and dark `record shot` pictures. |
 | Automatic codec fallback | Ran | `record start --sample --codec av1 --duration 1 --out codec.mp4` reported fallback to HEVC. `ffprobe` decoded 30 HEVC frames. |
 | GIF palette selection | Ran | `video gif FILE --colors 16 --palette adaptive --out FILE.gif` limited colors across the animation. Gray palettes of two, four and eight colors decoded as requested. `record start --sample --gif --colors 32` also ran. |
 | Dither mode | Ran | `video gif FILE --colors 16 --dither none` wrote 69,203 bytes versus 82,662 with `ordered`. The Export GIF bar also switches dithering. |

@@ -29,8 +29,16 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),
         setting("hotkey_last", "string", .Str { value: "" }, "Capture the last area again"),
+        setting("record_area", "array", parse_json("[]"), "Default area as [x, y, width, height] in points, or [] for the screen"),
+        setting("record_system_audio", "boolean", .Bool { value: false }, "Include system sound in video recordings"),
+        setting("record_microphone", "boolean", .Bool { value: false }, "Include the default microphone in recordings"),
+        setting("record_countdown", "integer", std.json.Value.from_i64(-1), "Seconds before recording, 0 to 30. Automatic (−1) uses 3 for interactive starts and 0 for commands"),
+        setting("record_fps", "integer", std.json.Value.from_u64(30), "Video recording rate in frames per second"),
+        setting("record_format", "string", .Str { value: "mp4" }, "Record MP4, GIF or M4A by default"),
+        setting("record_timer", "boolean", .Bool { value: true }, "Show elapsed time on the recording bar"),
+        setting("record_labels", "boolean", .Bool { value: false }, "Show button names on the recording bar"),
         setting("record_highlight", "boolean", .Bool { value: false }, "Draw a halo around the pointer in recordings, including while dragging"),
-        setting("highlight_on_login", "boolean", .Bool { value: false }, "Show the pointer halo when Shatter starts at login"),
+        setting("highlight_on_login", "boolean", .Bool { value: false }, "Show the pointer halo for up to a day when Shatter starts at login"),
         setting("hide_desktop_icons", "boolean", .Bool { value: false }, "Leave Finder desktop icons out of captures and recordings"),
         setting("hotkey_record", "string", .Str { value: "" }, "Record an area"),
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
@@ -85,6 +93,25 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
                 let c = ext.byte(j)
                 if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') { return "Use lowercase extensions without dots." }
             }
+        }
+    }
+    if def.key == "record_format" {
+        let format = value.as_str() ?? ""
+        if format != "mp4" && format != "gif" && format != "m4a" { return "Choose mp4, gif or m4a." }
+    }
+    if def.key == "record_fps" {
+        let fps = value.as_u64() ?? 0
+        if fps < 1 || fps > 120 { return "Choose 1 to 120 frames per second." }
+    }
+    if def.key == "record_countdown" {
+        let n = value.as_i64() ?? -2
+        if n < -1 || n > 30 { return "Choose 0 to 30 seconds or −1 for automatic." }
+    }
+    if def.key == "record_area" && value.len() != 0 {
+        if value.len() != 4 { return "Give [x, y, width, height] or [] for the screen." }
+        for i in 0..4 {
+            let n = (value.at(i) ?? .Null).as_i64() ?? 1000001
+            if n > 1000000 || n < -1000000 || (i > 1 && n < 2) { return "Give whole screen coordinates and sides of at least 2 points." }
         }
     }
     if def.key == "after_select" {

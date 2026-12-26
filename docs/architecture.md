@@ -23,7 +23,9 @@ Long requests must not hold up short ones. Eleven socket workers take up to eigh
 
 Timed captures, scrolling and recording each have one active session. Start with `capture screen --every SECONDS --limit COUNT`, `scroll start` or `record start`. Use the same command family with `status` or `stop`. The resident holds the timed session in memory. Its mutex covers only state changes. A tick carries the session ID and releases the mutex before reading a frame or writing to the library. A restart leaves no active timer. Recording controls use the recording ID. A late event must never control a later session.
 
-An interactive recording with controls counts down three seconds before opening the stream. Command starts default to zero. During an optional `--countdown 0..30`, the recorder reserves its ID and reports `countdown` with seconds remaining. Stop cancels it without creating a capture. While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
+Record Area and Record Screen open the floating setup bar before starting. `record setup --sample` holds the same controls offscreen. `record shot FILE.png` lists the controls and the current plan. Use `record press KEY` on keys from the picture. Area switches a selection to the screen or opens the area picker. In the sample it chooses a 448 × 270 area. The format button cycles MP4, GIF and M4A. GIF has no audio controls and M4A selects one sound source. The setup ID guards presses until Record or Cancel. No stream or writer opens during setup.
+
+The defaults are `record_area` (an empty array or four display coordinates), `record_system_audio`, `record_microphone`, `record_countdown`, `record_fps`, `record_format`, `record_highlight`, `record_timer` and `record_labels`. Per-take options override them. With automatic countdown (−1), interactive recording counts down three seconds after Record. Command starts default to zero. During an optional `--countdown 0..30`, the recorder reserves its ID and reports `countdown` with seconds remaining. Stop cancels it without creating a capture. While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
 
 When paused, drag the fixed-size area or use `record move X Y` on the same display. The recorder keeps its writer, discards stale video buffers after moving and subtracts the pause from the recording clock. Generated areas use a 640 × 360 display. The optional pointer halo is drawn into output frames, so it follows drags even when Shatter windows are filtered out.
 
@@ -72,7 +74,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |
 | `text.m` | `text.read` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
-| `record.m` | `record.inputs` `record.start` `record.move` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
+| `record.m` | `record.inputs` `record.setup` `record.start` `record.move` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
 | `animation.m` | `video.webp` `video.apng` |
 | `cut.m` | `video.keyframes` `video.cut` `cut.tags` `cut.convert` `cut.status` `cut.cancel` |
 | `film.m` | `film.still` `film.render` `film.poster` |

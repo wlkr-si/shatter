@@ -77,8 +77,15 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
         return save_recording(args[2], absolute(args[4]), dry)
     }
     if verb == "shot" {
-        if args.len() != 3 || args[2].starts_with("--") { return usage("Use record shot FILE.png.") }
+        if args.len() == 5 && args[3] == "--theme" { request = shatter.put_text(request, "theme", args[4]) }
+        else if args.len() != 3 || args[2].starts_with("--") { return usage("Use record shot FILE.png [--theme light|dark].") }
         return ask(shatter.put_text(request, "out", absolute(args[2])))
+    }
+    if verb == "press" {
+        if args.len() != 3 && args.len() != 4 { return usage("Use record press KEY [RECORDING].") }
+        if args.len() == 4 { request = shatter.put_text(request, "recording", args[3]) }
+        let key = if args[2].starts_with("record.") { args[2][7..].clone() } else { args[2].clone() }
+        return ask(shatter.put_text(request, "key", key.replace("-", "_")))
     }
     if verb == "move" {
         if args.len() != 4 && args.len() != 5 { return usage("Use record move X Y [RECORDING].") }
@@ -92,8 +99,8 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
         else if args.len() != 2 { return usage("Use record discard or restart with an optional recording ID.") }
         return ask(request)
     }
-    if verb != "start" && verb != "stop" {
-        if args.len() != 2 { return usage("Use record inputs, start, pause, resume, restart, discard, stop, status, shot or export.") }
+    if verb != "start" && verb != "stop" && verb != "setup" {
+        if args.len() != 2 { return usage("Use record inputs, setup, press, start, pause, move, resume, restart, discard, stop, status, shot or export.") }
         return ask(request)
     }
     let wait = false
@@ -103,6 +110,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let option = args[i].clone()
         i += 1
         match option {
+            "--wait" | "--out" if verb == "setup" => return usage("Use record press start to begin, then record stop --out FILE."),
             "--wait" => { wait = true }
             "--out" => {
                 if i == args.len() || args[i].is_empty() || args[i].starts_with("--") { return usage("Choose a file after --out.") }
@@ -110,6 +118,11 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 i += 1
             }
             _ if verb == "stop" => return usage("Use record stop [--out FILE] [--wait]."),
+            "--front" if verb == "setup" => { request = shatter.put(request, "front", "true") }
+            "--timer" | "--no-timer" => { request = shatter.put(request, "timer", "${option == "--timer"}") }
+            "--labels" | "--no-labels" => { request = shatter.put(request, "labels", "${option == "--labels"}") }
+            "--no-system-audio" => { request = shatter.put(request, "system_audio", "false") }
+            "--no-microphone" => { request = shatter.put(request, "microphone", "false") }
             "--sample" => { request = shatter.put_text(request, "source", "sample") }
             "--no-pointer" => { request = shatter.put(request, "pointer", "false") }
             "--highlight" | "--no-highlight" => { request = shatter.put(request, "highlight", "${option == "--highlight"}") }

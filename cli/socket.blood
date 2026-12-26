@@ -269,10 +269,15 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
         let stat = std.sys.Fs.lstat(dir)?
         if !(stat.kind is .Dir) || stat.mode & 63 != 0 { return print_reply(shatter.refuse("permission", "Shatter needs a private home and run directory."), false) }
     }
+    let owner = std.sys.Fs.open("$root/run", .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move owner) ?? () }
+    std.sys.Fs.lock(owner, .ExclusiveNonBlocking)?
+    let kept = shatter.engine.StartupFiles {}
+    shatter.engine.prepare_resident_lock(mut kept)?
     let lock = std.sys.Fs.open("$root/run/shatter.lock", .ReadWriteCreateNoFollow)?
     defer { std.sys.Fs.close(move lock) ?? () }
     std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
-    let env = shatter.engine.start_library()?
+    let env = shatter.engine.start_library(mut kept)?
     let path = door()
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
     let listener = std.sys.Unix.listen_with_mode(path, 64, 384)?

@@ -152,20 +152,31 @@ priv fn sweep_abandoned() needs { World } {
     if removed > 0 || rescued > 0 { note("cleanup", "removed=$removed recovered=$rescued") }
 }
 
-pub fn start_library() -> std.sys.EnvMap needs { World } fails { std.sys.IoError } {
+pub fn prepare_resident_lock(mut kept: StartupFiles) needs { World } fails { std.sys.IoError } {
+    check_startup_file("run/shatter.lock", mut kept)?
+}
+
+pub fn start_library(mut kept: StartupFiles) -> std.sys.EnvMap needs { World } fails { std.sys.IoError } {
     startup_space(true) ?? ()
-    let env = launch_environment()?
+    for name in ["run/shatter.sock", "run/no-keys", "run/state.lock", "run/scroll.lock", "run/window.lock", "run/window-input.lock", "run/window-film.lock", "run/folder-import.lock"] {
+        check_startup_file(name, mut kept)?
+    }
+    let env = launch_environment()?.unset("SHATTER_STARTUP_FILES")
+    for name in ["workflows", "uploaders", "effects", "sounds", "run/saved", "run/inbox", "run/outbox"] {
+        check_folder(name, mut kept)?
+    }
     library()?
-    for name in ["saved", "inbox", "outbox"] { library_dir("${home()}/run/$name")? }
     if (try recover_restore()).is_err() {
         let path = restore_journal()
         let .Some(identity) = journal_key()? else { fail std.sys.IoError { kind: .Invalid, path } }
-        return env.set("SHATTER_INTERRUPTED_RESTORE", identity) ?? { fail std.sys.IoError { kind: .Invalid, path } }
+        env = env.set("SHATTER_INTERRUPTED_RESTORE", identity) ?? { fail std.sys.IoError { kind: .Invalid, path } }
+        return startup_report(move env, kept)?
     }
+    check_documents(mut kept)?
     sweep_transfers()?
     sweep_credentials()
     finish_copies()
-    env
+    startup_report(move env, kept)?
 }
 
 priv fn sweep_transfers() needs { World } fails { std.sys.IoError } {

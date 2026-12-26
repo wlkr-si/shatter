@@ -1,0 +1,120 @@
+namespace shatter.engine
+
+@derive(std.Json)
+pub struct StartupFiles {
+    folder: str = ""
+    names: Vec<str> = []
+}
+
+priv fn startup_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.lstat(path)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None,
+        e => fail e,
+    }
+}
+
+priv fn set_aside(name: str, mut kept: StartupFiles) needs { World } fails { std.sys.IoError } {
+    let root = home()
+    let path = "$root/$name"
+    if kept.folder.is_empty() {
+        library_dir("$root/recovery")?
+        kept.folder = "$root/recovery/${std.sys.Clock.now()}"
+        std.sys.Fs.create_dir_mode(kept.folder, 448)?
+    }
+    let target = "${kept.folder}/$name"
+    std.sys.Fs.make_dir_all(std.path.parent(target) ?? "")?
+    if !shatter.flag(move_copy(path, target), "changed") { fail std.sys.IoError { kind: .Denied, path } }
+    if kept.names.len() < 256 { kept.names.push(name.clone()) }
+}
+
+priv fn check_folder(name: str, mut kept: StartupFiles) needs { World } fails { std.sys.IoError } {
+    let path = "${home()}/$name"
+    if startup_stat(path)? is .Some(info) {
+        if info.kind is .Dir && info.mode & 320 == 320 { return }
+        if info.kind is .Symlink { fail std.sys.IoError { kind: .Denied, path } }
+        set_aside(name, mut kept)?
+    }
+    library_dir(path)?
+}
+
+priv fn usable_startup_file(name: str, raw: str) -> bool {
+    if name == "run/shatter.log" {
+        if !raw.ends_with("\n") { return false }
+        let first = raw.find(" ") ?? { return false }
+        return (try std.time.parse_rfc3339(raw[0..first])) is .Ok
+    }
+    if name == "run/overlay-last.json" { return (std.json.decode<shatter.PickBox>(raw) ?? shatter.PickBox {}).valid() }
+    if name == "run/overlay-colors.json" { return (try std.json.decode<Vec<str>>(raw)) is .Ok }
+    if name == "watch.json" { return (try std.json.decode<Vec<WatchFolder>>(raw)) is .Ok }
+    if name == "run/scroll.json" { return (try std.json.decode<ScrollRun>(raw)) is .Ok && !shatter.text(raw, "state").is_empty() }
+    if name == "uploaders/active.json" { return share_id_valid(raw.trim()) }
+    if name.starts_with("workflows/") { return shatter.workflow_issue(raw).is_empty() }
+    if name.starts_with("uploaders/") {
+        return !shatter.text(raw, "Storage").is_empty() || (try shatter.sxcu_read(raw)) is .Ok
+    }
+    if name.starts_with("effects/") { return shatter.field(raw, "effects").is_array() }
+    if name.starts_with("run/saved/") {
+        return shatter.text(raw, "id") == name[10..] && shatter.text(raw, "digest").len() == 64 &&
+            !shatter.text(raw, "token").is_empty() && shatter.field(raw, "revision").as_u64().is_some()
+    }
+    let .Object { keys, values } = shatter.parse_json(raw) else { return false }
+    if name == "settings.json" {
+        for i in 0..keys.len() {
+            if shatter.find_setting(keys[i]) is .Some(def) && !shatter.check_setting(def, values[i]).is_empty() { return false }
+        }
+    }
+    true
+}
+
+priv fn check_startup_file(name: str, mut kept: StartupFiles) needs { World } fails { std.sys.IoError } {
+    let path = "${home()}/$name"
+    let .Some(info) = startup_stat(path)? else { return }
+    if name == "run/shatter.sock" && info.kind is .Other && info.mode & 61440 == 49152 { return }
+    if info.kind is .File {
+        if name.ends_with(".lock") || name == "run/no-keys" {
+            if info.mode & 384 == 384 && info.len == 0 { return }
+            if info.mode & 256 != 0 {
+                let lock = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+                defer { std.sys.Fs.close(move lock) ?? () }
+                std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+                set_aside(name, mut kept)?
+                return
+            }
+        } else if name != "run/shatter.sock" && info.len > 0 && info.len <= 8_388_608 {
+            if (try std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608)) is .Ok(data) {
+                if usable_startup_file(name, data.to_str() ?? "") { return }
+            }
+        }
+    }
+    if name.ends_with(".sxcu") {
+        let id = name[10..name.len()-5]
+        let journal = "uploaders/journal-uploader-$id.json"
+        if startup_stat("${home()}/$journal")?.is_some() { set_aside(journal, mut kept)? }
+    }
+    set_aside(name, mut kept)?
+}
+
+priv fn check_documents(mut kept: StartupFiles) needs { World } fails { std.sys.IoError } {
+    for name in ["settings.json", "watch.json", "run/clipboard.json", "run/scroll.json", "run/shatter.log", "run/overlay-last.json", "run/overlay-colors.json", "run/folder-progress.json"] {
+        check_startup_file(name, mut kept)?
+    }
+    for folder in ["workflows", "effects", "uploaders", "run/saved"] {
+        for entry in std.sys.Fs.list("${home()}/$folder")? {
+            let name = "$folder/${entry.name}"
+            if folder == "run/saved" {
+                if !shatter.capture_id(entry.name) { continue }
+            } else if !backup_member(name) || !(name.ends_with(".json") || name.ends_with(".sxcu")) { continue }
+            check_startup_file(name, mut kept)?
+        }
+    }
+}
+
+priv fn startup_report(move env: std.sys.EnvMap, kept: StartupFiles) -> std.sys.EnvMap fails { std.sys.IoError } {
+    if kept.names.is_empty() { return move env }
+    env.set("SHATTER_STARTUP_FILES", std.json.encode(kept)) ?? { fail std.sys.IoError { kind: .Invalid, path: kept.folder.clone() } }
+}
+
+priv fn startup_files() -> StartupFiles needs { std.sys.Env } {
+    let .Some(raw) = std.sys.Env.var("SHATTER_STARTUP_FILES") else { return StartupFiles {} }
+    std.json.decode<StartupFiles>(raw) ?? StartupFiles {}
+}

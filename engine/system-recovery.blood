@@ -15,8 +15,9 @@ priv fn pending_restore() -> bool needs { std.sys.Fs, std.sys.Env } {
 }
 
 priv fn restore_warning(reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
-    if !pending_restore() { return reply.clone() }
-    shatter.put_text(reply, "warning", RECOVERY_HINT)
+    if pending_restore() { return shatter.put_text(reply, "warning", RECOVERY_HINT) }
+    if startup_files().names.is_empty() { return reply.clone() }
+    shatter.put_text(reply, "warning", "Shatter set damaged files aside. Run shatter status to see where.")
 }
 
 priv fn list_recovery(from: str, to: str, depth: u64, mut skip: u64, mut rows: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {

@@ -470,14 +470,14 @@ static NSData *PalettePNG(CGImageRef image, NSDictionary *options, ShatterError 
 static NSData *Bitmap(CGImageRef image, unsigned depth, ShatterError error) {
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image), stride = ((w * depth + 31) / 32) * 4;
   unsigned capacity = depth <= 8 ? 1U << depth : 0;
-  size_t offset = 54 + capacity * 4;
+  size_t offset = depth == 32 ? 122 : 54 + capacity * 4;
   NSMutableData *data = [NSMutableData dataWithLength:offset + stride * h];
   uint8_t *header = data.mutableBytes;
   header[0] = 'B';
   header[1] = 'M';
   OSWriteLittleInt32(header, 2, (uint32_t)data.length);
   OSWriteLittleInt32(header, 10, (uint32_t)offset);
-  OSWriteLittleInt32(header, 14, 40);
+  OSWriteLittleInt32(header, 14, depth == 32 ? 108 : 40);
   OSWriteLittleInt32(header, 18, (uint32_t)w);
   OSWriteLittleInt32(header, 22, (uint32_t)h);
   OSWriteLittleInt16(header, 26, 1);
@@ -502,12 +502,17 @@ static NSData *Bitmap(CGImageRef image, unsigned depth, ShatterError error) {
   }
   NSMutableData *rgba = [NSMutableData dataWithLength:w * h * 4];
   CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef ctx = CGBitmapContextCreate(rgba.mutableBytes, w, h, 8, w * 4, space,
-      kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+  BOOL ready = ShatterRGBA(image, space, rgba.mutableBytes, w * 4);
   CGColorSpaceRelease(space);
-  if (!ctx) return ShatterFail(error, @"failed", @"Could not prepare the bitmap.");
-  CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
-  CGContextRelease(ctx);
+  if (!ready) return ShatterFail(error, @"failed", @"Could not prepare the bitmap.");
+  if (depth == 32) {
+    OSWriteLittleInt32(header, 30, 3);
+    OSWriteLittleInt32(header, 54, 0x00ff0000);
+    OSWriteLittleInt32(header, 58, 0x0000ff00);
+    OSWriteLittleInt32(header, 62, 0x000000ff);
+    OSWriteLittleInt32(header, 66, 0xff000000);
+    OSWriteLittleInt32(header, 70, 0x73524742);
+  }
   const uint8_t (*pixels)[4] = rgba.bytes;
   for (size_t y = 0; y < h; y++) {
     uint8_t *row = header + offset + (h - 1 - y) * stride;
@@ -518,6 +523,7 @@ static NSData *Bitmap(CGImageRef image, unsigned depth, ShatterError error) {
         OSWriteLittleInt16(out, 0, ((p[0] >> 3) << 10) | ((p[1] >> 3) << 5) | (p[2] >> 3));
       } else {
         out[0] = p[2]; out[1] = p[1]; out[2] = p[0];
+        if (depth == 32) out[3] = p[3];
       }
     }
   }
@@ -647,12 +653,13 @@ static NSData *AtSize(CGImageRef image, size_t side, NSDictionary *options, doub
   NSString *format = options[@"format"];
   CGColorSpaceRef space = CGImageGetColorSpace(image);
   BOOL rgb = space && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB;
+  BOOL rgbaBitmap = [format isEqual:@"bmp"] && [options[@"bmp_depth"] intValue] == 32;
   if (scale == 1 && rgb && CGImageGetBitsPerComponent(image) == 8 &&
       (keep || [(__bridge NSString *)CGColorSpaceGetName(space) isEqual:(__bridge NSString *)kCGColorSpaceSRGB]) &&
-      ([format isEqual:@"png"] || [format isEqual:@"tiff"] || [options[@"lossless"] boolValue]))
+      (rgbaBitmap || [format isEqual:@"png"] || [format isEqual:@"tiff"] || [options[@"lossless"] boolValue]))
     return EncodePicture(image, options, quality, error);
   CGImageRef pixels = Normalize(image, MAX(1, lround(w * scale)), MAX(1, lround(h * scale)),
-                                [@[@"jpeg", @"bmp"] containsObject:format], keep, error);
+                                [@[@"jpeg", @"bmp"] containsObject:format] && !rgbaBitmap, keep, error);
   if (!pixels) return nil;
   NSData *data = EncodePicture(pixels, options, quality, error);
   CGImageRelease(pixels);
@@ -667,7 +674,8 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
   BOOL opaque = alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNoneSkipLast;
   BOOL lossless = [options[@"lossless"] boolValue] || ([format isEqual:@"png"] && !options[@"png_colors"]) || [format isEqual:@"tiff"] ||
-      ([format isEqual:@"bmp"] && opaque && (!options[@"bmp_depth"] || [options[@"bmp_depth"] intValue] >= 24));
+      ([format isEqual:@"bmp"] && ([options[@"bmp_depth"] intValue] == 32 ||
+        (opaque && (!options[@"bmp_depth"] || [options[@"bmp_depth"] intValue] == 24))));
   BOOL qualityControl = !lossless && [@[@"jpeg", @"heic", @"avif", @"webp"] containsObject:format];
   if ([format isEqual:@"webp"] && side > WEBP_MAX_DIMENSION)
     return ShatterFail(error, @"refused", @"Choose a WebP picture up to 16383 pixels per side.");

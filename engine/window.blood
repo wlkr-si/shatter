@@ -509,6 +509,7 @@ pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
             act(now.door, .Press { target: "search" })?
             act(now.door, .Key { chord: "cmd+a" })?
             act(now.door, .Type { text: key.clone() })?
+            let _ = rune(now.door, "wait", shatter.put_text(r#"{"timeout":5}"#, "key", details)) ?? std.json.Value.Null
         }
         act(now.door, .Press { target: details })?
         act(now.door, .Show { page: "editor" })?

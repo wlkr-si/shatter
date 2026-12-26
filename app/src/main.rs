@@ -365,6 +365,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     }
     if s.ready() {
         root = root.child(rune::el().key("window-ready").absolute(0., 0.).size(0., 0.).a11y_hidden());
+    } else if s.pending == 0 && rune::is_headless() {
+        cx.wake_at_unix(cx.unix_ms() + 16);
     }
     root
 }

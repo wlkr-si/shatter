@@ -902,55 +902,40 @@ priv fn network_host(host: str) -> bool {
     true
 }
 
-priv fn network_run(program: str, move args: Vec<str>, ns: u64) -> Option<str> needs { World } {
-    let output = std.sys.Process.run_status(std.sys.Command {
-        program: program.clone(), args, cwd: "/", env: .Some(["LC_ALL=C"]), stdout: .Capture, stderr: .Null, timeout_ns: ns,
-    }) catch { std.sys.IoError { .. } => return .None }
-    if !(output.status is .Code { code: 0 }) || output.timed_out { return .None }
-    .Some(output.stdout)
+priv fn network_now() -> u64 needs { World } {
+    shatter.field(shatter.native.call("network.clock", "{}"), "now").as_u64() ?? std.sys.Clock.now()
 }
 
 priv fn network_gateway() -> str needs { World } {
-    for family in ["-inet", "-inet6"] {
-        let reply = network_run("/sbin/route", ["-n","get",family.clone(),"default"], 600_000_000) ?? ""
-        for line in reply.lines() {
-            let field = line.trim()
-            if !field.starts_with("gateway:") { continue }
-            let host = field[8..].clone().trim()
-            if network_host(host) { return host }
-        }
-    }
-    ""
+    shatter.text(shatter.native.call("network.router", "{}"), "host")
 }
 
-priv fn network_probe(target: NetworkTarget, ns: u64) -> Option<f64> needs { World } {
-    if target.port != 0 {
-        let started = std.sys.Clock.now()
-        if network_run("/usr/bin/nc", ["-z","-G","1","-w","1",target.host.clone(),"${target.port}"], ns).is_none() { return .None }
-        return .Some((std.sys.Clock.now() - started).to_f64() / 1_000_000.0)
+priv fn network_probe(target: NetworkTarget, session: str, deadline: u64) -> Option<f64> needs { World } {
+    let plan = "{\"host\":${shatter.quote(target.host)},\"port\":${target.port},\"session\":$session,\"deadline\":$deadline}"
+    shatter.field(shatter.native.call("network.probe", plan), "latency_ms").as_f64()
+}
+
+priv fn current_watch() -> NetworkSession needs { World } {
+    let now = network_now()
+    NetworkWatch.update { mut s =>
+        if s.active && now >= s.started + s.seconds * 1_000_000_000 {
+            s.active = false
+            s.ended = s.started + s.seconds * 1_000_000_000
+        }
     }
-    let v6 = target.host.contains(":")
-    let output = network_run(if v6 { "/sbin/ping6" } else { "/sbin/ping" }, ["-n","-c","1",target.host.clone()], ns) ?? ""
-    for line in output.lines() {
-        let parts = line.split(" time=")
-        if parts.len() != 2 { continue }
-        let latency: Option<f64> = try std.num.parse_f64(parts[1].split(" ")[0])
-        return latency
-    }
-    .None
 }
 
 pub fn network_loop() needs { World } {
     let next: u64 = 0
     let id = ""
     while true {
-        let session = NetworkWatch.update { mut _current => () }
+        let session = current_watch()
         if !session.active {
             NetworkWatch.wait(0)
             continue
         }
         let deadline = session.started + session.seconds * 1_000_000_000
-        let began = std.sys.Clock.now()
+        let began = network_now()
         if id != session.id {
             id = session.id.clone()
             next = session.started
@@ -960,16 +945,26 @@ pub fn network_loop() needs { World } {
             continue
         }
         for i in 0..session.targets.len() {
-            let current = NetworkWatch.update { mut _current => () }
-            let at = std.sys.Clock.now()
+            let current = current_watch()
+            let at = network_now()
             if !current.active || current.id != session.id || at >= deadline { break }
-            let latency_ms = network_probe(session.targets[i], std.num.min(900_000_000, deadline - at))
+            let target = session.targets[i]
+            if target.name == "Router" && network_gateway() != target.host {
+                let _ = NetworkWatch.update { mut state =>
+                    if state.active && state.id == session.id {
+                        state.active = false
+                        state.ended = at
+                    }
+                }
+                break
+            }
+            let latency_ms = network_probe(target, session.id, std.num.min(at + 900_000_000, deadline))
             let sample = NetworkSample { target: i, at_ms: (at - session.started) / 1_000_000, latency_ms }
             let _ = NetworkWatch.update { mut state =>
                 if state.active && state.id == session.id { state.samples.push(sample) }
             }
         }
-        let after = std.sys.Clock.now()
+        let after = network_now()
         next = std.num.min(deadline, began + session.interval_ms * 1_000_000)
         let _ = NetworkWatch.update { mut state =>
             if state.active && state.id == session.id && after >= deadline {
@@ -1005,7 +1000,7 @@ priv struct NetworkSeries {
 }
 
 priv fn network_view(s: NetworkSession, range: u64, changed: bool) -> str needs { World } {
-    let end = if s.active { std.sys.Clock.now() } else { s.ended }
+    let end = if s.active { network_now() } else { s.ended }
     let elapsed = if end > s.started { (end - s.started) / 1_000_000 } else { 0 }
     let begin = if elapsed > range * 1000 { elapsed - range * 1000 } else { 0 }
     let rows: Vec<NetworkSeries> = []
@@ -1049,7 +1044,7 @@ priv fn network_view(s: NetworkSession, range: u64, changed: bool) -> str needs 
 }
 
 pub fn network_status() -> str needs { World } {
-    let s = NetworkWatch.update { mut _current => () }
+    let s = current_watch()
     "{\"active\":${s.active},\"session\":${shatter.quote(s.id)}}"
 }
 
@@ -1059,11 +1054,11 @@ pub fn network_watch(req: str) -> str needs { World } {
     if range < 1 || range > 300 { return shatter.refuse("usage", "Choose a time range from 1 to 300 seconds.") }
     let dry = shatter.flag(req, "dry")
     if action == "network.status" {
-        return network_view(NetworkWatch.update { mut _current => () }, range, false)
+        return network_view(current_watch(), range, false)
     }
     if action == "network.stop" {
         let id = shatter.text(req, "session")
-        let stopped = std.sys.Clock.now()
+        let stopped = network_now()
         let changed = false
         let current = NetworkWatch.update { mut s =>
             if !dry && s.active && (id.is_empty() || s.id == id) {
@@ -1073,7 +1068,10 @@ pub fn network_watch(req: str) -> str needs { World } {
             }
         }
         if dry { return "{\"changed\":false,\"dry\":true}" }
-        if changed { NetworkWatch.wake() }
+        if changed {
+            let _ = shatter.native.call("network.cancel", "{\"session\":${current.id}}")
+            NetworkWatch.wake()
+        }
         if !id.is_empty() && current.id != id { return shatter.refuse("conflict", "That network watch has been replaced.") }
         return network_view(current, range, changed)
     }
@@ -1100,14 +1098,18 @@ pub fn network_watch(req: str) -> str needs { World } {
     let targets: Vec<NetworkTarget> = []
     if router {
         let address = network_gateway()
-        if address.is_empty() { return shatter.refuse("not-found", "No default router was found.") }
+        if !network_host(address) { return shatter.refuse("not-found", "No default router was found.") }
         targets.push(NetworkTarget { name: "Router", host: address })
     }
     if !host.is_empty() { targets.push(NetworkTarget { name: "Host", host, port }) }
-    let started = std.sys.Clock.now()
+    let started = network_now()
     let session = NetworkSession { id: "$started", active: true, started, wall: std.time.format_rfc3339(std.sys.Clock.wall()), targets, seconds, interval_ms }
-    let current = NetworkWatch.update { mut s => if !s.active { s = session.clone() } }
-    if current.id != session.id { return shatter.refuse("busy", "A network watch is running. Use network status or network stop.") }
+    let current = NetworkWatch.update { mut s =>
+        if (!s.active || started >= s.started + s.seconds * 1_000_000_000) && started >= s.started + 1_000_000_000 {
+            s = session.clone()
+        }
+    }
+    if current.id != session.id { return shatter.refuse("busy", "Wait a second between watches and stop any running watch first.") }
     NetworkWatch.wake()
     network_view(current, range, true)
 }

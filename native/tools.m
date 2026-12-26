@@ -9,6 +9,12 @@
 #import <unistd.h>
 #import <zlib.h>
 #import <ifaddrs.h>
+#import <dns_sd.h>
+#import <netdb.h>
+#import <netinet/ip_icmp.h>
+#import <netinet/icmp6.h>
+#import <poll.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #import <net/if.h>
 #import <net/if_mib.h>
 #import <sys/sysctl.h>
@@ -613,6 +619,114 @@ static id Printable(id value) {
   return [value description];
 }
 
+
+static _Atomic uint64_t stoppedWatch;
+static NSLock *probeLock;
+
+static uint64_t NetworkNow(void) {
+  return clock_gettime_nsec_np(CLOCK_MONOTONIC);
+}
+
+static BOOL ProbeReady(int fd, short events, uint64_t session, uint64_t deadline) {
+  struct pollfd p = { .fd = fd, .events = events };
+  while (fd >= 0 && session > stoppedWatch) {
+    uint64_t now = NetworkNow();
+    if (now >= deadline) break;
+    int result = poll(&p, 1, (int)MIN(25, (deadline - now + 999999) / 1000000));
+    if (result > 0) return (p.revents & events) && session > stoppedWatch && NetworkNow() < deadline;
+    if (result < 0 && errno != EINTR) break;
+  }
+  return NO;
+}
+
+static void ResolvedHost(DNSServiceRef service, DNSServiceFlags flags, uint32_t interface, DNSServiceErrorType error,
+                         const char *name, const struct sockaddr *address, uint32_t ttl, void *context) {
+  struct sockaddr_storage *result = context;
+  if (!error && (flags & kDNSServiceFlagsAdd) && !result->ss_family && address &&
+      (address->sa_family == AF_INET || address->sa_family == AF_INET6))
+    memcpy(result, address, address->sa_len);
+}
+
+static BOOL ResolveHost(NSString *host, struct sockaddr_storage *address, uint64_t session, uint64_t deadline) {
+  struct addrinfo hints = { .ai_flags = AI_NUMERICHOST, .ai_socktype = SOCK_STREAM }, *literal = NULL;
+  if (!getaddrinfo(host.UTF8String, NULL, &hints, &literal)) {
+    memcpy(address, literal->ai_addr, literal->ai_addrlen);
+    freeaddrinfo(literal);
+    return YES;
+  }
+  DNSServiceRef lookup = NULL;
+  if (DNSServiceGetAddrInfo(&lookup, 0, 0, 0, host.UTF8String, ResolvedHost, address)) return NO;
+  while (!address->ss_family && ProbeReady(DNSServiceRefSockFD(lookup), POLLIN, session, deadline)) {
+    if (DNSServiceProcessResult(lookup)) break;
+  }
+  DNSServiceRefDeallocate(lookup);
+  return address->ss_family != 0;
+}
+
+static NSNumber *EchoTime(int fd, BOOL v6, uint64_t session, uint64_t deadline) {
+  uint8_t echo[64];
+  arc4random_buf(echo, sizeof echo);
+  echo[0] = v6 ? ICMP6_ECHO_REQUEST : ICMP_ECHO;
+  echo[1] = echo[2] = echo[3] = 0;
+  if (!v6) {
+    uint32_t sum = 0;
+    for (size_t i = 0; i < sizeof echo; i += 2) sum += (echo[i] << 8) | echo[i+1];
+    while (sum >> 16) sum = (sum & 65535) + (sum >> 16);
+    echo[2] = ~sum >> 8;
+    echo[3] = ~sum;
+  }
+  uint64_t start = NetworkNow();
+  if (send(fd, echo, sizeof echo, 0) != sizeof echo) return nil;
+  while (ProbeReady(fd, POLLIN, session, deadline)) {
+    uint8_t packet[256];
+    ssize_t size = recv(fd, packet, sizeof packet, 0);
+    uint64_t end = NetworkNow();
+    if (size < 0) break;
+    size_t header = !v6 && size >= 20 && packet[0] >> 4 == 4 ? (packet[0] & 15) * 4 : 0;
+    if (size == header + sizeof echo && packet[header] == (v6 ? ICMP6_ECHO_REPLY : ICMP_ECHOREPLY) &&
+        !memcmp(packet + header + 6, echo + 6, sizeof echo - 6)) return @((end - start) / 1e6);
+  }
+  return nil;
+}
+
+static NSNumber *ProbeHost(NSDictionary *input) {
+  uint64_t session = [input[@"session"] unsignedLongLongValue], deadline = [input[@"deadline"] unsignedLongLongValue];
+  uint16_t port = [input[@"port"] unsignedShortValue];
+  struct sockaddr_storage address = {0};
+  if (session <= stoppedWatch || NetworkNow() >= deadline || !ResolveHost(input[@"host"], &address, session, deadline)) return nil;
+  BOOL v6 = address.ss_family == AF_INET6;
+  if (v6) ((struct sockaddr_in6 *)&address)->sin6_port = htons(port);
+  else ((struct sockaddr_in *)&address)->sin_port = htons(port);
+  int fd = socket(address.ss_family, port ? SOCK_STREAM : SOCK_DGRAM, port ? IPPROTO_TCP : v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP);
+  if (fd < 0) return nil;
+  @try {
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) || fcntl(fd, F_SETFL, O_NONBLOCK) || session <= stoppedWatch) return nil;
+    uint64_t start = NetworkNow();
+    if (start >= deadline) return nil;
+    if (connect(fd, (struct sockaddr *)&address, address.ss_len)) {
+      if (errno != EINPROGRESS || !ProbeReady(fd, POLLOUT, session, deadline)) return nil;
+      int error = 0;
+      socklen_t length = sizeof error;
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) || error) return nil;
+    }
+    if (!port) return EchoTime(fd, v6, session, deadline);
+    return @((NetworkNow() - start) / 1e6);
+  } @finally {
+    close(fd);
+  }
+}
+
+static NSString *RouterAddress(void) {
+  for (NSString *key in @[@"State:/Network/Global/IPv4", @"State:/Network/Global/IPv6"]) {
+    NSDictionary *state = CFBridgingRelease(SCDynamicStoreCopyValue(NULL, (__bridge CFStringRef)key));
+    NSString *router = state[@"Router"];
+    if (!router.length) continue;
+    if ([router.lowercaseString hasPrefix:@"fe80:"] && ![router containsString:@"%"] && state[@"PrimaryInterface"])
+      return [router stringByAppendingFormat:@"%%%@", state[@"PrimaryInterface"]];
+    return router;
+  }
+  return @"";
+}
 
 static NSPanel *patternPanel, *haloPanel;
 static NSTimer *haloTick;
@@ -1444,6 +1558,31 @@ void ShatterOpenTools(void) {
     return @{};
   });
   ShatterRegister(@"color.convert", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Colour(input, error); });
+  probeLock = [NSLock new];
+  ShatterRegister(@"network.clock", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return @{@"now":@(NetworkNow())};
+  });
+  ShatterRegister(@"network.router", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return @{@"host":RouterAddress()};
+  });
+  ShatterRegister(@"network.cancel", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    uint64_t session = [input[@"session"] unsignedLongLongValue];
+    @synchronized (probeLock) {
+      if (session > stoppedWatch) stoppedWatch = session;
+    }
+    [probeLock lock];
+    [probeLock unlock];
+    return @{};
+  });
+  ShatterRegister(@"network.probe", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    [probeLock lock];
+    @try {
+      NSNumber *time = ProbeHost(input);
+      return time ? @{@"latency_ms":time} : @{};
+    } @finally {
+      [probeLock unlock];
+    }
+  });
   ShatterRegister(@"network", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Counters(error); });
   ShatterRegister(@"file.metadata", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];

@@ -134,7 +134,7 @@ Package {
             include_dirs: ["vendor/libwebp-1.6.0"]
             c_flags: ["-fobjc-arc", "-Wall", "-Werror", "-Wblock-capture-autoreleasing", "-Warc-unsafe-retained-assign"]
             libs: ["z"]
-            frameworks: ["AppKit", "AudioToolbox", "Foundation", "ScreenCaptureKit", "AVFoundation", "CoreAudio", "CoreMedia", "CoreVideo", "CoreImage", "CoreGraphics", "CoreText", "ImageIO", "UniformTypeIdentifiers", "Vision", "Carbon", "Security", "QuartzCore", "VideoToolbox", "Accelerate", "ApplicationServices"]
+            frameworks: ["AppKit", "AudioToolbox", "Foundation", "ScreenCaptureKit", "AVFoundation", "CoreAudio", "CoreMedia", "CoreVideo", "CoreImage", "CoreGraphics", "CoreText", "ImageIO", "UniformTypeIdentifiers", "Vision", "Carbon", "Security", "QuartzCore", "VideoToolbox", "Accelerate", "ApplicationServices", "SystemConfiguration"]
         }
     }
 }

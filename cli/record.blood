@@ -36,7 +36,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
             i += 1
             continue
         }
-        if option == "--lossless" && verb == "webp" {
+        if option == "--lossless" && (verb == "webp" || verb == "trim") {
             request = shatter.put(request, "lossless", "true")
             i += 1
             continue

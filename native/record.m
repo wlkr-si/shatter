@@ -173,6 +173,91 @@ static NSNumber *GIFPlays(ShatterGIF *gif) {
   return loops ?: @1;
 }
 
+static size_t GIFBlockEnd(const uint8_t *p, size_t length, size_t pos) {
+  while (pos < length) {
+    size_t n = p[pos++];
+    if (!n) return pos;
+    if (n > length-pos) break;
+    pos += n;
+  }
+  return 0;
+}
+
+static NSData *CopyGIFRange(NSData *file, NSUInteger first, NSUInteger stop, NSUInteger count, ShatterError error) {
+  const uint8_t *p = file.bytes;
+  size_t length = file.length;
+  if (length < 14 || (memcmp(p,"GIF89a",6) && memcmp(p,"GIF87a",6))) return nil;
+  size_t pos = 13 + ((p[10] & 128) ? 6 << (p[10] & 7) : 0);
+  if (pos >= length) return nil;
+  NSMutableData *result = [NSMutableData dataWithBytes:p length:pos];
+  const uint8_t *control = NULL;
+  NSUInteger index = 0;
+  while (pos < length) {
+    size_t start = pos;
+    uint8_t tag = p[pos++];
+    if (tag == 0x3b) {
+      if (index != count) return nil;
+      [result appendBytes:&tag length:1];
+      return result;
+    }
+    if (tag == 0x21) {
+      if (pos >= length) return nil;
+      uint8_t kind = p[pos++];
+      pos = GIFBlockEnd(p,length,pos);
+      if (!pos) return nil;
+      if (kind == 0xf9) {
+        if (pos-start != 8 || p[start+2] != 4 || control) return nil;
+        control = p+start;
+      } else if (kind == 0xff && pos-start == 19 && p[start+2] == 11 &&
+                 (!memcmp(p+start+3,"NETSCAPE2.0",11) || !memcmp(p+start+3,"ANIMEXTS1.0",11)) &&
+                 p[start+14] == 3 && p[start+15] == 1) {
+        [result appendBytes:p+start length:pos-start];
+      } else if (kind != 0xfe) return nil;
+      continue;
+    }
+    if (tag != 0x2c || length-pos < 10) return nil;
+    if (index == first && first > 0) {
+      BOOL full = !p[pos] && !p[pos+1] && !p[pos+2] && !p[pos+3] && !memcmp(p+pos+4,p+6,4);
+      if (!full || (control && ((control[3] & 1) || ((control[3] >> 2) & 7) == 3))) {
+        ShatterFail(error,@"refused",@"This frame may depend on earlier pixels. Start at a full opaque frame or omit --lossless.");
+        return nil;
+      }
+    }
+    uint8_t flags = p[pos+8];
+    pos += 9 + ((flags & 128) ? 6 << (flags & 7) : 0);
+    if (pos >= length || p[pos] < 2 || p[pos] > 8) return nil;
+    pos = GIFBlockEnd(p,length,pos+1);
+    if (!pos) return nil;
+    if (index >= first && index < stop) {
+      if (control) [result appendBytes:control length:8];
+      [result appendBytes:p+start length:pos-start];
+    }
+    control = NULL;
+    index++;
+  }
+  return nil;
+}
+
+static NSDictionary *TrimGIFBlocks(ShatterGIF *gif, NSURL *out, NSUInteger first, NSUInteger stop, BOOL dry, ShatterError error) {
+  NSNumber *bytes = nil;
+  [gif.url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
+  if (!bytes || bytes.unsignedLongLongValue > 134217728) return ShatterFail(error,@"refused",@"Choose a GIF of at most 128 MiB for lossless trimming.");
+  NSData *file = [NSData dataWithContentsOfURL:gif.url options:0 error:nil];
+  NSData *data = CopyGIFRange(file,first,stop,gif.starts.count,error);
+  if (!data) {
+    if (!*error) ShatterFail(error,@"refused",@"Cannot preserve these GIF blocks. Omit --lossless to re-encode.");
+    return nil;
+  }
+  CGImageSourceRef check = CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
+  BOOL complete = check && CGImageSourceGetCount(check) == stop-first && CGImageSourceGetStatus(check) == kCGImageStatusComplete;
+  if (check) CFRelease(check);
+  if (!complete) return ShatterFail(error,@"refused",@"Could not verify the trimmed GIF.");
+  if (!dry && !ShatterWriteImage(data,out.path,NSDataWritingWithoutOverwriting,error)) return nil;
+  double end = stop == gif.starts.count ? gif.duration : gif.starts[stop].doubleValue;
+  return @{@"changed":@((BOOL)!dry),@"dry":@(dry),@"path":out.path,@"frames":@(stop-first),@"lossless":@YES,
+           @"w":@(gif.width),@"h":@(gif.height),@"duration":@(end-gif.starts[first].doubleValue),@"plays":GIFPlays(gif),@"bytes":@(data.length)};
+}
+
 static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterError error) {
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
@@ -193,6 +278,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
     if (input[@"last"]) stop = [input[@"last"] unsignedIntegerValue] + 1;
     if (first >= stop || stop > gif.starts.count)
       return ShatterFail(error, @"usage", @"Choose an inclusive range of GIF frames starting at zero.");
+    if ([input[@"lossless"] boolValue]) return TrimGIFBlocks(gif,out,first,stop,[input[@"dry"] boolValue],error);
     if (input[@"crop"]) {
       NSDictionary *r = input[@"crop"];
       crop = CGRectMake([r[@"x"] doubleValue], [r[@"y"] doubleValue], [r[@"w"] doubleValue], [r[@"h"] doubleValue]);

@@ -135,7 +135,7 @@ pub fn video(request: str) -> str needs { World } {
         "video.sample" => ["out", "fps", "duration", "codec", "bitrate"],
         "video.frame" => ["path", "out", "width", "at", "quality", "index"],
         "video.sheet" => ["path", "out", "width", "columns", "rows", "quality", "margin", "gap", "border", "shadow", "header", "no_times", "random", "seed"],
-        "video.trim" => ["path", "out", "from", "to", "first", "last", "crop", "width", "height"],
+        "video.trim" => ["path", "out", "from", "to", "first", "last", "crop", "width", "height", "lossless"],
         "video.gif" => ["path", "out", "width", "fps", "max_bytes", "from", "to", "colors", "palette", "dither"],
         "video.apng" => ["path", "out", "width", "fps", "max_bytes"],
         "video.webp" => ["path", "out", "width", "fps", "max_bytes", "quality", "lossless"],
@@ -156,6 +156,9 @@ pub fn video(request: str) -> str needs { World } {
             let crop = shatter.field(request, "crop")
             let indexed = !shatter.field(request, "first").is_null() || !shatter.field(request, "last").is_null()
             let resize = !shatter.field(request, "width").is_null() || !shatter.field(request, "height").is_null()
+            if shatter.flag(request, "lossless") && (!std.text.lower(out).ends_with(".gif") || resize || !crop.is_null()) {
+                return shatter.refuse("usage", "Use --lossless for GIF to GIF trimming without cropping or resizing.")
+            }
             if (!crop.is_null() || indexed || resize) && !std.text.lower(out).ends_with(".gif") {
                 return shatter.refuse("usage", "Use frame numbers, crop and trim dimensions only with GIF output.")
             }

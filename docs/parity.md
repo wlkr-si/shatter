@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 639 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 640 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 239 | A useful behavior or option is missing or incomplete. |
+| Gap | 238 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -634,7 +634,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Fit on a fixed GIF canvas | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --width 80 --out smaller.gif` yielded 80 × 60, two frames of 350 ms, three plays. Specifying width and height of 140 produced a 140 × 140 canvas. |
 | GIF crop | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --out cropped.gif` retained two frames at 350 ms each and 3 plays. |
 | Inclusive frame range | Ran | `video trim three.gif --first 1 --last 2 --crop 10 15 120 90 --out cropped.gif` retained two frames at 350 ms each and 3 plays. |
-| Lossless GIF trim | Gap | The current trim re-encodes GIF frames. |
+| Lossless GIF trim | Ran | `video trim FILE.gif --first 0 --last 5 --lossless --out six.gif` kept six frames and 0.53 s, with zero changed pixels. Frames 1–2 from a full-frame GIF kept 100 and 200 ms and three plays. A dependent start was refused. |
 | VP8 | Gap | No matching encoder choice in `describe video`. |
 | VP9 | Gap | No matching encoder choice in `describe video`. |
 | AV1 | Gap | No matching encoder choice in `describe video`. |

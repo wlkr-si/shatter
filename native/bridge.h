@@ -11,6 +11,7 @@ NSError *ShatterRefusal(NSString *code, NSString *message);
 
 void ShatterOpenCapture(void);
 void ShatterOpenImage(void);
+void ShatterOpenTools(void);
 void ShatterOpenOverlay(void);
 void ShatterOpenRender(void);
 void ShatterOpenEffects(void);

@@ -1,0 +1,106 @@
+namespace shatter.engine
+
+priv fn option_count(request: str, key: str, fallback: u64) -> u64 {
+    let value = shatter.field(request, key)
+    if value.is_null() { return fallback }
+    value.as_u64() ?? std.u64.MAX
+}
+
+priv fn check_tool_path(path: str, file: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !path.starts_with("/") || path.contains("\0") { return shatter.refuse("usage", "Give an absolute path.") }
+    if shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path)?) {
+        return shatter.refuse("refused", "Use a local folder outside protected locations. Send individual files through the command.")
+    }
+    if file && !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("usage", "Choose a regular file.") }
+    ""
+}
+
+priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let dry = shatter.flag(request, "dry")
+    let out = shatter.text(request, "out")
+    let folder = shatter.text(request, "folder")
+    let split = op == "image.split"
+    let resize = op == "image.resize"
+    let compare = op == "image.compare"
+    let paths: Vec<str> = if split { [shatter.text(request, "path")] } else if compare {
+        [shatter.text(request, "left"), shatter.text(request, "right")]
+    } else { std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? [] }
+    if paths.len() > 128 || paths.is_empty() || (op == "image.combine" && paths.len() < 2) {
+        return shatter.refuse("usage", "Give up to 128 pictures. Combining needs at least two.")
+    }
+    if split || resize {
+        let issue = check_tool_path(folder, false)?
+        if !issue.is_empty() { return issue }
+        if std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new folder.") }
+    } else if !compare || !shatter.field(request, "out").is_null() {
+        let issue = png_destination(out)
+        if !issue.is_empty() { return issue }
+        let problem = check_tool_path(out, false)?
+        if !problem.is_empty() { return problem }
+    }
+    let direction = shatter.field(request, "direction").as_str() ?? "vertical"
+    let vertical = direction == "vertical"
+    let gap = option_count(request, "gap", 0)
+    let tolerance = option_count(request, "tolerance", 0)
+    let max = option_count(request, "max", 400)
+    if gap > 4096 || tolerance > 255 || max < 1 || max > 32768 || (!vertical && direction != "horizontal") {
+        return shatter.refuse("usage", "Use horizontal or vertical, gap 0–4096, tolerance 0–255 and max 1–32768.")
+    }
+    let tiles: Vec<str> = []
+    let width: u64 = 0
+    let height: u64 = 0
+    for i in 0..paths.len() {
+        let path = paths[i]
+        let problem = check_tool_path(path, true)?
+        if !problem.is_empty() { return problem }
+        let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
+        if !shatter.text(info, "error").is_empty() { return info }
+        let w = shatter.field(info, "w").as_u64() ?? 0
+        let h = shatter.field(info, "h").as_u64() ?? 0
+        if w == 0 || h == 0 || w > 67108864 / h { return shatter.refuse("refused", "Choose pictures up to 64 megapixels.") }
+        if compare { continue }
+        if split {
+            let cols = option_count(request, "columns", 2)
+            let rows = option_count(request, "rows", 2)
+            if cols < 1 || rows < 1 || cols > w || rows > h || rows * cols > 256 {
+                return shatter.refuse("usage", "Choose 1 to 256 tiles with at least one pixel per side.")
+            }
+            for row in 0..rows {
+                for col in 0..cols {
+                    let x = w * col / cols
+                    let y = h * row / rows
+                    let dest = "$folder/tile-${row + 1}-${col + 1}.png"
+                    tiles.push("{\"x\":$x,\"y\":$y,\"w\":${w * (col + 1) / cols - x},\"h\":${h * (row + 1) / rows - y},\"out\":${shatter.quote(dest)}}")
+                }
+            }
+        } else if !resize {
+            let pad = if i > 0 { gap } else { 0 }
+            let x = if vertical { 0 } else { width + pad }
+            let y = if vertical { height + pad } else { 0 }
+            tiles.push("{\"path\":${shatter.quote(path)},\"x\":$x,\"y\":$y}")
+            if x + w > width { width = x + w }
+            if y + h > height { height = y + h }
+            if width > 67108864 / height { return shatter.refuse("refused", "Combine fewer or smaller pictures.") }
+        }
+    }
+    if dry { return r#"{"dry":true,"changed":false}"# }
+    if compare { return shatter.native.call(op, request) }
+    if split || resize { std.sys.Fs.create_dir_mode(folder, 448)? }
+    if resize {
+        let items: Vec<str> = []
+        for i in 0..paths.len() {
+            let dest = "$folder/thumb-${i + 1}.png"
+            let reply = picture("{\"ask\":\"image.thumb\",\"path\":${shatter.quote(paths[i])},\"out\":${shatter.quote(dest)},\"max\":$max}")
+            if !shatter.text(reply, "error").is_empty() { return shatter.put(reply, "items", "[${std.text.join(items, ",")}]") }
+            items.push(reply)
+        }
+        return "{\"changed\":true,\"items\":[${std.text.join(items, ",")}]}"
+    }
+    let data = shatter.put(request, "tiles", "[${std.text.join(tiles, ",")}]")
+    shatter.native.call(op, shatter.put(shatter.put(data, "w", "$width"), "h", "$height"))
+}
+
+pub fn tool_request(request: str) -> str needs { World } {
+    let op = shatter.text(request, "ask")
+    try { picture_tools(op, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

@@ -31,6 +31,8 @@ Use `history list`, `history search QUERY` and `history show ID` to find a captu
 
 Preview permanent removal with `trash empty --older DAYS --dry-run --json`. This includes trashed uploaders and their Keychain items. Confirm with the person before using --yes. Zero days includes everything eligible.
 
+Use `combine A B --direction horizontal --gap 8 --out strip.png` to join files. Use `split FILE --columns 2 --rows 3 --folder NEW_DIR` for numbered PNG tiles or `resize FILE... --max 400 --folder NEW_DIR` for a batch of thumbnails. Choose a new local folder outside protected locations. Use `compare LEFT RIGHT --out diff.png` for a pink difference mask and similarity from 0 to 1. Omit --out for counts alone. --tolerance ignores differences up to that many levels per premultiplied sRGB channel including alpha.
+
 Check `screen permission`, `displays`, `windows` and `pointer` before capture. `color [X Y]` samples sRGB at global points, defaulting to the pointer. Coordinates start at the top left of the main display and can be negative.
 
 Use `capture screen` for the main display, `--display ID` for one or `--all` for all. Use `capture window` for the front window, or match with `--id ID`, `--app NAME` (or bundle ID) and `--title TEXT`. Add `--shadow` to include its shadow. `capture region X Y W H` takes global points and `capture last` repeats a region or overlay selection. Add `--from FILE` to either region command to use file pixels without screen access. A request looks like `{"ask":"capture","kind":"region","x":0,"y":0,"w":400,"h":300,"out":"/absolute/path.png"}`.

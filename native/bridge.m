@@ -15,6 +15,7 @@ static void Open(void) {
     gate = [NSCondition new];
     ShatterOpenCapture();
     ShatterOpenImage();
+    ShatterOpenTools();
     ShatterOpenOverlay();
     ShatterOpenRender();
     ShatterOpenEffects();

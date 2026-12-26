@@ -18,6 +18,7 @@ pub fn answer(request: str) -> str needs { World } {
         "capture" => capture_still(request),
         "capture.status" | "capture.stop" => timed_control(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
+        "image.combine" | "image.compare" | "image.split" | "image.resize" => tool_request(request),
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),
         "keys.list" | "keys.set" | "keys.press" | "tray.state" | "tray.shot" | "tray.press" | "toast.show" | "toast.state" | "toast.shot" | "toast.press" | "toast.open" | "sound.play" => desk(name, request),
         _ if name.starts_with("overlay.") => overlay(name, request),

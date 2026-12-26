@@ -315,3 +315,45 @@ I attached 96 MiB HFS+ and 168 MiB APFS images with `hdiutil attach -nobrowse -n
 With the development home on the Mac and output on the HFS+ image, `video sheet sample.mp4 --columns 2 --rows 2 --width 128 --keep-separate --out proof.jpg` saved a 256 × 192 sheet and four 128 × 72 pictures. The dry run wrote nothing and repeating the export returned `conflict`. For a separate backup check I put a link beside a real capture. Both `backup make FILE --captures --originals` and its `--flattened` counterpart reported the linked ID in `skipped_ids` in preview and on disk. `backup check FILE` read four files from each archive.
 
 These checks used generated media, imported files and offscreen pictures. A live capture during recovery is still an installed-app check.
+
+## A paced working day
+
+For [#85](https://github.com/wlkr-si/shatter/issues/85), I ran one signed development resident on `211d962` at nice 15. The five startup cycles qualified the requests and kept a dashboard capture for later shares. The timed workload then issued one socket request at a time at least 500 ms apart, or at least one second apart above a one-minute system load of 40. There were no planned restarts. The driver captured from a file, edited and undid changes, drew offscreen previews and overlays, opened hidden pins, copied to one named pasteboard, read pictures, searched, exported, recorded generated frames, joined file scroll samples, ran workflows and folder watches, uploaded to `tools/mock-host`, opened and closed the offscreen Library helper and checked backups. The loopback host checked the PNG signature and returned HTTP 201. The driver emptied only its own fixture trash between cycles.
+
+The driver and sample logs are in the issue's scratch folder. Set `proof` to that folder and run from a checkout of `211d962` with the same Blood version and the existing local dependencies.
+
+```sh
+env BLOOD_THREADS=1 CARGO_BUILD_JOBS=4 SHATTER_BUILD=dev nice -n 15 tools/bundle
+nice -n 15 python3 "$proof/day.py" 4500 "$proof/replay-211d962"
+python3 "$proof/report.py" "$proof/replay-211d962"
+```
+
+About every two minutes, at a cycle boundary, `bench` recorded resident footprint and open descriptors. `top` supplied threads and Mach ports, `ps` supplied direct children and `heap --noContent -s` supplied allocation counts and classes. The home sizes count logical bytes. The driver also recorded staging files and the current and rotated request logs. Start, middle, end and settled snapshots include `vmmap -summary` and read-only `leaks --noContent` memory graphs. `heap --diffFrom` on those graphs reports new addresses. The slopes below fit a line through the in-run samples against requests completed. The final quiet sample is excluded from each fit.
+
+| Measure | Start | Middle | End | Per 1,000 requests |
+| --- | ---: | ---: | ---: | ---: |
+| footprint_bytes | 41,927,904 | 59,311,352 | 69,272,824 | +3,120,887.05 |
+| heap_nodes | 102,221 | 104,832 | 105,633 | +280.41 |
+| open_files | 32 | 32 | 32 | -0.03 |
+| mach_ports | 335 | 375 | 390 | +2.97 |
+| threads | 35 | 37 | 35 | -0.38 |
+| children | 1 | 1 | 1 | -0.01 |
+| temporary_files | 0 | 0 | 0 | +0.00 |
+| temporary_bytes | 0 | 0 | 0 | +0.00 |
+| log_bytes | 5,559 | 195,438 | 339,814 | +44,262.12 |
+| home_bytes | 1,178,512 | 1,387,524 | 1,542,344 | +47,578.82 |
+| home_files | 22 | 97 | 153 | +17.24 |
+| captures_bytes | 103,780 | 109,108 | 109,108 | +106.77 |
+| trash_bytes | 0 | 0 | 0 | +0.00 |
+| watch-seen_bytes | 25 | 950 | 1,650 | +215.42 |
+| watch-seen_files | 1 | 38 | 66 | +8.62 |
+| uploaders_bytes | 668 | 13,544 | 23,288 | +2,994.21 |
+| uploaders_files | 2 | 39 | 67 | +8.60 |
+
+The run completed 7,551 requests in 4,507.9 seconds with 327 file captures, 327 named copies, 66 generated recordings, 66 joins, 65 validated uploads and 65 offscreen Library opens. The sample count was 39 before shutdown. The first, middle and final samples followed 0, 4,289 and 7,551 timed requests. Load crossed 40 four times at the checkpoints and peaked at 100.2. The longest gap between requests was 7.3 seconds during measurement.
+
+After settling for about 31 seconds, the resident had 67,536,120 footprint bytes, 105,285 heap nodes, 32 descriptors, 375 ports, 30 threads, one background reader and no transfer files. Descriptors ranged from 29 without a reader to 32 with one. Threads returned to 30. Ports fluctuated, and the 40 additional ports at the settled sample remain unexplained. The signed resident did not grant `lsmp` a task port. The home grew by about 364 KB. Most went to the request log, which rotates at 1 MiB. The remaining recurring growth was in confirmed upload receipts and the small markers used to avoid importing the same watched input twice.
+
+The extra occupied VM was almost entirely in Vision's owned-unmapped region. It held four regions and 224 KiB at start, 252 regions and 13.8 MiB after 62 accurate reads, and 440 regions and 24.1 MiB after 109. The arithmetic is 224 KiB per accurate read. That explains 25.0 MB of the 25.6 MB footprint increase that remained after settling. The observed rate projects to 43.75 MiB for 200 accurate reads. The steady fast reads and the renderer's unchanged seven Metal compute program variants did not show that pattern. `leaks` flagged 562,544 bytes at start, 1,027,216 at the middle and 1,126,720 at end and after settling. `heap --diffFrom` flags new addresses, including allocator reuse, so those tools cannot account for the larger VM charge by themselves.
+
+The initial pilot reused a watch filename from startup and stopped when it matched an earlier import. The driver switched to unique filenames before this complete run. Separate development jobs were shut down after each attempt. Live screen capture, installed hotkeys, the visible window and the general pasteboard still need installed-app checks.

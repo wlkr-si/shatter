@@ -46,12 +46,16 @@ pub fn workflow_use(id: str, delta: i64) needs { World } {
     let _ = shatter.native.call("system.workflow-uses", "{\"id\":${shatter.quote(id)},\"delta\":$delta}")
 }
 
+priv fn editor_open() -> bool needs { World } {
+    let window = if std.sys.Fs.exists("${home()}/run/window.sock") ?? false { window_request(r#"{"ask":"window.status"}"#) } else { "{}" }
+    shatter.flag(window, "open") && std.text.lower(shatter.text(window, "page")) == "editor"
+}
+
 priv fn used_captures() -> str needs { World } {
     let active = shatter.native.call("system.workflow-uses", "{}")
-    let window = if std.sys.Fs.exists("${home()}/run/window.sock") ?? false { window_request(r#"{"ask":"window.status"}"#) } else { "{}" }
     let pins = shatter.field(shatter.native.call("pin.list", "{}"), "pins")
     let ids = shatter.field(active, "ids")
-    "{\"editor\":${shatter.flag(window, "open") && std.text.lower(shatter.text(window, "page")) == "editor"},\"pins\":${std.json.encode(pins)},\"workflows\":${std.json.encode(ids)}}"
+    "{\"editor\":${editor_open()},\"pins\":${std.json.encode(pins)},\"workflows\":${std.json.encode(ids)}}"
 }
 @derive(Copy, Eq)
 priv struct KeepLimits { days: u64, bytes: u64 }

@@ -651,8 +651,7 @@ priv fn backup_exchange(root: str, stage: str, trash: str, items: Vec<BackupMove
 }
 
 priv fn restore_busy() -> bool needs { World } {
-    let work = used_captures()
-    if shatter.flag(work, "editor") || shatter.field(work, "workflows").len() > 0 { return true }
+    if shatter.field(shatter.native.call("system.workflow-uses", "{}"), "ids").len() > 0 { return true }
     let recording = shatter.native.call("record.state", "{}")
     let scrolling = shatter.native.call("scroll.state", "{}")
     let moving = shatter.flag(scrolling, "active") || shatter.flag(scrolling, "running") || shatter.text(scrolling, "state") == "capturing"
@@ -661,9 +660,10 @@ priv fn restore_busy() -> bool needs { World } {
 
 priv fn backup_restore(stage: str, index: BackupIndex, dry: bool, reply: str) -> str needs { World } fails { std.sys.IoError } {
     let root = home()
+    let editing = !dry && editor_open()
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
-    if !dry && restore_busy() { return shatter.refuse("busy", "Finish the recording, overlay, scrolling capture, editor or workflow before restoring.") }
+    if !dry && (editing || restore_busy()) { return shatter.refuse("busy", "Finish the recording, overlay, scrolling capture, editor or workflow before restoring.") }
     let moves = backup_plan(stage, index)?
     let replacing: Vec<str> = []
     for row in moves { if row.previous { replacing.push(row.name.clone()) } }

@@ -347,22 +347,5 @@ priv fn completions(folder: str, raw: str) -> str needs { World } {
         }
     }
     if prefix.is_empty() || prefix.contains("\"") { return r#"{"items":[]}"# }
-    let found = search_records(folder, prefix, 100)
-    if !shatter.text(found, "code").is_empty() { return found }
-    let suggestions: Vec<str> = []
-    let items = shatter.field(found, "items")
-    for i in 0..items.len() {
-        let item = (items.at(i) ?? .Null).encode()
-        for key in ["tag", "app", "name"] {
-            if !field.is_empty() && key != field { continue }
-            let values: Vec<str> = if key == "tag" { std.json.decode<Vec<str>>(shatter.field(item, "tags").encode()) ?? [] } else { [shatter.text(item, key)] }
-            for value in values {
-                if value.contains("\"") || value.contains("\n") || value.contains("\t") || shatter.visible(value) != value || value.len() > 512 || !std.text.lower(value).starts_with(prefix) { continue }
-                let filter = "$key:\"${value}\""
-                if !suggestions.contains(filter) && suggestions.len() < 6 { suggestions.push(filter) }
-            }
-        }
-        if suggestions.len() == 6 { break }
-    }
-    shatter.mark_outside("history.search", "{\"items\":${std.json.encode(suggestions)}}")
+    search_records(folder, prefix, 100, false, .Some(field))
 }

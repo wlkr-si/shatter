@@ -128,7 +128,7 @@ priv fn in_range(entry: shatter.SearchEntry, query: shatter.FindQuery) -> bool n
     day >= query.first && day <= query.last
 }
 
-priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str needs { std.sys.Clock } {
+priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64, prefix: str, field: str) -> str needs { std.sys.Clock } {
     let hits: Vec<RankedCapture> = []
     let entries = cache.entries.values_view()
     for i in 0..entries.len() {
@@ -138,6 +138,14 @@ priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str need
     hits.sort_by { a, b =>
         if a.hit.score == b.hit.score { std.Ord.cmp(entries[b.index].id, entries[a.index].id) }
         else { std.Ord.cmp(b.hit.score, a.hit.score) }
+    }
+    if !prefix.is_empty() {
+        let suggestions: Vec<str> = []
+        for i in 0..std.num.min(limit, hits.len()) {
+            shatter.history_suggestions(entries[hits[i].index], mut suggestions, field, prefix)
+            if suggestions.len() == 6 { break }
+        }
+        return shatter.mark_outside("history.search", "{\"items\":${std.json.encode(suggestions)}}")
     }
     let rows: Vec<str> = []
     for hit in hits {
@@ -152,7 +160,7 @@ priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str need
     "{\"items\":$json,\"captures\":$json,\"count\":${rows.len()},\"unreadable\":${std.json.encode(cache.unreadable.items())}}"
 }
 
-priv fn search_records(folder: str, raw: str, limit: u64, stats: bool = false) -> str needs { World } {
+priv fn search_records(folder: str, raw: str, limit: u64, stats: bool = false, complete: Option<str> = .None) -> str needs { World } {
     if raw.len() > 1024 { return shatter.refuse("usage", "Use a shorter search.") }
     let now = std.sys.Clock.wall()
     let query = shatter.find_query(raw, std.time.days_from_civil((std.time.local(now) ?? std.time.utc(now)).date))
@@ -171,7 +179,7 @@ priv fn search_records(folder: str, raw: str, limit: u64, stats: bool = false) -
                 for id in dirty.ids.items_view() { refresh_entry(mut cache, folder, id) }
             }
             if limit == 0 { return "" }
-            let answer = if stats { history_stats(cache, query) } else { ranked(cache, query, limit) }
+            let answer = if stats { history_stats(cache, query) } else { ranked(cache, query, limit, if complete.is_some() { raw.clone() } else { "" }, complete ?? "") }
             let lock = try { state_lock()? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
             defer { std.sys.Fs.close(move lock) ?? () }
             if Search.generation() == dirty.generation { return answer }

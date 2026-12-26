@@ -95,20 +95,42 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
     }
     if dry { return r#"{"dry":true,"changed":false}"# }
     if compare { return compare_pictures(shatter.put(shatter.put(request, "left", shatter.quote(paths[0])), "right", shatter.quote(paths[1]))) }
-    if split || resize { std.sys.Fs.create_dir_mode(folder, 448)? }
-    if resize {
-        let items: Vec<str> = []
-        for i in 0..paths.len() {
-            let dest = "$folder/thumb-${i + 1}.png"
-            let reply = picture("{\"ask\":\"image.thumb\",\"path\":${shatter.quote(paths[i])},\"out\":${shatter.quote(dest)},\"max\":$max}")
-            if !shatter.text(reply, "error").is_empty() { return shatter.put(reply, "items", "[${std.text.join(items, ",")}]") }
-            items.push(reply)
-        }
-        return "{\"changed\":true,\"items\":[${std.text.join(items, ",")}]}"
-    }
-    let resolved = if split { shatter.put(request, "path", shatter.quote(paths[0])) } else { request.clone() }
-    let data = shatter.put(resolved, "tiles", "[${std.text.join(tiles, ",")}]")
+    if split || resize { return picture_folder(op, request, paths, tiles, max)? }
+    let data = shatter.put(request, "tiles", "[${std.text.join(tiles, ",")}]")
     shatter.native.call(op, shatter.put(shatter.put(data, "w", "$width"), "h", "$height"))
+}
+
+priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, max: u64) -> str needs { World } fails { std.sys.IoError } {
+    let folder = shatter.text(request, "folder")
+    let target = std.sys.Fs.resolve(folder)?
+    if shatter.guarded_path(target) { return shatter.refuse("refused", "Choose an output folder outside protected locations.") }
+    let stage = std.path.join(std.path.parent(target) ?? "/", ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let items: Vec<str> = []
+    if op == "image.resize" {
+        for i in 0..paths.len() {
+            let name = "thumb-${i + 1}.png"
+            let reply = picture("{\"ask\":\"image.thumb\",\"path\":${shatter.quote(paths[i])},\"out\":${shatter.quote("$stage/$name")},\"max\":$max}")
+            if !shatter.text(reply, "error").is_empty() { return reply }
+            let dest = shatter.quote("$folder/$name")
+            items.push(shatter.put(shatter.put(reply, "path", dest), "out", dest))
+        }
+    } else {
+        let staged: Vec<str> = []
+        for tile in tiles {
+            let parts = shatter.text(tile, "out").split("/")
+            let name = parts[parts.len() - 1]
+            staged.push(shatter.put(tile, "out", shatter.quote("$stage/$name")))
+        }
+        let data = shatter.put(request, "tiles", "[${std.text.join(staged, ",")}]")
+        let result = shatter.native.call(op, shatter.put(data, "path", shatter.quote(paths[0])))
+        if !shatter.text(result, "error").is_empty() { return result }
+        items = tiles.clone()
+    }
+    let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")
+    if !shatter.text(moved, "error").is_empty() { return moved }
+    "{\"changed\":true,\"items\":[${std.text.join(items, ",")}]}"
 }
 
 pub fn tool_request(request: str) -> str needs { World } {
@@ -136,8 +158,12 @@ priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } 
     let folder = shatter.text(req, "folder")
     let problem = check_tool_path(folder, false)?
     if !problem.is_empty() { return problem }
-    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { return shatter.refuse("usage", "Choose a folder.") }
     let root = std.sys.Fs.resolve(folder)?
+    let kind = std.sys.Fs.lstat(folder)?.kind
+    if root != std.path.normalize(folder) || kind is .Symlink {
+        return shatter.refuse("refused", "Choose a folder path without links.")
+    }
+    if !(kind is .Dir) { return shatter.refuse("usage", "Choose a folder.") }
     let items: Vec<str> = []
     let pending: Vec<str> = [""]
     let bytes: u64 = 0

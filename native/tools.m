@@ -1,5 +1,8 @@
 #import "bridge.h"
 #import <CommonCrypto/CommonDigest.h>
+#import <fcntl.h>
+#import <sys/stat.h>
+#import <unistd.h>
 #import <ifaddrs.h>
 #import <net/if.h>
 #import <net/if_mib.h>
@@ -73,7 +76,7 @@ static NSDictionary *Combine(NSDictionary *input, NSError **error) {
   size_t w = [input[@"w"] unsignedIntegerValue], h = [input[@"h"] unsignedIntegerValue];
   CGContextRef c = Canvas(w, h, error);
   if (!c) return nil;
-  for (NSDictionary *item in input[@"tiles"]) {
+  for (NSDictionary *item in input[@"tiles"]) @autoreleasepool {
     CGImageRef image = Pixels(item[@"path"], error);
     if (!image) { CGContextRelease(c); return nil; }
     CGFloat x = [item[@"x"] doubleValue], y = [item[@"y"] doubleValue];
@@ -173,20 +176,50 @@ static NSDictionary *Compare(NSDictionary *input, NSError **error) {
 }
 
 static NSDictionary *Digest(NSString *path, NSError **error) {
-  NSInputStream *stream = [NSInputStream inputStreamWithFileAtPath:path];
-  [stream open];
+  if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
+    *error = ShatterRefusal(@"usage", @"Give an absolute file path.");
+    return nil;
+  }
+  int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ENOENT) *error = ShatterRefusal(@"not-found", @"The file was not found.");
+    else if (errno == EACCES || errno == EPERM) *error = ShatterRefusal(@"permission", @"Check access to the file.");
+    else if (errno == ELOOP) *error = ShatterRefusal(@"usage", @"Choose a regular file.");
+    else *error = ShatterRefusal(@"failed", @"Could not open the file.");
+    return nil;
+  }
+  struct stat before, after;
+  if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode)) {
+    close(fd);
+    *error = ShatterRefusal(@"usage", @"Choose a regular file.");
+    return nil;
+  }
   CC_SHA256_CTX ctx;
   CC_SHA256_Init(&ctx);
   uint8_t block[32768], digest[CC_SHA256_DIGEST_LENGTH];
-  NSInteger n;
-  uint64_t bytes = 0;
-  while ((n = [stream read:block maxLength:sizeof(block)]) > 0) {
+  uint64_t bytes = 0, length = before.st_size;
+  while (bytes < length) {
+    ssize_t n = read(fd, block, MIN(sizeof(block), length - bytes));
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) {
+      close(fd);
+      *error = ShatterRefusal(@"failed", @"Could not read the file to the end.");
+      return nil;
+    }
+    if (n == 0) break;
     CC_SHA256_Update(&ctx, block, (CC_LONG)n);
     bytes += n;
   }
-  [stream close];
-  if (n < 0 || !stream) {
-    *error = ShatterRefusal(@"failed", @"Could not read the file to the end.");
+  int status = fstat(fd, &after);
+  close(fd);
+  if (status != 0) {
+    *error = ShatterRefusal(@"failed", @"Could not check the file after reading it.");
+    return nil;
+  }
+  if (bytes != length || after.st_size != before.st_size ||
+      after.st_mtimespec.tv_sec != before.st_mtimespec.tv_sec ||
+      after.st_mtimespec.tv_nsec != before.st_mtimespec.tv_nsec) {
+    *error = ShatterRefusal(@"conflict", @"The file changed while Shatter was hashing it.");
     return nil;
   }
   CC_SHA256_Final(digest, &ctx);
@@ -588,5 +621,17 @@ void ShatterOpenTools(void) {
   });
   ShatterRegister(@"image.combine", ^NSDictionary *(NSDictionary *input, NSError **error) { return Combine(input, error); });
   ShatterRegister(@"image.split", ^NSDictionary *(NSDictionary *input, NSError **error) { return Split(input, error); });
+  ShatterRegister(@"image.publish-folder", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *from = input[@"from"], *out = input[@"out"];
+    if (![from isKindOfClass:NSString.class] || ![out isKindOfClass:NSString.class] ||
+        !from.isAbsolutePath || !out.isAbsolutePath) {
+      *error = ShatterRefusal(@"usage", @"Give absolute paths for the staged and final folders.");
+      return nil;
+    }
+    if (renamex_np(from.fileSystemRepresentation, out.fileSystemRepresentation, RENAME_EXCL) == 0) return @{@"changed": @YES};
+    if (errno == EEXIST) *error = ShatterRefusal(@"conflict", @"Choose a new folder.");
+    else *error = ShatterRefusal(@"failed", @"Could not publish the output folder.");
+    return nil;
+  });
   ShatterRegister(@"image.compare", ^NSDictionary *(NSDictionary *input, NSError **error) { return Compare(input, error); });
 }

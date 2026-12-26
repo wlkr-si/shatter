@@ -52,7 +52,7 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
             return shatter.refuse("busy", "The picture changed during import.")
         }
     }
-    let input = "{\"path\":${shatter.quote(if using_stage { staged } else { path })}"
+    let input = shatter.put_text("{}", "path", if using_stage { staged } else { path })
     let info = shatter.native.call(if video { "video.info" } else { "image.info" }, input)
     if !shatter.text(info, "error").is_empty() { return info }
     let ext = media_extension(path, info, video)

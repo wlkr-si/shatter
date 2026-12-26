@@ -184,6 +184,10 @@ priv fn Rough.drive(mut r: Rough) -> str needs { World } fails { BenchError, std
     let _ = r.call("{\"ask\":\"settings.apply\",\"values\":{\"toast\":false,\"sound\":false,\"copy_after_capture\":false,\"save_after_capture\":false,\"save_folder\":${shatter.quote(r.dir)}}}")?
     let names = shatter.rough_names(r.call(r#"{"ask":"describe"}"#)?)
     require_rough(!names.is_empty(), "The command catalog was empty.")?
+    let check = shatter.RoughFiles { dir: r.dir.clone(), capture: "", movie: "", movie_id: "" }
+    for name in names {
+        require_rough(!shatter.rough_case(name, 0, check).is_empty(), "Review the new $name request before running it.")?
+    }
     if r.port > 0 {
         let config = "{\"RequestURL\":\"http://127.0.0.1:${r.port}/binary\",\"RequestMethod\":\"PUT\",\"Body\":\"Binary\",\"URL\":\"{header:Location}\"}"
         let path = "${r.dir}/loop.sxcu"
@@ -351,7 +355,6 @@ priv fn Rough.sweep(mut r: Rough, names: Vec<str>) needs { World } fails { Bench
         let b = names[(r.seed % names.len() + r.cases + 1) % names.len()]
         let one = shatter.rough_case(a, r.cases / names.len() % 3, fileset)
         let two = shatter.rough_case(b, (r.cases+1) / names.len() % 3, fileset)
-        require_rough(!one.is_empty() && !two.is_empty(), "Review new catalog entries $a and $b before running them.")?
         scope {
             let pending = fork { talk(path, one, 10000000000) }
             let second = talk(path, two, 10000000000)

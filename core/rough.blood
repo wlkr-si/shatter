@@ -65,7 +65,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "trash.empty" => r#"{"older":1}"#,
         "history.search" => r#"{"query":"rough"}"#,
         "history.tag" => "{\"id\":$id,\"tag\":\"rough\"}",
-        "history.show" | "restore" | "history.remove" | "edit.show" | "edit.redo" | "edit.undo" |
+        "edit.flush" | "history.show" | "restore" | "history.remove" | "edit.show" | "edit.redo" | "edit.undo" |
         "edit.reset" | "system.share" => "{\"id\":$id}",
         "edit.add" => "{\"id\":$id,\"mark\":{\"kind\":\"step\",\"x\":16,\"y\":20,\"n\":2}}",
         "edit.move" | "edit.set" | "edit.order" | "edit.remove" => "{\"id\":$id,\"mark_id\":\"m1\",\"dx\":1,\"dy\":2,\"index\":0,\"mark\":{\"x\":42}}",
@@ -107,6 +107,9 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "system.link" => r#"{"url":"shatter://window/library"}"#,
         "record.start" => r#"{"source":"sample","duration":1,"controls":false,"fps":4}"#,
         "record.export" => "{\"id\":${quote(movie_id)},\"out\":${quote("$dir/export.mp4")}}",
+        "connect.add" | "connect.remove" | "connect.status" => r#"{"agent":"codex"}"#,
+        "video.edit" => "{\"id\":${quote(movie_id)},\"action\":\"show\"}",
+        "video.render" => "{\"id\":${quote(movie_id)},\"out\":${quote("$dir/movie.mp4")}}",
         "video.info" => "{\"path\":$video}",
         "video.sample" => "{\"out\":${quote("$dir/sample.mp4")},\"duration\":1,\"fps\":4}",
         "video.frame" | "video.sheet" => "{\"path\":$video,\"out\":$out,\"width\":128}",

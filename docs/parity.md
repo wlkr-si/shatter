@@ -477,13 +477,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Background indexing switch | Ran | `settings set index_text false` then `settings set index_text true` both reported a change. |
 | Silent OCR shortcut | Ran | `keys press text FILE`, a virtual area drag and `overlay key return` returned 19 text rows in an offscreen session. The system shortcut and general pasteboard stayed untouched. |
 | Adjacent text file | Ran | `text FILE --accurate --plain --single-line --out receipt.txt` saved 184 bytes matching the returned text. After covering an email in a library item, `text ID --out visible.txt` omitted it. Supply a fresh path explicitly. |
-| Interactive correction | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
-| Click OCR regions to copy | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
-| OCR scale preference | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
-| Default OCR language | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
-| Auto-copy switch | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
-| Custom search and translation URL templates | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
-| Close after search | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| Interactive correction | Ran | `text correct ID 1 'Juniper Ledger'` and `shot --do 'press words-edit-1'` saved corrected lines. `history search 'Offscreen Orchard'` found the window correction. Adding a solid Redact removed the hit, and copying with the old reading token refused with `conflict`. |
+| Click OCR regions to copy | Ran | `shot --do 'click 215 250'` copied one line. `shot --do 'drag 215 250 245 340'` copied three touched lines. `clipboard read --pasteboard shatter-words-offscreen` returned the words. |
+| OCR scale preference | Ran | `settings set text_scale 150` and `text examples/receipt.png --scale 100` produced different Vision boxes in the same 1200 × 800 picture coordinates. `--scale 49` returned `usage`. |
+| Default OCR language | Ran | `settings get text_language` returned `en-US`. `text examples/receipt.png` read the receipt using that setting with no language flag. |
+| Auto-copy switch | Ran | `settings set text_auto_copy true`, then opening Words with `shot`, copied the reading to the named offscreen pasteboard. |
+| Custom search and translation URL templates | Ran | `text link search 'café & tea / 1'` and `text link translate 'café & tea / 1'` returned the full configured addresses with an encoded query. `shot --do 'press words-search'` displayed the complete search address before Open. |
+| Close after search | Pending | `text link search TEXT` reported `close_after_open:true` with the setting on. Confirm the Words view closes after a successful browser handoff in the installed app. |
 | Install OCR Windows language packs | Windows | Microsoft language feature packages are specific to Windows. |
 | OpenAI image analysis | Access | Requires a provider and approval to send images. API usage may cost money. Local OCR does not answer image questions. |
 | Gemini image analysis | Access | Requires a provider and approval to send images. API usage may cost money. Local OCR does not answer image questions. |
@@ -500,8 +500,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Scan selected region | Pending | `capture region ... --from FILE` cropped a live capture of the fixture window to 640 × 380. OCR and QR both matched there. Confirm the direct desktop-region path on an unobstructed test target. |
 | Multiple results | Ran | `combine A.png B.png --gap 36 --fill '#FFFFFF' --out pair.png`, then `codes read pair.png` returned two QR payloads and their separate boxes. |
 | Seed QR from clipboard | Ran | `codes make --clipboard --pasteboard NAME --size 257 --out OUT.png` matched explicit text pixel for pixel and decoded back to the same text. |
-| Fit QR to live preview | Gap | `--size` chooses fixed PNG dimensions with whole pixels per module. |
-| Click a decoded link | Gap | Decoding returns link text as data. |
+| Fit QR to live preview | Ran | `shot --do 'press words-qr-make'` and Copy QR produced 402 × 402 and 582 × 582 PNGs at two window sizes. `codes read` decoded both to the same words. |
+| Click a decoded link | Pending | `shot --do 'press words-code-1'` showed the full URL and Open link. `text link code file:///etc/hosts` and MCP opening refused. Confirm the browser handoff by pressing Open link in the installed app. |
 
 ## Pointer, color and pins
 

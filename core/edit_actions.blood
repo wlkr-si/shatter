@@ -152,7 +152,7 @@ pub fn edit_place(mut doc: EditDocument, reading: str) fails { EditError } {
             if i > 0 { let _ = copy.remove("id") }
             let b = boxes[i]
             let pad = std.num.max<i64>(2, b.h / 6)
-            if kind == "step" || kind == "cursor" || kind == "text" || kind == "callout" {
+            if kind == "emoji" || kind == "step" || kind == "cursor" || kind == "text" || kind == "callout" {
                 copy.insert("x", std.json.Value.from_i64(b.x))
                 copy.insert("y", std.json.Value.from_i64(b.y))
             } else if kind == "line" || kind == "arrow" {

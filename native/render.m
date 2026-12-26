@@ -10,7 +10,7 @@
 
 static NSArray *Kinds(void) {
   return @[@"rect", @"ellipse", @"line", @"arrow", @"pen", @"marker", @"text", @"callout", @"step",
-           @"redact", @"pixelate", @"blur", @"spotlight", @"magnify", @"erase", @"image", @"cursor"];
+           @"redact", @"pixelate", @"blur", @"spotlight", @"magnify", @"erase", @"image", @"cursor", @"emoji", @"cut"];
 }
 
 static CGFloat Number(NSDictionary *d, NSString *key, CGFloat fallback) {
@@ -433,11 +433,13 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error
   BOOL label = [kind isEqual:@"text"] || [kind isEqual:@"callout"];
   BOOL step = [kind isEqual:@"step"];
   BOOL cursor = [kind isEqual:@"cursor"];
+  BOOL emoji = [kind isEqual:@"emoji"];
   BOOL shadow = m[@"shadow"] ? [m[@"shadow"] boolValue] : connector || shape || step || label || cursor;
   CGFloat width = Number(m, @"width", unit * (marker ? 4 : 1));
   CGFloat defaultSize = [kind isEqual:@"pixelate"] ? MAX(8, ceil(r.size.height / 3)) :
-                        unit * (step ? 11 : cursor ? 9 : label ? 7 : 4);
+                        unit * (emoji ? 14 : step ? 11 : cursor ? 9 : label ? 7 : 4);
   CGFloat size = Number(m, @"size", defaultSize);
+  if (emoji) center = CGPointMake(r.origin.x + size/2, r.origin.y + size/2);
   if (connector) center = Mix(r.origin, CGPointMake([m[@"x2"] doubleValue], [m[@"y2"] doubleValue]), 0.5);
   if (m[@"points"]) {
     CGRect bounds = CGRectNull;
@@ -478,6 +480,11 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error
   } else if ([kind isEqual:@"pen"] || marker) {
     if (m[@"points"]) Stroke(Ink(m[@"points"]), width, nil);
     else CGContextFillRect(c, r);
+  } else if (emoji) {
+    NSFont *font = [NSFont fontWithName:@"Apple Color Emoji" size:size] ?: [NSFont systemFontOfSize:size];
+    NSDictionary *attrs = @{NSFontAttributeName:font};
+    NSSize fit = [m[@"text"] sizeWithAttributes:attrs];
+    [m[@"text"] drawAtPoint:NSMakePoint(r.origin.x, r.origin.y + (size - fit.height)/2) withAttributes:attrs];
   } else if (label) {
     Label(c, m, size, ink);
   } else if (step) {
@@ -545,6 +552,80 @@ static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, NSError **err
   return result;
 }
 
+static void JoinEdge(CGContextRef c, CGFloat at, CGFloat length, BOOL vertical, NSString *style) {
+  if (!style || [style isEqual:@"straight"]) return;
+  BOOL wave = [style isEqual:@"waved"];
+  CGMutablePathRef path = CGPathCreateMutable();
+  uint32_t seed = 73;
+  for (NSInteger i = 0; i <= length + 3; i += wave ? 1 : 3) {
+    seed = 1664525u * seed + 1013904223u;
+    CGFloat shift = wave ? 4 * sin(i * M_PI / 20) : (seed >> 24) / 32.0 - 4;
+    CGFloat x = vertical ? at + shift : i, y = vertical ? i : at + shift;
+    if (!i) CGPathMoveToPoint(path,NULL,x,y);
+    else CGPathAddLineToPoint(path,NULL,x,y);
+  }
+  CGContextSetLineJoin(c,kCGLineJoinRound);
+  CGContextSetRGBStrokeColor(c,0,0,0,0.45);
+  CGContextSetLineWidth(c,6);
+  CGContextAddPath(c,path);
+  CGContextStrokePath(c);
+  CGContextSetRGBStrokeColor(c,1,1,1,1);
+  CGContextSetLineWidth(c,4);
+  CGContextAddPath(c,path);
+  CGContextStrokePath(c);
+  CGPathRelease(path);
+}
+
+static CGImageRef CutStrips(CGImageRef source, NSArray *cuts, NSInteger offset, BOOL vertical, NSError **error) {
+  NSInteger w = CGImageGetWidth(source), h = CGImageGetHeight(source);
+  NSInteger length = vertical ? w : h;
+  NSMutableIndexSet *removed = [NSMutableIndexSet indexSet];
+  NSMutableDictionary *styles = [NSMutableDictionary dictionary];
+  for (NSDictionary *m in cuts) {
+    if ((m[@"x"] != nil) != vertical) continue;
+    NSInteger start = [m[vertical ? @"x" : @"y"] integerValue] - offset;
+    NSInteger end = MIN(length, start + [m[vertical ? @"w" : @"h"] integerValue]);
+    start = MAX(0,start);
+    if (start >= end) continue;
+    [removed addIndexesInRange:NSMakeRange(start,end-start)];
+    styles[@(start)] = m[@"edge"] ?: @"straight";
+  }
+  if (!removed.count) return CGImageRetain(source);
+  if (removed.count == length) {
+    *error = ShatterRefusal(@"usage",@"Leave some of the cropped picture outside the cuts.");
+    return NULL;
+  }
+  CGContextRef c = Canvas(vertical ? w-removed.count : w, vertical ? h : h-removed.count);
+  if (!c) {
+    *error = ShatterRefusal(@"failed",@"Could not allocate the cut picture.");
+    return NULL;
+  }
+  __block NSUInteger from = 0, to = 0;
+  void (^copyUntil)(NSUInteger) = ^(NSUInteger end) {
+    if (end <= from) return;
+    CGContextSaveGState(c);
+    CGContextClipToRect(c,vertical ? CGRectMake(to,0,end-from,h) : CGRectMake(0,to,w,end-from));
+    CGFloat delta = (CGFloat)to - from;
+    Draw(c,source,CGRectMake(vertical ? delta : 0,vertical ? 0 : delta,w,h));
+    CGContextRestoreGState(c);
+    to += end - from;
+  };
+  [removed enumerateRangesUsingBlock:^(NSRange strip, BOOL *stop) {
+    copyUntil(strip.location);
+    from = NSMaxRange(strip);
+  }];
+  copyUntil(length);
+  __block NSUInteger skipped = 0;
+  [removed enumerateRangesUsingBlock:^(NSRange strip, BOOL *stop) {
+    if (strip.location && NSMaxRange(strip) < length)
+      JoinEdge(c,strip.location-skipped,vertical ? h : w,vertical,styles[@(strip.location)]);
+    skipped += strip.length;
+  }];
+  CGImageRef result = CGBitmapContextCreateImage(c);
+  CGContextRelease(c);
+  return result;
+}
+
 static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) {
   CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
   CGRect crop = edit[@"crop"] ? CGRectIntegral(Box(edit[@"crop"])) : bounds;
@@ -558,7 +639,10 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) 
     *error = ShatterRefusal(@"usage", @"Keep the crop inside the original picture.");
     return NULL;
   }
-  if (!back && !effects.count && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
+  NSMutableArray *cuts = [NSMutableArray array];
+  for (NSDictionary *m in edit[@"marks"])
+    if ([m[@"kind"] isEqual:@"cut"] && ![m[@"hidden"] boolValue]) [cuts addObject:m];
+  if (!cuts.count && !back && !effects.count && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
   CGImageRef image = CGBitmapContextCreateImage(c);
   if (image && !CGRectEqualToRect(crop, bounds)) {
     CGImageRef cropped = CGImageCreateWithImageInRect(image, crop);
@@ -568,6 +652,14 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) 
   if (!image) {
     *error = ShatterRefusal(@"failed", @"Could not read the composite pixels.");
     return NULL;
+  }
+  if (cuts.count) {
+    for (int axis = 0; axis < 2; axis++) {
+      CGImageRef trimmed = CutStrips(image,cuts,axis ? crop.origin.y : crop.origin.x,!axis,error);
+      CGImageRelease(image);
+      if (!trimmed) return NULL;
+      image = trimmed;
+    }
   }
   if (effects.count) {
     CGImageRef filtered = ShatterApplyEffects(image, effects, error);
@@ -641,7 +733,7 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **erro
       n = m[@"n"] ? [m[@"n"] integerValue] : n + 1;
       layer[@"n"] = @(n);
     }
-    if ([m[@"hidden"] boolValue]) continue;
+    if ([m[@"hidden"] boolValue] || [kind isEqual:@"cut"]) continue;
     if ([kind isEqual:@"spotlight"]) {
       if (!spots.count) [layers addObject:@{@"spots":spots}];
       [spots addObject:m];
@@ -784,6 +876,14 @@ static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
   for (NSDictionary *mark in marks) {
     NSString *bad = BadGeometry(mark,NO);
     if (bad) return [NSString stringWithFormat:@"Invalid mark field %@.",bad];
+    if ([mark[@"kind"] isEqual:@"emoji"] && (![mark[@"text"] isKindOfClass:NSString.class] || ![mark[@"text"] length]))
+      return @"Give emoji a text character.";
+    if ([mark[@"kind"] isEqual:@"cut"]) {
+      BOOL vertical = mark[@"x"] != nil;
+      if (vertical ? (!mark[@"w"] || mark[@"y"] || mark[@"h"]) : (!mark[@"y"] || !mark[@"h"] || mark[@"w"]))
+        return @"Give cut either x and w or y and h.";
+      if (mark[@"edge"] && ![@[@"straight",@"torn",@"waved"] containsObject:mark[@"edge"]]) return @"Invalid cut edge.";
+    }
   }
   for (NSString *key in @[@"crop",@"backdrop"]) {
     if (!edit[key]) continue;

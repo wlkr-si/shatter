@@ -38,6 +38,8 @@ pub fn commands() -> Vec<Command> {
         entry("edit kinds", "edit.kinds", "List mark kinds", false),
         entry("edit ID [show]", "edit.show", "Read the document and undo and redo counts", false),
         entry("edit ID add KIND|JSON [--field VALUE] [--on-text WORDS|--on-pattern KIND]", "edit.add", "Add a mark at pixels or at each text match", true),
+        entry("edit ID add emoji --x X --y Y --text EMOJI [--size N]", "edit.add", "Draw a colour emoji", true),
+        entry("edit ID add cut (--x X --w W | --y Y --h H) [--edge straight|torn|waved]", "edit.add", "Remove a strip in original pixels", true),
         entry("edit ID set MARK JSON|--field VALUE", "edit.set", "Change mark fields", true),
         entry("edit ID move MARK DX DY", "edit.move", "Move a mark by a pixel offset", true),
         entry("edit ID remove MARK", "edit.remove", "Remove a mark", true),

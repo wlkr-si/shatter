@@ -53,6 +53,7 @@ priv fn edit_field(key: str, v: std.json.Value) -> bool {
         "id" | "text" | "font" | "path" | "kind" => !s.trim().is_empty(),
         "fill" | "color" => edit_color(s),
         "outline" => v.is_bool() || edit_color(s),
+        "edge" => s == "straight" || s == "torn" || s == "waved",
         "heads" => s == "start" || s == "end" || s == "both",
         "shape" => s == "rect" || s == "ellipse",
         "align" => s == "left" || s == "center" || s == "right",
@@ -115,6 +116,8 @@ priv fn mark_fields(kind: str, points: bool) -> str fails { EditError } {
         "magnify" => "x y w h to zoom",
         "image" => "x y w h path",
         "cursor" => "x y size",
+        "emoji" => "x y text size",
+        "cut" => "x w y h edge",
         _ => fail EditError { message: "Unknown mark kind '$kind'." },
     }
 }
@@ -151,7 +154,7 @@ priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, ste
         m.insert("width", std.json.Value.from_u64(if kind == "marker" { unit * 4 } else { unit }))
     }
     if !m.contains("size") {
-        let factor: u64 = match kind { "text" | "callout" => 7, "step" => 11, "cursor" => 9, "blur" => 4, _ => 0 }
+        let factor: u64 = match kind { "text" | "callout" => 7, "emoji" => 14, "step" => 11, "cursor" => 9, "blur" => 4, _ => 0 }
         if factor > 0 { m.insert("size", std.json.Value.from_u64(unit * factor)) }
     }
     if kind == "step" && !m.contains("n") { m.insert("n", std.json.Value.from_u64(step)) }
@@ -194,7 +197,8 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
         let fields = mark_fields(kind, m.contains("points"))?
         let required = match kind {
             "line" | "arrow" => "x y x2 y2",
-            "text" => "x y text",
+            "text" | "emoji" => "x y text",
+            "cut" => if m.contains("x") { "x w" } else { "y h" },
             "callout" => "x y text tip",
             "pen" => "points",
             "marker" if m.contains("points") => "points",
@@ -204,6 +208,18 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
             _ => "x y w h",
         }
         check_fields(m, kind, "id kind color opacity rotate shadow locked hidden $fields", required)?
+        if kind == "cut" {
+            let vertical = m.contains("x")
+            if vertical && (m.contains("y") || m.contains("h")) || !vertical && m.contains("w") {
+                fail EditError { message: "Give cut either x and w or y and h." }
+            }
+            let origin = (m.get(if vertical { "x" } else { "y" }) ?? std.json.Value.Null).as_f64() ?? -1.0
+            let extent = (m.get(if vertical { "w" } else { "h" }) ?? std.json.Value.Null).as_f64() ?? 0.0
+            let limit = if vertical { w.to_f64() } else { h.to_f64() }
+            if origin < 0.0 || origin + extent > limit || extent >= limit || origin != std.f64.floor(origin) || extent != std.f64.floor(extent) {
+                fail EditError { message: "Cut whole pixels inside the picture and leave at least one pixel." }
+            }
+        }
         if !m.contains("id") {
             m.insert("id", .Str { value: "m${history.next}" })
             history.next += 1

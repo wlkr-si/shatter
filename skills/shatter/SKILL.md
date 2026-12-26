@@ -20,6 +20,8 @@ shatter text ID --on-pattern email
 shatter edit ID add redact --on-pattern email
 shatter edit ID add arrow --on-text 'some words'
 shatter edit ID add step --on-text 'other words'
+shatter edit ID add emoji --x 40 --y 30 --text "👋" --size 64
+shatter edit ID add cut --y 150 --h 70 --edge waved
 shatter edit ID undo
 shatter export ID --out finished.png
 shatter compare original.png finished.png --out diff.png

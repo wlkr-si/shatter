@@ -14,7 +14,7 @@
 }
 ```
 
-All positions are pixels of the original, origin at the top left, so cropping never moves a mark. `marks` draw in order, first at the bottom. Then `crop`, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
+All positions are pixels of the original, origin at the top left, so cropping never moves a mark. `marks` draw in order, first at the bottom. Then `crop`, then visible `cut` strips, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
 
 Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.
 
@@ -44,7 +44,11 @@ Every mark has `id` and `kind`, and may have `color` (`#RRGGBB` or `#RRGGBBAA`, 
 | `magnify` | `x y w h`, `to` as `{x, y}`, `zoom` | An enlarged copy of the area, centred on `to` |
 | `erase` | `x y w h` | Fills the area from the colours around its edge |
 | `image` | `x y w h`, `path` | Another picture. The engine copies it in beside the original |
+| `emoji` | `x y text`, `size` | Colour emoji at the top left of a square, default size `14 * unit` |
+| `cut` | `y h` or `x w`, `edge` | Remove whole rows or columns and join the sides. Use `straight` (default), `torn` or `waved` |
 | `cursor` | `x y`, `size` | An arrow pointer |
+
+Cuts use the original pixel coordinates of the strip, even after other cuts. Overlapping strips are removed once. Cuts apply across all layers and must leave some of the crop visible. Torn and waved cuts draw a seam over the remaining pixels.
 
 `redact`, `pixelate`, `blur`, `spotlight`, `magnify` and `erase` act on the picture and every mark below them.
 

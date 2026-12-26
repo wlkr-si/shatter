@@ -699,10 +699,14 @@ CVPixelBufferRef ShatterDrawVideoFrame(ShatterWriter *writer, double t, SHFrame 
     CVPixelBufferRelease(frame);
     return NULL;
   }
-  BOOL drawn = draw(ctx,t);
-  CGContextRelease(ctx);
-  CVPixelBufferUnlockBaseAddress(frame, 0);
-  if (!drawn) CVPixelBufferRelease(frame);
+  BOOL drawn = NO;
+  @try {
+    drawn = draw(ctx,t);
+  } @finally {
+    CGContextRelease(ctx);
+    CVPixelBufferUnlockBaseAddress(frame, 0);
+    if (!drawn) CVPixelBufferRelease(frame);
+  }
   return drawn ? frame : NULL;
 }
 

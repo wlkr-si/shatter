@@ -1,5 +1,6 @@
 #import "image.h"
 #import <Vision/Vision.h>
+#import <mach/mach.h>
 
 static NSMutableDictionary *Reading(NSString *text, CGRect rect, CGSize size, float confidence) {
   CGRect box = CGRectIntegral(VNImageRectForNormalizedRect(rect, size.width, size.height));
@@ -23,6 +24,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, ShatterError error
   VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
   request.recognitionLevel = fast ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
   request.usesLanguageCorrection = NO;
+  request.preferBackgroundProcessing = [input[@"background"] boolValue];
   NSError *languageError = nil;
   NSArray *supported = [request supportedRecognitionLanguagesAndReturnError:&languageError];
   if (!supported) { *error = languageError; return nil; }
@@ -79,7 +81,9 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, ShatterError error
   return @{@"recognition": fast ? @"fast" : @"accurate", @"w": @(size.width), @"h": @(size.height), @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]};
 }
 
-static NSDictionary *Recognize(NSDictionary *input, ShatterError error) {
+static NSDictionary *ReadCodes(NSDictionary *input, ShatterError error);
+
+static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterError error) {
   if ([input[@"list"] boolValue]) {
     NSDictionary *accurate = ReadText(input, NO, error);
     if (!accurate) return nil;
@@ -97,17 +101,30 @@ static NSDictionary *Recognize(NSDictionary *input, ShatterError error) {
   }
   static dispatch_semaphore_t slots;
   static dispatch_once_t once;
-  dispatch_once(&once, ^{ slots = dispatch_semaphore_create(2); });
+  static dispatch_queue_t indexQueue;
+  dispatch_once(&once, ^{
+    slots = dispatch_semaphore_create(2);
+    indexQueue = dispatch_queue_create("si.wlkr.shatter.index", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_BACKGROUND, 0));
+  });
   if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW)) {
     return ShatterFail(error, @"busy", @"Vision is reading other pictures. Try again shortly.");
   }
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block NSDictionary *answer = nil;
   __block NSError *failure = nil;
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+  dispatch_async(background ? indexQueue : dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
       @try {
         answer = ReadText(input, fast, &failure);
+        if (background && answer) {
+          NSDictionary *codes = ReadCodes(input, &failure);
+          if (!codes) answer = nil;
+          else {
+            NSMutableDictionary *page = [answer mutableCopy];
+            page[@"codes"] = codes[@"codes"];
+            answer = page;
+          }
+        }
       } @catch (NSException *exception) {
         failure = ShatterRefusal(@"failed", @"Vision could not read the picture.");
       }
@@ -127,6 +144,7 @@ static NSDictionary *ReadCodes(NSDictionary *input, ShatterError error) {
   if (!picture) return nil;
   CGSize size = picture.extent.size;
   VNDetectBarcodesRequest *request = [VNDetectBarcodesRequest new];
+  request.preferBackgroundProcessing = [input[@"background"] boolValue];
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
   NSError *cause = nil;
   if (![handler performRequests:@[request] error:&cause]) { *error = cause; return nil; }
@@ -191,6 +209,21 @@ void ShatterOpenText(void) {
     return MakeCode(input, error);
   });
   ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Recognize(input, error);
+    return Recognize(input, NO, error);
+  });
+  ShatterRegister(@"text.index", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return Recognize(input, YES, error);
+  });
+  ShatterRegister(@"text.capacity", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    host_cpu_load_info_data_t load;
+    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+    mach_port_t host = mach_host_self();
+    kern_return_t result = host_statistics(host, HOST_CPU_LOAD_INFO, (host_info_t)&load, &count);
+    mach_port_deallocate(mach_task_self(), host);
+    if (result != KERN_SUCCESS) return ShatterFail(error, @"failed", @"Could not read processor activity.");
+    NSProcessInfo *process = NSProcessInfo.processInfo;
+    uint64_t busy = (uint64_t)load.cpu_ticks[CPU_STATE_USER] + load.cpu_ticks[CPU_STATE_SYSTEM] + load.cpu_ticks[CPU_STATE_NICE];
+    return @{@"busy":@(busy), @"idle":@(load.cpu_ticks[CPU_STATE_IDLE]),
+             @"low_power":@(process.lowPowerModeEnabled), @"thermal":@(process.thermalState)};
   });
 }

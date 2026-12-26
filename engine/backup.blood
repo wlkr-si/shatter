@@ -767,6 +767,7 @@ priv fn backup_restore(stage: str, token: u64, index: BackupIndex, dry: bool, re
         return problem
     }
     Search.changed("*")
+    Search.schedule("*")
     let retired = (try retire_restore(root, active, plan)).is_ok()
     shatter.native.Apple.watch_changed()
     let table = configured_keys(stored_settings() ?? .Null)

@@ -54,7 +54,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` |
 | `effects.m` | `effects.apply` `effects.list` `effects.sheet` |
-| `text.m` | `text.read` `codes.read` `codes.make` |
+| `text.m` | `text.read` `text.index` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
 | `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
 | `animation.m` | `video.webp` `video.apng` |
@@ -88,7 +88,7 @@ captures/20261225-213012-4f2a/
   edit.json      the edit document, absent until edited
   render.png     made from original and edit, safe to delete
   events.json    private movie pointer samples [ms, x, y, click, app index], app names and burned and truncated flags
-  text.json      words with boxes, absent until read
+  text.json      visible words and codes with boxes, absent until read
   thumb.jpg
 workflows/  uploaders/  effects/  trash/
 run/shatter.sock  run/window.sock  run/shatter.log
@@ -104,6 +104,10 @@ The saved file record in `meta.json` keeps format, quality, revision and a finge
 The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter` by default. The folder names in `captures` are the IDs and sort by time. `latest` works wherever an ID does.
 
 ## Search
+
+`index_text` defaults to on. One worker takes new captures first, then older ones at a slower pace. It waits for requests, capture events, workflows and recording to finish and checks CPU activity, thermal state and Low Power Mode before starting Vision. It sleeps on a channel when there is no work. `status.indexing` reports starting, waiting, reading, idle or off. Turning the setting off stops new readings and keeps existing ones.
+
+Pictures with edits are rendered to a private transfer file. Movies supply one frame, using the movie compositor for edited posters. Before writing, the worker checks the capture directory and edit identity again under the state lock.
 
 `history.search` matches the visible history record and words from `text.json`. The resident keeps a disposable in-memory copy, refreshing changed entries before ranking the next query. Publishing an edit leaves the earlier reading out of the new directory. An edited capture accepts only a reading tied to its current edit file. Source labels stay hidden. The window uses the matching line and word boxes in rendered pixel coordinates.
 

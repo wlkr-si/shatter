@@ -7,17 +7,26 @@ priv fn send(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Cloc
     b.push_str(text)
     b.push_byte('\n')
     let until = std.sys.Clock.now() + 3_000_000_000
-    let at: u64 = 0
-    while at < b.len() {
-        if std.sys.Clock.now() > until { return false }
-        let n = try { std.sys.Net.send_from(fd, b, at)? } catch {
-            std.sys.IoError { kind, path } => {
-                if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path } }
-                std.time.sleep(std.time.millis(1))
-                continue
+    let at = try { std.sys.Net.send_from(fd, b, 0)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => 0,
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+    if at == b.len() { return true }
+    provide { std.sys.Poll.Live } {
+        let poll = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut poll) ?? () }
+        std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))?
+        let ready: Vec<std.sys.PollEvent> = []
+        while at < b.len() {
+            let now = std.sys.Clock.now()
+            if now >= until { return false }
+            if std.sys.Poll.wait(mut poll, mut ready, .Some(until - now))? == 0 { continue }
+            let n = try { std.sys.Net.send_from(fd, b, at)? } catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => continue,
+                std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
             }
+            at += n
         }
-        at += n
     }
     true
 }
@@ -101,10 +110,14 @@ priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatte
     }
 }
 
-priv fn events() needs { shatter.engine.World } {
+priv fn events(processing: std.sync.Atomic<bool>) needs { shatter.engine.World } {
     while true {
         let next = shatter.native.event(0.0)
-        if !next.is_empty() { shatter.engine.event(next) }
+        if !next.is_empty() {
+            processing.store(true, .Release)
+            shatter.engine.event(next)
+            processing.store(false, .Release)
+        }
     }
 }
 
@@ -130,11 +143,13 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     shatter.engine.note("start", "ok")
     let env = std.sys.Env.snapshot()
     let active = std.sync.Atomic.new<u64>(0)
+    let processing = std.sync.Atomic.new<bool>(false)
     provide { std.sys.Env.Fixed(move env) } {
         scope {
-            let queue = fork { events() }
+            let queue = fork { events(processing) }
             let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             workers.push_linear(fork { shatter.engine.watch_loop() })
+            workers.push_linear(fork { shatter.engine.index_loop(active, processing) })
             for _ in 0..11u64 { workers.push_linear(fork { worker(listener, active) }) }
             shatter.native.Apple.run()
             Vec.drain_with(move workers) { move task => task.join_ok() }

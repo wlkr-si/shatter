@@ -157,6 +157,7 @@ priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } f
         shatter.edit_action(mut doc,mut history,action,request)?
     }
     let plan = shatter.film_plan(mut doc,mut history,source,if op == "video.gif" { "{}" } else { request })?
+    if op == "index.poster" { return film_draw("film.poster",item,doc,plan,source,shatter.text(request,"out"),0,-1) }
     if op == "video.gif" { return film_gif(item,mut doc,plan,source,request,client)? }
     if !editing { return film_output(item,doc,plan,source,request,history.revision,(shatter.field(info,"audio_tracks").as_u64() ?? 0)>0,client)? }
     let after = std.json.encode(doc)

@@ -160,6 +160,7 @@ priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditH
     if !thumb.is_empty() { queue_copy(id, history.revision, after, saved)? }
     std.sys.Fs.exchange(dir, stage)?
     Search.changed(id)
+    Search.schedule(id)
     ""
 }
 

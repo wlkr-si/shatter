@@ -17,6 +17,8 @@ pub shareable service Search {
     fn take() -> Changes
     fn generation() -> u64
     fn schedule(id: str)
+    fn report(state: str)
+    fn status() -> str
     fn next(wait: bool) -> str
 }
 
@@ -25,8 +27,15 @@ priv fn drain_search(move q: std.sync.Channel<str>) { std.sync.Channel.release(m
 pub layer ResidentSearch(): Search {
     let files: std.sync.Shared<std.sync.Mutex<Catalog>> = std.sync.Shared.new_mutex<Catalog>(Catalog {})
     let changes: std.sync.Shared<std.sync.Mutex<Changes>> = std.sync.Shared.new_mutex<Changes>(Changes {})
+    let progress: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("starting")
     let queue: std.sync.Channel<str> = std.sync.Channel.new<str>(0)
     defer drain_search(move queue)
+    fn report(state: str) {
+        std.sync.Shared.with_mutex<str, ()>(progress, |mut current: str| { current = state.clone() })
+    }
+    fn status() -> str {
+        std.sync.Shared.with_mutex<str, str>(progress, |mut state: str| -> str { state.clone() })
+    }
     fn update(change: |mut Catalog| -> str) -> str {
         std.sync.Shared.with_mutex<Catalog, str>(files, change)
     }
@@ -138,5 +147,95 @@ priv fn search_records(folder: str, raw: str, limit: u64) -> str needs { World }
             if Search.generation() == dirty.generation { return answer }
         }
         shatter.refuse("busy", "The library is changing. Try the search again.")
+    }
+}
+
+priv fn index_enabled() -> bool needs { World } {
+    setting_value("index_text").as_bool() ?? true
+}
+
+priv fn index_ready(sample: str, older: bool) -> bool needs { World } {
+    let now = shatter.native.call("text.capacity", "{}")
+    if shatter.flag(now, "low_power") || (shatter.field(now, "thermal").as_u64() ?? 2) >= 2 { return false }
+    let busy = (shatter.field(now, "busy").as_i64() ?? 0) - (shatter.field(sample, "busy").as_i64() ?? 0)
+    let idle = (shatter.field(now, "idle").as_i64() ?? 0) - (shatter.field(sample, "idle").as_i64() ?? 0)
+    if idle <= 0 || busy < 0 || busy > idle * (if older { 1 } else { 3 }) { return false }
+    if shatter.flag(shatter.native.call("record.state", "{}"), "active") { return false }
+    shatter.field(shatter.native.call("system.workflow-uses", "{}"), "ids").len() == 0
+}
+
+priv fn index_one(folder: str, id: str) -> str needs { World } fails { std.sys.IoError } {
+    let dir = "$folder/$id"
+    let stamp = index_stamp(dir)?
+    let identity = watch_key(std.sys.Fs.lstat(dir)?)
+    let file = "$dir/text.json"
+    if shatter.reply_text(read_json(file) ?? "", "indexed") == stamp { return "" }
+    let meta = capture_record(folder, id)?
+    let path = shatter.text(meta, "original")
+    if !(path.starts_with("$dir/original.") && (std.path.parent(path) ?? "") == dir && std.sys.Fs.lstat(path)?.kind is .File) { return "refused" }
+    let stage = "${home()}/run/outbox/transfer-index-${std.sys.Clock.now()}.png"
+    defer { std.sys.Fs.remove(stage) ?? () }
+    let video = shatter.text(meta, "kind") == "video"
+    if video || stamp != "original" {
+        let out = shatter.quote(stage)
+        let result = if video && stamp != "original" { film_result(meta, "{\"ask\":\"index.poster\",\"out\":$out}", -1) }
+            else if video { shatter.native.call("video.frame", "{\"path\":${shatter.quote(path)},\"out\":$out}") }
+            else { render_outgoing(meta, "{\"out\":$out}") }
+        let code = shatter.text(result, "code")
+        if !code.is_empty() { return code }
+        path = stage.clone()
+    }
+    let raw = shatter.native.call("text.index", "{\"path\":${shatter.quote(path)},\"accurate\":true,\"background\":true}")
+    let code = shatter.reply_text(raw, "code")
+    if !code.is_empty() { return code }
+    let page = shatter.put_text(raw, "indexed", stamp)
+    if page.len() > 8_388_608 { return "refused" }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if !index_enabled() || index_stamp(dir)? != stamp || watch_key(std.sys.Fs.lstat(dir)?) != identity { return "" }
+    std.sys.Fs.write_atomic(file, page)?
+    size_change(["captures/$id"])
+    ""
+}
+
+pub fn index_loop(active: std.sync.Atomic<u64>, processing: std.sync.Atomic<bool>) needs { World } {
+    let folder = "${home()}/captures"
+    let _ = search_records(folder, "", 0)
+    let backlog: Vec<str> = []
+    let id = "*"
+    while true {
+        if id == "*" {
+            backlog = if index_enabled() { capture_ids(folder) ?? [] } else { [] }
+            backlog.reverse()
+            id = ""
+        }
+        if id.is_empty() {
+            if backlog.is_empty() { Search.report(if index_enabled() { "idle" } else { "off" }) }
+            id = Search.next(backlog.is_empty())
+        }
+        if id == "*" { continue }
+        let older = id.is_empty()
+        if older { id = backlog.pop() ?? "" }
+        if !shatter.capture_id(id) || !index_enabled() { id = ""; continue }
+        let dir = "$folder/$id"
+        let stamp = index_stamp(dir) ?? ""
+        if stamp.is_empty() || shatter.reply_text(read_json("$dir/text.json") ?? "", "indexed") == stamp { id = ""; continue }
+        Search.report("waiting")
+        let sample = shatter.native.call("text.capacity", "{}")
+        std.time.sleep(std.time.millis(if older { 1200 } else { 160 }))
+        if active.load(.Acquire) > 0 || processing.load(.Acquire) || !index_ready(sample, older) {
+            std.time.sleep(std.time.millis(1500))
+            backlog.push(id.clone())
+        } else if index_enabled() {
+            Search.report("reading")
+            let code = try { index_one(folder, id)? } catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => "busy",
+                std.sys.IoError { kind: .NotFound, .. } => "gone",
+                std.sys.IoError { .. } => "failed",
+            }
+            if code == "busy" || code == "conflict" { backlog.push(id.clone()) }
+            else if !code.is_empty() && code != "gone" { note("index", code) }
+        }
+        id = ""
     }
 }

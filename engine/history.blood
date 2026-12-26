@@ -71,6 +71,7 @@ priv fn move_capture(folder: str, target: str, id: str, dry: bool) -> str needs 
     if !dry {
         std.sys.Fs.rename("$folder/$id", "$target/$id")?
         size_change(["captures/$id", "trash/$id"])
+        if target.ends_with("/captures") { Search.schedule(id) }
     }
     "{\"id\":\"$id\",\"changed\":${!dry},\"dry\":$dry}"
 }

@@ -26,6 +26,7 @@ pub fn schema() -> Vec<Setting> {
         setting("sound_volume", "integer", std.json.Value.from_u64(45), "Sound volume from 0 to 100"),
         setting("keep_days", "integer", std.json.Value.from_u64(0), "Move captures older than this many days to trash. Zero turns off the age limit"),
         setting("keep_bytes", "integer", std.json.Value.from_u64(0), "Move the oldest captures to trash above this many bytes. Zero turns off the size limit"),
+        setting("index_text", "boolean", .Bool { value: true }, "Read words and codes in captures in the background for search"),
         setting("history_limit", "integer", std.json.Value.from_u64(100), "How many captures to return when no limit is given"),
     ]
 }

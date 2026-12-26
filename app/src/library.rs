@@ -684,6 +684,7 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
     }
     let thumb = s.library.thumbnail(cache, item);
     let panel = panel.picture(item.id());
+    let panel = if field(&item.meta, "match_directory").is_empty() { panel } else { panel.transition(Transition::none()) };
     let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
     let mut preview = s.library.preview.borrow_mut();
     if preview.as_ref().is_none_or(|p| p.path != path) {
@@ -835,13 +836,10 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     .fill(k.page)
     .group_opacity(opacity, 1.);
     let time = k.label(&item.time, k.soft, 12., 400.);
-    let mut card = col()
-        .key(format!("card-{id}"))
-        .w(w)
-        .hover_group()
-        .child(tile)
-        .transition(Transition::opacity())
-        .transition_motion(motion::ENTER, motion::EXIT);
+    let mut card = col().key(format!("card-{id}")).w(w).hover_group().child(tile);
+    if field(v, "match_directory").is_empty() {
+        card = card.transition(Transition::opacity()).transition_motion(motion::ENTER, motion::EXIT);
+    }
     if split_caption {
         let mut description = row().w_full().px(3.).gap(8.).center_y().child(time);
         if video {

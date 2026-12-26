@@ -12,6 +12,8 @@ priv fn keep_reading(input: str, identity: str, page: str) -> bool needs { World
     let prior = read_json(file) ?? ""
     let next = page.clone()
     if shatter.reply_text(prior, "indexed") == "original" {
+        let indexed = std.json.decode<shatter.FindPage>(prior) ?? shatter.FindPage {}
+        if indexed.part_version > 0 && shatter.unspaced_script(indexed.text) { return false }
         let codes = shatter.field(prior, "codes")
         next = shatter.put_text(if codes.is_array() { shatter.put(page, "codes", codes.encode()) } else { page.clone() }, "indexed", "original")
     }

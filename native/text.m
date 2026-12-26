@@ -10,6 +10,34 @@ static NSMutableDictionary *Reading(NSString *text, CGRect rect, CGSize size, fl
             @"y": @(size.height - CGRectGetMaxY(box)), @"w": @(box.size.width), @"h": @(box.size.height)} mutableCopy];
 }
 
+static NSArray *ReadWordParts(VNRecognizedText *reading, NSRange span, NSString *text, CGSize size) {
+  static NSRegularExpression *script;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    script = [NSRegularExpression regularExpressionWithPattern:@"[\\p{Han}\\p{Hiragana}\\p{Katakana}]" options:0 error:nil];
+  });
+  NSRange all = NSMakeRange(0, text.length);
+  if (!script || [script rangeOfFirstMatchInString:text options:0 range:all].location == NSNotFound) return nil;
+  NSMutableArray *parts = [NSMutableArray array];
+  __block NSUInteger start = 0;
+  [text enumerateSubstringsInRange:all options:NSStringEnumerationByComposedCharacterSequences
+                       usingBlock:^(NSString *part, NSRange range, NSRange enclosing, BOOL *stop) {
+    NSUInteger end = start + [part lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    VNRectangleObservation *bounds = [reading boundingBoxForRange:NSMakeRange(span.location + range.location, range.length) error:nil];
+    if (bounds) {
+      NSMutableDictionary *box = Reading(part, bounds.boundingBox, size, reading.confidence);
+      if (box) {
+        [box removeObjectsForKeys:@[@"text", @"confidence"]];
+        box[@"start"] = @(start);
+        box[@"end"] = @(end);
+        [parts addObject:box];
+      }
+    }
+    start = end;
+  }];
+  return parts;
+}
+
 static CIImage *TextPicture(NSDictionary *input, ShatterError error) {
   CIImage *image = ShatterReadImage(input[@"path"], @"failed", @"The picture could not be read.", error);
   if (!image) return nil;
@@ -101,8 +129,15 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
         }
         NSRange part = NSMakeRange(start, i - start);
         VNRectangleObservation *bounds = [best boundingBoxForRange:part error:nil];
-        NSDictionary *item = Reading([best.string substringWithRange:part], bounds ? bounds.boundingBox : result.boundingBox, size, best.confidence);
-        if (item) [words addObject:item];
+        NSString *text = [best.string substringWithRange:part];
+        NSMutableDictionary *item = Reading(text, bounds ? bounds.boundingBox : result.boundingBox, size, best.confidence);
+        if (item) {
+          if (generation) {
+            NSArray *parts = ReadWordParts(best, part, text, size);
+            if (parts.count) item[@"parts"] = parts;
+          }
+          [words addObject:item];
+        }
         start = i;
       }
     }
@@ -156,13 +191,12 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
       @try {
         answer = ReadText(input, fast, generation, &failure);
         if (background && answer) {
+          NSMutableDictionary *page = [answer mutableCopy];
+          page[@"part_version"] = @1;
+          answer = page;
           NSDictionary *codes = ReadCodes(input, generation, &failure);
           if (!codes && [failure.domain isEqual:@"busy"]) answer = nil;
-          if (codes) {
-            NSMutableDictionary *page = [answer mutableCopy];
-            page[@"codes"] = codes[@"codes"];
-            answer = page;
-          }
+          if (codes) page[@"codes"] = codes[@"codes"];
         }
       } @catch (NSException *exception) {
         failure = ShatterRefusal(@"failed", @"Vision could not read the picture.");

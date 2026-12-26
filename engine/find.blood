@@ -78,7 +78,9 @@ priv fn stored_page(path: str) -> shatter.FindPage needs { std.sys.Fs } {
 }
 
 priv fn indexed(page: shatter.FindPage, stamp: str) -> bool {
-    page.indexed == stamp && ((page.w > 0 && page.h > 0) || !page.index_error.is_empty())
+    if page.indexed != stamp { return false }
+    if !page.index_error.is_empty() { return true }
+    page.w > 0 && page.h > 0 && (page.part_version > 0 || !shatter.unspaced_script(page.text))
 }
 
 priv fn index_page(dir: str, stamp: str) -> shatter.FindPage needs { std.sys.Fs } {

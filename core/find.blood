@@ -62,6 +62,16 @@ pub fn find_query(raw: str, today: i64) -> FindQuery {
     q
 }
 
+@derive(std.Json, Copy)
+pub struct FoundPart {
+    start: u64
+    end: u64
+    x: i64
+    y: i64
+    w: i64
+    h: i64
+}
+
 @derive(std.Json)
 pub struct FoundWord {
     pub text: str
@@ -69,6 +79,7 @@ pub struct FoundWord {
     pub y: i64
     pub w: i64
     pub h: i64
+    parts: Vec<FoundPart> = []
 }
 
 @derive(std.Json)
@@ -86,6 +97,14 @@ pub struct FindPage {
     pub codes: Vec<FoundWord> = []
     pub indexed: str = ""
     pub index_error: str = ""
+    pub part_version: u64 = 0
+}
+
+pub fn unspaced_script(text: str) -> bool {
+    for c in text.chars() {
+        if (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x9fff) || (c >= 0x20000 && c <= 0x323af) { return true }
+    }
+    false
 }
 
 priv struct SearchLine {
@@ -181,6 +200,27 @@ pub fn find_hit(e: SearchEntry, q: FindQuery) -> Option<SearchHit> {
     .Some(hit)
 }
 
+priv fn search_word_box(word: FoundWord, term: str, width: i64, height: i64) -> Vec<i64> {
+    let whole: Vec<i64> = [word.x, word.y, word.w, word.h]
+    if word.parts.is_empty() { return whole }
+    let .Ok(start) = try word.text.find(term) else { return whole }
+    let end = start + term.len()
+    let left = width
+    let top = height
+    let right: i64 = 0
+    let bottom: i64 = 0
+    for part in word.parts {
+        if part.start >= end || part.end <= start || part.start >= part.end { continue }
+        if part.x < 0 || part.y < 0 || part.w <= 0 || part.h <= 0 || part.x > width || part.y > height { continue }
+        if part.w > width - part.x || part.h > height - part.y { continue }
+        left = std.num.min(left, part.x)
+        top = std.num.min(top, part.y)
+        right = std.num.max(right, part.x + part.w)
+        bottom = std.num.max(bottom, part.y + part.h)
+    }
+    if right > left && bottom > top { [left, top, right - left, bottom - top] } else { whole }
+}
+
 pub fn find_result(e: SearchEntry, q: FindQuery, hit: SearchHit, date: str) -> str {
     let reason = if !q.terms.is_empty() { e.lines[hit.line].text.clone() }
         else if !q.tags.is_empty() { q.tags[0].clone() }
@@ -194,8 +234,9 @@ pub fn find_result(e: SearchEntry, q: FindQuery, hit: SearchHit, date: str) -> s
                 let label = std.text.lower(word.text)
                 for term in q.terms {
                     if term_score(term, label) != 0 {
-                        boxes.push([word.x, word.y, word.w, word.h])
-                        break
+                        let box = search_word_box(word, term, e.w, e.h)
+                        if !boxes.contains(box) { boxes.push(move box) }
+                        if word.parts.is_empty() || boxes.len() == 32 { break }
                     }
                 }
                 if boxes.len() == 32 { break }

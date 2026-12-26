@@ -100,6 +100,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | File | Operations |
 | --- | --- |
 | `bench.m` | `bench.sample` |
+| `history.m` | `history.changes` |
 | `capture.m` | `screen.desktop` `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.formats` `image.options` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.write` `name.offset` `name.folder` `archive.stage` |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `clipboard.clear` `file.metadata.links` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
@@ -179,6 +180,10 @@ The resident starts its own executable as `--index-reader` with private pipes. T
 Pictures with edits are rendered to a private transfer file. Videos supply one frame, using the video compositor for edited posters. Before writing, the worker checks the capture directory and edit identity again under the state lock.
 
 `history.search` matches the visible history record and words from `text.json`. The resident keeps a disposable in-memory copy, refreshing changed entries before ranking the next query. Publishing an edit leaves the earlier reading out of the new directory. An edited capture accepts only a reading tied to its current edit file. Source labels stay hidden. The window shows the matching line and word boxes in rendered pixel coordinates only while the capture directory still matches the search result. Exact matches inside unspaced Japanese and Chinese text use character boxes.
+
+History pages use that same visible metadata in descending capture ID order. A cursor seeks to the first smaller ID. The resident checks the captures folder identity, reconciles membership when its change time moves and asks one FSEvents stream for changes before reading the catalog. The stream has no polling timer. A restart, restore, replaced root, dropped events, unavailable stream or a flush that takes over 20 ms makes Blood read the folders again. Trash reads its own folder directly.
+
+Shatter writers mark changed IDs under the state lock. A read that crossed a write retries before replying. macOS can report an external write after the flush returns, so each result checks the capture folder and record change times again. Matches also check the reading and edit files. A new match from an external write can take until the next file event to appear. Only the folders and records survive a restart.
 
 Use `text view PATH|ID` for the picture’s lines and codes. A library reading supplies a token for `text correct` and `text copy`. Correction changes the search index immediately. Its box stays with the line, and the reading is dropped when a picture edit is published. Use `text copy ID --pasteboard NAME` for a private copy. `text_language` and `text_scale` set the interactive Vision defaults. Scale is a percentage of the raster size and boxes always use original picture coordinates. Background indexing keeps its existing automatic language and scale so a preference change never triggers a library rescan.
 

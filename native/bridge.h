@@ -16,6 +16,7 @@ void ShatterEmit(NSString *event, NSDictionary *detail);
 NSError *ShatterRefusal(NSString *code, NSString *message);
 
 void ShatterOpenBench(void);
+void ShatterOpenHistory(void);
 void ShatterOpenCapture(void);
 NSError *_Nullable ShatterLiveRestriction(void);
 NSDictionary *_Nullable ShatterFreeze(ShatterError error);

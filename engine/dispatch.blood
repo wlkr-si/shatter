@@ -107,6 +107,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "native" => {
             if !dev() { return shatter.refuse("refused", "Use tools/dev for native operations.") }
             let op = shatter.text(request, "op")
+            if op == "history.changes" { return shatter.refuse("refused", "Use history list or search.") }
             if op.starts_with("network.") || op.starts_with("cut.") || op.starts_with("saved.") || op == "keys.set" || op == "system.trash" || op == "system.stop" || op.starts_with("system.size") || op == "system.workflow-uses" || op.starts_with("secret.") { return shatter.refuse("refused", "That operation is unavailable in development.") }
             if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true}" }
             shatter.native.call(op, std.json.encode(shatter.field(request, "input")))

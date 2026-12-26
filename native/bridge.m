@@ -16,6 +16,7 @@ static void Open(void) {
     gate = [NSCondition new];
     watch = dispatch_semaphore_create(0);
     ShatterOpenBench();
+    ShatterOpenHistory();
     ShatterOpenCapture();
     ShatterOpenImage();
     ShatterOpenTools();

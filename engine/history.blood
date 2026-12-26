@@ -45,28 +45,48 @@ priv fn records(folder: str, request: str) -> str needs { World } fails { std.sy
     if !before.is_empty() && (!shatter.capture_id(before) || shatter.text(request, "ask") == "trash") {
         return shatter.refuse("usage", "Use a capture ID as the history list cursor.")
     }
-    let items: Vec<std.json.Value> = []
+    if shatter.text(request, "ask") != "trash" { return search_records(folder, "", limit, .List(before)) }
+    history_page(Catalog { order: capture_ids(folder)? }, folder, limit, "")
+}
+
+priv fn history_position(order: Vec<str>, id: str) -> u64 {
+    let start: u64 = 0
+    let end = order.len()
+    while start < end {
+        let mid = (start + end) / 2
+        if std.Ord.cmp(order[mid], id) is .Greater { start = mid + 1 } else { end = mid }
+    }
+    start
+}
+
+priv fn history_page(cache: Catalog, folder: str, limit: u64, before: str) -> str needs { std.sys.Fs, Search } {
+    let start = if before.is_empty() { 0 } else { history_position(cache.order, before) }
+    if start < cache.order.len() && cache.order[start] == before { start += 1 }
     let unreadable: Vec<str> = []
-    let previous = ""
-    let next_before = ""
-    for id in capture_ids(folder)? {
-        if !before.is_empty() && !(std.Ord.cmp(id, before) is std.Ordering.Less) { continue }
-        if items.len() == limit { next_before = previous.clone(); break }
-        if !(record_folder(folder, id) ?? false) { unreadable.push(id.clone()); continue }
-        let meta = read_json("$folder/$id/meta.json") ?? ""
-        let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else {
-            unreadable.push(id.clone())
-            continue
+    let items = "["
+    let count: u64 = 0
+    let next = ""
+    for i in start..cache.order.len() {
+        let id = cache.order[i]
+        if cache.root.is_empty() {
+            let meta = capture_record(folder, id) ?? ""
+            if !(try std.json.decode<shatter.Capture>(meta)).is_ok() { unreadable.push(id.clone()); continue }
+            if count > 0 { items.push(",") }
+            items.push(shatter.parse_json(visible_record(folder, meta)).encode())
+        } else {
+            let .Some(entry) = cache.entries.get_view(id) else { unreadable.push(id.clone()); continue }
+            check_entry(folder, entry, false)
+            if count > 0 { items.push(",") }
+            items.push(entry.item.meta)
         }
-        if item.id != id { unreadable.push(id.clone()); continue }
-        items.push(std.json.decode<std.json.Value>(visible_record(folder, meta)) ?? .Null)
-        previous = id.clone()
+        count += 1
+        if count == limit {
+            if i + 1 < cache.order.len() { next = ",\"next_before\":${shatter.quote(id)}" }
+            break
+        }
     }
-    let json = std.json.encode(items)
-    if next_before.is_empty() {
-        return "{\"items\":$json,\"captures\":$json,\"count\":${items.len()},\"unreadable\":${std.json.encode(unreadable)}}"
-    }
-    "{\"items\":$json,\"captures\":$json,\"count\":${items.len()},\"unreadable\":${std.json.encode(unreadable)},\"next_before\":${shatter.quote(next_before)}}"
+    items.push("]")
+    "{\"items\":$items,\"captures\":$items,\"count\":$count,\"unreadable\":${std.json.encode(unreadable)}$next}"
 }
 
 priv fn move_capture(folder: str, target: str, id: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {
@@ -123,11 +143,12 @@ priv struct HistoryCounts {
     by_tag: Map<str, u64> = Map.new()
 }
 
-priv fn history_stats(cache: Catalog, query: shatter.FindQuery) -> str needs { std.sys.Clock } {
+priv fn history_stats(cache: Catalog, query: shatter.FindQuery, folder: str) -> str needs { std.sys.Clock, std.sys.Fs, Search } {
     let summary = HistoryCounts { unreadable: cache.unreadable.len() }
     for entry in cache.entries.values_view() {
-        if !in_range(entry, query) || shatter.find_hit(entry, query).is_none() { continue }
-        let visible = entry.meta
+        if !in_range(entry.item, query) || shatter.find_hit(entry.item, query).is_none() { continue }
+        check_entry(folder, entry, true)
+        let visible = entry.item.meta
         let .Ok(item) = try std.json.decode<shatter.Capture>(visible) else {
             summary.unreadable += 1
             continue
@@ -156,7 +177,7 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
         }
         let query = shatter.field(request, "query")
         if !query.is_null() && query.as_str().is_none() { return shatter.refuse("usage", "Give the search as text.") }
-        let summary = search_records(captures, shatter.text(request, "query"), 1, true)
+        let summary = search_records(captures, shatter.text(request, "query"), 1, .Stats)
         if shatter.field(request, "out").is_null() || !shatter.text(summary, "error").is_empty() { return summary }
         let out = shatter.text(request, "out")
         let problem = png_destination(out)
@@ -347,5 +368,5 @@ priv fn completions(folder: str, raw: str) -> str needs { World } {
         }
     }
     if prefix.is_empty() || prefix.contains("\"") { return r#"{"items":[]}"# }
-    search_records(folder, prefix, 100, false, .Some(field))
+    search_records(folder, prefix, 100, .Complete(field))
 }

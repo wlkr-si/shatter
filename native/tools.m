@@ -441,7 +441,63 @@ static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, NSError 
   return SaveCanvas(c,input[@"out"],error);
 }
 
+@interface ShatterDownload : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic) NSMutableData *data;
+@property(nonatomic) dispatch_semaphore_t done;
+@property(nonatomic) NSError *failure;
+@end
+
+@implementation ShatterDownload
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))complete {
+  complete(nil);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+  if (self.data.length + data.length > 32 * 1024 * 1024) {
+    self.failure = ShatterRefusal(@"refused", @"Choose a download of at most 32 MiB.");
+    [task cancel];
+  } else [self.data appendData:data];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+  NSInteger status = [(NSHTTPURLResponse *)task.response statusCode];
+  if (error && !self.failure) self.failure = ShatterRefusal(error.code == NSURLErrorTimedOut ? @"timeout" : @"failed", @"Could not download the file.");
+  if (!self.failure && (status != 200 || !self.data.length)) self.failure = ShatterRefusal(@"failed", @"Give a direct link to a nonempty file without redirects.");
+  dispatch_semaphore_signal(self.done);
+}
+@end
+
+static NSDictionary *Download(NSDictionary *input, NSError **error) {
+  NSURL *url = [NSURL URLWithString:input[@"url"]];
+  if (!url.host.length || url.user || url.password || !([url.scheme.lowercaseString isEqual:@"https"] ||
+      ([url.scheme.lowercaseString isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"]))) {
+    *error = ShatterRefusal(@"usage", @"Give a direct HTTPS link without credentials.");
+    return nil;
+  }
+  NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+  config.HTTPCookieStorage = nil;
+  config.HTTPShouldSetCookies = NO;
+  config.URLCredentialStorage = nil;
+  config.URLCache = nil;
+  config.timeoutIntervalForResource = 30;
+  ShatterDownload *download = [ShatterDownload new];
+  download.data = [NSMutableData data];
+  download.done = dispatch_semaphore_create(0);
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:download delegateQueue:nil];
+  [[session dataTaskWithURL:url] resume];
+  if (dispatch_semaphore_wait(download.done, dispatch_time(DISPATCH_TIME_NOW, 31 * NSEC_PER_SEC))) {
+    [session invalidateAndCancel];
+    *error = ShatterRefusal(@"timeout", @"The download timed out.");
+    return nil;
+  }
+  [session finishTasksAndInvalidate];
+  if (download.failure) { *error = download.failure; return nil; }
+  if (![download.data writeToFile:input[@"out"] options:NSDataWritingWithoutOverwriting error:error]) return nil;
+  return @{@"bytes": @(download.data.length)};
+}
+
 void ShatterOpenTools(void) {
+  ShatterRegister(@"file.download", ^NSDictionary *(NSDictionary *input, NSError **error) { return Download(input,error); });
   ShatterRegisterMain(@"link.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSURL *url = [NSURL URLWithString:input[@"url"]];
     if (!shatter_resident() || !url.host.length || ![@[@"https", @"http"] containsObject:url.scheme.lowercaseString] || url.user || url.password) {

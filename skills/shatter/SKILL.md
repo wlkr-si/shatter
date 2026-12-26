@@ -37,6 +37,7 @@ Export writes fresh pixels. Check the result visually before sharing because OCR
 - `record start --area X Y W H --duration 5 --no-controls --gif --width 320 --out clip.gif` records a short silent GIF. Use `--sample` instead of the area to try it without taking a screen recording.
 - `pin open finished.png` returns an ID. Use `pin close ID` to take it down.
 - `workflow set Demo '{"steps":[{"ask":"text.read","id":"%id"},{"ask":"edit.add","mark":{"kind":"redact","on":{"pattern":"email"}}},{"ask":"export","out":"/absolute/finished.png"}]}'` stores a three-step workflow. Run it with `workflow run Demo FILE`. Use `workflow remove Demo` to move it to the trash.
+- `share fetch URL_FILE --uploader ID --name sample.png --dry-run` checks a direct public HTTPS link in a file. Only with approval use --yes to send up to 32 MiB unchanged, including metadata. Redirects are refused.
 - `history remove ID` moves a capture to the trash. `restore ID` brings it back.
 
 For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest"}`. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.

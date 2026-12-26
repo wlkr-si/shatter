@@ -16,7 +16,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
         if key == "--out" || key == "--folder" {
             request = shatter.put(request, field, shatter.quote(absolute(value)))
-        } else if key == "--direction" || key == "--check" || key == "--pasteboard" || key == "--uploader" {
+        } else if key == "--direction" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
             request = shatter.put(request, field, shatter.quote(value))
         } else {
             let parsed: Option<u64> = try std.num.parse_u64(value)
@@ -32,6 +32,10 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args[0]
     let req = "{\"ask\":\"image.$verb\",\"dry\":$dry}"
     match verb {
+        "share" if args.len() >= 3 && args[1] == "fetch" => {
+            let input = "{\"ask\":\"share.fetch\",\"input_path\":${shatter.quote(absolute(args[2]))},\"dry\":$dry}"
+            tool_flags(args, 3, input, ["--uploader","--name","--yes"])
+        }
         "share" if args[1] == "browse" && (args.len() == 3 || args.len() == 4) => {
             let sub = args.get(3) ?? ""
             ask("{\"ask\":\"share.browse\",\"id\":${shatter.quote(args[2])},\"subfolder\":${shatter.quote(sub)}}")

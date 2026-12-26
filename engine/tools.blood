@@ -177,6 +177,7 @@ priv fn inspect_window(request: str) -> str needs { World } {
 }
 
 priv fn read_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
+    if op == "share.fetch" { return share_fetch(req)? }
     if op == "share.browse" { return browse_storage(req)? }
     if op == "share.folder" { return share_folder(req)? }
     if op == "share.link" { return receipt_action(req)? }
@@ -426,4 +427,32 @@ priv fn browse_storage(req: str) -> str needs { World } fails { std.sys.IoError 
     if names.len() > 10000 { return shatter.refuse("refused","Choose a folder with up to 10000 names.") }
     names.sort()
     "{\"count\":${names.len()},\"items\":${std.json.encode(names)},\"storage\":${shatter.quote(kind)}}"
+}
+
+priv fn share_fetch(req: str) -> str needs { World } fails { std.sys.IoError } {
+    let path = shatter.text(req,"input_path")
+    let name = shatter.text(req,"name")
+    let id = shatter.text(req,"uploader")
+    let issue = check_tool_path(path,true)?
+    if !issue.is_empty() { return issue }
+    if !share_id_valid(id) || !shatter.store_path_valid(name) || name.starts_with(".") || name.contains("/") {
+        return shatter.refuse("usage","Give an uploader ID and a plain file name.")
+    }
+    let raw = std.sys.Fs.read_regular_bounded(path, 8192)?.to_str() ?? ""
+    let url = raw.trim()
+    if url.contains("\n") || url.contains("\r") { return shatter.refuse("usage","Provide a single HTTPS link.") }
+    let link = "{\"url\":${shatter.quote(url)}}"
+    let checked = shatter.native.call("net.public-link", link)
+    if share_problem(checked) { return shatter.refuse("usage","Give a file containing one direct HTTPS link.") }
+    let profile_text = read_json(profile(id))?
+    if shatter.flag(req,"dry") { return r#"{"dry":true,"changed":false}"# }
+    if !shatter.flag(req,"yes") { return shatter.refuse("refused","Use --yes to fetch and send the original bytes.") }
+    let stage = "${home()}/run/fetch-${share_id()}"
+    std.sys.Fs.create_dir_mode(stage,448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let file = "$stage/$name"
+    let response = shatter.native.call("file.download",shatter.put(link,"out",shatter.quote(file)))
+    if share_problem(response) { return response }
+    if read_json(profile(id))? != profile_text { return shatter.refuse("conflict","The uploader changed during the download.") }
+    uploader_request("{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(file)},\"timeout\":75}")
 }

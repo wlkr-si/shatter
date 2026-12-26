@@ -126,7 +126,8 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
 
 pub fn quit_reason() -> str needs { World } {
     let recording = shatter.native.call("record.state", "{}")
-    if shatter.flag(recording, "active") || !shatter.text(recording, "error").is_empty() {
+    let state = shatter.text(recording, "state")
+    if shatter.flag(recording, "active") || (state != "idle" && state != "failed") {
         return "Finish the recording or close its setup before quitting."
     }
     let workflows = WorkflowRuns.update { runs => if runs.any({ item => workflow_active(item) }) { "busy" } else { "" } }

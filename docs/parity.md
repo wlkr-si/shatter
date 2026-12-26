@@ -111,8 +111,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Open an image for editing | Ran | `import FILE --tag demo` followed by `edit latest apply examples/marks.json`. |
 | Beautify | Ran | `beautify FILE --out framed.png`. |
 | Append preset | Ran | `effects add latest --preset FrameDemo` on a saved capture. |
-| Copy picture | Ran | `clipboard write latest --pasteboard NAME`. Used a private board. |
-| Copy file representation | Ran | `clipboard write latest --pasteboard NAME`. Used a private board. |
+| Copy picture | Ran | `clipboard write ID --pasteboard NAME` kept 320 × 180 pixels at 160 × 90 points, Display P3 and transparency. The covered PNG and TIFF both hid every marked pixel. |
+| Copy file representation | Ran | `clipboard write ID GIF VIDEO --pasteboard NAME` gave three finished file URLs in order. `clipboard drag ID GIF VIDEO` kept the files readable after quit. |
 | Pin output | Ran | `pin open FILE --hidden` and `pin close ID`. Hidden session only. |
 | Print | Access | `print FILE --yes --dry-run` returned `changed:false`. Paper output requires an approved printer run. |
 | Named save | Ran | `name preview '%pn-%t-%y-%mo-%d-%wy-%h-%mi-%s-%ms-%ra{10}-%id' --id latest`, `save latest --folder DIR --format jpeg --quality 88`. |
@@ -719,7 +719,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Open metadata links | Pending | `metadata links tagged.jpg` returned the full HTTPS address. `metadata open tagged.jpg --url ADDRESS --front --dry-run` made no change and refused an unlisted address. Browser handoff needs the installed app. |
 | Lossless tag removal | Ran | `metadata strip FILE --out NEW.png` or `NEW.jpg` removed author, GPS, XMP and comments. PNG chunks and JPEG scans matched byte for byte. A two-frame APNG kept both frames and their timing. |
 | Container-specific video tag removal | Ran | `metadata strip tag.mkv --out clean-tag.mkv` left zero title matches. Also checked MP4, MOV, AVI and ASF copies. The source files retained their titles. |
-| Clipboard formats | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
+| Clipboard formats | Ran | `clipboard view --pasteboard NAME` listed PNG, TIFF, GIF, MP4 and file URLs by item. [Seven named-board readers](clipboard.md) also read text, TSV, native color and a shared link. |
 | Read text | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read image | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Clipboard auto-refresh | Ran | `shot --page tools --pasteboard NAME` opened Clipboard on a named pasteboard. A CLI write replaced text with a PNG. The open viewer picked up the new formats and dropped the old preview. |

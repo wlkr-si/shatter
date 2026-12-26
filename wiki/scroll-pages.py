@@ -23,7 +23,7 @@ def page(kind, scale):
     offsets = [i * 157 for i in range(8)]
     if kind == "long":
         offsets = list(range(0, 60000-h, 550)) + [60000-h]
-    if kind in ("smooth", "snapped"):
+    if kind == "smooth":
         offsets = [0, 71, 143, 221, 292, 293, 369, 461, 578, 599, 723]
     if kind in ("fractional", "snapped"):
         offsets = [0, 73.5, 143, 233.5, 307, 397.5, 511, 599.5, 723]
@@ -99,6 +99,27 @@ def page(kind, scale):
     yield truth, mask, [int(y*scale)-offsets[0]*scale for y in offsets]
 
 
+def compare(truth, result, mask, folder):
+    common = (0, 0, min(truth.width, result.width), min(truth.height, result.height))
+    if truth.size == result.size:
+        diff = ImageChops.difference(truth, result)
+    else:
+        diff = ImageChops.difference(truth.crop(common), result.crop(common))
+    changed = diff.convert("L", (1, 1, 1, 0))
+    if truth.size != result.size:
+        extent = Image.new("L", (max(truth.width, result.width), max(truth.height, result.height)))
+        extent.paste(255, (0, 0, *truth.size))
+        extent.paste(255, (0, 0, *result.size))
+        extent.paste(changed, common)
+        changed = extent
+    changed.paste(0, (0, 0, *truth.size), mask)
+    wrong = changed.width*changed.height - changed.histogram()[0]
+    if wrong:
+        changed.save(folder / "difference.png")
+        return dict(wrong=wrong, bounds=changed.getbbox())
+    return dict(wrong=0)
+
+
 def measure(kind, scale, folder, pid):
     paths = []
     for view in page(kind, scale):
@@ -126,20 +147,16 @@ def measure(kind, scale, folder, pid):
     if peak:
         report["rss_MiB"] = round(peak/1024, 1)
     if "code" in reply:
-        report.update(code=reply["code"], reason=reply["error"])
+        report.update(code=reply["code"], reason=reply["error"], pairs=reply.get("failed_pairs", []))
     else:
         result = Image.open(out).convert("RGB")
         plan = reply["stitch"]
         report.update(actual=result.size, estimated=plan["ambiguous"])
         if plan["offsets"] != offsets:
             report["offsets"] = plan["offsets"]
-        if result.size == truth.size:
-            diff = ImageChops.difference(truth, result)
-            diff.paste("black", mask=mask, box=(0, 0, *truth.size))
-            report["wrong"] = truth.width*truth.height - diff.convert("L", (1, 1, 1, 0)).histogram()[0]
-            if report["wrong"]:
-                report["bounds"] = diff.getbbox()
-                diff.save(folder / "difference.png")
+        if "skipped" in plan.get("frame_states", []):
+            report["skipped"] = [i for i, state in enumerate(plan["frame_states"], 1) if state == "skipped"]
+        report.update(compare(truth, result, mask, folder))
     print(json.dumps(report), flush=True)
 
 

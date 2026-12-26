@@ -32,6 +32,7 @@ pub fn answer(input: str) -> str needs { World } {
         "clipboard.write" => cue_result(request, picture(request)),
         "keys.list" | "keys.set" | "keys.press" | "tray.state" | "tray.shot" | "tray.press" | "toast.show" | "toast.state" | "toast.shot" | "toast.press" | "toast.open" => desk(name, request),
         "sound.play" | "sound.render" => sound(name, request),
+        "overlay.film" | "toast.film" => film(request),
         _ if name.starts_with("overlay.") => overlay(name, request),
         "share.folder" | "share.link" | "share.browse" | "share.fetch" => tool_request(request),
         "backup.make" | "backup.check" | "backup.restore" => backup_request(request),

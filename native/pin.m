@@ -16,6 +16,16 @@
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
+void SHDrawPin(NSImage *image, NSRect bounds) {
+  [image drawInRect:bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+  if (SHContrast()) {
+    [NSColor.blackColor setStroke];
+    [NSBezierPath strokeRect:NSInsetRect(bounds,.5,.5)];
+    [NSColor.whiteColor setStroke];
+    [NSBezierPath strokeRect:NSInsetRect(bounds,1.5,1.5)];
+  }
+}
+
 @interface ShatterPinView : NSView
 @end
 
@@ -23,13 +33,7 @@
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)drawRect:(NSRect)rect {
   ShatterPin *pin = (ShatterPin *)self.window;
-  [pin.picture drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
-  if (SHContrast()) {
-    [NSColor.blackColor setStroke];
-    [NSBezierPath strokeRect:NSInsetRect(self.bounds,.5,.5)];
-    [NSColor.whiteColor setStroke];
-    [NSBezierPath strokeRect:NSInsetRect(self.bounds,1.5,1.5)];
-  }
+  SHDrawPin(pin.picture,self.bounds);
 }
 - (void)settle {
   if (!self.window.visible) return;

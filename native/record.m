@@ -291,7 +291,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
 }
 @end
 
-static CVPixelBufferRef SampleFrame(ShatterWriter *writer, double t) {
+static CVPixelBufferRef DrawVideoFrame(ShatterWriter *writer, double t, SHFrame draw) {
   CVPixelBufferRef frame = NULL;
   if (CVPixelBufferPoolCreatePixelBuffer(NULL, writer.pixels.pixelBufferPool, &frame) != kCVReturnSuccess) return NULL;
   if (CVPixelBufferLockBaseAddress(frame, 0) != kCVReturnSuccess) {
@@ -309,7 +309,13 @@ static CVPixelBufferRef SampleFrame(ShatterWriter *writer, double t) {
     CVPixelBufferRelease(frame);
     return NULL;
   }
-  CGContextScaleCTM(ctx, w / 640., h / 360.);
+  draw(ctx,t);
+  CGContextRelease(ctx);
+  CVPixelBufferUnlockBaseAddress(frame, 0);
+  return frame;
+}
+
+static SHFrame DrawSample = ^(CGContextRef ctx, double t) {
   CGContextSetRGBFillColor(ctx, .055, .102, .188, 1);
   CGContextFillRect(ctx, CGRectMake(0, 0, 640, 360));
   for (int i = 0; i < 36; i++) {
@@ -321,12 +327,9 @@ static CVPixelBufferRef SampleFrame(ShatterWriter *writer, double t) {
   CGContextFillEllipseInRect(ctx, CGRectMake(300 + 75 * sin(t * M_PI / 2), 160 + 75 * cos(t * M_PI / 2), 40, 40));
   Label(ctx, @"SHATTER", 25, 316, 17);
   Label(ctx, [NSString stringWithFormat:@"%06.2f s", t], 508, 24, 20);
-  CGContextRelease(ctx);
-  CVPixelBufferUnlockBaseAddress(frame, 0);
-  return frame;
-}
+};
 
-static NSDictionary *Sample(NSDictionary *input, NSError **error) {
+NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, NSError **error) {
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
   int fps = [input[@"fps"] ?: @30 intValue];
@@ -334,7 +337,7 @@ static NSDictionary *Sample(NSDictionary *input, NSError **error) {
   if (fps < 1 || fps > 120 || !(duration > 0 && duration <= 600))
     return ShatterFail(error, @"usage", @"Choose 1–120 fps and a sample up to 600 seconds long.");
   ShatterWriter *writer = [ShatterWriter new];
-  if (![writer open:out width:640 height:360 fps:fps options:input live:NO error:error]) return nil;
+  if (![writer open:out width:size.width height:size.height fps:fps options:input live:NO error:error]) return nil;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
   for (int i = 0; i < ceil(duration * fps); i++) {
     while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
@@ -345,7 +348,7 @@ static NSDictionary *Sample(NSDictionary *input, NSError **error) {
       return nil;
     }
     CVPixelBufferRef image;
-    @autoreleasepool { image = SampleFrame(writer, (double)i / fps); }
+    @autoreleasepool { image = DrawVideoFrame(writer, (double)i / fps, draw); }
     BOOL ok = image && [writer append:image time:CMTimeMake(i, fps) error:error];
     if (image) CVPixelBufferRelease(image);
     if (!ok) {
@@ -355,6 +358,10 @@ static NSDictionary *Sample(NSDictionary *input, NSError **error) {
   }
   if (![writer finish:Seconds(duration) error:error]) return nil;
   return Written(out, error);
+}
+
+static NSDictionary *Sample(NSDictionary *input, NSError **error) {
+  return SHMovie(input,NSMakeSize(640,360),DrawSample,error);
 }
 
 static BOOL AppendDelta(NSMutableData *gif, CGImageRef image, int x, int y, int delay, NSUInteger *delayAt) {
@@ -607,6 +614,15 @@ static NSDictionary *GIF(NSDictionary *input, NSError **error) {
   ShatterEmit(@"record.control", @{@"ask":sender.identifier, @"recording":_session});
 }
 @end
+
+CGImageRef SHRecordPicture(NSString *state) {
+  ShatterRecordBar *view = [[ShatterRecordBar alloc] initWithSession:@""];
+  if (![state isEqual:@"starting"]) [view showTime:1 paused:[state isEqual:@"paused"]];
+  if ([state isEqual:@"stopped"]) [view finish];
+  NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+  [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+  return CGImageRetain(bitmap.CGImage);
+}
 
 static NSPanel *recordPanel;
 static ShatterRecordBar *bar;
@@ -1026,7 +1042,7 @@ static ShatterRecording *current;
   }
   if (tick < _next) return;
   int64_t index = _frames ? tick : 0;
-  CVPixelBufferRef image = _stream ? _latest : SampleFrame(_writer, (double)index / _fps);
+  CVPixelBufferRef image = _stream ? _latest : DrawVideoFrame(_writer, (double)index / _fps, DrawSample);
   NSError *failure = nil;
   BOOL ok = image && [_writer append:image time:CMTimeMake(index, _fps) error:&failure];
   if (!_stream && image) CVPixelBufferRelease(image);

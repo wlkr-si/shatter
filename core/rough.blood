@@ -77,6 +77,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "effects.preview" | "effects.apply" => "{\"path\":$small,\"out\":$out,\"effects\":[{\"kind\":\"border\",\"size\":2}]}",
         "image.info" | "file.metadata" | "file.hash" | "import" | "toast.open" | "overlay.open" => "{\"path\":$file}",
         "image.convert" | "image.thumb" | "image.beautify" | "image.cutout" | "effects.sheet" |
+        "overlay.film" | "toast.film" |
         "toast.show" | "pin.shot" | "prepare" => "{\"path\":$small,\"out\":$out}",
         "image.clone" => "{\"path\":$file,\"x\":1,\"y\":1,\"w\":20,\"h\":30,\"x2\":50,\"y2\":50,\"out\":$out}",
         "image.icon" => "{\"path\":$small,\"out\":${quote("$dir/test.ico")}}",

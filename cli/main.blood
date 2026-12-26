@@ -75,6 +75,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "open" | "reveal" | "print" | "copy" => file_task_command(args, dry),
         "name" | "save" => file_command(args, dry),
         "import" => import_command(args, dry),
+        "overlay" | "toast" if args.len() > 1 && args[1] == "film" => film_command(args, dry),
         "keys" | "tray" | "toast" | "sound" => desk_command(args, dry),
         "overlay" => overlay_command(args, dry),
         "pin" => pin_command(args, dry),

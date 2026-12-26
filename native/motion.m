@@ -52,7 +52,12 @@ static NSData *Cue(NSString *name, double gain, NSMutableDictionary *levels) {
   return wave;
 }
 
+static NSDictionary *Film(NSDictionary *input, NSError **error);
+
 void ShatterOpenMotion(void) {
+  ShatterRegister(@"motion.film", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return Film(input,error);
+  });
   ShatterRegister(@"sound.render", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSString *out = input[@"out"];
     if (!ShatterPath(out)) return ShatterFail(error, @"usage", @"Give a new WAV path.");
@@ -228,27 +233,46 @@ static void Flight(CALayer *stage, CGImageRef picture, NSRect from, NSRect to, B
   NSRect card = editing ? from : to;
   NSRect source = editing ? SHFit(size,NSInsetRect(from,4,4)) : from;
   NSRect target = editing ? to : SHFit(size,NSInsetRect(to,4,4));
+  if (editing && !reduced) {
+    CALayer *mat = [CALayer layer];
+    mat.frame = target;
+    BOOL dark = [NSApp.effectiveAppearance.name containsString:@"Dark"];
+    mat.backgroundColor = [NSColor colorWithWhite:dark ? .039 : .969 alpha:1].CGColor;
+    [stage addSublayer:mat];
+    Track(mat,@"opacity",1,0,t,.10,.045);
+  }
+  CALayer *carrier = [CALayer layer];
+  carrier.frame = reduced && editing ? source : target;
+  [stage addSublayer:carrier];
   CALayer *back = [CALayer layer];
-  back.frame = card;
+  NSRect local = NSOffsetRect(card,-NSMinX(target),-NSMinY(target));
+  if (editing) {
+    CGFloat scale = reduced ? 1 : NSWidth(target)/NSWidth(source);
+    local = NSInsetRect(carrier.bounds,-scale*(NSWidth(card)-NSWidth(source))/2,-scale*(NSHeight(card)-NSHeight(source))/2);
+  }
+  back.frame = local;
   back.backgroundColor = [NSColor colorWithWhite:.045 alpha:1].CGColor;
   back.cornerRadius = 8;
   if (SHContrast()) { back.borderWidth = 1; back.borderColor = NSColor.whiteColor.CGColor; }
-  [stage addSublayer:back];
-  Track(back,@"opacity",editing, !editing,t,editing || reduced ? 0 : Snap+.09,Develop);
-  CALayer *tile = PictureLayer(target,picture);
-  [stage addSublayer:tile];
+  [carrier addSublayer:back];
+  Track(back,@"opacity",editing,!editing,t,editing || reduced ? 0 : Snap,Develop);
+  CALayer *tile = PictureLayer(carrier.bounds,picture);
+  if (!editing) {
+    tile.cornerRadius = MIN(5,MIN(NSWidth(target),NSHeight(target))*.05);
+    tile.masksToBounds = YES;
+  }
+  [carrier addSublayer:tile];
   if (reduced) {
-    tile.frame = editing ? source : target;
     Track(tile,@"opacity",editing,!editing,t,0,Develop);
     return;
   }
   double delay = editing ? 0 : Snap;
-  double scale = MIN(NSWidth(source)/NSWidth(target),NSHeight(source)/NSHeight(target));
-  Track(tile,@"transform.scale",scale,1,t,delay,Drop);
-  Track(tile,@"transform.translation.x",NSMidX(source)-NSMidX(target),0,t,delay,Across);
-  Track(tile,@"transform.translation.y",NSMidY(source)-NSMidY(target),0,t,delay,Drop);
+  Track(carrier,@"transform.scale.x",NSWidth(source)/NSWidth(target),1,t,delay,Drop);
+  Track(carrier,@"transform.scale.y",NSHeight(source)/NSHeight(target),1,t,delay,Drop);
+  Track(carrier,@"transform.translation.x",NSMidX(source)-NSMidX(target),0,t,delay,Across);
+  Track(carrier,@"transform.translation.y",NSMidY(source)-NSMidY(target),0,t,delay,Drop);
   if (editing) {
-    Track(tile,@"opacity",1,0,t,.125,Drop-.125);
+    Track(tile,@"opacity",1,0,t,.15,Drop-.15);
   } else {
     CALayer *shade = [CALayer layer];
     shade.frame = tile.bounds;
@@ -262,7 +286,8 @@ static void Flight(CALayer *stage, CGImageRef picture, NSRect from, NSRect to, B
     edge.borderColor = NSColor.blackColor.CGColor;
     edge.mask = PictureLayer(edge.bounds,picture);
     [stage addSublayer:edge];
-    Track(edge,@"transform.scale",1+4/MAX(32,MAX(NSWidth(source),NSHeight(source))),1,t,0,Snap*2);
+    Track(edge,@"transform.scale.x",1+4/MAX(32,NSWidth(source)),1,t,0,Snap*2);
+    Track(edge,@"transform.scale.y",1+4/MAX(32,NSHeight(source)),1,t,0,Snap*2);
     Track(edge,@"opacity",.7,0,t,Snap,Snap*2);
   }
 }
@@ -307,4 +332,254 @@ void SHFly(NSImage *image, NSRect start, NSRect end, BOOL editing, void (^arrive
     arrived();
     if (travel == panel) SHInterrupt();
   });
+}
+
+static CGContextRef Canvas(NSSize size) {
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(NULL,size.width,size.height,8,0,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(space);
+  return ctx;
+}
+
+static void DrawFlipped(CGContextRef c, CGFloat height, void (^draw)(void)) {
+  [NSGraphicsContext saveGraphicsState];
+  CGContextSaveGState(c);
+  CGContextTranslateCTM(c,0,height);
+  CGContextScaleCTM(c,1,-1);
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
+  @try { draw(); }
+  @finally {
+    CGContextRestoreGState(c);
+    [NSGraphicsContext restoreGraphicsState];
+  }
+}
+
+static id FilmPicture(NSSize size, void (^draw)(void)) {
+  CGContextRef c = Canvas(size);
+  if (!c) return nil;
+  DrawFlipped(c,size.height,draw);
+  id image = CFBridgingRelease(CGBitmapContextCreateImage(c));
+  CGContextRelease(c);
+  return image;
+}
+
+static Pose Tween(SHPose from, SHPose to, double t, BOOL reduced) {
+  Pose a = PoseFor(from,reduced), b = PoseFor(to,reduced);
+  double u = Response(t,PoseTime(from,to));
+  return (Pose){a.scale+(b.scale-a.scale)*u,a.opacity+(b.opacity-a.opacity)*u,a.y+(b.y-a.y)*u};
+}
+
+static void Place(CGContextRef c, id image, NSRect frame, Pose pose) {
+  CGRect box = NSInsetRect(frame,NSWidth(frame)*(1-pose.scale)*.5,NSHeight(frame)*(1-pose.scale)*.5);
+  CGContextSaveGState(c);
+  CGContextSetAlpha(c,pose.opacity);
+  CGContextDrawImage(c,NSOffsetRect(box,0,-pose.y),(__bridge CGImageRef)image);
+  CGContextRestoreGState(c);
+}
+
+static void DrawFlight(CGContextRef c, NSRect bounds, id picture, NSRect start, NSRect end, BOOL edit, BOOL reduced, double t) {
+  CALayer *stage = [CALayer layer];
+  stage.frame = bounds;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  Flight(stage,(__bridge CGImageRef)picture,start,end,edit,reduced,t);
+  [stage renderInContext:c];
+  [CATransaction commit];
+}
+
+static SHFrame SelectionScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced) {
+  NSRect rect = NSMakeRect(24,68,462,184);
+  NSRect source = NSMakeRect(rect.origin.x,NSHeight(bounds)-NSMaxY(rect),NSWidth(rect),NSHeight(rect));
+  NSRect target = Corner(bounds,SHToastSize(rect.size));
+  id desktop = FilmPicture(bounds.size,^{
+    [NSColor.whiteColor setFill];
+    NSRectFill(bounds);
+    [image drawInRect:SHFit(image.size,bounds) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+  });
+  if (!desktop) return nil;
+  id crop = CFBridgingRelease(CGImageCreateWithImageInRect((__bridge CGImageRef)desktop,rect));
+  NSImage *tile = [[NSImage alloc] initWithCGImage:(__bridge CGImageRef)crop size:rect.size];
+  id toast = FilmPicture(target.size,^{ SHDrawToast(tile,NO); });
+  SHSelection draw = SHFilmSelection((__bridge CGImageRef)desktop);
+  double start = [moment isEqual:@"drag"] ? .15 : [moment isEqual:@"release"] ? .45 : 0;
+  return ^(CGContextRef c, double seconds) {
+    double t = seconds+start;
+    CGContextDrawImage(c,bounds,(__bridge CGImageRef)desktop);
+    if (t < .45) {
+      double u = MIN(1,MAX(0,(t-.15)/.2));
+      NSRect selection = NSMakeRect(NSMinX(rect),NSMinY(rect),round(u*NSWidth(rect)),round(u*NSHeight(rect)));
+      NSPoint cursor = NSMakePoint(NSMaxX(selection),NSMaxY(selection));
+      DrawFlipped(c,NSHeight(bounds),^{
+        CGContextSetAlpha(c,Tween(SHFreeze,SHRest,t,reduced).opacity);
+        CGContextBeginTransparencyLayer(c,NULL);
+        draw(selection,cursor,t >= .15 && t < .35);
+        CGContextEndTransparencyLayer(c);
+      });
+    } else if (t-.45 < (reduced ? Develop : Snap+Drop)) {
+      DrawFlight(c,bounds,crop,source,target,NO,reduced,t-.45);
+    } else Place(c,toast,target,PoseFor(SHRest,reduced));
+  };
+}
+
+static SHFrame RecordScene(NSRect bounds, BOOL reduced) {
+  id starting = CFBridgingRelease(SHRecordPicture(@"starting"));
+  id recording = CFBridgingRelease(SHRecordPicture(@"recording"));
+  id paused = CFBridgingRelease(SHRecordPicture(@"paused"));
+  id stopped = CFBridgingRelease(SHRecordPicture(@"stopped"));
+  NSRect frame = NSMakeRect(NSMidX(bounds)-100,NSMidY(bounds)-22,200,44);
+  if (!starting || !recording || !paused || !stopped) return nil;
+  return ^(CGContextRef c, double t) {
+    id image = t < .2 ? starting : t < .45 ? recording : t < .65 ? paused : t < .85 ? recording : stopped;
+    Pose pose = t < .85 ? Tween(SHEnter,SHRest,t,reduced) : Tween(SHRest,SHExit,t-.85-StopHold,reduced);
+    Place(c,image,frame,pose);
+  };
+}
+
+static SHFrame PinScene(NSRect bounds, NSImage *image, BOOL reduced) {
+  NSRect frame = SHFit(image.size,NSInsetRect(bounds,74,40));
+  id pin = FilmPicture(frame.size,^{ SHDrawPin(image,(NSRect){NSZeroPoint,frame.size}); });
+  if (!pin) return nil;
+  return ^(CGContextRef c, double t) {
+    Pose pose = t < .2 ? Tween(SHEnter,SHRest,t,reduced) :
+                t < .45 ? Tween(SHRest,SHLift,t-.2,reduced) :
+                t < .825 ? Tween(SHLift,SHRest,t-.45,reduced) : Tween(SHRest,SHExit,t-.825,reduced);
+    double drag = reduced ? 0 : MIN(1,MAX(0,(t-.25)/.2))-.5;
+    pose.opacity *= 1-.5*Response(t-.625,PoseTime(SHRest,SHHidden));
+    Place(c,pin,NSOffsetRect(frame,60*drag,32*drag),pose);
+  };
+}
+
+static SHFrame ToastScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced) {
+  NSSize size = SHToastSize(image.size);
+  NSRect frame = Corner(bounds,size);
+  id card = FilmPicture(size,^{ SHDrawToast(image,NO); });
+  id hover = FilmPicture(size,^{ SHDrawToast(image,YES); });
+  id picture = (__bridge id)[image CGImageForProposedRect:NULL context:nil hints:nil];
+  if (!picture || !hover || !card) return nil;
+  NSRect editor = SHFit(image.size,NSInsetRect(bounds,48,34));
+  BOOL opening = [moment isEqual:@"edit"], settling = [moment isEqual:@"settle"];
+  return ^(CGContextRef c, double t) {
+    if (settling || opening) {
+      if (opening) {
+        CGFloat tone = [NSApp.effectiveAppearance.name containsString:@"Dark"] ? .039 : .969;
+        CGContextSetRGBFillColor(c,tone,tone,tone,1);
+        CGContextFillRect(c,bounds);
+        CGContextDrawImage(c,editor,(__bridge CGImageRef)picture);
+        DrawFlight(c,bounds,picture,frame,editor,YES,reduced,t);
+      } else if (t < (reduced ? Develop : Snap+Drop)) {
+        DrawFlight(c,bounds,picture,editor,frame,NO,reduced,t);
+      } else Place(c,card,frame,PoseFor(SHRest,reduced));
+    } else if ([moment isEqual:@"hover"]) {
+      Place(c,card,frame,PoseFor(SHRest,reduced));
+      Place(c,hover,frame,Tween(SHHidden,SHRest,t,reduced));
+    } else if ([moment isEqual:@"press"]) {
+      Place(c,card,frame,t < .125 ? Tween(SHRest,SHPressed,t,reduced) : Tween(SHPressed,SHRest,t-.125,reduced));
+    } else if ([moment isEqual:@"drag"]) {
+      Pose pose = t < .125 ? Tween(SHRest,SHPressed,t,reduced) : t < .375 ? Tween(SHPressed,SHDragged,t-.125,reduced) : Tween(SHDragged,SHExit,t-.375,reduced);
+      Place(c,card,frame,pose);
+      if (t >= .125 && t < .375 && !reduced) {
+        double u = (t-.125)/.25;
+        NSRect ghost = SHFit(image.size,NSInsetRect(frame,4,4));
+        Place(c,picture,NSOffsetRect(ghost,-160*u,90*u),(Pose){1,.85,0});
+      }
+    } else {
+      BOOL ignored = [moment isEqual:@"ignore"];
+      Place(c,ignored ? card : hover,frame,Tween(SHRest,SHExit,t-(ignored ? 4 : 0),reduced));
+    }
+  };
+}
+
+static void OnMain(void (^work)(void)) {
+  if (NSThread.isMainThread) work();
+  else dispatch_sync(dispatch_get_main_queue(),work);
+}
+
+static BOOL Strip(NSString *out, NSSize size, int count, int fps, SHFrame draw, NSError **error) {
+  int columns = ceil(sqrt(count*size.height/size.width));
+  int rows = (count+columns-1)/columns;
+  int w = MIN(384,floor(sqrt(18000000.*size.width/(size.height*rows*columns))));
+  int h = round(w*size.height/size.width);
+  NSSize total = NSMakeSize((w+2)*columns,(h+22)*rows);
+  CGContextRef sheet = Canvas(total);
+  if (!sheet) return ShatterFail(error,@"failed",@"Could not allocate the strip.");
+  CGContextSetRGBFillColor(sheet,.075,.075,.075,1);
+  CGContextFillRect(sheet,(NSRect){NSZeroPoint,total});
+  for (int i=0; i<count; i++) @autoreleasepool {
+    int x = (i%columns)*(w+2), y = (rows-1-i/columns)*(h+22);
+    CGContextRef frame = Canvas(size);
+    if (!frame) { CGContextRelease(sheet); return ShatterFail(error,@"failed",@"Could not allocate a film frame."); }
+    draw(frame,(double)i/fps);
+    CGImageRef image = CGBitmapContextCreateImage(frame);
+    CGContextRelease(frame);
+    CGContextSetInterpolationQuality(sheet,kCGInterpolationHigh);
+    CGContextDrawImage(sheet,NSMakeRect(x,y+22,w,h),image);
+    CGImageRelease(image);
+    DrawFlipped(sheet,total.height,^{
+      NSString *time = [NSString stringWithFormat:@"%03d   %7.2f ms",i,1000.*i/fps];
+      [time drawAtPoint:NSMakePoint(x+8,total.height-y-18) withAttributes:@{
+        NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName:NSColor.whiteColor}];
+    });
+  }
+  CGImageRef strip = CGBitmapContextCreateImage(sheet);
+  CGContextRelease(sheet);
+  NSData *png = ShatterEncodeImage(strip,UTTypePNG,nil);
+  CGImageRelease(strip);
+  return ShatterWriteImage(png,out,NSDataWritingWithoutOverwriting,error);
+}
+
+static NSDictionary *SpringInfo(double duration) {
+  double omega = Rate(duration);
+  return @{@"ms":@(duration*1000),@"mass":@1,@"stiffness":@(omega*omega),@"damping":@(2*omega)};
+}
+
+static NSDictionary *Film(NSDictionary *input, NSError **error) {
+  NSString *out = input[@"out"], *moment = input[@"moment"];
+  int fps = [input[@"fps"] intValue];
+  BOOL overlay = [input[@"ask"] isEqual:@"overlay.film"];
+  NSDictionary *lengths = overlay ?
+    @{@"capture":@.75,@"freeze":@.15,@"drag":@.3,@"release":@.3,@"pin":@1,@"record":@1.15} :
+    @{@"settle":@.3,@"hover":@.2,@"press":@.3,@"drag":@.55,@"edit":@.3,@"close":@.15,@"ignore":@4.15};
+  double seconds = [lengths[moment] doubleValue];
+  if (!ShatterPath(out) || (fps != 60 && fps != 120) || !seconds)
+    return ShatterFail(error,@"usage",@"Give a film moment, output and frame rate.");
+  if ([NSFileManager.defaultManager fileExistsAtPath:out]) return ShatterFail(error,@"conflict",@"Choose a new output path.");
+  int count = lround(fps*seconds);
+  BOOL record = [moment isEqual:@"record"], pin = [moment isEqual:@"pin"];
+  NSSize size = record ? NSMakeSize(320,144) : overlay && !pin ? NSMakeSize(768,512) : NSMakeSize(432,288);
+  NSRect bounds = {NSZeroPoint,size};
+  CIImage *source = ShatterReadImage(input[@"path"],@"usage",@"Choose a readable picture.",error);
+  if (!source) return nil;
+  if (CGRectIsEmpty(source.extent) || CGRectIsInfinite(source.extent) || CGRectGetWidth(source.extent)*CGRectGetHeight(source.extent) > 134217728)
+    return ShatterFail(error,@"refused",@"Choose a picture up to 128 megapixels.");
+  CGFloat scale = MIN(1.,1536/MAX(CGRectGetWidth(source.extent),CGRectGetHeight(source.extent)));
+  source = [source imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
+  id raster = CFBridgingRelease([[CIContext context] createCGImage:source fromRect:source.extent]);
+  if (!raster) return ShatterFail(error,@"failed",@"Could not read this picture.");
+  __block SHFrame scene;
+  __block BOOL reduced;
+  OnMain(^{
+    reduced = [input[@"reduce_motion"] isEqual:@YES] || SHReduceMotion();
+    NSImage *image = [[NSImage alloc] initWithCGImage:(__bridge CGImageRef)raster size:source.extent.size];
+    if (record) scene = RecordScene(bounds,reduced);
+    else if (pin) scene = PinScene(bounds,image,reduced);
+    else if (overlay) scene = SelectionScene(bounds,image,moment,reduced);
+    else scene = ToastScene(bounds,image,moment,reduced);
+  });
+  if (!scene) return ShatterFail(error,@"failed",@"Could not draw the requested controls.");
+  SHFrame draw = ^(CGContextRef c, double t) {
+    CGContextSetRGBFillColor(c,.89,.90,.91,1);
+    CGContextFillRect(c,bounds);
+    OnMain(^{ @autoreleasepool { scene(c,t); } });
+  };
+  if ([out.pathExtension isEqual:@"mp4"]) {
+    NSDictionary *options = @{@"out":out,@"fps":@(fps),@"duration":@(nextafter(seconds,0))};
+    if (!SHMovie(options,size,draw,error)) return nil;
+  } else if (!Strip(out,size,count,fps,draw,error)) return nil;
+  return @{@"changed":@YES,@"path":out,@"moment":moment,@"fps":@(fps),@"frames":@(count),@"duration":@(seconds),
+    @"reduce_motion":@(reduced),@"release_ms":@((reduced ? Develop : Snap+Drop)*1000),
+    @"curve":@"1 - (1 + t*sqrt(k/m))*exp(-t*sqrt(k/m))",
+    @"springs":@{@"x":SpringInfo(Across),@"y_scale":SpringInfo(Drop),@"enter":SpringInfo(PoseTime(SHEnter,SHRest)),
+                 @"press":SpringInfo(PoseTime(SHRest,SHPressed)),@"exit":SpringInfo(PoseTime(SHRest,SHExit))},
+    @"snap_ms":@(Snap*1000)};
 }

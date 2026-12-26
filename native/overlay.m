@@ -1246,3 +1246,17 @@ void ShatterOpenOverlay(void) {
     return End(NO);
   });
 }
+
+SHSelection SHFilmSelection(CGImageRef image) {
+  SHFrozen *f = [SHFrozen new];
+  f.image = (__bridge id)image;
+  f.pixels = [[NSBitmapImageRep alloc] initWithCGImage:image];
+  f.bounds = NSMakeRect(0,0,CGImageGetWidth(image),CGImageGetHeight(image));
+  f.scale = 1;
+  return ^(NSRect rect, NSPoint cursor, BOOL dragging) {
+    f.extent = rect;
+    f.selection = @{@"x":@(cursor.x), @"y":@(cursor.y), @"rect":Coordinates(rect), @"bounds":Coordinates(f.bounds),
+      @"tool":@"select", @"dragging":@(dragging), @"fixed":@(!NSIsEmptyRect(rect)), @"shape":@"rectangle"};
+    DrawSelection(f,f.bounds,NO);
+  };
+}

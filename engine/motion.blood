@@ -39,3 +39,22 @@ pub fn handoff_to_editor(session: str) needs { World } {
     }
     let _ = shatter.native.call("toast.edited", input)
 }
+
+pub fn film(request: str) -> str needs { World } {
+    let overlay = shatter.text(request, "ask") == "overlay.film"
+    let moments: Vec<str> = if overlay { ["capture", "freeze", "drag", "release", "pin", "record"] } else { ["settle", "hover", "press", "drag", "edit", "close", "ignore"] }
+    let moment = if shatter.field(request, "moment").is_null() { moments[0].clone() } else { shatter.text(request, "moment") }
+    if !moments.contains(moment) { return shatter.refuse("usage", "Choose a moment from ${std.text.join(moments, ", ")}.") }
+    let fps = if shatter.field(request, "fps").is_null() { 60 } else { shatter.field(request, "fps").as_u64() ?? 0 }
+    if fps != 60 && fps != 120 { return shatter.refuse("usage", "Choose 60 or 120 fps.") }
+    let reduced = shatter.field(request, "reduce_motion")
+    if !reduced.is_null() && !reduced.is_bool() { return shatter.refuse("usage", "Give reduce_motion as true or false.") }
+    let out = shatter.text(request, "out")
+    if !out.starts_with("/") || (!out.ends_with(".png") && !out.ends_with(".mp4")) { return shatter.refuse("usage", "Give a new .png or .mp4 output path.") }
+    if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output path.") }
+    let input = picture_request(request)
+    if !shatter.text(input, "error").is_empty() { return input }
+    if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
+    let frame = shatter.put_text(shatter.put(input, "fps", "$fps"), "moment", moment)
+    shatter.native.call("motion.film", frame)
+}

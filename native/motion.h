@@ -21,3 +21,11 @@ NSRect SHToastFrame(NSRect source, NSSize image);
 void SHFly(NSImage *image, NSRect start, NSRect end, BOOL editing, void (^arrived)(void));
 void SHInterrupt(void);
 void SHBeginToast(NSImage *image, NSRect source, NSString *session);
+
+typedef void (^SHFrame)(CGContextRef context, double seconds);
+typedef void (^SHSelection)(NSRect rect, NSPoint cursor, BOOL dragging);
+SHSelection SHFilmSelection(CGImageRef image);
+void SHDrawToast(NSImage *image, BOOL hover);
+void SHDrawPin(NSImage *image, NSRect bounds);
+CGImageRef SHRecordPicture(NSString *state) CF_RETURNS_RETAINED;
+NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, NSError **error);

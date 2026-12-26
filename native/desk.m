@@ -603,3 +603,10 @@ void ShatterOpenDesk(void) {
     return @{@"changed":@YES,@"path":path};
   });
 }
+
+void SHDrawToast(NSImage *image, BOOL hover) {
+  SHToastView *view = [[SHToastView alloc] initWithFrame:(NSRect){NSZeroPoint,SHToastSize(image.size)}];
+  view.image = image;
+  view.mirrorButtons = hover;
+  [view drawRect:view.bounds];
+}

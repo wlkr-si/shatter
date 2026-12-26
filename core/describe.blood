@@ -113,6 +113,8 @@ pub fn commands() -> Vec<Command> {
         entry("tray state", "tray.state", "Read the menu and its shortcuts", false),
         entry("tray shot FILE", "tray.shot", "Picture the menu offscreen", true),
         entry("tray press NAME [FILE] [--front]", "tray.press", "Run a menu action", true),
+        entry("overlay film FILE|ID --out PNG|MP4 [--moment capture|freeze|drag|release|pin|record] [--fps 60|120] [--reduce-motion]", "overlay.film", "Draw every frame of a capture, pin or recording control offscreen", true),
+        entry("toast film FILE|ID --out PNG|MP4 [--moment settle|hover|press|drag|edit|close|ignore] [--fps 60|120] [--reduce-motion]", "toast.film", "Draw the preview or its handoff to the editor offscreen", true),
         entry("toast show FILE|ID [--out PNG] [--hover] [--front]", "toast.show", "Prepare, picture or display a draggable preview", true),
         entry("toast state", "toast.state", "Read the capture preview and its buttons", false),
         entry("toast shot PNG [--hover]", "toast.shot", "Picture the current capture preview", true),

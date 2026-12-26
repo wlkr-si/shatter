@@ -199,11 +199,12 @@ priv fn finish_still(record: str, request: str, front: bool = false) -> str need
     let copy = shatter.field(policy, "copy").as_bool() ?? defaults
     let result = record.clone()
     if !copy && !save && out.is_empty() { return shatter.put(result, "copied", "false") }
+    let revision = source_revision(id)
     let rendered = outgoing(id, "{}")
     if !shatter.text(rendered, "error").is_empty() { return rendered }
     let visible = shatter.field(rendered, "path").encode()
     if !out.is_empty() || save {
-        let written = try { save_still(id, out, visible, mut result)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        let written = try { save_still(id, out, visible, revision, mut result)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if !shatter.text(written, "error").is_empty() { return shatter.put(written, "save_failed", "true") }
     }
     if copy {
@@ -221,13 +222,13 @@ priv fn finish_still(record: str, request: str, front: bool = false) -> str need
     shatter.put(result, "copied", "$copy")
 }
 
-priv fn save_still(id: str, destination: str, visible: str, mut result: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn save_still(id: str, destination: str, visible: str, revision: SourceRevision, mut result: str) -> str needs { World } fails { std.sys.IoError } {
     let out = if destination.is_empty() {
         let folder = capture_folder()
         if guarded_save(folder) { return save_refusal() }
         capture_destination(folder, id)?
     } else { destination.clone() }
-    let export = shatter.native.call("image.convert", "{\"path\":$visible,\"out\":${shatter.quote(out)},\"exclusive\":true}")
+    let export = write_picture("image.convert", "{\"path\":$visible,\"out\":${shatter.quote(out)},\"exclusive\":true}", [revision.clone()])?
     if !shatter.text(export, "error").is_empty() { return export }
     if out.starts_with("${home()}/run/outbox/transfer-") {
         result = shatter.put_text(result, "out", out)
@@ -241,7 +242,8 @@ priv fn save_still(id: str, destination: str, visible: str, mut result: str) -> 
 }
 
 pub fn capture_still(request: str, front: bool = false) -> str needs { World } {
-    capture_client(request, front, { => false })
+    let input = visible_request(request) catch { HeldBack { reply } => return reply }
+    capture_client(input, front, { => false })
 }
 
 priv fn capture_client(request: str, front: bool, disconnected: || -> bool) -> str needs { World } {
@@ -289,6 +291,8 @@ priv fn capture_frame(input: str, previous: str, front: bool = false) -> str nee
     let kind = shatter.text(input, "kind")
     let from = shatter.text(input, "from")
     let is_area = kind == "region"
+    let source_read = source_revision(from)
+    let sources: Vec<SourceRevision> = if source_read.id.is_empty() { [] } else { [source_read] }
     let path = "${home()}/run/outbox/transfer-still-${std.sys.Clock.now()}.png"
     let frame = take_picture(input, path)
     if !shatter.text(frame, "error").is_empty() { return frame }
@@ -306,7 +310,7 @@ priv fn capture_frame(input: str, previous: str, front: bool = false) -> str nee
     }
     let source = if !from.is_empty() { "file-region" } else if is_area { "region" } else { kind.clone() }
     let meta = shatter.put_text(shatter.put_text(frame, "source", source), "name", "$source.png")
-    let record = ingest_target(path, meta, target)
+    let record = ingest_target(path, meta, target, sources)
     if !shatter.text(record, "error").is_empty() { return record }
     if is_area {
         let rect = std.json.encode(shatter.field(input, "rect"))

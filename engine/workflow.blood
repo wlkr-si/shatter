@@ -285,8 +285,10 @@ pub fn file_task(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
     let dry = shatter.flag(request, "dry")
     let path = shatter.text(request, "path")
+    let revision = source_revision(if path.is_empty() { shatter.text(request, "id") } else { path })
+    let sources: Vec<SourceRevision> = if revision.id.is_empty() || dry { [] } else { [revision.clone()] }
     if path.is_empty() {
-        let meta = capture(shatter.text(request, "id"))
+        let meta = capture(if revision.id.is_empty() { shatter.text(request, "id") } else { revision.id })
         if !shatter.text(meta, "error").is_empty() { return meta }
         let id = shatter.text(meta, "id")
         if !dry && (op == "copy.path" || op == "copy.folder") { let _ = finish_copy(id, "", false) }
@@ -302,11 +304,24 @@ pub fn file_task(request: str) -> str needs { World } {
     if !path.starts_with("/") || !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "Give an existing absolute file path.") }
     if op == "copy.path" || op == "copy.folder" {
         let value = if op == "copy.folder" { std.path.parent(path) ?? "/" } else { path.clone() }
-        let board = shatter.quote(shatter.text(request, "pasteboard"))
-        let receipt = answer("{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(value)},\"pasteboard\":$board,\"dry\":$dry}")
+        let input = "{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(value)},\"dry\":$dry}"
+        let board = shatter.field(request, "pasteboard")
+        if !board.is_null() { input = shatter.put(input, "pasteboard", board.encode()) }
+        let receipt = try {
+            if sources.is_empty() { picture(input) } else {
+                let lock = state_lock()?
+                defer { std.sys.Fs.close(move lock) ?? () }
+                let issue = check_sources(sources)
+                if !issue.is_empty() { return issue }
+                picture(input)
+            }
+        } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        if !shatter.text(receipt, "error").is_empty() { return receipt }
         return shatter.put_text(receipt, "path", value)
     }
     if dry { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)}}" }
+    let issue = finish_read(sources)
+    if !issue.is_empty() { return issue }
     if op == "print" {
         if !shatter.flag(request, "yes") { return shatter.refuse("refused", "Use --yes to send the file to the default printer.") }
         return process_file("/usr/bin/lp", [path], 10)

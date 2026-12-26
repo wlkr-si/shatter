@@ -178,6 +178,12 @@ pub fn video(input: str, client: i32) -> str needs { World } {
     let issue = media_options(input, options)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let request = shatter.put(input, "client", "$client")
+    let path = shatter.text(request, "path")
+    let source = source_revision(path)
+    if !source.id.is_empty() && !shatter.flag(request, "dry") && op != "video.info" && shatter.video_path(path) &&
+        path.ends_with("/original.${output_extension(path)}") && has_edit("${home()}/captures/${source.id}") {
+        return shatter.refuse("conflict", "Capture ${source.id} changed. Start again with the current picture.")
+    }
     if op != "video.sample" && shatter.text(request, "path").is_empty() { return shatter.refuse("usage", "Give a video path.") }
     if op != "video.info" {
         let out = shatter.text(request, "out")
@@ -206,7 +212,8 @@ pub fn video(input: str, client: i32) -> str needs { World } {
             }
             if std.text.lower(out).ends_with(".gif") {
                 if !std.text.lower(shatter.text(request, "path")).ends_with(".gif") { return shatter.refuse("usage", "For movie input use video gif to create a GIF.") }
-                return shatter.native.call(op, shatter.put_text(request, "format", "gif"))
+                let args = shatter.put_text(request, "format", "gif")
+                return try { write_picture(op, args, [source.clone()])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
             }
         }
         if shatter.flag(request, "dry") && op != "video.webp" && op != "video.apng" {
@@ -217,6 +224,9 @@ pub fn video(input: str, client: i32) -> str needs { World } {
             return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(out)}}"
         }
         if op == "video.sample" || op == "video.trim" { return video_file(op, request, client) }
+    }
+    if op == "video.gif" || op == "video.webp" || op == "video.apng" {
+        return try { write_picture(op, request, [source])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
     }
     shatter.native.call(op, request)
 }

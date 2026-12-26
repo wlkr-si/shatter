@@ -22,6 +22,19 @@ pub fn answer(input: str) -> str needs { World } {
     answer_client(input, -1, { => false })
 }
 
+priv fn request_read(input: str, mut sources: Vec<SourceRevision>) -> str needs { World } {
+    let action = shatter.text(input, "ask")
+    if shatter.flag(input, "dry") { return input.clone() }
+    match action {
+        "image.info" | "file.metadata" | "file.metadata.links" | "file.hash" | "color.convert" | "video.info" | "video.keyframes" | "import" => {}
+        _ => return input.clone(),
+    }
+    let request = input.clone()
+    let id = shatter.text(request, "id")
+    if !id.is_empty() { request = shatter.put_text(request, "id", track_read(id, mut sources)) }
+    shatter.map_paths("", shatter.parse_json(request), false) { path, _ => track_read(path, mut sources) }.encode()
+}
+
 pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str needs { World } {
     if (input.contains("/") || input.contains("\\u002f") || input.contains("\\u002F")) && scroll_private(std.json.Value.parse(input) ?? .Null) {
         return shatter.refuse("refused", "Scroll frames are private. Use scroll retry to save the joined picture.")
@@ -33,12 +46,14 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         if share_problem(source) { return source }
         source
     } else { "{}" }
-    let request = visible_request(input, client) catch { HeldBack { reply } => return reply }
+    let sources: Vec<SourceRevision> = []
+    let tracked = request_read(input, mut sources)
+    let request = visible_request(tracked, client) catch { HeldBack { reply } => return reply }
     let name = shatter.text(request, "ask")
     if (name == "backup.restore" || name == "uploader.restore" || name == "restore" || name == "trash.empty" || name == "history.remove" || name == "keep.apply") && pending_restore() {
         return shatter.refuse("refused", "$name is paused because Shatter could not read or finish the interrupted restore. Run shatter backup recover --dry-run.")
     }
-    match name {
+    let reply = match name {
         "backup.recover" => recovery_request(request),
         "pin.open" | "pin.list" | "pin.set" | "pin.shot" | "pin.copy" | "pin.close" => pin(request),
         "codes.read" | "codes.make" => codes(request),
@@ -96,7 +111,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         _ if name.starts_with("workflow.") => workflow(request, false, client),
         "copy.path" | "copy.folder" | "open" | "reveal" | "print" => file_task(request),
         "name.preview" | "save" => file_action(request),
-        "import" => ingest(shatter.text(request, "path"), request),
+        "import" => ingest(shatter.text(request, "path"), request, sources),
         "keep.apply" => keep_request(request),
         "trash" => trash_list(request),
         "trash.empty" => empty_trash(request),
@@ -128,6 +143,9 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         }
         _ => shatter.refuse("usage", "Give a known ask. Run shatter describe."),
     }
+    if name == "import" { return reply }
+    let issue = finish_read(sources)
+    if issue.is_empty() { reply } else { issue }
 }
 
 pub fn quit_reason() -> str needs { World } {

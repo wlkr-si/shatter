@@ -452,6 +452,8 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         return write_picture(op, req, [source_revision(path)])?
     }
     if op == "file.metadata.links" || op == "file.metadata.open" {
+        let revisions: Vec<SourceRevision> = []
+        if op == "file.metadata.open" { let _ = track_read(path, mut revisions) }
         let result = shatter.native.call("file.metadata.links", req)
         if op == "file.metadata.links" || !shatter.text(result, "code").is_empty() { return result }
         let url = shatter.text(req, "url")
@@ -463,6 +465,13 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         if shatter.text(checked, "url") != url { return shatter.refuse("refused", "The address changed. Read the links again.") }
         if shatter.flag(req, "dry") { return "{\"changed\":false,\"dry\":true}" }
         if dev() { return shatter.refuse("refused", "Open the link with the installed Shatter app.") }
+        if !revisions.is_empty() {
+            let lock = state_lock()?
+            defer { std.sys.Fs.close(move lock) ?? () }
+            let issue = check_sources(revisions)
+            if !issue.is_empty() { return issue }
+            return shatter.native.call("link.open", shatter.put_text("{}", "url", url))
+        }
         return shatter.native.call("link.open", shatter.put_text("{}", "url", url))
     }
     if op == "file.metadata" {
@@ -870,6 +879,8 @@ priv fn copy_colour(req: str) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(req,"dry")
     let board = shatter.field(req,"pasteboard")
     if !board.is_null() && shatter.text(req,"pasteboard").trim().is_empty() { return shatter.refuse("usage","Give a private pasteboard name or omit it.") }
+    let revisions: Vec<SourceRevision> = []
+    let _ = track_read(shatter.text(req, "path"), mut revisions)
     let sample = if !shatter.field(req,"path").is_null() {
         run_tool("color.convert", req, { => false })?
     } else {
@@ -887,7 +898,13 @@ priv fn copy_colour(req: str) -> str needs { World } fails { std.sys.IoError } {
     if hex.is_empty() { return shatter.refuse("failed","The sample returned no color.") }
     let input = "{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(hex)},\"dry\":$dry}"
     if !board.is_null() { input = shatter.put(input,"pasteboard",board.encode()) }
-    let result = picture(input)
+    let result = if dry || revisions.is_empty() { picture(input) } else {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let issue = check_sources(revisions)
+        if !issue.is_empty() { return issue }
+        picture(input)
+    }
     if !shatter.text(result,"error").is_empty() { return result }
     shatter.put_text(result, "hex", hex)
 }

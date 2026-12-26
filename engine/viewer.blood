@@ -55,17 +55,23 @@ pub fn viewer_plan(request: str, picked: bool) -> str needs { World } {
 }
 
 pub fn viewer_file(request: str) -> str needs { World } {
-    let input = picture_request(request)
+    let id = word_capture(request)
+    let sources: Vec<SourceRevision> = if id.is_empty() { [] } else { [source_revision(id)] }
+    let input = picture_request(if id.is_empty() { request.clone() } else { shatter.put_text(request, "id", id) })
     if !shatter.text(input, "code").is_empty() { return input }
     let path = shatter.text(input, "path")
     let check = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
     if !shatter.text(check, "code").is_empty() { return check }
     let out = shatter.text(request, "out")
-    if shatter.field(request, "out").is_null() { return check }
+    if shatter.field(request, "out").is_null() {
+        let issue = finish_read(sources)
+        return if issue.is_empty() { check } else { issue }
+    }
     let problem = png_destination(out)
     if !problem.is_empty() { return problem }
     if shatter.flag(request, "dry") { return shatter.put(shatter.put(check, "dry", "true"), "changed", "false") }
-    let written = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"max\":1280,\"format\":\"png\",\"exclusive\":true}")
+    let args = "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"max\":1280,\"format\":\"png\",\"exclusive\":true}"
+    let written = try { write_picture("image.thumb", args, sources)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
     if !shatter.text(written, "code").is_empty() { return written }
     shatter.put_text(shatter.put(check, "changed", "true"), "out", out)
 }

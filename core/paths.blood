@@ -1,0 +1,20 @@
+namespace shatter
+
+pub fn guarded_path(path: str) -> bool {
+    let lower = std.text.lower(std.path.normalize(path))
+    let at = if lower.starts_with("/system/volumes/data/") { lower[20..].clone() } else { lower }
+    if at == "/volumes" || at.starts_with("/volumes/") { return true }
+    if !at.starts_with("/users/") { return false }
+    let parts = at.split("/")
+    match parts.get(3) ?? "" {
+        "desktop" | "documents" | "downloads" | "library" | "movies" | "music" | "pictures" | ".trash" => true,
+        _ => false,
+    }
+}
+
+pub fn input_key(key: str) -> bool {
+    match key {
+        "path" | "from" | "file" | "input_path" | "value_path" | "paths" | "files" | "images" | "inputs" | "left" | "right" | "background" => true,
+        _ => false,
+    }
+}

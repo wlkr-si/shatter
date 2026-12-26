@@ -1,0 +1,16 @@
+namespace shatter.engine
+
+pub fn sweep_transfers() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let root = "${home()}/run"
+    for name in ["inbox", "outbox"] {
+        let folder = "$root/$name"
+        if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 448)? }
+        if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder } }
+        for item in std.sys.Fs.list(folder)? {
+            if item.name.starts_with("transfer-") { std.sys.Fs.remove_tree("$folder/${item.name}")? }
+        }
+    }
+    for item in std.sys.Fs.list(root)? {
+        if item.name.starts_with("import-") && shatter.capture_id(item.name[7..]) { std.sys.Fs.remove_tree("$root/${item.name}")? }
+    }
+}

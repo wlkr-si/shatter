@@ -16,3 +16,9 @@ Use `capture(id)` in the engine to resolve an ID or latest into a JSON record. F
 The signed app includes the Rune window by default. For resident work alone use `SHATTER_WINDOW=0 tools/dev up`. A full build calls `app/bundle`, which acquires a build slot itself.
 
 Read a setting with `setting_value("save_folder").as_str() ?? ""` in the engine. The schema accepts string, boolean, integer, number, array and object. `settings.list` returns settings, `settings.set` takes key and value, and `settings.apply` takes an object named values.
+
+## Files picked by the caller
+
+Send file arguments through `ask(request)` in `cli/main.blood`. It calls `staged_ask(request, patience_ns)` in `cli/stage.blood`. Give inputs absolute paths in `path`, `from`, `file`, `input_path`, `value_path`, `paths`, `files`, `images`, `inputs`, `left`, `right` or `background`, and give one destination as `out`. The helper also visits image paths in mark, marks, edit, layers and effects. Extend `input_key` in `core/paths.blood` for new file fields. Leave IDs and latest alone.
+
+For a guarded folder the command clones the selected input to a private directory in run/inbox, retaining the basename. Write outputs to the supplied out and return only when done. The command publishes from run/outbox without overwriting an existing file, and replaces temporary names in the reply. Persistent assets must be copied into the capture folder before replying. The next launch sweeps abandoned transfers and unfinished imports.

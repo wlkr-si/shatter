@@ -1,0 +1,99 @@
+namespace shatter.cli
+
+priv struct Transfer {
+    inbox: str
+    outbox: str
+    inputs: Vec<str> = []
+    originals: Vec<str> = []
+    target: str = ""
+    output: str = ""
+    replace: bool
+}
+
+priv fn stage_path(mut transfer: Transfer, value: str, output: bool) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    if value.is_empty() || value == "latest" || shatter.capture_id(value) { return value.clone() }
+    let path = absolute(value)
+    let resolved = std.sys.Fs.resolve(path)?
+    if !shatter.guarded_path(path) && !shatter.guarded_path(resolved) { return value.clone() }
+    let parts = path.split("/")
+    let base = parts[parts.len() - 1]
+    if base.is_empty() || base == "." || base == ".." { fail std.sys.IoError { kind: .Invalid, path } }
+    if output {
+        if !transfer.target.is_empty() { fail std.sys.IoError { kind: .Invalid, path } }
+        if std.sys.Fs.exists(path)? && !transfer.replace { fail std.sys.IoError { kind: .Exists, path } }
+        let parent = std.path.parent(path) ?? ""
+        if !std.sys.Fs.exists(parent)? { fail std.sys.IoError { kind: .NotFound, path: parent } }
+        std.sys.Fs.create_dir_mode(transfer.outbox, 448)?
+        transfer.output = "${transfer.outbox}/$base"
+        transfer.target = path
+        return transfer.output.clone()
+    }
+    if transfer.inputs.is_empty() { std.sys.Fs.create_dir_mode(transfer.inbox, 448)? }
+    let folder = "${transfer.inbox}/${transfer.inputs.len()}"
+    std.sys.Fs.create_dir_mode(folder, 448)?
+    let staged = "$folder/$base"
+    let _ = std.sys.Fs.copy_file_with(resolved, staged, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    transfer.inputs.push(staged.clone())
+    transfer.originals.push(path)
+    staged
+}
+
+priv fn stage_value(mut transfer: Transfer, key: str, value: std.json.Value) -> std.json.Value needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    if value is .Str { value: path } {
+        if key == "out" || shatter.input_key(key) {
+            return .Str { value: stage_path(mut transfer, path, key == "out")? }
+        }
+    }
+    if value is .Object { keys, values } {
+        let next = std.json.object()
+        for i in 0..keys.len() {
+            let k = keys[i]
+            if k == "out" || shatter.input_key(k) || k == "mark" || k == "marks" || k == "edit" || k == "effects" || k == "layers" {
+                next.push(k, stage_value(mut transfer, k, values[i])?)
+            } else { next.push(k, values[i]) }
+        }
+        return next.finish()
+    }
+    if value is .List { items } {
+        let list: Vec<std.json.Value> = []
+        for i in 0..items.len() { list.push(stage_value(mut transfer, key, items[i])?) }
+        return std.json.Value.parse(std.json.encode(list)) ?? .Null
+    }
+    value.clone()
+}
+
+priv fn exchange(request: str, patience: u64) -> str needs { World } fails { std.sys.IoError } {
+    let tag = "transfer-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    let root = "${home()}/run"
+    let inbound = "$root/inbox/$tag"
+    let outbound = "$root/outbox/$tag"
+    let op = shatter.text(request, "ask")
+    let replace = (op == "shot" || op == "window.shot") && shatter.flag(request, "replace")
+    let transfer = Transfer { inbox: inbound.clone(), outbox: outbound.clone(), replace }
+    defer {
+        if std.sys.Fs.exists(inbound) ?? false { std.sys.Fs.remove_tree(inbound) ?? () }
+        if std.sys.Fs.exists(outbound) ?? false { std.sys.Fs.remove_tree(outbound) ?? () }
+    }
+    let parsed = std.json.Value.parse(request) ?? .Null
+    let prepared = stage_value(mut transfer, "", parsed)?.encode()
+    if op == "record.start" && !transfer.target.is_empty() {
+        return shatter.refuse("refused", "Record into Shatter history, then export the finished file to this folder.")
+    }
+    let reply = talk(door(), prepared, patience)
+    if !transfer.target.is_empty() {
+        if !shatter.flag(request, "dry") && shatter.text(reply, "error").is_empty() {
+            let overwrite: std.sys.CopyOverwrite = if replace { .Replace } else { .FailIfExists }
+            let _ = std.sys.Fs.copy_file_with(transfer.output, transfer.target, std.sys.CopyOptions { overwrite })?
+        }
+        reply = reply.replace(shatter.quote(transfer.output), shatter.quote(transfer.target))
+    }
+    for i in 0..transfer.inputs.len() {
+        reply = reply.replace(shatter.quote(transfer.inputs[i]), shatter.quote(transfer.originals[i]))
+    }
+    reply
+}
+
+pub fn staged_ask(request: str, patience: u64) -> str needs { World } {
+    if !(std.sys.Fs.exists(door()) ?? false) { return shatter.refuse("not-running", "Start Shatter with shatter up.") }
+    try { exchange(request, patience)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
+}

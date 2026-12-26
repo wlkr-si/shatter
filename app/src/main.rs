@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod capture;
 mod editor;
 mod icons;
 mod library;
@@ -32,6 +33,8 @@ struct Window {
     worker: Option<(AppHandle<Window>, mpsc::Sender<Job>)>,
     editor_watch: Option<mpsc::Sender<Option<(String, u64)>>>,
     pending: usize,
+    capture_menu: bool,
+    focused: bool,
 }
 
 impl Window {
@@ -64,6 +67,8 @@ impl Window {
             worker,
             editor_watch,
             pending: 0,
+            capture_menu: false,
+            focused: false,
         }
     }
 
@@ -98,6 +103,7 @@ impl Window {
         if let Some(watch) = &self.editor_watch {
             let _ = watch.send(None);
         }
+        self.capture_menu = false;
         self.page = page;
         self.notice.clear();
         self.error = false;
@@ -118,6 +124,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('w') => tx.close_window(),
         Key::Command('f') if s.page == "Library" => tx.focus("search", true),
         Key::Command('r') => s.go(s.page),
+        Key::Escape if s.capture_menu => s.capture_menu = false,
         Key::Escape if !s.notice.is_empty() => s.notice.clear(),
         _ if s.page == "Library" => return library::key(s, e, tx),
         _ if s.page == "Editor" => return editor::key(s, e, tx),
@@ -159,12 +166,16 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .pr(24.)
         .justify_between()
         .child(tabs)
-        .child(if s.pending > 0 { label("Working…", k.soft, 12., 400.).role("status").key("working") } else { rune::el() });
+        .child(capture::button_bar(s, k));
     let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(bar).on_window_focus(|s: &mut Window, on, _| {
+        s.focused = on;
         if on && s.page == "Library" {
             s.search()
         }
     });
+    if s.capture_menu {
+        root = root.child(capture::choices(k))
+    }
     if !s.notice.is_empty() {
         root = root.child(
             row()
@@ -186,8 +197,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     }
     root.child(match s.page {
         "Library" => library::view(s, k, cx.window_width()),
-        "Editor" => editor::view(s, k, cx.window_width(), cx.window_height()),
-        "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
+        "Editor" => editor::view(s, k, cx.window_width(), cx.window_height() - if s.capture_menu { 44. } else { 0. }),
+        "Settings" => settings::view(s, k, cx.window_width(), cx.window_height() - if s.capture_menu { 44. } else { 0. }),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
         _ => workflows::view(s, k, cx.window_width()),
     })

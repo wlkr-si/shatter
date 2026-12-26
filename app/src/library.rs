@@ -205,7 +205,7 @@ impl Window {
                     .map(|meta| {
                         let dir = root.join(field(&meta, "id"));
                         let render = dir.join("render.png");
-                        let edited = render.is_file();
+                        let edited = dir.join("edit.json").is_file() && render.is_file();
                         let path = if edited { render } else { dir.join("thumb.jpg") };
                         let duration = if meta["kind"] == "video" {
                             let seconds = ask(json!({"ask":"video.info","path":meta["original"]}))

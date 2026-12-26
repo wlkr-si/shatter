@@ -778,7 +778,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .press_motion(motion::PRESS, motion::PRESS)
         .inert()
         .a11y_hidden();
-    if let Some(cache) = &s.cache {
+    if current && let Some(cache) = &s.cache {
         face = face.pixels_fit(s.library.thumbnail(cache, item).pixels(), SurfaceFit::Fit);
     }
     let tile = tile.child(face);
@@ -926,13 +926,14 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         && let Some(pos) = l.position()
     {
         let it = &l.items[l.visible[pos]];
+        let title = if it.current() { name(&it.meta) } else { it.id() };
         return col()
             .key("large-preview")
             .w_full()
             .grow(1.)
             .px(24.)
             .pb(20.)
-            .child(row().w_full().justify_between().center_y().child(k.label(name(&it.meta), k.ink, 14., 500.).min_w(0.).truncate()).child(glyph(
+            .child(row().w_full().justify_between().center_y().child(k.label(title, k.ink, 14., 500.).min_w(0.).truncate()).child(glyph(
                 k,
                 "close-preview",
                 "Close preview",

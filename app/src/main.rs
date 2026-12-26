@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod editor;
 mod icons;
 mod library;
 mod line;
@@ -19,6 +20,7 @@ struct Window {
     page: &'static str,
     notice: String,
     library: library::Library,
+    editor: editor::Editor,
     cache: Option<ImageCache>,
     worker: Option<(AppHandle<Window>, mpsc::Sender<Job>)>,
     pending: usize,
@@ -37,7 +39,15 @@ impl Window {
             });
             Some((handle, send))
         };
-        Self { page: "Library", notice: String::new(), library: library::Library::new(), cache: None, worker, pending: 0 }
+        Self {
+            editor: editor::Editor::default(),
+            page: "Library",
+            notice: String::new(),
+            library: library::Library::new(),
+            cache: None,
+            worker,
+            pending: 0,
+        }
     }
 
     fn run<T: Send + 'static>(&mut self, work: impl FnOnce() -> Reply<T> + Send + 'static, then: impl FnOnce(&mut Self, T) + Send + 'static) {
@@ -63,6 +73,9 @@ impl Window {
 
     fn go(&mut self, page: &'static str) {
         self.page = page;
+        if page == "Editor" {
+            self.open_editor();
+        }
         self.notice.clear();
         if page == "Library" {
             self.search();
@@ -77,6 +90,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('f') if s.page == "Library" => tx.focus("search", true),
         Key::Command('r') => s.go(s.page),
         Key::Escape if !s.notice.is_empty() => s.notice.clear(),
+        _ if s.page == "Editor" => return editor::key(s, e, tx),
         _ => return false,
     }
     true
@@ -135,6 +149,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     }
     root.child(match s.page {
         "Library" => library::view(s, k, cx.window_width()),
+        "Editor" => editor::view(s, k, cx.window_width(), cx.window_height()),
         _ => col().w_full().grow(1.).center().child(label(s.page, k.ink, 20., 600.)),
     })
 }

@@ -1,0 +1,326 @@
+mod canvas;
+mod geometry;
+mod inspector;
+use super::*;
+use geometry::*;
+use icons::*;
+use line::{ask, field, rows};
+use rune::{Icon, Image};
+use ui::{control, glyph};
+
+const TOOLS: [(&str, &str, char, &Icon); 21] = [
+    ("select", "Select", 'v', &MOUSEPOINTER2),
+    ("hand", "Pan", 'h', &HAND),
+    ("arrow", "Arrow", 'a', &ARROWUPRIGHT),
+    ("line", "Line", 'l', &MINUS),
+    ("rect", "Rectangle", 'r', &SQUARE),
+    ("ellipse", "Ellipse", 'o', &CIRCLE),
+    ("pen", "Pen", 'p', &PENLINE),
+    ("marker", "Highlighter", 'm', &HIGHLIGHTER),
+    ("text", "Text", 't', &TYPE),
+    ("callout", "Callout", 'q', &MESSAGESQUARE),
+    ("step", "Step", 's', &LISTORDERED),
+    ("cursor", "Cursor", 'k', &MOUSEPOINTER),
+    ("redact", "Redact", 'x', &RECTANGLEHORIZONTAL),
+    ("pixelate", "Pixelate", 'i', &GRID2X2),
+    ("blur", "Blur", 'b', &DROPLET),
+    ("spotlight", "Spotlight", 'f', &FOCUS),
+    ("magnify", "Magnify", 'g', &ZOOMIN),
+    ("erase", "Erase", 'e', &ERASER),
+    ("image", "Image", 'j', &IMAGE),
+    ("crop", "Crop", 'c', &CROP),
+    ("words", "Words", 'w', &SCANTEXT),
+];
+
+struct Field {
+    key: &'static str,
+    edit: TextEdit,
+    draft: Option<Value>,
+}
+
+pub struct Editor {
+    id: String,
+    name: String,
+    doc: Value,
+    image: Option<Image>,
+    size: Point,
+    selected: String,
+    tool: &'static str,
+    color: String,
+    width: f32,
+    zoom: f32,
+    pan: Point,
+    drag: Option<canvas::Gesture>,
+    input: Option<Field>,
+    words: Vec<Value>,
+    picked: Vec<usize>,
+    undo: bool,
+    redo: bool,
+}
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            doc: Value::Null,
+            image: None,
+            size: [1., 1.],
+            selected: String::new(),
+            tool: "select",
+            color: "#FF3B30".into(),
+            width: 4.,
+            zoom: 1.,
+            pan: [0., 0.],
+            drag: None,
+            input: None,
+            words: vec![],
+            picked: vec![],
+            undo: false,
+            redo: false,
+        }
+    }
+}
+impl Editor {
+    fn marks(&self) -> &[Value] {
+        self.doc["marks"].as_array().map_or(&[], Vec::as_slice)
+    }
+    fn current(&self) -> Option<&Value> {
+        self.marks().iter().find(|v| field(v, "id") == self.selected)
+    }
+    fn select(&mut self, id: &str) {
+        self.tool = "select";
+        self.input = None;
+        self.selected = id.into();
+        self.picked.clear()
+    }
+    fn edit_field(&mut self, key: &'static str, draft: Option<Value>, text: &str, tx: &mut Tx) {
+        self.input = Some(Field { key, draft, edit: TextEdit::new(text.to_owned()) });
+        tx.focus_when_shown(format!("edit-{key}"), false)
+    }
+    fn zoom(&mut self, factor: f32) {
+        self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.25, 8.) };
+        if self.zoom <= 1. {
+            self.pan = [0., 0.]
+        }
+    }
+    fn selection(&self) -> String {
+        self.picked.iter().filter_map(|i| self.words.get(*i)).map(|v| field(v, "text")).collect::<Vec<_>>().join(" ")
+    }
+}
+
+impl Window {
+    pub fn open_editor(&mut self) {
+        let id = self.library.selected.as_ref().map_or("latest", |v| field(v, "id")).to_owned();
+        self.editor = Editor::default();
+        self.run(
+            move || ask(json!({"ask":"history.show","id":id})),
+            |s, meta| {
+                if s.page != "Editor" {
+                    return;
+                }
+                s.editor.name = field(&meta, "name").into();
+                s.editor.id = field(&meta, "id").into();
+                s.editor.width = (n(&meta, "w").min(n(&meta, "h")) / 200.).round().max(2.);
+                s.library.selected = Some(meta);
+                s.edit(json!({"ask":"edit.show"}))
+            },
+        );
+    }
+
+    fn edit(&mut self, mut action: Value) {
+        if self.editor.id.is_empty() {
+            return;
+        }
+        let id = self.editor.id.clone();
+        action["id"] = json!(id);
+        let add = action["ask"] == "edit.add";
+        let crop = action["ask"] == "edit.crop";
+        self.run(
+            move || {
+                let result = ask(action)?;
+                let picture = ask(json!({"ask":"render","id":result["id"]}))?;
+                let bytes = std::fs::read(field(&picture, "path")).map_err(|_| "Could not open the render.")?;
+                Ok((result, picture, bytes))
+            },
+            move |s, (reply, picture, bytes)| {
+                let e = &mut s.editor;
+                if e.id != id {
+                    return;
+                }
+                e.doc = reply["edit"].clone();
+                e.size = [n(&picture, "w"), n(&picture, "h")];
+                e.image = s.cache.as_ref().map(|cache| cache.load(bytes));
+                e.undo = n(&reply, "undo") > 0.;
+                e.redo = n(&reply, "redo") > 0.;
+                e.words.clear();
+                e.picked.clear();
+                e.input = None;
+                if add {
+                    let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
+                    e.select(&new);
+                } else if crop || e.current().is_none() {
+                    e.select("")
+                }
+                if crop {
+                    e.zoom(0.)
+                }
+            },
+        )
+    }
+
+    fn patch_mark(&mut self, changes: Value) {
+        self.edit(json!({"ask":"edit.set","mark_id":self.editor.selected,"mark":changes}))
+    }
+    fn choose(&mut self, tool: &'static str, tx: &mut Tx) {
+        tx.blur();
+        tx.instant();
+        let e = &mut self.editor;
+        e.select("");
+        e.tool = tool;
+        e.color = match tool {
+            "marker" => "#FFE600",
+            "redact" | "cursor" => "#000000",
+            _ => "#FF3B30",
+        }
+        .into();
+        e.width = (e.size[0].min(e.size[1]) / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
+        if tool == "words" && e.words.is_empty() {
+            let id = e.id.clone();
+            self.run(
+                move || {
+                    let rendered = ask(json!({"ask":"render","id":id}))?;
+                    let read = ask(json!({"ask":"text.read","path":rendered["path"]}))?;
+                    Ok((id, read))
+                },
+                |s, (id, read)| {
+                    let e = &mut s.editor;
+                    if e.id != id {
+                        return;
+                    }
+                    let origin = Frame::new(e, 100., 100.).origin;
+                    e.words = rows(&read, "lines").iter().flat_map(|l| rows(l, "words")).map(|w| shift(&w, origin)).collect();
+                    if e.words.is_empty() {
+                        s.notice = "No words found.".into()
+                    }
+                },
+            )
+        }
+    }
+    fn submit(&mut self, tx: &mut Tx) {
+        let Some(input) = &self.editor.input else { return };
+        let value = input.edit.text.trim().to_owned();
+        if value.is_empty() {
+            self.notice = "Enter a value.".into();
+            return;
+        }
+        tx.blur();
+        if input.key == "out" {
+            let id = self.editor.id.clone();
+            self.run(
+                move || ask(json!({"ask":"export","id":id,"out":value})),
+                |s, answer| {
+                    s.editor.input = None;
+                    s.notice = format!("Exported {}", field(&answer, "path"))
+                },
+            )
+        } else if let Some(mut mark) = input.draft.clone() {
+            mark[input.key] = json!(value);
+            self.edit(json!({"ask":"edit.add","mark":mark}))
+        } else {
+            self.patch_mark(json!({(input.key):value}))
+        }
+    }
+
+    fn export_field(&mut self, tx: &mut Tx) {
+        self.editor.edit_field("out", None, "", tx)
+    }
+}
+
+pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    match &event.key {
+        Key::Escape => {
+            tx.blur();
+            s.editor.select("")
+        }
+        Key::Command('z') => s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}})),
+        Key::Command('e') => s.export_field(tx),
+        Key::Command('c') if !s.editor.picked.is_empty() => tx.copy(s.editor.selection()),
+        Key::Command('=' | '+') => s.editor.zoom(1.25),
+        Key::Command('-') => s.editor.zoom(0.8),
+        Key::Command('0') => s.editor.zoom(0.),
+        Key::Delete | Key::Backspace if s.editor.current().is_some() => s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected})),
+        Key::Text(t) if t.chars().count() == 1 => {
+            let Some((tool, _, _, _)) = TOOLS.iter().find(|item| t.starts_with(item.2)) else { return false };
+            s.choose(tool, tx)
+        }
+        Key::Left | Key::Right | Key::Up | Key::Down if s.editor.current().is_some() => {
+            let step = if event.mods.shift { 10 } else { 1 };
+            let (dx, dy) = match event.key {
+                Key::Left => (-step, 0),
+                Key::Right => (step, 0),
+                Key::Up => (0, -step),
+                _ => (0, step),
+            };
+            s.edit(json!({"ask":"edit.move","mark_id":s.editor.selected,"dx":dx,"dy":dy}))
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn palette(e: &Editor, k: Look) -> El {
+    let mut rail = col().w(82.).min_w(82.).pt(8.).pl(10.).gap(3.);
+    for pair in TOOLS.chunks(2) {
+        let mut line = row().gap(3.);
+        for &(tool, title, shortcut, art) in pair {
+            let on = e.tool == tool;
+            let tint = if on { k.focus } else { k.ink };
+            line = line.child(
+                control(k, &format!("tool-{tool}"), title, move |s, tx| s.choose(tool, tx))
+                    .w(30.)
+                    .a11y_selected(on)
+                    .help(format!("{title}  {}", shortcut.to_ascii_uppercase()))
+                    .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
+                    .child(rune::icon(art, 17.).color(tint).a11y_hidden()),
+            );
+        }
+        rail = rail.child(line)
+    }
+    rail
+}
+
+pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
+    let e = &s.editor;
+    if e.image.is_none() {
+        return col().grow(1.).w_full().center().child(button(k, "back", "Library", false, |s, _| s.go("Library")));
+    }
+    let pane = if width >= 950. { 222. } else { 194. };
+    let w = width - 82. - pane;
+    let h = (height - 52. - 46. - 16. - if s.notice.is_empty() { 0. } else { 30. }).max(160.);
+    let actions = row()
+        .center_y()
+        .gap(4.)
+        .child(glyph(k, "undo", "Undo", &UNDO2, |s, _| s.edit(json!({"ask":"edit.undo"}))).opacity(if e.undo { 1. } else { 0.32 }))
+        .child(glyph(k, "redo", "Redo", &REDO2, |s, _| s.edit(json!({"ask":"edit.redo"}))).opacity(if e.redo { 1. } else { 0.32 }))
+        .child(glyph(k, "zoom-out", "Zoom out", &MINUS, |s, _| s.editor.zoom(0.8)).ml(12.))
+        .child(control(k, "fit", "Fit", |s, _| s.editor.zoom(0.)).w(50.).child(label(
+            &if e.zoom == 1. { "Fit".to_owned() } else { format!("{:.0}%", e.zoom * 100.) },
+            k.ink,
+            13.,
+            500.,
+        )))
+        .child(glyph(k, "zoom-in", "Zoom in", &PLUS, |s, _| s.editor.zoom(1.25)))
+        .child(button(k, "export", "Export", true, |s, tx| s.export_field(tx)).ml(12.));
+    let title = row().center_y().gap(12.).min_w(0.).child(label(&e.name, k.ink, 16., 600.).truncate().min_w(0.)).child(label(
+        &format!("{} × {}", e.size[0], e.size[1]),
+        k.soft,
+        12.,
+        400.,
+    ));
+    let toolbar = row().px(20.).center_y().justify_between().w_full().h(46.).child(title).child(actions);
+    col()
+        .w_full()
+        .grow(1.)
+        .child(toolbar)
+        .child(row().w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, k, pane)))
+}

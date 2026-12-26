@@ -328,9 +328,9 @@ priv fn pointer_step(kind: str, rest: str) -> Step fails { WindowError } {
         xy.push(n)
     }
     if kind == "drag" && xy.len() == 4 {
-        return .Pointer { event: "{\"type\":\"drag\",\"at\":[${xy[0]},${xy[1]}],\"dx\":${xy[2] - xy[0]},\"dy\":${xy[3] - xy[1]},\"dur\":0.15}" }
+        return .Pointer { event: "{\"type\":\"drag\",\"x\":${xy[0]},\"y\":${xy[1]},\"dx\":${xy[2] - xy[0]},\"dy\":${xy[3] - xy[1]},\"dur\":0.15}" }
     }
-    if kind != "drag" && xy.len() == 2 { return .Pointer { event: "{\"type\":\"$kind\",\"at\":${std.json.encode(xy)} }" } }
+    if kind != "drag" && xy.len() == 2 { return .Pointer { event: "{\"type\":\"$kind\",\"x\":${xy[0]},\"y\":${xy[1]} }" } }
     fail WindowError { code: "usage", why: "Use drag X Y X2 Y2, click X Y or double-click X Y." }
 }
 

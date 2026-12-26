@@ -69,14 +69,24 @@ static BOOL Different(const float *a, const float *b) {
 
 static int FixedEdge(const float *rows, int h, int count, BOOL bottom) {
   if (count < 2 || count >= h / 3) return 0;
-  int detail = 0;
-  for (int n = count; n > 0; n--) {
+  int detail = 0, boundary = 0;
+  float strength = 0;
+  for (int n = count >= 6 ? count + 4 : count; n > 0; n--) {
     const float *row = rows + (bottom ? h - n : n) * Columns;
     int edge = 0;
-    for (int x = 0; x < Columns; x++) if (fabsf(row[x] - row[x-Columns]) > 4) edge++;
-    if (edge > Columns / 2) return n;
-    if (edge) detail++;
+    float contrast = 0;
+    for (int x = 0; x < Columns; x++) {
+      float difference = fabsf(row[x] - row[x-Columns]);
+      if (difference > 4) edge++;
+      contrast += difference;
+    }
+    if (edge > Columns / 2 && contrast > strength && (!boundary || boundary - n < 4)) {
+      strength = contrast;
+      boundary = n;
+    }
+    if (edge && n <= count) detail++;
   }
+  if (boundary) return boundary;
   return detail >= 3 ? count : 0;
 }
 
@@ -89,21 +99,29 @@ static NSData *Margin(Frame f) {
   return data;
 }
 
+static BOOL Contrast(uint32_t a, uint32_t b) {
+  for (int shift = 0; shift < 32; shift += 8) {
+    if (abs((int)((a >> shift) & 255) - (int)((b >> shift) & 255)) > 8) return YES;
+  }
+  return NO;
+}
+
 static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int dy) {
   const uint32_t *a = one.bytes, *b = two.bytes;
   int w = (int)(one.length / sizeof(uint32_t)) / h;
   int first = -1, last = -1;
   for (int x = w-1; x >= 0; x--) {
-    int run = 0, longest = 0, transitions = 0, residual = 0;
+    int run = 0, longest = 0, transitions = 0, residual = 0, streak = 0;
     for (int y = top+1; y < h-bottom; y++) {
       int at = y*w + x;
-      BOOL flat = a[at] == a[at-w] && b[at] == b[at-w];
+      BOOL flat = !Contrast(a[at], a[at-w]) && !Contrast(b[at], b[at-w]);
       transitions += !flat;
-      run = flat && a[at] != b[at] ? run + 1 : 0;
+      run = flat && Contrast(a[at], b[at]) ? run + 1 : 0;
       longest = MAX(longest, run);
-      if (y + dy >= top && y + dy < h-bottom && a[at + dy*w] != b[at]) residual++;
+      streak = y + dy >= top && y + dy < h-bottom && Contrast(a[at + dy*w], b[at]) ? streak + 1 : 0;
+      residual = MAX(residual, streak);
     }
-    if (transitions <= 24 && longest >= 4 && residual >= 4) {
+    if (transitions <= 24 && longest >= 4 && residual >= 6) {
       if (first < 0) first = x;
       last = x;
     } else if (last >= 0) break;
@@ -187,12 +205,13 @@ static NSDictionary *Measure(NSArray *files, NSError **error) {
   }
   top = FixedEdge(strips.firstObject.bytes, h, top, NO);
   bottom = FixedEdge(strips.firstObject.bytes, h, bottom, YES);
-  int rows = h - top - bottom - 1;
+  int inset = h >= 96 ? 3 : 0;
+  int rows = h - top - bottom - 1 - inset*2;
   NSMutableArray *pairs = [NSMutableArray array];
   NSData *previous = nil, *lastStrip = nil;
   for (NSData *strip in strips) {
     @autoreleasepool {
-      NSData *current = Gradients(strip, top, rows);
+      NSData *current = Gradients(strip, top + inset, rows);
       if (previous) {
         NSArray *matches = [lastStrip isEqualToData:strip] ? @[@{@"dy": @0, @"error": @0}] : Matches(previous, current, rows);
         int dy = [matches.firstObject[@"dy"] intValue];

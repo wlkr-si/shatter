@@ -33,12 +33,16 @@ pub fn log_reply(request: str, reply: str) needs { std.sys.Env, std.sys.Fs, std.
 }
 
 priv fn recent(count: u64, errors: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
-    let lines = (read_json(log_path()) ?? "").lines()
+    let log = read_json(log_path()) ?? ""
     let result: Vec<str> = []
-    for i in 0..lines.len() {
-        let line = lines[lines.len() - i - 1]
-        if !line.contains("Z ") || (errors && (line.ends_with(" ok") || line.ends_with(" dry"))) { continue }
-        result.push(line.clone())
+    let end = log.len()
+    while end > 0 {
+        let stop = if log.byte(end - 1) == '\r' { end - 1 } else { end }
+        let start = if (try std.text.rfind(log[0..stop], "\n")) is .Ok(at) { at + 1 } else { 0 }
+        let line: view str = log[start..stop]
+        end = if start == 0 { 0 } else { start - 1 }
+        if (errors && (line.ends_with(" ok") || line.ends_with(" dry"))) || !line.contains("Z ") { continue }
+        result.push(line.to_owned())
         if result.len() == count { break }
     }
     result.reverse()
@@ -74,13 +78,9 @@ pub fn resident_status() -> str needs { World } {
         "{\"open\":$open,\"page\":${shatter.quote(shatter.text(state, "page"))},\"capturable\":${!number.is_null()},\"id\":${number.encode()}}"
     } else { r#"{"open":false,"page":"","capturable":false,"id":null}"# }
     let unreadable: Vec<str> = []
-    let settings_file = "$root/settings.json"
-    if std.sys.Fs.exists(settings_file) ?? false {
-        let stored = std.json.decode<std.json.Value>(read_json(settings_file) ?? "") ?? .Null
-        if !stored.is_object() { unreadable.push("settings.json") }
-    }
-    let options = std.json.object()
     let stored = stored_settings() ?? .Null
+    if !stored.is_object() { unreadable.push("settings.json") }
+    let options = std.json.object()
     let shortcuts = base_keys(stored)
     for def in shatter.schema() {
         let value = if def.key.starts_with("hotkey_") { shatter.field(shortcuts, def.key[7..def.key.len()]) }

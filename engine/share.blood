@@ -330,6 +330,7 @@ priv fn uploader_list() -> str needs { World } fails { std.sys.IoError } {
     items.sort()
     let active = active_uploader()
     let list = "{\"items\":${std.json.encode(items)},\"active\":${shatter.quote(active)}}"
+    list = shatter.put(list, "remote", remote_profiles(items))
     shatter.put_text(shatter.put_text(list,"picture", upload_route("png",active)), "movie",upload_route("mp4",active))
 }
 

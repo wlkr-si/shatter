@@ -1,5 +1,5 @@
 #import "store.h"
-#import "support.h"
+#import "image.h"
 #import <CommonCrypto/CommonCrypto.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -69,6 +69,13 @@ static NSDictionary *HTTPProfile(NSMutableDictionary *spec, NSDictionary *source
         expires.integerValue < 0 || expires.integerValue > 604800 || (expires.integerValue && spec[@"Link"])) {
       return ShatterFail(error, @"usage", @"Check Region and choose a public Link or Expires from 1 to 604800 seconds.");
     }
+    NSString *bucket = source[@"RenameBucket"];
+    if (bucket) {
+      if (!Plain(bucket) || [bucket rangeOfString:@"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$" options:NSRegularExpressionSearch].location == NSNotFound) {
+        return ShatterFail(error, @"usage", @"Give the bucket name only for a server supporting RenameObject.");
+      }
+      spec[@"RenameBucket"] = bucket;
+    }
     spec[@"Region"] = region;
     spec[@"Expires"] = expires;
     NSString *access = source[@"AccessKey"], *secret = source[@"SecretKey"];
@@ -133,7 +140,7 @@ static NSString *Timestamp(void) {
 }
 
 static void Sign(NSMutableURLRequest *request, NSData *body, NSDictionary *spec, NSDictionary *values, NSString *stamp) {
-  BOOL link = [request.HTTPMethod isEqual:@"GET"];
+  BOOL link = body == nil;
   NSURLComponents *url = [NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO];
   NSString *host = url.port ? [NSString stringWithFormat:@"%@:%@", url.host, url.port] : url.host;
   NSString *day = [stamp substringToIndex:8];
@@ -141,13 +148,15 @@ static void Sign(NSMutableURLRequest *request, NSData *body, NSDictionary *spec,
   NSString *scope = [NSString stringWithFormat:@"%@/%@/s3/aws4_request", day, region];
   NSString *credential = [NSString stringWithFormat:@"%@/%@", values[@"AccessKey"], scope];
   NSString *payload = link ? @"UNSIGNED-PAYLOAD" : Hash(body);
-  NSString *query = @"";
+  NSString *query = url.percentEncodedQuery ?: @"";
   NSMutableDictionary *headers = [@{@"host":host} mutableCopy];
   if (link) {
     query = [NSString stringWithFormat:@"X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=%@&X-Amz-Date=%@&X-Amz-Expires=%@&X-Amz-SignedHeaders=host", ShatterEncode(credential), stamp, spec[@"Expires"]];
   } else {
     headers[@"x-amz-content-sha256"] = payload;
     headers[@"x-amz-date"] = stamp;
+    NSString *source = [request valueForHTTPHeaderField:@"x-amz-rename-source"];
+    if (source) headers[@"x-amz-rename-source"] = source;
     if ([request valueForHTTPHeaderField:@"Content-Type"]) headers[@"content-type"] = [request valueForHTTPHeaderField:@"Content-Type"];
     [request setValue:payload forHTTPHeaderField:@"x-amz-content-sha256"];
     [request setValue:stamp forHTTPHeaderField:@"x-amz-date"];
@@ -349,7 +358,7 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, Sha
   if (sftp) [allowed addObjectsFromArray:@[@"Host", @"Port"]];
   if (http) [allowed addObject:@"ContentType"];
   if ([kind isEqual:@"webdav"]) [allowed addObject:@"Authorization"];
-  if ([kind isEqual:@"s3"]) [allowed addObjectsFromArray:@[@"Region", @"Expires", @"AccessKey", @"SecretKey"]];
+  if ([kind isEqual:@"s3"]) [allowed addObjectsFromArray:@[@"Region", @"Expires", @"RenameBucket", @"AccessKey", @"SecretKey"]];
   for (NSString *field in source) {
     if (![allowed containsObject:field]) return ShatterFail(error, @"usage", @"Unknown storage field. Check the profile format in shatter skill.");
   }
@@ -383,7 +392,204 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, Sha
   return @{@"spec":profile};
 }
 
+@interface ShatterRemoteRead : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic) NSMutableData *data;
+@property(nonatomic) NSUInteger limit;
+@property(nonatomic) dispatch_semaphore_t done;
+@property(nonatomic) NSError *failure;
+@end
+
+@implementation ShatterRemoteRead
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+        newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))complete {
+  complete(nil);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+  if (self.data.length + data.length > self.limit) {
+    self.failure = ShatterRefusal(@"refused", @"Choose a smaller remote folder or file.");
+    [task cancel];
+  } else [self.data appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)failure {
+  if (!self.failure && failure) self.failure = ShatterRefusal(failure.code == NSURLErrorTimedOut ? @"timeout" : @"failed", @"The storage request did not finish.");
+  dispatch_semaphore_signal(self.done);
+}
+@end
+
+static NSData *RemoteRead(NSURLRequest *request, NSUInteger limit, NSTimeInterval seconds, ShatterError error) {
+  NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+  config.HTTPCookieStorage = nil;
+  config.URLCredentialStorage = nil;
+  config.URLCache = nil;
+  config.timeoutIntervalForResource = seconds;
+  ShatterRemoteRead *read = [ShatterRemoteRead new];
+  read.data = NSMutableData.data;
+  read.limit = limit;
+  read.done = dispatch_semaphore_create(0);
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:read delegateQueue:nil];
+  NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
+  [task resume];
+  if (dispatch_semaphore_wait(read.done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)))) {
+    [session invalidateAndCancel];
+    return ShatterFail(error, @"timeout", @"The server took too long to answer.");
+  }
+  [session finishTasksAndInvalidate];
+  if (read.failure) {
+    *error = read.failure;
+    return nil;
+  }
+  NSInteger status = [(NSHTTPURLResponse *)task.response statusCode];
+  if (status == 200 || status == 201 || status == 204 || (status == 207 && [request.HTTPMethod isEqual:@"PROPFIND"])) return read.data;
+  NSString *code = status == 403 || status == 401 ? @"permission" : status == 404 ? @"not-found" :
+    status == 412 || status == 409 || status == 405 ? @"conflict" : @"failed";
+  return ShatterFail(error, code, [NSString stringWithFormat:@"Storage returned HTTP %ld.", (long)status]);
+}
+
+static NSXMLNode *Child(NSXMLNode *parent, NSString *name) {
+  for (NSXMLNode *node in parent.children) if ([node.localName isEqual:name]) return node;
+  return nil;
+}
+
+static NSDictionary *RemoteXML(NSData *data, NSURL *url, NSString *prefix, BOOL s3, NSDictionary *values, ShatterError error) {
+  NSString *xml = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  if (!xml || [xml containsString:@"<!DOCTYPE"] || [xml containsString:@"<!ENTITY"] || [xml containsString:@"\0"]) {
+    return ShatterFail(error, @"refused", @"Choose a UTF-8 listing without document declarations.");
+  }
+  NSXMLDocument *doc = [[NSXMLDocument alloc] initWithXMLString:xml options:NSXMLNodeLoadExternalEntitiesNever error:nil];
+  NSXMLNode *root = doc.rootElement;
+  if (![root.localName isEqual:s3 ? @"ListBucketResult" : @"multistatus"]) return ShatterFail(error, @"failed", @"Cannot read the remote listing.");
+  NSMutableArray *items = NSMutableArray.array;
+  for (NSXMLNode *node in root.children) {
+    NSString *name = nil, *size = nil;
+    BOOL folder = NO;
+    if (s3) {
+      folder = [node.localName isEqual:@"CommonPrefixes"];
+      if (!folder && ![node.localName isEqual:@"Contents"]) continue;
+      NSString *path = Child(node, folder ? @"Prefix" : @"Key").stringValue;
+      if (!path || (prefix.length && ![path hasPrefix:prefix])) continue;
+      name = [path substringFromIndex:prefix.length];
+      size = Child(node, @"Size").stringValue;
+    } else {
+      if (![node.localName isEqual:@"response"]) continue;
+      NSString *href = Child(node, @"href").stringValue;
+      if (!href.length) continue;
+      NSURL *entry = [NSURL URLWithString:href relativeToURL:url].absoluteURL;
+      if (!entry || ![ShatterOrigin(entry) isEqual:ShatterOrigin(url)] || entry.query || entry.fragment) continue;
+      NSURLComponents *parts = [NSURLComponents componentsWithURL:entry resolvingAgainstBaseURL:NO];
+      NSString *path = parts.path;
+      if (![path hasPrefix:prefix] || [parts.percentEncodedPath.lowercaseString containsString:@"%2f"]) continue;
+      name = [path substringFromIndex:prefix.length];
+      NSXMLNode *prop = nil;
+      for (NSXMLNode *status in node.children) {
+        if (![status.localName isEqual:@"propstat"] || ![Child(status, @"status").stringValue containsString:@" 200 "]) continue;
+        prop = Child(status, @"prop");
+        if (prop) break;
+      }
+      if (!prop) continue;
+      folder = Child(Child(prop, @"resourcetype"), @"collection") != nil || [name hasSuffix:@"/"];
+      size = Child(prop, @"getcontentlength").stringValue;
+    }
+    if (folder && [name hasSuffix:@"/"]) name = [name substringToIndex:name.length-1];
+    if (!Plain(name) || !name.length || [name containsString:@"/"]) continue;
+    for (NSString *value in values.allValues) {
+      NSString *tail = [value componentsSeparatedByString:@" "].lastObject;
+      if (value.length && ([name containsString:value] || [name containsString:ShatterEncode(value)] ||
+          (tail.length && ([name containsString:tail] || [name containsString:ShatterEncode(tail)])))) {
+        return ShatterFail(error, @"refused", @"The server echoed a credential in the listing.");
+      }
+    }
+    [items addObject:@{@"name":name, @"folder":@(folder), @"bytes":@(MAX(0, size.longLongValue))}];
+  }
+  NSString *token = @"";
+  if (s3 && [Child(root, @"IsTruncated").stringValue boolValue]) {
+    token = Child(root, @"NextContinuationToken").stringValue;
+    if (!token.length || token.length > 8192) return ShatterFail(error, @"failed", @"Missing S3 continuation token.");
+  }
+  return @{@"items":items, @"token":token};
+}
+
+static NSDictionary *RemoteHTTP(NSDictionary *input, ShatterError error) {
+  NSDictionary *spec = input[@"spec"];
+  NSString *key = input[@"key"], *action = input[@"action"], *target = input[@"target"];
+  BOOL s3 = [spec[@"Storage"] isEqual:@"s3"], list = [action isEqual:@"list"], get = [action isEqual:@"get"];
+  NSString *base = spec[@"Endpoint"];
+  NSDictionary *values = nil;
+  if (s3 || spec[@"Credential"]) {
+    values = ShatterReadStore(Scope(spec), spec[@"Credential"], error);
+    if (!values) return nil;
+  }
+  NSString *prefix = key.length ? [key stringByAppendingString:@"/"] : @"";
+  NSString *path = [base stringByAppendingFormat:@"/%@", EncodePath(key)];
+  if (list) {
+    if (s3) {
+      NSString *token = input[@"token"];
+      NSString *page = token.length ? [NSString stringWithFormat:@"continuation-token=%@&", ShatterEncode(token)] : @"";
+      path = [base stringByAppendingFormat:@"?%@delimiter=%%2F&list-type=2&prefix=%@", page, ShatterEncode(prefix)];
+    } else {
+      path = [base stringByAppendingFormat:@"/%@", EncodePath(prefix)];
+      prefix = [NSURLComponents componentsWithString:path].path;
+    }
+  } else if ([action isEqual:@"mkdir"]) {
+    path = [path stringByAppendingString:@"/"];
+  } else if ([action isEqual:@"rename"] && s3) {
+    if (![spec[@"RenameBucket"] length]) return ShatterFail(error, @"refused", @"Rename needs S3 RenameObject support. Shatter will not copy and delete the source.");
+    path = [base stringByAppendingFormat:@"/%@?renameObject=", EncodePath(target)];
+  }
+  NSURL *url = [NSURL URLWithString:path encodingInvalidCharacters:NO];
+  if (!ShatterOrigin(url) || ![ShatterOrigin(url) isEqual:ShatterOrigin([NSURL URLWithString:base])]) {
+    return ShatterFail(error, @"permission", @"Check the storage endpoint.");
+  }
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+  if (list && !s3) {
+    request.HTTPMethod = @"PROPFIND";
+    [request setValue:@"1" forHTTPHeaderField:@"Depth"];
+  } else if ([action isEqual:@"mkdir"] || [action isEqual:@"rename"]) {
+    if (s3) {
+      request.HTTPMethod = @"PUT";
+      [request setValue:@"*" forHTTPHeaderField:@"If-None-Match"];
+      if ([action isEqual:@"rename"]) {
+        NSString *source = [NSString stringWithFormat:@"/%@/%@", spec[@"RenameBucket"], EncodePath(key)];
+        [request setValue:source forHTTPHeaderField:@"x-amz-rename-source"];
+      }
+    } else if ([action isEqual:@"rename"]) {
+      request.HTTPMethod = @"MOVE";
+      [request setValue:[base stringByAppendingFormat:@"/%@", EncodePath(target)] forHTTPHeaderField:@"Destination"];
+      [request setValue:@"F" forHTTPHeaderField:@"Overwrite"];
+    } else request.HTTPMethod = @"MKCOL";
+  } else if (!get && !list) return ShatterFail(error, @"usage", @"Unknown remote action.");
+  if (s3) Sign(request, NSData.data, spec, values, Timestamp());
+  else if (values) [request setValue:values[@"Authorization"] forHTTPHeaderField:@"Authorization"];
+  NSData *body = RemoteRead(request, get ? 128*1024*1024 : 4*1024*1024, [input[@"timeout"] doubleValue], error);
+  if (!body) return nil;
+  if (list) return RemoteXML(body, url, prefix, s3, values, error);
+  if (get && ![body writeToFile:input[@"file"] options:NSDataWritingWithoutOverwriting error:nil]) {
+    return ShatterFail(error, @"failed", @"Could not stage the download.");
+  }
+  return @{@"changed":@YES};
+}
+
 void ShatterOpenStore(void) {
+  ShatterRegister(@"store.picture", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    NSURL *url = [NSURL fileURLWithPath:input[@"file"]];
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (source && CGImageSourceGetType(source)) {
+      BOOL fits = ShatterPictureFits(source, error);
+      CFRelease(source);
+      return fits ? @{@"picture":@YES} : nil;
+    }
+    if (source) CFRelease(source);
+    for (NSString *field in @[@"key", @"out"]) {
+      NSString *ext = [input[field] pathExtension];
+      if (ext.length && [[UTType typeWithFilenameExtension:ext] conformsToType:UTTypeImage]) {
+        return ShatterFail(error, @"refused", @"The remote file is not a readable picture.");
+      }
+    }
+    return @{@"picture":@NO};
+  });
+  ShatterRegister(@"secret.store-remote", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    @try { return RemoteHTTP(input, error); }
+    @catch (NSException *exception) { return ShatterFail(error, @"failed", @"Could not complete the remote request."); }
+  });
   ShatterRegister(@"secret.store-ftp", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return FTP(input, error); }
     @catch (NSException *exception) { return ShatterFail(error, @"failed", @"Could not complete the FTP request."); }

@@ -58,6 +58,8 @@ Picture commands use the visible edit for library IDs and paths. History search 
 
 For implicit FTPS pipe JSON with `Storage` set to `ftps`, a plain `Host`, absolute remote folder in `Endpoint`, `Username`, `Password` and optional `Port` (990). FTP is not private. Only with explicit permission use `ftp` (port 21) and `AllowInsecure: true`. Supply these profiles through `uploader import - --id ID` from a secret manager.
 
+Browse a storage uploader with `remote list ID [FOLDER] --search TEXT --sort name|kind|size [--desc] --limit 50 --offset 0`. Use the returned next offset. Paths are relative to Endpoint. Use `remote preview ID FILE [--out NEW.png]`, `remote download ID FILE --out NEW`, `remote mkdir ID FOLDER` or `remote rename ID FILE NEW_NAME`. FTP and FTPS need MLSD. Only set `NoOverwrite` to true after verifying the server rejects replacement on rename. For a compatible S3 service supporting conditional RenameObject, set `RenameBucket` to the bucket name. Ordinary buckets cannot rename. There is no remote delete command.
+
 Recursive shares list up to 100 visible regular files. Check the destinations before repeating with `--yes`. An explicit uploader overrides `upload_routes`, a map of lowercase extensions to uploader IDs. Otherwise unmatched extensions use the default. Only request fallback with permission for the second destination. Connection failures and HTTP 429 can retry with increasing waits. Check any unconfirmed delivery at the host before trying again.
 
 Use `share delete RECEIPT --yes` with approval to move that copy to Trash.

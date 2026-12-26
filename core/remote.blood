@@ -1,0 +1,65 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct RemoteItem {
+    pub name: str
+    pub folder: bool
+    pub bytes: u64
+}
+
+pub fn remote_key(key: str, kind: str) -> bool {
+    if !store_path_valid(key) || visible(key) != key || key.split("/").len() > 12 { return false }
+    if kind == "sftp" && !sftp_path(key) { return false }
+    for part in key.split("/") {
+        if part.trim() != part || part.starts_with(".") || part.contains(":") { return false }
+    }
+    true
+}
+
+pub fn remote_line(line: str, kind: str) -> Option<RemoteItem> {
+    let name = ""
+    let folder = false
+    let bytes: u64 = 0
+    if kind == "sftp" {
+        if !line.starts_with("-") && !line.starts_with("d") { return .None }
+        folder = line.starts_with("d")
+        let at: u64 = 0
+        for index in 0..8 {
+            let end = line.find_from(" ", at) ?? { return .None }
+            if index == 4 { bytes = std.num.parse_u64(line[at..end]) ?? { return .None } }
+            at = end + 1
+            if index != 7 { while at < line.len() && line.byte(at) == ' ' { at += 1 } }
+        }
+        name = line[at..line.len()].clone()
+    } else {
+        let space = line.find(" ") ?? { return .None }
+        let file = false
+        for fact in std.text.lower(line[0..space]).split(";") {
+            if fact == "type=dir" { folder = true }
+            if fact == "type=file" { file = true }
+            if fact.starts_with("size=") { bytes = std.num.parse_u64(fact[5..fact.len()]) ?? { return .None } }
+        }
+        if file == folder { return .None }
+        name = line[space+1..line.len()].clone()
+    }
+    if name.contains("/") || !remote_key(name,kind) { return .None }
+    .Some(RemoteItem { name, folder, bytes: if folder { 0 } else { bytes } })
+}
+
+pub fn remote_page(items: Vec<RemoteItem>, request: str) -> str {
+    let query = std.text.lower(text(request, "search"))
+    let sort = text(request, "sort")
+    let rows = items.filter { item => query.is_empty() || std.text.lower(item.name).contains(query) }
+    rows.sort_by { a,b =>
+        if sort == "size" && a.bytes != b.bytes { std.Ord.cmp(a.bytes,b.bytes) }
+        else if sort == "kind" && a.folder != b.folder { if a.folder { .Less } else { .Greater } }
+        else { std.Ord.cmp(a.name,b.name) }
+    }
+    if flag(request,"desc") { rows.reverse() }
+    let offset = field(request,"offset").as_u64() ?? 0
+    let limit = field(request,"limit").as_u64() ?? 50
+    let start = std.num.min(offset,rows.len())
+    let end = std.num.min(start+limit,rows.len())
+    let next = if end < rows.len() { "$end" } else { "null" }
+    "{\"count\":${rows.len()},\"items\":${std.json.encode(rows.slice(start,end))},\"offset\":$offset,\"next\":$next}"
+}

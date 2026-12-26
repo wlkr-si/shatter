@@ -8,6 +8,7 @@ priv fn outside_ask(name: str) -> bool {
         "look" | "wait" | "since" | "image.compare" | "image.view" | "text.read" | "codes.read" | "prepare" | "capture" | "import" => true,
         "windows" | "window.inspect" | "clipboard.read" | "file.metadata" | "stickers.list" | "effects.batch" | "effects.preset.unpack" | "index" | "workflow.run" => true,
         "record.inputs" | "video.edit" | "video.render" | "history" | "history.list" | "history.stats" | "history.search" | "history.show" | "trash" => true,
+        "remote.list" | "remote.download" | "remote.preview" | "remote.mkdir" | "remote.rename" => true,
         "share" | "uploader.test" | "uploader.show" | "share.history" | "share.browse" | "share.fetch" | "share.folder" | "share.link" => true,
         _ => false,
     }

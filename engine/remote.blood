@@ -1,10 +1,200 @@
 namespace shatter.engine
 
-priv fn ftp_request(spec: str, action: str, key: str, file: str, target: str, seconds: u64) -> str needs { World } {
-    let args = "{\"spec\":$spec,\"action\":${shatter.quote(action)},\"key\":${shatter.quote(key)},\"file\":${shatter.quote(file)},\"target\":${shatter.quote(target)},\"timeout\":$seconds}"
+priv fn remote_kind(kind: str) -> bool {
+    kind == "ftp" || kind == "ftps" || kind == "sftp" || kind == "s3" || kind == "webdav"
+}
+
+priv fn remote_profiles(ids: Vec<str>) -> str needs { World } {
+    let result = std.json.object()
+    for id in ids {
+        let kind = shatter.text(read_json(profile(id)) ?? "", "Storage")
+        if remote_kind(kind) { result.push(id, .Str { value:kind }) }
+    }
+    result.finish().encode()
+}
+
+priv fn ftp_request(job: StoreJob, action: str, target: str, seconds: u64) -> str needs { World } {
+    let spec = job.spec
+    let args = "{\"spec\":$spec,\"action\":${shatter.quote(action)},\"key\":${shatter.quote(job.key)},\"file\":${shatter.quote(job.file)},\"target\":${shatter.quote(target)},\"timeout\":$seconds}"
     let ca = "${home()}/ftps-ca.pem"
     if dev() && shatter.text(spec,"Host") == "127.0.0.1" && (std.sys.Fs.exists(ca) ?? false) {
         args = shatter.put_text(args, "ca", ca)
     }
     shatter.native.call("secret.store-ftp", args)
+}
+
+priv fn remote_sftp(job: StoreJob, action: str, target: str, until: u64) -> str needs { World } fails { std.sys.IoError } {
+    let spec = job.spec
+    let root = store_base(spec)
+    let key = job.key
+    let path = "$root/$key"
+    let host = shatter.text(spec, "Host")
+    if host.is_empty() || host.starts_with("-") || !shatter.sftp_path(path) || !shatter.sftp_path(job.file) || !shatter.sftp_path(target) ||
+        (host == "local-pipe" && (!dev() || root != "${home()}/sftp")) {
+        return shatter.refuse("refused", "Check the SFTP destination and file name.")
+    }
+    if action != "list" {
+        let command = match action {
+            "mkdir" => "@mkdir \"$path\"",
+            "rename" => "@rename -l \"$path\" \"$root/$target\"",
+            "get" => "@get \"$path\" \"${job.file}\"",
+            _ => return shatter.refuse("usage", "Unknown SFTP operation."),
+        }
+        let result = sftp_batch(spec,"$command\n","",until)?
+        if share_problem(result) { return result }
+        return "{\"changed\":true}"
+    }
+    let batch = "${home()}/run/outbox/transfer-list-${share_id()}"
+    std.sys.Fs.write_atomic(batch, "@cd \"$root/\"\n@pwd\n@cd \"$path\"\n@pwd\n@ls -lan\n")?
+    defer { std.sys.Fs.remove(batch) ?? () }
+    let now = std.sys.Clock.now()
+    if now >= until { return shatter.refuse("timeout","The listing timed out.") }
+    let cmd = std.sys.Command { program:"/usr/bin/env", args:sftp_args(spec,batch), cwd:"/", stdout:.Capture, stderr:.Capture, timeout_ns:until-now }
+    let result = std.sys.run_bytes(cmd, 4194304)?
+    if result.timed_out { return shatter.refuse("timeout","The listing timed out.") }
+    if result.truncated { return shatter.refuse("refused","Choose a smaller folder.") }
+    if !(result.status is .Code { code: 0 }) { return sftp_refusal(spec, std.bytes.to_str(result.stderr) ?? "") }
+    let listing = std.bytes.to_str(result.stdout) catch { std.Malformed { .. } => return shatter.refuse("failed", "The file names are not UTF-8.") }
+    let lines = listing.split("\n")
+    let base = lines.get(0) ?? ""
+    if base.ends_with("/") { base = base[0..base.len()-1].clone() }
+    if lines.len() < 2 || (!key.is_empty() && lines[1] != "$base/$key") {
+        return shatter.refuse("conflict", "The SFTP folder leads through a link.")
+    }
+    shatter.put_text("{}","listing",listing)
+}
+
+priv fn remote_call(job: StoreJob, action: str, target: str, until: u64, token: str = "") -> str needs { World } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    if now >= until { return shatter.refuse("timeout", "The remote request timed out.") }
+    let seconds = (until-now+999999999)/1000000000
+    let kind = shatter.text(job.spec,"Storage")
+    if kind == "sftp" { return remote_sftp(job,action,target,until)? }
+    if kind == "ftp" || kind == "ftps" { return ftp_request(job,action,target,seconds) }
+    let args = "{\"spec\":${job.spec},\"action\":${shatter.quote(action)},\"key\":${shatter.quote(job.key)},\"file\":${shatter.quote(job.file)},\"target\":${shatter.quote(target)},\"timeout\":$seconds}"
+    shatter.native.call("secret.store-remote", shatter.put_text(args, "token", token))
+}
+
+priv fn remote_read(job: StoreJob, until: u64, mut items: Vec<shatter.RemoteItem>) -> str needs { World } fails { std.sys.IoError } {
+    let kind = shatter.text(job.spec,"Storage")
+    let token = ""
+    for page in 0..100 {
+        let reply = remote_call(job, "list", "", until, token)?
+        if share_problem(reply) { return reply }
+        if kind == "s3" || kind == "webdav" {
+            let .Ok(rows) = try std.json.decode<Vec<shatter.RemoteItem>>(shatter.field(reply,"items").encode()) else {
+                return shatter.refuse("failed","Could not read the remote names.")
+            }
+            for row in rows {
+                if !row.name.contains("/") && shatter.remote_key(row.name,kind) { items.push(row.clone()) }
+            }
+        } else {
+            for line in shatter.text(reply,"listing").replace("\r\n","\n").split("\n") {
+                if shatter.remote_line(line,kind) is .Some(item) { items.push(move item) }
+            }
+        }
+        if items.len() > 10000 { break }
+        let next = shatter.text(reply,"token")
+        if next.is_empty() { return "" }
+        if token == next || page == 99 { break }
+        token = next
+    }
+    shatter.refuse("refused", "Choose a smaller folder with at most 10000 entries.")
+}
+
+priv fn remote_run(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let id = shatter.text(request,"uploader")
+    if !share_id_valid(id) { return shatter.refuse("usage", "Give a storage uploader ID.") }
+    let spec = read_json(profile(id))?
+    if spec.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission","Reimport the uploader with its credentials.") }
+    let kind = shatter.text(spec,"Storage")
+    if !remote_kind(kind) {
+        return shatter.refuse("refused","Choose an S3, WebDAV, SFTP, FTP or FTPS uploader.")
+    }
+    let key = shatter.text(request,"key")
+    let action = shatter.text(request,"ask")
+    let list = action == "remote.list"
+    let preview = action == "remote.preview"
+    let fetch = action == "remote.download" || preview
+    let rename = action == "remote.rename"
+    let out = shatter.text(request,"out")
+    let name = shatter.text(request,"target")
+    if !(list && key.is_empty()) && !shatter.remote_key(key,kind) || rename && (!shatter.remote_key(name,kind) || name.contains("/")) {
+        return shatter.refuse("usage","Use a relative path with visible names. Give a new name in the same folder.")
+    }
+    let sort = shatter.text(request,"sort")
+    let limit = option_count(request,"limit",50)
+    if list && (limit == 0 || limit > 200 || option_count(request,"offset",0) > 10000 || shatter.text(request,"search").len() > 255 ||
+        !sort.is_empty() && sort != "name" && sort != "kind" && sort != "size") {
+        return shatter.refuse("usage","Sort by name, kind or size. Give a limit of 1–200 and an offset up to 10000.")
+    }
+    if fetch && (!preview || !out.is_empty()) {
+        let problem = report_problem(out, if preview { ".png" } else { "" })
+        if !problem.is_empty() { return problem }
+        let resolved = std.sys.Fs.resolve(out)?
+        let private_root = std.sys.Fs.resolve(home())?
+        if resolved.starts_with("$private_root/") && !resolved.starts_with("$private_root/run/outbox/transfer-") {
+            return shatter.refuse("refused","Choose a file outside the Shatter library.")
+        }
+    }
+    if rename && (kind == "ftp" || kind == "ftps") && !shatter.flag(spec,"NoOverwrite") {
+        return shatter.refuse("refused", "Only enable NoOverwrite if the FTP server rejects renaming over an existing file.")
+    }
+    if rename && kind == "s3" && shatter.text(spec,"RenameBucket").is_empty() {
+        return shatter.refuse("refused", "Rename needs a bucket with RenameObject support. No files were changed.")
+    }
+    if shatter.flag(request,"dry") { return r#"{"changed":false,"dry":true}"# }
+    let until = std.sys.Clock.now() + 45_000_000_000
+    let parts = key.split("/")
+    let leaf = parts[parts.len()-1]
+    let folder = if list { key.clone() } else if parts.len() == 1 { "" } else { key[0..key.len()-leaf.len()-1].clone() }
+    let items: Vec<shatter.RemoteItem> = []
+    let issue = remote_read(StoreJob { spec:spec.clone(), key:folder.clone() }, until, mut items)?
+    if !issue.is_empty() { return issue }
+    if list {
+        let page = shatter.remote_page(items, request)
+        return shatter.put_text(shatter.put_text(page, "storage", kind), "folder", folder)
+    }
+    let found = false
+    for item in items {
+        if rename && item.name == name && leaf != name { return shatter.refuse("conflict","Choose a new file name.") }
+        if item.name != leaf { continue }
+        if action == "remote.mkdir" && item.folder { return "{\"changed\":false}" }
+        if item.folder || action == "remote.mkdir" || found { return shatter.refuse("conflict","A file or folder already has this name.") }
+        if fetch && item.bytes > 134217728 { return shatter.refuse("refused", "Choose a file up to 128 MB.") }
+        found = true
+    }
+    if action == "remote.mkdir" { return remote_call(StoreJob { spec, key }, "mkdir", "", until)? }
+    if !found { return shatter.refuse("not-found", "Choose a file in the remote listing.") }
+    if rename {
+        if leaf == name { return "{\"changed\":false}" }
+        let target = if folder.is_empty() { name.clone() } else { "$folder/$name" }
+        return remote_call(StoreJob { spec, key }, "rename", target, until)?
+    }
+    let file = "${home()}/run/outbox/transfer-remote-${share_id()}"
+    defer { std.sys.Fs.remove(file) ?? () }
+    let result = remote_call(StoreJob { spec, key:key.clone(), file:file.clone() }, "get", "", until)?
+    if share_problem(result) { return result }
+    let size = std.sys.Fs.lstat(file)?.len
+    if size > 134217728 { return shatter.refuse("refused", "Choose a file up to 128 MB.") }
+    let check = shatter.native.call("store.picture","{\"file\":${shatter.quote(file)},\"key\":${shatter.quote(key)},\"out\":${shatter.quote(out)}}")
+    if share_problem(check) { return check }
+    let reply = "{\"changed\":true,\"bytes\":$size}"
+    if preview || shatter.flag(check,"picture") {
+        let info = shatter.native.call("image.info", shatter.put_text("{}","path",file))
+        if share_problem(info) { return info }
+        reply = shatter.put(shatter.put(reply,"w",shatter.field(info,"w").encode()),"h",shatter.field(info,"h").encode())
+    }
+    if preview {
+        if out.is_empty() { return look_preview(file, 960, reply) }
+        let written = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(file)},\"out\":${shatter.quote(out)},\"format\":\"png\",\"max\":960,\"exclusive\":true}")
+        if share_problem(written) { return written }
+    } else {
+        let _ = std.sys.Fs.copy_file_with(file,out,std.sys.CopyOptions { overwrite:.FailIfExists })?
+    }
+    shatter.put_text(reply,"out",out)
+}
+
+pub fn remote_request(request: str) -> str needs { World } {
+    try { remote_run(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }

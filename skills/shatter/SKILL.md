@@ -50,7 +50,7 @@ shatter share ID --uploader ID --retries 2 --fallback OTHER
 shatter share folder DIR --uploader ID --recursive --dry-run
 ```
 
-Use solid Redact for private words. Shatter covered 67 to 87 in 100 private values by itself on pictures it had not seen. On the latest 200 pictures, it outlined 64 of 67 misses and partial covers for you to check. Before sharing, inspect each outline and the entire export, including both ends of each cover and any text left visible. Never call a picture clean. A zero count or no warning can still mean a miss. Check `warning` and `weak_filters` on edit replies. Blur and Pixelate can leave text readable even when Vision finds no words. Leave IDs out of new marks and keep the saved `drawing` field on existing ones.
+Use solid Redact for private words. Shatter covered 57 to 87 in 100 private values by itself on pictures it had not seen. On the latest two sets, it outlined 108 of 119 misses and partial covers for you to check and gave no warning for the other 11. Before sharing, inspect each outline and the entire export, including both ends of each cover and any text left visible. Never call a picture clean. A zero count or no warning can still mean a miss. Check `warning` and `weak_filters` on edit replies. Blur and Pixelate can leave text readable even when Vision finds no words. Leave IDs out of new marks and keep the saved `drawing` field on existing ones.
 
 Use `edit ID add triangle`, `star`, `polygon` or `freeform` for shapes. `edit ID apply FILE` reads an edit document, and `effects preset pack NAME FILE.shatter-effects` makes a portable finish with its assets. Keep originals intact; exports render a new file.
 

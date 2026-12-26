@@ -1,5 +1,7 @@
 # Private words
 
+**Across three sets it had not seen, Shatter covered 57 to 87 in 100 private values by itself: 68 of 120, 133 of 200 and 262 of 300.** On the two sets measured with outlines, 108 of 119 misses and partial covers were outlined for you to check and 11 were not. Check every outline and the whole picture before sharing.
+
 On the builder’s unseen pictures, Shatter covered **67 to 87 in 100 private values** by itself. On the builder’s final set, 3 of 200 values had exposed ink outside every warning box and 24 of 150 clean pictures warned. On an independent set, 8 of 120 values had exposed ink with no warning at that spot and 10 of 80 clean pictures warned. Check every outline and the whole picture before sharing.
 
 The earlier set had 15 groups centered on the automatic patterns and 398 of 420 pictures at 2×. The final set had 20 groups and 70 of 350 pictures at 1×. It gave one-time codes, record IDs, unlabeled random strings and multiword passwords ten pictures each. Only four of those 40 were covered in full. The other 160 had 129 full covers. The two rates describe different mixes of values and layouts. The finder stayed the same for this work.

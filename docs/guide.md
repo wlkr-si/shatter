@@ -46,7 +46,7 @@ Open a capture in the editor and choose a tool. Hover to see its shortcut. **Sha
 
 Use **Redact** to cover private details. **Export** makes a separate file with the marks applied.
 
-In the editor choose **Redact** and **Redact private words**. One Undo removes the automatic covers together. Use the arrows to step through the outlines. **Redact this place** adds one solid cover with its own Undo. Shatter covered 67 to 87 in 100 private values by itself on [pictures it had not seen](../wiki/private-words.md). On the latest 200 pictures, it outlined 64 of 67 misses and partial covers for you to check. A value can still be missed without a warning. Before sharing, check every outline and the whole export, including both ends of each cover and any visible text. See the [pattern list](edit.md#private-words).
+In the editor choose **Redact** and **Redact private words**. One Undo removes the automatic covers together. Use the arrows to step through the outlines. **Redact this place** adds one solid cover with its own Undo. Shatter covered 57 to 87 in 100 private values by itself on [pictures it had not seen](../wiki/private-words.md). On the latest two sets, it outlined 108 of 119 misses and partial covers for you to check and gave no warning for the other 11. A value can still be missed without a warning. Before sharing, check every outline and the whole export, including both ends of each cover and any visible text. See the [pattern list](edit.md#private-words).
 
 ![Redact private words applied solid covers and flagged a place to check](pictures/redaction.png)
 

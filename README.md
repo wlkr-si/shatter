@@ -15,6 +15,6 @@ tools/dev down
 
 The development build works with files and generated frames. To update the installed app, use [tools/install](tools/install) from the checkout while Shatter is idle. The [guide](docs/guide.md#macos-screen-access) covers live capture with the installed app. Live recording from the menu through Stop Recording still needs a hands-on check.
 
-Shatter covered 67 to 87 in 100 private values by itself on pictures it had not seen. On the latest 200 pictures, it outlined 64 of 67 misses and partial covers for you to check. Check every outline and the whole picture before sharing. Check code copied from a picture before using it. [Private words](wiki/private-words.md) · [Copying words](wiki/words.md)
+Shatter covered 57 to 87 in 100 private values by itself on pictures it had not seen. On the latest two sets, it outlined 108 of 119 misses and partial covers for you to check and gave no warning for the other 11. Check every outline and the whole picture before sharing. Check code copied from a picture before using it. [Private words](wiki/private-words.md) · [Copying words](wiki/words.md)
 
 Read [how Shatter fits together](docs/architecture.md), the [edit format](docs/edit.md) and [ShareX parity](docs/parity.md) for more detail.

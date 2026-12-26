@@ -219,6 +219,8 @@ pub struct Selection {
     pub mode: str = "capture"
     pub format: str = "hex"
     pub colors: Vec<str> = []
+    pub chosen: str = ""
+    pub palette: bool = false
     pub ruler: PickStroke = PickStroke {}
     pub rulers: Vec<PickStroke> = []
     pub hovering: bool = false
@@ -764,6 +766,11 @@ pub fn pick_color(sample: str, format: str) -> str {
     let perceptual = pick_oklch(rgb)
     let value = match format { "rgb" => red.clone(), "hsl" => hue.clone(), "oklch" => perceptual.clone(), _ => hex.clone() }
     "{\"format\":${quote(format)},\"value\":${quote(value)},\"hex\":${quote(hex)},\"rgb\":${quote(red)},\"hsl\":${quote(hue)},\"oklch\":${quote(perceptual)}}"
+}
+
+pub fn Selection.swatches(s: Selection) -> Vec<str> {
+    if !s.palette { return s.colors.clone() }
+    ["#000000", "#FFFFFF", "#FF0000", "#FFCC00", "#00AA55", "#00FFFF", "#0066FF", "#FF00FF"]
 }
 
 pub fn Selection.remember_color(mut s: Selection, hex: str) {

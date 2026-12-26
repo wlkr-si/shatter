@@ -298,15 +298,16 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
         if copy { value = shatter.text(reading, "text") }
     }
     if state.selection.mode == "picker" {
-        let hex = shatter.text(current, "sample")
+        let hex = if state.selection.chosen.is_empty() { shatter.text(current, "sample") } else { state.selection.chosen.clone() }
         let sample = shatter.native.call("color.convert", "{\"hex\":${shatter.quote(hex)}}")
         let color = shatter.pick_color(sample, state.selection.format)
         if !shatter.text(color, "error").is_empty() { return color }
-        update = shatter.put(update, "picker", color)
         if copy {
-            value = shatter.text(color, "value")
-            state.selection.remember_color(hex)
+            let format = if !shatter.flag(request, "option") { "value" } else if state.selection.format == "hex" { "rgb" } else { "hex" }
+            value = shatter.text(color, format)
+            state.selection.remember_color(shatter.text(color, "hex"))
         }
+        update = shatter.put(update, "picker", shatter.put(color, "swatches", std.json.encode(state.selection.swatches())))
     }
     let reply = shatter.native.call("overlay.act", shatter.put(update, "selection", std.json.encode(state.selection)))
     if !shatter.text(reply, "error").is_empty() || value.is_empty() { return reply }
@@ -437,11 +438,31 @@ priv fn act_pick(request: str) -> str needs { World } {
         if !problem.is_empty() { return shatter.refuse("busy", problem) }
         state.selection.mode = mode
         if state.selection.mode == "picker" {
+            state.selection.chosen = ""
             state.selection.colors = std.json.decode<Vec<str>>(read_json("${home()}/run/overlay-colors.json") ?? "[]") ?? []
         }
     } else if state.selection.mode == "picker" && (action == "format" || action == "key" && formats.contains(key)) {
         if !formats.contains(key) { return shatter.refuse("usage", "Choose hex, rgb, hsl or oklch.") }
         state.selection.format = key
+    } else if state.selection.mode == "picker" && action == "key" && (key == "palette" || key == "5") {
+        state.selection.palette = !state.selection.palette
+    } else if state.selection.mode == "picker" && action == "key" && (key == "paste" || key == "cmd+v") {
+        let board = std.json.encode(shatter.field(request, "pasteboard"))
+        let clip = picture("{\"ask\":\"clipboard.read\",\"pasteboard\":$board}")
+        if !shatter.text(clip, "code").is_empty() { return clip }
+        let hex = shatter.text(clip, "text").trim()
+        if hex.len() != 7 || !shatter.hex_color(hex) { return shatter.refuse("usage", "Paste a color in #RRGGBB.") }
+        state.selection.chosen = hex.clone()
+    } else if state.selection.mode == "picker" && action == "key" && (key == "previous" || key == "backspace") {
+        let last = state.selection.colors
+        let active = shatter.text(shatter.field(current, "picker").encode(), "hex")
+        let i: u64 = if (last.get(0) ?? "") == active { 1 } else { 0 }
+        state.selection.chosen = last.get(i) ?? { return shatter.refuse("not-found", "Pick another color first.") }
+    } else if state.selection.mode == "picker" && action == "key" && key.starts_with("swatch-") {
+        let i = std.num.parse_u64(key[7..key.len()]) ?? 0
+        if i < 1 || i > 8 { return shatter.refuse("usage", "Choose swatch-1 through swatch-8.") }
+        state.selection.chosen = state.selection.swatches().get(i-1) ?? { return shatter.refuse("not-found", "Choose a visible swatch.") }
+        copy = true
     } else if action == "remove-line" {
         if state.selection.mode != "ruler" { return shatter.refuse("usage", "Choose ruler mode first.") }
         if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
@@ -455,6 +476,7 @@ priv fn act_pick(request: str) -> str needs { World } {
         if state.selection.mode == "picker" && !state.selection.bounds.contains(x,y) {
             return shatter.refuse("usage", "Choose a point inside the picture.")
         }
+        state.selection.chosen = ""
         if state.selection.pointer(action, x, y, state.snap, mods, state.after_select) {
             let reply = finish_pick(state, token, "return", request)
             if !shatter.text(reply, "error").is_empty() {

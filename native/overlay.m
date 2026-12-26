@@ -273,6 +273,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     @[@"hex",@"HEX",@"",@"1"], @[@"rgb",@"RGB",@"",@"2"],
     @[@"hsl",@"HSL",@"",@"3"], @[@"oklch",@"OKLCH",@"",@"4"],
     @[@"loupe",@"Loupe",@"magnifyingglass",@"/"],
+    @[@"palette",@"Standard colors",@"paintpalette",@"5"],
     @[@"copy",@"Copy color",@"document.on.document",@"⌘C"]]];
   if (actionOnly) {
     tools = [f.purpose isEqual:@"record"] ? @[@[@"return",@"Start recording",@"record.circle",@"↩"]] :
@@ -300,6 +301,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     BOOL locked = !NSIsEmptyRect(Box(s[@"size"]));
     BOOL selected = [active isEqual:key] || [key isEqual:s[@"shape"] ?: @"rectangle"] ||
       [key isEqual:s[@"combine"] ?: @"joined"] || ([key isEqual:@"lock"] && locked) || ([key isEqual:@"aspect"] && [s[@"aspect"] boolValue]);
+    if ([key isEqual:@"palette"]) selected = [s[@"palette"] boolValue];
     if ([key isEqual:@"crosshair"]) selected = [s[@"crosshair"] boolValue];
     if ([key isEqual:@"loupe"]) selected = [s[picking ? @"picker_loupe" : @"loupe"][@"visible"] ?: @YES boolValue];
     [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":tool[3],
@@ -554,13 +556,22 @@ static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
   [pixels drawAtPoint:NSMakePoint(x+12,y+28) withAttributes:Type(13)];
 }
 
+static NSRect SamplePlate(SHFrozen *f, NSRect screen, NSRect bar) {
+  CGFloat w = MAX(190,ceil([f.picker[@"value"] sizeWithAttributes:Type(13)].width)+24);
+  return NSMakeRect(round(NSMidX(screen)-w/2),NSMinY(bar)-65,w,58);
+}
+
+static NSRect Swatch(NSRect plate, NSInteger i) {
+  return NSMakeRect(NSMinX(plate)+12+i*21,NSMinY(plate)+32,17,17);
+}
+
 static void DrawSample(SHFrozen *f, NSRect screen, NSRect bar) {
   NSString *value = f.picker[@"value"];
   if (!value.length) return;
-  NSArray *colors = f.selection[@"colors"];
-  CGFloat w = MAX(190,ceil([value sizeWithAttributes:Type(13)].width)+24);
-  CGFloat x = round(NSMidX(screen)-w/2), y = NSMinY(bar)-65;
-  Plate(NSMakeRect(x,y,w,58));
+  NSArray *colors = f.picker[@"swatches"];
+  NSRect plate = SamplePlate(f,screen,bar);
+  CGFloat x = NSMinX(plate), y = NSMinY(plate);
+  Plate(plate);
   [value drawAtPoint:NSMakePoint(x+12,y+8) withAttributes:Type(13)];
   NSInteger i = 0;
   for (NSString *hex in colors.count ? colors : @[f.picker[@"hex"]]) {
@@ -568,7 +579,7 @@ static void DrawSample(SHFrozen *f, NSRect screen, NSRect bar) {
     unsigned rgb = 0;
     [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
     [[NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1] setFill];
-    NSBezierPath *swatch = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x+12+i*21,y+32,17,17) xRadius:3 yRadius:3];
+    NSBezierPath *swatch = [NSBezierPath bezierPathWithRoundedRect:Swatch(plate,i) xRadius:3 yRadius:3];
     [swatch fill];
     [[NSColor colorWithWhite:1 alpha:0.25] setStroke];
     [swatch stroke];
@@ -902,6 +913,18 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (!_frameSource) return;
   NSPoint p = e.type == NSEventTypeFlagsChanged ? NSEvent.mouseLocation : [self.window convertPointToScreen:e.locationInWindow];
   p = NSMakePoint(floor(p.x),floor(NSMaxY(NSScreen.screens.firstObject.frame)-p.y));
+  if (_frameSource.picker && (e.type == NSEventTypeMouseMoved || [action isEqual:@"down"])) {
+    NSRect plate = SamplePlate(_frameSource,_desktop,BarBounds(Buttons(_frameSource,_desktop)));
+    if (NSPointInRect(p,plate)) {
+      if ([action isEqual:@"down"]) {
+        _barClick = YES;
+        for (NSInteger i = 0; i < (NSInteger)[_frameSource.picker[@"swatches"] count]; i++) {
+          if (NSPointInRect(p,Swatch(plate,i))) [self sendKey:[NSString stringWithFormat:@"swatch-%ld",(long)i+1] shift:NO];
+        }
+      }
+      return;
+    }
+  }
   if (e.type == NSEventTypeMouseMoved && NSPointInRect(p,BarBounds(Buttons(_frameSource,_desktop)))) {
     _frameSource.barPointer = [NSValue valueWithPoint:p];
     self.needsDisplay = YES;
@@ -968,7 +991,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 }
 - (void)flagsChanged:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
-  if (!_textEditor && (e.modifierFlags & NSEventModifierFlagCommand) && [@[@"s",@"c",@"z"] containsObject:e.charactersIgnoringModifiers.lowercaseString]) {
+  if (!_textEditor && (e.modifierFlags & NSEventModifierFlagCommand) && ([@[@"s",@"c",@"z"] containsObject:e.charactersIgnoringModifiers.lowercaseString] || (_frameSource.picker && [e.charactersIgnoringModifiers.lowercaseString isEqual:@"v"]))) {
     [self keyDown:e];
     return YES;
   }

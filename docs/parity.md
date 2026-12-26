@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 618 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 623 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 260 | A useful behavior or option is missing or incomplete. |
+| Gap | 255 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -521,13 +521,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Choose copy format | Ran | `overlay mode picker`, `overlay format oklch`, `overlay pick 20 20 --pasteboard NAME`. |
 | Screen eyedropper | Ran | `color X Y` sampled an opaque screen point and returned an sRGB hex value through the installed app. |
 | Cursor pixel | Pending | The installed app refused a transparent pixel at the stationary system pointer. Sampling under a pointer over an opaque test surface still needs a hand. |
-| Palette history | Gap | Only a subset of output formats is selectable in the file overlay. |
-| Standard swatches | Gap | Only a subset of output formats is selectable in the file overlay. |
-| Previous color | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Palette history | Ran | `overlay mode picker` restored the recent list after closing and reopening. `overlay press swatch-1 --pasteboard NAME` copied #9876AB. History keeps eight distinct colors. |
+| Standard swatches | Ran | `overlay press palette` showed eight standard swatches. `overlay press swatch-3 --pasteboard NAME` copied red in OKLCH. |
+| Previous color | Ran | `overlay key backspace` recalled #F3F6F4 after picking white. Changing to OKLCH kept that sample. |
 | Color slider modes | Gap | Only a subset of output formats is selectable in the file overlay. |
-| Paste a color | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Paste a color | Ran | `overlay key cmd+v --pasteboard NAME` previewed #9876AB. Copy in RGB returned `rgb(152, 118, 171)`. Paste accepts #RRGGBB. |
 | Format template | Gap | Only a subset of output formats is selectable in the file overlay. |
-| Alternate click format | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Alternate click format | Ran | `overlay pick 500 308 --option --pasteboard NAME` copied RGB from hex and hex from OKLCH without changing the selected format. |
 | Info template | Gap | Only a subset of output formats is selectable in the file overlay. |
 | Magnifier visibility setting | Ran | `overlay press loupe` hid the picker grid. Slash toggles visibility in each mode for this overlay. |
 | Two-point measurement | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |

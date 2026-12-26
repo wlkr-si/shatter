@@ -209,9 +209,14 @@ priv fn folder_index(req: str, disconnected: || -> bool) -> str needs { World } 
     let problem = check_tool_path(folder, false)?
     if !problem.is_empty() { return problem }
     let root = std.sys.Fs.resolve(folder)?
-    let library = std.sys.Fs.resolve(home())?
-    if root == library || root.starts_with("$library/") {
-        return shatter.refuse("refused", "Choose a folder outside the Shatter library. Use history to list captures.")
+    let library = watch_key(std.sys.Fs.lstat(std.sys.Fs.resolve(home())?)?)
+    let ancestor = root.clone()
+    while !ancestor.is_empty() {
+        if watch_key(std.sys.Fs.lstat(ancestor)?) == library {
+            return shatter.refuse("refused", "Choose a folder outside the Shatter library. Use history to list captures.")
+        }
+        if ancestor == "/" { break }
+        ancestor = std.path.parent(ancestor) ?? ""
     }
     let kind = std.sys.Fs.lstat(folder)?.kind
     if root != std.path.normalize(folder) || kind is .Symlink {
@@ -277,7 +282,7 @@ priv fn folder_index(req: str, disconnected: || -> bool) -> str needs { World } 
             let name = "$prefix${entry.name}"
             if entry.kind is .Dir && (!dot || hidden_folders) {
                 let child = std.path.join(root, name)
-                if child == library || shatter.guarded_path(child) { continue }
+                if shatter.guarded_path(child) || watch_key(std.sys.Fs.lstat(child)?) == library { continue }
                 paths.push("$name/")
                 parents.push(current)
                 totals.push(0)

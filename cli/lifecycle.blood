@@ -51,7 +51,7 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
     }
     let folder = if dev { "$root/run" } else { "$user/Library/LaunchAgents" }
     let path = "$folder/$label.plist"
-    let present = std.sys.Fs.exists(path)?
+    let present = !(dev && shatter.engine.run_file()?) && std.sys.Fs.exists(path)?
     if present {
         let previous = shatter.engine.read_json(path)?
         if !previous.contains("<string>$label</string>") || !previous.contains("<string>${xml(root)}</string>") || !previous.contains("<string>${xml(exe)}</string>") {
@@ -98,6 +98,7 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
     }
     if !down {
         if !shatter.native.Apple.load() { return shatter.native.unavailable() }
+        shatter.engine.prepare_run()?
         for dir in [root.clone(), "$root/run", folder.clone()] {
             if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
             if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { return shatter.refuse("permission", "Use real directories for Shatter.") }

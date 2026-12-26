@@ -13,9 +13,30 @@ priv fn startup_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fai
     }
 }
 
-priv fn set_aside(name: str, mut kept: StartupFiles) needs { World } fails { std.sys.IoError } {
+pub fn run_file() -> bool needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let .Some(entry) = startup_stat("${home()}/run")? else { return false }
+    entry.kind is .File
+}
+
+pub fn prepare_run() needs { World } fails { std.sys.IoError } {
+    if !run_file()? { return }
     let root = home()
-    let path = "$root/$name"
+    let dir = std.sys.Fs.lstat(root)?
+    if !(dir.kind is .Dir) || dir.mode & 63 != 0 { fail std.sys.IoError { kind: .Denied, path: root } }
+    let owner = std.sys.Fs.open(root, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move owner) ?? () }
+    std.sys.Fs.lock(owner, .ExclusiveNonBlocking)?
+    let path = "$root/run"
+    let info = std.sys.Fs.lstat(path)?
+    if !(info.kind is .File) { return }
+    if !shatter.flag(move_copy(path, "$root/.damaged-run-${watch_key(info)}"), "changed") {
+        fail std.sys.IoError { kind: .Denied, path }
+    }
+}
+
+priv fn set_aside(name: str, mut kept: StartupFiles, source: str = "") needs { World } fails { std.sys.IoError } {
+    let root = home()
+    let path = if source.is_empty() { "$root/$name" } else { source.clone() }
     if kept.folder.is_empty() {
         library_dir("$root/recovery")?
         kept.folder = "$root/recovery/${std.sys.Clock.now()}"
@@ -95,6 +116,12 @@ priv fn check_startup_file(name: str, mut kept: StartupFiles) needs { World } fa
 }
 
 priv fn check_documents(mut kept: StartupFiles) needs { World } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(home())? {
+        if !entry.name.starts_with(".damaged-run-") || !(entry.kind is .File) { continue }
+        let path = "${home()}/${entry.name}"
+        let .Some(info) = startup_stat(path)? else { continue }
+        if entry.name == ".damaged-run-${watch_key(info)}" { set_aside("run", mut kept, path)? }
+    }
     for name in ["settings.json", "watch.json", "run/clipboard.json", "run/scroll.json", "run/shatter.log", "run/overlay-last.json", "run/overlay-colors.json", "run/folder-progress.json"] {
         check_startup_file(name, mut kept)?
     }

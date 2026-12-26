@@ -4,7 +4,7 @@ pub fn isolated_path(path: str) -> bool {
     path.starts_with("/") && path != "/" && !std.text.lower(path).split("/").contains(".shatter")
 }
 
-pub fn isolated_home(root: str) -> bool needs { std.sys.Fs } {
+pub fn isolated_home(root: str, starting: bool = false) -> bool needs { std.sys.Fs } {
     if !isolated_path(root) || (std.sys.Fs.resolve(root) ?? "") != root { return false }
     for path in ["$root/run", "$root/run/shatter.sock", "$root/run/window.sock"] {
         let .Ok(entry) = try std.sys.Fs.lstat(path) else {
@@ -12,6 +12,7 @@ pub fn isolated_home(root: str) -> bool needs { std.sys.Fs } {
             continue
         }
         if entry.kind is .Symlink { return false }
+        if starting && path == "$root/run" && entry.kind is .File { return true }
     }
     true
 }

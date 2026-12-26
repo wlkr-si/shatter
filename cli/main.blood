@@ -180,7 +180,13 @@ pub fn main() -> u8 {
         if !shatter.native.Apple.installed() {
             let root = std.sys.Env.var_non_empty("SHATTER_HOME") ?? ""
             let base = std.sys.Fs.resolve(root) ?? ""
-            if !shatter.engine.isolated_path(root) || !shatter.engine.isolated_home(base) {
+            let starting = input.is_empty()
+            for arg in input {
+                if arg == "--json" || arg == "--dry-run" { continue }
+                starting = arg == "up" || arg == "restart"
+                break
+            }
+            if !shatter.engine.isolated_path(root) || !shatter.engine.isolated_home(base, starting) {
                 return print_reply(shatter.engine.home_refusal(), input.contains("--json") || input.contains("--index-reader") || input.contains("mcp"))
             }
             env = env.set("SHATTER_HOME", base) ?? { return 7 }

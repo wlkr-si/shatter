@@ -222,6 +222,34 @@ pub fn sxcu_template(text: str) -> Vec<SxcuPart> fails { SxcuError } {
     sxcu_parts(text, mut at, 0, 0)?
 }
 
+pub fn response_pattern(part: SxcuPart, patterns: Vec<str>) -> Option<str> fails { SxcuError } {
+    let n = part.args.len()
+    let index = match part.name {
+        "json" | "xml" if n == 1 || n == 2 => n - 1,
+        "regex" if n == 1 || n == 2 || n == 3 => if n == 3 { 1 } else { 0 },
+        "header" if n == 1 => 0,
+        "response" | "responseurl" | "input" | "filename" if n == 0 => return .None,
+        "random" | "select" if n > 0 => return .None,
+        "outputbox" if n == 1 || n == 2 => return .None,
+        "legacy-regex" if n == 1 || n == 2 => 0,
+        "inputbox" if n <= 2 => return .None,
+        "shatter-keychain" | "base64" if n == 1 => return .None,
+        "header" => fail SxcuError { field:"header name" },
+        "json" => fail SxcuError { field:"JSONPath arguments" },
+        "xml" => fail SxcuError { field:"XPath arguments" },
+        "regex" => fail SxcuError { field:"regular expression arguments" },
+        _ => fail SxcuError { field:"response template expression" },
+    }
+    let arg = part.args[index]
+    if arg.is_empty() { fail SxcuError { field:"empty response argument" } }
+    if arg.len() != 1 || !arg[0].name.is_empty() { return .None }
+    if part.name != "legacy-regex" { return .Some(arg[0].text.clone()) }
+    let fields = arg[0].text.split(",")
+    let number = std.num.parse_u64(fields[0]) ?? 0
+    if number == 0 || number > patterns.len() { fail SxcuError { field:"legacy RegexList index" } }
+    .Some(patterns[number - 1].clone())
+}
+
 pub fn uploader_id(id: str) -> bool {
     if id.is_empty() || id.len() > 80 || id.starts_with(".") { return false }
     for at in 0..id.len() {
@@ -431,8 +459,28 @@ pub fn path_string(s: str) -> str fails { SxcuError } {
     std.json.decode<str>(raw) catch { std.json.Bad { .. } => fail SxcuError { field:"JSONPath string" } }
 }
 
+priv fn path_selector(key: str) -> str fails { SxcuError } {
+    if key.starts_with("'") || key.starts_with("\"") { return "=${path_string(key)?}" }
+    if key == "*" || key.starts_with("?") { return key.clone() }
+    if key.starts_with("(") && key.ends_with(")") {
+        let expression = key[1..key.len()-1].trim()
+        if expression.starts_with("@.length") {
+            let tail = expression[8..expression.len()].trim()
+            if tail.starts_with("-") {
+                let offset = std.num.parse_i64(tail[1..tail.len()].trim()) ?? 0
+                if offset > 0 { return "-$offset" }
+            }
+        }
+        fail SxcuError { field:"JSONPath computed index" }
+    }
+    if key.is_empty() || key.starts_with("=") { fail SxcuError { field:"JSONPath selector" } }
+    let _ = path_range(key,0)?
+    key.clone()
+}
+
 pub fn path_steps(pattern: str) -> Vec<SxcuPath> fails { SxcuError } {
     let steps: Vec<SxcuPath> = []
+    if pattern.is_empty() { fail SxcuError { field:"JSONPath expression" } }
     if pattern.len() > 4096 { fail SxcuError { field:"JSONPath length" } }
     let at: u64 = if pattern.starts_with(r"$") || pattern.starts_with("@") { 1 } else { 0 }
     while at < pattern.len() {
@@ -441,6 +489,8 @@ pub fn path_steps(pattern: str) -> Vec<SxcuPath> fails { SxcuError } {
         if pattern.byte(at) == '.' {
             at += 1
             if at < pattern.len() && pattern.byte(at) == '.' { at += 1; deep = true }
+        } else if at > 0 && pattern.byte(at) != '[' {
+            fail SxcuError { field:"JSONPath member" }
         }
         let keys: Vec<str> = []
         if at == pattern.len() { fail SxcuError { field:"JSONPath member" } }
@@ -449,10 +499,7 @@ pub fn path_steps(pattern: str) -> Vec<SxcuPath> fails { SxcuError } {
                 at += 1
                 let end = path_delimiter(pattern,at,",]")?
                 if end == pattern.len() { fail SxcuError { field:"JSONPath bracket" } }
-                let key = pattern[at..end].trim()
-                if key.starts_with("'") || key.starts_with("\"") { key = "=${path_string(key)?}" }
-                else if key.is_empty() { fail SxcuError { field:"JSONPath selector" } }
-                keys.push(move key)
+                keys.push(path_selector(pattern[at..end].trim())?)
                 at = end
                 if pattern.byte(at) == ']' { at += 1; break }
             }
@@ -461,6 +508,8 @@ pub fn path_steps(pattern: str) -> Vec<SxcuPath> fails { SxcuError } {
             while at < pattern.len() && pattern.byte(at) != '.' && pattern.byte(at) != '[' { at += 1 }
             if at == begin { fail SxcuError { field:"JSONPath key" } }
             let key = pattern[begin..at].clone()
+            if key.contains("(") || key.contains(")") { fail SxcuError { field:"JSONPath function" } }
+            if key.contains("]") { fail SxcuError { field:"JSONPath bracket" } }
             keys.push(if key == "*" { "*" } else { "=$key" })
         }
         steps.push(SxcuPath { keys, deep })

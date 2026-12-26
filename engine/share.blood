@@ -31,6 +31,38 @@ priv struct ShareExtraction {
     pub group: str = "0"
 }
 
+priv fn check_response_parts(parts: Vec<shatter.SxcuPart>, patterns: Vec<str>, mut left: u64, mut limit: QueryLimit) needs { World } fails { shatter.SxcuError } {
+    for part in parts {
+        if part.name.is_empty() { continue }
+        if left == 0 { fail shatter.SxcuError { field:"response expression count" } }
+        left -= 1
+        if shatter.response_pattern(part,patterns)? is .Some(pattern) {
+            if part.name == "json" { check_query(pattern,0,mut limit)? }
+            if part.name == "xml" && pattern.len() > 1024 { fail shatter.SxcuError { field:"XPath length" } }
+            if part.name == "regex" || part.name == "legacy-regex" {
+                let reply = shatter.native.call("net.regex", shatter.put_text("{\"check\":true}", "pattern", pattern))
+                if share_problem(reply) { fail shatter.SxcuError { field:"regular expression" } }
+            }
+        }
+        for arg in part.args { check_response_parts(arg,patterns,mut left,mut limit)? }
+    }
+}
+
+priv fn check_response(spec: shatter.Sxcu) -> str needs { World } {
+    let left: u64 = 128
+    let limit = QueryLimit { checking:true, until:std.sys.Clock.now()+250_000_000 }
+    for (name,value) in [("URL",spec.url.clone()),("ThumbnailURL",spec.thumbnail.clone()),("DeletionURL",spec.deletion.clone()),("ErrorMessage",spec.error.clone())] {
+        if value.is_empty() { continue }
+        try {
+            let parts = shatter.sxcu_template(value)?
+            check_response_parts(parts,spec.regex_list,mut left,mut limit)?
+        } catch {
+            shatter.SxcuError { field } => return shatter.refuse("usage", "Check $name in the uploader ($field)."),
+        }
+    }
+    ""
+}
+
 priv fn response_extract(mode: str, extract: ShareExtraction) -> str needs { World } fails { shatter.SxcuError } {
     let arg = extract.text
     let pattern = extract.pattern
@@ -327,6 +359,8 @@ priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std
     let spec = shatter.sxcu_read(protected) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the uploader's $field field."),
     }
+    let problem = check_response(spec)
+    if !problem.is_empty() { return problem }
     if !dry { write_uploader(id, spec)? }
     "{\"id\":${shatter.quote(id)},\"changed\":${!dry},\"dry\":$dry}"
 }
@@ -518,6 +552,10 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let spec = if storage { shatter.Sxcu {} } else { shatter.sxcu_read(raw) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the uploader's $field field."),
     } }
+    if !storage {
+        let problem = check_response(spec)
+        if !problem.is_empty() { return problem }
+    }
     let pattern = shatter.field(request, "link_pattern")
     let replacement = shatter.field(request, "link_replacement")
     if !pattern.is_null() || !replacement.is_null() {
@@ -1085,6 +1123,7 @@ priv fn profile_output(id: str, request: str) -> str needs { World } fails { std
 priv struct QueryLimit {
     pub until: u64
     pub remaining: u64 = 50000
+    pub checking: bool = false
 }
 
 priv struct QueryMatch {
@@ -1096,6 +1135,18 @@ priv struct QueryMatch {
 priv fn query_tick(mut limit: QueryLimit, depth:u64) needs { std.sys.Clock } fails { shatter.SxcuError } {
     if depth > 100 || limit.remaining == 0 || std.sys.Clock.now() >= limit.until { fail shatter.SxcuError { field:"JSONPath limit" } }
     limit.remaining -= 1
+}
+
+priv fn check_query(pattern:str, depth:u64, mut limit:QueryLimit) needs { World } fails { shatter.SxcuError } {
+    query_tick(mut limit,depth)?
+    let steps = shatter.path_steps(pattern)?
+    for step in steps {
+        for key in step.keys {
+            if key.starts_with("?") {
+                let _ = query_filter(.Null,.Null,key[1..key.len()].trim(),depth+1,mut limit)?
+            }
+        }
+    }
 }
 
 priv fn query_walk(root: std.json.Value, node: std.json.Value, steps: Vec<shatter.SxcuPath>, at:u64, depth:u64, mut limit:QueryLimit, mut found:QueryMatch) needs { World } fails { shatter.SxcuError } {
@@ -1156,6 +1207,10 @@ priv fn query_walk(root: std.json.Value, node: std.json.Value, steps: Vec<shatte
 priv fn query_operand(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mut limit:QueryLimit) -> QueryMatch needs { World } fails { shatter.SxcuError } {
     query_tick(mut limit,depth)?
     if s.starts_with("@") || s.starts_with(r"$") {
+        if limit.checking {
+            check_query(s,depth+1,mut limit)?
+            return QueryMatch {}
+        }
         let found = QueryMatch { all:true }
         let steps = shatter.path_steps(s)?
         if s.starts_with("@") { query_walk(root,node,steps,0,depth+1,mut limit,mut found)? }
@@ -1174,6 +1229,7 @@ priv fn query_operand(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mu
         return QueryMatch { count:1,first:std.json.Value.from_u64(size) }
     }
     if s.starts_with("'") { return QueryMatch { count:1,first:.Str { value:shatter.path_string(s)? } } }
+    if s.ends_with(")") { fail shatter.SxcuError { field:"JSONPath function" } }
     let literal = std.json.Value.parse(s) catch { std.json.Bad { .. } => fail shatter.SxcuError { field:"JSONPath filter" } }
     QueryMatch { count:1,first:literal }
 }
@@ -1185,7 +1241,7 @@ priv fn query_filter(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mut
         if split < s.len() {
             if !s[split..s.len()].starts_with(token) { fail shatter.SxcuError { field:"JSONPath logic" } }
             let left = query_filter(root,node,s[0..split].trim(),depth+1,mut limit)?
-            if left == (token == "||") { return left }
+            if !limit.checking && left == (token == "||") { return left }
             return query_filter(root,node,s[split+2..s.len()].trim(),depth+1,mut limit)?
         }
     }
@@ -1198,6 +1254,7 @@ priv fn query_filter(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mut
         if comma == args.len() { fail shatter.SxcuError { field:"JSONPath regex" } }
         let value = query_operand(root,node,args[0..comma].trim(),depth+1,mut limit)?
         let pattern = query_operand(root,node,args[comma+1..args.len()].trim(),depth+1,mut limit)?
+        if limit.checking { return false }
         if !value.first.is_str() || !pattern.first.is_str() { return false }
         let raw = pattern.first.as_str() ?? ""
         let regex = if s.starts_with("match(") { "\\A(?:$raw)\\z" } else { "(?:$raw)" }
@@ -1211,6 +1268,7 @@ priv fn query_filter(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mut
     let end = split + 1
     if end < s.len() && s.byte(end) == '=' { end += 1 }
     let op = s[split..end].clone()
+    if op == "=" || op == "!" { fail shatter.SxcuError { field:"JSONPath comparison" } }
     let b = query_operand(root,node,s[end..s.len()].trim(),depth+1,mut limit)?
     let equal = a.count == b.count && (a.count == 0 || a.first == b.first)
     let less = false

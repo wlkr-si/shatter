@@ -2,6 +2,7 @@
 #import "store.h"
 #import <Vision/Vision.h>
 #import <mach/mach.h>
+#import <os/log.h>
 #import <libproc.h>
 #import <sys/resource.h>
 
@@ -15,7 +16,9 @@ bool shatter_index_guard(void) {
   if (!exitWatch) return false;
   dispatch_source_set_event_handler(exitWatch, ^{ _exit(0); });
   dispatch_resume(exitWatch);
-  return getppid() == parent && setpriority(PRIO_PROCESS, 0, 15) == 0;
+  int inherited = getpriority(PRIO_PROCESS, 0);
+  if (inherited < 15) setpriority(PRIO_PROCESS, 0, 15);
+  return getppid() == parent;
 }
 
 
@@ -70,11 +73,29 @@ static BOOL indexEnabled = YES;
 static uint64_t indexGeneration = 1;
 static VNRequest *indexRequest;
 
+static NSError *VisionFailure(NSError *cause) {
+  if (![cause.domain isEqual:VNErrorDomain]) return cause;
+  if (cause.code == VNErrorTimeout) return ShatterRefusal(@"timeout", @"Vision timed out. Try again shortly.");
+  BOOL busy = cause.code == VNErrorOutOfMemory || cause.code == VNErrorDataUnavailable;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+  if (@available(macOS 27.0, *)) busy |= cause.code == VNErrorResourceUnavailable;
+#endif
+  if (busy) return ShatterRefusal(@"busy", @"Vision needs more resources. Try again shortly.");
+  return cause;
+}
+
+static BOOL VisionEngineError(NSError *cause) {
+  if ([cause.domain isEqual:@"TextRecognition.CRImageReaderError"]) return YES;
+  if (![cause.domain isEqual:VNErrorDomain]) return NO;
+  return cause.code == VNErrorOperationFailed || cause.code == VNErrorInternalError ||
+         cause.code == VNErrorUnknownError || cause.code == VNErrorTuriCoreErrorCode;
+}
+
 static BOOL PerformVision(VNImageRequestHandler *handler, VNRequest *request, uint64_t generation, ShatterError error) {
   NSError *cause = nil;
   if (!generation) {
     BOOL success = [handler performRequests:@[request] error:&cause];
-    if (!success) *error = cause;
+    if (!success) *error = VisionFailure(cause);
     return success;
   }
   [indexLock lock];
@@ -95,7 +116,7 @@ static BOOL PerformVision(VNImageRequestHandler *handler, VNRequest *request, ui
     [indexLock unlock];
   }
   if (!current) *error = ShatterRefusal(@"busy", @"Background reading was interrupted.");
-  else if (!success) *error = cause;
+  else if (!success) *error = VisionFailure(cause);
   return current && success;
 }
 
@@ -118,7 +139,7 @@ static BOOL PreferCPU(VNRequest *request) {
 static NSDictionary *ReadCodes(NSDictionary *input, CIImage *picture, uint64_t generation, ShatterError error);
 
 static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generation,
-                              VNRecognizeTextRequest *request, NSProgress *work, ShatterError error) {
+                              VNRecognizeTextRequest *request, NSProgress *work, uint64_t deadline, ShatterError error) {
   if (!request) request = [VNRecognizeTextRequest new];
   request.recognitionLevel = fast ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
   request.usesLanguageCorrection = NO;
@@ -150,9 +171,20 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
 
   if (work.cancelled) return ShatterFail(error, @"refused", @"The reading was canceled.");
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
-  if (!PerformVision(handler, request, generation, error)) {
-    if (fast || generation || work.cancelled || ![(*error).domain isEqual:@"TextRecognition.CRImageReaderError"] ||
-        !PreferCPU(request) || !PerformVision(handler, request, generation, error)) return nil;
+  NSError *cause = nil;
+  if (!PerformVision(handler, request, generation, &cause)) {
+    if (!VisionEngineError(cause) || work.cancelled || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadline) {
+      *error = cause;
+      return nil;
+    }
+    if ([cause.domain isEqual:@"TextRecognition.CRImageReaderError"]) PreferCPU(request);
+    handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
+    if (work.cancelled || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadline) {
+      *error = cause;
+      return nil;
+    }
+    os_log(OS_LOG_DEFAULT, "Vision retry %{public}ld", (long)cause.code);
+    if (!PerformVision(handler, request, generation, error)) return nil;
   }
   NSMutableArray *lines = [NSMutableArray array], *strings = [NSMutableArray array];
   for (VNRecognizedTextObservation *result in request.results) {
@@ -211,9 +243,9 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
 
 static NSDictionary *Recognize(NSDictionary *input, BOOL background, BOOL bounded, ShatterError error) {
   if ([input[@"list"] boolValue]) {
-    NSDictionary *accurate = ReadText(input, NO, 0, nil, nil, error);
+    NSDictionary *accurate = ReadText(input, NO, 0, nil, nil, 0, error);
     if (!accurate) return nil;
-    NSDictionary *fast = ReadText(input, YES, 0, nil, nil, error);
+    NSDictionary *fast = ReadText(input, YES, 0, nil, nil, 0, error);
     if (!fast) return nil;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     NSLocale *locale = NSLocale.currentLocale;
@@ -222,7 +254,7 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, BOOL bounde
   }
   BOOL fast = ![input[@"accurate"] boolValue];
   if (fast && [input[@"languages"] isKindOfClass:NSArray.class]) {
-    NSDictionary *available = ReadText(@{@"list": @YES}, YES, 0, nil, nil, error);
+    NSDictionary *available = ReadText(@{@"list": @YES}, YES, 0, nil, nil, 0, error);
     if (!available) return nil;
     for (NSString *language in input[@"languages"]) {
       if (![available[@"languages"] containsObject:language]) fast = NO;
@@ -249,10 +281,12 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, BOOL bounde
   NSProgress *work = bounded ? [NSProgress discreteProgressWithTotalUnitCount:1] : nil;
   __block NSDictionary *answer = nil;
   __block NSError *failure = nil;
+  uint64_t duration = bounded && input[@"wait_ms"] ? MIN([input[@"wait_ms"] unsignedLongLongValue], 40000) : 40000;
+  uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + duration * NSEC_PER_MSEC;
   dispatch_async(background ? indexQueue : dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
       @try {
-        answer = ReadText(input, fast, generation, request, work, &failure);
+        answer = ReadText(input, fast, generation, request, work, deadline, &failure);
       } @catch (NSException *exception) {
         failure = ShatterRefusal(@"failed", @"Vision could not read the picture.");
       }
@@ -261,8 +295,6 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, BOOL bounde
     }
   });
   if (bounded) {
-    uint64_t duration = input[@"wait_ms"] ? MIN([input[@"wait_ms"] unsignedLongLongValue], 40000) : 40000;
-    uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + duration * NSEC_PER_MSEC;
     for (;;) {
       uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
       BOOL gone = ShatterFilmClientGone(input);

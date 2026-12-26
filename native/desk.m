@@ -503,7 +503,6 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 @property BOOL hovered;
 @property BOOL mirrorButtons;
 @property NSArray<NSButton *> *buttons;
-@property NSUInteger expiry;
 @property NSString *token;
 @property BOOL ephemeral;
 @property CGFloat controlScale;
@@ -518,8 +517,15 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 @end
 
 static SHToastView *preview;
+static NSTimer *expiry;
+
+static void CancelExpiry(void) {
+  [expiry invalidate];
+  expiry = nil;
+}
 
 static void InterruptToast(void) {
+  CancelExpiry();
   SHInterrupt();
   incoming = nil;
   [toast orderOut:nil];
@@ -529,6 +535,7 @@ static void InterruptToast(void) {
 
 static BOOL CloseToast(void) {
   if (!preview && !toast) return NO;
+  CancelExpiry();
   SHInterrupt();
   incoming = nil;
   NSUInteger fade = [preview.options[@"toast_fade_ms"] unsignedIntegerValue];
@@ -636,17 +643,17 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
     options:NSTrackingMouseEnteredAndExited | NSTrackingInVisibleRect | NSTrackingActiveAlways owner:self userInfo:nil]];
 }
 - (void)expireLater {
-  NSUInteger expiry = ++self.expiry;
+  if (self != preview || !toast) return;
+  CancelExpiry();
   NSUInteger seconds = [_options[@"toast_seconds"] unsignedIntegerValue];
   if (!_options[@"toast_seconds"]) seconds = 4;
-  if (!seconds) return;
-  __weak SHToastView *view = self;
-  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,(_failedSave && seconds == 4 ? 8 : seconds)*NSEC_PER_SEC), ^{
-    SHToastView *current = view;
-    if (current && preview == current && toast && expiry == current.expiry && !current.hovered && !current.dragging) CloseToast();
-  });
+  if (!seconds || self.hovered || self.dragging) return;
+  expiry = [NSTimer scheduledTimerWithTimeInterval:(_failedSave && seconds == 4 ? 8 : seconds) repeats:NO block:^(NSTimer *timer) {
+    ShatterCallback(^{ if (timer == expiry) CloseToast(); });
+  }];
 }
 - (void)hover:(BOOL)on {
+  if (on && self == preview) CancelExpiry();
   self.hovered = on;
   for (NSButton *button in self.buttons) {
     BOOL pinned = _failedSave || [button.identifier isEqual:@"play"];
@@ -737,6 +744,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 - (void)mouseDragged:(NSEvent *)e {
   if (_dragging || !_file) return;
   _dragging = YES;
+  if (self == preview) CancelExpiry();
   SHAnimate(self,SHPressed,SHDragged);
   NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:_file];
   [drag setDraggingFrame:SHFit(_image.size,NSInsetRect(self.bounds,4,4)) contents:_image];
@@ -794,8 +802,16 @@ static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, BOOL layout,
   return written;
 }
 
+@interface SHToastPanel : NSPanel
+@end
+
+@implementation SHToastPanel
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
 static NSPanel *ToastPanel(SHToastView *view, NSRect target) {
-  NSPanel *panel = [[NSPanel alloc] initWithContentRect:target styleMask:NSWindowStyleMaskBorderless |
+  NSPanel *panel = [[SHToastPanel alloc] initWithContentRect:target styleMask:NSWindowStyleMaskBorderless |
     NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
   panel.level = NSPopUpMenuWindowLevel;
   panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
@@ -822,9 +838,9 @@ void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
   panel.ignoresMouseEvents = YES;
   SHFly(image,source,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
   NSUInteger seconds = [deskOptions[@"toast_seconds"] unsignedIntegerValue];
-  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,MAX(4,seconds)*NSEC_PER_SEC), ^{
-    if (toast == panel && [session isEqual:incoming]) InterruptToast();
-  });
+  expiry = [NSTimer scheduledTimerWithTimeInterval:MAX(4,seconds) repeats:NO block:^(NSTimer *timer) {
+    ShatterCallback(^{ if (timer == expiry && [session isEqual:incoming]) InterruptToast(); });
+  }];
 }
 
 static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
@@ -899,6 +915,21 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
 }
 
 void ShatterOpenDesk(void) {
+  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+    ShatterCallback(^{
+      if (incoming) { InterruptToast(); return; }
+      if (!preview) return;
+      NSScreen *display = NSScreen.screens.firstObject;
+      for (NSScreen *screen in NSScreen.screens) {
+        if ([screen.deviceDescription[@"NSScreenNumber"] isEqual:preview.displayID]) { display = screen; break; }
+      }
+      if (!display) { InterruptToast(); return; }
+      preview.displayFrame = display.visibleFrame;
+      preview.displayID = display.deviceDescription[@"NSScreenNumber"];
+      preview.target = ToastLocation(preview.displayFrame,preview.bounds.size,preview.options[@"toast_corner"] ?: @"bottom-right");
+      [toast setFrame:preview.target display:YES];
+    });
+  }];
   [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
     ShatterCallback(^{ ShatterEmit(@"desk.ready",@{}); });
   }];

@@ -101,9 +101,12 @@ priv fn visible_path(path: str, dry: bool) -> str needs { World } fails { HeldBa
     if !path.starts_with("/") || path.contains("\0") { return path.clone() }
     try {
         let real = std.sys.Fs.resolve(path)?
-        if real.ends_with("/events.json") {
+        if real.ends_with("/events.json") || real.contains("/trash/") {
             let root = std.sys.Fs.resolve(home())?
-            if real.starts_with("$root/captures/") || real.starts_with("$root/trash/") {
+            if real.starts_with("$root/trash/") {
+                fail HeldBack { reply: shatter.refuse("refused", "Restore the file from Shatter’s trash before using it.") }
+            }
+            if real.ends_with("/events.json") && real.starts_with("$root/captures/") {
                 fail HeldBack { reply: shatter.refuse("refused", "Pointer events are private. Use an originals backup to keep them.") }
             }
         }

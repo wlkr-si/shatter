@@ -173,14 +173,17 @@ priv fn index_enabled() -> bool needs { World } {
     setting_value("index_text").as_bool() ?? true
 }
 
+priv fn index_available() -> bool needs { World } {
+    if shatter.flag(shatter.native.call("record.state", "{}"), "active") { return false }
+    shatter.field(shatter.native.call("system.workflow-uses", "{}"), "ids").len() == 0
+}
+
 priv fn index_ready(sample: str, older: bool) -> bool needs { World } {
     let now = shatter.native.call("text.capacity", "{}")
     if shatter.flag(now, "low_power") || (shatter.field(now, "thermal").as_u64() ?? 2) >= 2 { return false }
     let busy = (shatter.field(now, "busy").as_i64() ?? 0) - (shatter.field(sample, "busy").as_i64() ?? 0)
     let idle = (shatter.field(now, "idle").as_i64() ?? 0) - (shatter.field(sample, "idle").as_i64() ?? 0)
-    if idle <= 0 || busy < 0 || busy > idle * (if older { 1 } else { 3 }) { return false }
-    if shatter.flag(shatter.native.call("record.state", "{}"), "active") { return false }
-    shatter.field(shatter.native.call("system.workflow-uses", "{}"), "ids").len() == 0
+    idle > 0 && busy >= 0 && busy <= idle * (if older { 1 } else { 3 }) && index_available()
 }
 
 priv fn index_space() -> bool needs { World } {
@@ -206,6 +209,7 @@ priv fn index_one(folder: str, id: str, stamp: str) -> str needs { World } fails
             else { render_outgoing(meta, "{\"out\":$out}") }
         code = shatter.reply_text(result, "code")
         if !code.is_empty() && !index_space() { return "disk" }
+        if code.is_empty() && !index_available() { return "busy" }
         path = stage.clone()
     }
     let page = ""

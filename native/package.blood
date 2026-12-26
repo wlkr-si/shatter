@@ -3,7 +3,7 @@ Package {
     ffi: Ffi {
         symbols: ["shatter_*"]
         macos: Link {
-            c_sources: ["process.c", "load.c"]
+            c_sources: ["process.c", "load.c", "stage.c"]
             c_flags: ["-Wall", "-Werror"]
         }
     }

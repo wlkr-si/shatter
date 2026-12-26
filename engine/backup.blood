@@ -404,7 +404,7 @@ priv fn backup_tar_file(mut writer: tar.Writer, fd: std.os.Fd, root: str, name: 
     std.enc.hex_32(hash.finish())
 }
 
-priv fn backup_pack(root: str, fd: std.os.Fd, items: Vec<str>, captures: bool) needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
+priv fn backup_pack(root: str, fd: std.os.Fd, items: Vec<str>, captures: bool) -> Vec<u8> needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
     let writer = tar.Writer.new()
     let files: Map<str, str> = Map.new()
     for name in items {
@@ -418,6 +418,7 @@ priv fn backup_pack(root: str, fd: std.os.Fd, items: Vec<str>, captures: bool) n
     writer.write_entry(header, index, mut tail)?
     tar.Writer.finish(move writer, mut tail)?
     std.sys.Fs.write_all(fd, tail.view_of())?
+    tail
 }
 
 priv fn backup_visible(snapshot: str, id: str, dry: bool, mut paths: Vec<str>, mut flattened: u64) -> str needs { World } fails { std.sys.IoError } {
@@ -493,15 +494,31 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     }
     if dry { return reply }
     if flat { backup_budget(snapshot, paths)? }
-    let stage = std.sys.AtomicFile.create(out, 384)?
+    let parent = std.path.parent(target) ?? "/"
+    let local = std.sys.Fs.lstat(parent)?.dev == std.sys.Fs.lstat(snapshot)?.dev
+    let stage = std.sys.AtomicFile.create(if local { "$snapshot/archive.tar" } else { out.clone() }, 384)?
     let (scratch, fd) = std.sys.AtomicFile.into_parts(move stage)
-    defer {
-        std.sys.Fs.close(move fd) ?? ()
-        std.sys.Fs.remove_os(scratch) ?? ()
+    defer { std.sys.Fs.remove_os(scratch) ?? () }
+    let tail = {
+        errdefer { std.sys.Fs.close(move fd) ?? () }
+        backup_pack(snapshot, fd, paths, copies)?
     }
-    backup_pack(snapshot, fd, paths, copies)?
-    if std.sys.Fs.stat_fd(fd)?.len > BACKUP_BYTES { fail backup_invalid("Choose a backup up to 64 GiB.") }
-    std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out))?
+    std.sys.Fs.close(move fd)?
+    let check = std.sys.Fs.open_os(scratch, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close(move check) ?? () }
+    let info = std.sys.Fs.stat_fd(check)?
+    if info.len > BACKUP_BYTES { fail backup_invalid("Choose a backup up to 64 GiB.") }
+    if !(info.kind is .File) || info.len < tail.len() || info.len % 512 != 0 ||
+        !std.bytes.eq(std.sys.Fs.read_exact_at(check, info.len - tail.len(), tail.len())?.view_of(), tail.view_of()) {
+        return shatter.refuse("failed", "Could not read the finished backup manifest. Check free space and try again.")
+    }
+    std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out)) catch {
+        std.sys.IoError { kind, path } => {
+            if !local || kind is .Exists { fail std.sys.IoError { kind, path } }
+            let packed = scratch.to_str() ?? { fail std.sys.IoError { kind, path } }
+            let _ = std.sys.Fs.copy_file_with(packed, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        }
+    }
     reply
 }
 

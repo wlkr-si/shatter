@@ -15,6 +15,7 @@ pub shareable extern service Apple {
     pub fn development() -> bool = "shatter_development";
     pub fn installed() -> bool = "shatter_installed";
     pub fn peer_path(fd: i32, mut out: [u8]) -> u64 = "shatter_peer_path";
+    pub fn finish_stage(root: i32, folder: u8, name: [u8], dev: u64, inode: u64, recover: bool) -> u8 = "shatter_finish_stage";
     pub fn resident() -> bool = "shatter_resident";
     pub fn run() = "shatter_app_run";
     pub fn stop() = "shatter_app_stop";

@@ -54,9 +54,90 @@ pub fn launch_environment() -> std.sys.EnvMap needs { std.sys.Fs, std.sys.Env } 
 
 priv fn no_keys() -> bool needs { std.sys.Env } { std.sys.Env.var("SHATTER_NO_KEYS") == .Some("1") }
 
-pub fn sweep_transfers() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+priv fn writer_gone(pid: u64) -> bool needs { std.sys.Process } {
+    if pid <= 1 || pid > 2147483647 { return false }
+    try { std.sys.Process.kill(pid, 0)?; false } catch { std.os.Errno { code } => code == std.os.ESRCH }
+}
+
+priv fn live_transfer(name: str) -> bool needs { std.sys.Process } {
+    let parts = name.split("-")
+    if parts.len() != 3 || parts[0] != "transfer" { return false }
+    let pid = std.num.parse_u64(parts[1]) ?? { return false }
+    let clock = std.num.parse_u64(parts[2]) ?? { return false }
+    name == "transfer-$pid-$clock" && !writer_gone(pid)
+}
+
+priv fn generated_stamp(stamp: str) -> bool {
+    if stamp.len() != 25 || !shatter.capture_id(stamp) { return false }
+    let utc = "${stamp[0..4]}-${stamp[4..6]}-${stamp[6..8]}T${stamp[9..11]}:${stamp[11..13]}:${stamp[13..15]}.${stamp[16..25]}Z"
+    (try std.time.parse_rfc3339(utc)) is .Ok
+}
+
+priv fn abandoned_file(folder: str, name: str) -> Option<str> needs { std.sys.Process } {
+    if folder == "run" {
+        if name.len() != 36 || !name.starts_with("record-") ||
+            !(name.ends_with(".mp4") || name.ends_with(".m4a") || name.ends_with(".gif")) { return .None }
+        if generated_stamp(name[7..32]) { return .Some("") }
+        return .None
+    }
+    let parts = name.split(".blood-tmp-")
+    if parts.len() != 2 { return .None }
+    let leaf = parts[0]
+    if folder == "uploaders" {
+        if leaf.len() != 37 || !leaf.starts_with(".share-") || !leaf.ends_with(".json") || !generated_stamp(leaf[7..32]) { return .None }
+    } else if leaf != ".settings.json" { return .None }
+    let tag = parts[1].split("-")
+    if tag.len() != 2 { return .None }
+    let pid = std.num.parse_u64(tag[0]) ?? { return .None }
+    let nonce = std.num.parse_u64(tag[1]) ?? { return .None }
+    if parts[1] != "$pid-$nonce" || !writer_gone(pid) { return .None }
+    .Some(leaf[1..leaf.len()].clone())
+}
+
+priv fn finished_json(path: str, leaf: str) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$path/$leaf", 8_388_608) ?? { return false }
+    let raw = bytes.to_str() ?? { return false }
+    let .Object { keys, values } = shatter.parse_json(raw) else { return false }
+    if leaf == "settings.json" {
+        for i in 0..keys.len() {
+            let .Some(def) = shatter.find_setting(keys[i]) else { return false }
+            if !shatter.check_setting(def, values[i]).is_empty() { return false }
+        }
+        return true
+    }
+    shatter.text(raw, "id") == leaf[6..31] && !shatter.text(raw, "uploader").is_empty() &&
+        shatter.flag(raw, "changed") && !shatter.flag(raw, "unconfirmed")
+}
+
+priv fn sweep_abandoned() needs { World } {
+    let root = std.sys.Fs.open(home(), .ReadNonBlockNoFollow) ?? { return }
+    defer { std.sys.Fs.close(move root) ?? () }
+    let removed: u64 = 0
+    let rescued: u64 = 0
+    let folders = ["", "uploaders", "run"]
+    for i in 0..folders.len() {
+        let folder = folders[i]
+        let path = if folder.is_empty() { home() } else { "${home()}/$folder" }
+        let meta = std.sys.Fs.lstat(path) ?? { continue }
+        if !(meta.kind is .Dir) { continue }
+        for item in std.sys.Fs.list(path) ?? [] {
+            if !(item.kind is .File) { continue }
+            let name = item.name
+            let .Some(leaf) = abandoned_file(folder, name) else { continue }
+            let info = std.sys.Fs.lstat("$path/$name") ?? { continue }
+            if !(info.kind is .File) || leaf.is_empty() && info.len != 0 { continue }
+            let recover = !leaf.is_empty() && !finished_json(path, leaf)
+            if shatter.native.Apple.finish_stage(root.borrow().raw_fd(), i.to_u8(), std.bytes.of_str(name), info.dev, info.inode, recover) != 0 { continue }
+            if recover { rescued += 1 } else { removed += 1 }
+        }
+    }
+    if removed > 0 || rescued > 0 { note("cleanup", "removed=$removed recovered=$rescued") }
+}
+
+pub fn sweep_transfers() needs { World } fails { std.sys.IoError } {
     sweep_scroll()?
     recover_restore()?
+    sweep_abandoned()
     let root = "${home()}/run"
     library_dir(saved_queue())?
     for name in ["inbox", "outbox"] {
@@ -64,7 +145,7 @@ pub fn sweep_transfers() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoErr
         if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 448)? }
         if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder } }
         for item in std.sys.Fs.list(folder)? {
-            if item.name.starts_with("transfer-") { std.sys.Fs.remove_tree("$folder/${item.name}")? }
+            if item.name.starts_with("transfer-") && !live_transfer(item.name) { std.sys.Fs.remove_tree("$folder/${item.name}")? }
         }
     }
     if std.sys.Fs.exists("$root/clipboard.json")? { std.sys.Fs.remove("$root/clipboard.json")? }

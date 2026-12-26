@@ -2,8 +2,7 @@ namespace shatter.cli
 
 pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(1) ?? ""
-    let op = "video.$verb"
-    let request = "{\"ask\":${shatter.quote(op)},\"dry\":$dry}"
+    let request = action_request(args, dry)
     let i: u64 = 2
     if verb != "sample" {
         if i >= args.len() || args[i].starts_with("--") { return usage("Give the video file first.") }
@@ -32,7 +31,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(1) ?? ""
-    let request = "{\"ask\":${shatter.quote("record.$verb")},\"dry\":$dry}"
+    let request = action_request(args, dry)
     if verb == "export" && args.len() == 5 && args[3] == "--out" {
         return save_recording(args[2], absolute(args[4]), dry)
     }
@@ -63,11 +62,8 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--no-controls" => { request = shatter.put(request, "controls", "false") }
             "--gif" => { request = shatter.put_text(request, "format", "gif") }
             "--area" => {
-                for key in ["x", "y", "w", "h"] {
-                    if i >= args.len() { return usage("Use --area X Y W H in display points.") }
-                    request = shatter.put(request, key, args[i])
-                    i += 1
-                }
+                request = area_arguments(request, args, i, false) ?? { return usage("Use --area X Y W H in display points.") }
+                i += 4
             }
             "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
                 if i >= args.len() { return usage("Give a value after $option.") }

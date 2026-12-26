@@ -21,7 +21,7 @@ pub fn stitch_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(1) ?? ""
-    let request = "{\"ask\":${shatter.quote("scroll.$verb")},\"dry\":$dry}"
+    let request = action_request(args, dry)
     if verb == "stop" && args.len() == 4 && args[2] == "--out" {
         return ask(shatter.put_text(request, "out", absolute(args[3])))
     }
@@ -38,12 +38,8 @@ pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
         } else {
             if args[i] == "--area" { i += 1 }
             if i + 4 > args.len() || !shatter.field(request, "x").is_null() { return usage("Give --area X Y W H or --window ID.") }
-            for key in ["x", "y", "w", "h"] {
-                let n: Option<i64> = try std.num.parse_i64(args[i])
-                let .Some(number) = n else { return usage("Use whole numbers for the scroll area.") }
-                request = shatter.put(request, key, "$number")
-                i += 1
-            }
+            request = area_arguments(request, args, i, true) ?? { return usage("Use whole numbers for the scroll area.") }
+            i += 4
         }
     }
     ask(request)

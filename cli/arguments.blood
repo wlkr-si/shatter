@@ -1,0 +1,22 @@
+namespace shatter.cli
+
+priv fn action_request(args: Vec<str>, dry: bool) -> str {
+    let action = args.get(1) ?? ""
+    "{\"ask\":${shatter.quote("${args[0]}.$action")},\"dry\":$dry}"
+}
+
+priv fn area_arguments(base: str, args: Vec<str>, start: u64, whole: bool) -> Option<str> {
+    if start + 4 > args.len() { return .None }
+    let result = base.clone()
+    let i = start
+    for key in ["x", "y", "w", "h"] {
+        let value = if whole {
+            let n: Option<i64> = try std.num.parse_i64(args[i])
+            let .Some(number) = n else { return .None }
+            "$number"
+        } else { args[i].clone() }
+        result = shatter.put(result, key, value)
+        i += 1
+    }
+    .Some(result)
+}

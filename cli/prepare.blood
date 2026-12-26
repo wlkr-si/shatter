@@ -19,13 +19,8 @@ pub fn prepare_command(args: Vec<str>, dry: bool) -> str needs { World } {
         i += 1
         if key == "rect" {
             if i + 4 > args.len() { return usage("Give --area X Y W H in screen points.") }
-            let rect = "{}"
-            for axis in ["x", "y", "w", "h"] {
-                let candidate: Option<i64> = try std.num.parse_i64(args[i])
-                let .Some(number) = candidate else { return usage("Give --area X Y W H as whole numbers.") }
-                rect = shatter.put(rect, axis, "$number")
-                i += 1
-            }
+            let .Some(rect) = area_arguments("{}", args, i, true) else { return usage("Give --area X Y W H as whole numbers.") }
+            i += 4
             request = shatter.put(request, key, rect)
             continue
         }

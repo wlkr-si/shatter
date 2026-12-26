@@ -185,7 +185,10 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
     if (!accurate) return nil;
     NSDictionary *fast = ReadText(input, YES, 0, error);
     if (!fast) return nil;
-    return @{@"languages": accurate[@"languages"], @"fast": fast[@"languages"]};
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    NSLocale *locale = NSLocale.currentLocale;
+    for (NSString *code in accurate[@"languages"]) names[code] = [locale displayNameForKey:NSLocaleIdentifier value:code] ?: code;
+    return @{@"languages": accurate[@"languages"], @"fast": fast[@"languages"], @"names":names};
   }
   BOOL fast = ![input[@"accurate"] boolValue];
   if (fast && [input[@"languages"] isKindOfClass:NSArray.class]) {

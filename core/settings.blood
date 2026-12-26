@@ -1,10 +1,44 @@
 namespace shatter
 
 @derive(std.Json)
-pub struct Setting { pub key: str, pub kind: str, pub initial: std.json.Value, pub meaning: str }
+pub struct Setting { pub key: str, pub kind: str, pub initial: std.json.Value, pub meaning: str, pub choices: Vec<SettingChoice> }
+
+@derive(std.Json)
+pub struct SettingChoice { pub value: str, pub title: str }
+
+priv fn choice(value: str, title: str) -> SettingChoice {
+    SettingChoice { value: value.clone(), title: title.clone() }
+}
+
+priv fn setting_choices(key: str) -> Vec<SettingChoice> {
+    match key {
+        "after_select" => [choice("capture", "Take the picture"), choice("adjust", "Let me adjust it")],
+        "after_upload" => [choice("none", "Do nothing"), choice("copy", "Copy link"), choice("markdown", "Copy Markdown link"),
+            choice("html", "Copy HTML link"), choice("qr", "Make QR code"), choice("open", "Open link"), choice("ask", "Ask each time")],
+        "appearance" => [choice("system", "System"), choice("light", "Light"), choice("dark", "Dark")],
+        "editor_edge" => [choice("left", "Left"), choice("top", "Top"), choice("right", "Right"), choice("bottom", "Bottom")],
+        "library_view" => [choice("grid", "Grid"), choice("list", "List")],
+        "library_click" => [choice("open", "Open"), choice("preview", "Preview"), choice("select", "Select")],
+        "library_title" => [choice("above", "Above pictures"), choice("below", "Below pictures"), choice("hidden", "Hidden")],
+        "overlay_sliders" => [choice("off", "Off"), choice("rgb", "RGB"), choice("hsl", "HSL"), choice("hsv", "HSV"), choice("cmyk", "CMYK")],
+        "overlay_format_template" => [choice("{hex}", "Hex"), choice("{rgb}", "RGB"), choice("{hsl}", "HSL"),
+            choice("{hsv}", "HSV"), choice("{cmyk}", "CMYK"), choice("{oklch}", "OKLCH"), choice("{decimal}", "Decimal")],
+        "overlay_info_template" => [choice("{value}", "Color value"), choice("{value} ({x}, {y})", "Color value and position"),
+            choice("{hex}", "Hex"), choice("{rgb}", "RGB"), choice("{hsl}", "HSL")],
+        "record_format" => [choice("mp4", "MP4"), choice("gif", "GIF"), choice("m4a", "M4A")],
+        "text_language" => [choice("", "Automatic")],
+        "toast_corner" => [choice("top-left", "Top left"), choice("top-right", "Top right"), choice("bottom-left", "Bottom left"), choice("bottom-right", "Bottom right")],
+        "toast_display" => [choice("capture", "Capture display"), choice("pointer", "Pointer display"), choice("main", "Main display")],
+        "toast_size" => [choice("small", "Small"), choice("standard", "Standard"), choice("large", "Large")],
+        "ui_spacing" => [choice("compact", "Compact"), choice("roomy", "Roomy")],
+        _ if !cue_setting(key).is_empty() => [choice("none", "None"), choice("default", "Default"), choice("shutter", "Shutter"),
+            choice("confirm", "Confirm"), choice("refuse", "Refuse"), choice("custom", "Custom file")],
+        _ => [],
+    }
+}
 
 pub fn setting(key: str, kind: str, initial: std.json.Value, meaning: str) -> Setting {
-    Setting { key: key.clone(), kind: kind.clone(), initial: initial.clone(), meaning: meaning.clone() }
+    Setting { key: key.clone(), kind: kind.clone(), initial: initial.clone(), meaning: meaning.clone(), choices: setting_choices(key) }
 }
 
 pub fn sound_cue(action: str) -> str {
@@ -90,17 +124,6 @@ pub fn desk_setting(key: str) -> bool {
 
 priv fn check_desk_setting(key: str, value: std.json.Value) -> str {
     let text = value.as_str() ?? ""
-    let choices: Vec<str> = match key {
-        "toast_corner" => ["top-left", "top-right", "bottom-left", "bottom-right"],
-        "toast_display" => ["capture", "pointer", "main"],
-        "toast_size" => ["small", "standard", "large"],
-        "appearance" => ["system", "light", "dark"],
-        "ui_spacing" => ["compact", "roomy"],
-        _ => [],
-    }
-    let display = if key == "toast_display" { std.num.parse_u64(text) ?? 0 } else { 0 }
-    if display > 0 && display <= 4294967295 { return "" }
-    if !choices.is_empty() && !choices.contains(text) { return "Choose ${std.text.join(choices, ", ")}." }
     if key == "toast_seconds" && (value.as_u64() ?? 61) > 60 { return "Choose 0 to 60 seconds." }
     if key == "toast_fade_ms" && (value.as_u64() ?? 1001) > 1000 { return "Choose 0 to 1000 milliseconds." }
     if key == "toast_buttons" || key == "tray_hidden" {
@@ -241,8 +264,17 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         _ => false,
     }
     if !valid { return "Give ${def.key} a ${def.kind} value." }
+    if !def.choices.is_empty() {
+        let text = value.as_str() ?? ""
+        let display = if def.key == "toast_display" { std.num.parse_u64(text) ?? 0 } else { 0 }
+        let custom = def.key == "text_language" || def.key == "overlay_format_template" || def.key == "overlay_info_template"
+        if !custom && !(display > 0 && display <= 4294967295) && !def.choices.any({ option => option.value == text }) {
+            let labels: Vec<str> = []
+            for option in def.choices { labels.push(option.value.clone()) }
+            return "Choose ${std.text.join(labels, ", ")}."
+        }
+    }
     if desk_setting(def.key) || def.key == "accent" { return check_desk_setting(def.key, value) }
-    if def.key == "after_upload" && !upload_action(value.as_str() ?? "") { return "Choose none, copy, markdown, html, qr, open or ask." }
     if def.key == "upload_routes" && value is .Object { keys, values } {
         for i in 0..keys.len() {
             let ext = keys[i]
@@ -252,10 +284,6 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
                 if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') { return "Use lowercase extensions without dots." }
             }
         }
-    }
-    if def.key == "record_format" {
-        let format = value.as_str() ?? ""
-        if format != "mp4" && format != "gif" && format != "m4a" { return "Choose mp4, gif or m4a." }
     }
     if def.key == "record_fps" {
         let fps = value.as_u64() ?? 0
@@ -279,19 +307,10 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
     }
     if def.key == "editor_shortcuts" { return check_editor_keys(def.initial, value) }
     if def.key == "editor_groups" { return check_editor_groups(value) }
-    if def.key == "editor_edge" {
-        let sides: Vec<str> = ["left","right","top","bottom"]
-        if !sides.contains(value.as_str() ?? "") { return "Choose left, right, top or bottom." }
-    }
-    if def.key == "after_select" {
-        let mode = value.as_str() ?? ""
-        if mode != "capture" && mode != "adjust" { return "Choose capture or adjust for after_select." }
-    }
     if def.key == "overlay_order" || def.key == "overlay_buttons" || def.key == "overlay_shortcuts" { return check_pick_bindings(def.key, value) }
     if def.key == "overlay_format_template" || def.key == "overlay_info_template" {
         return check_color_template(value.as_str() ?? "", def.key == "overlay_info_template")
     }
-    if def.key == "overlay_sliders" && !slider_modes().contains(value.as_str() ?? "") { return "Choose off, rgb, hsl, hsv or cmyk." }
     if def.key == "overlay_fps" && (value.as_u64() ?? 241) > 240 { return "Choose overlay_fps from 0 to 240." }
     if def.key == "sound_actions" {
         let actions: Set<str> = Set.new()
@@ -300,18 +319,11 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
             if sound_cue(action).is_empty() || !actions.insert(action) { return "Choose capture, copy, share or error once each." }
         }
     }
-    if !cue_setting(def.key).is_empty() {
-        let choices: Vec<str> = ["none", "default", "shutter", "confirm", "refuse", "custom"]
-        if !choices.contains(value.as_str() ?? "") { return "Choose none, default, shutter, confirm, refuse or custom." }
-    }
     if def.key == "sound_volume" && (value.as_u64() ?? 101) > 100 { return "Choose sound_volume from 0 to 100." }
     if def.key == "keep_days" && (value.as_u64() ?? 36501) > 36500 { return "Choose keep_days from 0 to 36500." }
     if def.key == "keep_bytes" && value.as_u64().is_none() { return "Choose zero or a positive byte limit." }
     if def.key.starts_with("library_") {
         let choice = value.as_str() ?? ""
-        if def.key == "library_view" && choice != "grid" && choice != "list" { return "Choose grid or list." }
-        if def.key == "library_click" && choice != "open" && choice != "select" && choice != "preview" { return "Choose open, preview or select." }
-        if def.key == "library_title" && choice != "above" && choice != "below" && choice != "hidden" { return "Choose above, below or hidden." }
         if def.key == "library_scrollbar" {
             let width = value.as_u64() ?? 17
             if width != 0 && (width < 4 || width > 16) { return "Choose zero or a width from 4 to 16." }

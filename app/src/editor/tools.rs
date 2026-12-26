@@ -101,6 +101,10 @@ impl Palette {
         self.panel = None;
         self.recording = None;
     }
+    pub(super) fn recording_key(&self) -> bool {
+        self.recording.is_some()
+    }
+
     fn keys(&self, id: &str) -> &[Value] {
         self.values["editor_shortcuts"][id].as_array().or_else(|| self.defaults["editor_shortcuts"][id].as_array()).map_or(&[], Vec::as_slice)
     }
@@ -120,7 +124,7 @@ fn symbols(chord: &str) -> String {
     settings::symbols(chord).replace("DELETE", "⌫").replace("PAGEUP", "⇞").replace("PAGEDOWN", "⇟").replace("HOME", "↖").replace("END", "↘")
 }
 
-fn chord(event: &KeyEvent, tx: &Tx) -> Option<String> {
+pub(super) fn chord(event: &KeyEvent, tx: &Tx) -> Option<String> {
     let mut shift = event.mods.shift;
     let key = match &event.key {
         Key::Delete | Key::Backspace => "delete".into(),
@@ -193,6 +197,9 @@ impl Window {
             move |s, reply| {
                 if s.editor_generation() == generation {
                     s.editor.palette.load(&reply);
+                    if s.page == "Settings" {
+                        settings::refresh_values(s, &reply);
+                    }
                 }
             },
         )

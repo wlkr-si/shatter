@@ -236,7 +236,9 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     let cuts = rows(&doc, "marks").iter().any(|m| kind(m) == "cut" && m["hidden"] != true);
     let perspective = doc["crop"]["points"].is_array();
     let smart_pad = doc["backdrop"]["kind"] == "smart";
-    if !cuts && !perspective && !smart_pad
+    if !cuts
+        && !perspective
+        && !smart_pad
         && !rows(&doc, "effects").iter().any(|v| {
             v["enabled"] != false
                 && matches!(
@@ -266,8 +268,12 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
         marks.retain(|m| kind(m) != "cut");
     }
     if let Some(fields) = doc.as_object_mut() {
-        if perspective { fields.remove("crop"); }
-        if smart_pad { fields.remove("backdrop"); }
+        if perspective {
+            fields.remove("crop");
+        }
+        if smart_pad {
+            fields.remove("backdrop");
+        }
     }
     doc["effects"] = json!([]);
     let path = line::temporary("png");
@@ -804,6 +810,35 @@ impl Window {
             },
         );
     }
+}
+
+pub(super) fn tool_name(id: &str) -> Option<&'static str> {
+    TOOLS.iter().find(|tool| tool.0 == id).map(|tool| tool.1)
+}
+
+pub(super) fn open_settings_panel(s: &mut Window, shortcuts: bool, tx: &mut Tx) {
+    let panel = if shortcuts { Panel::Keys } else { Panel::Layout };
+    s.show_menu(panel, tx);
+    s.run(
+        || ask(json!({"ask":"settings.list"})),
+        move |s, reply| {
+            if s.page == "Settings" && s.editor.palette.panel == Some(panel) {
+                s.editor.palette.load(&reply);
+            }
+        },
+    )
+}
+
+pub(super) fn settings_panel(s: &Window, k: Look, width: f32) -> Option<El> {
+    tools::inspector(&s.editor, k, width)
+}
+
+pub(super) fn settings_key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    s.editor.palette.panel.is_some() && (event.key == Key::Escape || s.editor.palette.recording_key()) && tools::key(s, event, tx)
+}
+
+pub(super) fn shortcut(event: &KeyEvent, tx: &Tx) -> Option<String> {
+    tools::chord(event, tx)
 }
 
 pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {

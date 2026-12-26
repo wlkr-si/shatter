@@ -985,7 +985,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 03 Capture choices | Ran | `tray state` and `tray shot FILE` showed area, screen and last selection. No capture performed. |
 | 04 Send choices | Ran | `system share ID` enumerated eight installed services. The Uploaders confirmation showed Upload and Cancel without making a request. |
 | 05 Send clipboard image | Ran | A named pasteboard image went through `clipboard read --out FILE` and `uploader test ID --file FILE`. The loopback receiver got the exact PNG. |
-| 06 Tools collection | Ran | `tray shot FILE --menu tools` listed Open Tools, text, pointer highlight and display test. `tray press text FILE` opened the text selection offscreen. The Tools page is tracked in #48. |
+| 06 Tools collection | Ran | `tray shot FILE --menu tools` listed Open Tools, text, pointer highlight and display test. `tray press text FILE` opened the text selection offscreen. `window show tools --dry-run` and `shot FILE --page Tools` passed with the #48 page in place. |
 | 07 Color conversion | Ran | `color convert '#087D3D'`. |
 | 08 Display eyedropper | Ran | `color X Y` read an opaque screen point on the installed app. Transparent screen pixels returned a named refusal. |
 | 09 Video export | Ran | `video render FILE --mute --width 320 --out export.mp4` on generated frames. |

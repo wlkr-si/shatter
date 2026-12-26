@@ -1,0 +1,160 @@
+namespace shatter.engine
+
+priv fn optional_document(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { read_json(path)? } else { "" }
+}
+
+priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool) -> str needs { World } {
+    let options = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive"
+    if doc.effects.is_empty() {
+        return shatter.native.call("render", "{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(doc)},$options}")
+    }
+    let file = "${home()}/run/edit-${std.sys.Clock.now()}"
+    let first = "$file-crop.png"
+    let second = "$file-effects.png"
+    defer {
+        std.sys.Fs.remove(first) ?? ()
+        std.sys.Fs.remove(second) ?? ()
+    }
+    let base = shatter.EditDocument { marks: doc.marks.clone(), crop: doc.crop.clone() }
+    let crop = shatter.native.call("render", "{\"path\":${shatter.quote(original)},\"edit\":${std.json.encode(base)},\"out\":${shatter.quote(first)}}")
+    if !shatter.text(crop, "error").is_empty() { return crop }
+    let effects = shatter.native.call("effects.apply", "{\"path\":${shatter.quote(first)},\"out\":${shatter.quote(second)},\"effects\":${std.json.encode(doc.effects)}}")
+    if !shatter.text(effects, "error").is_empty() { return effects }
+    let back = shatter.EditDocument { backdrop: doc.backdrop.clone() }
+    shatter.native.call("render", "{\"path\":${shatter.quote(second)},\"edit\":${std.json.encode(back)},$options}")
+}
+
+priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture) needs { World } fails { shatter.EditError } {
+    for mark in doc.marks {
+        if mark.contains("on") {
+            let raw = shatter.native.call("text.read", "{\"path\":${shatter.quote(item.original)}}")
+            if !shatter.text(raw, "error").is_empty() {
+                fail shatter.EditError { code: "refused", message: "Cannot place marks until text.read can read this picture. Try shatter text first." }
+            }
+            shatter.edit_place(mut doc, raw)?
+            break
+        }
+    }
+    shatter.edit_validate(mut doc, mut history, item.w, item.h)?
+}
+
+priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, cwd: str, keep: bool) -> str needs { World } fails { std.sys.IoError } {
+    for m in mut doc.marks {
+        if shatter.mark_text(m, "kind") != "image" { continue }
+        let source = shatter.mark_text(m, "path")
+        if !source.starts_with("/") { source = std.path.join(cwd, source) }
+        if !source.starts_with("/") { return shatter.refuse("usage", "Give the image mark an absolute path.") }
+        source = std.path.normalize(source)
+        if !(std.sys.Fs.lstat(source)?.kind is .File) { return shatter.refuse("refused", "Choose a regular file for the image mark.") }
+        if !source.starts_with("$dir/asset-") {
+            let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
+            if !shatter.text(info, "error").is_empty() { return info }
+            if keep {
+                let asset = "$dir/asset-${shatter.mark_text(m, "id")}-${std.sys.Clock.now()}"
+                let _ = std.sys.Fs.copy_file(source, asset)?
+                source = asset
+            }
+        }
+        m.insert("path", .Str { value: source })
+    }
+    ""
+}
+
+priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.EditDocument) -> str needs { World } fails { std.sys.IoError } {
+    let out = shatter.text(request, "out")
+    let external = !out.is_empty()
+    if external && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
+    if !external && shatter.text(request, "ask") == "export" { return shatter.refuse("usage", "Give export a new output path.") }
+    let format = std.text.lower(shatter.text(request, "format"))
+    if format.is_empty() && external {
+        let parts = out.split(".")
+        if parts.len() > 1 { format = std.text.lower(parts[parts.len() - 1]) }
+    }
+    if format.is_empty() { format = "png" }
+    if format == "jpg" { format = "jpeg" }
+    let formats: Vec<str> = ["png", "bgra", "jpeg", "heic", "tiff"]
+    if !formats.contains(format) { return shatter.refuse("usage", "Choose png, jpeg, tiff, heic or bgra.") }
+    let quality = shatter.field(request, "quality").as_f64() ?? 0.94
+    if quality < 0.0 || quality > 100.0 { return shatter.refuse("usage", "Choose a quality from 0 to 100.") }
+    if !external {
+        let name = if shatter.field(request, "edit").is_object() { "preview" } else { "render" }
+        out = "$dir/$name.$format"
+    } else if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
+    if shatter.flag(request, "dry") { return "{\"dry\":true,\"changed\":false,\"path\":${shatter.quote(out)}}" }
+    let result = edit_render(item.original, doc, out, format, quality, external)
+    if !shatter.text(result, "error").is_empty() { return result }
+    shatter.put(shatter.put(result, "id", shatter.quote(item.id)), "changed", "true")
+}
+
+priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
+    let ask = shatter.text(request, "ask")
+    if ask == "edit.kinds" { return shatter.native.call("render.kinds", "{}") }
+    let meta = capture(shatter.text(request, "id"))
+    if !shatter.text(meta, "error").is_empty() { return meta }
+    let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else { return shatter.refuse("failed", "The capture could not be read.") }
+    if item.kind == "video" { return shatter.refuse("usage", "Choose a picture or extract a movie frame.") }
+    let dir = "${home()}/captures/${item.id}"
+    let path = "$dir/edit.json"
+    let stack = "$dir/edit-history.json"
+    let render = ask == "render" || ask == "export"
+    let preview = render && !shatter.field(request, "edit").is_null()
+    let action = if ask.starts_with("edit.") { ask[5..ask.len()].clone() } else { shatter.text(request, "action") }
+    if action.is_empty() { action = "show" }
+    let dry = shatter.flag(request, "dry")
+    let saved = optional_document(path)?
+    let history = shatter.EditHistory {}
+    let doc = if saved.is_empty() { shatter.EditDocument {} } else { shatter.edit_decode(saved)? }
+    if render {
+        if preview { doc = shatter.edit_decode(std.json.encode(shatter.field(request, "edit")))? }
+        prepare_edit(mut doc, mut history, item)?
+        let problem = edit_assets(mut doc, dir, shatter.text(request, "cwd"), false)?
+        if !problem.is_empty() { return problem }
+        return edit_output(item, dir, request, doc)?
+    }
+    let old_stack = optional_document(stack)?
+    if !old_stack.is_empty() {
+        history = std.json.decode<shatter.EditHistory>(old_stack) catch { std.json.Bad { .. } => return shatter.refuse("failed", "The undo history could not be read.") }
+    }
+    shatter.edit_validate(mut doc, mut history, item.w, item.h)?
+    let before = std.json.encode(doc)
+    if action != "show" {
+        shatter.edit_action(mut doc, mut history, action, request)?
+        prepare_edit(mut doc, mut history, item)?
+        let problem = edit_assets(mut doc, dir, shatter.text(request, "cwd"), !dry)?
+        if !problem.is_empty() { return problem }
+    }
+    let after = std.json.encode(doc)
+    let changed = !dry && before != after
+    let empty = doc.marks.is_empty() && doc.crop.is_none() && doc.effects.is_empty() && doc.backdrop.is_none()
+    let target = if empty { item.original.clone() } else { "$dir/render.png" }
+    if changed {
+        shatter.edit_remember(mut history, action, before)
+        let records = std.json.encode(history)
+        if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused", "Use a smaller edit document.") }
+        let stage = "${home()}/run/render-${std.sys.Clock.now()}.png"
+        defer { std.sys.Fs.remove(stage) ?? () }
+        if !empty {
+            let result = edit_render(item.original, doc, stage, "png", 1.0, false)
+            if !shatter.text(result, "error").is_empty() { return result }
+        }
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document(path)? != saved || optional_document(stack)? != old_stack {
+            return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
+        }
+        std.sys.Fs.write_atomic(stack, records)?
+        errdefer { std.sys.Fs.write_atomic(stack, old_stack) ?? () }
+        std.sys.Fs.write_atomic(path, after)?
+        if !empty { std.sys.Fs.rename(stage, target)? }
+        else { std.sys.Fs.remove("$dir/render.png") ?? () }
+    }
+    "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edit\":$after,\"next\":${history.next},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
+}
+
+pub fn edit(request: str) -> str needs { World } {
+    try { edit_execute(request)? } catch {
+        std.sys.IoError { kind, .. } => file_error(kind),
+        shatter.EditError { code, message } => shatter.refuse(code, message),
+    }
+}

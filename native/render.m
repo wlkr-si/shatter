@@ -676,9 +676,11 @@ static NSDictionary *Render(NSDictionary *input, NSError **error) {
     }
     CGImageRelease(image);
   }
-  BOOL ok = [bytes writeToFile:out options:NSDataWritingAtomic error:error];
+  NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
+  BOOL ok = [bytes writeToFile:out options:mode error:error];
   CGContextRelease(c);
   if (!ok) {
+    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
     if (!*error) *error = ShatterRefusal(@"failed", @"Could not write the rendered picture.");
     return nil;
   }

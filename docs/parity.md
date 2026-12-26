@@ -1,14 +1,14 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **863 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **959 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 338 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
-| Pending | 90 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 370 | A useful behavior or option is missing or incomplete. |
+| Ran | 402 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Pending | 113 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 377 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
-| Access | 36 | A provider, potential charge, additional permission or control of another app is involved. |
+| Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
 ## Reproduce the file work
 
@@ -18,9 +18,9 @@ Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools
 
 ## Coverage boundaries
 
-The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. Gallery captions identify screens but cannot establish every visible setting. Video-only interactions and individual historical options beyond the release index remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
+The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. The gallery maps all 29 captions in page order, including the repeated theme view. These labels identify screens but cannot establish every visible setting. The legacy shortcut reference maps actions to command evidence, without claiming that the Windows keystroke works on macOS. Video-only interactions and individual historical options beyond the release index remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
 
-[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare-convert-and-compare-pictures) · [Read, search and translate](#read-search-and-translate) · [Pointer, color and pins](#pointer-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload-links-and-storage) · [Launch, automation and preferences](#launch-automation-and-preferences) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index)
+[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare-convert-and-compare-pictures) · [Read, search and translate](#read-search-and-translate) · [Pointer, color and pins](#pointer-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload-links-and-storage) · [Launch, automation and preferences](#launch-automation-and-preferences) · [Legacy shortcut reference](#legacy-shortcut-reference) · [Published gallery by screen](#published-gallery-by-screen) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index)
 
 
 ## Capture and selection
@@ -58,8 +58,6 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Dismiss selection | Ran | `overlay close`. |
 | Quick release | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
 | Invert release | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
-| Constrain proportions | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
-| Move during drag | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
 | Nudge region | Ran | `overlay key right` moved an offscreen selection from x=35 to x=36. |
 | Switch selection and markup | Ran | `overlay tool box` then `overlay tool select` on a file. |
 | Pre-capture box | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
@@ -131,8 +129,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Tags | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
 | Filter by tag | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
 | Search recognized words | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
-| Remove local capture | Pending | `history remove ID`, `restore ID`. |
-| Restore from trash | Pending | `history remove ID`, `restore ID`. |
+| Remove local capture | Ran | `history remove ID`, `restore ID`. |
+| Restore from trash | Ran | `history remove ID`, `restore ID`. |
 | Preview retention | Ran | `keep --dry-run`. No retention policy enabled. |
 | Flattened backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Inspect backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
@@ -151,6 +149,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
+| Reset document | Ran | `edit ID reset` cleared the mark fixture in the development library. |
 | Move | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
 | Change properties | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
 | Change stacking order | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
@@ -180,8 +179,6 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Cancel | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
 | Confirm crop | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
 | Clear selection | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
-| Delete mark | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
-| Reset document | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
 | Smart padding | Gap | No matching setting found in the checked schema. |
 | Auto-grow canvas | Gap | No matching setting found in the checked schema. |
 | Draggable editor toolbar | Gap | No matching setting found in the checked schema. |
@@ -454,7 +451,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Locate text | Ran | `look examples/receipt.png --find Total` returned a 77 × 33 box. `history search Total` returned one hit. |
 | Searchable capture history | Ran | `look examples/receipt.png --find Total` returned a 77 × 33 box. `history search Total` returned one hit. |
 | Explicit languages | Ran | `text FILE --languages en-US --accurate --plain` on the receipt. |
-| Background indexing switch | Pending | `text FILE --languages en-US`, `settings set index_text true`, `keys press text FILE`. No live shortcut registered. |
+| Background indexing switch | Ran | `settings set index_text false` then `settings set index_text true` both reported a change. |
 | Silent OCR shortcut | Pending | `text FILE --languages en-US`, `settings set index_text true`, `keys press text FILE`. No live shortcut registered. |
 | Adjacent text file | Ran | `text FILE --accurate --plain --single-line --out receipt.txt` saved 184 bytes matching the returned text. After covering an email in a library item, `text ID --out visible.txt` omitted it. Supply a fresh path explicitly. |
 | Interactive correction | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
@@ -825,9 +822,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Settings schema | Ran | `settings list`, `settings get after_select`, `settings apply '{"save_after_capture":false,"copy_after_capture":false,"toast":false,"sound":false}'` in the development home. |
 | Read one key | Ran | `settings list`, `settings get after_select`, `settings apply '{"save_after_capture":false,"copy_after_capture":false,"toast":false,"sound":false}'` in the development home. |
 | Apply settings together | Ran | `settings list`, `settings get after_select`, `settings apply '{"save_after_capture":false,"copy_after_capture":false,"toast":false,"sound":false}'` in the development home. |
+| Task CLI alias | Ran | `examples/receipt.png -task ReadDemo` imported the receipt and ran the named workflow. |
 | Hotkey assignment | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
 | Custom workflow binding | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
-| Task CLI alias | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
 | Workflow CLI alias | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
 | Startup | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
 | Notification sounds | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
@@ -851,6 +848,116 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Custom accent | Gap | No matching keys in the checked schema. Shatter targets macOS. |
 | Full UI translations | Gap | No matching keys in the checked schema. Shatter targets macOS. |
 | Cross-platform build selector | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+
+## Legacy shortcut reference
+
+[Keybinds](https://getsharex.com/docs/keybinds)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Press or Insert to begin | Ran | `overlay down 45 45` on a frozen file. No Insert key tested. |
+| Delete a mark | Ran | `edit ID remove m2` on the mark fixture. |
+| Shift+Delete all marks | Gap | `edit ID reset` also resets the document. There is no marks-only shortcut established here. |
+| Ctrl+C geometry | Gap | `overlay state` reports a rectangle. A geometry-copy shortcut remains open. |
+| Ctrl+V stamp or label | Pending | A named pasteboard read and an image mark ran separately. Direct paste in the editor needs a window run. |
+| Ctrl+D duplicate | Gap | Adding a new mark is possible. A dedicated duplicate operation was not found. |
+| Ctrl+Z and Ctrl+Y history | Ran | `edit ID undo` and `edit ID redo` on the file document. |
+| Arrows to move | Ran | `overlay key right` nudged a file selection one point. Use `edit ID move MARK DX DY` for a mark. |
+| Ctrl+arrows lower corner | Gap | Exact corner accelerators are missing. Change mark bounds with `edit ID set MARK`. |
+| Alt+arrows upper corner | Gap | Exact corner accelerators are missing. Change mark bounds with `edit ID set MARK`. |
+| Shift+arrows larger move | Ran | `overlay key right --shift` moved the file rectangle ten points. |
+| Home to top | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
+| End to bottom | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
+| Page Up one layer | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
+| Page Down one layer | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
+| Wheel to size the loupe | Gap | No matching bindings verified in the selection tool. |
+| Ctrl to draw over existing shapes | Gap | No matching bindings verified in the selection tool. |
+| Release or Insert to finish | Ran | `overlay up 230 170` after down and move produced 185 × 125. |
+| Right button or Delete during a drag | Pending | Check the cancellation gesture separately from dismissing the overlay. |
+| Ctrl-drag reposition | Ran | `overlay key space` during a drag, move and `overlay key space-up` translated a 270 × 270 selection without resizing it. |
+| Shift-drag equal dimensions | Ran | `overlay key square` then dragged a 270 × 270 square on a file. |
+| Alt-drag preset snap | Pending | Saved size ran separately. Snapping gestures need a window run. |
+| Click to select a mark | Pending | File edit commands cover move and removal. Check the hit targets on a real editor. |
+| Drag a selected mark | Pending | File edit commands cover move and removal. Check the hit targets on a real editor. |
+| Right-click mark removal | Pending | File edit commands cover move and removal. Check the hit targets on a real editor. |
+| Escape or secondary click to dismiss | Ran | `overlay key escape` ended the offscreen session. A subsequent `overlay close` returned unchanged. |
+| Tab or middle click to toggle tools | Pending | `overlay tool select` ran. The exact accelerator is a separate check. |
+| Space for all displays | Pending | The file run did not capture a display. See [capture](#capture-and-selection) for command routes. |
+| Number for one display | Pending | The file run did not capture a display. See [capture](#capture-and-selection) for command routes. |
+| Tilde for active display | Pending | The file run did not capture a display. See [capture](#capture-and-selection) for command routes. |
+| Return or double click for several areas | Pending | The file run did not capture a display. See [capture](#capture-and-selection) for command routes. |
+| Middle-button pan | Pending | Check viewport behavior in the editor window. |
+| Ctrl-wheel anchored zoom | Pending | Check viewport behavior in the editor window. |
+| Ctrl+plus to enlarge | Pending | Check viewport behavior in the editor window. |
+| Ctrl+minus to shrink | Pending | Check viewport behavior in the editor window. |
+| Ctrl+0 reset | Pending | Check viewport behavior in the editor window. |
+| Ctrl+Alt+0 fit | Pending | Check viewport behavior in the editor window. |
+| Enter to continue | Pending | The legacy task continuation keys need interactive proof. |
+| Space or secondary click to skip | Pending | The legacy task continuation keys need interactive proof. |
+| Escape to stop workflow | Pending | The legacy task continuation keys need interactive proof. |
+| Ctrl+S write | Ran | `save latest --folder DIR --pattern '%yy-%i{4}'` and `export latest --out FILE.png` wrote new files. |
+| Ctrl+Shift+S choose path | Ran | `save latest --folder DIR --pattern '%yy-%i{4}'` and `export latest --out FILE.png` wrote new files. |
+| Ctrl+C image | Ran | `clipboard write latest --pasteboard NAME` used an isolated board. |
+| Ctrl+U send | Ran | `share latest --uploader localdemo` reached the local mock host only. |
+| Ctrl+P paper output | Pending | `print ID --yes` was excluded. |
+| M select | Ran | `overlay tool select` on a file. The shared Mac selection key is V. |
+| O outlined text | Ran | `edit latest add text --x 90 --y 240 --text Test --outline --size 80`. |
+| T backed text | Ran | `edit latest add text --x 350 --y 240 --text Fill --fill '#FFFFFF' --size 80`. |
+| C crop | Ran | `edit ID crop 60 70 400 230`. |
+| X strip removal | Ran | `edit latest add cut --y 270 --h 20 --edge straight`. X is a cover in the Mac editor. |
+| Pin primary drag | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
+| Pin wheel or plus and minus | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
+| Pin Ctrl-wheel fade | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
+| Pin Escape or secondary click | Ran | `pin close ID` closed a hidden pin. No physical click. |
+| Pin middle-button reset | Pending | Reset and copy shortcuts need verification. |
+| Pin Ctrl+C | Pending | Reset and copy shortcuts need verification. |
+| Pin double-click collapse | Gap | The documented Mac double click closes the pin. |
+| R tool, rect | Ran | `edit ID apply examples/marks.json` rendered `m8`. See [mark controls](edit.md). |
+| E tool, ellipse | Ran | `edit ID apply examples/marks.json` rendered `m9`. See [mark controls](edit.md). |
+| F tool, pen | Ran | `edit ID apply examples/marks.json` rendered `m7`. See [mark controls](edit.md). |
+| L tool, line | Ran | `edit ID apply examples/marks.json` rendered `m12`. See [mark controls](edit.md). |
+| A tool, arrow | Ran | `edit ID apply examples/marks.json` rendered `m14`. See [mark controls](edit.md). |
+| S tool, callout | Ran | `edit ID apply examples/marks.json` rendered `m13`. See [mark controls](edit.md). |
+| I tool, step | Ran | `edit ID apply examples/marks.json` rendered `m10`. See [mark controls](edit.md). |
+| B tool, blur | Ran | `edit ID apply examples/marks.json` rendered `m4`. See [mark controls](edit.md). |
+| P tool, pixelate | Ran | `edit ID apply examples/marks.json` rendered `m3`. See [mark controls](edit.md). |
+| H tool, marker | Ran | `edit ID apply examples/marks.json` rendered `m6`. See [mark controls](edit.md). |
+
+## Published gallery by screen
+
+[Screenshots](https://getsharex.com/screenshots)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| 01 Library | Pending | `history list` ran. The window and its secondary menu need a visual pass. |
+| 02 Context actions | Pending | `history list` ran. The window and its secondary menu need a visual pass. |
+| 03 Capture choices | Ran | `tray state` and `tray shot FILE` showed area, screen and last selection. No capture performed. |
+| 04 Send choices | Pending | A named board and mock host ran separately. No live menu selection. |
+| 05 Send clipboard image | Pending | A named board and mock host ran separately. No live menu selection. |
+| 06 Tools collection | Gap | `tray state` lists capture, text and scrolling actions but lacks the full toolbox menu. |
+| 07 Color conversion | Ran | `color convert '#087D3D'`. |
+| 08 Display eyedropper | Pending | `color pick FILE X Y` only sampled a file. |
+| 09 Video export | Ran | `video render FILE --mute --width 320 --out export.mp4` on generated frames. |
+| 10 Picture marks | Ran | `edit ID apply examples/marks.json` then `export ID --out FILE.png`. |
+| 11 Effects panel | Ran | `effects sheet FILE --out effects.png` rendered the samples. |
+| 12 Sheet composer | Ran | `combine A B C --direction horizontal --wrap 2 --out rows.png` exercised the layout. |
+| 13 Follow-up tasks | Ran | `workflow check ReadDemo` then `workflow run ReadDemo FILE` executed a read step. |
+| 14 After sending | Gap | Receipt commands exist. No equivalent configurable post-upload menu. |
+| 15 Imgur profile | Access | Provider setup requires account access. No credentials used. |
+| 16 S3 profile | Access | Provider setup requires account access. No credentials used. |
+| 17 Uploader profile | Ran | `uploader show json34` and `uploader test json34 --file sample.png` used loopback. |
+| 18 General preferences | Ran | `settings list` and `settings get after_select` read local settings. |
+| 19 Theme view | Gap | The settings list lacks equivalent theme configuration. |
+| 20 Alternate theme view | Gap | The settings list lacks equivalent theme configuration. |
+| 21 Notification settings | Ran | `settings apply '{"toast":false,"sound":false}'` kept file runs quiet. |
+| 22 Image settings | Ran | `image formats` listed encoders. Per-format settings are compared above. |
+| 23 Capture defaults | Ran | `settings apply '{"copy_after_capture":false,"save_after_capture":false}'` in development. |
+| 24 Selection behavior | Ran | `overlay open FILE --after-select adjust` kept the selected rectangle adjustable. |
+| 25 Recording defaults | Pending | Only generated videos were exercised. |
+| 26 Recording details | Pending | Only generated videos were exercised. |
+| 27 Shortcut table | Ran | `keys list` was inspected in development with no registrations. |
+| 28 Capture log | Ran | `history list` and `history search tag:demo`. |
+| 29 Picture grid | Pending | The gallery view needs a visual check. |
 
 ## Additional choices from release notes
 
@@ -915,7 +1022,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Auto-switch PNG to JPEG | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
 | GIF quantizer control | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
 | Column widths | Gap | The CLI supports search, tagging and capture details. |
-| Favorite history entries | Gap | The CLI supports search, tagging and capture details. |
+| Dedicated favorite button | Gap | The CLI supports search, tagging and capture details. |
 | Rename source file | Gap | The CLI supports search, tagging and capture details. |
 | History wildcard patterns | Gap | The CLI supports search, tagging and capture details. |
 | History autocomplete | Gap | The CLI supports search, tagging and capture details. |
@@ -924,11 +1031,14 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Thumbnail title location | Gap | The CLI supports search, tagging and capture details. |
 | Automatic preview visibility | Gap | The CLI supports search, tagging and capture details. |
 | List statistics by process | Gap | The CLI supports search, tagging and capture details. |
-| Two-digit year token | Gap | Use `name preview PATTERN` to check actual supported tokens. |
-| Random words | Gap | Use `name preview PATTERN` to check actual supported tokens. |
-| Random emoji | Gap | Use `name preview PATTERN` to check actual supported tokens. |
-| Random line from file | Gap | Use `name preview PATTERN` to check actual supported tokens. |
-| Auto-incrementing counter | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Two-digit year token | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
+| Random words | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
+| Random emoji | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
+| Random line from file | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
+| Random digits | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
+| Unambiguous random text | Ran | `name preview '%yy-%i{4}-%radjective-%ranimal-%remoji{2}-%rn{4}-%rna{4}-%rf{FILE.txt}' --id latest` read a local two-line list. |
+| Auto-incrementing counter | Ran | `save latest --folder DIR --pattern '%yy-%i{4}'` twice wrote 26-0001.png and 26-0002.png. Preview left the counter unchanged. |
+| Favorite by tag | Ran | `history tag latest favorite` then `history search tag:favorite` returned the marked capture. |
 | Time-zone override | Gap | Use `name preview PATTERN` to check actual supported tokens. |
 | Custom subfolder token pattern | Gap | Use `name preview PATTERN` to check actual supported tokens. |
 | Per-action sounds | Gap | No equivalent options in the app settings returned by the resident. |
@@ -984,7 +1094,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | Release | Entries | What carries over |
 | --- | ---: | --- |
 | [ShareX 22.5.0](https://getsharex.com/changelog#v22.5.0) | 52 | OCR paragraph grouping and history search ran. Pixel art, toolbar preferences, animated previews, diagnostics and GIF cropping still need work. |
-| [ShareX 22.4.0](https://getsharex.com/changelog#v22.4.0) | 20 | Ruler and one-shot delay have command routes. Task layout, compact icons, expanding canvas, freehand arrows and HDR options are gaps. |
+| [ShareX 22.4.0](https://getsharex.com/changelog#v22.4.0) | 20 | Ruler and one-shot delay have command routes. Task layout, compact icons, expanding canvas and HDR options are gaps. |
 | [ShareX 22.3.0](https://getsharex.com/changelog#v22.3.0) | 8 | Multiple regions ran on files. Live transparent capture and toolbar placement remain unchecked. |
 | [ShareX 22.2.0](https://getsharex.com/changelog#v22.2.0) | 11 | Lossless WebP ran. Separate photo project editing, translations and remembered export choices are gaps. |
 | [ShareX 22.1.0](https://getsharex.com/changelog#v22.1.0) | 10 | Cloning runs on a rectangular patch. Editable clones, local statistics and customizable toolbars are missing. |
@@ -1021,7 +1131,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 12.4.1](https://getsharex.com/changelog#v12.4.1) | 1 | Maintenance. |
 | [ShareX 12.4.0](https://getsharex.com/changelog#v12.4.0) | 62 | Binary and multipart requests ran. Other body types, editor prompts, early link copying and unattended QR scanning need checks. |
 | [ShareX 12.3.1](https://getsharex.com/changelog#v12.3.1) | 1 | Maintenance. |
-| [ShareX 12.3.0](https://getsharex.com/changelog#v12.3.0) | 44 | Random filenames, WebP and APNG ran. Two-pass capture, OCR sidecars, URL filters and legacy syntax differ. |
+| [ShareX 12.3.0](https://getsharex.com/changelog#v12.3.0) | 44 | Random filenames, WebP and APNG ran. Text sidecars ran. Two-pass capture, URL filters and legacy syntax differ. |
 | [ShareX 12.2.0](https://getsharex.com/changelog#v12.2.0) | 66 | See keyboard controls and uploader tables. Cloud permissions depend on each account. DNS replacement is outside capture. |
 | [ShareX 12.1.1](https://getsharex.com/changelog#v12.1.1) | 1 | Maintenance. |
 | [ShareX 12.1.0](https://getsharex.com/changelog#v12.1.0) | 58 | Auto crop and QR commands ran. Sticker packs, sharing syntax and generated word tokens are incomplete. |
@@ -1043,10 +1153,10 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 10.9.1](https://getsharex.com/changelog#v10.9.1) | 1 | Maintenance. |
 | [ShareX 10.9.0](https://getsharex.com/changelog#v10.9.0) | 8 | Single-resident and naming behavior differ. No certificate bypass is proposed. |
 | [ShareX 10.8.0](https://getsharex.com/changelog#v10.8.0) | 8 | History filters ran. Quick-task continuation and recent-item customization remain open. |
-| [ShareX 10.7.0](https://getsharex.com/changelog#v10.7.0) | 10 | Backup and folder JSON ran. HTML indexing and configurable task columns are gaps. |
+| [ShareX 10.7.0](https://getsharex.com/changelog#v10.7.0) | 10 | Backup, HTML and JSON indexing ran. Configurable task columns are missing. |
 | [ShareX 10.6.1](https://getsharex.com/changelog#v10.6.1) | 5 | QR scanning ran. Clipboard compatibility and special folder variables differ. |
 | [ShareX 10.6.0](https://getsharex.com/changelog#v10.6.0) | 11 | Custom profiles ran. Early URL copy, hash text conversion and IRC integration remain open. |
-| [ShareX 10.5.0](https://getsharex.com/changelog#v10.5.0) | 13 | GIF and JSON response handling ran. XML, tray state and fallback hosts need separate checks. |
+| [ShareX 10.5.0](https://getsharex.com/changelog#v10.5.0) | 13 | GIF and JSON response handling ran. XML and tray state ran. Fallback hosts remain open. |
 | [ShareX 10.4.0](https://getsharex.com/changelog#v10.4.0) | 24 | Header extraction ran. Scroll close behavior, hotkey disable and automatic retry differ. |
 | [ShareX 10.3.0](https://getsharex.com/changelog#v10.3.0) | 8 | Stitching and combining ran. Hidden Windows action windows do not transfer directly. |
 | [ShareX 10.2.5](https://getsharex.com/changelog#v10.2.5) | 5 | Recorder timer controls need live proof. Taskbar attention is Windows-specific. |
@@ -1062,7 +1172,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 9.6.0](https://getsharex.com/changelog#v9.6.0) | 6 | Language packs, browser override and hourly updater choices differ. |
 | [ShareX 9.5.0](https://getsharex.com/changelog#v9.5.0) | 8 | Workflows and resize ran. Last-region recording, auto-capture hotkeys and account destinations need checks. |
 | [ShareX 9.4.2](https://getsharex.com/changelog#v9.4.2) | 5 | Watermark and shortcut listing ran. The installed resident stays up when a command exits. |
-| [ShareX 9.4.1](https://getsharex.com/changelog#v9.4.1) | 2 | Text upload input and abort behavior need review. |
+| [ShareX 9.4.1](https://getsharex.com/changelog#v9.4.1) | 2 | Mock text upload succeeded. Canceling a slow transfer exited with a refusal. |
 | [ShareX 9.4.0](https://getsharex.com/changelog#v9.4.0) | 13 | Effects and speech bubbles ran. Extension filters and manual recording start need confirmation. |
 | [ShareX 9.3.1](https://getsharex.com/changelog#v9.3.1) | 2 | Completion sounds and live object selection unverified. |
 | [ShareX 9.3.0](https://getsharex.com/changelog#v9.3.0) | 22 | Gradient backdrops ran. Two-digit year, audio-only capture and provider choices differ. |
@@ -1079,7 +1189,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 8.4.1](https://getsharex.com/changelog#v8.4.1) | 5 | Profile import, watermark and torn edge samples ran. Profile export remains open. |
 | [ShareX 8.4.0](https://getsharex.com/changelog#v8.4.0) | 10 | Effect categories ran. FTP and Jira require separate integrations. |
 | [ShareX 8.3.0](https://getsharex.com/changelog#v8.3.0) | 5 | Color conversion ran. Live transfer progress in a menu icon remains unchecked. |
-| [ShareX 8.2.0.655](https://getsharex.com/changelog#sharex-820655---2013-09-26) | 6 | Recursive JSON ran. HTML index, clipboard templates and region performance switches differ. |
+| [ShareX 8.2.0.655](https://getsharex.com/changelog#sharex-820655---2013-09-26) | 6 | Recursive JSON and HTML indexing ran. Clipboard templates and region performance switches differ. |
 | [ShareX 8.1.0.573](https://getsharex.com/changelog#sharex-810573---2013-09-04) | 5 | Shortcuts and recorder have command routes. Proxy and clipboard templates are not equivalent. |
 | [ShareX 8.0.0.463](https://getsharex.com/changelog#sharex-800463---2013-08-12) | 7 | Display selection and auto capture require live proof. Windows taskbar integration is platform-specific. |
 | [ShareX 7.0.0.350](https://getsharex.com/changelog#sharex-700350---2013-04-05) | 10 | Editable capture files ran. Hosted albums, search, social and mail depend on accounts. |

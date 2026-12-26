@@ -4,7 +4,14 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(1) ?? ""
     let request = action_request(args, dry)
     let i: u64 = 2
-    if verb != "sample" {
+    if verb == "join" {
+        let paths: Vec<str> = []
+        while i < args.len() && !args[i].starts_with("--") {
+            paths.push(absolute(args[i]))
+            i += 1
+        }
+        request = shatter.put(request, "paths", std.json.encode(paths))
+    } else if verb != "sample" {
         if i >= args.len() || args[i].starts_with("--") { return usage("Give the video file first.") }
         request = shatter.put_text(request, "path", absolute(args[i]))
         i += 1
@@ -13,7 +20,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let option = args[i].clone()
         if !option.starts_with("--") || i + 1 >= args.len() { return usage("Give a value after each video option.") }
         let key = option[2..].clone().replace("-", "_")
-        if key == "ask" || key == "dry" || key == "path" { return usage("Unknown option $option.") }
+        if key == "ask" || key == "dry" || key == "path" || key == "paths" { return usage("Unknown option $option.") }
         let value = args[i + 1].clone()
         let encoded = match key {
             "out" => shatter.quote(absolute(value)),

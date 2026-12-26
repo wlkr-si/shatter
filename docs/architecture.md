@@ -54,7 +54,7 @@ The bridge opens each area once. `ShatterOpenNet` also opens the storage operati
 | `effects.m` | `effects.apply` `effects.list` `effects.sheet` |
 | `text.m` | `text.read` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
-| `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet`, events `record.control` `record.ended` |
+| `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
 | `film.m` | `film.still` `film.render` `film.poster` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop`, event `scroll.tick` |
 | `motion.m` | `motion.film` `sound.play` `sound.render` |

@@ -16,13 +16,50 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "display" | "window" => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 4294967295,
                 "codec" => (value.as_str() ?? "") == "h264" || (value.as_str() ?? "") == "hevc",
                 "at" | "from" | "to" => (value.as_f64() ?? -1.0) >= 0.0,
-                "duration" => (value.as_f64() ?? 0.0) > 0.0,
+                "paths" => value is .List { .. },
+                "duration" | "still" => (value.as_f64() ?? 0.0) > 0.0,
                 _ => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 2147483647,
             }
             if !valid { return "Invalid value for $key." }
         }
     }
     ""
+}
+
+pub fn join_video(request: str, client: i32) -> str needs { World } {
+    let issue = media_options(request, ["paths", "out", "width", "height", "still"])
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    let files = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []
+    let out = shatter.text(request, "out")
+    if files.is_empty() || files.len() > 128 || !std.text.lower(out).ends_with(".mp4") {
+        return shatter.refuse("usage", "Give 1 to 128 pictures or movies and --out FILE.mp4.")
+    }
+    let w = shatter.field(request, "width").as_u64() ?? 1280
+    let h = shatter.field(request, "height").as_u64() ?? 720
+    let still = shatter.field(request, "still").as_f64() ?? 3.0
+    if w < 16 || w > 4096 || h < 16 || h > 4096 || w % 2 != 0 || h % 2 != 0 || w * h > 9437184 || still < 0.01 || still > 600.0 {
+        return shatter.refuse("usage", "Use even sides from 16 to 4096, up to 9 megapixels, and hold each picture for 0.01 to 600 seconds.")
+    }
+    try {
+        for path in files {
+            if !path.starts_with("/") { return shatter.refuse("usage", "Give absolute paths to pictures or movies.") }
+            if shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path)?) { return shatter.refuse("refused", "Use the CLI to access that folder.") }
+        }
+        if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }
+        if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
+        let stage = "${home()}/run/outbox/transfer-join-${std.sys.Clock.now()}.mp4"
+        defer { std.sys.Fs.remove(stage) ?? () }
+        let dry = shatter.flag(request, "dry")
+        let plan = "{\"paths\":${std.json.encode(files)},\"width\":$w,\"height\":$h,\"still\":$still,\"client\":$client,\"dry\":$dry,\"out\":${shatter.quote(stage)}}"
+        let reply = shatter.native.call("video.join", plan)
+        if !shatter.text(reply, "code").is_empty() { return reply }
+        if !dry {
+            let waiting = shatter.native.call("film.check-client", "{\"client\":$client}")
+            if !shatter.text(waiting, "code").is_empty() { return waiting }
+            let _ = std.sys.Fs.copy_file_with(stage, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        }
+        shatter.put_text(reply, "path", out)
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 pub fn video(request: str) -> str needs { World } {

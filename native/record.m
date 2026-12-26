@@ -5,6 +5,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <errno.h>
 
+extern BOOL ShatterWriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, ShatterError error);
 extern BOOL ShatterFilmClientGone(NSDictionary *input);
 
 static NSError *ScreenPermission(void) {
@@ -453,6 +454,110 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
   }
   if (![writer finish:Seconds(duration) error:error]) return nil;
   return Written(out, error);
+}
+
+static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
+  NSURL *out = VideoURL(input, @"out", error);
+  if (!out) return nil;
+  int w = [input[@"width"] intValue], h = [input[@"height"] intValue];
+  BOOL dry = [input[@"dry"] boolValue];
+  ShatterWriter *writer = [ShatterWriter new];
+  if (!dry && ![writer open:out width:w height:h fps:30 options:@{} live:NO error:error]) return nil;
+  CIContext *context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceITUR_709);
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
+  double at = 0;
+  @try {
+    for (NSString *path in input[@"paths"]) @autoreleasepool {
+      BOOL picture = [@[@"png",@"jpg",@"jpeg",@"heic",@"tiff",@"webp",@"avif"] containsObject:path.pathExtension.lowercaseString];
+      CIImage *still = nil;
+      AVAssetReader *reader = nil;
+      AVAssetReaderTrackOutput *frames = nil;
+      CGAffineTransform orientation = CGAffineTransformIdentity;
+      double duration = [input[@"still"] doubleValue];
+      if (picture) {
+        still = ShatterReadImage(path, @"refused", @"Choose a readable picture.", error);
+        if (!still) return nil;
+      } else {
+        AVAsset *movie = ShatterReadMovie(@{@"path":path}, error);
+        if (!movie) return nil;
+        AVAssetTrack *track = nil;
+        for (AVAssetTrack *item in movie.tracks) if ([item.mediaType isEqual:AVMediaTypeVideo]) { track = item; break; }
+        duration = CMTimeGetSeconds(movie.duration);
+        CGSize size = track.naturalSize;
+        if (!(size.width > 0 && size.height > 0 && size.width * size.height <= 36000000))
+          return ShatterFail(error, @"refused", @"Choose movies up to 36 megapixels.");
+        CGAffineTransform flip = CGAffineTransformMakeScale(1,-1);
+        orientation = CGAffineTransformConcat(CGAffineTransformConcat(flip, track.preferredTransform), flip);
+        NSError *cause = nil;
+        reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
+        if (!reader) { *error = cause; return nil; }
+        frames = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:
+            @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}}];
+        frames.alwaysCopiesSampleData = NO;
+        if (![reader canAddOutput:frames]) return ShatterFail(error, @"refused", @"Cannot decode this movie.");
+        [reader addOutput:frames];
+        if (!dry && ![reader startReading]) { *error = reader.error; return nil; }
+      }
+      if (!(duration > 0 && at + duration <= 3600)) return ShatterFail(error, @"usage", @"Join up to one hour at a time.");
+      CMTime last = kCMTimeInvalid;
+      while (!dry) @autoreleasepool {
+        if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
+        while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
+          [NSThread sleepForTimeInterval:.002];
+        if (!writer.video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) {
+          *error = writer.file.error ?: ShatterRefusal(@"timeout", @"Try fewer clips.");
+          return nil;
+        }
+        CMSampleBufferRef sample = frames ? [frames copyNextSampleBuffer] : NULL;
+        if (frames && !sample) {
+          if (reader.status != AVAssetReaderStatusCompleted || !CMTIME_IS_VALID(last)) {
+            *error = reader.error ?: ShatterRefusal(@"failed", @"Could not read the movie frames.");
+            return nil;
+          }
+          break;
+        }
+        CVPixelBufferRef buffer = NULL;
+        @try {
+          double t = sample ? CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)) : 0;
+          CMTime stamp = Seconds(at + (CMTIME_IS_VALID(last) ? t : 0));
+          if (CMTIME_IS_VALID(last) && (CMTimeCompare(stamp,last) <= 0 || CMTimeCompare(stamp,Seconds(at+duration)) >= 0)) continue;
+          CIImage *image = still;
+          if (sample && CMSampleBufferGetImageBuffer(sample))
+            image = [[CIImage imageWithCVPixelBuffer:CMSampleBufferGetImageBuffer(sample)] imageByApplyingTransform:orientation];
+          CGRect bounds = image.extent;
+          if (!image || CGRectIsEmpty(bounds) || CGRectIsInfinite(bounds)) return ShatterFail(error, @"failed", @"Cannot draw an empty frame.");
+          CGFloat scale = MIN(w/bounds.size.width, h/bounds.size.height);
+          image = [image imageByApplyingTransform:CGAffineTransformMake(scale,0,0,scale,
+              w*.5-scale*CGRectGetMidX(bounds),h*.5-scale*CGRectGetMidY(bounds))];
+          image = [image imageByCompositingOverImage:[CIImage imageWithColor:CIColor.blackColor]];
+          if (CVPixelBufferPoolCreatePixelBuffer(NULL,writer.pixels.pixelBufferPool,&buffer) != kCVReturnSuccess)
+            return ShatterFail(error, @"failed", @"Try a smaller output.");
+          [context render:image toCVPixelBuffer:buffer bounds:CGRectMake(0,0,w,h) colorSpace:space];
+          double length = sample ? CMTimeGetSeconds(CMSampleBufferGetDuration(sample)) : duration;
+          if (length > 0 && isfinite(length)) {
+            CMTime end = Seconds(at + MIN(duration,t+length));
+            if (!ShatterWriteFrame(writer.video,buffer,stamp,end,error)) {
+              if (!*error) *error = writer.file.error ?: ShatterRefusal(@"failed", @"Cannot write the frame.");
+              return nil;
+            }
+          } else if (![writer append:buffer time:stamp error:error]) return nil;
+          last = stamp;
+        } @finally {
+          if (buffer) CVPixelBufferRelease(buffer);
+          if (sample) CFRelease(sample);
+        }
+        if (picture) break;
+      }
+      at += duration;
+    }
+    if (dry) return @{@"dry":@YES,@"changed":@NO,@"duration":@(at),@"w":@(w),@"h":@(h),@"audio_tracks":@0};
+    if (![writer finish:Seconds(at) error:error]) return nil;
+    return Written(out, error);
+  } @finally {
+    if (writer.file.status == AVAssetWriterStatusWriting) [writer.file cancelWriting];
+    CGColorSpaceRelease(space);
+  }
 }
 
 static NSDictionary *TrimGIF(NSDictionary *input, ShatterError error) {
@@ -1436,6 +1541,7 @@ static void OpenRecorder(void) {
 
 void ShatterOpenRecord(void) {
   OpenRecorder();
+  ShatterRegister(@"video.join", ^NSDictionary *(NSDictionary *input, ShatterError error) { return JoinVideo(input, error); });
   ShatterRegister(@"video.gif", ^NSDictionary *(NSDictionary *input, ShatterError error) { return GIF(input, error); });
   ShatterRegister(@"video.info", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (GIFPath(input)) {

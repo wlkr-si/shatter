@@ -400,7 +400,7 @@ static NSArray<NSNumber *> *VisualEdges(NSArray *marks) {
   return [edges.allObjects sortedArrayUsingSelector:@selector(compare:)];
 }
 
-static BOOL WriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, ShatterError error) {
+BOOL ShatterWriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, ShatterError error) {
   CMVideoFormatDescriptionRef format = NULL;
   CMSampleBufferRef sample = NULL;
   CMSampleTimingInfo timing = {CMTimeSubtract(until,at), at, kCMTimeInvalid};
@@ -498,7 +498,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
         advanced = YES;
         NSError *frameError = nil;
         if (index == spans.count) {
-          if (previous && !WriteFrame(video,previous,last,end,&frameError)) {
+          if (previous && !ShatterWriteFrame(video,previous,last,end,&frameError)) {
             failure = frameError ?: writer.error;
             return nil;
           }
@@ -536,7 +536,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
         if (!forced && (CMTimeCompare(stamp, Stamp(at + (boundary-from)/rate)) >= 0 ||
                         (rate > 1 && count && CMTimeGetSeconds(CMTimeSubtract(stamp, last)) < .95/MAX(30,fps)))) continue;
         if (previous) {
-          if (!WriteFrame(video,previous,last,stamp,&frameError)) {
+          if (!ShatterWriteFrame(video,previous,last,stamp,&frameError)) {
             failure = frameError ?: writer.error;
             return nil;
           }

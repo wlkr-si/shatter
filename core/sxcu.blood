@@ -325,3 +325,13 @@ pub fn sxcu_json_path(input: str, pattern: str) -> str fails { SxcuError } {
     if result is .Str { value } { return value.clone() }
     result.encode()
 }
+
+pub fn uploader_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 80 || id.starts_with(".") { return false }
+    for at in 0..id.len() {
+        let byte = id.byte(at)
+        if !(byte >= 'a' && byte <= 'z') && !(byte >= 'A' && byte <= 'Z') &&
+           !(byte >= '0' && byte <= '9') && byte != '-' && byte != '_' && byte != '.' { return false }
+    }
+    true
+}

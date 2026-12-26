@@ -837,7 +837,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Deletion link | Access | The loopback receipts did not include a deletion link. Verifying a provider's deletion endpoint needs an approved receipt and host. |
 | Full JSONPath queries | Gap | Use keys and array indices. Requests take explicit choices and return results. |
 | Interactive prompt windows | Gap | Use keys and array indices. Requests take explicit choices and return results. |
-| Recursive folder upload | Gap | Use keys and array indices. Requests take explicit choices and return results. |
+| Recursive folder upload | Ran | `share folder DIR --recursive --dry-run` listed 2 pictures, 187700 bytes, skipping a link and a cycle. `--yes` returned 2 receipts. |
 | Post-upload action chooser | Gap | Use keys and array indices. Requests take explicit choices and return results. |
 | Public profile catalog | Ran | `uploader presets` listed two profiles, both marked unverified. Neither was contacted. |
 | Amazon S3 | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
@@ -1259,11 +1259,11 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | UI spacing | Gap | No equivalent options in the app settings returned by the resident. |
 | Cross-platform browser extension | Gap | No equivalent options in the app settings returned by the resident. |
 | Hidden tools in menu | Gap | No equivalent options in the app settings returned by the resident. |
-| Secondary uploader | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
-| Route by extension | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Secondary uploader | Ran | `uploader test dead --file examples/code.png --fallback binary` returned HTTP 201 on attempt 2. A timeout on /slow stayed unconfirmed after one request. |
+| Route by extension | Ran | `settings set upload_routes '{"png":"binary"}'` routed both .png and nested .PNG to binary in a recursive share. |
 | Pre-copy predicted URL | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
 | Regex rewrite of final link | Ran | `share ID --uploader NAME --link-pattern REGEX --link-replacement TEXT` rewrote the loopback URL. Receipt readback and its decoded QR gave the same result. An invalid replacement kept the original link. |
-| Built-in transfer retries | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Built-in transfer retries | Ran | `uploader test flaky --file examples/code.png --retries 2` received 429 twice then 201 on loopback with attempts 3. |
 | Uploader export | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
 | SXCU editor with syntax highlighting | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
 | XML and JSON pretty printing | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |

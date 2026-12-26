@@ -151,15 +151,7 @@ priv fn request_fields(fields: Map<str, str>, spec: shatter.Sxcu, context: Share
 
 priv fn share_problem(reply: str) -> bool { !shatter.text(reply, "code").is_empty() }
 
-priv fn share_id_valid(id: str) -> bool {
-    if id.is_empty() || id.len() > 80 || id.starts_with(".") { return false }
-    for at in 0..id.len() {
-        let byte = id.byte(at)
-        if !(byte >= 'a' && byte <= 'z') && !(byte >= 'A' && byte <= 'Z') &&
-           !(byte >= '0' && byte <= '9') && byte != '-' && byte != '_' && byte != '.' { return false }
-    }
-    true
-}
+priv fn share_id_valid(id: str) -> bool { shatter.uploader_id(id) }
 
 priv fn share_id() -> str needs { std.sys.Clock } {
     std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S-%N")
@@ -391,7 +383,11 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
         let reason = if spec.error.is_empty() { "" } else { share_template(spec.error, spec, response) ?? "" }
         reason = shatter.brief(reason, 300)
         let why = if reason.is_empty() { "The server returned HTTP $status." } else { "HTTP $status: $reason" }
-        return shatter.refuse("failed", why)
+        let failure = shatter.put(shatter.refuse("failed", why), "status", "$status")
+        if shatter.flag(result, "redirected") || status < 400 || status >= 500 || status == 408 {
+            return shatter.put(failure, "unconfirmed", "true")
+        }
+        return shatter.put(failure, "rejected", "true")
     }
     let warnings: Vec<str> = []
     let reported = if spec.url.is_empty() { shatter.text(result, "body").trim() }
@@ -674,7 +670,10 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
     }
     let id = shatter.text(request, if action == "share" { "uploader" } else { "id" })
     if action == "share" && id.is_empty() {
-        id = active_uploader()
+        let meta = capture(shatter.text(request, "id"))
+        if share_problem(meta) { return meta }
+        let ext = picture_format(shatter.field(request, "format").as_str() ?? if shatter.text(meta, "kind") == "video" { "mp4" } else { "png" })
+        id = upload_route(if ext == "jpeg" { "jpg" } else { ext }, active_uploader())
         if id.is_empty() { return shatter.refuse("not-found", "Choose an uploader with uploader set ID.") }
     }
     if !share_id_valid(id) { return shatter.refuse("usage", "Use a valid uploader or upload ID.") }
@@ -682,7 +681,7 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
         "uploader.import" => store_uploader(id, request)?,
         "uploader.show" => read_json(profile(id))?,
         "uploader.set" | "uploader.remove" | "uploader.restore" => edit_uploader(action, id, shatter.flag(request, "dry"))?,
-        "uploader.test" | "share" => share_run(id, request, action == "share")?,
+        "uploader.test" | "share" => deliver(id, request, action == "share", std.sys.Clock.now() + 115_000_000_000)?,
         "share.delete" => share_delete(id, request)?,
         _ => shatter.refuse("usage", "Choose a share or uploader command from describe."),
     }
@@ -690,4 +689,131 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
 
 pub fn uploader_request(request: str) -> str needs { World } {
     try { share_answer(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn upload_route(ext: str, fallback: str) -> str needs { World } {
+    let target = (setting_value("upload_routes").get(std.text.lower(ext)) ?? .Null).as_str() ?? ""
+    if target.is_empty() { fallback.clone() } else { target }
+}
+
+priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { World } fails { std.sys.IoError } {
+    let retries = option_count(request, "retries", 0)
+    let timeout = option_count(request, "timeout", 30)
+    if retries > 3 || timeout < 1 || timeout > 120 { return shatter.refuse("usage", "Choose 0 to 3 retries and a timeout of 1 to 120 seconds.") }
+    let fallback = shatter.text(request, "fallback")
+    let input = request.clone()
+    if stored {
+        let meta = capture(shatter.text(input, "id"))
+        if share_problem(meta) { return meta }
+        input = shatter.put_text(input, "id", shatter.text(meta, "id"))
+    }
+    if !fallback.is_empty() {
+        if !share_id_valid(fallback) || fallback == id { return shatter.refuse("usage", "Choose a different fallback uploader.") }
+        let check = share_run(fallback, shatter.put(input, "dry", "true"), stored)?
+        if share_problem(check) { return check }
+    }
+    let dry = shatter.flag(input, "dry")
+    let attempts: u64 = 0
+    let target = id.clone()
+    let wait: i64 = 250
+    let result = ""
+    loop {
+        let now = std.sys.Clock.now()
+        if now + 1_000_000_000 >= until { return shatter.refuse("timeout", "The upload reached its time limit.") }
+        let seconds = std.num.min(timeout, (until - now) / 1_000_000_000)
+        result = share_run(target, shatter.put(input, "timeout", "$seconds"), stored)?
+        if dry {
+            if !fallback.is_empty() { result = shatter.put_text(result, "fallback", fallback) }
+            return shatter.put(result, "retries", "$retries")
+        }
+        attempts += 1
+        if !share_problem(result) || shatter.flag(result, "unconfirmed") { break }
+        let offline = shatter.flag(result, "not_connected")
+        if !offline && !shatter.flag(result, "rejected") { break }
+        if attempts <= retries && (offline || option_count(result, "status", 0) == 429) {
+            std.time.sleep(std.time.millis(wait))
+            wait *= 2
+        } else if target == id && !fallback.is_empty() {
+            target = fallback.clone()
+        } else { break }
+    }
+    if target != id { result = shatter.put_text(result, "fallback_from", id) }
+    shatter.put(result, "attempts", "$attempts")
+}
+
+priv fn share_tree(req: str, disconnected: || -> bool) -> str needs { World } {
+    try { send_tree(req, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn send_tree(req: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+    let dry = shatter.flag(req, "dry")
+    if !dry && !shatter.flag(req, "yes") { return shatter.refuse("refused", "Review --dry-run before --yes. This sends the original files unchanged.") }
+    let root = shatter.text(req, "folder")
+    if std.path.normalize(root) == "/" { return shatter.refuse("refused", "Choose a folder of finished files.") }
+    let listing = folder_index("{\"folder\":${shatter.quote(root)},\"recursive\":true,\"format\":\"json\"}", disconnected)?
+    if share_problem(listing) { return listing }
+    let items = shatter.field(listing, "items")
+    if items.len() == 0 || items.len() > 100 { return shatter.refuse("usage", "Choose a folder of 1 to 100 visible regular files.") }
+    let given = shatter.text(req, "uploader")
+    let default_id = active_uploader()
+    let until = std.sys.Clock.now() + 110_000_000_000
+    let plan: Vec<str> = []
+    let files: Vec<str> = []
+    let stats: Vec<std.sys.Stat> = []
+    let specs: Map<str,str> = Map.new()
+    for i in 0..items.len() {
+        let name = ((items.at(i) ?? .Null).get("name") ?? .Null).as_str() ?? ""
+        let path = std.path.join(root, name)
+        let parts = name.split(".")
+        let id = if given.is_empty() { upload_route(parts[parts.len()-1], default_id) } else { shatter.text(req, "uploader") }
+        if !share_id_valid(id) { return shatter.refuse("usage", "Choose an uploader or configure a route for each extension.") }
+        let check = shatter.native.call("net.snapshot", shatter.put_text("{}", "path", path))
+        if share_problem(check) { return check }
+        stats.push(std.sys.Fs.lstat(path)?)
+        let input = "{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(path)},\"dry\":true}"
+        for key in ["retries","fallback","timeout"] {
+            let value = shatter.field(req, key)
+            if !value.is_null() { input = shatter.put(input, key, value.encode()) }
+        }
+        let preview = deliver(id, input, false, until)?
+        if share_problem(preview) { return preview }
+        for target in [id.clone(), shatter.text(input, "fallback")] {
+            if !target.is_empty() && !specs.contains(target) { specs.insert(target.clone(), read_json(profile(target))?) }
+        }
+        plan.push(move input)
+        files.push("{\"file\":${shatter.quote(name)},\"uploader\":${shatter.quote(id)}}")
+    }
+    if dry { return "{\"dry\":true,\"changed\":false,\"count\":${files.len()},\"bytes\":${shatter.field(listing,"bytes").encode()},\"items\":[${std.text.join(files,",")}]}" }
+    let stage = "${home()}/run/outbox/transfer-tree-${share_id()}"
+    std.sys.Fs.create_dir_mode(stage,448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let receipts: Vec<str> = []
+    for i in 0..plan.len() {
+        let path = shatter.text(plan[i], "path")
+        let parts = path.split("/")
+        let copy = "$stage/${parts[parts.len()-1]}"
+        let id = shatter.text(plan[i], "id")
+        let result = shatter.native.call("net.snapshot", shatter.put_text(shatter.put_text("{}", "path", path), "out", copy))
+        if (try std.sys.Fs.lstat(path)) != .Ok(stats[i]) || disconnected() { result = shatter.refuse("conflict", "The file changed or the caller left.") }
+        for target in [id.clone(), shatter.text(plan[i], "fallback")] {
+            if !target.is_empty() && (try read_json(profile(target))) != .Ok(specs.get(target) ?? "") {
+                result = shatter.refuse("conflict", "The uploader changed. Review the remaining files.")
+            }
+        }
+        if !share_problem(result) {
+            let input = shatter.put_text(shatter.put(plan[i], "dry", "false"), "path", copy)
+            result = deliver(id, input, false, until) catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        }
+        std.sys.Fs.remove(copy) ?? ()
+        if share_problem(result) {
+            result = shatter.put_text(result, "stopped_at", shatter.text(files[i],"file"))
+            return shatter.put(shatter.put(result,"changed","${i > 0}"),"items","[${std.text.join(receipts,",")}]")
+        }
+        let item = files[i].clone()
+        for key in ["id","uploader","attempts","warning","fallback_from"] {
+            if !shatter.field(result,key).is_null() { item = shatter.put(item,key,shatter.field(result,key).encode()) }
+        }
+        receipts.push(move item)
+    }
+    "{\"changed\":true,\"count\":${receipts.len()},\"items\":[${std.text.join(receipts,",")}]}"
 }

@@ -12,6 +12,10 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
     let index = start
     while index < args.len() {
         let option = args[index]
+        if option == "--recursive" && shatter.text(initial, "ask") == "share.folder" {
+            index += 1
+            continue
+        }
         if option == "--yes" {
             request = shatter.put(request, "yes", "true")
             index += 1
@@ -41,6 +45,8 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             "--file" => "path",
             "--input-file" => "input_path",
             "--value-file" => "value_path",
+            "--retries" => "retries",
+            "--fallback" => "fallback",
             "--transfer" => "transfer",
             "--timeout" => "timeout",
             "--choice" => "choice",
@@ -55,7 +61,7 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             let quality = std.num.parse_f64(value) ?? -1.0
             if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
             request = shatter.put(request, field, "${quality / 100.0}")
-        } else if field == "timeout" || field == "choice" || field == "limit" {
+        } else if field == "retries" || field == "timeout" || field == "choice" || field == "limit" {
             let number = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => return usage("Give a number for $option.") }
             request = shatter.put(request, field, std.json.encode(number))
         } else if field == "path" || field == "input_path" || field == "value_path" || field == "to" {
@@ -102,6 +108,10 @@ pub fn share_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let id = args.get(2) ?? ""
     match action {
         "" => usage("Give share a capture ID or use share history."),
+        "folder" if args.len() >= 3 => {
+            let request = "{\"ask\":\"share.folder\",\"folder\":${shatter.quote(absolute(id))},\"recursive\":true,\"dry\":$dry}"
+            upload_request(args, 3, request)
+        }
         "history" => upload_ask("share.history", "", args, 2, dry),
         "cancel" | "status" if args.len() == 3 => upload_ask("share.$action", id, args, 3, dry),
         "delete" if args.len() >= 3 => upload_ask("share.delete", id, args, 3, dry),

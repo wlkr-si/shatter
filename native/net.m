@@ -1,4 +1,8 @@
 #import "store.h"
+#import <copyfile.h>
+#import <sys/stat.h>
+#import <fcntl.h>
+#import <unistd.h>
 #import <Security/Security.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -741,6 +745,7 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
 @property(nonatomic) NSURL *origin;
 @property(nonatomic) NSString *identifier;
 @property(nonatomic) NSError *failure;
+@property(nonatomic) BOOL notConnected;
 @property(nonatomic) BOOL sensitive;
 @property(nonatomic) BOOL statusOnly;
 @property(nonatomic) NSInteger redirects;
@@ -776,6 +781,9 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
   if (!self.failure && error) {
+    self.notConnected = [error.domain isEqual:NSURLErrorDomain] && !self.redirects &&
+      (error.code == NSURLErrorCannotConnectToHost || error.code == NSURLErrorCannotFindHost ||
+       error.code == NSURLErrorDNSLookupFailed || error.code == NSURLErrorNotConnectedToInternet);
     if (error.code == NSURLErrorTimedOut) {
       self.failure = ShatterRefusal(@"timeout", @"The server took too long to answer.");
     } else if (error.code == NSURLErrorCancelled) {
@@ -894,6 +902,10 @@ static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *
       if (!used) return @{@"code":transfer.failure.domain, @"error":transfer.failure.localizedDescription, @"sent":@(task.countOfBytesSent)};
       return @{@"code":transfer.failure.domain, @"error":transfer.failure.localizedDescription, @"unconfirmed":@YES};
     }
+    if (transfer.notConnected && !expired) {
+      return @{@"code":@"failed", @"error":transfer.failure.localizedDescription, @"not_connected":@YES};
+    }
+    if (used) return @{@"code":transfer.failure.domain, @"error":transfer.failure.localizedDescription, @"unconfirmed":@YES};
     if (error) *error = transfer.failure;
     return nil;
   }
@@ -909,7 +921,7 @@ static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *
           [Redacted(name, used) isEqual:name]) responseHeaders[name] = Redacted(value, used);
     }
   }];
-  return @{@"id": transfer.identifier, @"status": @(response.statusCode), @"headers": responseHeaders,
+  return @{@"id": transfer.identifier, @"redirected":@(transfer.redirects > 0), @"status": @(response.statusCode), @"headers": responseHeaders,
     @"body": Redacted(reply, used), @"url": Redacted(response.URL.absoluteString ?: @"", used)};
 }
 
@@ -1051,6 +1063,18 @@ void ShatterOpenNet(void) {
     [Pipes removeObjectForKey:input[@"id"]];
     [TransferLock unlock];
     return @{};
+  });
+  ShatterRegister(@"net.snapshot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    int source = open([String(input[@"path"]) fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC);
+    struct stat info;
+    BOOL ok = source >= 0 && !fstat(source, &info) && S_ISREG(info.st_mode) && info.st_nlink == 1;
+    if (ok && input[@"out"]) {
+      int output = open([String(input[@"out"]) fileSystemRepresentation], O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+      ok = output >= 0 && !fcopyfile(source, output, NULL, COPYFILE_DATA);
+      if (output >= 0) close(output);
+    }
+    if (source >= 0) close(source);
+    return ok ? @{} : Reject(error, @"conflict", @"Choose regular files without links and check the folder again.");
   });
   ShatterRegister(@"net.send", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return Send(input, error); }

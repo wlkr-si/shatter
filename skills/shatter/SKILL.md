@@ -29,13 +29,17 @@ shatter edit ID undo
 shatter export ID --out finished.png
 shatter compare FILE finished.png --view side --out diff.png
 shatter share ID --to FOLDER
+shatter share ID --uploader ID --retries 2 --fallback OTHER
+shatter share folder DIR --recursive --dry-run
 ```
 
 Use the returned IDs. `latest` follows the newest capture. OCR can miss words. Try `text PATH --accurate` before targeting a missed word, then inspect the exported picture before sharing. `edit add --on-text` and `prepare` accept `--match N` for an occurrence in reading order or `--match all`. Covers default to all occurrences. Solid Redact hides pixels. Blur and Pixelate retain information about them.
 
 Picture commands use the visible edit for library IDs and paths. History search also uses visible words. `history search 'kind:image tag:work today'` can combine text with filters. `earlier_copy` in an edit reply names a saved file that may still show covered pixels. Use `edit ID flush` to finish pending updates. Use `clipboard write finished.png --pasteboard NAME` and `clipboard read --pasteboard NAME` for a private round trip.
 
-`share ID --to FOLDER` writes to an existing folder and returns a receipt. Use `share delete RECEIPT --yes` with approval to move that copy to Trash.
+`share ID --to FOLDER` writes to an existing folder and returns a receipt. Recursive shares list up to 100 visible regular files. Check the destinations before repeating with `--yes`. An explicit uploader overrides `upload_routes`, a map of lowercase extensions to uploader IDs. Otherwise unmatched extensions use the default. Only request fallback with permission for the second destination. Connection failures and HTTP 429 can retry with increasing waits. Check any unconfirmed delivery at the host before trying again.
+
+Use `share delete RECEIPT --yes` with approval to move that copy to Trash.
 
 ## Capture or inspect
 

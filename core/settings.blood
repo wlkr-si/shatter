@@ -30,6 +30,7 @@ pub fn schema() -> Vec<Setting> {
         setting("hide_desktop_icons", "boolean", .Bool { value: false }, "Leave Finder desktop icons out of captures and recordings"),
         setting("hotkey_record", "string", .Str { value: "" }, "Record an area"),
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
+        setting("upload_routes", "object", parse_json("{}"), "Uploader IDs by lowercase extension, for example png or mp4"),
         setting("after_select", "string", .Str { value: "capture" }, "Choose capture or adjust when a selection is released"),
         setting("overlay_follow_pointer", "boolean", .Bool { value: false }, "Show tools only on the display under the pointer"),
         setting("overlay_restrict_pointer", "boolean", .Bool { value: false }, "Keep the pointer on the starting display during selection"),
@@ -62,6 +63,16 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         _ => false,
     }
     if !valid { return "Give ${def.key} a ${def.kind} value." }
+    if def.key == "upload_routes" && value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let ext = keys[i]
+            if ext.is_empty() || ext.len() > 16 || !uploader_id(values[i].as_str() ?? "") { return "Give an extension and uploader ID for each route." }
+            for j in 0..ext.len() {
+                let c = ext.byte(j)
+                if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') { return "Use lowercase extensions without dots." }
+            }
+        }
+    }
     if def.key == "after_select" {
         let mode = value.as_str() ?? ""
         if mode != "capture" && mode != "adjust" { return "Choose capture or adjust for after_select." }

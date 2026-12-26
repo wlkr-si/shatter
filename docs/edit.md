@@ -24,6 +24,8 @@ Use `shatter effects list --json` for one catalog of effect kinds, settings and 
 
 `color-balance` shifts `red`, `green` and `blue` by up to 0.25 in either direction, with the strongest change in the midtones. `selective-color` applies those shifts close to a `source-color` within its `tolerance`. Both leave alpha intact.
 
+`palette` maps shadows to `dark-color` and highlights to `light-color`. It uses two colors by default. Set `colors` from 2 to 16 to keep intermediate tones.
+
 Both `watermark-text` and `watermark-image` accept `position` (top-left, top, top-right, left, center, right, bottom-left, bottom or bottom-right), `degrees` clockwise, `margin` in pixels and `opacity` from 0 to 1. Positions use the rotated bounds. The default unrotated text still uses the bottom-right baseline. Marks larger than the image clip at the canvas edges.
 
 With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. An ordinary file path uses the file directly. Library paths follow the saved edit as described [below](#which-version-leaves-the-library).

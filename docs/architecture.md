@@ -96,7 +96,7 @@ captures/20261225-213012-4f2a/
   events.json    private movie pointer samples [ms, x, y, click, app index], app names and burned and truncated flags
   text.json      visible words and codes with boxes, absent until read
   thumb.jpg
-workflows/  uploaders/  effects/  trash/
+workflows/  uploaders/  effects/  stickers/  trash/
 run/shatter.sock  run/window.sock  run/shatter.log
 run/saved/       pending saved picture updates, replayed on startup
 run/clipboard/   current clean PNG for each clipboard used by Shatter

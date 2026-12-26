@@ -19,7 +19,7 @@ Check access without prompting with `shatter screen permission`. With approval, 
 
 For a watermark use `effects preview FILE --effects '[{"kind":"watermark-text","text":"Draft","size":48,"position":"center","degrees":-30,"opacity":0.6}]' --out proof.png`. For a logo use `watermark-image` with `path` and `scale` in place of text and size. Run `effects list` for position choices. Use `effects apply` for a new file or `effects add ID` for an undoable edit.
 
-Use `auto-contrast` to stretch visible RGB together. `levels` sets black point, white point and gamma. `color-balance` shifts RGB midtones. `selective-color` limits those shifts to pixels close to a chosen color.
+Use `auto-contrast` to stretch visible RGB together. `levels` sets black point, white point and gamma. `color-balance` shifts RGB midtones. `selective-color` limits those shifts to pixels close to a chosen color. The `palette` effect maps a picture to 2–16 tones between two colors.
 
 Use `effects batch FILE ID --preset DemoMark --folder DIR --pattern '$index-$filename' --format jpeg --quality 90 --fill '#FFFFFF'` for multiple pictures. Use a new folder and check paths with `--dry-run`. Files use the basename without its extension, and IDs use a neutral Shatter name. The default pattern is `$filename_watermarked`, with PNG output. Duplicate names stop the batch.
 

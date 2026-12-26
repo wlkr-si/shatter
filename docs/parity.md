@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 638 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 639 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 240 | A useful behavior or option is missing or incomplete. |
+| Gap | 239 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -233,8 +233,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
-| List kinds and parameters | Ran | `effects list`, then `effects sheet FILE --out effects.png` drew 41 samples. |
-| Render catalog | Ran | `effects list`, then `effects sheet FILE --out effects.png` drew 41 samples. |
+| List kinds and parameters | Ran | `effects list`, then `effects sheet FILE --out effects.png` drew 46 samples. |
+| Render catalog | Ran | `effects list`, then `effects sheet FILE --out effects.png` drew 46 samples. |
 | Save ordered preset | Ran | `effects preset save FrameDemo --effects '[{"kind":"border","size":3,"color":"#006699"},{"kind":"invert","enabled":false}]'`, then save Another with `--preset FrameDemo` and run `effects preset list`. |
 | Disable an effect | Ran | `effects preset save FrameDemo --effects '[{"kind":"border","size":3,"color":"#006699"},{"kind":"invert","enabled":false}]'`, then save Another with `--preset FrameDemo` and run `effects preset list`. |
 | Clone preset | Ran | `effects preset save FrameDemo --effects '[{"kind":"border","size":3,"color":"#006699"},{"kind":"invert","enabled":false}]'`, then save Another with `--preset FrameDemo` and run `effects preset list`. |
@@ -1224,7 +1224,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Slice effect | Gap | None is a dedicated parameter in the effect catalog. |
 | Random watermark | Gap | None is a dedicated parameter in the effect catalog. |
 | Multicolor border | Gap | None is a dedicated parameter in the effect catalog. |
-| Selective color palette | Gap | None is a dedicated parameter in the effect catalog. |
+| Selective color palette | Ran | `effects apply FILE --effects '[{"kind":"palette","colors":5}]' --out OUT.png` produced five colors. Two and sixteen colors also matched the requested count, with alpha preserved. |
 | JPEG chroma subsampling | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
 | PNG compression level | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
 | PNG filter picker | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |

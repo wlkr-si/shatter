@@ -2,7 +2,7 @@
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The [parity tables](parity.md) give examples, fixtures and remaining options. The [release index](parity.md#changelog-index) summarizes each release. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **323** · Pending **585** · Gap **547** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
+Ran **324** · Pending **585** · Gap **546** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -997,7 +997,7 @@ Ran **323** · Pending **585** · Gap **547** · Out of scope **7** · Access **
 | 20 | Gap | Custom service shortcuts |
 | 21 | Pending | Repeat region OCR |
 | 22 | Note | Preview group |
-| 23 | Ran | `view FILE --next or --previous` and the Library folder viewer |
+| 23 | Ran | `view FILE --next`, `view FILE --previous` and the Library folder viewer |
 | 24 | Gap | Viewer information overlay |
 | 25 | Gap | Dedicated image viewer |
 | 26 | Gap | Standalone viewer command |
@@ -1646,7 +1646,7 @@ Ran **323** · Pending **585** · Gap **547** · Out of scope **7** · Access **
 | 55 | Pending | Automatic QR scan |
 | 56 | Pending | Abort recording confirmation |
 | 57 | Pending | Share from effects window |
-| 58 | Gap | Selective color filter |
+| 58 | Ran | Two-color effect with `palette` |
 | 59 | Ran | Canvas via `effects sheet` |
 | 60 | Gap | Choose auto-crop edges |
 | 61 | Pending | High-density layout |

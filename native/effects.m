@@ -42,6 +42,7 @@ static NSArray *Catalog(void) {
       E("color-balance", "color", N("red", -0.25, 0.25, 0), N("green", -0.25, 0.25, 0), N("blue", -0.25, 0.25, 0)),
       E("selective-color", "color", C("source-color", "#CC4A28"), N("tolerance", 0.01, 1, 0.35),
         N("red", -0.25, 0.25, 0), N("green", -0.25, 0.25, 0), N("blue", -0.25, 0.25, 0)),
+      E("palette", "color", I("colors", 2, 16, 2), C("dark-color", "#162C3A"), C("light-color", "#F1D17D")),
       E("hue", "color", N("degrees", -360, 360, 110)),
       E("saturation", "color", N("amount", 0, 4, 1.8)),
       E("grayscale", "color"),
@@ -496,6 +497,12 @@ static CIImage *ColorEffect(CIImage *image, NSString *kind, NSDictionary *s, Sha
     double black = [s[@"black-point"] doubleValue], white = [s[@"white-point"] doubleValue];
     if (black >= white) return ShatterFail(error, @"usage", @"Keep the black point below the white point.");
     return Levels(image, black, white, [s[@"gamma"] doubleValue]);
+  }
+  if ([kind isEqual:@"palette"]) {
+    CIImage *gray = Filter(@"CIColorControls", @{kCIInputImageKey:image, kCIInputSaturationKey:@0});
+    CIImage *steps = Filter(@"CIColorPosterize", @{kCIInputImageKey:gray, @"inputLevels":s[@"colors"]});
+    return Filter(@"CIFalseColor", @{kCIInputImageKey:steps,
+      @"inputColor0":Color(s[@"dark-color"]), @"inputColor1":Color(s[@"light-color"])});
   }
   if ([kind isEqual:@"color-balance"]) return ColorBalance(image, s);
   if ([kind isEqual:@"replace-color"] || [kind isEqual:@"selective-color"]) return MatchColor(image, kind, s);

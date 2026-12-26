@@ -185,7 +185,7 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
         let value = effect.get(key).unwrap_or(&setting["default"]);
         let text = settings::display(value);
         let name = key.clone();
-        let title = key.replace('_', " ");
+        let title = key.replace(['_', '-'], " ");
         let field_key = format!("effect-{i}-{key}");
         if let Some((active, input)) = &e.finish.field
             && active == key

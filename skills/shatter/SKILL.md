@@ -73,4 +73,4 @@ Use `look window --app APP --find 'Save changes'` for just the matching boxes. R
 
 Use `system open FILE [import|edit|text|pin|upload]` for Finder actions, `system link URL` for supported `shatter://` links and `system share ID [--front]` for the macOS sharing options.
 
-Use `backup make FILE [--captures]`, `backup check FILE` and `backup restore FILE --dry-run` to move a library. Restore reports the trash path and the uploader IDs that need credentials re-entered.
+Use `backup make FILE [--captures [--originals]]`, `backup check FILE` and `backup restore FILE --dry-run` to move a library. Use `--captures` for flattened copies. Only add `--originals` when asked to include private original files, OCR and undo history. Restore reports the trash path and the uploader IDs that need credentials re-entered.

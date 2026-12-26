@@ -79,9 +79,9 @@ The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter
 
 ## Backups
 
-`backup make FILE [--captures]` writes a tar archive with a versioned manifest and a digest for each file. `backup check FILE` validates the archive in a private staging directory. Restore checks paths, file types and the manifest before writing to the library. It rewrites capture and asset paths for the destination library. It keeps replaced entries under the `trash/backup-…` path in the reply.
+`backup make FILE [--captures [--originals]]` writes a tar archive with a versioned manifest and a digest for each file. `backup check FILE` validates the archive in a private staging directory. Restore checks paths, file types and the manifest before writing to the library. It rewrites capture and asset paths for the destination library. It keeps replaced entries under the `trash/backup-…` path in the reply.
 
-Backups include settings, workflows, uploader profiles and effect presets with their assets. Add `--captures` for originals, thumbnails, text and edit history. Generated renders, save paths, share links, transfer receipts and workflow approvals stay out of the archive. A profile that needs credentials is listed under `credentials_needed`. Import the original profile again with the same uploader ID to enter the credentials.
+Backups include settings, workflows, uploader profiles and effect presets with their assets. Add `--captures` for flattened PNG pictures, MP4 movies and fresh thumbnails. Animated images become a single frame. Shatter refuses edited movies. For an editable private archive use `--captures --originals`. This includes original media and metadata, indexed text, thumbnails and edit history. Cached renders, save paths, share links, transfer receipts and workflow approvals stay out of the archive. A profile that needs credentials is listed under `credentials_needed`. Import the original profile again with the same uploader ID to enter the credentials.
 
 ## After a capture
 

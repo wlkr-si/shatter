@@ -334,6 +334,40 @@ priv fn backup_pack(root: str, fd: std.os.Fd, items: Vec<str>, captures: bool) n
     std.sys.Fs.write_all(fd, tail.view_of())?
 }
 
+priv fn backup_visible(snapshot: str, id: str, dry: bool, mut paths: Vec<str>) -> str needs { World } fails { std.sys.IoError } {
+    let meta = capture(id)
+    if system_problem(meta) { return meta }
+    let kind = shatter.text(meta, "kind")
+    let movie = kind == "video"
+    let ext = if movie { "mp4" } else { "png" }
+    let prefix = "captures/$id"
+    let dir = "$snapshot/$prefix"
+    let output = "$dir/original.$ext"
+    let thumb = "$dir/thumb.jpg"
+    if !dry { std.sys.Fs.make_dir_all(dir)? }
+    let exported = outgoing(id, "{\"out\":${shatter.quote(output)},\"dry\":$dry}")
+    if system_problem(exported) { return exported }
+    if !dry {
+        let frame = "$dir/frame.png"
+        let picture = if movie { frame.clone() } else { output.clone() }
+        defer { if movie { std.sys.Fs.remove(frame) ?? () } }
+        if movie {
+            let made = shatter.native.call("video.frame", "{\"path\":${shatter.quote(output)},\"out\":${shatter.quote(frame)},\"width\":400}")
+            if system_problem(made) { return made }
+        }
+        let small = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(picture)},\"out\":${shatter.quote(thumb)},\"max\":400}")
+        if system_problem(small) { return small }
+        let clean = shatter.Capture {
+            id: id.clone(), kind, at: shatter.text(meta, "at"), name: "Shatter-$id.$ext", source: "backup",
+            w: shatter.field(exported, "w").as_u64() ?? 0, h: shatter.field(exported, "h").as_u64() ?? 0,
+            original: output, thumb,
+        }
+        std.sys.Fs.write_atomic("$dir/meta.json", std.json.encode(clean))?
+    }
+    for file in ["original.$ext", "thumb.jpg", "meta.json"] { paths.push("$prefix/$file") }
+    ""
+}
+
 priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.sys.IoError, tar.Error, BackupError } {
     let source = home()
     let target = std.sys.Fs.resolve(out)?
@@ -342,12 +376,21 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     }
     if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new backup file.") }
     let copies = shatter.flag(request, "captures")
+    let originals = shatter.flag(request, "originals")
+    if originals && !copies { return shatter.refuse("usage", "Use --captures --originals together for a private archive.") }
     let dry = shatter.flag(request, "dry")
     let snapshot = "$source/run/inbox/transfer-backup-${std.sys.Clock.now()}"
     if !dry { std.sys.Fs.create_dir_mode(snapshot, 448)? }
     defer { if !dry { std.sys.Fs.remove_tree(snapshot) ?? () } }
-    let paths = if dry { backup_files(source, copies)? } else { backup_snapshot(snapshot, copies)? }
-    let reply = "{\"path\":${shatter.quote(out)},\"captures\":$copies,\"files\":${paths.len()},\"dry\":$dry,\"changed\":${!dry}}"
+    let paths = if dry { backup_files(source, originals)? } else { backup_snapshot(snapshot, originals)? }
+    if copies && !originals {
+        for id in capture_ids("$source/captures")? {
+            let issue = backup_visible(snapshot, id, dry, mut paths)?
+            if !issue.is_empty() { return issue }
+        }
+        paths.sort()
+    }
+    let reply = "{\"path\":${shatter.quote(out)},\"captures\":$copies,\"originals\":$originals,\"files\":${paths.len()},\"dry\":$dry,\"changed\":${!dry}}"
     if dry { return reply }
     let stage = std.sys.AtomicFile.create(out, 384)?
     let (scratch, fd) = std.sys.AtomicFile.into_parts(move stage)

@@ -19,13 +19,13 @@ pub fn system_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 pub fn backup_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let action = args.get(1) ?? ""
-    if args.len() < 3 { return usage("Use backup make FILE [--captures], backup check FILE or backup restore FILE.") }
+    if args.len() < 3 { return usage("Use backup make FILE [--captures [--originals]], backup check FILE or backup restore FILE.") }
     let path = shatter.quote(absolute(args[2]))
-    if action == "make" && (args.len() == 3 || (args.len() == 4 && args[3] == "--captures")) {
-        return ask("{\"ask\":\"backup.make\",\"out\":$path,\"captures\":${args.len() == 4},\"dry\":$dry}")
+    if action == "make" && (args.len() == 3 || (args[3] == "--captures" && (args.len() == 4 || (args.len() == 5 && args[4] == "--originals")))) {
+        return ask("{\"ask\":\"backup.make\",\"out\":$path,\"captures\":${args.len() >= 4},\"originals\":${args.len() == 5},\"dry\":$dry}")
     }
     if args.len() == 3 && (action == "check" || action == "restore") {
         return ask("{\"ask\":\"backup.$action\",\"path\":$path,\"dry\":$dry}")
     }
-    usage("Use backup make FILE [--captures], backup check FILE or backup restore FILE.")
+    usage("Use backup make FILE [--captures [--originals]], backup check FILE or backup restore FILE.")
 }

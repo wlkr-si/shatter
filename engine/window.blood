@@ -316,16 +316,29 @@ priv fn Step.read(line: str) -> Step fails { WindowError } {
 
 priv fn pointer_step(kind: str, rest: str) -> Step fails { WindowError } {
     let xy: Vec<f64> = []
+    let count = if kind == "drag" { 4u64 } else { 2u64 }
+    let button = ""
     for word in rest.split(" ") {
         if word.is_empty() { continue }
+        if xy.len() == count {
+            if !button.is_empty() || kind == "double-click" { fail WindowError { code: "usage", why: "Give one button after click or drag." } }
+            button = match word {
+                "left" => "primary",
+                "middle" => "middle",
+                "right" => "secondary",
+                _ => fail WindowError { code: "usage", why: "Choose left, middle or right." },
+            }
+            continue
+        }
         let n = std.num.parse_f64(word) ?? { fail WindowError { code: "usage", why: "Give coordinates in window points." } }
         if !(n >= 0.0 && n <= 32768.0) { fail WindowError { code: "usage", why: "Use points inside the window." } }
         xy.push(n)
     }
+    if button.is_empty() { button = "primary" }
     if kind == "drag" && xy.len() == 4 {
-        return .Pointer { event: "{\"type\":\"drag\",\"x\":${xy[0]},\"y\":${xy[1]},\"dx\":${xy[2] - xy[0]},\"dy\":${xy[3] - xy[1]},\"dur\":0.15}" }
+        return .Pointer { event: "{\"type\":\"drag\",\"button\":\"$button\",\"x\":${xy[0]},\"y\":${xy[1]},\"dx\":${xy[2] - xy[0]},\"dy\":${xy[3] - xy[1]},\"dur\":0.15}" }
     }
-    if kind != "drag" && xy.len() == 2 { return .Pointer { event: "{\"type\":\"$kind\",\"x\":${xy[0]},\"y\":${xy[1]} }" } }
+    if kind != "drag" && xy.len() == 2 { return .Pointer { event: "{\"type\":\"$kind\",\"button\":\"$button\",\"x\":${xy[0]},\"y\":${xy[1]} }" } }
     fail WindowError { code: "usage", why: "Use drag X Y X2 Y2, click X Y or double-click X Y." }
 }
 

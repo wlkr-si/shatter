@@ -223,6 +223,22 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
     }
     body
 }
+fn add_effect(s: &mut Window, tx: &mut Tx, key: &str, is_file: bool) {
+    let mut list = rows(&s.editor.doc, "effects");
+    s.editor.finish.selected = Some(list.len());
+    if is_file {
+        s.editor.finish.picture = Some(TextEdit::new(""));
+        s.editor.finish.group = key.to_owned();
+        tx.focus_when_shown("effect-path", false)
+    } else {
+        list.push(json!({"kind":key}));
+        s.editor.finish.query = TextEdit::new("");
+        s.editor.finish.group.clear();
+        tx.blur();
+        tx.scroll_to_y("inspector", 0.);
+        set_effects(s, list)
+    }
+}
 fn effects(e: &Editor, k: Look) -> El {
     let f = &e.finish;
     let list = rows(&e.doc, "effects");
@@ -274,14 +290,15 @@ fn effects(e: &Editor, k: Look) -> El {
         .placeholder("Search effects", k.soft)
         .w_full()
         .on_edit(|s: &mut Window| &mut s.editor.finish.query);
-    body = body.child(field_box(k, input));
+    let mut choices = col().w_full().gap(5.);
+    let mut submit = None;
     let search = f.query.text.trim().to_lowercase();
     let groups = e.finish.catalog.iter().map(|v| field(v, "group")).collect::<std::collections::BTreeSet<_>>();
     for group in groups {
         let group_name = group.to_owned();
         let show = f.group == group;
         if search.is_empty() {
-            body = body.child(
+            choices = choices.child(
                 control(k, &format!("effects-{group}"), group, move |s, _| {
                     s.editor.finish.group = if show { String::new() } else { group_name.clone() }
                 })
@@ -301,23 +318,11 @@ fn effects(e: &Editor, k: Look) -> El {
                 continue;
             }
             let is_file = spec["settings"]["path"]["required"] == true;
-            body = body.child(
-                control(k, &format!("add-{key}"), &title, move |s, tx| {
-                    let mut list = rows(&s.editor.doc, "effects");
-                    s.editor.finish.selected = Some(list.len());
-                    if is_file {
-                        s.editor.finish.picture = Some(TextEdit::new(""));
-                        s.editor.finish.group = key.clone();
-                        tx.focus_when_shown("effect-path", false)
-                    } else {
-                        list.push(json!({"kind":key}));
-                        s.editor.finish.query = TextEdit::new("");
-                        s.editor.finish.group.clear();
-                        tx.blur();
-                        tx.scroll_to_y("inspector", 0.);
-                        set_effects(s, list)
-                    }
-                })
+            if !search.is_empty() && (submit.is_none() || key == search || title == search) {
+                submit = Some((key.clone(), is_file));
+            }
+            choices = choices.child(
+                control(k, &format!("add-{key}"), &title, move |s, tx| add_effect(s, tx, &key, is_file))
                 .w_full()
                 .justify_start()
                 .gap(6.)
@@ -326,6 +331,15 @@ fn effects(e: &Editor, k: Look) -> El {
             )
         }
     }
+    if !search.is_empty() && submit.is_none() {
+        choices = choices.child(k.label("No matches", k.soft, 13., 400.))
+    }
+    let input = input.on_submit(move |s, tx| {
+        if let Some((key, is_file)) = &submit {
+            add_effect(s, tx, key, *is_file)
+        }
+    });
+    body = body.child(field_box(k, input)).child(choices);
     if let Some(path) = &f.picture
         && f.group.ends_with("-image")
     {

@@ -833,6 +833,14 @@ static BOOL TransferBusy(NSString *identifier) {
 
 static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, ShatterError error);
 
+BOOL ShatterTransferCancelled(NSString *identifier) {
+  if (!identifier.length) return NO;
+  [TransferLock lock];
+  BOOL cancelled = Pipes[identifier].cancelled;
+  [TransferLock unlock];
+  return cancelled;
+}
+
 static NSDictionary *Send(NSDictionary *input, ShatterError error) {
   NSMutableSet<NSString *> *used = [NSMutableSet set];
   NSString *urlTemplate = String(input[@"url"]) ?: @"";
@@ -1087,6 +1095,7 @@ void ShatterOpenNet(void) {
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
     NSProgress *pipe = [NSProgress discreteProgressWithTotalUnitCount:[input[@"total"] longLongValue]];
     if ([input[@"waiting"] isEqual:@YES]) pipe.kind = @"waiting";
+    [pipe setUserInfoObject:String(input[@"storage"]) ?: @"sftp" forKey:@"storage"];
     [TransferLock lock];
     BOOL busy = TransferBusy(identifier);
     if (!busy) Pipes[identifier] = pipe;
@@ -1153,7 +1162,7 @@ void ShatterOpenNet(void) {
     NSProgress *pipe = Pipes[identifier];
     [TransferLock unlock];
     if (pipe.kind) return @{@"id":identifier, @"waiting":@YES, @"cancelled":@(pipe.cancelled)};
-    if (pipe) return @{@"id":identifier, @"storage":@"sftp", @"total":@(pipe.totalUnitCount), @"cancelled":@(pipe.cancelled)};
+    if (pipe) return @{@"id":identifier, @"storage":pipe.userInfo[@"storage"] ?: @"sftp", @"total":@(pipe.totalUnitCount), @"cancelled":@(pipe.cancelled)};
     if (!task) return Reject(error, @"not-found", @"No transfer is running with this ID.");
     return @{@"id": identifier, @"sent": @(task.countOfBytesSent), @"total": @(task.countOfBytesExpectedToSend),
       @"received": @(task.countOfBytesReceived)};

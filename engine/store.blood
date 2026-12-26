@@ -39,7 +39,10 @@ priv fn save_store(id: str, spec: str, dry: bool) -> str needs { World } fails {
         }
     }
     if !dry { std.sys.Fs.write_atomic(profile(id), profile_json)? }
-    "{\"id\":${shatter.quote(id)},\"changed\":${!dry},\"dry\":$dry}"
+    let reply = "{\"id\":${shatter.quote(id)},\"changed\":${!dry},\"dry\":$dry}"
+    if shatter.flag(profile_json, "NoOverwrite") { reply = receipt_warning(reply, "A rename can lose a file if this server does overwrite.") }
+    if kind == "ftp" { reply = receipt_warning(reply, "FTP is not private. It sends the password and files in plain text.") }
+    reply
 }
 
 priv struct StoreJob {
@@ -47,6 +50,8 @@ priv struct StoreJob {
     key: str
     file: str = ""
     previous: str = ""
+    client: i32 = -1
+    limit: u64 = 0
 }
 
 priv fn local_store(job: StoreJob) -> str needs { World } fails { std.sys.IoError } {
@@ -148,7 +153,7 @@ priv fn sftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
     }
     if dir != root {
         commands.push("@cd \"$root/\"\n@pwd\n@cd \"$dir\"\n@pwd\n")
-        let found = sftp_batch(spec, commands, tag, until)?
+        let found = sftp_batch(job, commands, tag, until)?
         if share_problem(found) { return found }
         let places = shatter.text(found, "output").trim().split("\n")
         let base = places.get(0) ?? ""
@@ -158,17 +163,17 @@ priv fn sftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
         }
     }
     if file.is_empty() {
-        let removed = sftp_batch(spec, "@rm \"$root/$key\"\n", tag, until)?
+        let removed = sftp_batch(job, "@rm \"$root/$key\"\n", tag, until)?
         if share_problem(removed) { return removed }
         return "{\"changed\":true}"
     }
     let partial = "$dir/.shatter-${share_id()}.part"
-    let reply = sftp_batch(spec, "@put \"$file\" \"$partial\"\n@rename -l \"$partial\" \"$root/$key\"\n", tag, until)?
+    let reply = sftp_batch(job, "@put \"$file\" \"$partial\"\n@rename -l \"$partial\" \"$root/$key\"\n", tag, until)?
     if !share_problem(reply) { return "{\"changed\":true}" }
     if !shatter.text(reply, "reason").is_empty() { return reply }
-    let cleanup = sftp_batch(spec, "@rm \"$partial\"\n", "", std.sys.Clock.now() + 10_000_000_000) ?? ""
+    let cleanup = sftp_batch(job, "@rm \"$partial\"\n", "", std.sys.Clock.now() + 10_000_000_000) ?? ""
     if shatter.flag(cleanup, "done") { return reply }
-    let landed = sftp_batch(spec, "@ls -1 \"$root/$key\"\n", "", std.sys.Clock.now() + 10_000_000_000) ?? ""
+    let landed = sftp_batch(job, "@ls -1 \"$root/$key\"\n", "", std.sys.Clock.now() + 10_000_000_000) ?? ""
     if shatter.flag(landed, "done") {
         return receipt_warning("{\"changed\":true}", "The server finished this upload before it could be stopped.")
     }
@@ -176,7 +181,22 @@ priv fn sftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
     shatter.put(receipt_warning(reply, "Check the server for an unfinished transfer at $partial."), "unconfirmed", "true")
 }
 
-priv fn sftp_batch(spec: str, commands: str, tag: str, until: u64) -> str needs { World } fails { std.sys.IoError } {
+priv fn file_length(path: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+}
+
+priv fn ftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { World } {
+    let transfer = shatter.text(request, "transfer")
+    if transfer.is_empty() { transfer = share_id() }
+    let tag = "{\"id\":${shatter.quote(transfer)},\"storage\":\"ftp\",\"total\":${file_length(job.file)}}"
+    let active = shatter.native.call("secret.sftp-start", tag)
+    if share_problem(active) { return active }
+    defer { let _ = shatter.native.call("secret.sftp-end", tag) }
+    ftp_request(job, if job.file.is_empty() { "delete" } else { "put" }, "", seconds, transfer)
+}
+
+priv fn sftp_batch(job: StoreJob, commands: str, tag: str, until: u64) -> str needs { World } fails { std.sys.IoError } {
+    let spec = job.spec
     let started = std.sys.Clock.now()
     if started >= until { return shatter.refuse("timeout", "The SFTP transfer timed out.") }
     let command = std.sys.Command { program: "/usr/bin/env", args: sftp_args(spec, "-"), cwd: "/", stdout: .Capture, stderr: .Capture, timeout_ns: until - started }
@@ -197,7 +217,12 @@ priv fn sftp_batch(spec: str, commands: str, tag: str, until: u64) -> str needs 
             },
         }
         if exit.is_some() { break }
-        let canceled = !tag.is_empty() && shatter.flag(shatter.native.call("net.status", tag), "cancelled")
+        let canceled = !tag.is_empty() && shatter.flag(shatter.native.call("net.status", tag), "cancelled") ||
+            job.client >= 0 && share_problem(shatter.native.call("film.check-client", "{\"client\":${job.client}}"))
+        if job.limit > 0 && file_length(job.file) > job.limit {
+            std.sys.IoChild.abort(move child)
+            return shatter.refuse("refused", "Choose a file up to 128 MB.")
+        }
         if canceled || std.sys.Clock.now() >= until {
             std.sys.IoChild.abort(move child)
             if canceled { return shatter.refuse("refused", "The SFTP transfer was canceled.") }
@@ -217,10 +242,21 @@ priv fn store_transfer(job: StoreJob, request: str) -> str needs { World } fails
     match shatter.text(job.spec, "Storage") {
         "s3" | "webdav" => http_store(job, request, seconds),
         "folder" => local_store(job)?,
-        "ftp" | "ftps" => ftp_request(job, if job.file.is_empty() { "delete" } else { "put" }, "", seconds),
+        "ftp" | "ftps" => ftp_store(job, request, seconds),
         "sftp" => sftp_store(job, request, seconds)?,
         _ => shatter.refuse("usage", "Unknown storage destination."),
     }
+}
+
+priv fn store_url(spec: str, key: str) -> str {
+    let kind = shatter.text(spec, "Storage")
+    let pattern = shatter.text(spec, "Link")
+    let base = shatter.store_escape(store_base(spec))
+    let encoded = shatter.store_escape(key)
+    if !pattern.is_empty() { pattern.replace("{key}", encoded) }
+    else if kind == "s3" || kind == "webdav" { "${store_base(spec)}/$encoded" }
+    else if kind == "folder" || (kind == "sftp" && shatter.text(spec, "Host") == "local-pipe") { "file://$base/$encoded" }
+    else { "$kind://${shatter.text(spec, "Host")}:${shatter.field(spec, "Port").as_u64() ?? 22}$base/$encoded" }
 }
 
 priv fn store_upload(job: StoreJob, request: str) -> str needs { World } fails { std.sys.IoError } {
@@ -228,13 +264,7 @@ priv fn store_upload(job: StoreJob, request: str) -> str needs { World } fails {
     let key = job.key
     if !shatter.store_path_valid(key) || job.file.is_empty() { return shatter.refuse("usage", "Storage needs a file and a valid name.") }
     let kind = shatter.text(spec, "Storage")
-    let pattern = shatter.text(spec, "Link")
-    let base = shatter.store_escape(store_base(spec))
-    let encoded = shatter.store_escape(key)
-    let url = if !pattern.is_empty() { pattern.replace("{key}", encoded) }
-        else if kind == "s3" || kind == "webdav" { "${store_base(spec)}/$encoded" }
-        else if kind == "folder" || (kind == "sftp" && shatter.text(spec, "Host") == "local-pipe") { "file://$base/$encoded" }
-        else { "$kind://${shatter.text(spec, "Host")}:${shatter.field(spec, "Port").as_u64() ?? 22}$base/$encoded" }
+    let url = store_url(spec, key)
     let reply = store_transfer(job, request)?
     let unsure = shatter.flag(reply, "unconfirmed")
     if share_problem(reply) && !unsure { return reply }
@@ -251,7 +281,8 @@ priv fn store_delete(item: str, path: str, request: str) -> str needs { World } 
     let id = shatter.text(item, "uploader")
     let key = shatter.text(item, "key")
     let parts = key.split("/")
-    if !share_id_valid(id) || !shatter.store_path_valid(key) || !parts[parts.len()-1].starts_with("${shatter.text(item, "id")}-") {
+    if !share_id_valid(id) || !shatter.store_path_valid(key) ||
+        !shatter.flag(item, "renamed") && !parts[parts.len()-1].starts_with("${shatter.text(item, "id")}-") {
         return shatter.refuse("refused", "This receipt has no valid storage key.")
     }
     let local = shatter.field(item, "folder_store")

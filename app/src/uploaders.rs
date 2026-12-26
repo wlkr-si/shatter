@@ -526,9 +526,10 @@ fn storage(p: &Profile, k: Look, width: f32) -> El {
             tx.blur();
             s.run(
                 move || ask(request),
-                |s, _| {
+                |s, v| {
                     s.uploaders.profile = None;
-                    s.uploaders()
+                    s.uploaders();
+                    s.notice = v["warning"].as_str().unwrap_or("").to_owned()
                 },
             )
         },

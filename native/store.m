@@ -266,7 +266,8 @@ static NSDictionary *FTPProfile(NSMutableDictionary *profile, NSDictionary *sour
   }
   profile[@"Port"] = port;
   profile[@"AllowInsecure"] = @(plain);
-  profile[@"NoOverwrite"] = @(source[@"NoOverwrite"] == (__bridge id)kCFBooleanTrue);
+  BOOL kept = source[@"NoOverwrite"] == (__bridge id)kCFBooleanTrue;
+  profile[@"NoOverwrite"] = @(kept);
   NSString *ref = ShatterSealStore(FTPScope(profile), @{@"Username":user, @"Password":password}, input, error);
   if (!ref) return nil;
   profile[@"Credential"] = ref;
@@ -327,9 +328,33 @@ static NSDictionary *FTP(NSDictionary *input, ShatterError error) {
   if (![task launchAndReturnError:nil]) return ShatterFail(error, @"failed", @"Could not start system curl.");
   BOOL wrote = [config.fileHandleForWriting writeData:data error:nil];
   [config.fileHandleForWriting closeFile];
-  NSData *reply = [output.fileHandleForReading readDataToEndOfFile];
+  __block NSData *reply = nil;
+  dispatch_semaphore_t ended = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    reply = [output.fileHandleForReading readDataToEndOfFileAndReturnError:nil];
+    dispatch_semaphore_signal(ended);
+  });
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + [input[@"timeout"] doubleValue] + 2;
+  BOOL stopped = NO, late = NO;
+  while (dispatch_semaphore_wait(ended, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))) {
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (stopped || late) {
+      if (now >= until) break;
+      continue;
+    }
+    stopped = ShatterTransferCancelled(input[@"transfer"]) || ShatterFilmClientGone(input);
+    late = now >= until;
+    if (stopped || late) {
+      kill(task.processIdentifier, SIGKILL);
+      until = now + 2;
+    }
+  }
   [task waitUntilExit];
-  int status = task.terminationStatus;
+  if (stopped) {
+    NSString *why = @"The FTP request was canceled.";
+    return upload ? @{@"code":@"refused", @"error":why, @"unconfirmed":@YES} : ShatterFail(error, @"refused", why);
+  }
+  int status = late ? 28 : task.terminationStatus;
   if (!wrote || status != 0) {
     if (status == 67) return ShatterFail(error, @"permission", @"The FTP server refused the login.");
     if (status == 60 || status == 77 || status == 35) return ShatterFail(error, @"permission", @"FTPS could not verify the secure connection.");
@@ -342,7 +367,7 @@ static NSDictionary *FTP(NSDictionary *input, ShatterError error) {
   }
   if (list) {
     NSString *lines = [[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding];
-    if (!lines || [lines containsString:values[@"Password"]]) return ShatterFail(error, @"refused", @"Cannot display this FTP listing.");
+    if (!lines || [lines containsString:values[@"Password"]] || [lines containsString:ShatterEncode(values[@"Password"])]) return ShatterFail(error, @"refused", @"Cannot display this FTP listing.");
     return @{@"listing":lines};
   }
   if ([action isEqual:@"get"] && ![reply writeToFile:file options:NSDataWritingWithoutOverwriting error:nil]) {
@@ -419,7 +444,8 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, Sha
 }
 @end
 
-static NSData *RemoteRead(NSURLRequest *request, NSUInteger limit, NSTimeInterval seconds, ShatterError error) {
+static NSData *RemoteRead(NSURLRequest *request, NSUInteger limit, NSDictionary *input, ShatterError error) {
+  NSTimeInterval seconds = [input[@"timeout"] doubleValue];
   NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
   config.HTTPCookieStorage = nil;
   config.URLCredentialStorage = nil;
@@ -432,9 +458,12 @@ static NSData *RemoteRead(NSURLRequest *request, NSUInteger limit, NSTimeInterva
   NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:read delegateQueue:nil];
   NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
   [task resume];
-  if (dispatch_semaphore_wait(read.done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)))) {
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + seconds;
+  while (dispatch_semaphore_wait(read.done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))) {
+    BOOL stopped = ShatterFilmClientGone(input);
+    if (!stopped && NSProcessInfo.processInfo.systemUptime < until) continue;
     [session invalidateAndCancel];
-    return ShatterFail(error, @"timeout", @"The server took too long to answer.");
+    return ShatterFail(error, stopped ? @"refused" : @"timeout", stopped ? @"The storage request was canceled." : @"The server took too long to answer.");
   }
   [session finishTasksAndInvalidate];
   if (read.failure) {
@@ -562,7 +591,7 @@ static NSDictionary *RemoteHTTP(NSDictionary *input, ShatterError error) {
   } else if (!get && !list) return ShatterFail(error, @"usage", @"Unknown remote action.");
   if (s3) Sign(request, NSData.data, spec, values, Timestamp());
   else if (values) [request setValue:values[@"Authorization"] forHTTPHeaderField:@"Authorization"];
-  NSData *body = RemoteRead(request, get ? 128*1024*1024 : 4*1024*1024, [input[@"timeout"] doubleValue], error);
+  NSData *body = RemoteRead(request, get ? 128*1024*1024 : 4*1024*1024, input, error);
   if (!body) return nil;
   if (list) return RemoteXML(body, url, prefix, s3, values, error);
   if (get && ![body writeToFile:input[@"file"] options:NSDataWritingWithoutOverwriting error:nil]) {

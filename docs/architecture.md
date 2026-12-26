@@ -117,7 +117,9 @@ The live overlay freezes a desktop at the highest attached scale. Each panel use
 
 The `remote` commands address paths relative to a storage profile's Endpoint. A listing reads one folder, up to 10,000 visible entries, including S3 continuation pages. Search and sort run before paging. FTP requires MLSD. SFTP checks the resolved directory and lists regular files and folders only. WebDAV uses Depth 1. HTTP reads reject redirects and use an ephemeral session. Downloads stage in the private outbox, validate pictures with ImageIO and publish once to a new path. Previews without an output share the temporary look cache.
 
-Rename stays within the current folder. WebDAV uses MOVE with Overwrite F, SFTP uses legacy no-replace rename, and compatible S3 servers must support conditional RenameObject. No copy-and-delete fallback is allowed. FTP has no conditional rename command. It stays off unless the server itself enforces no replacement and its owner sets `NoOverwrite`. Only share receipts support deletion.
+Rename stays within the current folder. WebDAV uses MOVE with Overwrite F, SFTP uses legacy no-replace rename, and compatible S3 servers must support conditional RenameObject. No copy-and-delete fallback is allowed. FTP has no conditional rename command. It stays off unless the server itself enforces no replacement and its owner sets `NoOverwrite`. Importing that choice or plain FTP returns a `warning`. An FTP rename also refuses a name that differs only by case or belongs to an entry the listing leaves out. After an S3 rename the folder is listed again, because a service without RenameObject answers by making an empty file. Only share receipts support deletion. Renaming a shared file moves its receipt to the new key, so deletion and the link follow it.
+
+A `remote` request stops when its caller disconnects, and `share cancel` stops FTP uploads. Both end the curl or sftp process. A canceled upload keeps an unconfirmed receipt. MCP cannot add storage. It can browse only the profiles a person added.
 
 ## Files
 

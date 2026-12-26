@@ -47,6 +47,13 @@ pub fn remote_line(line: str, kind: str) -> Option<RemoteItem> {
     .Some(RemoteItem { name, folder, bytes: if folder { 0 } else { bytes } })
 }
 
+pub fn remote_taken(line: str, leaf: str, target: str) -> bool {
+    if target.is_empty() { return false }
+    let space = line.find(" ") ?? { return false }
+    let name = line[space+1..line.len()].clone()
+    name != leaf && std.text.lower(name) == std.text.lower(target)
+}
+
 pub fn remote_page(items: Vec<RemoteItem>, request: str) -> str {
     let query = std.text.lower(text(request, "search"))
     let sort = text(request, "sort")

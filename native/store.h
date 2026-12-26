@@ -8,3 +8,5 @@ NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *
 NSString *ShatterEncode(NSString *value);
 NSString *ShatterOrigin(NSURL *url);
 BOOL ShatterCredentialValue(NSString *value);
+BOOL ShatterTransferCancelled(NSString *identifier);
+BOOL ShatterFilmClientGone(NSDictionary *input);

@@ -65,7 +65,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "sound.play" | "sound.render" | "sound.import" => sound(name, request),
         "overlay.film" | "toast.film" => film(request),
         _ if name.starts_with("overlay.") => overlay(name, request),
-        "remote.list" | "remote.download" | "remote.preview" | "remote.mkdir" | "remote.rename" => remote_request(request),
+        "remote.list" | "remote.download" | "remote.preview" | "remote.mkdir" | "remote.rename" => remote_request(request, client),
         "share.folder" if shatter.flag(request, "recursive") => share_tree(request, disconnected),
         "share.folder" | "share.link" | "share.browse" | "share.fetch" => tool_request(request),
         "backup.make" | "backup.check" => backup_request(request),

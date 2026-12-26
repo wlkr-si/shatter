@@ -140,6 +140,10 @@ Pictures with edits are rendered to a private transfer file. Videos supply one f
 
 `history.search` matches the visible history record and words from `text.json`. The resident keeps a disposable in-memory copy, refreshing changed entries before ranking the next query. Publishing an edit leaves the earlier reading out of the new directory. An edited capture accepts only a reading tied to its current edit file. Source labels stay hidden. The window shows the matching line and word boxes in rendered pixel coordinates only while the capture directory still matches the search result. Exact matches inside unspaced Japanese and Chinese text use character boxes.
 
+Use `text view PATH|ID` for the picture’s lines and codes. A library reading supplies a token for `text correct` and `text copy`. Correction changes the search index immediately. Its box stays with the line, and the reading is dropped when a picture edit is published. Use `text copy ID --pasteboard NAME` for a private copy. `text_language` and `text_scale` set the interactive Vision defaults. Scale is a percentage of the raster size and boxes always use original picture coordinates. Background indexing keeps its existing automatic language and scale so a preference change never triggers a library rescan.
+
+`text link search|translate|code TEXT` resolves the full HTTP or HTTPS address without opening it. Search and translation use the configured URL template with the selected words percent-encoded in `{query}`. Opening requires confirmation of the displayed address. MCP permits preview and refuses opening. Development builds leave browser links closed.
+
 ## Picture output
 
 Conversions, rendered edits and effect output share one writer. ImageIO reports available formats at runtime, and libwebp is built into the native package for WebP. `image formats` supplies the command, export menu and settings. AVIF is a still format. Unedited animated PNG, GIF and WebP files retain their frames when converted to animated PNG or WebP. The still editor flattens a marked-up picture. Videos can be exported as looping GIF, WebP or animated PNG through the video path.

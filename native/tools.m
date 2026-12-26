@@ -1015,11 +1015,19 @@ void ShatterOpenTools(void) {
   HashJobs = [NSMutableDictionary dictionary];
   ShatterRegister(@"file.download", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Download(input,error); });
   ShatterRegisterMain(@"link.open", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    NSURL *url = [NSURL URLWithString:input[@"url"]];
-    if (!shatter_resident() || !url.host.length || ![@[@"https", @"http"] containsObject:url.scheme.lowercaseString] || url.user || url.password) {
-      *error = ShatterRefusal(@"refused", @"Choose an HTTP link from an upload receipt.");
-      return nil;
+    NSString *address = input[@"url"];
+    if (![address isKindOfClass:NSString.class] || address.length > 16384 ||
+        [address rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound ||
+        [address rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+        [address containsString:@"\\"]) {
+      return ShatterFail(error, @"refused", @"Choose an HTTP or HTTPS address.");
     }
+    NSURL *url = [NSURL URLWithString:address];
+    if (!url.host.length || ![@[@"https", @"http"] containsObject:url.scheme.lowercaseString] || url.user || url.password) {
+      return ShatterFail(error, @"refused", @"Choose an HTTP or HTTPS address.");
+    }
+    if ([input[@"preview"] boolValue]) return @{@"url": url.absoluteString};
+    if (!shatter_resident()) return ShatterFail(error, @"refused", @"Open the link from Shatter.");
     if (![NSWorkspace.sharedWorkspace openURL:url]) {
       *error = ShatterRefusal(@"failed", @"The browser could not open the link.");
       return nil;

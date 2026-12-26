@@ -78,6 +78,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 
 ## Other tasks
 
+- `text view ID` returns numbered lines, code addresses and a reading token. Use `text correct ID LINE "new words" --reading TOKEN` to save a line and `text copy ID --first 1 --last 2 --pasteboard NAME` to copy a range. Corrections update Library search and expire when the picture is edited. Use `text link search "words"` or `text link code ADDRESS` to show the full address for a person to open.
 - `codes read FILE` and `codes make 'some text' --out code.png` read and make codes.
 - `effects list` gives effect fields. Use `effects preview FILE --effects '[{"kind":"border","size":12}]' --out framed.png` or `effects add ID --preset NAME` for an undoable edit. Add `region:[x,y,w,h]` to an effect to limit it to an area. Use `effects preset list --query WORDS`, `effects preset pack NAME FILE` and `effects preset unpack NAME FILE`. Run `effects batch FILE ... --folder DIR --preset NAME --preview FIRST.png` for the first result before running the batch.
 - `sprite make FRAMES --folder NEW_DIR` writes a PNG sheet and JSON map. Use `sprite split NEW_DIR/sheet.png NEW_DIR/map.json --folder RESTORED` to recover the frames as PNGs.

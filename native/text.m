@@ -116,6 +116,18 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   CIImage *picture = TextPicture(input, error);
   if (!picture) return nil;
   CGSize size = picture.extent.size;
+  double percent = input[@"scale"] ? [input[@"scale"] doubleValue] : 100;
+  if (![input[@"scale"] isKindOfClass:NSNumber.class] && input[@"scale"]) percent = 0;
+  if (!(percent >= 50 && percent <= 200) || floor(percent) != percent) {
+    return ShatterFail(error, @"usage", @"Choose a whole reading scale from 50 to 200 percent.");
+  }
+  CGFloat scale = percent / 100;
+  if (size.width * size.height * scale * scale > 134217728 ||
+      size.width * scale > 65536 || size.height * scale > 65536) {
+    return ShatterFail(error, @"refused", @"Choose a smaller reading scale.");
+  }
+  if (scale != 1) picture = [picture imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
+
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
   if (!PerformVision(handler, request, generation, error)) return nil;
   NSMutableArray *lines = [NSMutableArray array], *strings = [NSMutableArray array];
@@ -148,7 +160,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
         NSString *text = [best.string substringWithRange:part];
         NSMutableDictionary *item = Reading(text, bounds ? bounds.boundingBox : result.boundingBox, size, best.confidence);
         if (item) {
-          if (generation) {
+          if (generation || [input[@"parts"] boolValue]) {
             NSArray *parts = ReadWordParts(best, part, text, size);
             if (parts.count) item[@"parts"] = parts;
           }

@@ -131,6 +131,12 @@ pub fn schema() -> Vec<Setting> {
         setting("sound_volume", "integer", std.json.Value.from_u64(45), "Sound volume from 0 to 100"),
         setting("keep_days", "integer", std.json.Value.from_u64(0), "Move captures older than this many days to trash. Zero turns off the age limit"),
         setting("keep_bytes", "integer", std.json.Value.from_u64(0), "Move the oldest captures to trash above this many bytes. Zero turns off the size limit"),
+        setting("text_language", "string", .Str { value: "" }, "Vision language from text languages, or empty for automatic"),
+        setting("text_scale", "integer", std.json.Value.from_u64(100), "Read pictures at 50 to 200 percent of their size"),
+        setting("text_auto_copy", "boolean", .Bool { value: false }, "Copy all recognized words when the Words view opens"),
+        setting("text_search_url", "string", .Str { value: "" }, "HTTP search URL with one {query}, or empty to turn off search"),
+        setting("text_translate_url", "string", .Str { value: "" }, "HTTP translation URL with one {query}, or empty to turn off translation"),
+        setting("text_close_after_search", "boolean", .Bool { value: false }, "Close the Words view after opening a search"),
         setting("index_text", "boolean", .Bool { value: true }, "Read words and codes in captures in the background for search"),
         setting("library_view", "string", .Str { value: "grid" }, "Show captures as a grid or list"),
         setting("library_columns", "string", .Str { value: "name:212,size:112,app:120,tags:144,time:84" }, "List columns and widths in points, separated by commas"),
@@ -190,6 +196,11 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
             let n = (value.at(i) ?? .Null).as_i64() ?? 1000001
             if n > 1000000 || n < -1000000 || (i > 1 && n < 2) { return "Give whole screen coordinates and sides of at least 2 points." }
         }
+    }
+    if def.key == "text_language" && !text_language(value.as_str() ?? "") { return "Choose a language code from text languages or use empty for automatic." }
+    if def.key == "text_scale" && !text_scale(value) { return "Choose a whole reading scale from 50 to 200 percent." }
+    if (def.key == "text_search_url" || def.key == "text_translate_url") && !text_template(value.as_str() ?? "") {
+        return "Give an HTTP or HTTPS address with one {query} in its path, query or fragment."
     }
     if def.key == "editor_shortcuts" { return check_editor_keys(def.initial, value) }
     if def.key == "editor_groups" { return check_editor_groups(value) }

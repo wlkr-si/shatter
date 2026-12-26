@@ -8,6 +8,7 @@ pub struct ReadWord {
     pub h: i64
     pub text: str
     pub confidence: f64
+    pub parts: Vec<FoundPart> = []
 }
 
 @derive(std.Json)
@@ -409,4 +410,60 @@ pub fn reading_order(raw: str, paragraphs: bool = false) -> str {
     read_column(page.lines, split, false, paragraphs, mut sorted, mut out)
     if split > 0 { read_column(page.lines, split, true, paragraphs, mut sorted, mut out) }
     std.json.encode(Reading { w: page.w, h: page.h, lines: sorted, text: out, recognition: page.recognition.clone() })
+}
+
+pub fn text_scale(value: std.json.Value) -> bool {
+    let scale = value.as_u64() ?? 0
+    scale >= 50 && scale <= 200
+}
+
+pub fn text_language(value: str) -> bool {
+    if value.len() > 35 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '-' { return false }
+    }
+    true
+}
+
+pub fn text_template(value: str) -> bool {
+    if value.is_empty() { return true }
+    if value.len() > 2048 || !(value.starts_with("https://") || value.starts_with("http://")) { return false }
+    let parts = value.split("{query}")
+    if parts.len() != 2 { return false }
+    let host = parts[0][(if value.starts_with("https://") { 8 } else { 7 })..]
+    !host.is_empty() && (host.contains("/") || host.contains("?") || host.contains("#")) &&
+        !parts[0].contains("{") && !parts[0].contains("}") && !parts[1].contains("{") && !parts[1].contains("}")
+}
+
+pub fn text_address(template: str, value: str) -> str {
+    let escaped = std.bytes.Bytes.new()
+    let hex = "0123456789ABCDEF"
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' {
+            escaped.push_byte(c)
+        } else {
+            escaped.push_byte('%')
+            escaped.push_byte(hex.byte((c / 16).to_u64()))
+            escaped.push_byte(hex.byte((c % 16).to_u64()))
+        }
+    }
+    template.replace("{query}", escaped.to_str() ?? "")
+}
+
+pub fn correct_line(raw: str, row: u64, replacement: str) -> str {
+    let .Ok(page) = try std.json.decode<Reading>(raw) else { return refuse("failed", "The reading could not be opened.") }
+    if row == 0 || row > page.lines.len() { return refuse("not-found", "Choose a line number from text view.") }
+    let lines: Vec<ReadLine> = []
+    for i in 0..page.lines.len() {
+        let line = page.lines[i]
+        if i + 1 == row && line.text != replacement {
+            let words: Vec<ReadWord> = if replacement.is_empty() { [] } else {
+                [ReadWord { text: replacement.clone(), x: line.x, y: line.y, w: line.w, h: line.h, confidence: line.confidence }]
+            }
+            lines.push(ReadLine { text: replacement.clone(), x: line.x, y: line.y, w: line.w, h: line.h, confidence: line.confidence, words })
+        } else { lines.push(line.clone()) }
+    }
+    reading_order(std.json.encode(Reading { w: page.w, h: page.h, text: "", lines, recognition: page.recognition.clone() }))
 }

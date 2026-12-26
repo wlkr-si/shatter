@@ -2,6 +2,7 @@ namespace shatter.cli
 
 pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if args.len() == 2 && args[1] == "languages" { return ask("{\"ask\":\"text.languages\"}") }
+    if ["view", "copy", "correct", "link"].any({ name => name == (args.get(1) ?? "") }) { return words_command(args, dry) }
     let start: u64 = if (args.get(1) ?? "") == "read" { 2 } else { 1 }
     if args.len() <= start { return usage("Give a picture path or capture ID.") }
     let req = "{\"ask\":\"text.read\",\"path\":${shatter.quote(picture_source(args[start]))},\"dry\":$dry}"
@@ -18,13 +19,14 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if !shatter.field(req, "out").is_null() { return usage("Give --out only once.") }
                 req = shatter.put_text(req, "out", absolute(args[i + 1]))
             }
+            "--scale" => { req = shatter.put(req, "scale", std.text.show(std.num.parse_u64(args[i + 1]) ?? 0)) }
             "--languages" | "--language" => { req = shatter.put(req, "languages", std.json.encode(args[i + 1].split(","))) }
             "--on-text" | "--on-pattern" => {
                 if shatter.field(req, "on").is_object() { return usage("Choose one text or pattern to find.") }
                 let key = if args[i] == "--on-text" { "text" } else { "pattern" }
                 req = shatter.put(req, "on", shatter.put("{}", key, shatter.quote(args[i + 1])))
             }
-            _ => { return usage("Use --out, --accurate, --plain, --single-line, --paragraphs, --languages, --on-text or --on-pattern.") }
+            _ => { return usage("Use --out, --accurate, --plain, --single-line, --paragraphs, --languages, --scale, --on-text or --on-pattern.") }
         }
         i += 2
     }
@@ -51,6 +53,52 @@ pub fn codes_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--kind" => { req = shatter.put(req, "kind", shatter.quote(std.text.lower(value))) }
             "--scale" | "--size" => { req = shatter.put(req, args[i][2..args[i].len()], std.text.show(std.num.parse_u64(value) ?? 0)) }
             _ => return usage("Use --out, --kind, --scale or --size, or --pasteboard with --clipboard."),
+        }
+        i += 2
+    }
+    ask(req)
+}
+
+priv fn words_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let action = args[1]
+    if action == "view" {
+        if args.len() != 3 { return usage("Use text view PATH or ID.") }
+        return ask("{\"ask\":\"text.view\",\"path\":${shatter.quote(picture_source(args[2]))},\"dry\":$dry}")
+    }
+    if action == "link" {
+        if args.len() < 4 { return usage("Use text link search, translate or code followed by words or an address.") }
+        let req = "{\"ask\":\"text.link\",\"action\":${shatter.quote(args[2])},\"text\":${shatter.quote(args[3])},\"dry\":$dry}"
+        let i: u64 = 4
+        while i < args.len() {
+            if args[i] == "--front" { req = shatter.put(req, "front", "true"); i += 1; continue }
+            if args[i] != "--url" || i + 1 >= args.len() { return usage("Use --front and --url ADDRESS to open a previewed address.") }
+            req = shatter.put_text(req, "url", args[i + 1])
+            i += 2
+        }
+        return ask(req)
+    }
+    if args.len() < 3 { return usage("Give a capture ID from text view.") }
+    let req = "{\"ask\":\"text.$action\",\"id\":${shatter.quote(args[2])},\"dry\":$dry}"
+    let i: u64 = 3
+    if action == "correct" {
+        if args.len() < 5 { return usage("Use text correct ID LINE TEXT.") }
+        let line = std.num.parse_u64(args[3]) ?? 0
+        if line == 0 { return usage("Give a positive line number.") }
+        req = shatter.put(shatter.put_text(req, "text", args[4]), "line", "$line")
+        i = 5
+    }
+    while i < args.len() {
+        if i + 1 >= args.len() { return usage("Give a value for the text option.") }
+        let value = args[i + 1]
+        match args[i] {
+            "--reading" => { req = shatter.put_text(req, "reading", value) }
+            "--pasteboard" if action == "copy" => { req = shatter.put_text(req, "pasteboard", value) }
+            "--first" | "--last" if action == "copy" => {
+                let line = std.num.parse_u64(value) ?? 0
+                if line == 0 { return usage("Give a positive line number.") }
+                req = shatter.put(req, args[i][2..], "$line")
+            }
+            _ => return usage("Use --reading, or --first, --last and --pasteboard with text copy."),
         }
         i += 2
     }

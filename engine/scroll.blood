@@ -578,16 +578,16 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
             plan = shatter.put(plan, "top", "$top")
             return shatter.put(shatter.put(plan, "changed", "false"), "dry", "true")
         }
-        if auto && !shatter.flag(shatter.native.call("scroll.state", r#"{"auto":true}"#), "available") {
-            return shatter.refuse("permission", "Automatic scrolling needs existing Accessibility access. Scroll by hand instead.")
-        }
         let sequence = shatter.field(target, "count").as_u64() ?? 0
         if !file && sequence == 0 && dev() {
             return shatter.refuse("refused", "Use a file or frame sequence in development.")
         }
-        if !file && sequence == 0 && top && shatter.text(target, "kind") == "window" {
-            target = selected_window(target)
-            if !shatter.text(target, "code").is_empty() { return target }
+        if !file && sequence == 0 && (top || auto) {
+            let state = shatter.native.call("scroll.state", "{\"auto\":$auto,\"top\":$top}")
+            if auto && !shatter.flag(state, "available") {
+                return shatter.refuse("permission", "Automatic scrolling needs existing Accessibility access. Scroll by hand instead.")
+            }
+            for key in ["front_pid", "input_count"] { target = shatter.put(target, key, shatter.field(state, key).encode()) }
         }
         run = ScrollRun { sequence, preview_sample: file || sequence > 0, session: std.sys.Clock.now(), target, auto, delay_ms, interval_ms, ignore_bottom, amount, state: "watching" }
         if !replacing { std.sys.Fs.create_dir_mode(frame_root(), 448)? }

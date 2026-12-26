@@ -617,8 +617,24 @@ static BOOL CanScroll(void) {
   return AXIsProcessTrusted() && CGPreflightPostEventAccess();
 }
 
+static uint64_t ScrollInputCount(void) {
+  const CGEventType events[] = {kCGEventMouseMoved, kCGEventScrollWheel, kCGEventKeyDown, kCGEventFlagsChanged,
+      kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown, kCGEventLeftMouseDragged,
+      kCGEventRightMouseDragged, kCGEventOtherMouseDragged, kCGEventTabletPointer};
+  uint64_t count = 0;
+  for (NSUInteger i = 0; i < sizeof(events) / sizeof(events[0]); i++)
+    count += CGEventSourceCounterForEventType(kCGEventSourceStateHIDSystemState, events[i]);
+  return count;
+}
+
+static BOOL ScrollUninterrupted(NSDictionary *target) {
+  pid_t front = [target[@"front_pid"] intValue];
+  return front > 0 && front == NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier &&
+         [target[@"input_count"] isEqual:@(ScrollInputCount())];
+}
+
 static BOOL FrontWindow(NSDictionary *target, CGRect *bounds) {
-  pid_t pid = [target[@"pid"] intValue];
+  pid_t pid = [target[@"pid"] ?: target[@"front_pid"] intValue];
   CGWindowID windowID = [target[@"window"] unsignedIntValue];
   if (pid <= 0 || !windowID || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != pid) return NO;
   NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
@@ -634,6 +650,7 @@ static BOOL FrontWindow(NSDictionary *target, CGRect *bounds) {
 static NSString *GoToTop(NSDictionary *target) {
   if (ShatterLiveRestriction() || !shatter_resident() || !AXIsProcessTrusted()) return @"access-unavailable";
   if (!CGPreflightScreenCaptureAccess()) return @"screen-unavailable";
+  if (!ScrollUninterrupted(target)) return @"target-unavailable";
   CGRect bounds;
   if ([target[@"kind"] isEqual:@"window"]) {
     if (!FrontWindow(target, &bounds)) return @"target-unavailable";
@@ -642,23 +659,26 @@ static NSString *GoToTop(NSDictionary *target) {
                         [target[@"w"] doubleValue], [target[@"h"] doubleValue]);
     if (CGRectIsEmpty(bounds)) return @"target-unavailable";
   }
-  pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  pid_t front = [target[@"front_pid"] intValue];
   if (front <= 0 || front == NSProcessInfo.processInfo.processIdentifier) return @"target-unavailable";
   AXUIElementRef system = AXUIElementCreateSystemWide(), element = NULL;
   AXUIElementSetMessagingTimeout(system, 0.15);
   AXUIElementCopyElementAtPosition(system, CGRectGetMidX(bounds), CGRectGetMidY(bounds), &element);
   CFRelease(system);
   NSString *status = @"target-unavailable";
-  for (int depth = 0; element && depth < 12; depth++) {
+  for (int depth = 0; element && depth < 12 && ScrollUninterrupted(target); depth++) {
     pid_t pid = 0;
     if (AXUIElementGetPid(element, &pid) != kAXErrorSuccess || pid != front) break;
     CFTypeRef bar = NULL;
     if (AXUIElementCopyAttributeValue(element, kAXVerticalScrollBarAttribute, &bar) == kAXErrorSuccess &&
         bar && CFGetTypeID(bar) == AXUIElementGetTypeID()) {
       CFTypeRef minimum = NULL;
-      if (AXUIElementCopyAttributeValue(bar, kAXMinValueAttribute, &minimum) == kAXErrorSuccess && minimum &&
+      CGRect current;
+      if (AXUIElementGetPid(bar, &pid) == kAXErrorSuccess && pid == front &&
+          AXUIElementCopyAttributeValue(bar, kAXMinValueAttribute, &minimum) == kAXErrorSuccess && minimum &&
           CFGetTypeID(minimum) == CFNumberGetTypeID() &&
-          NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == front &&
+          (!target[@"window"] || (FrontWindow(target, &current) && CGRectEqualToRect(current, bounds))) &&
+          AXIsProcessTrusted() && ScrollUninterrupted(target) &&
           AXUIElementSetAttributeValue(bar, kAXValueAttribute, minimum) == kAXErrorSuccess) status = @"moved";
       if (minimum) CFRelease(minimum);
     }
@@ -694,6 +714,11 @@ static BOOL Advance(NSDictionary *frame, ShatterError error) {
     CGEventRef wheel = amount > 0 ? CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -amount) : NULL;
     if (wheel) {
       CGEventSetLocation(wheel, CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds)));
+      if (!ScrollUninterrupted(frame)) {
+        CFRelease(wheel);
+        *error = ShatterRefusal(@"refused", @"Automatic scrolling stopped when the focus or input changed.");
+        return NO;
+      }
       CGEventPostToPid([frame[@"pid"] intValue], wheel);
       CFRelease(wheel);
       return YES;
@@ -707,7 +732,11 @@ static void RegisterScrolling(void) {
   NSObject *gate = [NSObject new];
   ShatterRegister(@"scroll.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @synchronized (gate) {
-      if ([input[@"auto"] boolValue]) return @{@"active": @((BOOL)(activeSession != nil)), @"available": @(CanScroll())};
+      if ([input[@"auto"] boolValue] || [input[@"top"] boolValue]) {
+        return @{@"active": @(activeSession != nil), @"available": @([input[@"auto"] boolValue] && CanScroll()),
+                 @"front_pid": @(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier),
+                 @"input_count": @(ScrollInputCount())};
+      }
       return @{@"active": @((BOOL)(activeSession != nil))};
     }
   });

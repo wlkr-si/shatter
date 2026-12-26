@@ -98,26 +98,13 @@ priv fn look_answer(path: str, frame: str, reading: str, size: u64, text_only: b
     let app = shatter.quote(shatter.text(frame, "app"))
     let title = shatter.quote(shatter.text(frame, "title"))
     let header = "{\"app\":$app,\"title\":$title,\"w\":${page.w},\"h\":${page.h},\"ocr\":\"estimate\"}"
-    if text_only {
-        let answer = shatter.copy_fields(header, shatter.look_rows(page), ["rows", "truncated"])
-        return if page.incomplete { shatter.put(answer, "incomplete", "true") } else { answer }
-    }
-    let sensitive = shatter.look_private(with_private_ink(path, reading))
-    let hidden = std.json.decode<Vec<shatter.PickBox>>(shatter.field(sensitive, "review").encode()) ?? []
-    if shatter.field(sensitive, "private") is .Object { values, .. } {
-        for i in 0..values.len() { hidden.append_move(std.json.decode<Vec<shatter.PickBox>>(values[i].encode()) ?? []) }
-    }
-    let complete = !shatter.flag(sensitive, "incomplete")
-    let rows = if complete { shatter.look_rows(page, hidden) } else { r#"{"rows":[]}"# }
-    let visible = if complete && hidden.is_empty() { header } else { shatter.put_text(header, "title", "") }
-    let answer = shatter.copy_fields(visible, rows, ["rows", "truncated"])
+    let answer = shatter.copy_fields(header, shatter.look_rows(page), ["rows", "truncated"])
+    if text_only { return answer }
     let values: Vec<str> = []
     let bytes: u64 = 0
-    if complete && shatter.field(reading, "codes") is .List { items } {
+    if shatter.field(reading, "codes") is .List { items } {
         for i in 0..items.len() {
             let encoded = items[i].encode()
-            if (try std.json.decode<shatter.PickBox>(encoded)) is .Ok(box) &&
-                hidden.any({ area => change_intersects(box, area) }) { continue }
             if values.len() == 16 || bytes + encoded.len() > 2048 {
                 answer = shatter.put(answer, "truncated", "true")
                 break
@@ -126,6 +113,7 @@ priv fn look_answer(path: str, frame: str, reading: str, size: u64, text_only: b
             values.push(encoded)
         }
     }
+    let sensitive = shatter.look_private(with_private_ink(path, reading))
     if shatter.flag(sensitive, "truncated") { answer = shatter.put(answer, "truncated", "true") }
     answer = shatter.put(answer, "codes", "[${std.text.join(values, ",")}]")
     answer = shatter.copy_fields(answer, sensitive, ["private", "review", "warning", "advice", "incomplete"])

@@ -15,24 +15,21 @@ priv fn same_row(a: PickBox, b: PickBox) -> bool {
     delta.abs() <= std.num.max(a.h, b.h)
 }
 
-pub fn look_rows(page: Reading, hidden: Vec<PickBox> = []) -> str {
-    let lines = if hidden.is_empty() { page.lines.clone() } else {
-        page.lines.filter { line => !hidden.any({ box => boxes_touch(line_box(line), box, 0) }) }
-    }
+pub fn look_rows(page: Reading) -> str {
     let rows: Vec<str> = []
     let i: u64 = 0
     let bytes: u64 = 0
     let omitted = false
-    while i < lines.len() {
-        let first = line_box(lines[i])
+    while i < page.lines.len() {
+        let first = line_box(page.lines[i])
         let box = first
-        let words = lines[i].text.clone()
+        let words = page.lines[i].text.clone()
         i += 1
-        while i < lines.len() {
-            let next = line_box(lines[i])
+        while i < page.lines.len() {
+            let next = line_box(page.lines[i])
             if !same_row(first, next) || next.x < first.x { break }
             words.push(if next.x - box.x - box.w >= next.h * 2 { "\t" } else { " " })
-            words.push(lines[i].text)
+            words.push(page.lines[i].text)
             box = union_box(box, next)
             i += 1
         }

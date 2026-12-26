@@ -243,12 +243,16 @@ impl Window {
             return self.fail("Choose an absolute output path.".into());
         }
         let (path, from, to, at) = (v.path.clone(), v.from, v.to, v.at);
+        let whole = from == 0. && to == v.length;
+        let id = field(&v.state, "id").to_owned();
+        let revision = v.revision().to_string();
         tx.blur();
         self.run(
             move || {
                 match op {
                     "gif" => encode(&path, from, to, &out),
                     "frame" => file_command(&["video", "frame", &path, "--at", &at.to_string(), "--out", &out]),
+                    _ if whole => file_command(&["video", "render", &id, "--if-revision", &revision, "--out", &out]),
                     _ => file_command(&["video", "trim", &path, "--from", &from.to_string(), "--to", &to.to_string(), "--out", &out]),
                 }
                 .map(|_| out)

@@ -51,8 +51,10 @@ priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, cwd: str, keep: boo
             let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
             if !shatter.text(info, "error").is_empty() { return info }
             if keep {
-                let asset = "$dir/asset-${shatter.mark_text(m, "id")}-${std.sys.Clock.now()}"
-                let _ = std.sys.Fs.copy_file(source, asset)?
+                let data = std.sys.Fs.read_regular_bounded(source, 536_870_912)?
+                let hash = std.enc.hex_32(std.hash.blake3(data.view_of()))
+                let asset = "$dir/asset-$hash"
+                if !std.sys.Fs.exists(asset)? { std.sys.Fs.write_atomic(asset, data.view_of())? }
                 source = asset
             }
         }
@@ -68,7 +70,8 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     if !external && shatter.text(request, "ask") == "export" { return shatter.refuse("usage", "Give export a new output path.") }
     let format = std.text.lower(shatter.text(request, "format"))
     if format.is_empty() && external {
-        let parts = out.split(".")
+        let names = out.split("/")
+        let parts = names[names.len() - 1].split(".")
         if parts.len() > 1 { format = std.text.lower(parts[parts.len() - 1]) }
     }
     if format.is_empty() { format = "png" }
@@ -146,6 +149,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         std.sys.Fs.write_atomic(stack, records)?
         errdefer { std.sys.Fs.write_atomic(stack, old_stack) ?? () }
         std.sys.Fs.write_atomic(path, after)?
+        errdefer { std.sys.Fs.write_atomic(path, saved) ?? () }
         if !empty { std.sys.Fs.rename(stage, target)? }
         else { std.sys.Fs.remove("$dir/render.png") ?? () }
     }

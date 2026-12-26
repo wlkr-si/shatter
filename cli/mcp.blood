@@ -47,7 +47,7 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str 
             if op == "network.watch" && !(args.get("host") ?? .Null).is_null() && !shatter.flag(args.encode(), "dry") {
                 return rpc_error(id, -32602, "Start a watch for a chosen host in the Shatter window or a terminal.")
             }
-            if (op == "text.link" || op == "uploader.test" || op.starts_with("share")) && shatter.flag(args.encode(), "front") {
+            if op == "file.metadata.open" || ((op == "text.link" || op == "uploader.test" || op.starts_with("share")) && shatter.flag(args.encode(), "front")) {
                 return rpc_error(id, -32602, "Ask the person to open the link. Return its address instead.")
             }
             let request = args.encode()

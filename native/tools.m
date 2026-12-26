@@ -1485,7 +1485,8 @@ static void MetadataLinks(id value, NSDataDetector *detector, NSMutableOrderedSe
                             usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
       NSURL *url = match.URL;
       NSString *address = url.absoluteString;
-      if (MetadataAddress(url) && address.length <= 8192) [links addObject:address];
+      if (MetadataAddress(url) && address.length <= 8192 && [address canBeConvertedToEncoding:NSASCIIStringEncoding] &&
+          [address isEqual:[NSURL URLWithString:address].absoluteString]) [links addObject:address];
       *stop = links.count >= 128;
     }];
   }

@@ -258,3 +258,33 @@ On December 26 I ran signed, optimised development bundles with private librarie
 The initial slowdown did not persist. Five minutes of `bench --idle` recorded 1,910 and 1,900 interrupt wakes, zero package wakes and 96.34 and 82.67 ms of CPU time respectively. The bundle grew from 43,224 to 46,048 KiB (6.5%). The main executable grew by 1,622,576 bytes and the window helper by 1,253,680 bytes. Together they account for nearly all the increase.
 
 For memory at rest I started fresh residents without the window helper, requested status and waited five seconds before `tools/dev ask '{"ask":"bench"}' --json`. The footprint went from 10,142,416 bytes at `577c9d3` to 10,650,344 bytes at `133668c`, an increase of 0.48 MiB. These measurements precede the later clipboard writer changes. See [the mixed run](rough.md) for those.
+
+## Third wave command start
+
+On December 26, [#58](https://github.com/wlkr-si/shatter/issues/58) moved the Apple frameworks into a signed library. The same executable starts the resident and runs commands. It links only libSystem. The resident and native workers load the library on startup. Other commands load it on the first local Apple call. See [the build contract](../docs/architecture.md).
+
+| Median milliseconds, 32 calls per build | Before | With deferred loading |
+| --- | ---: | ---: |
+| `status --json` | 13.39 | 4.92 |
+| Status by Unix socket | 1.56 | 1.42 |
+| `describe --json` | 11.02 | 3.59 |
+| `image info examples/code.png --json` | 14.67 | 5.28 |
+| `mcp` through the first initialize reply | 11.22 | 3.18 |
+| `up --json` after stopping the resident | 164.49 | 165.12 |
+| `shot --tree --pasteboard shatter-58 --json` | 252.64 | 233.98 |
+
+These were signed development copies of `89688d9` and `99f31ba`, with Blood 0.0.21 at `--opt 3`, native code at `-O3` and the same release window helper. The M1 Max was shared, with a one-minute load of 32 to 40. Each build used a private, empty library. I warmed both commands once, alternated which ran first on each pair and checked each JSON reply. The timer ran from just before spawning the executable until stdout closed. For MCP I wrote one JSON-RPC initialize request with protocol version 2025-11-25 and stopped at the first reply line. For socket status I timed connect, one line containing `{"ask":"status"}` and one reply. Each `up` included launchd and a ready resident. Each `shot` started a new offscreen helper, read the Library and quit. Visible window startup still needs a live check. Neither resident start nor window time showed a clear gain from moving the frameworks.
+
+The first comparison, before the build pairing and log changes, gave 12.93 and 4.44 ms for status at load 19. A repeat during the window experiment at load 58 took 21.75 and 7.24 ms. Five milliseconds is a target for the median on this Mac. Individual calls and busy periods run longer.
+
+Temporary clocks around `status` isolated the cost. From spawn to a C constructor took 10.00 ms before and 2.46 ms after, including dyld and framework initialization. From there to Blood main took 0.39 and 0.09 ms. Environment setup took 0.04 and 0.03 ms, home checks 0.17 and 0.11 ms, command handling including the socket 1.46 and 1.39 ms, printing 0.03 and 0.02 ms and closing 0.55 and 0.33 ms. These are separate medians of 32 runs. A small link probe counted 647 images and 433 initializers with the same frameworks, 82 images and five initializers with libSystem alone. Delayed framework linking failed on Objective-C constant string references.
+
+The first split took the signed bundle from 45,712 to 45,776 KiB by `du -sk`. The final comparison measured 45,924 KiB including concurrent changes. Hiding private symbols saved 241,168 bytes in the library. The release window helper accounted for about 35 MiB of the bundle. I kept both independent app icons and the same Rust profile. The evidence for the Blood idle timers above still applies.
+
+I tried skipping the first 60 ms pause before the window idle check. On a busy Mac I ran `shot FILE --tree --theme THEME --pasteboard shatter-58` on the default Library and with `--page` for each other page. The first light and dark pairs gave identical control trees. The Editor, Workflows, Uploaders and Tools pictures differed in both themes. Repeating the original also gave different pixels. I stopped the trial after 60 cold opens and kept the pause.
+
+### Large replies and busy libraries
+
+Before the framework change, a local Unix socket returned a single JSON object padded to exactly 100 KiB and then 3 MiB including the final newline. Waiting for readability when the socket would block and draining available bytes immediately took the median from 42.17 to 10.65 ms at 100 KiB (32 pairs) and 1,036.16 to 25.92 ms at 3 MiB (eight pairs). Every byte matched. A split reply succeeded. A missing newline, an oversized line and a silent socket returned `failed`, `usage` and `timeout` respectively.
+
+Near log rotation, `status` used to split every line into a new string. It now walks backward to find the last five errors and reads settings once. On `8d0f058` with and without the change, 32 alternating pairs on a 966,000-byte log of 23,000 successful calls took 12.70 and 9.62 ms. Adding seven errors at the end gave 8.67 and 5.50 ms. Putting them first gave 10.99 and 6.85 ms. Twelve logs including CRLF, missing final newlines and invalid UTF-8 gave the same `logs` at limits 1, 10 and 1,000 and the same status errors.

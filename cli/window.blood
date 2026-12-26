@@ -5,6 +5,12 @@ priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { Wor
     let verb = if live { args.get(1) ?? "status" } else { "shot" }
     let name = if live { "window.$verb" } else { "shot" }
     let request = "{\"ask\":${shatter.quote(name)},\"dry\":$dry}"
+    if name == "window.film" {
+        if args.len() != 5 || args[3] != "--duration" { return usage("Use window film ID --duration SECONDS.") }
+        let id = std.num.parse_u64(args[2]) ?? 0
+        let seconds = std.num.parse_f64(args[4]) ?? 0.0
+        return ask(shatter.put(shatter.put(request, "window", "$id"), "duration", std.json.encode(seconds)))
+    }
     let words: Vec<str> = []
     let steps: Vec<str> = []
     let i = if live { 2u64 } else { 1u64 }

@@ -63,6 +63,7 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 
 ## Other common tasks
 
+- `window film ID --duration 8` records the open Shatter window even when covered. Use its numeric `window.id` from status. It returns a silent recording in history, without a pointer, at up to 10 snapshots per second.
 - `video join intro.png clip.mp4 end.png --still 3 --width 1440 --height 900 --out cut.mp4` fits pictures and movies in order into a silent MP4. Each picture holds for three seconds by default.
 - `video render latest --preset demo --mark '{"kind":"redact","x":48,"y":40,"w":355,"h":115}' --out demo.mp4` finishes the generated movie in one pass. Use original pixels and seconds. Use `--preset pr` for a quiet, smaller copy with still parts sped up, or `--idle cut` to skip them. Review quiet scenes first. Add `--max-bytes N` or `--max-duration SEC` for hard limits.
 - `video edit ID add --preset demo` saves editable zooms. Read `video edit ID show --json` for mark IDs and revision, then `video edit ID set m3 --x 500 --if-revision 1`, `video edit ID remove m3` or `video edit ID undo`. Use `video edit ID add redact --x 10 --y 10 --w 100 --h 40 --from 0 --to 2` for a timed solid cover. Export and share the ID to use its saved edit.

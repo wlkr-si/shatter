@@ -619,6 +619,66 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
     }
 }
 
+pub fn window_film(request: str, client: i32) -> str needs { World } {
+    let id = shatter.field(request, "window").as_u64() ?? 0
+    let duration = shatter.field(request, "duration").as_f64() ?? 0.0
+    if id == 0 || id > 4294967295 || !(duration >= 1.0 && duration <= 30.0) {
+        return shatter.refuse("usage", "Give the Shatter window ID from status and a duration of 1 to 30 seconds.")
+    }
+    let target = "{\"app\":\"Shatter\",\"window\":$id}"
+    let window = selected_window(target)
+    if !shatter.text(window, "code").is_empty() { return window }
+    let state = look_at_window()
+    if !state.open { return shatter.refuse("not-running", "Open the Shatter window first.") }
+    let w = state.width / 2 * 2
+    let h = state.height / 2 * 2
+    if w < 16 || h < 16 || w > 4096 || h > 4096 || w * h > 9437184 { return shatter.refuse("usage", "Choose a smaller window, up to 9 megapixels.") }
+    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"target\":$target,\"duration\":$duration,\"w\":$w,\"h\":$h}" }
+    try {
+        let lock = std.sys.Fs.open("${home()}/run/window-film.lock", .ReadWriteCreateNoFollow)?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)).is_err() { return shatter.refuse("busy", "Wait for the Shatter window recording to finish.") }
+        let dir = "${home()}/run/outbox/transfer-window-${std.sys.Clock.now()}"
+        std.sys.Fs.create_dir_mode(dir, 448)?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+        let paths: Vec<str> = []
+        let starts: Vec<f64> = []
+        let bytes: u64 = 0
+        let start = std.sys.Clock.now()
+        loop {
+            let elapsed = (std.sys.Clock.now() - start).to_f64() / 1000000000.0
+            if elapsed >= duration { break }
+            let waiting = shatter.native.call("film.check-client", "{\"client\":$client}")
+            if !shatter.text(waiting, "code").is_empty() { return waiting }
+            let path = "$dir/${paths.len()}.png"
+            let _ = snap_open(state.door, path)?
+            bytes += std.sys.Fs.lstat(path)?.len
+            if bytes > 268435456 { return shatter.refuse("refused", "Choose a shorter recording. The frames exceed 256 MiB.") }
+            starts.push(if starts.is_empty() { 0.0 } else { elapsed })
+            paths.push(path)
+            let spent = (std.sys.Clock.now() - start).to_f64() / 1000000000.0 - elapsed
+            if spent < 0.1 { std.time.sleep(std.time.millis(((0.1 - spent) * 1000.0).to_i64())) }
+        }
+        let last = selected_window(target)
+        if shatter.field(last, "pid").as_u64() != shatter.field(window, "pid").as_u64() {
+            return shatter.refuse("conflict", "The Shatter window closed during recording.")
+        }
+        let movie = "$dir/Shatter.mp4"
+        let plan = "{\"paths\":${std.json.encode(paths)},\"width\":$w,\"height\":$h,\"starts\":${std.json.encode(starts)},\"duration\":$duration,\"client\":$client,\"out\":${shatter.quote(movie)}}"
+        let reply = shatter.native.call("video.join", plan)
+        if !shatter.text(reply, "code").is_empty() { return reply }
+        let connected = shatter.native.call("film.check-client", "{\"client\":$client}")
+        if !shatter.text(connected, "code").is_empty() { return connected }
+        let capture = ingest_target(movie, r#"{"source":"record","app":"Shatter","name":"Shatter"}"#, "{\"kind\":\"window\",\"window\":$id}")
+        if !shatter.text(capture, "code").is_empty() { return capture }
+        let result = shatter.put_text(reply, "path", shatter.text(capture, "original"))
+        shatter.put(shatter.put(result, "capture", capture), "frames", "${paths.len()}")
+    } catch {
+        WindowError { why, code } => shatter.refuse(code, why),
+        std.sys.IoError { kind, .. } => file_error(kind),
+    }
+}
+
 pub fn window_request(request: str) -> str needs { World } {
     try { window_action(request)? } catch {
         WindowError { why, code } => shatter.refuse(code, why),

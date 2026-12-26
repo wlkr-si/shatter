@@ -217,6 +217,7 @@ pub fn commands() -> Vec<Command> {
         entry("window show [PAGE] [--front]", "window.show", "Open library, editor, settings, workflows or uploaders behind other windows", true),
         entry("window hide", "window.hide", "Close the window", true),
         entry("window tree", "window.tree", "Read visible text, control keys and bounds", false),
+        entry("window film ID --duration SEC", "window.film", "Record Shatter’s own window into history for 1 to 30 seconds, even when covered. Silent, without a pointer, at up to 10 snapshots per second", true),
         entry("window shot PNG [--replace]", "window.shot", "Picture the live window", true),
         entry("window press TARGET", "window.press", "Press a key or label, or focus a field", true),
         entry("window type TEXT", "window.type", "Insert text in a focused field", true),

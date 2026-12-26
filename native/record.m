@@ -468,6 +468,8 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
   double at = 0;
   @try {
+    NSUInteger index = 0;
+    NSArray *starts = input[@"starts"];
     for (NSString *path in input[@"paths"]) @autoreleasepool {
       BOOL picture = [@[@"png",@"jpg",@"jpeg",@"heic",@"tiff",@"webp",@"avif"] containsObject:path.pathExtension.lowercaseString];
       CIImage *still = nil;
@@ -475,6 +477,11 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
       AVAssetReaderTrackOutput *frames = nil;
       CGAffineTransform orientation = CGAffineTransformIdentity;
       double duration = [input[@"still"] doubleValue];
+      if (starts) {
+        index++;
+        double end = [index < starts.count ? starts[index] : input[@"duration"] doubleValue];
+        duration = end - at;
+      }
       if (picture) {
         still = ShatterReadImage(path, @"refused", @"Choose a readable picture.", error);
         if (!still) return nil;

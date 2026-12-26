@@ -537,9 +537,15 @@ static ShatterReadingWorker *TakeReadingWorker(NSDictionary *input, BOOL bounded
   @synchronized (ShatterReadingWorker.class) {
     idle = idleReader;
     idleReader = nil;
-    if (idle && !idle.exited && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - idle.idleSince < 59 * NSEC_PER_SEC) return idle;
+    if (idle.exited) idle = nil;
   }
-  if (idle) StopReadingWorker(idle);
+  if (idle) {
+    struct proc_bsdshortinfo info;
+    if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - idle.idleSince < 59 * NSEC_PER_SEC &&
+        proc_pidinfo(idle.task.processIdentifier, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof info) == sizeof info &&
+        info.pbsi_ppid == getpid() && !(info.pbsi_flags & PROC_FLAG_INEXIT)) return idle;
+    StopReadingWorker(idle);
+  }
   if (dispatch_semaphore_wait(readerCapacity, DISPATCH_TIME_NOW))
     return ShatterFail(error, @"busy", @"Vision workers are still stopping. Try again shortly.");
 

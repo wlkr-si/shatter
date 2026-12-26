@@ -58,7 +58,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" => picture(request),
         "clipboard.write" => cue_result(request, picture(request)),
         "keys.list" | "keys.set" | "keys.press" | "tray.state" | "tray.shot" | "tray.press" | "toast.show" | "toast.state" | "toast.shot" | "toast.press" | "toast.open" => desk(name, request),
-        "sound.play" | "sound.render" => sound(name, request),
+        "sound.play" | "sound.render" | "sound.import" => sound(name, request),
         "overlay.film" | "toast.film" => film(request),
         _ if name.starts_with("overlay.") => overlay(name, request),
         "remote.list" | "remote.download" | "remote.preview" | "remote.mkdir" | "remote.rename" => remote_request(request),

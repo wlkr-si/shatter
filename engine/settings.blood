@@ -28,6 +28,7 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
     let rows: Vec<std.json.Value> = []
     let next = std.json.encode(stored)
     let changed = false
+    let desk_changed = false
     let edits = if name == "settings.apply" { shatter.field(request, "values") } else { std.json.object().finish() }
     if name == "settings.set" {
         let batch = std.json.object()
@@ -48,6 +49,7 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
         let previous = stored.get(keys[i]) ?? def.initial.clone()
         if std.json.encode(previous) != std.json.encode(values[i]) {
             changed = true
+            if shatter.desk_setting(keys[i]) { desk_changed = true }
             next = shatter.put(next, keys[i], std.json.encode(values[i]))
         }
     }
@@ -67,7 +69,7 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
             }
             size_change(["settings.json"])
             if (edits.get("index_text") ?? .Null).as_bool() is .Some(enabled) { index_setting(enabled) }
-            if before != after { let _ = menu_for(after) }
+            if before != after || desk_changed { let _ = menu_for(after) }
             if (edits.get("keep_days") ?? .Null).is_number() || (edits.get("keep_bytes") ?? .Null).is_number() { shatter.native.Apple.watch_changed() }
         }
     }

@@ -38,7 +38,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Front window | Ran | `capture window --no-shadow --no-save --no-copy` selected the 672 × 432 fixture window. It kept foreground focus with the existing app. |
 | Window list | Ran | `windows` listed the fixture. `capture window --id ID`, `--app APP` and `--title TITLE` each found it. |
 | Active display | Ran | `pointer` reported display 1. `capture screen --display 1 --pointer --no-save --no-copy` returned 3456 × 2234. |
-| Display menu | Gap | `displays` and `capture screen --display ID` ran. Shatter's menu offers Capture Screen without a display submenu. |
+| Display menu | Ran | `tray shot FILE --menu screen` listed the connected display under Capture Screen. Check selection across two displays in the installed menu. |
 | Previous region | Ran | `capture last --no-pointer --no-save --no-copy` returned the previous 656 × 416 crop. |
 | Delayed grab | Ran | `capture region X Y W H --delay 1.2 --no-save --no-copy` returned a 656 × 416 frame in 1.30 seconds. |
 | One-use delay | Ran | The next capture of that region took 0.06 seconds with no delay option. |
@@ -152,9 +152,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Goal-based after-capture chooser | Pending | `capture region X Y W H --from FILE` returned a goal run with the setting on. `shot FILE --page workflows --do 'press goal-keep'` saved that capture. Send reached the loopback host and showed the after-send choices. Check chooser presentation and focus on the installed capture shortcut. |
 | Animated thumbnails across all previews | Ran | `settings set library_animation true` and headless shots of a ten-frame GIF at 1.3 and 1.8 s changed the tile. With `--prefer reduce-motion` both shots had identical bytes. |
 | Task display modes | Ran | `shot --do "press show-list"` switched six example pictures to rows. Both views rendered at 720 and 1120 points in both themes. |
-| Preview placement | Gap | No equivalent per-user choices established. |
+| Preview placement | Ran | `toast show FILE --out PNG --hover --layout` placed the picture in each of the four corners at all three sizes. |
 | Scrollbar width | Ran | `settings set library_scrollbar 9` showed the Scroll captures slider in the narrow list. Zero restores the default. |
-| Toast monitor preference | Gap | No equivalent per-user choices established. |
+| Toast monitor preference | Pending | `settings set toast_display main` and `toast show FILE` reported the main display ID. Check capture, pointer and explicit display placement with two displays connected. |
 
 ## Editor and keyboard actions
 
@@ -894,9 +894,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Installer update flag | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
 | Remappable editor shortcuts | Ran | In Shortcuts, `press key-arrow-0` then `key 8` replaced A and kept 9. `settings set editor_shortcuts '{"pen":["a"]}'` refused the clash with Arrow by name. |
 | Theme icon packs | Gap | No matching keys in the checked schema. Shatter targets macOS. |
-| Menu spacing | Gap | No matching keys in the checked schema. Shatter targets macOS. |
-| Sidebar spacing | Gap | No matching keys in the checked schema. Shatter targets macOS. |
-| Custom accent | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Menu spacing | Ran | `tray shot FILE` drew the compact menu at 488 × 708 pixels and the roomy menu at 498 × 852 pixels. Check the live status menu's spacing. |
+| Sidebar spacing | Out of scope | Shatter uses title-bar tabs. Its spacing setting changes menu and window controls. |
+| Custom accent | Ran | `settings set accent '#6F54C8'` and `shot --page Settings` showed the adjusted accent in light and dark. `magick compare -metric AE` found zero changed preview pixels across two accents. |
 | Full UI translations | Gap | No matching keys in the checked schema. Shatter targets macOS. |
 | Cross-platform build selector | Gap | No matching keys in the checked schema. Shatter targets macOS. |
 
@@ -985,7 +985,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 03 Capture choices | Ran | `tray state` and `tray shot FILE` showed area, screen and last selection. No capture performed. |
 | 04 Send choices | Ran | `system share ID` enumerated eight installed services. The Uploaders confirmation showed Upload and Cancel without making a request. |
 | 05 Send clipboard image | Ran | A named pasteboard image went through `clipboard read --out FILE` and `uploader test ID --file FILE`. The loopback receiver got the exact PNG. |
-| 06 Tools collection | Gap | `tray state` lists capture, text and scrolling actions but lacks the full toolbox menu. |
+| 06 Tools collection | Ran | `tray shot FILE --menu tools` listed text, pointer highlight and display test. `tray press text FILE` opened the text selection offscreen. |
 | 07 Color conversion | Ran | `color convert '#087D3D'`. |
 | 08 Display eyedropper | Ran | `color X Y` read an opaque screen point on the installed app. Transparent screen pixels returned a named refusal. |
 | 09 Video export | Ran | `video render FILE --mute --width 320 --out export.mp4` on generated frames. |
@@ -998,8 +998,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 16 S3 profile | Access | Provider setup requires account access. No credentials used. |
 | 17 Uploader profile | Ran | `uploader show json34` and `uploader test json34 --file sample.png` used loopback. |
 | 18 General preferences | Ran | `settings list` and `settings get after_select` read local settings. |
-| 19 Theme view | Gap | The settings list lacks equivalent theme configuration. |
-| 20 Alternate theme view | Gap | The settings list lacks equivalent theme configuration. |
+| 19 Theme view | Ran | `shot FILE --page Settings --theme light --size 720x500` drew the light theme and exposed the Appearance settings. |
+| 20 Alternate theme view | Ran | `settings set appearance dark` and `shot FILE --page Settings --size 1120x760` drew the dark theme at the saved appearance. |
 | 21 Notification settings | Ran | `settings apply '{"toast":false,"sound":false}'` kept file runs quiet. |
 | 22 Image settings | Ran | `image formats` listed encoders. Per-format settings are compared above. |
 | 23 Capture defaults | Ran | `settings apply '{"copy_after_capture":false,"save_after_capture":false}'` in development. |
@@ -1113,10 +1113,10 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 8](https://x.com/ShareX/status/2107861375238434984) | Ran | `effects sheet examples/dashboard.png` rendered a CRT sample with scanlines. |
 | [Post 9](https://x.com/ShareX/status/2107454339803414603) | Access | Simultaneous system and microphone audio needs consent |
 | [Post 10](https://x.com/ShareX/status/2105598038114746418) | Ran | GIF ranges via `video trim` |
-| [Post 11](https://x.com/ShareX/status/2105296998295380345) | Gap | Theme switch in the title bar |
+| [Post 11](https://x.com/ShareX/status/2105296998295380345) | Ran | `shot --page Settings --do 'press setting-appearance' --do 'press choose-appearance-dark'` switched the saved theme from Settings. |
 | [Post 12](https://x.com/ShareX/status/2102223097982066712) | Access | Storage operations require servers and credentials |
 | [Post 13](https://x.com/ShareX/status/2101522182975193434) | Ran | Batch resize, conversion and watermark via `resize` and `effects batch` |
-| [Post 14](https://x.com/ShareX/status/2100333297788129433) | Gap | Hide individual utilities |
+| [Post 14](https://x.com/ShareX/status/2100333297788129433) | Ran | `settings set tray_hidden '["monitor","share-last"]'` removed Test Display and Share Last Capture from `tray state`. Pressing Test Display in the Settings list restored it. |
 | [Post 15](https://x.com/ShareX/status/2099996175860461577) | Ran | `settings set record_highlight true` added a visible halo to the generated MP4 without a per-take switch. |
 | [Post 16](https://x.com/ShareX/status/2096602597134110879) | Ran | Time selection via `video trim` |
 | [Post 17](https://x.com/ShareX/status/2093938295751291024) | Gap | Detect disconnects in network history |
@@ -1128,7 +1128,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 23](https://x.com/ShareX/status/2069111712028979210) | Ran | `press up-2` reordered Arrow in Arrange tools. `press key-arrow-1` and `key 9` added a shortcut that worked on reopening. |
 | [Post 24](https://x.com/ShareX/status/2061155932155895879) | Ran | `shot --page editor --do 'key \'` hid the rail, action bar and inspector. `press show-tools` restored them. |
 | [Post 25](https://x.com/ShareX/status/2060915206973276617) | Pending | No rotation gesture was sent to the installed editor. This still needs an interactive check. |
-| [Post 26](https://x.com/ShareX/status/2057462804118995010) | Gap | Custom application accent |
+| [Post 26](https://x.com/ShareX/status/2057462804118995010) | Ran | `settings set accent '#6F54C8'` and `shot --page Settings` showed the custom accent in both themes. |
 | [Post 27](https://x.com/ShareX/status/2051684934868234331) | Gap | Choose between editor generations |
 | [Post 28](https://x.com/ShareX/status/2051268896234029473) | Ran | `press layer-m1`, `drag 614 297 561 244`, `press arrow-classic` and `press arrow-open` set a bend at (709,129) with endpoints fixed at (966,154) and (614,266). |
 | [Post 29](https://x.com/ShareX/status/2041953520706875831) | Ran | Platform glyph via `edit ID add emoji`. No Windows artwork. |
@@ -1143,7 +1143,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 38](https://x.com/ShareX/status/1920392978343833909) | Ran | Read via `metadata` and re-encode via `image convert` |
 | [Post 39](https://x.com/ShareX/status/1918243985883029785) | Pending | Scrollbar contrast needs a visual check on the dark Library while scrolling. |
 | [Post 40](https://x.com/ShareX/status/1868484159284392302) | Note | Obsolete profile syntax |
-| [Post 41](https://x.com/ShareX/status/1809810873847828676) | Gap | Sounds per action |
+| [Post 41](https://x.com/ShareX/status/1809810873847828676) | Ran | `sound render --action ACTION WAV` wrote a separate result for capture, copy, share and error. The four selections returned custom, confirm, refuse and refuse in the sample. |
 | [Post 42](https://x.com/ShareX/status/1739498279048536202) | Pending | The installed app joined 14 frames from a self-scrolling window by command. The interactive scrolling controls still need a hand. |
 | [Post 43](https://x.com/ShareX/status/1739156529612198280) | Pending | `codes make` and `codes read` ran by command. A dedicated QR-controls window was not exercised. |
 | [Post 44](https://x.com/ShareX/status/1738778687363833873) | Pending | Capture options were verified by command. A matching recorder preferences screen remains unchecked. |
@@ -1250,15 +1250,15 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Time-zone override | Ran | `name.preview` with America/Chicago returned 19:02 for 01:02 UTC in January and 20:02 in July. |
 | Custom subfolder token pattern | Ran | `save ID --subfolder "%y/%mo" --time-zone UTC` wrote a 1200 × 800 PNG under year/month. `name preview` refused traversal and a symlink. |
 | Per-action sounds | Ran | Settings exposes Capture, Copy, Share and Errors when sounds are on. `sound play --action copy --dry-run` reported the cue and action mute state. The offscreen toggle persisted and reversed. Playback stays unchecked. |
-| Custom sound files | Gap | Shatter ships its own three cues. |
-| Notification fade timing | Gap | No equivalent options in the app settings returned by the resident. |
-| Toast button sizing | Gap | No equivalent options in the app settings returned by the resident. |
-| Pointer-specific toast actions | Gap | No equivalent options in the app settings returned by the resident. |
-| Toast placement | Gap | No equivalent options in the app settings returned by the resident. |
+| Custom sound files | Ran | `sound import capture FILE.m4a` saved an 84 ms cue. `sound render --action capture WAV` still wrote it after the source moved. A six-second WAV and a PNG returned usage. |
+| Notification fade timing | Pending | `toast state` reported 7 seconds and a 220 ms fade from settings. Check dismissal timing and hover extension in the installed preview. |
+| Toast button sizing | Ran | `toast show FILE --out PNG --hover` pictured small, standard and large previews with scaled hover buttons. Widths were 170, 212 and 297 points on the fixture. |
+| Pointer-specific toast actions | Ran | `toast press --button` exercised right Copy to a named pasteboard, middle Pin offscreen, forward None and back Close. Physical clicks remain to be checked. |
+| Toast placement | Ran | `toast show FILE --out PNG --layout` drew all four corners and returned the display-local frame for each. |
 | Always-on-top library switch | Pending | `settings set library_on_top true` followed by `shot` and reset to false worked offscreen. Check level changes and preserved focus on the installed app. |
-| UI spacing | Gap | No equivalent options in the app settings returned by the resident. |
+| UI spacing | Ran | `shot FILE --page Settings` drew compact at 720 points and roomy at 1120 points. `tray state` reported the respective menu spacing. |
 | Cross-platform browser extension | Gap | No equivalent options in the app settings returned by the resident. |
-| Hidden tools in menu | Gap | No equivalent options in the app settings returned by the resident. |
+| Hidden tools in menu | Ran | `settings set tray_hidden '["monitor"]'` removed Test Display from the Tools submenu. |
 | Secondary uploader | Ran | `uploader test dead --file examples/code.png --fallback binary` returned HTTP 201 on attempt 2. A timeout on /slow stayed unconfirmed after one request. |
 | Route by extension | Ran | `settings set upload_routes '{"png":"binary"}'` routed both .png and nested .PNG to binary in a recursive share. |
 | Pre-copy predicted URL | Ran | `uploader test predict-slow --file examples/code.png --pre-copy --pasteboard shatter40 --timeout 2` copied the predicted URL, then retracted it on timeout. A newer copy survived. |

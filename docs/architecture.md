@@ -57,6 +57,12 @@ Clipboard format lists carry a change number and leave payloads unread. Read one
 
 A sprite sheet and its JSON map publish together in a new folder. Splitting a sheet validates the map dimensions, frame names and pixel rectangles before publishing a new folder. Generic archives stage regular files and directories without following links, then run the system ZIP writer or an installed 7z executable. A request is limited to 128 top-level inputs, 4096 entries, 32 folder levels and 2 GiB of input data. Symbolic links inside a folder are skipped. The output path must be new.
 
+The menu lists connected displays under Capture Screen and utilities under Tools. `tray state` reports the menu tree, playable actions and available settings choices. `tray shot FILE --menu screen|tools` draws a submenu offscreen. `tray_hidden` takes menu keys, and `ui_spacing` and `appearance` set its spacing and appearance.
+
+Use `toast_corner`, `toast_display`, `toast_size`, `toast_seconds`, `toast_fade_ms`, `toast_buttons` and `toast_clicks` to configure the corner preview. `toast show FILE --out PNG --layout` draws the preview against a plain sample display. `toast press --button right` exercises the assigned action. Omit `--front` for offscreen work and pass a named pasteboard to test Copy.
+
+`sound import ACTION FILE` validates the file and stores a mono WAV of up to five seconds in Shatter’s home. Choose a built-in cue or the imported file for each of capture, copy, share and error. `sound render --action ACTION WAV` writes the configured cue at the configured volume. Development residents mute cue playback.
+
 ## The native door
 
 `native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker waits for a configuration change. It wakes every 1.5 seconds with watched folders, or every minute for enabled retention or a failed size recount. With none of those, it waits indefinitely. No Blood callbacks, no pointers in Blood. Pixels never cross the door. Operations read and write files by path. For the live overlay, ScreenCaptureKit passes its frozen image directly to AppKit inside the native call.
@@ -81,7 +87,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `cut.m` | `video.keyframes` `video.cut` `cut.tags` `cut.convert` `cut.status` `cut.cancel` |
 | `film.m` | `film.still` `film.render` `film.poster` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop`, event `scroll.tick` |
-| `motion.m` | `motion.film` `sound.play` `sound.render` |
+| `motion.m` | `motion.film` `sound.play` `sound.render` `sound.import` |
 | `desk.m` | `keys.check` `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `desk.press` `toast.show` `toast.state` `toast.shot` `toast.press` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `desk.ready` `key` `tray` `toast` |
 | `system.m` | `system.pick` `system.release` `system.share` `system.space` `system.sizes` `system.size-update` `system.workflow-uses` `system.trash` `system.stop` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |
 | `store.m` | `secret.store-http` `secret.store-ftp` `secret.store-remote` `store.picture` `secret.store-trash` |

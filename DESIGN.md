@@ -32,11 +32,11 @@ Shatter keeps the captured picture at the center of a compact Mac workspace. Use
 
 ## Colors
 
-Reserve green for focus, selection and confirmation. Keep annotation swatches faithful to the document. Put errors in the danger color beside a way back.
+Use the accent for window control focus, selection and confirmation. Green is the default. For a custom accent, adjust its lightness against the light and dark themes so it meets WCAG AA for text on the control surfaces. Use the document colors for annotation swatches. Put errors in the danger color beside a way back.
 
 ## Themes
 
-Follow the system appearance unless a picture request sets the theme. Keep geometry, picture pixels and mark colors identical across themes.
+Default to the system appearance and offer explicit light and dark modes. A picture request can set its own theme. Keep geometry, picture pixels and mark colors identical across themes.
 
 | Role | Dark |
 | --- | --- |
@@ -55,7 +55,7 @@ Use Geist medium for active controls and headings, regular for labels and Geist 
 
 ## Layout
 
-Keep navigation in the draggable title bar clear of the window controls. Give the picture the space left after the tools and inspector. Let the grid lose columns as the window narrows. Align settings in rows with names leading and controls trailing.
+Keep navigation in the draggable title bar clear of the window controls. Give the picture the space left after the tools and inspector. Let the grid lose columns as the window narrows. Align settings in named groups with labels leading and controls trailing. Make every group searchable. Compact is the default. Roomy increases row and control spacing without scaling the pictures.
 
 ## Components
 
@@ -74,7 +74,7 @@ Use the same critically damped spring in the shutter and the window. Divide 9.25
 
 ### On the screen
 
-The selection, its buttons, the preview, pins and the recording control are drawn in `native/` with the system font, so they feel part of the Mac. The selection and the preview stay dark over any picture. The recording control and the menu follow the system appearance. Give the recording control a visible edge in both appearances.
+The selection, its buttons, the preview, pins and the recording control are drawn in `native/` with the system font, so they feel part of the Mac. The selection and the preview stay dark over any picture. The recording control and the menu use the app appearance, which defaults to the system. Give the recording control a visible edge in both appearances.
 
 | Part | Value |
 | --- | --- |
@@ -86,7 +86,11 @@ The selection, its buttons, the preview, pins and the recording control are draw
 
 Every button without words shows its name on hover, with its key when it has one. Draw the name beside the buttons over a frozen screen, because macOS shows no tooltips there. Use the editor’s keys for tools shared with the selection.
 
+Anchor the capture preview to the chosen corner of the chosen display. Scale the preview and its button targets together.
+
 On a video preview, put Play Video over the center of the picture and the length in the lower-left corner. On a failed save, show one short message and one action that opens the retained capture.
+
+Put display choices under Capture Screen and utilities under Tools.
 
 While recording or capturing a scrolling area, put its Stop action and elapsed time first in the menu. Hide the corresponding Start actions until the session ends.
 

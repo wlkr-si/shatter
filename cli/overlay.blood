@@ -154,12 +154,18 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
     while index < args.len() {
         let value = args[index]
         if value == "--hover" && (op == "toast.show" || op == "toast.shot") { request = shatter.put(request, "hover", "true") }
+        else if value == "--layout" && (op == "toast.show" || op == "toast.shot") { request = shatter.put(request, "layout", "true") }
+        else if (value == "--menu" && op == "tray.shot") || (value == "--button" && op == "toast.press") {
+            index += 1
+            if index == args.len() { return usage("Give a submenu or pointer button.") }
+            request = shatter.put_text(request, if value == "--menu" { "menu" } else { "button" }, args[index])
+        }
         else if value == "--failed-save" && op == "toast.show" { request = shatter.put(request, "failed_save", "true") }
         else if value == "--pasteboard" && op == "toast.press" {
             index += 1
             if index == args.len() { return usage("Give --pasteboard a name.") }
             request = shatter.put(request, "pasteboard", shatter.quote(args[index]))
-        } else if value == "--action" && op == "sound.play" {
+        } else if value == "--action" && (op == "sound.play" || op == "sound.render") {
             index += 1
             if index == args.len() || !shatter.field(request, "action").is_null() { return usage("Give --action and one sound action.") }
             request = shatter.put_text(request, "action", args[index])
@@ -173,6 +179,8 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
             ask(request)
         }
         "sound.play" if values.len() <= 1 => ask(shatter.put(request, "name", shatter.quote(values.get(0) ?? "shutter"))),
+        "sound.import" if values.len() == 2 => ask(shatter.put_text(shatter.put_text(request, "action", values[0]), "path", absolute(values[1]))),
+        "sound.render" if values.len() == 1 && !shatter.field(request, "action").is_null() => ask(shatter.put_text(request, "out", absolute(values[0]))),
         "sound.render" if values.len() == 2 => {
             request = shatter.put(request, "name", shatter.quote(values[0]))
             ask(shatter.put(request, "out", shatter.quote(absolute(values[1]))))
@@ -189,6 +197,7 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
             ask(shatter.put(request, "name", shatter.quote(values[0])))
         }
+        "toast.press" if values.is_empty() && !shatter.field(request, "button").is_null() => ask(request),
         "toast.press" if values.len() == 1 => ask(shatter.put(request, "name", shatter.quote(values[0]))),
         "tray.shot" | "toast.shot" if values.len() == 1 => ask(shatter.put(request, "out", shatter.quote(absolute(values[0])))),
         "toast.show" | "toast.open" if values.len() == 1 || (op == "toast.show" && values.len() == 3 && values[1] == "--out") => {
@@ -197,6 +206,6 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let path = if op == "toast.show" && (value == "latest" || shatter.capture_id(value)) { value.clone() } else { absolute(value) }
             ask(shatter.put(request, "path", shatter.quote(path)))
         }
-        _ => usage("Use keys list|set|press, tray state|shot|press, toast state|show|shot|press|open or sound play."),
+        _ => usage("Use keys list|set|press, tray state|shot|press, toast state|show|shot|press|open or sound play|render|import."),
     }
 }

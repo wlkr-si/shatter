@@ -21,5 +21,5 @@ for f in native/*.m "$webp"/sharpyuv/*.c "$webp"/src/{dec,dsp,enc,mux,utils}/*.c
   fi
   objects+=("$o")
 done
-clang "${flags[@]}" native/probe.c "${objects[@]}" -o "$dir/native" -lz -framework AppKit -framework Foundation -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework Vision -framework Carbon -framework Security -framework QuartzCore -framework VideoToolbox -framework Accelerate -framework ApplicationServices
+clang "${flags[@]}" native/probe.c "${objects[@]}" -o "$dir/native" -lz -framework AppKit -framework AudioToolbox -framework Foundation -framework ScreenCaptureKit -framework AVFoundation -framework CoreAudio -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework Vision -framework Carbon -framework Security -framework QuartzCore -framework VideoToolbox -framework Accelerate -framework ApplicationServices
 exec "$dir/native" "$@"

@@ -78,6 +78,58 @@ priv fn check_editor_groups(value: std.json.Value) -> str {
     ""
 }
 
+pub fn desk_setting(key: str) -> bool {
+    key.starts_with("toast_") || key == "appearance" || key == "ui_spacing" || key == "tray_hidden"
+}
+
+priv fn check_desk_setting(key: str, value: std.json.Value) -> str {
+    let text = value.as_str() ?? ""
+    let choices: Vec<str> = match key {
+        "toast_corner" => ["top-left", "top-right", "bottom-left", "bottom-right"],
+        "toast_display" => ["capture", "pointer", "main"],
+        "toast_size" => ["small", "standard", "large"],
+        "appearance" => ["system", "light", "dark"],
+        "ui_spacing" => ["compact", "roomy"],
+        _ => [],
+    }
+    let display = if key == "toast_display" { std.num.parse_u64(text) ?? 0 } else { 0 }
+    if display > 0 && display <= 4294967295 { return "" }
+    if !choices.is_empty() && !choices.contains(text) { return "Choose ${std.text.join(choices, ", ")}." }
+    if key == "toast_seconds" && (value.as_u64() ?? 61) > 60 { return "Choose 0 to 60 seconds." }
+    if key == "toast_fade_ms" && (value.as_u64() ?? 1001) > 1000 { return "Choose 0 to 1000 milliseconds." }
+    if key == "toast_buttons" || key == "tray_hidden" {
+        let allowed: Vec<str> = ["edit", "copy", "pin", "close"]
+        let seen: Set<str> = Set.new()
+        if value.len() > 64 { return "Give at most 64 distinct menu keys." }
+        for i in 0..value.len() {
+            let name = (value.at(i) ?? .Null).as_str() ?? ""
+            if name.is_empty() || name.len() > 64 || !seen.insert(name.clone()) || (key == "toast_buttons" && !allowed.contains(name)) {
+                return "Give distinct keys from the preview or menu."
+            }
+        }
+    }
+    if key == "toast_clicks" && value is .Object { keys, values } {
+        let buttons: Vec<str> = ["left", "right", "middle", "back", "forward"]
+        let actions: Vec<str> = ["open", "edit", "copy", "pin", "close", "none"]
+        let seen: Set<str> = Set.new()
+        for i in 0..keys.len() {
+            if !buttons.contains(keys[i]) || !seen.insert(keys[i].clone()) || !actions.contains(values[i].as_str() ?? "") {
+                return "Map left, right, middle, back or forward to open, edit, copy, pin, close or none."
+            }
+        }
+    }
+    if key == "accent" && !text.is_empty() {
+        if text.len() != 7 || !text.starts_with("#") { return "Enter a color like #6F54C8 or leave it empty for green." }
+        for i in 1..7 {
+            let c = text.byte(i)
+            if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F') {
+                return "Enter a color like #6F54C8 or leave it empty for green."
+            }
+        }
+    }
+    ""
+}
+
 pub fn schema() -> Vec<Setting> {
     [
         setting("ask_after_capture", "boolean", .Bool { value: false }, "Choose what to do after a still capture"),
@@ -127,8 +179,23 @@ pub fn schema() -> Vec<Setting> {
         setting("overlay_sliders", "string", .Str { value: "off" }, "Start picker sliders in off, rgb, hsl, hsv or cmyk mode"),
         setting("overlay_fps", "integer", std.json.Value.from_u64(0), "Limit selection redraws per second, or use zero for no limit"),
         setting("toast", "boolean", .Bool { value: true }, "Show a draggable preview after capture"),
+        setting("toast_corner", "string", .Str { value: "bottom-right" }, "Corner for the capture preview"),
+        setting("toast_display", "string", .Str { value: "capture" }, "Use capture, pointer, main or a specific display ID for the preview"),
+        setting("toast_size", "string", .Str { value: "standard" }, "Preview and button size"),
+        setting("toast_seconds", "integer", std.json.Value.from_u64(4), "Hide the preview after this many seconds or use zero to keep it open"),
+        setting("toast_fade_ms", "integer", std.json.Value.from_u64(100), "Time to fade the preview in milliseconds"),
+        setting("toast_buttons", "array", parse_json(r#"["edit","copy","pin","close"]"#), "Preview buttons, in order"),
+        setting("toast_clicks", "object", parse_json("{}"), "Pointer actions. By default left opens the capture and the other buttons do nothing"),
+        setting("tray_hidden", "array", parse_json("[]"), "Menu item keys to hide. Get keys from tray state"),
+        setting("appearance", "string", .Str { value: "system" }, "Match the system, or choose light or dark"),
+        setting("accent", "string", .Str { value: "" }, "Accent as #RRGGBB. Leave empty for green"),
+        setting("ui_spacing", "string", .Str { value: "compact" }, "Compact or roomy spacing in the window and menu"),
         setting("sound", "boolean", .Bool { value: false }, "Play capture, copy, share and refusal sounds"),
         setting("sound_actions", "array", std.json.decode<std.json.Value>(r#"["capture","copy","share","error"]"#) ?? .Null, "Choose which actions play a sound"),
+        setting("sound_capture", "string", .Str { value: "default" }, "Sound for capture"),
+        setting("sound_copy", "string", .Str { value: "default" }, "Sound for copy"),
+        setting("sound_share", "string", .Str { value: "default" }, "Sound for share"),
+        setting("sound_error", "string", .Str { value: "default" }, "Sound for errors"),
         setting("sound_volume", "integer", std.json.Value.from_u64(45), "Sound volume from 0 to 100"),
         setting("keep_days", "integer", std.json.Value.from_u64(0), "Move captures older than this many days to trash. Zero turns off the age limit"),
         setting("keep_bytes", "integer", std.json.Value.from_u64(0), "Move the oldest captures to trash above this many bytes. Zero turns off the size limit"),
@@ -168,6 +235,7 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         _ => false,
     }
     if !valid { return "Give ${def.key} a ${def.kind} value." }
+    if desk_setting(def.key) || def.key == "accent" { return check_desk_setting(def.key, value) }
     if def.key == "after_upload" && !upload_action(value.as_str() ?? "") { return "Choose none, copy, markdown, html, qr, open or ask." }
     if def.key == "upload_routes" && value is .Object { keys, values } {
         for i in 0..keys.len() {
@@ -225,6 +293,10 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
             let action = (value.at(i) ?? .Null).as_str() ?? ""
             if sound_cue(action).is_empty() || !actions.insert(action) { return "Choose capture, copy, share or error once each." }
         }
+    }
+    if def.key.starts_with("sound_") && !sound_cue(def.key[6..def.key.len()]).is_empty() {
+        let choices: Vec<str> = ["default", "shutter", "confirm", "refuse", "custom"]
+        if !choices.contains(value.as_str() ?? "") { return "Choose default, shutter, confirm, refuse or custom." }
     }
     if def.key == "sound_volume" && (value.as_u64() ?? 101) > 100 { return "Choose sound_volume from 0 to 100." }
     if def.key == "keep_days" && (value.as_u64() ?? 36501) > 36500 { return "Choose keep_days from 0 to 36500." }

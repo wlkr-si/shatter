@@ -1,5 +1,7 @@
 #import "motion.h"
 #import "image.h"
+#import <AudioToolbox/AudioToolbox.h>
+#import <sys/stat.h>
 
 static NSSound *playing;
 static NSUInteger audioStreams;
@@ -19,16 +21,36 @@ static double Tap(double t, double frequency, double noise) {
   return (body + click)*(1-exp(-9500*t));
 }
 
+static NSMutableData *Wave(int count) {
+  uint32_t header[] = {0x46464952, 36+count*2, 0x45564157, 0x20746d66, 16, 0x10001, 48000, 96000, 0x100002, 0x61746164, count*2};
+  NSMutableData *wave = [NSMutableData dataWithLength:sizeof(header)+2*count];
+  memcpy(wave.mutableBytes,header,sizeof(header));
+  return wave;
+}
+
+static void MeasureWave(NSMutableData *wave, double gain, NSMutableDictionary *levels) {
+  int count = (int)((wave.length-44)/2);
+  int16_t *samples = (int16_t *)((char *)wave.mutableBytes+44);
+  double sum = 0, peak = 0;
+  for (int i=0; i<count; i++) {
+    samples[i] = lrint(gain*samples[i]);
+    double sample = samples[i]/32768.;
+    sum += sample*sample;
+    peak = MAX(peak,fabs(sample));
+  }
+  levels[@"duration_ms"] = @(count/48.);
+  levels[@"peak_dbfs"] = @(20*log10(MAX(peak,1e-6)));
+  levels[@"rms_dbfs"] = @(10*log10(MAX(sum/count,1e-12)));
+}
+
 static NSData *Cue(NSString *name, double gain, NSMutableDictionary *levels) {
   BOOL shutter = [name isEqual:@"shutter"], confirm = [name isEqual:@"confirm"];
   int ms = shutter ? 68 : confirm ? 84 : 114;
-  int count = ms * 48;
-  uint32_t header[] = {0x46464952, 36+count*2, 0x45564157, 0x20746d66, 16, 0x10001, 48000, 96000, 0x100002, 0x61746164, count*2};
-  NSMutableData *wave = [NSMutableData dataWithLength:sizeof(header)+2*count];
-  memcpy(wave.mutableBytes, header, sizeof(header));
-  int16_t *samples = (int16_t *)((char *)wave.mutableBytes + sizeof(header));
+  int count = ms*48;
+  NSMutableData *wave = Wave(count);
+  int16_t *samples = (int16_t *)((char *)wave.mutableBytes+44);
   uint32_t seed = 1701;
-  double sum = 0, peak = 0, previous = 0;
+  double previous = 0;
   for (int i=0; i<count; i++) {
     double t = i / 48000., value;
     if (shutter) {
@@ -41,15 +63,71 @@ static NSData *Cue(NSString *name, double gain, NSMutableDictionary *levels) {
       double phase = confirm ? 610*t+860*t*t : 194*t-360*t*t;
       value = (sin(2*M_PI*phase)+.17*sin(4*M_PI*phase))*(1-exp(-680*t))*exp(-(confirm ? 68 : 47)*t);
     }
-    samples[i] = lrint(10000*gain*value*MIN(1.,(count-1-i)/240.));
-    double sample = samples[i]/32768.;
-    sum += sample*sample;
-    peak = MAX(peak, fabs(sample));
+    samples[i] = lrint(10000*value*MIN(1.,(count-1-i)/240.));
   }
-  levels[@"duration_ms"] = @(ms);
-  levels[@"peak_dbfs"] = @(20*log10(MAX(peak,1e-6)));
-  levels[@"rms_dbfs"] = @(10*log10(MAX(sum/count,1e-12)));
+  MeasureWave(wave,gain,levels);
   return wave;
+}
+
+static NSData *ReadCue(NSString *path, double gain, NSMutableDictionary *levels, ShatterError error) {
+  struct stat info;
+  if (!ShatterPath(path) || stat(path.fileSystemRepresentation,&info) || !S_ISREG(info.st_mode))
+    return ShatterFail(error,@"not-found",@"Choose a readable audio file.");
+  if (info.st_size > 10*1024*1024)
+    return ShatterFail(error,@"usage",@"Choose a sound file under 10 MB.");
+  ExtAudioFileRef file = NULL;
+  OSStatus status = ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],&file);
+  if (status || !file) return ShatterFail(error,@"usage",@"Choose a WAV, AIFF, MP3 or M4A audio file.");
+  @try {
+    AudioFileID source = NULL;
+    AudioFileTypeID type = 0;
+    UInt32 length = sizeof(source);
+    status = ExtAudioFileGetProperty(file,kExtAudioFileProperty_AudioFile,&length,&source);
+    length = sizeof(type);
+    if (!status) status = AudioFileGetProperty(source,kAudioFilePropertyFileFormat,&length,&type);
+    if (status || (type != kAudioFileWAVEType && type != kAudioFileAIFFType && type != kAudioFileAIFCType &&
+        type != kAudioFileMP3Type && type != kAudioFileM4AType))
+      return ShatterFail(error,@"usage",@"Choose a WAV, AIFF, MP3 or M4A audio file.");
+    SInt64 sourceFrames = 0;
+    AudioStreamBasicDescription format = {0};
+    length = sizeof(sourceFrames);
+    status = ExtAudioFileGetProperty(file,kExtAudioFileProperty_FileLengthFrames,&length,&sourceFrames);
+    length = sizeof(format);
+    if (!status) status = ExtAudioFileGetProperty(file,kExtAudioFileProperty_FileDataFormat,&length,&format);
+    if (status || !isfinite(format.mSampleRate) || format.mSampleRate < 1 || sourceFrames < 1 ||
+        format.mChannelsPerFrame < 1 || format.mChannelsPerFrame > 2)
+      return ShatterFail(error,@"usage",@"Choose a readable mono or stereo sound.");
+    if (sourceFrames/format.mSampleRate > 5.)
+      return ShatterFail(error,@"usage",@"Choose a sound that lasts at most five seconds.");
+    AudioStreamBasicDescription pcm = {.mSampleRate=48000,.mFormatID=kAudioFormatLinearPCM,
+      .mFormatFlags=kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+      .mBytesPerPacket=2,.mFramesPerPacket=1,.mBytesPerFrame=2,.mChannelsPerFrame=1,.mBitsPerChannel=16};
+    status = ExtAudioFileSetProperty(file,kExtAudioFileProperty_ClientDataFormat,sizeof(pcm),&pcm);
+    UInt32 maxFrames = 240001;
+    NSMutableData *samples = [NSMutableData dataWithLength:2*maxFrames];
+    UInt32 total = 0;
+    while (!status && total < maxFrames) {
+      UInt32 count = maxFrames-total;
+      AudioBufferList buffer = {.mNumberBuffers=1,.mBuffers={{1,2*count,(char *)samples.mutableBytes+2*total}}};
+      status = ExtAudioFileRead(file,&count,&buffer);
+      if (!count) break;
+      total += count;
+    }
+    if (status || !total || total == maxFrames)
+      return ShatterFail(error,@"usage",@"Choose a readable sound that lasts at most five seconds.");
+    NSMutableData *wave = Wave(total);
+    memcpy((char *)wave.mutableBytes+44,samples.bytes,total*2);
+    MeasureWave(wave,gain,levels);
+    return wave;
+  } @finally { ExtAudioFileDispose(file); }
+}
+
+static NSData *ConfiguredCue(NSDictionary *input, NSMutableDictionary *reply, ShatterError error) {
+  double gain = MAX(0.,MIN(1.,[input[@"volume"] doubleValue]/100.));
+  NSString *custom = input[@"custom"];
+  if (!custom.length) return Cue(input[@"name"],gain,reply);
+  reply[@"name"] = @"custom";
+  return ReadCue(custom,gain,reply,error);
 }
 
 static NSDictionary *Film(NSDictionary *input, ShatterError error);
@@ -58,22 +136,37 @@ void ShatterOpenMotion(void) {
   ShatterRegister(@"motion.film", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Film(input,error);
   });
+  ShatterRegister(@"sound.import", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    NSString *target = input[@"target"];
+    if (!ShatterPath(target)) return ShatterFail(error,@"usage",@"Choose a sound destination.");
+    BOOL dry = [input[@"dry"] boolValue];
+    NSMutableDictionary *reply = [@{@"dry":@(dry),@"changed":@NO} mutableCopy];
+    NSData *wave = ReadCue(input[@"path"],1.,reply,error);
+    if (!wave) return nil;
+    if (dry || [[NSData dataWithContentsOfFile:target] isEqualToData:wave]) return reply;
+    if (!ShatterWriteImage(wave,target,NSDataWritingAtomic,error)) return nil;
+    reply[@"changed"] = @YES;
+    return reply;
+  });
   ShatterRegister(@"sound.render", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *out = input[@"out"];
     if (!ShatterPath(out)) return ShatterFail(error, @"usage", @"Give a new WAV path.");
     NSMutableDictionary *reply = [@{@"changed":@YES, @"path":out, @"name":input[@"name"], @"volume":input[@"volume"]} mutableCopy];
-    NSData *data = Cue(input[@"name"], [input[@"volume"] doubleValue]/100., reply);
+    NSData *data = ConfiguredCue(input,reply,error);
+    if (!data) return nil;
     if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
     return reply;
   });
   ShatterRegisterMain(@"sound.play", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (audioStreams) return @{@"changed":@NO, @"muted":@"recording"};
     if (![input[@"volume"] integerValue]) return @{@"changed":@NO, @"muted":@"volume"};
-    NSData *wave = Cue(input[@"name"], [input[@"volume"] doubleValue]/100., nil);
+    NSMutableDictionary *reply = [@{@"changed":@YES,@"name":input[@"name"]} mutableCopy];
+    NSData *wave = ConfiguredCue(input,reply,error);
+    if (!wave) return nil;
     [playing stop];
     playing = [[NSSound alloc] initWithData:wave];
     if (![playing play]) return ShatterFail(error, @"failed", @"Could not play the sound.");
-    return @{@"changed":@YES, @"name":input[@"name"]};
+    return reply;
   });
 }
 

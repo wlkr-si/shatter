@@ -1,12 +1,40 @@
 namespace shatter.engine
 
+priv fn sound_asset(action: str) -> str needs { std.sys.Env } { "${home()}/sounds/$action.wav" }
+
+priv fn import_sound(request: str, action: str) -> str needs { World } fails { std.sys.IoError } {
+    if shatter.sound_cue(action).is_empty() { return shatter.refuse("usage", "Choose capture, copy, share or error.") }
+    let path = try { visible_path(shatter.text(request, "path"), false)? } catch { HeldBack { reply } => return reply }
+    if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute audio file path.") }
+    let dry = shatter.flag(request, "dry")
+    let target = sound_asset(action)
+    if !dry { std.sys.Fs.make_dir_all("${home()}/sounds")? }
+    let reply = shatter.native.call("sound.import", "{\"path\":${shatter.quote(path)},\"target\":${shatter.quote(target)},\"dry\":$dry}")
+    if !shatter.text(reply, "error").is_empty() || dry { return reply }
+    let settings = settings("{\"ask\":\"settings.set\",\"key\":\"sound_$action\",\"value\":\"custom\"}")
+    if !shatter.text(settings, "error").is_empty() { return settings }
+    size_change(["sounds/$action.wav"])
+    shatter.put_text(shatter.put(reply, "changed", "${shatter.flag(reply, "changed") || shatter.flag(settings, "changed")}"), "action", action)
+}
+
 pub fn sound(op: str, request: str) -> str needs { World } {
     let action = shatter.text(request, "action")
+    if op == "sound.import" {
+        return try { import_sound(request, action)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    }
     let by_action = !shatter.field(request, "action").is_null()
-    if by_action && (op != "sound.play" || shatter.sound_cue(action).is_empty() || !shatter.field(request, "name").is_null()) {
+    if by_action && (shatter.sound_cue(action).is_empty() || !shatter.field(request, "name").is_null()) {
         return shatter.refuse("usage", "Choose one action from capture, copy, share or error.")
     }
-    let name = if by_action { shatter.sound_cue(action) } else if shatter.field(request, "name").is_null() && op == "sound.play" { "shutter" } else { shatter.text(request, "name") }
+    let custom = ""
+    let selected = if by_action { setting_value("sound_$action").as_str() ?? "default" } else { "" }
+    if selected == "custom" {
+        let asset = sound_asset(action)
+        if std.sys.Fs.exists(asset) ?? false { custom = asset }
+    }
+    let name = if by_action {
+        if selected == "default" || selected == "custom" { shatter.sound_cue(action) } else { selected.clone() }
+    } else if shatter.field(request, "name").is_null() && op == "sound.play" { "shutter" } else { shatter.text(request, "name") }
     if name != "shutter" && name != "confirm" && name != "refuse" { return shatter.refuse("usage", "Choose shutter, confirm or refuse.") }
     let out = shatter.text(request, "out")
     if op == "sound.render" && (!out.starts_with("/") || !out.ends_with(".wav")) { return shatter.refuse("usage", "Give a new WAV path ending in .wav.") }
@@ -20,17 +48,23 @@ pub fn sound(op: str, request: str) -> str needs { World } {
             let actions = std.json.decode<Vec<str>>(setting_value("sound_actions").encode()) ?? []
             if !actions.contains(action) { muted = "action" }
         }
-        if dry && muted.is_empty() && (volume.as_u64() ?? 0) == 0 { muted = "volume" }
+        if muted.is_empty() && (volume.as_u64() ?? 0) == 0 { muted = "volume" }
+        if !dry && muted.is_empty() && dev() { muted = "development" }
     }
     if dry || !muted.is_empty() {
         let reply = r#"{"changed":false}"#
-        if by_action { reply = shatter.put_text(shatter.put_text(reply, "action", action), "name", name) }
+        if by_action {
+            reply = shatter.put_text(shatter.put_text(reply, "action", action), "name", if custom.is_empty() { name } else { "custom" })
+        }
         if dry { reply = shatter.put(reply, "dry", "true") }
         if !muted.is_empty() { reply = shatter.put_text(reply, "muted", muted) }
         return reply
     }
     let input = shatter.put_text(request, "name", name)
-    shatter.native.call(op, shatter.put(input, "volume", volume.encode()))
+    let input = shatter.put_text(shatter.put(input, "volume", volume.encode()), "custom", custom)
+    let reply = shatter.native.call(op, input)
+    if !by_action || !shatter.text(reply, "error").is_empty() { return reply }
+    shatter.put_text(reply, "action", action)
 }
 
 pub fn play_cue(action: str) needs { World } {

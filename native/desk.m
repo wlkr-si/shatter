@@ -8,6 +8,29 @@ static NSDictionary<NSNumber *, NSValue *> *bindings;
 static NSDictionary *shortcuts;
 static NSStatusItem *statusItem;
 static NSArray *menuItems;
+static NSDictionary *deskOptions;
+
+static BOOL Roomy(void) { return [deskOptions[@"ui_spacing"] isEqual:@"roomy"]; }
+
+static NSArray *DisplayMenu(void) {
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSScreen *screen in NSScreen.screens) {
+    NSNumber *display = screen.deviceDescription[@"NSScreenNumber"];
+    if (!display) continue;
+    [rows addObject:@{@"name":[NSString stringWithFormat:@"screen-%@",display],
+      @"title":screen.localizedName,@"display":display}];
+  }
+  if (rows.count > 1) [rows addObject:@{@"name":@"screen-all",@"title":@"All Displays",@"display":@"all"}];
+  return rows;
+}
+
+static NSArray *MenuChildren(NSArray *children, NSArray *hidden) {
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSDictionary *child in children) {
+    if (![hidden containsObject:child[@"name"]]) [rows addObject:child];
+  }
+  return rows;
+}
 static NSString *trayRecording;
 static NSUInteger recordingElapsed;
 static NSNumber *trayScroll;
@@ -31,7 +54,18 @@ NSString *ShatterElapsed(NSUInteger seconds) {
 static NSArray *TrayItems(void) {
   NSMutableArray *items = [NSMutableArray array];
   BOOL haveStop = NO;
-  for (NSDictionary *item in menuItems) {
+  NSArray *hidden = deskOptions[@"tray_hidden"];
+  for (__strong NSDictionary *item in menuItems) {
+    NSString *name = item[@"name"];
+    if (name && [hidden containsObject:name]) continue;
+    NSArray *children = item[@"displays"] ? DisplayMenu() : item[@"children"];
+    if (children) {
+      children = MenuChildren(children,hidden);
+      if (!children.count) continue;
+      NSMutableDictionary *parent = [item mutableCopy];
+      parent[@"children"] = children;
+      item = parent;
+    }
     NSString *activity = item[@"activity"];
     if (activity) {
       BOOL recording = [activity isEqual:@"recording"];
@@ -51,6 +85,7 @@ static NSArray *TrayItems(void) {
     if (![item[@"name"] length] && ![items.lastObject[@"name"] length]) continue;
     [items addObject:item];
   }
+  if (items.lastObject && ![items.lastObject[@"name"] length]) [items removeLastObject];
   return items;
 }
 static NSPanel *toast;
@@ -193,6 +228,7 @@ static NSString *ShortcutLabel(NSString *chord) {
 
 static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
   [menu removeAllItems];
+  menu.font = Roomy() ? [NSFont menuFontOfSize:16] : nil;
   for (NSDictionary *item in items) {
     if (![item[@"name"] length]) {
       [menu addItem:NSMenuItem.separatorItem];
@@ -203,7 +239,10 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
     row.representedObject = item;
     row.identifier = item[@"name"];
     row.accessibilityLabel = item[@"title"];
-    if ([row.identifier isEqual:@"record-audio"]) {
+    if (item[@"children"]) {
+      row.submenu = [[NSMenu alloc] initWithTitle:item[@"title"]];
+      FillMenu(row.submenu,item[@"children"],target);
+    } else if ([row.identifier isEqual:@"record-audio"]) {
       row.submenu = [[NSMenu alloc] initWithTitle:item[@"title"]];
       row.submenu.delegate = target;
     }
@@ -225,17 +264,21 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
 - (void)menuNeedsUpdate:(NSMenu *)menu {
   if (menu.supermenu) {
     [menu removeAllItems];
+    menu.font = Roomy() ? [NSFont menuFontOfSize:16] : nil;
+    NSArray *hidden = deskOptions[@"tray_hidden"];
     NSDictionary *choices = ShatterRecordingInputs();
     NSMenuItem *system = [menu addItemWithTitle:@"System Audio" action:@selector(choose:) keyEquivalent:@""];
     system.target = self;
     system.representedObject = @{@"name":@"record-audio",@"system_audio":@YES};
+    if ([hidden containsObject:@"record-system-audio"]) [menu removeItem:system];
     if (![choices[@"authorized"] boolValue]) {
       [menu addItemWithTitle:@"Microphone Access Required" action:nil keyEquivalent:@""];
       return;
     }
     for (NSDictionary *input in choices[@"inputs"]) {
-      [menu addItem:NSMenuItem.separatorItem];
       for (NSNumber *mix in @[@NO,@YES]) {
+        NSString *name = [NSString stringWithFormat:@"record-%@-%@",mix.boolValue ? @"mix" : @"mic",input[@"id"]];
+        if ([hidden containsObject:name]) continue;
         NSString *prefix = mix.boolValue ? @"System Audio + " : @"Microphone · ";
         NSMenuItem *row = [menu addItemWithTitle:[prefix stringByAppendingString:input[@"name"]] action:@selector(choose:) keyEquivalent:@""];
         row.target = self;
@@ -272,7 +315,9 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
           for (NSUInteger i = 0; i < rows.count; i++) {
             NSMenuItem *row = rows[i];
             NSDictionary *item = latest[i];
-            if (!item[@"elapsed"] || [row.representedObject isEqual:item]) continue;
+            if ([row.representedObject isEqual:item]) continue;
+            if (item[@"children"]) FillMenu(row.submenu,item[@"children"],owner);
+            if (!item[@"elapsed"]) { row.representedObject = item; continue; }
             row.title = item[@"title"];
             row.accessibilityLabel = row.title;
             row.representedObject = item;
@@ -307,38 +352,76 @@ static NSMenu *BuildMenu(void) {
 }
 
 static NSDictionary *TrayState(void) {
-  return @{@"visible":statusItem ? @YES : @NO,@"items":TrayItems()};
+  NSArray *items = TrayItems();
+  NSMutableArray *actions = [NSMutableArray array];
+  for (NSDictionary *item in items) {
+    if (!item[@"name"]) continue;
+    [actions addObject:item];
+    if (item[@"children"]) [actions addObjectsFromArray:item[@"children"]];
+  }
+  NSMutableArray *choices = [NSMutableArray array];
+  for (NSDictionary *item in menuItems) {
+    if (!item[@"name"]) continue;
+    [choices addObject:@{@"name":item[@"name"],@"title":item[@"title"]}];
+    if (item[@"displays"]) [choices addObjectsFromArray:DisplayMenu()];
+    else if (item[@"children"]) [choices addObjectsFromArray:item[@"children"]];
+  }
+  return @{@"visible":@(statusItem != nil),@"items":items,@"actions":actions,@"choices":choices,
+    @"hidden":deskOptions[@"tray_hidden"] ?: @[],@"spacing":Roomy() ? @"roomy" : @"compact"};
 }
 
-static NSDictionary *TrayShot(NSString *out, ShatterError error) {
-  NSMenu *menu = BuildMenu();
+static NSAppearance *DeskAppearance(void) {
+  NSString *choice = deskOptions[@"appearance"];
+  if ([choice isEqual:@"light"]) return [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  if ([choice isEqual:@"dark"]) return [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  return NSApp.effectiveAppearance ?: NSAppearance.currentDrawingAppearance;
+}
+
+static NSDictionary *TrayShot(NSDictionary *input, ShatterError error) {
+  NSString *out = input[@"out"];
+  NSString *name = [input[@"menu"] isKindOfClass:NSString.class] ? input[@"menu"] : @"";
   NSArray *items = TrayItems();
+  if (name.length) {
+    NSArray *children = nil;
+    NSString *menuKey = [name isEqual:@"tools"] ? @"tools-menu" : name;
+    for (NSDictionary *item in items) if ([item[@"name"] isEqual:menuKey]) children = item[@"children"];
+    if (!children) return ShatterFail(error,@"not-found",@"Choose a submenu from tray state.");
+    items = children;
+  }
+  NSMenu *menu = BuildMenu();
   FillMenu(menu,items,nil);
-  CGFloat height = 12;
-  for (NSMenuItem *row in menu.itemArray) height += row.separatorItem ? 9 : 27;
-  NSSize size = NSMakeSize(244,height);
+  BOOL dark = [[DeskAppearance() bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+  CGFloat fontSize = Roomy() ? 16 : 14;
+  CGFloat rowHeight = Roomy() ? 33 : 27;
+  CGFloat height = 12, width = 244;
+  NSDictionary *type = @{NSForegroundColorAttributeName:dark ? NSColor.whiteColor : NSColor.blackColor,
+    NSFontAttributeName:[NSFont menuFontOfSize:fontSize]};
+  NSDictionary *hint = @{NSForegroundColorAttributeName:[NSColor colorWithWhite:dark ? .65 : .37 alpha:1],
+    NSFontAttributeName:[NSFont menuFontOfSize:fontSize-1]};
+  for (NSMenuItem *row in menu.itemArray) {
+    height += row.separatorItem ? 9 : rowHeight;
+    NSString *label = row.submenu ? @"›" : ShortcutLabel(row.representedObject[@"key"]);
+    width = MAX(width,ceil([row.title sizeWithAttributes:type].width+[label sizeWithAttributes:hint].width+50));
+  }
+  NSSize size = NSMakeSize(width,height);
   if (!SaveDeskPicture(out,size,^{
-    [[NSColor colorWithWhite:0.07 alpha:1] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0,0,size.width,size.height) xRadius:9 yRadius:9] fill];
+    [[NSColor colorWithWhite:dark ? .07 : .98 alpha:1] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0,0,width,height) xRadius:8 yRadius:8] fill];
     CGFloat y = 6;
     for (NSMenuItem *row in menu.itemArray) {
       if (row.separatorItem) {
-        [[NSColor colorWithWhite:0.22 alpha:1] setFill];
-        NSRectFill(NSMakeRect(12,y+4,220,0.5));
+        [[NSColor colorWithWhite:dark ? .22 : .85 alpha:1] setFill];
+        NSRectFill(NSMakeRect(12,y+4,width-24,.5));
         y += 9;
         continue;
       }
-      NSDictionary *type = @{NSForegroundColorAttributeName:NSColor.whiteColor,NSFontAttributeName:[NSFont menuFontOfSize:14]};
-      [row.title drawAtPoint:NSMakePoint(16,y+5) withAttributes:type];
+      [row.title drawAtPoint:NSMakePoint(16,y+(rowHeight-[row.title sizeWithAttributes:type].height)/2) withAttributes:type];
       NSString *label = row.submenu ? @"›" : ShortcutLabel(row.representedObject[@"key"]);
-      if (label.length) {
-        NSDictionary *hint = @{NSForegroundColorAttributeName:NSColor.lightGrayColor,NSFontAttributeName:[NSFont menuFontOfSize:13]};
-        [label drawAtPoint:NSMakePoint(size.width-16-[label sizeWithAttributes:hint].width,y+6) withAttributes:hint];
-      }
-      y += 27;
+      [label drawAtPoint:NSMakePoint(width-16-[label sizeWithAttributes:hint].width,y+(rowHeight-[label sizeWithAttributes:hint].height)/2) withAttributes:hint];
+      y += rowHeight;
     }
   },error)) return nil;
-  return @{@"path":out,@"items":items,@"changed":@YES};
+  return @{@"path":out,@"items":items,@"menu":name,@"changed":@YES};
 }
 
 static NSArray<NSDictionary *> *ToastButtons(void) {
@@ -346,6 +429,53 @@ static NSArray<NSDictionary *> *ToastButtons(void) {
            @{@"key":@"copy",@"title":@"Copy",@"symbol":@"document.on.document"},
            @{@"key":@"pin",@"title":@"Pin",@"symbol":@"pin"},
            @{@"key":@"close",@"title":@"Close",@"symbol":@"xmark"}];
+}
+
+static CGFloat ToastScale(void) {
+  NSString *choice = deskOptions[@"toast_size"];
+  return [choice isEqual:@"small"] ? .8 : [choice isEqual:@"large"] ? 1.4 : 1.;
+}
+
+static NSSize ToastSize(NSImage *image) {
+  NSSize size = SHToastSize(image.size);
+  CGFloat scale = ToastScale();
+  return NSMakeSize(round(size.width*scale),round(size.height*scale));
+}
+
+static NSRect ToastLocation(NSRect screen, NSSize size, NSString *corner) {
+  return NSMakeRect([corner hasSuffix:@"left"] ? NSMinX(screen)+18 : NSMaxX(screen)-size.width-18,
+    [corner hasPrefix:@"top"] ? NSMaxY(screen)-size.height-18 : NSMinY(screen)+18,size.width,size.height);
+}
+
+static NSScreen *ToastDisplay(NSRect source, NSNumber *captured) {
+  NSScreen *main = NSScreen.screens.firstObject;
+  NSString *choice = deskOptions[@"toast_display"];
+  if ([choice isEqual:@"main"]) return main;
+  uint32_t display = (uint32_t)choice.longLongValue;
+  if (display || (NSIsEmptyRect(source) && ![choice isEqual:@"pointer"] && captured.unsignedIntValue)) {
+    for (NSScreen *screen in NSScreen.screens) {
+      if ([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] == (display ?: captured.unsignedIntValue)) return screen;
+    }
+    return main;
+  }
+  NSPoint pointer = NSEvent.mouseLocation;
+  NSPoint point = [choice isEqual:@"pointer"] || NSIsEmptyRect(source) ? pointer : NSMakePoint(NSMidX(source),NSMidY(source));
+  for (NSScreen *screen in NSScreen.screens) if (NSPointInRect(point,screen.frame)) return screen;
+  if (![choice isEqual:@"pointer"] && !NSIsEmptyRect(source)) {
+    NSScreen *best = main;
+    CGFloat area = 0;
+    for (NSScreen *screen in NSScreen.screens) {
+      NSRect part = NSIntersectionRect(source,screen.frame);
+      CGFloat covered = part.size.width*part.size.height;
+      if (covered > area) { best = screen; area = covered; }
+    }
+    return best;
+  }
+  return main;
+}
+
+static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
+  return clicks[button] ?: ([button isEqual:@"left"] ? @"open" : @"none");
 }
 
 @interface SHToastButton : NSButton
@@ -372,6 +502,12 @@ static NSArray<NSDictionary *> *ToastButtons(void) {
 @property NSUInteger expiry;
 @property NSString *token;
 @property BOOL ephemeral;
+@property CGFloat controlScale;
+@property NSDictionary *options;
+@property NSRect displayFrame;
+@property NSRect target;
+@property NSNumber *displayID;
+- (NSString *)click:(NSString *)button;
 - (void)expireLater;
 - (NSArray<NSDictionary *> *)controls;
 - (NSDictionary *)details;
@@ -391,15 +527,25 @@ static BOOL CloseToast(void) {
   if (!preview && !toast) return NO;
   SHInterrupt();
   incoming = nil;
-  SHDismiss(toast);
+  NSUInteger fade = [preview.options[@"toast_fade_ms"] unsignedIntegerValue];
+  NSPanel *panel = toast;
+  if (!preview || fade == 100) SHDismiss(panel);
+  else if (!fade || SHReduceMotion()) [panel orderOut:nil];
+  else if (panel) {
+    panel.ignoresMouseEvents = YES;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+      context.duration = fade/1000.;
+      panel.animator.alphaValue = 0;
+    } completionHandler:^{ [panel orderOut:nil]; }];
+  }
   toast = nil;
   preview = nil;
   return YES;
 }
 
-static NSImage *ToastIcon(NSDictionary *control) {
+static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   NSImage *image = [NSImage imageWithSystemSymbolName:control[@"symbol"] accessibilityDescription:control[@"title"]];
-  return [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
+  return [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13*scale weight:NSFontWeightMedium]];
 }
 
 @implementation SHToastView
@@ -409,13 +555,25 @@ static NSImage *ToastIcon(NSDictionary *control) {
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (NSRect)strip {
-  return NSMakeRect(floor((self.bounds.size.width-128)/2),NSMaxY(self.bounds)-32,128,28);
+  CGFloat wide = [self controls].count*32*_controlScale;
+  CGFloat high = 28*_controlScale;
+  return NSMakeRect(floor((self.bounds.size.width-wide)/2),NSMaxY(self.bounds)-high-4,wide,high);
 }
 - (NSArray<NSDictionary *> *)controls {
   if (_failedSave) return @[@{@"key":@"open-capture",@"title":@"Open Capture"}];
   if (_duration) return @[@{@"key":@"play",@"title":@"Play Video",@"symbol":@"play.fill"},
                           @{@"key":@"close",@"title":@"Close",@"symbol":@"xmark"}];
-  return ToastButtons();
+  NSArray *all = ToastButtons();
+  NSArray *selected = _options[@"toast_buttons"];
+  if (!selected) return all;
+  NSMutableArray *buttons = [NSMutableArray array];
+  for (NSString *key in selected) {
+    for (NSDictionary *button in all) if ([button[@"key"] isEqual:key]) [buttons addObject:button];
+  }
+  return buttons;
+}
+- (NSString *)click:(NSString *)button {
+  return _failedSave ? @"none" : ToastClick(_options[@"toast_clicks"],button);
 }
 - (NSDictionary *)details {
   NSMutableDictionary *details = [@{@"kind":_failedSave ? @"failed-save" : _duration ? @"video" : @"picture",
@@ -424,6 +582,17 @@ static NSImage *ToastIcon(NSDictionary *control) {
     details[@"duration"] = _duration;
     details[@"elapsed"] = ShatterElapsed(_duration.unsignedIntegerValue);
   }
+  NSMutableDictionary *clicks = [NSMutableDictionary dictionary];
+  for (NSString *button in @[@"left",@"right",@"middle",@"back",@"forward"]) clicks[button] = [self click:button];
+  details[@"clicks"] = clicks;
+  details[@"corner"] = _options[@"toast_corner"] ?: @"bottom-right";
+  details[@"display_preference"] = _options[@"toast_display"] ?: @"capture";
+  details[@"display"] = _displayID ?: @0;
+  details[@"size"] = _options[@"toast_size"] ?: @"standard";
+  details[@"seconds"] = _options[@"toast_seconds"] ?: @4;
+  details[@"fade_ms"] = _options[@"toast_fade_ms"] ?: @100;
+  details[@"rect"] = @{@"x":@(NSMinX(_target)-NSMinX(_displayFrame)),@"y":@(NSMaxY(_displayFrame)-NSMaxY(_target)),
+    @"w":@(NSWidth(_target)),@"h":@(NSHeight(_target))};
   if (_failedSave) details[@"message"] = @"Couldn’t save capture.";
   else details[@"drag"] = @"copy";
   return details;
@@ -436,13 +605,13 @@ static NSImage *ToastIcon(NSDictionary *control) {
     return NSMakeRect(NSMaxX(frame)-29,7,22,22);
   }
   NSRect strip = [self strip];
-  return NSMakeRect(NSMinX(strip)+32*index,NSMinY(strip),32,28);
+  return NSMakeRect(NSMinX(strip)+32*_controlScale*index,NSMinY(strip),32*_controlScale,28*_controlScale);
 }
 - (void)loadButtons {
   NSMutableArray *buttons = [NSMutableArray array];
   for (NSDictionary *control in [self controls]) {
     NSButton *button = [[SHToastButton alloc] initWithFrame:[self boundsForControl:control[@"key"] index:buttons.count]];
-    if (!_failedSave && !_duration) button.image = ToastIcon(control);
+    if (!_failedSave && !_duration) button.image = ToastIcon(control,_controlScale);
     else button.title = @"";
     button.imagePosition = NSImageOnly;
     button.target = self;
@@ -464,8 +633,11 @@ static NSImage *ToastIcon(NSDictionary *control) {
 }
 - (void)expireLater {
   NSUInteger expiry = ++self.expiry;
+  NSUInteger seconds = [_options[@"toast_seconds"] unsignedIntegerValue];
+  if (!_options[@"toast_seconds"]) seconds = 4;
+  if (!seconds) return;
   __weak SHToastView *view = self;
-  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,(_failedSave ? 8 : 4)*NSEC_PER_SEC), ^{
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,(_failedSave && seconds == 4 ? 8 : seconds)*NSEC_PER_SEC), ^{
     SHToastView *current = view;
     if (current && preview == current && toast && expiry == current.expiry && !current.hovered && !current.dragging) CloseToast();
   });
@@ -482,14 +654,16 @@ static NSImage *ToastIcon(NSDictionary *control) {
 }
 - (void)mouseEntered:(NSEvent *)event { [self hover:YES]; }
 - (void)mouseExited:(NSEvent *)event { [self hover:NO]; }
-- (void)choose:(NSButton *)button {
-  NSString *name = button.identifier;
+- (void)performAction:(NSString *)name {
+  if ([name isEqual:@"none"]) return;
   if ([name isEqual:@"close"]) {
     if (preview == self) CloseToast();
     return;
   }
-  ShatterEmit(@"toast",@{@"name":name,@"id":_captureID,@"path":_file.path ?: @"",@"front":@YES,@"session":_token});
+  ShatterEmit(@"toast",@{@"name":name,@"id":_captureID,@"path":_file.path ?: @"",@"front":@YES,@"session":_token,
+    @"kind":_duration ? @"video" : @"picture"});
 }
+- (void)choose:(NSButton *)button { [self performAction:button.identifier]; }
 - (void)drawRect:(NSRect)dirty {
   NSRect frame = self.bounds;
   [[NSColor colorWithWhite:0.045 alpha:1] setFill];
@@ -531,21 +705,21 @@ static NSImage *ToastIcon(NSDictionary *control) {
       NSRect button = [self boundsForControl:control[@"key"] index:0];
       [[NSColor colorWithWhite:.06 alpha:.96] setFill];
       [[NSBezierPath bezierPathWithOvalInRect:button] fill];
-      NSImage *icon = [ToastIcon(control) imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+      NSImage *icon = [ToastIcon(control,_controlScale) imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
       [icon drawInRect:NSMakeRect(NSMidX(button)-icon.size.width/2,NSMidY(button)-icon.size.height/2,icon.size.width,icon.size.height)
         fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     }
     return;
   }
-  if (!self.hovered && !self.mirrorButtons) return;
+  if ((!self.hovered && !self.mirrorButtons) || ![self controls].count) return;
   NSRect strip = [self strip];
   [[NSColor colorWithWhite:0.06 alpha:SHSolid() || SHContrast() ? 1 : .97] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:strip xRadius:6 yRadius:6] fill];
   if (self.mirrorButtons) {
     NSUInteger i = 0;
-    for (NSDictionary *control in ToastButtons()) {
-      NSImage *icon = [ToastIcon(control) imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
-      CGFloat x = NSMinX(strip)+32*i+16-icon.size.width/2;
+    for (NSDictionary *control in [self controls]) {
+      NSImage *icon = [ToastIcon(control,_controlScale) imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]];
+      CGFloat x = NSMinX(strip)+(32*i+16)*_controlScale-icon.size.width/2;
       i++;
       [icon drawInRect:NSMakeRect(x,NSMidY(strip)-icon.size.height/2,icon.size.width,icon.size.height)
         fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
@@ -577,8 +751,16 @@ static NSImage *ToastIcon(NSDictionary *control) {
 - (void)mouseUp:(NSEvent *)e {
   if (_dragging) return;
   SHAnimate(self,SHPressed,SHRest);
-  if (_failedSave) return;
-  ShatterEmit(@"toast",@{@"name":_duration ? @"play" : @"edit",@"id":_captureID,@"path":_file.path ?: @"",@"front":@YES,@"session":_token});
+  [self performAction:[self click:@"left"]];
+}
+- (void)rightMouseDown:(NSEvent *)event {}
+- (void)otherMouseDown:(NSEvent *)event {}
+- (void)rightMouseUp:(NSEvent *)event { [self performAction:[self click:@"right"]]; }
+- (void)otherMouseUp:(NSEvent *)event {
+  NSArray *buttons = @[@"middle",@"back",@"forward"];
+  if (event.buttonNumber >= 2 && event.buttonNumber <= 4) {
+    [self performAction:[self click:buttons[event.buttonNumber-2]]];
+  }
 }
 @end
 
@@ -588,9 +770,22 @@ static NSDictionary *ToastState(void) {
   return state;
 }
 
-static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, ShatterError error) {
+static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, BOOL layout, ShatterError error) {
   view.mirrorButtons = hover;
-  BOOL written = SaveDeskPicture(out,view.bounds.size,^{ [view drawRect:view.bounds]; },error);
+  NSSize size = layout ? NSMakeSize(640,400) : view.bounds.size;
+  NSString *corner = view.options[@"toast_corner"] ?: @"bottom-right";
+  BOOL written = SaveDeskPicture(out,size,^{
+    if (layout) {
+      BOOL dark = [[DeskAppearance() bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+      [[NSColor colorWithWhite:dark ? .13 : .91 alpha:1] setFill];
+      NSRectFill(NSMakeRect(0,0,size.width,size.height));
+      NSRect frame = ToastLocation(NSMakeRect(0,0,size.width,size.height),view.bounds.size,corner);
+      NSAffineTransform *offset = [NSAffineTransform transform];
+      [offset translateXBy:frame.origin.x yBy:size.height-NSMaxY(frame)];
+      [offset concat];
+    }
+    [view drawRect:view.bounds];
+  },error);
   view.mirrorButtons = NO;
   return written;
 }
@@ -613,7 +808,8 @@ static NSPanel *ToastPanel(SHToastView *view, NSRect target) {
 
 void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
   InterruptToast();
-  NSRect target = SHToastFrame(source,image.size);
+  NSString *corner = deskOptions[@"toast_corner"] ?: @"bottom-right";
+  NSRect target = ToastLocation(ToastDisplay(source,nil).visibleFrame,ToastSize(image),corner);
   SHToastView *view = [[SHToastView alloc] initWithFrame:(NSRect){NSZeroPoint,target.size}];
   view.image = image;
   NSPanel *panel = ToastPanel(view,target);
@@ -621,7 +817,8 @@ void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
   toast = panel;
   panel.ignoresMouseEvents = YES;
   SHFly(image,source,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
-  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC), ^{
+  NSUInteger seconds = [deskOptions[@"toast_seconds"] unsignedIntegerValue];
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW,MAX(4,seconds)*NSEC_PER_SEC), ^{
     if (toast == panel && [session isEqual:incoming]) InterruptToast();
   });
 }
@@ -637,9 +834,11 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
   } else if (path.length) image = [[NSImage alloc] initWithContentsOfFile:path];
   if (!failedSave && (!image || image.size.width <= 0 || image.size.height <= 0))
     return ShatterFail(error,@"not-found",@"Give the path of a readable picture or video.");
-  NSSize size = failedSave ? NSMakeSize(272,46) : SHToastSize(image.size);
+  NSSize size = failedSave ? NSMakeSize(272,46) : ToastSize(image);
   SHToastView *view = [[SHToastView alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
   view.image = image;
+  view.options = deskOptions;
+  view.controlScale = ToastScale();
   view.failedSave = failedSave;
   if (poster && [input[@"duration"] isKindOfClass:NSNumber.class]) view.duration = input[@"duration"];
   view.captureID = input[@"id"] ?: @"";
@@ -650,15 +849,27 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
     [path.lastPathComponent hasPrefix:@"transfer-toast-"];
   view.token = NSUUID.UUID.UUIDString;
   [view loadButtons];
-  NSString *out = [input[@"out"] isKindOfClass:NSString.class] ? input[@"out"] : nil;
-  if (out.length && !ToastShot(view,out,[input[@"hover"] boolValue],error)) return nil;
   BOOL visible = [input[@"front"] isEqual:@YES];
+  NSDictionary *from = [input[@"from"] isKindOfClass:NSDictionary.class] ? input[@"from"] : nil;
+  for (NSString *key in @[@"x",@"y",@"w",@"h"]) {
+    if (![from[key] isKindOfClass:NSNumber.class] || fabs([from[key] doubleValue]) > 65536) from = nil;
+  }
+  NSRect start = NSMakeRect([from[@"x"] doubleValue],[from[@"y"] doubleValue],[from[@"w"] doubleValue],[from[@"h"] doubleValue]);
+  if (from) start.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(start);
+  NSNumber *captured = [input[@"capture_display"] isKindOfClass:NSNumber.class] ? input[@"capture_display"] : nil;
+  NSScreen *display = ToastDisplay(start,captured);
+  view.displayFrame = display.visibleFrame;
+  view.displayID = display.deviceDescription[@"NSScreenNumber"];
+  view.target = ToastLocation(view.displayFrame,size,deskOptions[@"toast_corner"] ?: @"bottom-right");
+  NSString *out = [input[@"out"] isKindOfClass:NSString.class] ? input[@"out"] : nil;
+  if (out.length && !ToastShot(view,out,[input[@"hover"] boolValue],[input[@"layout"] boolValue],error)) return nil;
   BOOL animated = visible && !SHReduceMotion();
   NSString *session = input[@"lift"];
   if (visible && session.length) {
     if (![session isEqual:incoming] || !toast) return @{@"changed":@NO,@"interrupted":@YES};
     incoming = nil;
     preview = view;
+    view.target = toast.frame;
     toast.contentView = view;
     view.wantsLayer = YES;
     toast.ignoresMouseEvents = NO;
@@ -667,13 +878,7 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
     InterruptToast();
     preview = view;
     if (visible) {
-      NSDictionary *from = [input[@"from"] isKindOfClass:NSDictionary.class] ? input[@"from"] : nil;
-      for (NSString *key in @[@"x",@"y",@"w",@"h"]) {
-        if (![from[key] isKindOfClass:NSNumber.class] || fabs([from[key] doubleValue]) > 65536) from = nil;
-      }
-      NSRect start = NSMakeRect([from[@"x"] doubleValue],[from[@"y"] doubleValue],[from[@"w"] doubleValue],[from[@"h"] doubleValue]);
-      start.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(start);
-      NSRect target = SHToastPlacement(start,size);
+      NSRect target = view.target;
       NSPanel *panel = ToastPanel(view,target);
       toast = panel;
       if (image && !NSIsEmptyRect(start)) SHFly(image,start,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
@@ -709,8 +914,10 @@ void ShatterOpenDesk(void) {
       return nil;
     }
     BOOL visible = [input[@"visible"] boolValue];
-    BOOL changed = visible != (statusItem != nil) || ![items isEqual:menuItems];
+    NSDictionary *options = [input[@"options"] isKindOfClass:NSDictionary.class] ? input[@"options"] : @{};
+    BOOL changed = visible != (statusItem != nil) || ![items isEqual:menuItems] || ![options isEqual:deskOptions];
     menuItems = items;
+    deskOptions = options;
     if (visible && !statusItem) {
       statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
       statusItem.button.image = [NSImage imageWithSystemSymbolName:@"viewfinder" accessibilityDescription:@"Shatter"];
@@ -723,14 +930,14 @@ void ShatterOpenDesk(void) {
       [NSStatusBar.systemStatusBar removeStatusItem:statusItem];
       statusItem = nil;
     }
-    if (visible) statusItem.menu = BuildMenu();
+    if (visible && changed) { NSApp.appearance = [options[@"appearance"] isEqual:@"system"] ? nil : DeskAppearance(); statusItem.menu = BuildMenu(); }
     return @{@"changed":@(changed),@"visible":@(visible),@"items":items};
   });
   ShatterRegisterMain(@"tray.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return TrayState();
   });
   ShatterRegisterMain(@"tray.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return TrayShot(input[@"out"],error);
+    return TrayShot(input,error);
   });
   ShatterRegisterMain(@"desk.press", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *event = input[@"kind"];
@@ -795,7 +1002,7 @@ void ShatterOpenDesk(void) {
       return nil;
     }
     NSString *out = input[@"out"];
-    if (!ToastShot(preview,out,[input[@"hover"] boolValue] || preview.hovered,error)) return nil;
+    if (!ToastShot(preview,out,[input[@"hover"] boolValue] || preview.hovered,[input[@"layout"] boolValue],error)) return nil;
     NSMutableDictionary *result = [[preview details] mutableCopy];
     [result addEntriesFromDictionary:@{@"path":out,@"changed":@YES}];
     return result;
@@ -805,6 +1012,16 @@ void ShatterOpenDesk(void) {
     if (!preview) {
       *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
       return nil;
+    }
+    NSString *button = [input[@"button"] isKindOfClass:NSString.class] ? input[@"button"] : nil;
+    if (button.length) {
+      NSString *action = [preview click:button];
+      if ([action isEqual:@"close"]) return @{@"changed":@(CloseToast()),@"open":@NO,@"action":action};
+      if ([action isEqual:@"none"]) return @{@"changed":@NO,@"open":@YES,@"action":action};
+      [preview expireLater];
+      NSMutableDictionary *state = [ToastState() mutableCopy];
+      state[@"action"] = action;
+      return state;
     }
     for (NSDictionary *control in [preview controls]) {
       if ([control[@"key"] isEqual:input[@"name"]]) {
@@ -830,6 +1047,7 @@ void ShatterOpenDesk(void) {
 void SHDrawToast(NSImage *image, BOOL hover) {
   SHToastView *view = [[SHToastView alloc] initWithFrame:(NSRect){NSZeroPoint,SHToastSize(image.size)}];
   view.image = image;
+  view.controlScale = 1;
   view.mirrorButtons = hover;
   [view drawRect:view.bounds];
 }

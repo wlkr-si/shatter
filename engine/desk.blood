@@ -16,13 +16,11 @@ priv fn base_keys(stored: std.json.Value) -> str {
 
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
-    let available = shatter.commands()
-    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "record-audio", "text", "scroll", "", "edit-last", "share-last", "library", "settings"] {
+    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "edit-last", "share-last", "library", "settings"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
         }
-        if (name == "scroll" || name == "scroll-stop") && !available.any({ c => c.ask == "scroll.start" }) { continue }
         let title = match name {
             "region" => "Capture Area",
             "screen" => "Capture Screen",
@@ -31,7 +29,7 @@ priv fn menu_for(table: str) -> str needs { World } {
             "record-screen" => "Record Screen",
             "record-audio" => "Record Screen with Sound",
             "record-stop" => "Stop Recording",
-            "text" => "Read Text from Area",
+            "tools-menu" => "Tools",
             "scroll" => "Capture Scrolling Area",
             "scroll-stop" => "Stop Scroll Capture",
             "edit-last" => "Edit Last Capture",
@@ -43,12 +41,23 @@ priv fn menu_for(table: str) -> str needs { World } {
         item.push("name", .Str { value: name.clone() })
         item.push("title", .Str { value: title })
         item.push("key", .Str { value: shatter.text(table, name) })
+        if name == "tools-menu" {
+            item.push("children", shatter.parse_json(r#"[{"name":"tools","title":"Open Tools…"},{"name":"text","title":"Read Text from Area"},{"name":"highlight","title":"Highlight Pointer"},{"name":"monitor","title":"Test Display"}]"#))
+        }
+        if name == "screen" { item.push("displays", .Bool { value: true }) }
         if name == "record" || name.starts_with("record-") { item.push("activity", .Str { value: "recording" }) }
         if name == "scroll" || name == "scroll-stop" { item.push("activity", .Str { value: "session" }) }
         if name.ends_with("-stop") { item.push("stop", .Bool { value: true }) }
         rows.push(item.finish())
     }
-    shatter.native.call("tray.set", "{\"items\":${std.json.encode(rows)},\"visible\":${!dev()}}")
+    let options = std.json.object()
+    let stored = stored_settings() ?? .Null
+    for def in shatter.schema() {
+        if !shatter.desk_setting(def.key) { continue }
+        let value = stored.get(def.key) ?? def.initial.clone()
+        options.push(def.key.clone(), if shatter.check_setting(def, value).is_empty() { value } else { def.initial.clone() })
+    }
+    shatter.native.call("tray.set", "{\"items\":${std.json.encode(rows)},\"visible\":${!dev()},\"options\":${std.json.encode(options.finish())}}")
 }
 
 priv fn apply_keys(table: str, dry: bool) -> str needs { World } {
@@ -80,10 +89,14 @@ priv fn key_status() -> str needs { World } {
     shatter.put(shatter.put(live, "keys", keys), "development", "${dev()}")
 }
 
-priv fn toast_action(name: str, source: str, request: str) -> str needs { World } {
+priv fn toast_action(action: str, source: str, request: str) -> str needs { World } {
     let id = shatter.text(source, "id")
     let file = shatter.text(source, if shatter.text(source, "file").is_empty() { "path" } else { "file" })
     let front = shatter.flag(request, "front")
+    if action == "none" { return r#"{"changed":false}"# }
+    let name = if action == "open" {
+        if shatter.text(source, "kind") == "video" { "play" } else { "edit" }
+    } else { action.clone() }
     if name == "play" {
         if !front { return shatter.refuse("refused", "Use --front to play the video.") }
         let path = try { visible_path(file, false)? } catch { HeldBack { reply } => return reply }
@@ -106,6 +119,7 @@ priv fn toast_action(name: str, source: str, request: str) -> str needs { World 
         if !id.is_empty() { return pin(shatter.put(args, "id", shatter.quote(id))) }
         return pin(shatter.put(args, "path", shatter.quote(file)))
     }
+    if name != "copy" { return shatter.refuse("not-found", "Choose a preview action.") }
     let path = if id.is_empty() { file.clone() } else { id.clone() }
     let args = "{\"ask\":\"clipboard.write\",\"path\":${shatter.quote(path)}}"
     answer(shatter.put(args, "pasteboard", std.json.encode(shatter.field(request, "pasteboard"))))
@@ -200,7 +214,9 @@ pub fn desk(name: str, request: str) -> str needs { World } {
     }
     let action = shatter.text(request, "name")
     let actions: Vec<str> = ["edit", "copy", "pin", "close", "play", "open-capture"]
-    if name == "toast.press" && !actions.contains(action) {
+    let button = shatter.text(request, "button")
+    let pointer: Vec<str> = ["left", "right", "middle", "back", "forward"]
+    if name == "toast.press" && ((!button.is_empty() && (!action.is_empty() || !pointer.contains(button))) || (button.is_empty() && !actions.contains(action))) {
         return shatter.refuse("not-found", "Choose a button from toast state.")
     }
     if name == "toast.show" { return preview_capture(shatter.put(request, "ephemeral", "false")) }
@@ -211,14 +227,14 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             let input = request.clone()
             if name == "tray.press" {
                 let tray = shatter.native.call("tray.state", "{}")
-                let items = std.json.decode<Vec<std.json.Value>>(std.json.encode(shatter.field(tray, "items"))) ?? []
+                let items = std.json.decode<Vec<std.json.Value>>(std.json.encode(shatter.field(tray, "actions"))) ?? []
                 let item = std.json.Value.Null
                 for row in items {
                     if (row.get("name") ?? .Null).as_str() == .Some(action.clone()) { item = row.clone(); break }
                 }
                 if action.is_empty() || item.is_null() { return shatter.refuse("not-found", "Choose an item from tray state.") }
                 if action == "record-audio" { return shatter.mark_outside("record.inputs", record(r#"{"ask":"record.inputs"}"#)) }
-                for key in ["recording", "session"] {
+                for key in ["recording", "session", "display"] {
                     let value = item.get(key) ?? .Null
                     if !value.is_null() { input = shatter.put(input, key, value.encode()) }
                 }
@@ -237,8 +253,9 @@ pub fn desk(name: str, request: str) -> str needs { World } {
         "tray.shot" | "toast.shot" => shatter.native.call(name, request),
         "toast.press" => {
             let source = shatter.native.call(name, request)
-            if action == "close" || !shatter.text(source, "error").is_empty() { return source }
-            toast_action(action, source, request)
+            let picked = if button.is_empty() { action.clone() } else { shatter.text(source, "action") }
+            if picked == "close" || picked == "none" || !shatter.text(source, "error").is_empty() { return source }
+            toast_action(picked, source, request)
         }
         "toast.open" => {
             if !shatter.flag(request, "front") { return shatter.refuse("refused", "Use --front to open the capture.") }
@@ -257,7 +274,8 @@ pub fn announce_capture(receipt: str, rect: str, lift: str) needs { World } {
     if !failed_save && shatter.text(receipt, "kind") != "video" { play_cue("capture") }
     if setting_value("toast").as_bool() ?? true {
         let transition = if failed_save { "" } else { lift.clone() }
-        let input = "{\"id\":${shatter.quote(id)},\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(transition)},\"failed_save\":$failed_save}"
+        let display = shatter.field(receipt, "display").encode()
+        let input = "{\"id\":${shatter.quote(id)},\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(transition)},\"failed_save\":$failed_save,\"capture_display\":$display}"
         let _ = preview_capture(input)
     }
 }
@@ -271,6 +289,13 @@ priv fn desk_action(input: str) -> str needs { World } {
         return result
     }
     let name = shatter.text(input, "name")
+    if event == "tray" && (name == "highlight" || name == "monitor") {
+        if !shatter.flag(input, "front") || dev() {
+            return shatter.refuse("refused", "Use the installed app and --front to show the tool.")
+        }
+        let action = if name == "highlight" { "start" } else { "test" }
+        return answer("{\"ask\":\"$name\",\"action\":\"$action\",\"front\":true}")
+    }
     if event == "toast" { return toast_action(name, input, input) }
     if name.starts_with("workflow.") {
         let key = name[9..name.len()]
@@ -313,17 +338,20 @@ priv fn desk_action(input: str) -> str needs { World } {
         }
         return shatter.refuse("not-found", "Capture a picture first.")
     }
-    if event == "tray" && (name == "library" || name == "settings") {
+    if event == "tray" && (name == "library" || name == "settings" || name == "tools") {
         return window_request("{\"ask\":\"window.show\",\"page\":\"$name\",\"front\":$front}")
     }
-    if name == "last" || name == "screen" {
-        let request = "{\"ask\":\"capture\",\"kind\":\"$name\"}"
+    if name == "last" || name == "screen" || name.starts_with("screen-") {
+        let kind = if name == "last" { "last" } else { "screen" }
+        let request = "{\"ask\":\"capture\",\"kind\":\"$kind\"}"
+        let display = shatter.field(input, "display")
+        if !display.is_null() { request = shatter.put(request, "display", display.encode()) }
         if !front { request = shatter.put(shatter.put(request, "copy", "false"), "save", "false") }
         let path = shatter.text(input, "path")
         if name == "last" && !path.is_empty() { request = shatter.put(request, "from", shatter.quote(path)) }
         let receipt = capture_still(request, front && !shatter.flag(input, "synthetic") && !shatter.text(input, "event").is_empty())
         if front {
-            let rect = if name == "last" { std.json.encode(shatter.field(receipt, "rect")) } else { "{}" }
+            let rect = std.json.encode(shatter.field(receipt, "rect"))
             announce_capture(receipt, rect, "")
         }
         return receipt

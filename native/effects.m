@@ -159,7 +159,7 @@ static CIImage *Sized(CIImage *image, CGFloat width, CGFloat height) {
   CGRect size = CGRectMake(0, 0, MAX(1, round(width)), MAX(1, round(height)));
   if (!Fits(size)) return nil;
   CGFloat x = size.size.width / image.extent.size.width, y = size.size.height / image.extent.size.height;
-  return [Filter(@"CILanczosScaleTransform", @{kCIInputImageKey:image, kCIInputScaleKey:@(y), kCIInputAspectRatioKey:@(x / y)})
+  return [Filter(@"CILanczosScaleTransform", @{kCIInputImageKey:[image imageByClampingToExtent], kCIInputScaleKey:@(y), kCIInputAspectRatioKey:@(x / y)})
       imageByCroppingToRect:size];
 }
 
@@ -457,8 +457,8 @@ static CIImage *RGBSplit(CIImage *image, CGFloat offset) {
   CIImage *red = Filter(@"CIColorMatrix", @{kCIInputImageKey:Shift(image, -offset, 0), @"inputGVector":zero, @"inputBVector":zero});
   CIImage *green = Filter(@"CIColorMatrix", @{kCIInputImageKey:image, @"inputRVector":zero, @"inputBVector":zero});
   CIImage *blue = Filter(@"CIColorMatrix", @{kCIInputImageKey:Shift(image, offset, 0), @"inputRVector":zero, @"inputGVector":zero});
-  CIImage *mix = Filter(@"CIAdditionCompositing", @{kCIInputImageKey:red, kCIInputBackgroundImageKey:green});
-  return [Filter(@"CIAdditionCompositing", @{kCIInputImageKey:blue, kCIInputBackgroundImageKey:mix}) imageByCroppingToRect:bounds];
+  CIImage *mix = Filter(@"CIMaximumCompositing", @{kCIInputImageKey:red, kCIInputBackgroundImageKey:green});
+  return [Filter(@"CIMaximumCompositing", @{kCIInputImageKey:blue, kCIInputBackgroundImageKey:mix}) imageByCroppingToRect:bounds];
 }
 
 static CIImage *FilterEffect(CIImage *image, NSString *kind, NSDictionary *s) {
@@ -470,9 +470,9 @@ static CIImage *FilterEffect(CIImage *image, NSString *kind, NSDictionary *s) {
   if ([kind isEqual:@"emboss"]) {
     CGFloat a = [s[@"amount"] doubleValue];
     CGFloat weights[] = {-a, -a, 0, -a, 0, a, 0, a, a};
-    CIImage *filtered = Filter(@"CIConvolution3X3", @{kCIInputImageKey:[image imageByClampingToExtent],
+    CIImage *filtered = Filter(@"CIConvolutionRGB3X3", @{kCIInputImageKey:[image imageByClampingToExtent],
         @"inputWeights":[CIVector vectorWithValues:weights count:9], @"inputBias":@0.5});
-    return [Mask(filtered, image) imageByCroppingToRect:bounds];
+    return [filtered imageByCroppingToRect:bounds];
   }
   if ([kind isEqual:@"smooth"]) {
     return [Filter(@"CINoiseReduction", @{kCIInputImageKey:image, @"inputNoiseLevel":s[@"noise"], kCIInputSharpnessKey:s[@"sharpness"]})

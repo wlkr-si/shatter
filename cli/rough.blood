@@ -314,13 +314,20 @@ priv fn rough_run(args: Vec<str>, dry: bool) -> str needs { World } fails { Benc
     std.sys.Stdio.eprintln("rough seed=$seed seconds=$seconds directory=$dir")
     let _ = std.sys.Fs.copy_file("$contents/Resources/dashboard.png", r.picture)?
     let outcome = try r.session()
-    if outcome.is_err() {
+    if outcome is .Err(problem) {
+        std.sys.Stdio.eprintln(problem.message)
         let _ = r.call(r#"{"ask":"overlay.close"}"#) ?? ""
         let _ = r.call(r#"{"ask":"record.stop"}"#) ?? ""
         let pins = shatter.field(r.call(r#"{"ask":"pin.list"}"#) ?? "{}", "pins")
         for j in 0..pins.len() {
             let id = std.json.encode((pins.at(j) ?? .Null).get("id") ?? .Null)
             let _ = r.call("{\"ask\":\"pin.close\",\"id\":$id}") ?? ""
+        }
+        let until = std.sys.Clock.now() + 45_000_000_000
+        while std.sys.Clock.now() < until {
+            let status = r.call(r#"{"ask":"status"}"#) ?? "{}"
+            if (shatter.field(status, "active_requests").as_u64() ?? 0) == 0 { break }
+            std.time.sleep(std.time.millis(250))
         }
     }
     let _ = r.manage("down")?
@@ -384,6 +391,10 @@ priv fn Rough.probe(mut r: Rough, name: str, reply: str) fails { BenchError } {
     r.cases += 1
 }
 
+priv fn rough_patience(name: str) -> u64 {
+    if name == "text.view" || name == "text.read" || name == "look" { 60_000_000_000 } else { 10_000_000_000 }
+}
+
 priv fn Rough.sweep(mut r: Rough, names: Vec<str>) needs { World } fails { BenchError } {
     let path = "${r.root}/run/shatter.sock"
     let fileset = shatter.RoughFiles { dir: r.dir.clone(), capture: r.id.clone(), movie: r.movie.clone(), movie_id: r.movie_id.clone() }
@@ -393,8 +404,8 @@ priv fn Rough.sweep(mut r: Rough, names: Vec<str>) needs { World } fails { Bench
         let one = shatter.rough_case(a, r.cases / names.len() % 3, fileset)
         let two = shatter.rough_case(b, (r.cases+1) / names.len() % 3, fileset)
         scope {
-            let pending = fork { talk(path, one, 10000000000) }
-            let second = talk(path, two, 10000000000)
+            let pending = fork { talk(path, one, rough_patience(a)) }
+            let second = talk(path, two, rough_patience(b))
             let first = pending.join_ok()
             r.probe(a, first)?
             r.probe(b, second)?

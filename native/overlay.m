@@ -260,6 +260,7 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
       @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"add",@"Add area",@"plus.square",@"+"],
       @[@"remove-area",@"Remove area",@"minus.square",@"-"], @[@"joined",@"Join areas",@"square.on.square",@"J"],
       @[@"separate",@"Separate captures",@"rectangle.split.2x1",@"K"],
+      @[@"geometry",@"Copy coordinates",@"number",@"⇧⌘C"],
       @[@"aspect",@"Lock aspect ratio",@"aspectratio",@"⇧A"], @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"lock.open",@"]"],
       @[@"save-size",@"Save size",@"bookmark",@"G"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
       @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"eyedropper",@"⇧I"]];
@@ -919,6 +920,15 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (!key) {
     key = e.keyCode == 49 ? @"space" : e.charactersIgnoringModifiers.lowercaseString;
     if (command) key = [@"cmd+" stringByAppendingString:key ?: @""];
+  }
+  if ([key length] && (e.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) &&
+      [@[@"left",@"right",@"up",@"down"] containsObject:key]) {
+    [self flushPointer];
+    ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"key",@"key":key,
+      @"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0),
+      @"control":@((e.modifierFlags & NSEventModifierFlagControl) != 0),
+      @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0)});
+    return;
   }
   [self sendKey:key shift:(e.modifierFlags & NSEventModifierFlagShift) != 0];
 }

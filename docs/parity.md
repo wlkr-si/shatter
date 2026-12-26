@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 488 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 491 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 110 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 298 | A useful behavior or option is missing or incomplete. |
+| Gap | 295 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -905,13 +905,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Press or Insert to begin | Ran | `overlay down 45 45` on a frozen file. No Insert key tested. |
 | Delete a mark | Ran | `edit ID remove m2` on the mark fixture. |
 | Shift+Delete all marks | Gap | `edit ID reset` also resets the document. There is no marks-only shortcut established here. |
-| Ctrl+C geometry | Gap | `overlay state` reports a rectangle. A geometry-copy shortcut remains open. |
+| Ctrl+C geometry | Ran | `overlay key cmd+c --pasteboard NAME` during a drag wrote `30 40 190 130` in points. After release use `overlay press geometry` or Shift-Command-C. |
 | Ctrl+V stamp or label | Pending | A named pasteboard read and an image mark ran separately. Direct paste in the editor needs a window run. |
 | Ctrl+D duplicate | Gap | Adding a new mark is possible. A dedicated duplicate operation was not found. |
 | Ctrl+Z and Ctrl+Y history | Ran | `edit ID undo` and `edit ID redo` on the file document. |
 | Arrows to move | Ran | `overlay key right` nudged a file selection one point. Use `edit ID move MARK DX DY` for a mark. |
-| Ctrl+arrows lower corner | Gap | Exact corner accelerators are missing. Change mark bounds with `edit ID set MARK`. |
-| Alt+arrows upper corner | Gap | Exact corner accelerators are missing. Change mark bounds with `edit ID set MARK`. |
+| Ctrl+arrows lower corner | Ran | `overlay key down --control` grew the selection by one point. |
+| Alt+arrows upper corner | Ran | `overlay key left --option --shift` moved the left edge ten points. |
 | Shift+arrows larger move | Ran | `overlay key right --shift` moved the file rectangle ten points. |
 | Home to top | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |
 | End to bottom | Ran | `edit ID order m2 front`, `back`, `up` and `down` all changed the stack. |

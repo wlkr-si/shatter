@@ -472,8 +472,8 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
     false
 }
 
-pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {
-    let step: i64 = if shift { 10 } else { 1 }
+pub fn Selection.press(mut s: Selection, key: str, mods: PickModifiers) -> bool {
+    let step: i64 = if mods.shift { 10 } else { 1 }
     match key {
         "space" => s.space = true,
         "space-up" => s.space = false,
@@ -495,8 +495,22 @@ pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {
             let dx = if key == "right" { step } else if key == "left" { -step } else { 0 }
             let dy = if key == "down" { step } else if key == "up" { -step } else { 0 }
             let old = s.rect
-            s.rect = slide(s.rect, dx, dy, s.bounds)
-            s.shift_outline(old)
+            if mods.control || mods.option {
+                if s.dragging || s.size.valid() || s.shape == "freehand" || mods.control && mods.option { return false }
+                let b = s.bounds
+                if mods.option {
+                    s.rect.x = std.num.clamp(old.x + dx, b.x, old.x + old.w - 1)
+                    s.rect.y = std.num.clamp(old.y + dy, b.y, old.y + old.h - 1)
+                    s.rect.w = old.w + old.x - s.rect.x
+                    s.rect.h = old.h + old.y - s.rect.y
+                } else {
+                    s.rect.w = std.num.clamp(old.w + dx, 1, b.x + b.w - old.x)
+                    s.rect.h = std.num.clamp(old.h + dy, 1, b.y + b.h - old.y)
+                }
+            } else {
+                s.rect = slide(s.rect, dx, dy, s.bounds)
+                s.shift_outline(old)
+            }
             s.fixed = true
         }
         _ => return false,

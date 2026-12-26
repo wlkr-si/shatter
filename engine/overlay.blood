@@ -287,6 +287,10 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
         if shatter.text(request, "action") == "type" { update = shatter.put(update, "native_text", "true") }
     }
     let value = ""
+    if copy && state.selection.mode == "capture" {
+        if !extent.valid() { return shatter.refuse("not-found", "Select an area first.") }
+        value = "${extent.x} ${extent.y} ${extent.w} ${extent.h}"
+    }
     if state.selection.mode == "ruler" && !state.selection.ruler.kind.is_empty() {
         let scale = shatter.field(current, "measure_scale").as_i64() ?? 1
         let reading = pick_measure(state.selection.ruler, scale)
@@ -452,6 +456,8 @@ priv fn act_pick(request: str) -> str needs { World } {
         }
     } else if state.selection.mode != "capture" {
         return shatter.refuse("usage", "Switch back to capture mode to edit the area.")
+    } else if action == "key" && (key == "geometry" || raw == "cmd+c" && (!state.selection.fixed || state.selection.dragging || mods.shift || !marking)) {
+        copy = true
     } else if marking && action == "stamp" {
         return pick_stamp(mut state, current, request, token)
     } else if marking && (action == "size" || action == "key" && sizes.contains(key)) {
@@ -475,7 +481,7 @@ priv fn act_pick(request: str) -> str needs { World } {
             if marking && exits.contains(key) { return finish_pick(state, token, key, request) }
             if key == "last" && !state.selection.last.valid() { return shatter.refuse("not-found", "No previous area fits this picture.") }
         }
-        if action == "tool" || !state.selection.press(key, mods.shift) {
+        if action == "tool" || !state.selection.press(key, mods) {
             if !marking { return shatter.refuse("usage", "Choose a selection key for this action.") }
             let problem = state.selection.choose(key)
             if !problem.is_empty() { return shatter.refuse(if key == "undo" { "conflict" } else { "usage" }, problem) }

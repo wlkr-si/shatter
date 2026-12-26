@@ -1,7 +1,5 @@
-#import "image.h"
+#import "drawing.h"
 #import "motion.h"
-
-extern CGImageRef SHCreateMotionImage(CIImage *source);
 
 @interface ShatterPin : NSPanel
 @property(copy) NSString *identifierKey;
@@ -106,10 +104,7 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
 @end
 
 static NSColor *PinColor(NSString *text) {
-  if (text.length != 7) return NSColor.clearColor;
-  unsigned rgb = 0;
-  [[NSScanner scannerWithString:[text substringFromIndex:1]] scanHexInt:&rgb];
-  return [NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
+  return text.length == 7 ? ShatterColor(text) : NSColor.clearColor;
 }
 
 static void DrawPicture(NSImage *image, NSRect bounds, CGFloat border, NSString *color, NSString *backdrop) {

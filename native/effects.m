@@ -1,4 +1,5 @@
 #import "effects-color.h"
+#import "drawing.h"
 #import <CoreText/CoreText.h>
 #import <CoreImage/CIFilterBuiltins.h>
 
@@ -127,9 +128,7 @@ static CIContext *Renderer(void) {
 
 static CGContextRef Canvas(CGRect bounds) {
   if (!Fits(bounds)) return NULL;
-  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef canvas = CGBitmapContextCreate(NULL, bounds.size.width, bounds.size.height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-  CGColorSpaceRelease(space);
+  CGContextRef canvas = ShatterCanvas(bounds.size);
   if (canvas) CGContextSetInterpolationQuality(canvas, kCGInterpolationHigh);
   return canvas;
 }
@@ -138,13 +137,9 @@ static CIImage *Filter(NSString *name, NSDictionary *inputs) {
   return [CIFilter filterWithName:name withInputParameters:inputs].outputImage;
 }
 
-static CIImage *Shift(CIImage *image, CGFloat x, CGFloat y) {
-  return [image imageByApplyingTransform:CGAffineTransformMakeTranslation(x, y)];
-}
-
 static CIImage *Origin(CIImage *image) {
   CGRect extent = image.extent;
-  return Shift(image, -extent.origin.x, -extent.origin.y);
+  return ShatterShift(image, -extent.origin.x, -extent.origin.y);
 }
 
 static CIColor *Color(NSString *text) {
@@ -293,7 +288,7 @@ static CIImage *Drawing(CIImage *image, NSString *kind, NSDictionary *settings) 
   if (!pixels) return nil;
   CIImage *layer = [CIImage imageWithCGImage:pixels];
   CGImageRelease(pixels);
-  return [layer imageByCompositingOverImage:Shift(image, bleed, bleed)];
+  return [layer imageByCompositingOverImage:ShatterShift(image, bleed, bleed)];
 }
 
 static CIImage *Trim(CIImage *image, NSDictionary *settings) {
@@ -409,7 +404,7 @@ static CIImage *Geometry(CIImage *image, NSString *kind, NSDictionary *s, Shatte
     }
     CGRect frame = CGRectMake(0, 0, width, height);
     if (!Fits(frame)) return nil;
-    CIImage *centered = Shift(image, floor((width - w) / 2), floor((height - h) / 2));
+    CIImage *centered = ShatterShift(image, floor((width - w) / 2), floor((height - h) / 2));
     return [[centered imageByCompositingOverImage:Flat(Color(s[@"color"]), frame)] imageByCroppingToRect:frame];
   }
   CGAffineTransform transform = CGAffineTransformIdentity;
@@ -465,7 +460,7 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, Effe
       }
       CGFloat x = (bounds.size.width - layer.extent.size.width) * (Next(&seed) / (double)UINT32_MAX);
       CGFloat y = (bounds.size.height - layer.extent.size.height) * (Next(&seed) / (double)UINT32_MAX);
-      image = [Shift(layer, round(x), round(y)) imageByCompositingOverImage:image];
+      image = [ShatterShift(layer, round(x), round(y)) imageByCompositingOverImage:image];
     }
     return [image imageByCroppingToRect:bounds];
   }
@@ -476,7 +471,7 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, Effe
       CGFloat zoom = MAX(bounds.size.width / layer.extent.size.width, bounds.size.height / layer.extent.size.height);
       layer = Sized(layer, layer.extent.size.width * zoom, layer.extent.size.height * zoom);
       if (!layer) return nil;
-      layer = Shift(layer, (bounds.size.width - layer.extent.size.width) / 2, (bounds.size.height - layer.extent.size.height) / 2);
+      layer = ShatterShift(layer, (bounds.size.width - layer.extent.size.width) / 2, (bounds.size.height - layer.extent.size.height) / 2);
       return [[image imageByCompositingOverImage:Alpha(layer, s[@"opacity"])] imageByCroppingToRect:bounds];
     }
     CGRect cell = CGRectMake(0, 0, bounds.size.width * [s[@"scale"] doubleValue], bounds.size.height * [s[@"scale"] doubleValue]);
@@ -609,7 +604,7 @@ static CIImage *Halo(CIImage *image, NSString *kind, NSDictionary *s) {
   CGFloat pad = ceil(outline ? radius : radius * 3);
   CGRect outer = CGRectUnion(bounds, CGRectOffset(CGRectInset(bounds, -pad, -pad), x, y));
   if (!Fits(outer)) return nil;
-  CIImage *alpha = Shift(image, x, y);
+  CIImage *alpha = ShatterShift(image, x, y);
   if (radius > 0) {
     alpha = Filter(outline ? @"CIMorphologyMaximum" : @"CIGaussianBlur",
                    @{kCIInputImageKey:alpha, kCIInputRadiusKey:@(radius)});
@@ -623,7 +618,7 @@ static CIImage *Reflection(CIImage *image, NSDictionary *s) {
   CGFloat h = MAX(1, round(bounds.size.height * [s[@"fraction"] doubleValue]));
   CGFloat gap = [s[@"gap"] doubleValue];
   CGRect pane = CGRectMake(0, -gap - h, bounds.size.width, h);
-  CIImage *copy = Shift([image imageByApplyingTransform:CGAffineTransformMakeScale(1, -1)], 0, -gap);
+  CIImage *copy = ShatterShift([image imageByApplyingTransform:CGAffineTransformMakeScale(1, -1)], 0, -gap);
   CIImage *fade = Filter(@"CILinearGradient", @{@"inputPoint0":[CIVector vectorWithX:0 Y:-gap],
     @"inputPoint1":[CIVector vectorWithX:0 Y:-gap - h], @"inputColor0":[CIColor colorWithRed:1 green:1 blue:1 alpha:[s[@"opacity"] doubleValue]],
     @"inputColor1":[CIColor colorWithRed:1 green:1 blue:1 alpha:0]});
@@ -633,9 +628,9 @@ static CIImage *Reflection(CIImage *image, NSDictionary *s) {
 static CIImage *RGBSplit(CIImage *image, CGFloat offset) {
   CGRect bounds = image.extent;
   CIVector *zero = [CIVector vectorWithX:0 Y:0 Z:0 W:0];
-  CIImage *red = Filter(@"CIColorMatrix", @{kCIInputImageKey:Shift(image, -offset, 0), @"inputGVector":zero, @"inputBVector":zero});
+  CIImage *red = Filter(@"CIColorMatrix", @{kCIInputImageKey:ShatterShift(image, -offset, 0), @"inputGVector":zero, @"inputBVector":zero});
   CIImage *green = Filter(@"CIColorMatrix", @{kCIInputImageKey:image, @"inputRVector":zero, @"inputBVector":zero});
-  CIImage *blue = Filter(@"CIColorMatrix", @{kCIInputImageKey:Shift(image, offset, 0), @"inputRVector":zero, @"inputGVector":zero});
+  CIImage *blue = Filter(@"CIColorMatrix", @{kCIInputImageKey:ShatterShift(image, offset, 0), @"inputRVector":zero, @"inputGVector":zero});
   CIImage *mix = Filter(@"CIMaximumCompositing", @{kCIInputImageKey:red, kCIInputBackgroundImageKey:green});
   return [Filter(@"CIMaximumCompositing", @{kCIInputImageKey:blue, kCIInputBackgroundImageKey:mix}) imageByCroppingToRect:bounds];
 }
@@ -830,7 +825,7 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, EffectPictures read, 
     if (area) {
       CIImage *clip = Flat(CIColor.whiteColor, region);
       CIImage *outside = Filter(@"CISourceOutCompositing", @{kCIInputImageKey:whole, kCIInputBackgroundImageKey:clip});
-      CIImage *inside = Shift(image, region.origin.x, CGRectGetMaxY(region) - image.extent.size.height);
+      CIImage *inside = ShatterShift(image, region.origin.x, CGRectGetMaxY(region) - image.extent.size.height);
       image = [[Mask(inside, clip) imageByCompositingOverImage:outside] imageByCroppingToRect:whole.extent];
     }
   }

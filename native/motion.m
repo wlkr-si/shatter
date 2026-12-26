@@ -1,5 +1,5 @@
 #import "motion.h"
-#import "image.h"
+#import "drawing.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <sys/stat.h>
 
@@ -501,13 +501,6 @@ void SHFly(NSImage *image, NSRect start, NSRect end, BOOL editing, void (^arrive
   });
 }
 
-static CGContextRef Canvas(NSSize size) {
-  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef ctx = CGBitmapContextCreate(NULL,size.width,size.height,8,0,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-  CGColorSpaceRelease(space);
-  return ctx;
-}
-
 static void DrawFlipped(CGContextRef c, CGFloat height, void (^draw)(void)) {
   [NSGraphicsContext saveGraphicsState];
   CGContextSaveGState(c);
@@ -522,7 +515,7 @@ static void DrawFlipped(CGContextRef c, CGFloat height, void (^draw)(void)) {
 }
 
 static id FilmPicture(NSSize size, void (^draw)(void)) {
-  CGContextRef c = Canvas(size);
+  CGContextRef c = ShatterCanvas(size);
   if (!c) return nil;
   DrawFlipped(c,size.height,draw);
   id image = CFBridgingRelease(CGBitmapContextCreateImage(c));
@@ -667,13 +660,13 @@ static BOOL Strip(NSString *out, NSSize size, int count, int fps, SHFrame draw, 
   int w = MIN(384,floor(sqrt(18000000.*size.width/(size.height*rows*columns))));
   int h = round(w*size.height/size.width);
   NSSize total = NSMakeSize((w+2)*columns,(h+22)*rows);
-  CGContextRef sheet = Canvas(total);
+  CGContextRef sheet = ShatterCanvas(total);
   if (!sheet) return ShatterFail(error,@"failed",@"Could not allocate the strip.");
   CGContextSetRGBFillColor(sheet,.075,.075,.075,1);
   CGContextFillRect(sheet,(NSRect){NSZeroPoint,total});
   for (int i=0; i<count; i++) @autoreleasepool {
     int x = (i%columns)*(w+2), y = (rows-1-i/columns)*(h+22);
-    CGContextRef frame = Canvas(size);
+    CGContextRef frame = ShatterCanvas(size);
     if (!frame) { CGContextRelease(sheet); return ShatterFail(error,@"failed",@"Could not allocate a film frame."); }
     if (!draw(frame,(double)i/fps)) {
       CGContextRelease(frame);

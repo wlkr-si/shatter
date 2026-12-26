@@ -1,6 +1,8 @@
 #import "bridge.h"
 #import <QuartzCore/QuartzCore.h>
 
+@class CIImage;
+CGImageRef SHCreateMotionImage(CIImage *source) CF_RETURNS_RETAINED;
 void ShatterMuteCues(BOOL mute);
 
 typedef NS_ENUM(NSInteger, SHPose) {

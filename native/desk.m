@@ -1,4 +1,3 @@
-#import "bridge.h"
 #import <Carbon/Carbon.h>
 #import "motion.h"
 #import "support.h"
@@ -194,15 +193,12 @@ static BOOL SaveDeskPicture(NSString *path, NSSize size, void (^draw)(void), Sha
   CGContextRef ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap].CGContext;
   CGContextTranslateCTM(ctx,0,size.height*2);
   CGContextScaleCTM(ctx,2,-2);
-  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
-  draw();
-  [NSGraphicsContext restoreGraphicsState];
+  @try {
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
+    draw();
+  } @finally { [NSGraphicsContext restoreGraphicsState]; }
   NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  NSError *cause = nil;
-  if ([data writeToFile:path options:NSDataWritingWithoutOverwriting error:&cause]) return YES;
-  *error = cause;
-  if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict",@"Give a new output path.");
-  return NO;
+  return ShatterWriteNew(data, path, @"Give a new output path.", error);
 }
 
 @interface SHMenuTarget : NSObject <NSMenuDelegate>
@@ -925,7 +921,7 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
   for (NSString *key in @[@"x",@"y",@"w",@"h"]) {
     if (![from[key] isKindOfClass:NSNumber.class] || fabs([from[key] doubleValue]) > 65536) from = nil;
   }
-  NSRect start = NSMakeRect([from[@"x"] doubleValue],[from[@"y"] doubleValue],[from[@"w"] doubleValue],[from[@"h"] doubleValue]);
+  NSRect start = ShatterRect(from);
   if (from) start.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(start);
   NSNumber *captured = [input[@"capture_display"] isKindOfClass:NSNumber.class] ? input[@"capture_display"] : nil;
   NSScreen *display = ToastDisplay(start,captured);

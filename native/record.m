@@ -311,7 +311,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
     if ([input[@"lossless"] boolValue]) return TrimGIFBlocks(gif,out,first,stop,input,error);
     if (input[@"crop"]) {
       NSDictionary *r = input[@"crop"];
-      crop = CGRectMake([r[@"x"] doubleValue], [r[@"y"] doubleValue], [r[@"w"] doubleValue], [r[@"h"] doubleValue]);
+      crop = ShatterRect(r);
       if (CGRectIsEmpty(crop) || !CGRectContainsRect(CGRectMake(0, 0, gif.width, gif.height), crop))
         return ShatterFail(error, @"usage", @"Choose a crop inside the GIF canvas.");
     }

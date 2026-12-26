@@ -1,12 +1,10 @@
-#import "image.h"
+#import "drawing.h"
 #import "convert.h"
 #import <VideoToolbox/VideoToolbox.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
-
-extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha);
 
 static const CMTimeScale FilmTimeScale = 600000;
 
@@ -119,10 +117,6 @@ static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *in
   return @{@"ranges":ranges};
 }
 
-static CIImage *Shift(CIImage *image, CGFloat x, CGFloat y) {
-  return [image imageByApplyingTransform:CGAffineTransformMakeTranslation(x, y)];
-}
-
 static CIImage *Surface(CGContextRef context) {
   CGImageRef image = CGBitmapContextCreateImage(context);
   CIImage *result = image ? [CIImage imageWithCGImage:image] : nil;
@@ -131,15 +125,8 @@ static CIImage *Surface(CGContextRef context) {
   return result;
 }
 
-static CGContextRef Canvas(CGSize size) {
-  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef c = CGBitmapContextCreate(NULL, size.width, size.height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-  CGColorSpaceRelease(space);
-  return c;
-}
-
 static CIImage *Overlay(CGSize size, NSArray *marks) {
-  CGContextRef empty = Canvas(CGSizeMake(1,1));
+  CGContextRef empty = ShatterCanvas(CGSizeMake(1,1));
   if (!empty) return nil;
   CGImageRef source = CGBitmapContextCreateImage(empty);
   CGContextRelease(empty);
@@ -236,7 +223,7 @@ static CIColor *Color(NSString *hex) {
   CGFloat padY = (_canvas.size.height-height)/2 + MIN(round(pad*scale), height/2-1);
   _inset = CGRectInset(_canvas, padX, padY);
   if (!back) return YES;
-  CGContextRef c = Canvas(_canvas.size);
+  CGContextRef c = ShatterCanvas(_canvas.size);
   if (!c) return NO;
   NSArray *colors = back[@"colors"] ?: @[@"#1E1E2E", @"#45475A"];
   if ([back[@"style"] isEqual:@"gradient"] && colors.count > 1) {
@@ -260,7 +247,7 @@ static CIColor *Color(NSString *hex) {
   CGContextAddPath(c,path);
   CGContextFillPath(c);
   _background = Surface(c);
-  c = Canvas(_canvas.size);
+  c = ShatterCanvas(_canvas.size);
   if (c) {
     CGContextSetRGBFillColor(c,1,1,1,1);
     CGContextAddPath(c,path);
@@ -291,7 +278,7 @@ static CIColor *Color(NSString *hex) {
       y += ([b[2] doubleValue]-y)*progress;
     }
   }
-  return [Shift(_cursor, x-16, _source.height-y-_cursor.extent.size.height+16) imageByCompositingOverImage:image];
+  return [ShatterShift(_cursor, x-16, _source.height-y-_cursor.extent.size.height+16) imageByCompositingOverImage:image];
 }
 
 - (CIImage *)frame:(CVPixelBufferRef)pixel time:(double)t {

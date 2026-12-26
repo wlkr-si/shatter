@@ -1,7 +1,5 @@
-#import "support.h"
-#import <ImageIO/ImageIO.h>
+#import "drawing.h"
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <stdatomic.h>
 
@@ -432,25 +430,6 @@ static NSDictionary *Sample(CGImageRef pixels, CGPoint point, CGRect bounds, CGF
            @"r": @(rgba[0]), @"g": @(rgba[1]), @"b": @(rgba[2])};
 }
 
-static BOOL WritePNG(CGImageRef pixels, NSString *out, ShatterError error) {
-  NSMutableData *data = [NSMutableData data];
-  CGImageDestinationRef writer = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
-  if (writer) CGImageDestinationAddImage(writer, pixels, NULL);
-  BOOL saved = writer && CGImageDestinationFinalize(writer);
-  if (writer) CFRelease(writer);
-  if (!saved) {
-    *error = ShatterRefusal(@"failed", @"Could not encode the capture as a PNG.");
-    return NO;
-  }
-  NSError *cause = nil;
-  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:&cause]) {
-    *error = cause;
-    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new path for the capture.");
-    return NO;
-  }
-  return YES;
-}
-
 static NSDictionary *FrontWindow(CGRect bounds) {
   for (NSDictionary *entry in WindowOrder()) {
     if ([entry[(__bridge NSString *)kCGWindowLayer] integerValue] != 0) continue;
@@ -669,7 +648,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
     bounds = CGRectIntersection(frame, CGRectMake(floor(point.x) - 8, floor(point.y) - 8, 17, 17));
   } else if ([kind isEqual:@"region"]) {
     NSDictionary *rect = input[@"rect"] ?: input;
-    bounds = CGRectMake([rect[@"x"] doubleValue], [rect[@"y"] doubleValue], [rect[@"w"] doubleValue], [rect[@"h"] doubleValue]);
+    bounds = ShatterRect(rect);
     if (bounds.size.width < 1 || bounds.size.height < 1 || !rect[@"x"] || !rect[@"y"]) {
       return ShatterFail(error, @"usage", @"Give the area in points as x, y, width and height.");
     }
@@ -742,7 +721,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   if (freeze) {
     return @{@"image":CFBridgingRelease(image), @"scale":@(scale), @"origin_x":@(bounds.origin.x), @"origin_y":@(bounds.origin.y)};
   }
-  BOOL saved = WritePNG(image, out, error);
+  BOOL saved = ShatterWritePNG(image, out, @"Could not encode the capture as a PNG.", @"Choose a new path for the capture.", error);
   CGImageRelease(image);
   if (!saved) return nil;
   [meta addEntriesFromDictionary:@{@"path": out, @"out": out, @"changed": @YES, @"scale": @(scale), @"pointer": @(cursor),

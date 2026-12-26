@@ -12,3 +12,10 @@ static inline BOOL ShatterPath(NSString *path) {
 static inline CGRect ShatterRect(NSDictionary *rect) {
   return CGRectMake([rect[@"x"] doubleValue], [rect[@"y"] doubleValue], [rect[@"w"] doubleValue], [rect[@"h"] doubleValue]);
 }
+
+static inline BOOL ShatterWriteNew(NSData *data, NSString *path, NSString *conflict, ShatterError error) {
+  NSError *cause = nil;
+  if ([data writeToFile:path options:NSDataWritingWithoutOverwriting error:&cause]) return YES;
+  *error = cause.code == NSFileWriteFileExistsError ? ShatterRefusal(@"conflict", conflict) : cause;
+  return NO;
+}

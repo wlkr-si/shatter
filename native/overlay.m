@@ -1,5 +1,4 @@
-#import "support.h"
-#import <ImageIO/ImageIO.h>
+#import "drawing.h"
 #import "motion.h"
 
 static BOOL Coordinate(id value) {
@@ -11,7 +10,7 @@ static BOOL Coordinate(id value) {
 static NSRect Box(NSDictionary *v) {
   if (![v isKindOfClass:NSDictionary.class]) return NSZeroRect;
   for (NSString *key in @[@"x",@"y",@"w",@"h"]) if (!Coordinate(v[key])) return NSZeroRect;
-  return NSMakeRect([v[@"x"] doubleValue], [v[@"y"] doubleValue], [v[@"w"] doubleValue], [v[@"h"] doubleValue]);
+  return ShatterRect(v);
 }
 
 static NSDictionary *Coordinates(NSRect r) {
@@ -66,8 +65,6 @@ static NSRect DesktopRect(NSRect r) {
 @property NSArray *drawn;
 @end
 
-extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha);
-extern void ShatterDrawDraft(CGImageRef base, NSDictionary *mark);
 static NSArray *Buttons(SHFrozen *f, NSRect screen);
 static SHFrozen *frozen;
 static NSUInteger displayGeneration;
@@ -526,9 +523,7 @@ static CGImageRef SelectedImage(SHFrozen *f, NSRect points, NSBezierPath *mask) 
   CGImageRef crop = CGImageCreateWithImageInRect((__bridge CGImageRef)f.image,[f pixelsFor:points]);
   if (!crop || (!mask && scale == f.scale)) return crop;
   size_t w = lround(points.size.width*scale), h = lround(points.size.height*scale);
-  CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef c = CGBitmapContextCreate(NULL,w,h,8,0,color,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-  CGColorSpaceRelease(color);
+  CGContextRef c = ShatterCanvas(CGSizeMake(w,h));
   CGImageRef result = NULL;
   if (c) {
     if (mask) {
@@ -771,9 +766,7 @@ static void DrawSample(SHFrozen *f, NSRect screen, NSRect bar) {
   if (adjusting || !colors.count) colors = [colors arrayByAddingObject:f.picker[@"hex"]];
   for (NSString *hex in colors) {
     if (hex.length != 7 && hex.length != 9) continue;
-    unsigned rgb = 0;
-    [[NSScanner scannerWithString:[hex substringWithRange:NSMakeRange(1,6)]] scanHexInt:&rgb];
-    [[NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1] setFill];
+    [ShatterColor([hex substringToIndex:7]) setFill];
     NSRect bounds = adjusting && i == colors.count-1 ? NSMakeRect(NSMaxX(plate)-36,y+29,24,24) : Swatch(plate,i);
     NSBezierPath *swatch = [NSBezierPath bezierPathWithRoundedRect:bounds xRadius:3 yRadius:3];
     [swatch fill];
@@ -1515,11 +1508,7 @@ static NSDictionary *End(BOOL confirmed) {
 
 static BOOL WritePick(NSBitmapImageRep *bitmap, NSString *out, ShatterError error) {
   NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  NSError *cause = nil;
-  if ([png writeToFile:out options:NSDataWritingWithoutOverwriting error:&cause]) return YES;
-  *error = cause;
-  if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
-  return NO;
+  return ShatterWriteNew(png, out, @"Choose a new output path.", error);
 }
 
 static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapImageRep *__strong *deferred, ShatterError error) {

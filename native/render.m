@@ -1,8 +1,6 @@
-#import "image.h"
+#import "drawing.h"
 #import <Accelerate/Accelerate.h>
 #import <CoreText/CoreText.h>
-#import <ImageIO/ImageIO.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <sys/stat.h>
 
 static NSArray *Kinds(void) {
@@ -14,20 +12,8 @@ static CGFloat Number(NSDictionary *d, NSString *key, CGFloat fallback) {
   return d[key] ? [d[key] doubleValue] : fallback;
 }
 
-static NSColor *Color(NSString *hex) {
-  unsigned int rgba = 0;
-  [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgba];
-  if (hex.length == 7) rgba = (rgba << 8) | 255;
-  return [NSColor colorWithSRGBRed:(rgba >> 24) / 255.0 green:((rgba >> 16) & 255) / 255.0
-                            blue:((rgba >> 8) & 255) / 255.0 alpha:(rgba & 255) / 255.0];
-}
-
 static CGPoint ReadPoint(NSDictionary *a) {
   return CGPointMake([a[@"x"] doubleValue], [a[@"y"] doubleValue]);
-}
-
-static CGRect Box(NSDictionary *m) {
-  return CGRectMake([m[@"x"] doubleValue], [m[@"y"] doubleValue], [m[@"w"] doubleValue], [m[@"h"] doubleValue]);
 }
 
 static CGPoint Mix(CGPoint a, CGPoint b, CGFloat t) {
@@ -320,7 +306,7 @@ static void Disc(CGContextRef c, CGPoint center, CGFloat size, NSDictionary *m, 
 
 static void Gradient(CGContextRef c, NSArray *colors, CGPoint start, CGPoint end) {
   NSMutableArray *ramp = [NSMutableArray array];
-  for (NSString *s in colors) [ramp addObject:(__bridge id)Color(s).CGColor];
+  for (NSString *s in colors) [ramp addObject:(__bridge id)ShatterColor(s).CGColor];
   CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   CGGradientRef gradient = CGGradientCreateWithColors(rgb, (__bridge CFArrayRef)ramp, NULL);
   CGContextDrawLinearGradient(c, gradient, start, end, 0);
@@ -341,13 +327,13 @@ static CGRect Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink)
   if ([m[@"align"] isEqual:@"center"] || (bubble && !m[@"align"])) style.alignment = NSTextAlignmentCenter;
   BOOL plate = bubble || m[@"fill"];
   CGFloat pad = plate ? size * 0.44 : 0;
-  NSColor *fill = m[@"fill"] ? Color(m[@"fill"]) : ink;
+  NSColor *fill = m[@"fill"] ? ShatterColor(m[@"fill"]) : ink;
   NSMutableDictionary *attributes = [@{NSFontAttributeName:font, NSParagraphStyleAttributeName:style,
     NSForegroundColorAttributeName:bubble && !m[@"fill"] ? Contrast(ink) : ink} mutableCopy];
   if ([m[@"underline"] boolValue]) attributes[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
   if (m[@"outline"] && ![m[@"outline"] isEqual:@NO]) {
     attributes[NSStrokeWidthAttributeName] = @(-3);
-    attributes[NSStrokeColorAttributeName] = [m[@"outline"] isKindOfClass:NSString.class] ? Color(m[@"outline"]) : NSColor.whiteColor;
+    attributes[NSStrokeColorAttributeName] = [m[@"outline"] isKindOfClass:NSString.class] ? ShatterColor(m[@"outline"]) : NSColor.whiteColor;
   }
   NSString *string = m[@"text"];
   BOOL vertical = [m[@"vertical"] boolValue];
@@ -361,7 +347,7 @@ static CGRect Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink)
     if (!m[@"align"]) style.alignment = NSTextAlignmentCenter;
   }
   NSAttributedString *text = [[NSAttributedString alloc] initWithString:string attributes:attributes];
-  CGRect r = Box(m);
+  CGRect r = ShatterRect(m);
   CGFloat max = r.size.width ? MAX(1, r.size.width - 2 * pad) : 100000;
   NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
   NSRect fit = [text boundingRectWithSize:NSMakeSize(max, 100000) options:options];
@@ -547,7 +533,7 @@ static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
     [edge addClip];
     Draw(c, image, r);
     CGContextRestoreGState(c);
-    [Color(m[@"color"] ?: @"#FF3B30") setStroke];
+    [ShatterColor(m[@"color"] ?: @"#FF3B30") setStroke];
     Stroke(edge, Number(m, @"width", 0), nil);
   } else Draw(c, image, r);
   CGImageRelease(image);
@@ -562,7 +548,7 @@ static void Spotlights(CGContextRef c, NSArray *spots) {
   CGContextFillRect(c, CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c)));
   CGContextSetBlendMode(c, kCGBlendModeClear);
   for (NSDictionary *m in spots) {
-    CGRect r = Box(m);
+    CGRect r = ShatterRect(m);
     CGContextSaveGState(c);
     Rotate(c, CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)), [m[@"rotate"] doubleValue]);
     if ([m[@"shape"] isEqual:@"ellipse"]) CGContextFillEllipseInRect(c, r);
@@ -585,7 +571,7 @@ static void Pointer(CGPoint origin, CGFloat size) {
 
 static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError error) {
   NSString *kind = m[@"kind"];
-  CGRect r = Box(m);
+  CGRect r = ShatterRect(m);
   CGPoint center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
   BOOL connector = [kind isEqual:@"arrow"] || [kind isEqual:@"line"];
   BOOL marker = [kind isEqual:@"marker"];
@@ -611,7 +597,7 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   }
   if ([kind isEqual:@"magnify"]) center = ReadPoint(m[@"to"]);
   Rotate(c, center, [m[@"rotate"] doubleValue]);
-  NSColor *ink = Color(m[@"color"] ?: (marker ? @"#FFE600" : cover || cursor ? @"#000000" : @"#FF3B30"));
+  NSColor *ink = ShatterColor(m[@"color"] ?: (marker ? @"#FFE600" : cover || cursor ? @"#000000" : @"#FF3B30"));
   if (cover) {
     CGContextSetShouldAntialias(c, false);
     CGContextSetBlendMode(c, kCGBlendModeCopy);
@@ -624,7 +610,7 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   if (marker) CGContextSetBlendMode(c, kCGBlendModeMultiply);
   CGFloat shade = MAX(1.5, unit * 0.85);
   if (shadow && customShadow) {
-    NSColor *color = m[@"shadow-color"] ? Color(m[@"shadow-color"]) : [NSColor colorWithWhite:0 alpha:0.32];
+    NSColor *color = m[@"shadow-color"] ? ShatterColor(m[@"shadow-color"]) : [NSColor colorWithWhite:0 alpha:0.32];
     CGSize offset = CGSizeMake(Number(m,@"shadow-x",0), -Number(m,@"shadow-y",shade * 0.6));
     CGContextSetShadowWithColor(c, offset, Number(m,@"shadow-blur",shade * 1.35), color.CGColor);
   } else if (shadow) Shadow(c, shade, 0.32);
@@ -641,7 +627,7 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError er
   }
   [ink set];
   if (shape) {
-    if (m[@"fill"]) { [Color(m[@"fill"]) setFill]; [outline fill]; }
+    if (m[@"fill"]) { [ShatterColor(m[@"fill"]) setFill]; [outline fill]; }
     Stroke(outline, width, m[@"dash"]);
   } else if (connector) {
     Connector(m, width);
@@ -734,7 +720,7 @@ CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *ma
 void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
   CGContextRef c = NSGraphicsContext.currentContext.CGContext;
   if ([mark[@"kind"] isEqual:@"magnify"]) {
-    CGRect source = Box(mark);
+    CGRect source = ShatterRect(mark);
     CGImageRef patch = CGImageCreateWithImageInRect(base, source);
     if (!patch) return;
     CGPoint to = ReadPoint(mark[@"to"]);
@@ -746,11 +732,11 @@ void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
   }
   if ([mark[@"kind"] isEqual:@"spotlight"] || [mark[@"kind"] isEqual:@"erase"]) {
     CGContextSetRGBStrokeColor(c, 1, .23, .19, 1);
-    CGContextStrokeRectWithWidth(c, Box(mark), 2);
+    CGContextStrokeRectWithWidth(c, ShatterRect(mark), 2);
     return;
   }
   if ([mark[@"kind"] isEqual:@"pixelate"] || [mark[@"kind"] isEqual:@"blur"]) {
-    CGRect r = Box(mark);
+    CGRect r = ShatterRect(mark);
     CGImageRef patch = CGImageCreateWithImageInRect(base,r);
     if (!patch) return;
     NSMutableDictionary *local = [mark mutableCopy];
@@ -830,7 +816,7 @@ static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, ShatterError 
   if ([back[@"kind"] isEqual:@"gradient"] && colors.count > 1) {
     Gradient(result, colors, CGPointZero, CGPointMake(outer.size.width, outer.size.height));
   } else {
-    CGContextSetFillColorWithColor(result, Color(back[@"color"] ?: colors.firstObject).CGColor);
+    CGContextSetFillColorWithColor(result, ShatterColor(back[@"color"] ?: colors.firstObject).CGColor);
     CGContextFillRect(result, outer);
   }
   CGRect frame = CGRectInset(outer, pad, pad);
@@ -962,7 +948,7 @@ static CGImageRef Perspective(CGImageRef image, NSArray *points, ShatterError er
 static CGContextRef Finish(CGContextRef c, NSDictionary *edit, ShatterError error) {
   CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
   NSArray *corners = edit[@"crop"][@"points"];
-  CGRect crop = edit[@"crop"] && !corners ? Inside(Box(edit[@"crop"])) : bounds;
+  CGRect crop = edit[@"crop"] && !corners ? Inside(ShatterRect(edit[@"crop"])) : bounds;
   NSArray *effects = edit[@"effects"];
   NSDictionary *back = edit[@"backdrop"];
   if (effects && ![effects isKindOfClass:NSArray.class]) {
@@ -1272,7 +1258,7 @@ static CGContextRef Notes(CGContextRef picture, NSArray *marks, ShatterError err
   for (NSUInteger i = 0; i < noted.count; i++) {
     NSDictionary *mark = noted[i];
     CGFloat rows = heights[i].doubleValue;
-    [Color(mark[@"color"] ?: @"#FF3B30") setFill];
+    [ShatterColor(mark[@"color"] ?: @"#FF3B30") setFill];
     CGContextFillRect(canvas, CGRectMake(pad, y, 3, rows));
     [mark[@"note"] drawWithRect:NSMakeRect(2 * pad, y, width - 4 * pad, rows + 1) options:options attributes:attrs];
     y += rows + pad;
@@ -1339,10 +1325,10 @@ void ShatterOpenRender(void) {
     NSMutableDictionary *sizes = [NSMutableDictionary dictionary];
     for (NSDictionary *mark in input[@"marks"]) {
       if (![mark[@"kind"] isEqual:@"text"] && ![mark[@"kind"] isEqual:@"callout"]) continue;
-      CGRect bounds = Label(NULL, mark, [mark[@"size"] doubleValue], Color(mark[@"color"]));
+      CGRect bounds = Label(NULL, mark, [mark[@"size"] doubleValue], ShatterColor(mark[@"color"]));
       if (mark[@"tip"] && ![mark[@"tail"] isEqual:@NO])
         bounds = CGRectUnion(bounds, (CGRect){ReadPoint(mark[@"tip"]), {1,1}});
-      CGRect r = Box(mark);
+      CGRect r = ShatterRect(mark);
       CGFloat x = CGRectGetMidX(r), y = CGRectGetMidY(r);
       CGAffineTransform t = CGAffineTransformMakeTranslation(x, y);
       t = CGAffineTransformRotate(t, [mark[@"rotate"] doubleValue] * M_PI / 180);

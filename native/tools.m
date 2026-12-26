@@ -1,5 +1,4 @@
-#import "bridge.h"
-#import "image.h"
+#import "drawing.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <fcntl.h>
 #import <libkern/OSByteOrder.h>
@@ -21,9 +20,6 @@
 #import <net/if_dl.h>
 #import <Vision/Vision.h>
 #import <QuartzCore/CADisplayLink.h>
-#import <CoreImage/CoreImage.h>
-#import <ImageIO/ImageIO.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static CGImageRef Pixels(NSString *path, ShatterError error) {
   if (!ShatterPath(path) || !path.isAbsolutePath) {
@@ -67,20 +63,7 @@ static CGContextRef Canvas(size_t w, size_t h, ShatterError error) {
 }
 
 static BOOL WritePNG(CGImageRef image, NSString *out, ShatterError error) {
-  NSMutableData *data = [NSMutableData data];
-  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, CFSTR("public.png"), 1, NULL);
-  if (image && dest) CGImageDestinationAddImage(dest, image, NULL);
-  BOOL ok = image && dest && CGImageDestinationFinalize(dest);
-  if (dest) CFRelease(dest);
-  if (!ok) {
-    *error = ShatterRefusal(@"failed", @"Could not encode the PNG.");
-    return NO;
-  }
-  NSError *cause = nil;
-  if ([data writeToFile:out options:NSDataWritingWithoutOverwriting error:&cause]) return YES;
-  *error = cause;
-  if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new file.");
-  return NO;
+  return ShatterWritePNG(image, out, @"Could not encode the PNG.", @"Choose a new file.", error);
 }
 
 static NSDictionary *SaveCanvas(CGContextRef c, NSString *out, ShatterError error) {
@@ -128,9 +111,7 @@ static NSDictionary *Combine(NSDictionary *input, ShatterError error) {
   if (!c) return nil;
   NSString *fill = input[@"fill"];
   if (fill) {
-    unsigned int rgba = 0;
-    [[NSScanner scannerWithString:[fill substringFromIndex:1]] scanHexInt:&rgba];
-    if (fill.length == 7) rgba = (rgba << 8) | 255;
+    unsigned rgba = ShatterHex(fill);
     CGContextSetRGBFillColor(c, (rgba >> 24) / 255., ((rgba >> 16) & 255) / 255., ((rgba >> 8) & 255) / 255., (rgba & 255) / 255.);
     CGContextFillRect(c, CGRectMake(0, 0, w, h));
   }
@@ -159,7 +140,7 @@ static NSDictionary *Split(NSDictionary *input, ShatterError error) {
   CGImageRef image = Pixels(input[@"path"], error);
   if (!image) return nil;
   for (NSDictionary *item in input[@"tiles"]) @autoreleasepool {
-    CGRect box = CGRectMake([item[@"x"] doubleValue], [item[@"y"] doubleValue], [item[@"w"] doubleValue], [item[@"h"] doubleValue]);
+    CGRect box = ShatterRect(item);
     CGImageRef tile = CGImageCreateWithImageInRect(image, box);
     BOOL ok = WritePNG(tile, item[@"out"], error);
     CGImageRelease(tile);
@@ -477,7 +458,6 @@ static NSString *ChecksumFinish(ChecksumContext *ctx, ChecksumKind kind) {
 
 static NSLock *HashLock;
 static NSMutableDictionary<NSString *, ShatterHashJob *> *HashJobs;
-extern BOOL ShatterFilmClientGone(NSDictionary *input);
 
 static BOOL HashCheckpoint(ShatterHashJob *job, NSDictionary *input, NSUInteger file, uint64_t bytes, uint64_t total) {
   if (job) {
@@ -712,7 +692,6 @@ static id Printable(id value) {
   if ([value isKindOfClass:NSNumber.class] && isfinite([value doubleValue])) return value;
   return [value description];
 }
-
 
 static _Atomic uint64_t stoppedWatch;
 static NSLock *probeLock;
@@ -1389,7 +1368,7 @@ static NSDictionary *Isolate(CGImageRef image, NSString *out, ShatterError error
 
 static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, ShatterError error) {
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-  CGRect box = CGRectMake([input[@"x"] doubleValue], [input[@"y"] doubleValue], [input[@"w"] doubleValue], [input[@"h"] doubleValue]);
+  CGRect box = ShatterRect(input);
   CGRect dest = CGRectMake([input[@"x2"] doubleValue], h-[input[@"y2"] doubleValue]-box.size.height, box.size.width, box.size.height);
   CGRect bounds = CGRectMake(0,0,w,h);
   if (CGRectIsEmpty(box) || !CGRectContainsRect(bounds,box) || !CGRectContainsRect(bounds,dest)) {

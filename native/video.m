@@ -96,7 +96,7 @@ static ShatterGIF *ReadGIF(NSDictionary *input, ShatterError error) {
   if (!gif.source) return nil;
   gif.bytes = data;
   gif.url = [NSURL fileURLWithPath:input[@"path"]];
-  size_t count = gif.source ? CGImageSourceGetCount(gif.source) : 0;
+  size_t count = CGImageSourceGetCount(gif.source);
   if (!count || ![(__bridge NSString *)CGImageSourceGetType(gif.source) isEqual:UTTypeGIF.identifier])
     return ShatterFail(error, @"refused", @"Choose a readable GIF.");
   NSDictionary *first = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(gif.source, 0, NULL));
@@ -511,19 +511,14 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
       if (ctx) CGContextRelease(ctx);
       return nil;
     }
-    if (!sheet && dry) {
-      w = (int)CGImageGetWidth(frame);
-      h = (int)CGImageGetHeight(frame);
-      CGImageRelease(frame);
-      break;
-    }
-    if (!sheet) {
-      picture = frame;
-      break;
-    }
     if (!ctx) {
       w = (int)CGImageGetWidth(frame);
       h = (int)CGImageGetHeight(frame);
+      if (!sheet) {
+        if (dry) CGImageRelease(frame);
+        else picture = frame;
+        break;
+      }
       int gridWidth = (w + 2 * border) * columns + gap * (columns - 1) + 2 * margin;
       int gridHeight = (h + 2 * border + caption) * rows + gap * (rows - 1) + 2 * margin + header;
       if ((double)gridWidth * gridHeight > 32000000 || (!dry && !(ctx = Bitmap(NULL, gridWidth, gridHeight, 0)))) {
@@ -597,10 +592,8 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
     NSError *cause = nil;
     _file = [AVAssetWriter assetWriterWithURL:out fileType:audio ? AVFileTypeAppleM4A : AVFileTypeMPEG4 error:&cause];
     if (!_file) { *error = cause; return NO; }
-    if (live) {
-      _file.movieFragmentInterval = CMTimeMake(1, 1);
-      _file.initialMovieFragmentInterval = CMTimeMake(1, 4);
-    }
+    if (live || !audio) _file.movieFragmentInterval = CMTimeMake(1, 1);
+    if (live) _file.initialMovieFragmentInterval = CMTimeMake(1, 4);
     if (!audio) {
       AVVideoCodecType codec = @{@"hevc":AVVideoCodecTypeHEVC,@"h264":AVVideoCodecTypeH264,@"av1":@"av01"}[name];
       if (!codec) continue;
@@ -621,7 +614,6 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
         CFRelease(test);
         if (prepared) continue;
       }
-      if (!live) _file.movieFragmentInterval = CMTimeMake(1, 1);
       _video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
       _video.expectsMediaDataInRealTime = live;
       if (![_file canAddInput:_video]) continue;
@@ -726,6 +718,20 @@ SHFrame const ShatterSampleFrame = ^(CGContextRef ctx, double t) {
   return YES;
 };
 
+static BOOL WriteDrawing(ShatterWriter *writer, NSDictionary *input, NSTimeInterval until, NSString *timeout,
+                         CMTime at, SHFrame draw, ShatterError error) {
+  if ([writer waitUntil:until client:input timeout:timeout error:error]) {
+    CVPixelBufferRef frame = ShatterDrawVideoFrame(writer, CMTimeGetSeconds(at), draw);
+    if (frame) {
+      BOOL written = [writer append:frame time:at error:error];
+      CVPixelBufferRelease(frame);
+      if (written) return YES;
+    } else if (!*error) *error = ShatterRefusal(@"failed", @"Could not draw a video frame.");
+  }
+  [writer.file cancelWriting];
+  return NO;
+}
+
 NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterError error) {
   NSURL *out = ShatterVideoOutput(input, error);
   if (!out) return nil;
@@ -736,20 +742,8 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
   ShatterWriter *writer = [ShatterWriter new];
   if (![writer open:out width:size.width height:size.height fps:fps options:input live:NO error:error]) return nil;
   NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 120;
-  for (int i = 0; i < ceil(duration * fps); i++) {
-    if (![writer waitUntil:until client:input timeout:@"Timed out waiting for the video encoder." error:error]) {
-      [writer.file cancelWriting];
-      return nil;
-    }
-    CVPixelBufferRef image;
-    @autoreleasepool { image = ShatterDrawVideoFrame(writer, (double)i / fps, draw); }
-    if (!image) *error = ShatterRefusal(@"failed", @"Could not draw a video frame.");
-    BOOL ok = image && [writer append:image time:CMTimeMake(i, fps) error:error];
-    if (image) CVPixelBufferRelease(image);
-    if (!ok) {
-      [writer.file cancelWriting];
-      return nil;
-    }
+  for (int i = 0; i < ceil(duration * fps); i++) @autoreleasepool {
+    if (!WriteDrawing(writer, input, until, @"Timed out waiting for the video encoder.", CMTimeMake(i, fps), draw, error)) return nil;
   }
   if (![writer finish:ShatterVideoTime(duration) error:error]) return nil;
   return ShatterWrittenVideo(out, error);
@@ -801,7 +795,6 @@ static ShatterOp const JoinVideo = ^NSDictionary *(NSDictionary *input, ShatterE
       CMTime last = kCMTimeInvalid;
       id previous = nil;
       while (!dry) @autoreleasepool {
-        if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
         if (![writer waitUntil:until client:input timeout:@"Try fewer clips." error:error]) return nil;
         CMSampleBufferRef sample = frames ? [frames copyNextSampleBuffer] : NULL;
         if (frames && !sample) {
@@ -874,27 +867,18 @@ static NSDictionary *TrimGIF(NSDictionary *input, ShatterError error) {
   int fps = MAX(1, MIN(100, lround(gif.starts.count / gif.duration)));
   if (![writer open:out width:w height:h fps:fps options:@{} live:NO error:error]) return nil;
   NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 120;
-  for (size_t i = GIFIndex(gif, start); i < gif.starts.count && gif.starts[i].doubleValue < end - 1e-9; i++) {
-    if (![writer waitUntil:until client:input timeout:@"Try a shorter GIF segment." error:error]) {
-      [writer.file cancelWriting];
-      return nil;
-    }
-    @autoreleasepool {
+  for (size_t i = GIFIndex(gif, start); i < gif.starts.count && gif.starts[i].doubleValue < end - 1e-9; i++) @autoreleasepool {
+    CMTime at = ShatterVideoTime(MAX(0, gif.starts[i].doubleValue - start));
+    SHFrame draw = ^(CGContextRef ctx, double t) {
       CGImageRef image = GIFImage(gif, i, error);
-      CVPixelBufferRef frame = image ? ShatterDrawVideoFrame(writer, 0, ^(CGContextRef ctx, double t) {
-        CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
-        CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
-        CGContextDrawImage(ctx, CGRectMake(0, h - gif.height, gif.width, gif.height), image);
-        return YES;
-      }) : NULL;
-      if (image) CGImageRelease(image);
-      BOOL ok = frame && [writer append:frame time:ShatterVideoTime(MAX(0, gif.starts[i].doubleValue - start)) error:error];
-      if (frame) CVPixelBufferRelease(frame);
-      if (!ok) {
-        [writer.file cancelWriting];
-        return nil;
-      }
-    }
+      if (!image) return NO;
+      CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
+      CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+      CGContextDrawImage(ctx, CGRectMake(0, h - gif.height, gif.width, gif.height), image);
+      CGImageRelease(image);
+      return YES;
+    };
+    if (!WriteDrawing(writer, input, until, @"Try a shorter GIF segment.", at, draw, error)) return nil;
   }
   if (![writer finish:ShatterVideoTime(end - start) error:error]) return nil;
   return ShatterWrittenVideo(out, error);
@@ -912,9 +896,8 @@ static BOOL AppendDelta(NSMutableData *gif, CGImageRef image, int x, int y, int 
       transparent = data[pos + 3] & 1;
       index = data[pos + 6];
     }
-    pos += 2;
-    while (pos < frame.length && data[pos]) pos += 1 + data[pos];
-    pos++;
+    pos = GIFBlockEnd(data, frame.length, pos + 2);
+    if (!pos) return NO;
   }
   if (pos + 10 >= frame.length || data[pos] != 0x2c) return NO;
   uint8_t flags = data[pos + 9];

@@ -221,10 +221,11 @@ static NSDictionary *HTTPStore(NSDictionary *input, NSError **error) {
   double seconds = [input[@"timeout"] doubleValue];
   if (!isfinite(seconds) || seconds <= 0 || seconds > 120) return Fail(error, @"timeout", @"Storage request timed out.");
   NSDictionary *reply = ShatterStorageHTTP(request, body, input[@"transfer"], seconds, error);
-  if (reply && [method isEqual:@"PUT"] && [spec[@"Expires"] integerValue]) {
-    return @{@"status":reply[@"status"], @"stamp":stamp, @"expires":spec[@"Expires"]};
-  }
-  return reply;
+  if (!reply || ![method isEqual:@"PUT"]) return reply;
+  NSMutableDictionary *result = [reply mutableCopy];
+  if ([spec[@"Expires"] integerValue]) [result addEntriesFromDictionary:@{@"stamp":stamp, @"expires":spec[@"Expires"]}];
+  if (reply[@"sent"] && (!s3 || [reply[@"sent"] unsignedLongLongValue] >= body.length)) result[@"unconfirmed"] = @YES;
+  return result;
 }
 
 NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSError **error) {
@@ -253,7 +254,7 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSE
     return HTTPProfile(profile, source, input, error);
   }
   NSString *base = profile[@"Endpoint"];
-  if (!base.isAbsolutePath || [base.pathComponents containsObject:@".."] || [base.pathComponents containsObject:@"."]) {
+  if (![base hasPrefix:@"/"] || [base.pathComponents containsObject:@".."] || [base.pathComponents containsObject:@"."]) {
     return Fail(error, @"usage", @"Give an absolute destination folder in Endpoint.");
   }
   if (sftp) {

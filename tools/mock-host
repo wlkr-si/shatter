@@ -114,6 +114,8 @@ class Host(BaseHTTPRequestHandler):
                 if path in objects and self.headers.get("If-None-Match") == "*":
                     return self.send(412)
                 objects[path] = body, self.headers.get("Content-Type", "application/octet-stream")
+                if args.stall:
+                    time.sleep(args.stall)
                 return self.send(201 if path.startswith("/dav/") else 200)
             if path not in objects:
                 return self.send(404)
@@ -229,6 +231,7 @@ parser.add_argument("--redirect-port", type=int)
 parser.add_argument("--sink-marker", type=Path)
 parser.add_argument("--received", type=Path)
 parser.add_argument("--authorization-file", type=Path)
+parser.add_argument("--stall", type=float, default=0, help="Store an upload, then wait this many seconds before answering")
 parser.add_argument("--storage-stdin", action="store_true", help="Read one JSON line with fixture AccessKey, SecretKey and optional WebDAV Authorization")
 args = parser.parse_args()
 credentials = json.loads(sys.stdin.readline()) if args.storage_stdin else {}

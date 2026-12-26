@@ -103,6 +103,7 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
     shatter.engine.library()?
     shatter.engine.sweep_transfers()?
+    shatter.engine.sweep_credentials()
     let path = door()
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
     let listener = std.sys.Unix.listen_with_mode(path, 64, 384)?

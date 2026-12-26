@@ -887,9 +887,12 @@ static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *
   [TransferLock unlock];
   if (expired) {
     [task cancel];
-    return Reject(error, @"timeout", @"The server took too long to answer.");
+    transfer.failure = ShatterRefusal(@"timeout", @"The server took too long to answer.");
   }
   if (transfer.failure) {
+    if (!used && task.countOfBytesSent > 0) {
+      return @{@"code":transfer.failure.domain, @"error":transfer.failure.localizedDescription, @"sent":@(task.countOfBytesSent)};
+    }
     if (error) *error = transfer.failure;
     return nil;
   }

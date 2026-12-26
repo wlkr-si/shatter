@@ -227,6 +227,15 @@ priv fn recover_uploader_journals() -> str needs { World } fails { std.sys.IoErr
     ""
 }
 
+pub fn sweep_credentials() needs { World } {
+    try {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let problem = recover_uploader_journals()?
+        if !problem.is_empty() { note("credentials", shatter.text(problem, "code")) }
+    } catch { std.sys.IoError { .. } => note("credentials", "failed") }
+}
+
 priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std.sys.IoError } {
     let path = shatter.text(request, "path")
     let dry = shatter.flag(request, "dry")
@@ -431,8 +440,15 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     else { send_uploader(spec, context, source, transfer, request) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the $field."),
     } }
-    if share_problem(reply) { return reply }
     let receipt_path = "${profile_dir()}/share-$generated.json"
+    if share_problem(reply) {
+        if !shatter.flag(reply, "unconfirmed") { return reply }
+        let unsure = std.json.encode(shatter.field(reply, "receipt"))
+        let unsure = shatter.put(shatter.put(shatter.put(unsure, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
+        let kept = keep_receipt(receipt_path, shatter.put(unsure, "transfer", shatter.quote(transfer)))
+        let refusal = shatter.refuse(shatter.text(reply, "code"), "${shatter.text(reply, "error")} It may have finished. Check upload $generated in share history.")
+        return shatter.put(shatter.put(refusal, "id", shatter.quote(generated)), "warning", shatter.quote(shatter.text(kept, "warning")))
+    }
     let deletion = shatter.text(reply, "deletion")
     let receipt = shatter.put(reply, "deletion", shatter.quote(""))
     let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))

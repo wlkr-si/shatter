@@ -76,38 +76,54 @@ priv fn local_store(job: StoreJob) -> str needs { World } fails { std.sys.IoErro
     shatter.native.call("secret.store-trash", "{\"path\":${shatter.quote(path)}}")
 }
 
+priv fn sftp_args(spec: str, batch: str) -> Vec<str> needs { World } {
+    let args: Vec<str> = ["LC_ALL=en_US.UTF-8", "/usr/bin/sftp", "-b", batch.clone()]
+    if shatter.text(spec, "Host") == "local-pipe" {
+        args.push("-D")
+        args.push("/usr/libexec/sftp-server")
+        return args
+    }
+    let config = "${home()}/ssh_config"
+    if dev() && (std.sys.Fs.exists(config) ?? false) {
+        args.push("-F")
+        args.push(config)
+    }
+    for option in ["BatchMode=yes", "StrictHostKeyChecking=yes", "NoHostAuthenticationForLocalhost=no", "VerifyHostKeyDNS=no", "ControlPath=none", "UpdateHostKeys=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "PreferredAuthentications=publickey", "LogLevel=ERROR"] {
+        args.push("-o$option")
+    }
+    args.push("-P")
+    args.push("${shatter.field(spec, "Port").as_u64() ?? 22}")
+    args.push("--")
+    args.push(shatter.text(spec, "Host"))
+    args
+}
+
+priv fn sftp_refusal(spec: str, trouble: str) -> str {
+    let host = shatter.text(spec, "Host")
+    let (reason, message) = if trouble.contains("IDENTIFICATION HAS CHANGED") || trouble.contains("REVOKED HOST KEY") {
+        ("host-key-changed", "The SSH host key for $host changed or was revoked. Nothing was sent. Confirm the new key with the server's owner.")
+    } else if trouble.contains("host key is known for") {
+        ("host-key-unknown", "The SSH host key for $host is unknown. Nothing was sent. Verify it and add it to known_hosts.")
+    } else if trouble.contains("Host key verification failed") {
+        ("host-key-refused", "The SSH host key for $host could not be verified. Nothing was sent.")
+    } else if trouble.contains("Permission denied (") {
+        ("ssh-key-refused", "$host refused the SSH key. Shatter cannot prompt for a password.")
+    } else if trouble.contains("No such file") || (trouble.contains("Can't ls:") && trouble.contains("not found")) {
+        return shatter.refuse("not-found", "The SFTP file or folder was not found.")
+    } else { return shatter.refuse("failed", "Check the SFTP folder, server and SSH key. Shatter cannot prompt for a password.") }
+    shatter.put(shatter.refuse("permission", message), "reason", shatter.quote(reason))
+}
+
 priv fn sftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { World } fails { std.sys.IoError } {
     let spec = job.spec
     let file = job.file
     let key = job.key
     let root = store_base(spec)
-    let host = shatter.text(spec, "Host")
-    let port = shatter.field(spec, "Port").as_u64() ?? 22
     if !shatter.sftp_path(root) || !shatter.sftp_path(key) || !shatter.sftp_path(file) {
         return shatter.refuse("usage", "Use plain SFTP file names without quotes or wildcards.")
     }
-    let args: Vec<str> = ["-q", "-b", "-"]
-    if host == "local-pipe" {
-        if !dev() || root != "${home()}/sftp" { return shatter.refuse("refused", "The local pipe requires a development folder.") }
-        args.push("-D")
-        args.push("/usr/libexec/sftp-server")
-    } else {
-        for option in ["-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oPreferredAuthentications=publickey", "-P", "$port", "--", host.clone()] {
-            args.push(option.clone())
-        }
-    }
-    let commands = ""
-    let partial = ""
-    if file.is_empty() { commands.push("rm \"$root/$key\"\n") }
-    else {
-        let dir = root.clone()
-        let parts = key.split("/")
-        for i in 0..parts.len()-1 {
-            dir.push("/${parts[i]}")
-            commands.push("-mkdir \"$dir\"\n")
-        }
-        partial = "$dir/.shatter-${share_id()}.part"
-        commands.push("put \"$file\" \"$partial\"\nrename \"$partial\" \"$root/$key\"\n")
+    if shatter.text(spec, "Host") == "local-pipe" && (!dev() || root != "${home()}/sftp") {
+        return shatter.refuse("refused", "The local pipe requires a development folder.")
     }
     let transfer = shatter.text(request, "transfer")
     if transfer.is_empty() { transfer = share_id() }
@@ -116,20 +132,49 @@ priv fn sftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
     let active = shatter.native.call("secret.sftp-start", tag)
     if share_problem(active) { return active }
     defer { let _ = shatter.native.call("secret.sftp-end", tag) }
-    let command = std.sys.Command { program: "/usr/bin/sftp", args, cwd: "/", stdout: .Null, stderr: .Null, timeout_ns: seconds * 1_000_000_000 }
-    let reply = sftp_batch(command, commands, tag)?
-    if !partial.is_empty() && share_problem(reply) {
-        command.timeout_ns = 2_000_000_000
-        let cleanup = sftp_batch(command, "rm \"$partial\"\n", "") ?? ""
-        if !shatter.flag(cleanup, "changed") {
-            return receipt_warning(reply, "Check the server for an unfinished transfer at $partial.")
+    let until = std.sys.Clock.now() + seconds * 1_000_000_000
+    let parts = key.split("/")
+    let dir = root.clone()
+    let commands = ""
+    for i in 0..parts.len()-1 {
+        dir.push("/${parts[i]}")
+        if !file.is_empty() { commands.push("-@mkdir \"$dir\"\n") }
+    }
+    if dir != root {
+        commands.push("@cd \"$root/\"\n@pwd\n@cd \"$dir\"\n@pwd\n")
+        let found = sftp_batch(spec, commands, tag, until)?
+        if share_problem(found) { return found }
+        let places = shatter.text(found, "output").trim().split("\n")
+        let base = places.get(0) ?? ""
+        if base.ends_with("/") { base = base[0..base.len()-1].clone() }
+        if places.len() != 2 || places[1] != "$base${dir[root.len()..]}" {
+            return shatter.refuse("conflict", "The SFTP folder leads through a link. Shatter left it alone.")
         }
     }
-    reply
+    if file.is_empty() {
+        let removed = sftp_batch(spec, "@rm \"$root/$key\"\n", tag, until)?
+        if share_problem(removed) { return removed }
+        return "{\"changed\":true}"
+    }
+    let partial = "$dir/.shatter-${share_id()}.part"
+    let reply = sftp_batch(spec, "@put \"$file\" \"$partial\"\n@rename -l \"$partial\" \"$root/$key\"\n", tag, until)?
+    if !share_problem(reply) { return "{\"changed\":true}" }
+    if !shatter.text(reply, "reason").is_empty() { return reply }
+    let cleanup = sftp_batch(spec, "@rm \"$partial\"\n", "", std.sys.Clock.now() + 10_000_000_000) ?? ""
+    if shatter.flag(cleanup, "done") { return reply }
+    let landed = sftp_batch(spec, "@ls -1 \"$root/$key\"\n", "", std.sys.Clock.now() + 10_000_000_000) ?? ""
+    if shatter.flag(landed, "done") {
+        return receipt_warning("{\"changed\":true}", "The server finished this upload before it could be stopped.")
+    }
+    if shatter.text(cleanup, "code") == "not-found" && shatter.text(landed, "code") == "not-found" { return reply }
+    shatter.put(receipt_warning(reply, "Check the server for an unfinished transfer at $partial."), "unconfirmed", "true")
 }
 
-priv fn sftp_batch(command: std.sys.Command, commands: str, tag: str) -> str needs { World } fails { std.sys.IoError } {
-    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+priv fn sftp_batch(spec: str, commands: str, tag: str, until: u64) -> str needs { World } fails { std.sys.IoError } {
+    let started = std.sys.Clock.now()
+    if started >= until { return shatter.refuse("timeout", "The SFTP transfer timed out.") }
+    let command = std.sys.Command { program: "/usr/bin/env", args: sftp_args(spec, "-"), cwd: "/", stdout: .Capture, stderr: .Capture, timeout_ns: until - started }
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
     child.write_all(std.bytes.of_str(commands)) catch {
         std.sys.IoError { .. } => {
             std.sys.IoChild.abort(move child)
@@ -137,7 +182,6 @@ priv fn sftp_batch(command: std.sys.Command, commands: str, tag: str) -> str nee
         },
     }
     child.close_stdin()
-    let until = std.sys.Clock.now() + command.timeout_ns
     loop {
         let exit = child.wait_within(50_000_000) catch {
             std.sys.IoError { kind, .. } => {
@@ -154,11 +198,11 @@ priv fn sftp_batch(command: std.sys.Command, commands: str, tag: str) -> str nee
             return shatter.refuse("timeout", "The SFTP transfer timed out.")
         }
     }
-    let result = std.sys.IoChild.wait(move child)?
-    if result is .Code { code } {
-        if code == 0 { return "{\"changed\":true}" }
+    let result = std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { .. } => return shatter.refuse("failed", "Could not read the SFTP result."),
     }
-    shatter.refuse("failed", "Check the SFTP folder, known host and SSH key. Shatter cannot prompt for a password.")
+    if result.status is .Code { code: 0 } { return "{\"done\":true,\"output\":${shatter.quote(result.stdout)}}" }
+    sftp_refusal(spec, result.stderr)
 }
 
 priv fn store_transfer(job: StoreJob, request: str) -> str needs { World } fails { std.sys.IoError } {
@@ -185,9 +229,15 @@ priv fn store_upload(job: StoreJob, request: str) -> str needs { World } fails {
         else if kind == "folder" || (kind == "sftp" && shatter.text(spec, "Host") == "local-pipe") { "file://$base/$encoded" }
         else { "sftp://${shatter.text(spec, "Host")}:${shatter.field(spec, "Port").as_u64() ?? 22}$base/$encoded" }
     let reply = store_transfer(job, request)?
-    if share_problem(reply) { return reply }
-    let object = shatter.put(shatter.put(reply, "storage", shatter.quote(kind)), "key", shatter.quote(key))
-    shatter.put(shatter.put(object, "store_id", shatter.quote(shatter.text(spec, "StoreID"))), "url", shatter.quote(url))
+    let unsure = shatter.flag(reply, "unconfirmed")
+    if share_problem(reply) && !unsure { return reply }
+    let base = if unsure { receipt_warning("{\"unconfirmed\":true}", "Shatter could not confirm this upload. Check the link or delete it. ${shatter.text(reply, "warning")}") } else { reply.clone() }
+    if unsure && !shatter.text(reply, "stamp").is_empty() {
+        base = shatter.put(shatter.put(base, "stamp", shatter.quote(shatter.text(reply, "stamp"))), "expires", std.json.encode(shatter.field(reply, "expires")))
+    }
+    let object = shatter.put(shatter.put(base, "storage", shatter.quote(kind)), "key", shatter.quote(key))
+    let receipt = shatter.put(shatter.put(object, "store_id", shatter.quote(shatter.text(spec, "StoreID"))), "url", shatter.quote(url))
+    if unsure { shatter.put(reply, "receipt", receipt) } else { receipt }
 }
 
 priv fn store_delete(item: str, path: str, request: str) -> str needs { World } fails { std.sys.IoError } {
@@ -238,7 +288,9 @@ priv fn http_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
                 409 | 412 => "conflict",
                 _ => "failed",
             }
-            return shatter.refuse(code, "Storage returned HTTP $status for $method.")
+            let refusal = shatter.refuse(code, "Storage returned HTTP $status for $method.")
+            if method != "PUT" || !(status == 408 || status == 502 || status == 504) { return refusal }
+            return shatter.put(shatter.put(shatter.put(refusal, "unconfirmed", "true"), "stamp", shatter.quote(shatter.text(reply, "stamp"))), "expires", std.json.encode(shatter.field(reply, "expires")))
         }
         if final { return reply }
     }

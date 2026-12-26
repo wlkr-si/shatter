@@ -404,23 +404,15 @@ priv fn browse_storage(req: str) -> str needs { World } fails { std.sys.IoError 
             return shatter.refuse("usage", "Check the SFTP destination and folder name.")
         }
         let batch = "${home()}/run/browse-${share_id()}"
-        let args: Vec<str> = ["-q", "-b", batch.clone()]
-        if host == "local-pipe" {
-            if !dev() || root != "${home()}/sftp" { return shatter.refuse("refused", "The local pipe requires a development folder.") }
-            args.push("-D")
-            args.push("/usr/libexec/sftp-server")
-        } else {
-            for arg in ["-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oPreferredAuthentications=publickey", "-P", "$port", "--", host.clone()] {
-                args.push(arg.clone())
-            }
-        }
+        if host == "local-pipe" && (!dev() || root != "${home()}/sftp") { return shatter.refuse("refused", "The local pipe requires a development folder.") }
+        let args = sftp_args(spec, batch)
         std.sys.Fs.write_atomic(batch, "@cd \"$dir\"\n@ls -1\n")?
         defer { std.sys.Fs.remove(batch) ?? () }
-        let cmd = std.sys.Command { program:"/usr/bin/sftp", args, cwd:"/", stdout:.Capture, stderr:.Null, timeout_ns:20_000_000_000 }
+        let cmd = std.sys.Command { program:"/usr/bin/env", args, cwd:"/", stdout:.Capture, stderr:.Capture, timeout_ns:20_000_000_000 }
         let result = std.sys.run_bytes(cmd, 1000000)?
         if result.timed_out { return shatter.refuse("timeout","The listing timed out.") }
         if result.truncated { return shatter.refuse("refused","Choose a smaller folder.") }
-        if !(result.status is .Code { code: 0 }) { return shatter.refuse("failed","Check the SFTP folder, known host and existing key.") }
+        if !(result.status is .Code { code: 0 }) { return sftp_refusal(spec, std.bytes.to_str(result.stderr) ?? "") }
         let listing = std.bytes.to_str(result.stdout) catch { std.Malformed { .. } => return shatter.refuse("failed", "The file names are not UTF-8.") }
         for line in listing.split("\n") {
             if !line.is_empty() && !line.starts_with(".") { names.push(line.clone()) }

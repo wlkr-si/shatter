@@ -8,7 +8,7 @@ use chrono::{DateTime, Local};
 use line::{ask, field};
 use rune::{DragItem, Image, Mods, SurfaceFit, Transition, el, icon};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{BTreeSet, HashMap, VecDeque},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -41,7 +41,7 @@ struct Item {
     modified: Option<(u64, i64, i64)>,
     directory: Option<u64>,
     edited: bool,
-    animated: bool,
+    animated: OnceCell<bool>,
     day: String,
     time: String,
     duration: String,
@@ -77,8 +77,11 @@ fn current_render(dir: &Path) -> bool {
 }
 
 impl Item {
+    fn animated(&self) -> bool {
+        !self.edited && self.meta["kind"] != "video" && *self.animated.get_or_init(|| moving(Path::new(field(&self.meta, "original"))))
+    }
     fn image(&self, cache: &ImageCache, path: &Path, size: f32) -> Image {
-        if self.animated && !self.edited && path != self.path { cache.file(path, size, 2.) } else { cache.file_scaled(path, size, 2.) }
+        if path != self.path && self.animated() { cache.file(path, size, 2.) } else { cache.file_scaled(path, size, 2.) }
     }
     fn id(&self) -> &str {
         &self.id
@@ -653,7 +656,7 @@ impl Window {
                             String::new()
                         };
                         let modified = preview_stamp(&path);
-                        let animated = !edited && meta["kind"] != "video" && moving(Path::new(field(&meta, "original")));
+                        let animated = OnceCell::new();
                         Some(Item { id, meta, edited, animated, modified, directory, path, day: String::new(), time: String::new(), duration })
                     })
                     .collect())
@@ -836,7 +839,7 @@ impl Library {
         }
     }
     fn thumbnail(&self, cache: &ImageCache, item: &Item) -> Image {
-        let path = if self.prefs["library_animation"] == true && item.animated && !item.edited {
+        let path = if self.prefs["library_animation"] == true && item.animated() {
             Path::new(field(&item.meta, "original"))
         } else {
             &item.path

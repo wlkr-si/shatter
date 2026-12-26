@@ -18,7 +18,13 @@ priv fn effect_setting(value: std.json.Value, rule: std.json.Value) -> bool {
         }
         "string" => {
             let .Some(text) = value.as_str() else { return false }
-            text.len() <= (max.as_u64() ?? 0)
+            if text.len() > (max.as_u64() ?? 0) { return false }
+            let choices = rule.get("choices") ?? .Null
+            if choices.is_null() { return true }
+            for i in 0..choices.len() {
+                if ((choices.at(i) ?? .Null).as_str() ?? "") == text { return true }
+            }
+            false
         }
         "integer" | "number" => {
             let .Some(number) = value.as_f64() else { return false }

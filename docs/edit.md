@@ -20,6 +20,8 @@ An overlay capture of an ellipse, freehand shape or joined areas sets `preserve_
 
 Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering, even if its image is missing. Saving a preset or edit still requires the image so it can be copied. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.
 
+Both `watermark-text` and `watermark-image` accept `position` (top-left, top, top-right, left, center, right, bottom-left, bottom or bottom-right), `degrees` clockwise, `margin` in pixels and `opacity` from 0 to 1. Positions use the rotated bounds. The default unrotated text still uses the bottom-right baseline. Marks larger than the image clip at the canvas edges.
+
 With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. An ordinary file path uses the file directly. Library paths follow the saved edit as described [below](#which-version-leaves-the-library).
 
 Use `effects add ID --preset NAME` to append a saved sequence in one undoable edit. When an effect reads an image through `path`, Shatter copies it into the capture for saved edits and into its effects folder for presets. Previews can use the original asset. Workflows can append effects with a step such as `{"ask":"effect.add","preset":"Finish"}` before saving or sharing.

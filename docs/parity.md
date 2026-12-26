@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **974 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **978 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 444 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 450 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 351 | A useful behavior or option is missing or incomplete. |
+| Gap | 349 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -241,16 +241,20 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Preset sort order | Gap | Choose an explicit preset and workflow per use. |
 | Search ranking | Gap | Choose an explicit preset and workflow per use. |
 | Individual custom effect names | Gap | Choose an explicit preset and workflow per use. |
-| Watermark anchor grid | Gap | The current effects expose a subset of placement controls. |
-| Watermark rotation | Gap | The current effects expose a subset of placement controls. |
-| Batch watermark filename substitution | Gap | The current effects expose a subset of placement controls. |
+| Watermark anchor grid | Ran | `effects apply FILE --effects '[{"kind":"watermark-image","path":"LOGO","scale":0.2,"margin":10,"degrees":90,"position":"top-left"}]' --out OUT.png` placed a 42 × 84 logo at 10,10. Verified all nine positions. |
+| Watermark rotation | Ran | `effects apply FILE --effects '[{"kind":"watermark-image","path":"LOGO","scale":0.2,"margin":10,"degrees":90,"position":"top-left"}]' --out OUT.png` placed a 42 × 84 logo at 10,10. Verified all nine positions. |
+| Watermark scale | Ran | `effects apply FILE --effects '[{"kind":"watermark-image","path":"LOGO","scale":0.2,"margin":10,"degrees":90,"position":"top-left"}]' --out OUT.png` placed a 42 × 84 logo at 10,10. Verified all nine positions. |
+| Watermark margin | Ran | `effects apply FILE --effects '[{"kind":"watermark-image","path":"LOGO","scale":0.2,"margin":10,"degrees":90,"position":"top-left"}]' --out OUT.png` placed a 42 × 84 logo at 10,10. Verified all nine positions. |
+| Watermark text opacity | Ran | `effects preview FILE --effects '[{"kind":"watermark-text","text":"Draft","size":48,"position":"center","degrees":-30,"opacity":0.6,"color":"#133A81"}]' --out OUT.png` matched apply. Opacity zero left the pixels unchanged. |
+| Watermark preview | Ran | `effects preview FILE --effects '[{"kind":"watermark-text","text":"Draft","size":48,"position":"center","degrees":-30,"opacity":0.6,"color":"#133A81"}]' --out OUT.png` matched apply. Opacity zero left the pixels unchanged. |
+| Batch watermark filename substitution | Gap | Use a fresh output for each picture. |
 | Background | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color. |
 | Background image | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include opacity, path. |
 | Border | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, size. |
 | Checkerboard | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, opacity, other, size. |
 | Particles | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, count, seed, size. |
-| Watermark text | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, margin, size, text. |
-| Watermark image | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include margin, opacity, path, scale. |
+| Watermark text | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include margin, position, color, size, text, degrees, opacity. |
+| Watermark image | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include margin, position, degrees, path, opacity, scale. |
 | Auto crop | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include tolerance, transparent. |
 | Canvas | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, height, pad, width. |
 | Crop | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include height, width, x, y. |

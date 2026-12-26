@@ -13,14 +13,16 @@ static NSArray *Catalog(void) {
   static NSArray *catalog;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+    NSDictionary *position = @{@"kind":@"string", @"max":@12, @"default":@"bottom-right",
+      @"choices":@[@"top-left", @"top", @"top-right", @"left", @"center", @"right", @"bottom-left", @"bottom", @"bottom-right"]};
     catalog = @[
       E("background", "draw", C("color", "#EFC87D")),
       E("background-image", "draw", P("path"), N("opacity", 0, 1, 0.9)),
       E("border", "draw", I("size", 0, 2048, 12), C("color", "#F5B942")),
       E("checkerboard", "draw", I("size", 1, 1024, 20), C("color", "#262D46"), C("other", "#454F70"), N("opacity", 0, 1, 0.45)),
       E("particles", "draw", I("count", 0, 2000, 35), I("size", 1, 256, 6), I("seed", 0, 2147483647, 24), C("color", "#FFDE8AC0")),
-      E("watermark-text", "draw", S("text", "Shatter", 4096), I("size", 1, 1024, 34), I("margin", 0, 2048, 10), C("color", "#FFFFFFFF")),
-      E("watermark-image", "draw", P("path"), N("scale", 0.01, 1, 0.3), N("opacity", 0, 1, 0.75), I("margin", 0, 2048, 12)),
+      E("watermark-text", "draw", S("text", "Shatter", 4096), @"position":position, N("degrees", -360, 360, 0), N("opacity", 0, 1, 1), I("size", 1, 1024, 34), I("margin", 0, 2048, 10), C("color", "#FFFFFFFF")),
+      E("watermark-image", "draw", P("path"), @"position":position, N("degrees", -360, 360, 0), N("scale", 0.01, 1, 0.3), N("opacity", 0, 1, 0.75), I("margin", 0, 2048, 12)),
       E("auto-crop", "geometry", N("tolerance", 0, 1, 0.02), B("transparent", YES)),
       E("canvas", "geometry", I("width", 0, 32768, 0), I("height", 0, 32768, 0), I("pad", 0, 2048, 24), C("color", "#39415A")),
       E("crop", "geometry", I("x", 0, 32768, 0), I("y", 0, 32768, 0), I("width", 0, 32768, 0), I("height", 0, 32768, 0)),
@@ -157,7 +159,22 @@ static CGRect Inside(CGRect picture, CGRect cell, BOOL enlarge) {
   return CGRectMake(CGRectGetMidX(cell) - w / 2, CGRectGetMidY(cell) - h / 2, w, h);
 }
 
-static void Text(CGContextRef canvas, NSString *string, CGFloat x, CGFloat y, CGFloat size, CIColor *color, CGFloat right) {
+static CGAffineTransform Watermark(CGRect ink, CGSize bounds, NSDictionary *settings) {
+  CGFloat margin = [settings[@"margin"] doubleValue];
+  NSString *anchor = settings[@"position"];
+  CGAffineTransform t = CGAffineTransformMakeRotation(-[settings[@"degrees"] doubleValue] * M_PI / 180);
+  if (fabs(t.a) < 1e-10) t.a = t.d = 0;
+  if (fabs(t.b) < 1e-10) t.b = t.c = 0;
+  CGRect frame = CGRectApplyAffineTransform(ink, t);
+  CGFloat dx = bounds.width - frame.size.width, dy = bounds.height - frame.size.height;
+  CGFloat x = [anchor hasSuffix:@"left"] ? MIN(dx, margin) : [anchor hasSuffix:@"right"] ? MAX(0, dx - margin) : dx / 2;
+  CGFloat y = [anchor hasPrefix:@"top"] ? MAX(0, dy - margin) : [anchor hasPrefix:@"bottom"] ? MIN(dy, margin) : dy / 2;
+  t.tx = round(x - frame.origin.x);
+  t.ty = round(y - frame.origin.y);
+  return t;
+}
+
+static void Text(CGContextRef canvas, NSString *string, CGFloat x, CGFloat y, CGFloat size, CIColor *color, CGFloat right, NSDictionary *settings) {
   CTFontRef font = CTFontCreateWithName(CFSTR("HelveticaNeue-Bold"), size, NULL);
   CGColorRef ink = CGColorCreateGenericRGB(color.red, color.green, color.blue, color.alpha);
   NSDictionary *attributes = @{(__bridge NSString *)kCTFontAttributeName:(__bridge id)font,
@@ -165,9 +182,19 @@ static void Text(CGContextRef canvas, NSString *string, CGFloat x, CGFloat y, CG
   NSAttributedString *text = [[NSAttributedString alloc] initWithString:string attributes:attributes];
   CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
   CGFloat width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+  CGContextSaveGState(canvas);
   CGContextSetTextMatrix(canvas, CGAffineTransformIdentity);
-  CGContextSetTextPosition(canvas, right > 0 ? MAX(x, right - width) : x, y);
+  if (settings) CGContextSetAlpha(canvas, [settings[@"opacity"] doubleValue]);
+  if (settings && (![settings[@"position"] isEqual:@"bottom-right"] || [settings[@"degrees"] doubleValue] != 0)) {
+    CGRect box = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+    CGSize bounds = CGSizeMake(CGBitmapContextGetWidth(canvas), CGBitmapContextGetHeight(canvas));
+    if (!CGRectIsEmpty(box)) CGContextConcatCTM(canvas, Watermark(box, bounds, settings));
+    CGContextSetTextPosition(canvas, 0, 0);
+  } else {
+    CGContextSetTextPosition(canvas, right > 0 ? MAX(x, right - width) : x, y);
+  }
   CTLineDraw(line, canvas);
+  CGContextRestoreGState(canvas);
   CFRelease(line);
   CFRelease(font);
   CGColorRelease(ink);
@@ -185,7 +212,7 @@ static CIImage *Drawing(CIImage *image, NSString *kind, NSDictionary *settings) 
   CIColor *color = Color(settings[@"color"]);
   if ([kind isEqual:@"watermark-text"]) {
     CGFloat margin = [settings[@"margin"] doubleValue];
-    Text(canvas, settings[@"text"], margin, margin, [settings[@"size"] doubleValue], color, bounds.size.width - margin);
+    Text(canvas, settings[@"text"], margin, margin, [settings[@"size"] doubleValue], color, bounds.size.width - margin, settings);
   } else {
     uint32_t seed = [settings[@"seed"] unsignedIntValue];
     CGFloat radius = [settings[@"size"] doubleValue];
@@ -360,8 +387,7 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, Shat
     CGRect frame = Inside(layer.extent, cell, YES);
     layer = Sized(layer, frame.size.width, frame.size.height);
     if (!layer) return nil;
-    CGFloat margin = [s[@"margin"] doubleValue];
-    layer = Shift(layer, MAX(0, bounds.size.width - layer.extent.size.width - margin), MIN(margin, bounds.size.height - layer.extent.size.height));
+    layer = [layer imageByApplyingTransform:Watermark(layer.extent, bounds.size, s)];
     return [[Alpha(layer, s[@"opacity"]) imageByCompositingOverImage:image] imageByCroppingToRect:bounds];
   }
   if ([kind isEqual:@"checkerboard"]) {
@@ -489,7 +515,7 @@ static NSDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
           (![type isEqual:@"integer"] || number == trunc(number));
       }
     }
-    if (!valid) return nil;
+    if (!valid || (rule[@"choices"] && ![rule[@"choices"] containsObject:value])) return nil;
     settings[key] = value;
   }
   for (NSString *key in effect) if (![key isEqual:@"kind"] && !spec[key]) return nil;
@@ -621,9 +647,9 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
       }
       CGContextDrawImage(canvas, Inside(image.extent, CGRectMake(x + 8, y + 27, width - 16, height - 35), NO), pixels);
       CGImageRelease(pixels);
-      Text(canvas, kind, x + 9, y + 8, 13, CIColor.whiteColor, 0);
+      Text(canvas, kind, x + 9, y + 8, 13, CIColor.whiteColor, 0, nil);
       NSString *dimensions = [NSString stringWithFormat:@"%.0f × %.0f", image.extent.size.width, image.extent.size.height];
-      Text(canvas, dimensions, x + 9, y + 8, 11, Color(@"#A0A0A0"), x + width - 9);
+      Text(canvas, dimensions, x + 9, y + 8, 11, Color(@"#A0A0A0"), x + width - 9, nil);
     }
   }
   CGImageRef pixels = CGBitmapContextCreateImage(canvas);

@@ -17,6 +17,8 @@ Use `tools/dev rough --files-only --seconds 300 --seed 22 --scratch DIR --json` 
 
 Check access without prompting with `shatter screen permission`. With approval, `shatter window permission --front` opens Screen Recording in System Settings.
 
+For a watermark use `effects preview FILE --effects '[{"kind":"watermark-text","text":"Draft","size":48,"position":"center","degrees":-30,"opacity":0.6}]' --out proof.png`. For a logo use `watermark-image` with `path` and `scale` in place of text and size. Run `effects list` for position choices. Use `effects apply` for a new file or `effects add ID` for an undoable edit.
+
 ## Capture, read and share
 
 ```sh

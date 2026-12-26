@@ -11,11 +11,7 @@ pub fn file_error(kind: std.sys.IoKind) -> str {
 }
 
 pub fn state_lock() -> std.os.Fd needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
-    lock_file("state")?
-}
-
-priv fn lock_file(name: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
-    let lock = std.sys.Fs.open("${home()}/run/$name.lock", .ReadWriteCreateNoFollow)?
+    let lock = std.sys.Fs.open("${home()}/run/state.lock", .ReadWriteCreateNoFollow)?
     errdefer { std.sys.Fs.close(move lock) ?? () }
     let until = std.sys.Clock.now() + 1_000_000_000
     loop {

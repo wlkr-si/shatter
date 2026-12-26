@@ -144,7 +144,7 @@ priv fn print_reply(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, shatter.native.Apple, std.tasks.PoolTasks } {
+    provide { std.sys.Host, shatter.native.Apple, std.tasks.PoolTasks, shatter.engine.ResidentTimer() } {
         std.sys.Process.ignore_sigpipe()
         let input = std.os.args()
         let args: Vec<str> = []

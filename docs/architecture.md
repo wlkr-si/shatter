@@ -21,7 +21,7 @@ hotkeys, menu bar, overlay, pins ────────┘                    
 
 Long requests must not hold up short ones. The server reads each request on its own task. Screen, render and record work runs beside it, and engine state is behind one lock held only for state. A wait releases its request slot when the socket closes after an in-flight frame or read finishes. Vision readers retry within the wait deadline when both reading slots are busy.
 
-Timed captures, scrolling and recording each have one active session. Start with `capture screen --every SECONDS --limit COUNT`, `scroll start` or `record start`. Use the same command family with `status` or `stop`. Timers send session IDs with their ticks. Recording controls use the recording ID. A late event must never control a later session.
+Timed captures, scrolling and recording each have one active session. Start with `capture screen --every SECONDS --limit COUNT`, `scroll start` or `record start`. Use the same command family with `status` or `stop`. The resident holds the timed session in memory. Its mutex covers only state changes. A tick carries the session ID and releases the mutex before reading a frame or writing to the library. A restart leaves no active timer. Recording controls use the recording ID. A late event must never control a later session.
 
 While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
 

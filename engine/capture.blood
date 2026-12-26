@@ -340,7 +340,7 @@ priv fn same_picture(path: str, last: str) -> bool needs { std.sys.Fs } fails { 
 }
 
 @derive(std.Json)
-priv struct Timed {
+pub struct Timed {
     session: str = ""
     asset: u64 = 0
     state: str = "idle"
@@ -358,12 +358,22 @@ priv fn timed_active(t: Timed) -> bool {
     t.state == "waiting" || t.state == "capturing" || t.state == "stopping"
 }
 
-priv fn timed_path() -> str needs { std.sys.Env } { "${home()}/run/timed.json" }
+pub shareable service CaptureTimer {
+    fn update(change: |mut Timed| -> ()) -> Timed
+}
 
-priv fn timed_state() -> Timed needs { World } {
-    let t = std.json.decode<Timed>(read_json(timed_path()) ?? "") ?? Timed {}
-    if t.session.starts_with("${std.sys.Process.pid()}-") { return t }
-    Timed {}
+pub layer ResidentTimer(): CaptureTimer {
+    let state: std.sync.Shared<std.sync.Mutex<Timed>> = std.sync.Shared.new_mutex<Timed>(Timed {})
+    fn update(change: |mut Timed| -> ()) -> Timed {
+        std.sync.Shared.with_mutex<Timed, Timed>(state, |mut t: Timed| -> Timed {
+            change(mut t)
+            t.clone()
+        })
+    }
+}
+
+priv fn timed_state() -> Timed needs { CaptureTimer } {
+    CaptureTimer.update { mut _t => () }
 }
 
 priv fn timed_view(t: Timed) -> str {
@@ -377,8 +387,18 @@ pub fn with_timed_status(status: str) -> str needs { World } {
     reply
 }
 
-priv fn alarm(t: Timed, input: str, seconds: f64) needs { World } {
-    let _ = shatter.native.call("screen.timer", "{\"session\":${shatter.quote(t.session)},\"seconds\":${std.json.encode(seconds)},\"input\":$input}")
+priv fn alarm(t: Timed, input: str, seconds: f64) -> str needs { World } {
+    let reply = shatter.native.call("screen.timer", "{\"session\":${shatter.quote(t.session)},\"seconds\":${std.json.encode(seconds)},\"input\":$input}")
+    if shatter.text(reply, "error").is_empty() { return "" }
+    let _ = CaptureTimer.update { mut current =>
+        if current.session == t.session && current.state == "waiting" {
+            current.state = "failed"
+            current.failure = shatter.text(reply, "code")
+            current.reason = shatter.text(reply, "error")
+        }
+    }
+    release_series(t.asset)
+    reply
 }
 
 priv fn series_file(asset: u64) -> str needs { std.sys.Env } { "${home()}/run/inbox/transfer-timed-$asset" }
@@ -396,29 +416,34 @@ priv fn timed_change(request: str) -> str needs { World } fails { std.sys.IoErro
         let _ = std.sys.Fs.copy_file_with(from, series_file(asset), std.sys.CopyOptions { overwrite: .FailIfExists })?
         plan = shatter.put(plan, "from", shatter.quote(series_file(asset)))
     }
-    errdefer release_series(asset)
-    let lock = lock_file("timed")?
-    defer { std.sys.Fs.close(move lock) ?? () }
-    let t = timed_state()
     let dry = shatter.flag(request, "dry")
+    let changed = false
+    let next = Timed {
+        asset, session: "${std.sys.Process.pid()}-${std.sys.Clock.now()}", state: "waiting",
+        every: shatter.field(request, "every").as_f64() ?? 0.0, limit: shatter.field(request, "limit").as_u64() ?? 0,
+    }
+    let t = CaptureTimer.update { mut current =>
+        if stop {
+            if !dry && timed_active(current) && current.state != "stopping" {
+                current.state = if current.state == "capturing" { "stopping" } else { "stopped" }
+                changed = true
+            }
+        } else if !timed_active(current) {
+            current = next.clone()
+            changed = true
+        }
+    }
     if stop {
-        if dry || !timed_active(t) || t.state == "stopping" { return shatter.put(timed_view(t), "changed", "false") }
-        t.state = if t.state == "capturing" { "stopping" } else { "stopped" }
-        std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
-        if t.state == "stopped" { release_series(t.asset) }
+        if changed && t.state == "stopped" { release_series(t.asset) }
     } else {
-        if timed_active(t) {
+        if !changed {
             release_series(asset)
             return shatter.refuse("busy", "A timed capture is active. Check capture status or use capture stop.")
         }
-        t = Timed {
-            asset, session: "${std.sys.Process.pid()}-${std.sys.Clock.now()}", state: "waiting",
-            every: shatter.field(request, "every").as_f64() ?? 0.0, limit: shatter.field(request, "limit").as_u64() ?? 0,
-        }
-        std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
-        alarm(t, plan, shatter.field(request, "delay").as_f64() ?? 0.0)
+        let failure = alarm(t, plan, shatter.field(request, "delay").as_f64() ?? 0.0)
+        if !failure.is_empty() { return failure }
     }
-    shatter.put(timed_view(t), "changed", "true")
+    shatter.put(timed_view(t), "changed", "$changed")
 }
 
 pub fn timed_control(request: str) -> str needs { World } {
@@ -426,44 +451,40 @@ pub fn timed_control(request: str) -> str needs { World } {
     try { timed_change(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
-priv fn timed_step(event: str) needs { World } fails { std.sys.IoError } {
+pub fn timed_tick(event: str) needs { World } {
     let session = shatter.text(event, "session")
     let input = std.json.encode(shatter.field(event, "input"))
     let start = std.time.Timer.start()
-    let before = {
-        let lock = lock_file("timed")?
-        defer { std.sys.Fs.close(move lock) ?? () }
-        let t = timed_state()
-        if t.session != session || t.state != "waiting" { return }
-        t.state = "capturing"
-        std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
-        t
+    let claimed = false
+    let before = CaptureTimer.update { mut t =>
+        if t.session == session && t.state == "waiting" {
+            t.state = "capturing"
+            claimed = true
+        }
     }
+    if !claimed { return }
     let previous = if shatter.flag(input, "skip_unchanged") { before.last_id.clone() } else { "" }
     let result = try { capture_frame(visible_request(input)?, previous) } catch { HeldBack { reply } => reply }
-    let lock = lock_file("timed")?
-    defer { std.sys.Fs.close(move lock) ?? () }
-    let t = timed_state()
-    if t.session != session { return }
-    t.attempts += 1
-    if shatter.flag(result, "skipped") { t.skipped += 1 }
-    if !shatter.text(result, "id").is_empty() {
-        t.last_id = shatter.text(result, "id")
-        t.stored += 1
+    before.attempts += 1
+    if shatter.flag(result, "skipped") { before.skipped += 1 }
+    let id = shatter.text(result, "id")
+    if !id.is_empty() {
+        before.last_id = id
+        before.stored += 1
     }
-    if !shatter.text(result, "error").is_empty() {
-        t.state = "failed"
-        t.failure = shatter.text(result, "code")
-        t.reason = shatter.text(result, "error")
-    } else if t.state == "stopping" { t.state = "stopped" }
-    else if t.attempts >= t.limit { t.state = "done" }
-    else { t.state = "waiting" }
-    std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
+    before.reason = shatter.text(result, "error")
+    if !before.reason.is_empty() {
+        before.state = "failed"
+        before.failure = shatter.text(result, "code")
+    } else if before.attempts >= before.limit { before.state = "done" }
+    else { before.state = "waiting" }
+    let t = CaptureTimer.update { mut current =>
+        if current.session != session { return }
+        if current.state == "stopping" && before.state != "failed" { before.state = "stopped" }
+        current = before.clone()
+    }
+    if t.session != session { return }
     if t.state == "waiting" {
-        alarm(t, input, std.num.max(0.0, t.every - start.elapsed_ns().to_f64() / 1000000000.0))
+        let _ = alarm(t, input, std.num.max(0.0, t.every - start.elapsed_ns().to_f64() / 1000000000.0))
     } else { release_series(t.asset) }
-}
-
-pub fn timed_tick(event: str) needs { World } {
-    try { timed_step(event)? } catch { std.sys.IoError { .. } => note("capture.tick", "failed") }
 }

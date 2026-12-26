@@ -30,6 +30,17 @@ priv fn reading_identity(path: str) -> str needs { std.sys.Fs } {
     ""
 }
 
+priv fn copy_shape_option(request: str, fallback: str) -> str {
+    let value = shatter.field(request, "shape")
+    if value.is_null() { return fallback.clone() }
+    match value.as_str() ?? "" {
+        "auto" | "text" | "code" | "table" => value.as_str() ?? "",
+        _ => "",
+    }
+}
+
+priv fn shape_usage() -> str { shatter.refuse("usage", "Choose auto, text, code or table for the copy shape.") }
+
 pub fn read_text(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "text.languages" { return shatter.native.call("text.read", "{\"list\":true}") }
     if shatter.field(request, "out").is_null() { return recognize_text(request) }
@@ -42,6 +53,8 @@ pub fn read_text(request: str) -> str needs { World } {
 }
 
 priv fn recognize_text(request: str) -> str needs { World } {
+    let shape = copy_shape_option(request, "original")
+    if shape.is_empty() { return shape_usage() }
     let single = shatter.field(request, "single_line")
     let paragraphs = shatter.field(request, "paragraphs")
     if (!single.is_null() && !single.is_bool()) || (!paragraphs.is_null() && !paragraphs.is_bool()) {
@@ -49,6 +62,7 @@ priv fn recognize_text(request: str) -> str needs { World } {
     }
     let join = single.as_bool() ?? false
     let prose = paragraphs.as_bool() ?? false
+    if shape != "original" && (join || prose) { return shatter.refuse("usage", "Choose a shape, a single line or separate paragraphs.") }
     if join && prose { return shatter.refuse("usage", "Choose either a single line or separate paragraphs.") }
     let owner = word_capture(request)
     let dir = if owner.is_empty() { "" } else { "${home()}/captures/$owner" }
@@ -117,7 +131,19 @@ priv fn recognize_text(request: str) -> str needs { World } {
             }
         }
     }
-    if join {
+    if shape != "original" {
+        let layout = shatter.word_copy(page, shape) ?? return words_conflict()
+        let summary = shatter.object_except(result, { key => key == "text" })
+        summary.push("text", .Str { value: layout.text.clone() })
+        summary.push("shape", .Str { value: layout.shape.clone() })
+        summary.push("suggested", .Str { value: layout.suggested.clone() })
+        let doubtful = std.json.object()
+        for line in layout.lines {
+            if !line.doubtful.is_empty() { doubtful.push("${line.line}", shatter.parse_json(std.json.encode(line.doubtful))) }
+        }
+        summary.push("doubtful", doubtful.finish())
+        result = summary.finish().encode()
+    } else if join {
         let lines: Vec<str> = []
         for part in shatter.text(page, "text").replace("\t", "\n").lines() {
             let line = part.trim()
@@ -299,6 +325,8 @@ priv fn keep_word_page(revision: WordRevision, page: str, request: str) -> str n
 }
 
 pub fn words_view(request: str) -> str needs { World } {
+    let shape = copy_shape_option(request, "auto")
+    if shape.is_empty() { return shape_usage() }
     let id = word_capture(request)
     let dir = if id.is_empty() { "" } else { "${home()}/captures/$id" }
     let stamp = if dir.is_empty() { "" } else { words_stamp(dir) }
@@ -342,6 +370,8 @@ pub fn words_view(request: str) -> str needs { World } {
     for key in ["w", "h", "recognition", "incomplete", "lines", "text", "codes", "corrected", "indexed", "word_options", "reading"] {
         if (try data.get(key)) is .Ok(value) { public.push(key, value) }
     }
+    let layout = shatter.word_copy(page, shape) ?? return words_conflict()
+    public.push("copy", shatter.parse_json(std.json.encode(layout)))
     public.push("id", .Str { value: id.clone() })
     public.push("path", .Str { value: path.clone() })
     public.push("directory", .Str { value: stamp.split(":").get(0) ?? "" })
@@ -388,16 +418,17 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
     let count = shatter.field(page, "lines").len()
     let dry = shatter.flag(request, "dry")
     let op = shatter.text(request, "ask")
+    let shape = copy_shape_option(request, if op == "text.copy" { "original" } else { "auto" })
+    if shape.is_empty() { return shape_usage() }
     if op == "text.copy" {
         let start = shatter.field(request, "first")
         let end = shatter.field(request, "last")
         let picks = shatter.field(request, "lines")
-        let text = shatter.text(page, "text")
+        let selected: Vec<u64> = []
         if !picks.is_null() {
             if !start.is_null() || !end.is_null() || !picks.is_array() || picks.len() == 0 || picks.len() > count {
                 return shatter.refuse("usage", "Choose line numbers or one range from text view.")
             }
-            let selected: Vec<u64> = []
             let previous: u64 = 0
             for i in 0..picks.len() {
                 let row = (picks.at(i) ?? .Null).as_u64() ?? 0
@@ -405,15 +436,17 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
                 selected.push(row)
                 previous = row
             }
-            text = shatter.selected_words(page, selected)
         } else if !start.is_null() || !end.is_null() {
             let first = start.as_u64() ?? 0
             let last = if end.is_null() { first } else { end.as_u64() ?? 0 }
             if first < 1 || last < first || last > count { return shatter.refuse("usage", "Choose a line or a range from text view.") }
-            let lines: Vec<u64> = []
-            for row in first..last + 1 { lines.push(row) }
-            text = shatter.selected_words(page, lines)
+            for row in first..last + 1 { selected.push(row) }
         }
+        let text = if shape != "original" {
+            let copy = shatter.word_copy(page, shape, selected) ?? return words_conflict()
+            copy.text.clone()
+        } else if selected.is_empty() { shatter.text(page, "text") }
+        else { shatter.selected_words(page, selected) }
         if text.is_empty() { return shatter.refuse("not-found", "There are no words to copy.") }
         return words_clipboard(request, text)
     }
@@ -448,7 +481,9 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
     if stored.len() > 8_380_000 { return shatter.refuse("refused", "Choose a shorter correction.") }
     std.sys.Fs.write_atomic(file, stored)?
     size_change(["captures/$id"])
-    shatter.put_text(shatter.put_text(shatter.put(next, "changed", "true"), "reading", reading_identity(file)), "id", id)
+    let result = shatter.put_text(shatter.put_text(shatter.put(next, "changed", "true"), "reading", reading_identity(file)), "id", id)
+    let layout = shatter.word_copy(next, shape) ?? return result
+    shatter.put(result, "copy", std.json.encode(layout))
 }
 
 priv fn words_clipboard(request: str, text: str) -> str needs { World } {

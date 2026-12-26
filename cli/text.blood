@@ -19,6 +19,7 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if !shatter.field(req, "out").is_null() { return usage("Give --out only once.") }
                 req = shatter.put_text(req, "out", absolute(args[i + 1]))
             }
+            "--shape" => { req = shatter.put_text(req, "shape", args[i + 1]) }
             "--scale" => { req = shatter.put(req, "scale", std.text.show(std.num.parse_u64(args[i + 1]) ?? 0)) }
             "--languages" | "--language" => { req = shatter.put(req, "languages", std.json.encode(args[i + 1].split(","))) }
             "--on-text" | "--on-pattern" => {
@@ -26,7 +27,7 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 let key = if args[i] == "--on-text" { "text" } else { "pattern" }
                 req = shatter.put(req, "on", shatter.put_text("{}", key, args[i + 1]))
             }
-            _ => { return usage("Use --out, --accurate, --plain, --single-line, --paragraphs, --languages, --scale, --on-text or --on-pattern.") }
+            _ => { return usage("Use --out, --shape, --accurate, --plain, --single-line, --paragraphs, --languages, --scale, --on-text or --on-pattern.") }
         }
         i += 2
     }
@@ -62,8 +63,9 @@ pub fn codes_command(args: Vec<str>, dry: bool) -> str needs { World } {
 priv fn words_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let action = args[1]
     if action == "view" {
-        if args.len() != 3 { return usage("Use text view PATH or ID.") }
-        return ask("{\"ask\":\"text.view\",\"path\":${shatter.quote(picture_source(args[2]))},\"dry\":$dry}")
+        if args.len() != 3 && (args.len() != 5 || args[3] != "--shape") { return usage("Use text view PATH or ID with an optional --shape.") }
+        let req = shatter.put_text("{\"ask\":\"text.view\",\"dry\":$dry}", "path", picture_source(args[2]))
+        return ask(if args.len() == 5 { shatter.put_text(req, "shape", args[4]) } else { req })
     }
     if action == "link" {
         if args.len() < 4 { return usage("Use text link search, translate or code followed by words or an address.") }
@@ -92,6 +94,7 @@ priv fn words_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if i + 1 >= args.len() { return usage("Give a value for the text option.") }
         let value = args[i + 1]
         match args[i] {
+            "--shape" if action == "copy" => { req = shatter.put_text(req, "shape", value) }
             "--reading" => { req = shatter.put_text(req, "reading", value) }
             "--pasteboard" if action == "copy" => { req = shatter.put_text(req, "pasteboard", value) }
             "--lines" if action == "copy" => {
@@ -108,7 +111,7 @@ priv fn words_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if line == 0 { return usage("Give a positive line number.") }
                 req = shatter.put(req, args[i][2..], "$line")
             }
-            _ => return usage("Use --reading, or --first, --last, --lines and --pasteboard with text copy."),
+            _ => return usage("Use --reading, or --shape, --first, --last, --lines and --pasteboard with text copy."),
         }
         i += 2
     }

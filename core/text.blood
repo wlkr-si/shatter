@@ -499,3 +499,308 @@ pub fn selected_words(raw: str, rows: Vec<u64>) -> str {
     }
     out
 }
+
+@derive(std.Json)
+pub struct CopyLine {
+    pub line: u64
+    pub prefix: str
+    pub text: str
+    pub doubtful: Vec<u64>
+    pub join_hyphen: bool = false
+}
+
+@derive(std.Json)
+pub struct WordCopy {
+    pub suggested: str
+    pub shape: str
+    pub text: str
+    pub lines: Vec<CopyLine>
+}
+
+priv fn copy_rows(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool = false) -> Vec<Vec<u64>> {
+    let order = indices.clone()
+    order.sort_by { a, b => std.Ord.cmp(midline(lines[a]), midline(lines[b])) }
+    let rows: Vec<Vec<u64>> = []
+    let i: u64 = 0
+    while i < order.len() {
+        let first = lines[order[i]]
+        let row: Vec<u64> = []
+        while i < order.len() && midline(lines[order[i]]) - midline(first) <= first.h / 2 {
+            row.push(order[i])
+            i += 1
+        }
+        row.sort_by { a, b => if rtl { std.Ord.cmp(lines[b].x, lines[a].x) } else { std.Ord.cmp(lines[a].x, lines[b].x) } }
+        rows.push(move row)
+    }
+    rows
+}
+
+priv fn copy_columns(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool) -> Vec<Vec<u64>> {
+    let order = indices.clone()
+    order.sort_by { a, b => std.Ord.cmp(lines[a].x, lines[b].x) }
+    let groups: Vec<Vec<u64>> = []
+    let start: u64 = 0
+    let right: i64 = 0
+    for i in 0..order.len() {
+        let line = lines[order[i]]
+        if i >= start + 2 && i + 2 <= order.len() && line.x - right >= line.h {
+            groups.push(order.slice(start, i))
+            start = i
+        }
+        right = std.num.max(right, line.x + line.w)
+    }
+    groups.push(order.slice(start, order.len()))
+    if rtl { groups.sort_by { a, b => std.Ord.cmp(lines[b[0]].x, lines[a[0]].x) } }
+    groups
+}
+
+priv fn copy_rtl(lines: Vec<ReadLine>) -> bool {
+    let balance: i64 = 0
+    for line in lines {
+        for c in line.text.chars() {
+            if c >= 0x590 && c <= 0x8ff { balance += 1; break }
+            if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { balance -= 1; break }
+        }
+    }
+    balance > 0
+}
+
+priv fn copy_grid(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>) -> Vec<i64> {
+    let anchors: Vec<i64> = []
+    for row in rows {
+        let cells: Vec<i64> = []
+        let right: i64 = -1
+        for i in row {
+            let line = lines[i]
+            if right < 0 || line.x - right >= line.h { cells.push(line.x) }
+            right = line.x + line.w
+        }
+        if cells.len() > anchors.len() && cells.len() <= 64 { anchors = move cells }
+    }
+    anchors
+}
+
+priv fn copy_shape(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, grid: Vec<i64>) -> str {
+    let program: u64 = 0
+    let short: u64 = 0
+    let aligned: u64 = 0
+    for row in rows {
+        let cells: u64 = 0
+        for i in row {
+            let line = lines[i]
+            let s = line.text
+            if code_line(s) || s.starts_with("$ ") || s.starts_with(">>> ") || s.contains(" = ") || s == "}" { program += 1 }
+            if line.words.len() <= 2 && !s.ends_with(".") { short += 1 }
+            if grid.any({ x => (line.x - x).abs() <= line.h }) { cells += 1 }
+        }
+        if cells >= 2 { aligned += 1 }
+    }
+    if program >= 2 && program * 4 >= rows.len() { return "code" }
+    if grid.len() > 1 && aligned >= 2 && aligned * 2 >= rows.len() && short * 2 >= lines.len() { return "table" }
+    "text"
+}
+
+priv fn copy_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn copy_number(s: str) -> str {
+    if !s.contains("O") && !s.contains("l") { return s.clone() }
+    let numeric = s.replace("O", "0").replace("l", "1")
+    let clean = numeric.replace("$", "").replace(",", "")
+    if number_run(clean).len() < 3 { return s.clone() }
+    for i in 0..s.len() {
+        if s.byte(i) != 'O' && s.byte(i) != 'l' { continue }
+        let inner = i > 0 && i + 1 < s.len() && copy_digit(s.byte(i - 1)) && copy_digit(s.byte(i + 1))
+        if !inner && !(s.starts_with("$") && s.contains(".")) { return s.clone() }
+    }
+    numeric
+}
+
+priv fn copy_symbols(s: str) -> str {
+    s.replace("→", "->").replace("›", ">").replace("‹", "<").replace("≥", ">=").replace("≤", "<=")
+        .replace("≠", "!=").replace("“", "\"").replace("”", "\"").replace("‘", "'").replace("’", "'")
+}
+
+priv fn copy_piece(line: ReadLine, index: u64, prefix: str, shape: str) -> CopyLine {
+    let uncertain: Vec<u64> = []
+    let words: Vec<str> = []
+    let source = line.text
+    let syntax = shape == "code" && !source.starts_with("$ ") && !source.contains("\"") && !source.contains("'") && !source.contains("\u{60}")
+    if !line.corrected {
+        for i in 0..line.words.len() {
+            let word = line.words[i]
+            let part = if syntax { copy_symbols(word.text) } else if shape == "code" { word.text.clone() } else { copy_number(word.text) }
+            if word.confidence < 0.8 || part != word.text { uncertain.push(i + 1) }
+            words.push(move part)
+        }
+    }
+    let s = if words.is_empty() { line.text.clone() } else { std.text.join(words, " ") }
+    if !line.corrected && syntax {
+        s = s.replace(". ", ".").replace(" )", ")").replace(" ,", ",")
+             .replace(" ;", ";").replace("= =", "==").replace("! =", "!=").replace("> =", ">=").replace("< =", "<=")
+    }
+    if !line.corrected && shape != "code" && (s.contains("@") || s.contains("://") || s.contains(": //")) {
+        s = s.replace(" @", "@").replace("@ ", "@").replace(" ://", "://").replace(": //", "://").replace(":// ", "://")
+        s = s.replace(" .", ".").replace(" /", "/").replace("/ ", "/")
+        let at = std.num.max(s.find("@") ?? 0, s.find("://") ?? 0)
+        if (s.find(". ") ?? s.len()) < at || !s[at..].contains(".") || s[at..].clone().split(".").len() == 2 {
+            s = s.replace(". ", ".")
+        }
+    }
+    CopyLine { line: index + 1, prefix: prefix.clone(), text: s, doubtful: uncertain }
+}
+
+priv fn copy_list(s: str) -> bool {
+    for marker in ["•", "◦", "▪", "- ", "* ", "– ", "☐", "☑"] {
+        if s.starts_with(marker) { return true }
+    }
+    let i: u64 = 0
+    while i < s.len() && copy_digit(s.byte(i)) { i += 1 }
+    i > 0 && i < s.len() && (s.byte(i) == '.' || s.byte(i) == ')') && (i + 1 == s.len() || s.byte(i + 1) == ' ')
+}
+
+priv fn copy_stop(s: str) -> bool {
+    s.ends_with(".") || s.ends_with("!") || s.ends_with("?") || s.ends_with("。") || s.ends_with("؟")
+}
+
+priv fn copy_address(a: str, b: str) -> bool {
+    let url = a.contains("://") || a.contains("@") || a.starts_with("www.")
+    if b.starts_with("@") || (a.ends_with("@") && !b.contains(" ") && b.contains(".")) { return true }
+    if !url || b.contains(" ") { return false }
+    for delimiter in ["/", "?", "&", "=", "-", "_", ".", "#"] {
+        if a.ends_with(delimiter) || b.starts_with(delimiter) { return true }
+    }
+    false
+}
+
+priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, mut pieces: Vec<CopyLine>) {
+    let rows = copy_rows(lines, indices, rtl)
+    let standalone = indices.len() > 1 && indices.all({ i => copy_stop(lines[i].text) })
+    let prior = ""
+    for r in 0..rows.len() {
+        let first = lines[rows[r][0]]
+        for c in 0..rows[r].len() {
+            let i = rows[r][c]
+            let line = lines[i]
+            let piece = copy_piece(line, i, "", "text")
+            let s = piece.text
+            if c > 0 { piece.prefix = if copy_address(prior, s) { "" } else { " " } }
+            else if r == 0 { if !pieces.is_empty() { piece.prefix = "\n\n" } }
+            else {
+                let prev = lines[rows[r - 1][0]]
+                let distance = midline(first) - midline(prev)
+                let tall = std.num.max(first.h, prev.h)
+                let label = (s.find(": ") ?? 100) < 24
+                let separated = distance * 10 > tall * 17
+                let hyphen = prior.ends_with("-") || prior.ends_with("‐") || prior.ends_with("­")
+                if separated { piece.prefix = "\n\n" }
+                else if copy_list(s) || label || standalone || prev.turn != 0 || first.turn != 0 { piece.prefix = "\n" }
+                else if copy_address(prior, s) { piece.prefix = "" }
+                else if hyphen && !s.is_empty() && s.byte(0) >= 'a' && s.byte(0) <= 'z' {
+                    piece.join_hyphen = !prev.corrected && !line.corrected && !prior.contains("://")
+                } else { piece.prefix = " " }
+            }
+            prior = s.clone()
+            pieces.push(move piece)
+        }
+    }
+}
+
+priv fn copy_table(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, grid: Vec<i64>, mut pieces: Vec<CopyLine>) {
+    for row in rows {
+        let column: u64 = 0
+        let prefix = if pieces.is_empty() { "" } else { "\n" }
+        for i in row {
+            let line = lines[i]
+            let pos = column
+            while pos + 1 < grid.len() && (line.x - grid[pos + 1]).abs() < (line.x - grid[pos]).abs() { pos += 1 }
+            if pos > column {
+                if prefix == " " { prefix = "" }
+                for _ in column..pos { prefix.push("\t") }
+            }
+            pieces.push(copy_piece(line, i, prefix, "table"))
+            column = pos
+            prefix = " "
+        }
+        let last = pieces.len() - 1
+        for _ in column + 1..grid.len() { pieces[last].text.push("\t") }
+    }
+}
+
+priv fn copy_code(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, mut pieces: Vec<CopyLine>) {
+    let widths: Vec<i64> = []
+    let base = lines[rows[0][0]].x
+    let steps: Vec<i64> = []
+    for i in 0..rows.len() {
+        let line = lines[rows[i][0]]
+        base = std.num.min(base, line.x)
+        if i > 0 { steps.push(midline(line) - midline(lines[rows[i - 1][0]])) }
+        let count: i64 = 0
+        for _ in line.text.chars() { count += 1 }
+        if count >= 6 { widths.push(line.w * 100 / count) }
+    }
+    widths.sort()
+    steps.sort()
+    let cell = std.num.max<i64>(100, widths.get(widths.len() / 2) ?? lines[rows[0][0]].h * 55)
+    let step = steps.get(steps.len() / 2) ?? 0
+    for r in 0..rows.len() {
+        let prefix = if r == 0 { "" } else { "\n" }
+        if r > 0 {
+            let line = lines[rows[r][0]]
+            let prev = lines[rows[r - 1][0]]
+            let gap = midline(line) - midline(prev)
+            if gap * 2 > step * 3 && (prev.x - line.x < cell / 100 || gap * 2 > step * 5) { prefix.push("\n") }
+        }
+        let right = base
+        for c in 0..rows[r].len() {
+            let i = rows[r][c]
+            let line = lines[i]
+            let spaces = std.num.clamp(((line.x - right) * 100 + cell / 2) / cell, if c > 0 { 1 } else { 0 }, 128)
+            for _ in 0..spaces.to_u64() { prefix.push(" ") }
+            pieces.push(copy_piece(line, i, prefix, "code"))
+            right = line.x + line.w
+            prefix = ""
+        }
+    }
+}
+
+pub fn word_copy(raw: str, shape: str, selected: Vec<u64> = []) -> WordCopy fails { std.json.Bad } {
+    let page = std.json.decode<Reading>(raw)?
+    let indices: Vec<u64> = []
+    for i in 0..page.lines.len() {
+        let line = page.lines[i]
+        if line.x < 0 || line.y < 0 || line.h < 0 || line.w < 0 || line.x > 134217728 || line.y > 134217728 ||
+            line.w > 134217728 || line.h > 134217728 { fail std.json.Bad { at: 0, field: .Some("lines"), expected: "picture coordinates", found: .Number } }
+        indices.push(i)
+    }
+    let rows = copy_rows(page.lines, indices)
+    let grid = copy_grid(page.lines, rows)
+    let suggested = copy_shape(page.lines, rows, grid)
+    let chosen = if shape == "auto" { suggested.clone() } else { shape.clone() }
+    let pieces: Vec<CopyLine> = []
+    if !rows.is_empty() {
+        if chosen == "code" { copy_code(page.lines, rows, mut pieces) }
+        else if chosen == "table" { copy_table(page.lines, rows, grid, mut pieces) }
+        else {
+            let rtl = copy_rtl(page.lines)
+            for group in copy_columns(page.lines, indices, rtl) { copy_prose(page.lines, group, rtl, mut pieces) }
+        }
+    }
+    let picks: Set<u64> = Set.new()
+    for row in selected { let _ = picks.insert(row) }
+    let out = ""
+    let adjacent = false
+    for piece in pieces {
+        if !selected.is_empty() && !picks.contains(piece.line) { adjacent = false; continue }
+        if adjacent {
+            if piece.join_hyphen && !out.is_empty() { out = out[..out.floor_char_boundary(out.len() - 1)].clone() }
+            out.push(piece.prefix)
+        } else {
+            if !out.is_empty() { out.push("\n") }
+            if chosen == "code" { out.push(piece.prefix.replace("\n", "")) }
+            if selected.is_empty() && chosen == "table" { out.push(piece.prefix) }
+        }
+        out.push(piece.text)
+        adjacent = true
+    }
+    WordCopy { shape: chosen, suggested, lines: pieces, text: out }
+}

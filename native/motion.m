@@ -411,7 +411,7 @@ static SHFrame SelectionScene(NSRect bounds, NSImage *image, NSString *moment, B
       DrawFlipped(c,NSHeight(bounds),^{
         CGContextSetAlpha(c,Tween(SHFreeze,SHRest,t,reduced).opacity);
         CGContextBeginTransparencyLayer(c,NULL);
-        draw(selection,cursor,t >= .15 && t < .35);
+        draw(selection,cursor,t >= .15);
         CGContextEndTransparencyLayer(c);
       });
     } else if (t-.45 < (reduced ? Develop : Snap+Drop)) {

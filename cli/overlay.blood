@@ -32,6 +32,13 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--shift" => flags.push(",\"shift\":true"),
             "--control" => flags.push(",\"control\":true"),
             "--option" => flags.push(",\"option\":true"),
+            "--command" if action == "up" || action == "drag" || action == "click" => flags.push(",\"command\":true"),
+            "--after-select" if action == "open" => {
+                i += 1
+                let mode = args.get(i) ?? ""
+                if mode != "capture" && mode != "adjust" && mode != "setting" { return usage("Use --after-select capture, adjust or setting.") }
+                flags.push(",\"after_select\":${shatter.quote(mode)}")
+            }
             "--front" if action == "open" => flags.push(",\"front\":true"),
             "--replace" if action == "type" => flags.push(",\"replace\":true"),
             "--windows" if action == "open" => {

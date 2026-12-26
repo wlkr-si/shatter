@@ -14,6 +14,7 @@ priv struct PickState {
     selection_scale: i64 = 1
     displays: Vec<PickDisplay> = []
     purpose: str = ""
+    after_select: str = ""
     front: bool = false
     snap: shatter.PickBox = shatter.PickBox {}
 }
@@ -35,7 +36,16 @@ priv fn start_pick(request: str) -> str needs { World } {
     if !purposes.contains(purpose) {
         return shatter.refuse("usage", "Choose a capture, recording, text or scrolling selection.")
     }
-    let input = shatter.put(request, "last", last)
+    let mode = shatter.field(request, "after_select")
+    let after_select = if mode.is_null() || purpose == "scroll" { "" } else {
+        match mode.as_str() ?? "" {
+            "setting" => setting_value("after_select").as_str() ?? "capture",
+            "capture" => "capture",
+            "adjust" => "adjust",
+            _ => return shatter.refuse("usage", "Choose capture, adjust or setting for after_select."),
+        }
+    }
+    let input = shatter.put_text(shatter.put(request, "last", last), "after_select", after_select)
     let file = shatter.field(input, "path")
     if !file.is_null() {
         if purpose == "record" || purpose == "scroll" { return shatter.refuse("usage", "Choose a live area for this action.") }
@@ -61,7 +71,7 @@ priv fn start_pick(request: str) -> str needs { World } {
     args = shatter.put(args, "display_generation", std.json.encode(shatter.field(state, "display_generation")))
     args = shatter.put(args, "last", last)
     args = shatter.put(args, "purpose", shatter.quote(purpose))
-    shatter.native.call("overlay.freeze", args)
+    shatter.native.call("overlay.freeze", shatter.put_text(args, "after_select", after_select))
 }
 
 @derive(std.Json)
@@ -132,9 +142,9 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str) -> st
     }
     if state.purpose != "text" { return finish_areas(state, token, exit, request) }
     let file = "${home()}/run/outbox/transfer-pick-${state.session}.png"
-    let result = shatter.native.call("overlay.act", shatter.put(token, "confirm", shatter.quote(file)))
-    if !shatter.flag(result, "confirmed") { return result }
     defer { std.sys.Fs.remove(file) ?? () }
+    let result = shatter.native.call("overlay.act", shatter.put(shatter.put(token, "confirm", shatter.quote(file)), "rect", rect))
+    if !shatter.flag(result, "confirmed") { return result }
     let page = read_text("{\"path\":${shatter.quote(file)}}")
     let text = shatter.text(page, "text")
     if state.front && !text.is_empty() {
@@ -268,7 +278,7 @@ priv fn change_size(mut s: shatter.Selection, key: str, request: str, mut saved:
 priv fn act_pick(request: str) -> str needs { World } {
     let action = shatter.text(request, "action")
     let mods = try { std.json.decode<shatter.PickModifiers>(request)? } catch {
-        std.json.Bad { .. } => return shatter.refuse("usage", "Use true or false for shift, control and option.")
+        std.json.Bad { .. } => return shatter.refuse("usage", "Use true or false for shift, control, option and command.")
     }
     let pointing = action == "move" || action == "down" || action == "up" || action == "pick"
     if pointing {
@@ -329,8 +339,16 @@ priv fn act_pick(request: str) -> str needs { World } {
         if state.selection.mode == "picker" && !state.selection.bounds.contains(x,y) {
             return shatter.refuse("usage", "Choose a point inside the picture.")
         }
-        state.selection.pointer(action, x, y, state.snap, mods)
+        if state.selection.pointer(action, x, y, state.snap, mods, state.after_select) {
+            let reply = finish_pick(state, token, "return", request)
+            if !shatter.text(reply, "error").is_empty() {
+                let _ = shatter.native.call("overlay.close", token)
+            }
+            return reply
+        }
         copy = state.selection.mode == "picker" && (action == "pick" || action == "up" && state.front)
+    } else if action == "key" && key == "tab" && state.selection.release_gesture(state.after_select) {
+        state.selection.release_tab = !state.selection.release_tab
     } else if state.selection.mode == "picker" && action == "key" && (key == "copy" || key == "return" || key == "enter") {
         copy = true
         close = key != "copy"

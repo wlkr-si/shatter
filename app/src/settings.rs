@@ -36,6 +36,7 @@ fn title(key: &str) -> String {
         "hotkey_text" => return "Read text shortcut".into(),
         "keep_days" => return "Keep captures for".into(),
         "keep_bytes" => return "Keep up to".into(),
+        "after_select" => return "When I let go".into(),
         "toast" => return "Preview after capture".into(),
         "sound" => return "Sound effects".into(),
         "sound_volume" => return "Sound volume (%)".into(),
@@ -223,11 +224,18 @@ fn group(key: &str) -> &'static str {
 }
 fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     let profile = i == s.settings.fields.len();
-    let key = if profile { "default_uploader" } else { "default_workflow" };
-    let shown = if active.is_empty() { if profile { "None" } else { "Use settings below" } } else { active };
+    let key = if profile { "default_uploader" } else { s.settings.fields[i].key.as_str() };
+    let release = [("capture", "Take the picture"), ("adjust", "Let me adjust it")];
+    let shown = match key {
+        "after_select" => release.iter().find(|(value, _)| *value == active).map_or("Take the picture", |(_, title)| *title),
+        "default_uploader" if active.is_empty() => "None",
+        _ if active.is_empty() => "Use settings below",
+        _ => active,
+    };
+    let label = if key == "after_select" { format!("When I let go, {shown}") } else { shown.to_owned() };
     let open = s.settings.choices == Some(i);
     let mut choices = col().gap(4.).w(w).child(
-        control(k, &format!("setting-{key}"), shown, move |s, _| s.settings.choices = if open { None } else { Some(i) })
+        control(k, &format!("setting-{key}"), &label, move |s, _| s.settings.choices = if open { None } else { Some(i) })
             .w_full()
             .px(9.)
             .gap(6.)
@@ -239,17 +247,21 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     if !open {
         return choices;
     }
-    let names = if profile {
-        s.settings.profiles.iter().filter_map(Value::as_str).collect::<Vec<_>>()
-    } else {
-        std::iter::once("").chain(s.settings.workflows.iter().map(|v| field(v, "name"))).collect()
+    let names = match key {
+        "after_select" => release.to_vec(),
+        "default_uploader" => s.settings.profiles.iter().filter_map(Value::as_str).map(|name| (name, name)).collect(),
+        _ => std::iter::once(("", "Use settings below"))
+            .chain(s.settings.workflows.iter().map(|v| {
+                let name = field(v, "name");
+                (name, name)
+            }))
+            .collect(),
     };
     if names.is_empty() {
         return choices.child(button(k, "manage-uploaders", "Add uploader…", false, |s, _| s.go("Uploaders")));
     }
-    for name in names {
+    for (name, title) in names {
         let value = name.to_owned();
-        let title = if name.is_empty() { "Use settings below" } else { name };
         choices = choices.child(
             control(k, &format!("choose-{key}-{name}"), title, move |s, tx| {
                 s.settings.choices = None;
@@ -367,7 +379,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         }
     } else if matches!(item.key.as_str(), "keep_days" | "keep_bytes") {
         tail = tail.child(retention(s, k, i, item, w))
-    } else if item.key == "default_workflow" {
+    } else if matches!(item.key.as_str(), "default_workflow" | "after_select") {
         tail = tail.child(menu(s, k, i, &display(&item.value), w))
     } else if item.key.contains("folder") && s.settings.folder != Some(i) {
         let path = display(&item.value);

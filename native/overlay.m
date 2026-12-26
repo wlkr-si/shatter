@@ -38,6 +38,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSArray *displays;
 @property NSString *token;
 @property NSString *purpose;
+@property NSString *afterSelect;
 @property NSUInteger revision;
 @property NSTimeInterval eventTime;
 @property double drawMS;
@@ -128,7 +129,7 @@ static NSUInteger displayGeneration;
   NSPoint pixel = [self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
   NSMutableDictionary *reply = [@{@"open":@YES, @"front":(_panels.count ? @YES : @NO), @"selection":_selection,
     @"rect":_selection[@"rect"] ?: @{}, @"color":[self colorAt:pixel], @"scale":@(_scale),
-    @"session":_token, @"revision":@(_revision), @"purpose":_purpose} mutableCopy];
+    @"session":_token, @"revision":@(_revision), @"purpose":_purpose, @"after_select":_afterSelect} mutableCopy];
   if (_drawMS > 0) reply[@"draw_ms"] = @(_drawMS);
   reply[@"selection_scale"] = @((NSInteger)MAX(1,[self scaleFor:_extent]));
   if (_displays) reply[@"displays"] = _displays;
@@ -202,7 +203,9 @@ static void Frame(NSRect r, CGFloat width, NSColor *color) {
 
 static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   NSDictionary *s = f.selection;
-  if (!f || (f.purpose.length && ![f.purpose isEqual:@"region"]) || [s[@"dragging"] boolValue]) return @[];
+  if (!f || [s[@"dragging"] boolValue]) return @[];
+  BOOL actionOnly = f.purpose.length && ![f.purpose isEqual:@"region"];
+  if (actionOnly && (!f.afterSelect.length || ![s[@"fixed"] boolValue])) return @[];
   BOOL picking = [s[@"mode"] isEqual:@"picker"], measuring = [s[@"mode"] isEqual:@"ruler"];
   BOOL dock = picking || measuring || ![s[@"fixed"] boolValue];
   NSRect r = NSIntersectionRect(Box(s[@"rect"]),screen);
@@ -241,6 +244,10 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     @[@"hex",@"HEX",@"",@"1"], @[@"rgb",@"RGB",@"",@"2"],
     @[@"hsl",@"HSL",@"",@"3"], @[@"oklch",@"OKLCH",@"",@"4"],
     @[@"copy",@"Copy colour",@"doc.on.doc",@"⌘C"]]];
+  if (actionOnly) {
+    tools = [f.purpose isEqual:@"record"] ? @[@[@"return",@"Start recording",@"record.circle",@"↩"]] :
+      @[@[@"return",@"Copy text",@"doc.on.doc",@"↩"]];
+  }
   CGFloat cell = picking ? 44 : 29, row = 29;
   NSInteger cols = MAX(1,MIN((NSInteger)tools.count,(NSInteger)floor((screen.size.width-16)/cell)));
   NSInteger rows = (tools.count + cols-1)/cols;
@@ -776,7 +783,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 }
 - (void)pointer:(NSEvent *)e action:(NSString *)action {
   if (!_frameSource) return;
-  NSPoint p = [self.window convertPointToScreen:e.locationInWindow];
+  NSPoint p = e.type == NSEventTypeFlagsChanged ? NSEvent.mouseLocation : [self.window convertPointToScreen:e.locationInWindow];
   p = NSMakePoint(floor(p.x),floor(NSMaxY(NSScreen.screens.firstObject.frame)-p.y));
   if (e.type == NSEventTypeMouseMoved && NSPointInRect(p,BarBounds(Buttons(_frameSource,_desktop)))) {
     _frameSource.barPointer = [NSValue valueWithPoint:p];
@@ -802,7 +809,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSDictionary *input = @{@"session":_frameSource.token, @"action":action, @"x":@(p.x), @"y":@(p.y),
     @"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0),
     @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0),
-    @"control":@((e.modifierFlags & NSEventModifierFlagControl) != 0)};
+    @"control":@((e.modifierFlags & NSEventModifierFlagControl) != 0),
+    @"command":@((e.modifierFlags & NSEventModifierFlagCommand) != 0)};
   if ([action isEqual:@"move"]) {
     _pendingMove = input;
     if (!_pacer) {
@@ -821,6 +829,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 - (void)mouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (void)mouseDown:(NSEvent *)e { [self pointer:e action:@"down"]; }
 - (void)mouseUp:(NSEvent *)e { [self pointer:e action:@"up"]; }
+- (void)rightMouseUp:(NSEvent *)e {
+  if (_frameSource.afterSelect.length) [self sendKey:@"return" shift:NO];
+}
 - (void)flagsChanged:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
   if (!_textEditor && (e.modifierFlags & NSEventModifierFlagCommand) && [@[@"s",@"c",@"z"] containsObject:e.charactersIgnoringModifiers.lowercaseString]) {
@@ -832,9 +843,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 - (void)keyDown:(NSEvent *)e {
   if (!_frameSource) return;
   NSString *key = @{@53:@"escape",@36:@"return",@76:@"return",@123:@"left",@124:@"right",
-                    @125:@"down",@126:@"up",@51:@"backspace"}[@(e.keyCode)];
+                    @125:@"down",@126:@"up",@51:@"backspace",@48:@"tab"}[@(e.keyCode)];
   BOOL command = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
-  if (e.isARepeat && (!key || [key isEqual:@"return"])) return;
+  if (e.isARepeat && (!key || [@[@"return",@"tab"] containsObject:key])) return;
   if (!key) {
     key = e.keyCode == 49 ? @"space" : e.charactersIgnoringModifiers.lowercaseString;
     if (command) key = [@"cmd+" stringByAppendingString:key ?: @""];
@@ -981,6 +992,7 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, NSError **e
   f.source = path;
   f.token = NSUUID.UUID.UUIDString;
   f.purpose = [input[@"purpose"] isKindOfClass:NSString.class] ? input[@"purpose"] : @"";
+  f.afterSelect = [input[@"after_select"] isKindOfClass:NSString.class] ? input[@"after_select"] : @"";
   f.pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
     samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:4*w bitsPerPixel:32];
   CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -1113,16 +1125,17 @@ static NSDictionary *Confirm(NSArray *groups, NSError **error) {
   }
   NSMutableArray *pictures = [NSMutableArray array];
   for (NSDictionary *group in groups) {
+    NSError *failure = nil;
+    NSDictionary *picture;
     @autoreleasepool {
-      NSError *failure = nil;
-      NSDictionary *picture = PickPicture(group[@"out"],group,NULL,&failure);
-      if (!picture) {
-        for (NSDictionary *written in pictures) [NSFileManager.defaultManager removeItemAtPath:written[@"path"] error:nil];
-        *error = failure;
-        return nil;
-      }
-      [pictures addObject:picture];
+      picture = PickPicture(group[@"out"],group,NULL,&failure);
     }
+    if (!picture) {
+      for (NSDictionary *written in pictures) [NSFileManager.defaultManager removeItemAtPath:written[@"path"] error:nil];
+      *error = failure;
+      return nil;
+    }
+    [pictures addObject:picture];
   }
   NSMutableDictionary *reply = [End(YES) mutableCopy];
   if (pictures.count == 1) [reply addEntriesFromDictionary:pictures.firstObject];
@@ -1205,7 +1218,7 @@ void ShatterOpenOverlay(void) {
   ShatterRegisterMain(@"overlay.act", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!Current(input,error)) return nil;
     if (input[@"groups"]) return Confirm(input[@"groups"],error);
-    if (input[@"confirm"]) return Confirm(@[@{@"out":input[@"confirm"],@"rect":frozen.selection[@"rect"]}],error);
+    if (input[@"confirm"]) return Confirm(@[@{@"out":input[@"confirm"],@"rect":input[@"rect"] ?: frozen.selection[@"rect"]}],error);
     NSDictionary *model = [input[@"selection"] isKindOfClass:NSDictionary.class] ? input[@"selection"] : nil;
     NSRect r = Box(model[@"rect"]);
     if (!Coordinate(model[@"x"]) || !Coordinate(model[@"y"]) || !NSEqualRects(frozen.bounds,Box(model[@"bounds"])) ||

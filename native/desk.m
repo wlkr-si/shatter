@@ -43,7 +43,7 @@ static OSStatus HotKey(EventHandlerCallRef next, EventRef event, void *context) 
   if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key) != noErr ||
       key.signature != 'Shtr' || !actions[@(key.id)]) return eventNotHandledErr;
   InterruptToast();
-  ShatterEmit(@"key",@{@"name":actions[@(key.id)],@"front":@YES});
+  ShatterEmit(@"key",@{@"name":actions[@(key.id)],@"front":@YES,@"after_select":@"setting"});
   return noErr;
 }
 
@@ -129,7 +129,7 @@ static BOOL SaveDeskPicture(NSString *path, NSSize size, void (^draw)(void), NSE
 @end
 @implementation SHMenuTarget
 - (void)choose:(NSMenuItem *)sender {
-  ShatterEmit(@"tray",@{@"name":sender.representedObject,@"front":@YES});
+  ShatterEmit(@"tray",@{@"name":sender.representedObject,@"front":@YES,@"after_select":@"setting"});
 }
 @end
 

@@ -101,7 +101,7 @@ fn take(handle: &AppHandle<Window>, kind: &str, front: bool) -> Reply<()> {
         ask(json!({"ask":"capture","kind":kind}))?;
         return Ok(());
     }
-    ask(json!({"ask":"overlay.open","purpose":kind,"front":front}))?;
+    ask(json!({"ask":"overlay.open","purpose":kind,"front":front,"after_select":"setting"}))?;
     if !front {
         return Ok(());
     }

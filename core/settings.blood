@@ -19,6 +19,7 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_last", "string", .Str { value: "" }, "Capture the previous selection"),
         setting("hotkey_record", "string", .Str { value: "" }, "Record an area"),
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
+        setting("after_select", "string", .Str { value: "capture" }, "Choose capture or adjust when a selection is released"),
         setting("toast", "boolean", .Bool { value: true }, "Show a draggable preview after capture"),
         setting("sound", "boolean", .Bool { value: false }, "Play capture, copy, share and refusal sounds"),
         setting("sound_volume", "integer", std.json.Value.from_u64(45), "Sound volume from 0 to 100"),
@@ -44,6 +45,10 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         _ => false,
     }
     if !valid { return "Give ${def.key} a ${def.kind} value." }
+    if def.key == "after_select" {
+        let mode = value.as_str() ?? ""
+        if mode != "capture" && mode != "adjust" { return "Choose capture or adjust for after_select." }
+    }
     if def.key == "sound_volume" && (value.as_u64() ?? 101) > 100 { return "Choose sound_volume from 0 to 100." }
     if def.key == "keep_days" && (value.as_u64() ?? 36501) > 36500 { return "Choose keep_days from 0 to 36500." }
     if def.key == "keep_bytes" && value.as_u64().is_none() { return "Choose zero or a positive byte limit." }

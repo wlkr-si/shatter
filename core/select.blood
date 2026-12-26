@@ -13,6 +13,7 @@ pub struct PickModifiers {
     pub shift: bool = false
     pub control: bool = false
     pub option: bool = false
+    pub command: bool = false
 }
 
 @derive(std.Json)
@@ -217,6 +218,9 @@ pub struct Selection {
     pub edge_y: i64 = 0
     pub start: PickBox = PickBox {}
     pub ratio: PickBox = PickBox {}
+    pub release_snap: PickBox = PickBox {}
+    pub release_dragged: bool = false
+    pub release_tab: bool = false
 }
 
 pub fn PickBox.valid(b: PickBox) -> bool { b.w > 0 && b.h > 0 }
@@ -287,7 +291,12 @@ priv fn reshape(s: Selection, square: bool, lock: bool) -> PickBox {
     slide(PickBox { x, y, w, h }, 0, 0, b)
 }
 
-pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: PickBox, mods: PickModifiers) {
+pub fn Selection.release_gesture(s: Selection, after_select: str) -> bool {
+    !after_select.is_empty() && s.dragging && s.mode == "capture" && s.tool == "select" &&
+        s.shape == "rectangle" && s.areas.is_empty() && !s.size.valid() && !s.start.valid()
+}
+
+pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: PickBox, mods: PickModifiers, after_select: str) -> bool {
     let b = s.bounds
     let prev_x = s.x
     let prev_y = s.y
@@ -296,7 +305,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
     if s.mode == "picker" {
         s.x = std.num.min(s.x, b.x + b.w - 1)
         s.y = std.num.min(s.y, b.y + b.h - 1)
-        return
+        return false
     }
     if s.mode == "ruler" {
         if action == "down" {
@@ -308,7 +317,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
             s.ruler.y2 = s.y
             if action == "up" { s.dragging = false }
         }
-        return
+        return false
     }
     if s.tool != "select" {
         let r = s.rect
@@ -325,11 +334,11 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
                 if s.tool != "text" { s.commit_stroke() }
             }
         }
-        return
+        return false
     }
     if s.shape == "freehand" && !s.moving && (!s.fixed || action == "down" && !s.rect.contains(s.x,s.y)) {
         s.trace(action)
-        return
+        return false
     }
     if action == "down" {
         if s.size.valid() || s.shape == "freehand" {
@@ -339,16 +348,30 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
             s.dragging = true
             s.moving = true
             s.fixed = true
-            return
+            return false
         }
         begin_pick(mut s, snap)
-        return
+        if s.release_gesture(after_select) {
+            s.release_snap = snap
+            s.release_dragged = false
+            s.release_tab = false
+        }
+        return false
     }
     if !s.dragging {
         if !s.fixed { s.rect = snap }
-        return
+        return false
     }
-    if s.moving || (s.space && s.fixed) {
+    let release = s.release_gesture(after_select)
+    if release && !s.release_dragged {
+        let dx = span(s.x, s.anchor_x)
+        let dy = span(s.y, s.anchor_y)
+        s.release_dragged = dx >= 4 || dy >= 4 || dx * dx + dy * dy >= 16
+    }
+    if release && !s.release_dragged {
+        if action != "up" { return false }
+        s.rect = s.release_snap
+    } else if s.moving || (s.space && s.fixed) {
         let old = s.rect
         s.rect = slide(old, s.x - prev_x, s.y - prev_y, b)
         s.shift_outline(old)
@@ -356,7 +379,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         s.anchor_y += s.rect.y - old.y
         s.start.x += s.rect.x - old.x
         s.start.y += s.rect.y - old.y
-    } else if s.x != prev_x || s.y != prev_y {
+    } else if s.x != prev_x || s.y != prev_y || release && !s.fixed {
         s.rect = reshape(s, mods.shift, mods.control)
         s.fixed = true
     }
@@ -364,7 +387,10 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         s.dragging = false
         s.moving = false
         s.fixed = s.rect.valid()
+        let capture = (after_select == "capture") != s.release_tab
+        return release && s.fixed && capture != mods.command
     }
+    false
 }
 
 pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {

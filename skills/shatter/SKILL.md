@@ -58,6 +58,8 @@ Use `sound render shutter cue.wav` to measure a cue silently. Names are `shutter
 
 Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and `overlay drag 40 60 220 150`. Use `overlay tool text`, `overlay click 80 90` and `overlay type "Check this"` for a label. Return commits an active label. Shift+Return adds a line, and Escape closes the overlay. Use `overlay undo` or `overlay shot FILE` before pressing Return with no active label to keep the original and editable marks. Use `overlay press copy --pasteboard NAME` for a private copy instead.
 
+Add `--after-select capture` to `overlay open` to capture a rectangle or highlighted target on release. Use `adjust` to leave the selection open or `setting` to use the saved preference. During a drag, `overlay key tab` switches the release action. Add `--command` to `overlay up`, `drag` or `click` to invert it at release.
+
 Use `overlay mode ruler` then drag for size, distance and angle in points and pixels. Use `overlay mode picker`, `overlay format oklch` and `overlay pick 40 40 --pasteboard NAME` to copy a frozen pixel. Move without copying with `overlay move X Y`. Read `overlay state` or `overlay shot FILE` and switch back with `overlay mode capture`.
 
 Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down, moves and up. Use `overlay area add` before selecting another area. Choose `overlay combine separate` for individual captures or `joined` for one with transparent gaps. Use `overlay size 320 200` to fix a size, `overlay size save` to remember it and `overlay size saved` to restore it.

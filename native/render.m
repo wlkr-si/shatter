@@ -299,10 +299,10 @@ static CGImageRef Decode(NSString *path, NSError **error) {
 }
 
 static void Pixels(uint8_t *data, size_t w, size_t h, size_t block) {
-  for (size_t y = 0; y < h; y += block) {
-    size_t bottom = MIN(h, y + block);
-    for (size_t x = 0; x < w; x += block) {
-      size_t right = MIN(w, x + block);
+  for (size_t y = 0, bottom; y < h; y = bottom) {
+    bottom = h - y <= block + 1 ? h : y + block;
+    for (size_t x = 0, right; x < w; x = right) {
+      right = w - x <= block + 1 ? w : x + block;
       uint64_t sums[4] = {0};
       for (size_t j = y; j < bottom; j++) {
         for (size_t i = x; i < right; i++) {
@@ -383,7 +383,11 @@ static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
   }
   image = CGBitmapContextCreateImage(patch);
   CGContextRelease(patch);
-  if (!lens && Number(m, @"opacity", 1) == 1) CGContextSetBlendMode(c, kCGBlendModeCopy);
+  if ([kind isEqual:@"pixelate"]) {
+    CGContextSetAlpha(c, 1);
+    CGContextSetShouldAntialias(c, false);
+    CGContextSetBlendMode(c, kCGBlendModeCopy);
+  } else if (!lens && Number(m, @"opacity", 1) == 1) CGContextSetBlendMode(c, kCGBlendModeCopy);
   Draw(c, image, r);
   CGImageRelease(image);
   return YES;

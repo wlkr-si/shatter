@@ -151,8 +151,8 @@ priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, ste
         if factor > 0 { m.insert("size", std.json.Value.from_u64(unit * factor)) }
     }
     if kind == "step" && !m.contains("n") { m.insert("n", std.json.Value.from_u64(step)) }
+    if kind == "redact" || kind == "pixelate" { m.insert("opacity", std.json.Value.from_u64(1)) }
     if kind == "redact" {
-        m.insert("opacity", std.json.Value.from_u64(1))
         let color = mark_text(m, "color")
         if color.len() == 9 { m.insert("color", .Str { value: color[0..7].clone() }) }
     }

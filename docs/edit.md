@@ -22,7 +22,7 @@ With a capture ID, `effects preview` and `effects apply` append the requested ef
 
 Use `effects add ID --preset NAME` to append a saved sequence in one undoable edit. Inline JSON works with `--effects`. When an effect reads an image through `path`, Shatter copies it into the capture for saved edits and into its effects folder for presets. Previews can use the original asset. Workflows can append effects with a step such as `{"ask":"effect.add","preset":"Finish"}` before saving or sharing.
 
-Sizes left out are chosen from the picture: `unit = max(2, round(min(w, h) / 200))`, line width `unit`, text size `7 * unit`. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels.
+Sizes left out are chosen from the picture: `unit = max(2, round(min(w, h) / 200))`, line width `unit`, text size `7 * unit`. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels. A single remaining row or column joins the preceding block. Redact and pixelate replace the covered pixels at full strength regardless of mark opacity. Pixelation retains block averages. Use redact for secrets.
 
 Every mark has `id` and `kind`, and may have `color` (`#RRGGBB` or `#RRGGBBAA`, default `#FF3B30`), `opacity` 0 to 1, `rotate` degrees, `shadow` true or false (default true for arrow, line, shapes, text and step), `locked` and `hidden`.
 

@@ -354,7 +354,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   AVAssetWriterInput *video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
   NSDictionary *attrs = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
       (id)kCVPixelBufferWidthKey:@(size.width),(id)kCVPixelBufferHeightKey:@(size.height),(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
-  AVAssetWriterInputPixelBufferAdaptor *pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:video sourcePixelBufferAttributes:attrs];
+  AVAssetWriterInputPixelBufferAdaptor *pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:video sourcePixelBufferAttributes:nil];
   if (![writer canAddInput:video]) return ShatterFail(error, @"refused", @"Choose a smaller output width.");
   [writer addInput:video];
   AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
@@ -382,7 +382,10 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   NSUInteger index = 0, count = 0;
   double last = -1;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
+  CVPixelBufferPoolRef pool = NULL;
   @try {
+    if (CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &pool) != kCVReturnSuccess)
+      return ShatterFail(error, @"failed", @"Cannot allocate video frames. Try a smaller movie.");
     while (!ended || !silent) @autoreleasepool {
       if (until.timeIntervalSinceNow < 0) return ShatterFail(error, @"timeout", @"Try a shorter movie.");
       if (writer.status != AVAssetWriterStatusWriting) { *error = writer.error; return nil; }
@@ -418,7 +421,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
           if (at >= duration || at-last < .95/fps) continue;
           CVPixelBufferRef pixel = NULL;
           CIImage *image = [film frame:CMSampleBufferGetImageBuffer(sample) time:t];
-          if (!image || CVPixelBufferPoolCreatePixelBuffer(NULL,pixels.pixelBufferPool,&pixel) != kCVReturnSuccess)
+          if (!image || CVPixelBufferPoolCreatePixelBuffer(NULL,pool,&pixel) != kCVReturnSuccess)
             return ShatterFail(error, @"failed", @"Cannot draw this frame. Try a smaller movie.");
           BOOL ok;
           @try {
@@ -443,6 +446,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
     if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
     if (audioReader.status == AVAssetReaderStatusReading) [audioReader cancelReading];
+    if (pool) CVPixelBufferPoolRelease(pool);
   }
   NSNumber *bytes = nil;
   if (![out getResourceValue:&bytes forKey:NSURLFileSizeKey error:error]) return nil;

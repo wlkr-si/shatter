@@ -173,7 +173,10 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
     } else {
         shatter.native.call("overlay.act", shatter.put(token, "groups", std.json.encode(groups)))
     }
-    if !shatter.flag(result, "confirmed") { return result }
+    if !shatter.flag(result, "confirmed") {
+        if (state.options.get("overlay_restrict_pointer") ?? .Null).as_bool() ?? false { let _ = close_pick(token) }
+        return result
+    }
     defer { clear_pick_assets(state.session) }
     std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", std.json.encode(bounds)) ?? ()
     let parts = shatter.field(result, "pictures")
@@ -210,7 +213,10 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str) -> st
     let file = "${home()}/run/outbox/transfer-pick-${state.session}.png"
     defer { std.sys.Fs.remove(file) ?? () }
     let result = shatter.native.call("overlay.act", shatter.put(shatter.put(token, "confirm", shatter.quote(file)), "rect", rect))
-    if !shatter.flag(result, "confirmed") { return result }
+    if !shatter.flag(result, "confirmed") {
+        if (state.options.get("overlay_restrict_pointer") ?? .Null).as_bool() ?? false { let _ = close_pick(token) }
+        return result
+    }
     let page = read_text("{\"path\":${shatter.quote(file)}}")
     let text = shatter.text(page, "text")
     if state.front && !text.is_empty() {
@@ -420,15 +426,17 @@ priv fn act_pick(request: str) -> str needs { World } {
     }
     if marking && action == "key" && state.selection.mode == "capture" && !state.selection.dragging && !state.selection.draft.label() {
         let number = if raw.len() == 1 { std.num.parse_u64(raw) ?? 0 } else { 0 }
-        if raw == "space" || raw == "~" || raw == "tilde" || number > 0 {
+        if raw == "space" || raw == "~" || raw == "tilde" || number > 0 && !mods.shift {
             if !state.selection.areas.is_empty() { return shatter.refuse("busy", "Finish the joined areas first.") }
             let rect = state.selection.bounds
             if number > 0 {
                 if number > state.displays.len() { return shatter.refuse("not-found", "Choose a connected display number.") }
                 rect = state.displays[number - 1].rect
             } else if raw != "space" {
+                let x = shatter.field(current,"pointer_x").as_i64() ?? state.selection.x
+                let y = shatter.field(current,"pointer_y").as_i64() ?? state.selection.y
                 rect = for display in state.displays {
-                    if display.rect.contains(state.selection.x, state.selection.y) { break display.rect }
+                    if display.rect.contains(x,y) { break display.rect }
                 } else { return shatter.refuse("not-found", "Point at a display first.") }
             }
             state.selection.fixed = true

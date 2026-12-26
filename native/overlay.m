@@ -39,8 +39,11 @@ static NSRect DesktopRect(NSRect r) {
 @property NSDictionary *options;
 @property NSRect restriction;
 @property double nextDraw;
-@property BOOL drawQueued;
+@property NSTimer *drawTimer;
+@property BOOL moveQueued;
+@property NSDictionary *pendingMove;
 - (void)redraw;
+- (void)flushPointer;
 - (NSPoint)limited:(NSPoint)p;
 @property NSString *token;
 @property NSString *purpose;
@@ -71,21 +74,28 @@ static NSUInteger displayGeneration;
 @implementation SHFrozen
 
 - (void)redraw {
-  if (!_panels.count || _drawQueued) return;
+  if (!_panels.count || _drawTimer) return;
   NSInteger fps = [_options[@"overlay_fps"] integerValue];
   double now = NSProcessInfo.processInfo.systemUptime;
   if (fps && _nextDraw > now) {
-    _drawQueued = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((_nextDraw-now)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-      ShatterCallback(^{
-        self.drawQueued = NO;
-        if (self == frozen) [self redraw];
-      });
-    });
+    __weak SHFrozen *weakFrame = self;
+    _drawTimer = [NSTimer timerWithTimeInterval:_nextDraw-now repeats:NO block:^(NSTimer *timer) {
+      SHFrozen *frame = weakFrame;
+      if (!frame || frame != frozen) return;
+      frame.drawTimer = nil;
+      ShatterCallback(^{ [frame redraw]; });
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_drawTimer forMode:NSRunLoopCommonModes];
     return;
   }
   if (fps) _nextDraw = now + 1.0/fps;
   for (NSPanel *panel in _panels) panel.contentView.subviews.lastObject.needsDisplay = YES;
+}
+
+- (void)flushPointer {
+  _moveQueued = NO;
+  if (_pendingMove && self == frozen) ShatterEmit(@"overlay.input",_pendingMove);
+  _pendingMove = nil;
 }
 
 - (NSPoint)limited:(NSPoint)p {
@@ -230,7 +240,11 @@ static NSUInteger displayGeneration;
     reply[@"picker"] = _picker;
     reply[@"colors"] = _selection[@"colors"] ?: @[];
   }
-  if (Coordinate(input[@"x"]) && Coordinate(input[@"y"])) {
+  if (!input[@"x"] && !input[@"y"]) {
+    NSPoint live = _livePointer ? _livePointer.pointValue : p;
+    reply[@"pointer_x"] = @(live.x);
+    reply[@"pointer_y"] = @(live.y);
+  } else if (Coordinate(input[@"x"]) && Coordinate(input[@"y"])) {
     p = [self limited:NSMakePoint([input[@"x"] doubleValue], [input[@"y"] doubleValue])];
     reply[@"pointer_x"] = @(p.x);
     reply[@"pointer_y"] = @(p.y);
@@ -855,8 +869,6 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 @end
 
 @interface SHPickView : NSView <NSTextViewDelegate>
-@property BOOL moveQueued;
-@property NSDictionary *pendingMove;
 @property BOOL barClick;
 @property NSDictionary *slider;
 @property NSRect sliderTrack;
@@ -924,18 +936,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   }
   return children;
 }
-- (void)flushPointer {
-  _moveQueued = NO;
-  if (_pendingMove && _frameSource) ShatterEmit(@"overlay.input",_pendingMove);
-  _pendingMove = nil;
-}
-- (void)viewWillMoveToWindow:(NSWindow *)window {
-  if (!window) { _moveQueued = NO; _pendingMove = nil; }
-  [super viewWillMoveToWindow:window];
-}
 - (void)sendKey:(NSString *)key shift:(BOOL)shift {
   if (!key || !_frameSource) return;
-  [self flushPointer];
+  [_frameSource flushPointer];
   ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"key",@"key":key,@"shift":@(shift)});
 }
 - (void)removeTextEditor {
@@ -1036,22 +1039,31 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   });
 }
 - (void)slideAt:(NSPoint)p {
-  [self flushPointer];
+  [_frameSource flushPointer];
   double t = MAX(0,MIN(1,(p.x-NSMinX(_sliderTrack))/NSWidth(_sliderTrack)));
   ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"slide",
     @"channel":_slider[@"key"],@"value":@(lround(t*[_slider[@"max"] doubleValue]))});
 }
 - (void)pointer:(NSEvent *)e action:(NSString *)action {
   if (!_frameSource) return;
+  SHFrozen *frame = _frameSource;
+  CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
   NSPoint raw = NSEvent.mouseLocation;
-  NSPoint p = NSMakePoint(floor(raw.x),floor(NSMaxY(NSScreen.screens.firstObject.frame)-raw.y));
-  NSPoint limited = [_frameSource limited:p];
-  if (!NSEqualPoints(p,limited) && _frameSource == frozen && frozen.screens && NSApp.active && self.window.visible)
-    CGWarpMouseCursorPosition(limited);
-  p = limited;
-  _frameSource.livePointer = [NSValue valueWithPoint:p];
-  [_frameSource redraw];
+  NSPoint current = NSMakePoint(floor(raw.x),floor(top-raw.y));
+  NSPoint live = [frame limited:current];
+  if (!NSEqualPoints(current,live) && frame == frozen && frame.screens && NSApp.active && self.window.visible &&
+      CGWarpMouseCursorPosition(live) != kCGErrorSuccess) {
+    frame.restriction = NSZeroRect;
+    live = current;
+  }
+  frame.livePointer = [NSValue valueWithPoint:live];
+  [frame redraw];
+  NSPoint p = live;
   BOOL mouse = e.type != NSEventTypeMouseMoved && e.type != NSEventTypeFlagsChanged;
+  if (mouse) {
+    NSPoint at = e.window ? [e.window convertPointToScreen:e.locationInWindow] : e.locationInWindow;
+    p = [frame limited:NSMakePoint(floor(at.x),floor(top-at.y))];
+  }
   NSArray *names = @[@"left",@"right",@"middle",@"back",@"forward"];
   if (mouse && (e.buttonNumber < 0 || e.buttonNumber >= names.count)) return;
   NSString *button = mouse ? names[e.buttonNumber] : nil;
@@ -1100,7 +1112,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       return;
     }
   }
-  if (_barClick) {
+  if (left && _barClick) {
     if ([action isEqual:@"up"]) _barClick = NO;
     return;
   }
@@ -1111,15 +1123,16 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     @"command":@((e.modifierFlags & NSEventModifierFlagCommand) != 0)} mutableCopy];
   if (button) input[@"button"] = button;
   if ([action isEqual:@"move"]) {
-    _pendingMove = input;
-    if (!_moveQueued) {
-      _moveQueued = YES;
+    frame.pendingMove = input;
+    if (!frame.moveQueued) {
+      frame.moveQueued = YES;
+      __weak SHFrozen *weakFrame = frame;
       dispatch_async(dispatch_get_main_queue(), ^{
-        ShatterCallback(^{ [self flushPointer]; });
+        ShatterCallback(^{ [weakFrame flushPointer]; });
       });
     }
   } else {
-    [self flushPointer];
+    [_frameSource flushPointer];
     ShatterEmit(@"overlay.input",input);
   }
 }
@@ -1132,7 +1145,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSInteger steps = trunc(_wheel);
   if (!steps) return;
   _wheel -= steps;
-  [self flushPointer];
+  [_frameSource flushPointer];
   ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"wheel",@"steps":@(MAX(-100,MIN(100,steps))),
     @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0),@"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0)});
 }
@@ -1162,12 +1175,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (e.isARepeat && (!key || [@[@"return",@"tab"] containsObject:key])) return;
   if (!key) {
     key = e.keyCode == 49 ? @"space" : e.charactersIgnoringModifiers.lowercaseString;
-    if (e.keyCode == 50 && (e.modifierFlags & NSEventModifierFlagShift)) key = @"~";
+    if ([e.characters isEqual:@"~"]) key = @"~";
     if (command) key = [@"cmd+" stringByAppendingString:key ?: @""];
   }
   if ([key length] && (e.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption)) &&
       [@[@"left",@"right",@"up",@"down"] containsObject:key]) {
-    [self flushPointer];
+    [_frameSource flushPointer];
     ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"key",@"key":key,
       @"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0),
       @"control":@((e.modifierFlags & NSEventModifierFlagControl) != 0),
@@ -1187,6 +1200,7 @@ static void Present(SHFrozen *f) {
     if (front && front.processIdentifier != NSProcessInfo.processInfo.processIdentifier) f.previousApp = front;
   }
   NSMutableArray *panels = [NSMutableArray array];
+  if (!f.eventTime) f.panels = panels;
   NSPanel *key = nil;
   for (NSScreen *display in f.screens ?: NSScreen.screens) {
     NSRect desktop = NSIntersectionRect(DesktopRect(display.frame),f.bounds);
@@ -1233,13 +1247,12 @@ static void Present(SHFrozen *f) {
       if (target) [view cacheDisplayInRect:view.bounds toBitmapImageRep:target];
       continue;
     }
+    [panels addObject:panel];
     [panel makeFirstResponder:view];
     [panel orderFrontRegardless];
     if (NSPointInRect(NSEvent.mouseLocation,screen)) key = panel;
-    [panels addObject:panel];
   }
-  if (f.eventTime) return;
-  f.panels = panels;
+  if (f.eventTime || !panels.count) return;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
   [NSApp activateIgnoringOtherApps:YES];
@@ -1284,6 +1297,8 @@ static id FileImage(NSString *path, ShatterError error) {
   return CFBridgingRelease(raw);
 }
 
+static NSDictionary *End(BOOL confirmed);
+
 static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterError error) {
   if (frozen) {
     *error = ShatterRefusal(@"busy", @"Finish the current selection or close the overlay first.");
@@ -1322,11 +1337,15 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
     return nil;
   }
   f.options = input[@"options"] ?: @{};
-  if (frame) {
-    f.screens = NSScreen.screens;
+  if (frame || ([input[@"front"] boolValue] && !input[@"displays"])) {
+    NSArray *screens = NSScreen.screens;
+    if (frame) f.screens = screens;
     NSMutableArray *displays = [NSMutableArray array];
-    for (NSScreen *screen in f.screens)
-      [displays addObject:@{@"rect":Coordinates(DesktopRect(screen.frame)),@"scale":@(MIN(f.scale,screen.backingScaleFactor))}];
+    for (NSScreen *screen in screens) {
+      NSRect rect = NSIntersectionRect(DesktopRect(screen.frame),f.bounds);
+      if (!NSIsEmptyRect(rect))
+        [displays addObject:@{@"rect":Coordinates(rect),@"scale":@(frame ? MIN(f.scale,screen.backingScaleFactor) : f.scale)}];
+    }
     f.displays = displays;
   } else {
     NSArray *layout = input[@"displays"] ?: @[Coordinates(f.bounds)];
@@ -1387,14 +1406,19 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
     f.eventTime = [input[@"event_time"] doubleValue];
     if (f.eventTime) Present(f);
   }
+  frozen = f;
   if ([input[@"front"] boolValue]) {
-    Present(f);
+    if (!ShatterMain(^{ Present(f); })) {
+      End(NO);
+      *error = ShatterRefusal(@"failed",@"Could not open the selection panels.");
+      return nil;
+    }
     if (!f.panels.count) {
+      frozen = nil;
       *error = ShatterRefusal(@"not-found",@"No display matches the frozen picture.");
       return nil;
     }
   }
-  frozen = f;
   NSMutableDictionary *reply = [[f state:@{}] mutableCopy];
   reply[@"changed"] = @YES;
   return reply;
@@ -1404,6 +1428,9 @@ static NSDictionary *End(BOOL confirmed) {
   if (!frozen) return @{@"open":@NO,@"changed":@NO};
   SHFrozen *ending = frozen;
   frozen = nil;
+  [ending.drawTimer invalidate];
+  ending.drawTimer = nil;
+  ending.pendingMove = nil;
   NSRect rect = ending.extent;
   NSDictionary *receipt = @{@"session":ending.token,@"rect":Coordinates(rect),@"confirmed":@(confirmed),
     @"open":@NO,@"changed":@YES,@"front":(ending.panels.count ? @YES : @NO),@"scale":@(confirmed ? [ending scaleFor:rect] : ending.scale)};
@@ -1411,12 +1438,11 @@ static NSDictionary *End(BOOL confirmed) {
   for (NSPanel *panel in ending.panels) {
     SHPickView *view = (SHPickView *)panel.contentView.subviews.lastObject;
     [view removeTextEditor];
-    view.moveQueued = NO;
-    view.pendingMove = nil;
+    view.frameSource = nil;
     if (panel.isKeyWindow) key = panel;
-    else [panel orderOut:nil];
+    else [panel close];
   }
-  [key orderOut:nil];
+  [key close];
   if (ending.panels.count) {
     [NSCursor.arrowCursor set];
     if (ending.previousApp && !ending.previousApp.terminated) [ending.previousApp activateWithOptions:0];
@@ -1543,7 +1569,7 @@ void ShatterOpenOverlay(void) {
     queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
       ShatterCallback(^{
         displayGeneration++;
-        if (frozen.screens) End(NO);
+        if (frozen.screens || frozen.panels.count) End(NO);
       });
     }];
   ShatterRegisterMain(@"overlay.open", ^NSDictionary *(NSDictionary *input, ShatterError error) {

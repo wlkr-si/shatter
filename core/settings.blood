@@ -1,0 +1,14 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct Setting { pub key: str, pub kind: str, pub initial: std.json.Value, pub meaning: str }
+
+pub fn setting(key: str, kind: str, initial: std.json.Value, meaning: str) -> Setting {
+    Setting { key: key.clone(), kind: kind.clone(), initial: initial.clone(), meaning: meaning.clone() }
+}
+
+pub fn schema() -> Vec<Setting> {
+    [
+        setting("save_folder", "string", .Str { value: "~/Pictures/Shatter" }, "Where to save copies"),
+    ]
+}

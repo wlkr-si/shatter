@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build
+if [ "${1:-}" != --built ]; then tools/slot blood build shatter.cli.main --dev -o build/Shatter; fi
+app=build/Shatter.app
+id=si.wlkr.shatter
+team=QP9SJRTA44
+identity=$(security find-identity -v -p codesigning | sed -n 's/.*) \([0-9A-F]\{40\}\) "Apple Development: .*/\1/p' | head -1)
+[ -n "$identity" ] || { echo 'No Apple Development identity.' >&2; exit 1; }
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+install -m 755 build/Shatter "$app/Contents/MacOS/Shatter"
+if [ -f skills/shatter/SKILL.md ]; then cp skills/shatter/SKILL.md "$app/Contents/Resources/"; fi
+cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleExecutable</key><string>Shatter</string>
+<key>CFBundleIdentifier</key><string>$id</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleName</key><string>Shatter</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.0.1</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Shatter records microphone audio during screen recordings.</string>
+<key>NSScreenCaptureUsageDescription</key><string>Shatter captures screens, windows, and regions on your Mac.</string>
+</dict></plist>
+EOF
+plutil -lint -s "$app/Contents/Info.plist"
+sign() {
+  codesign --force --options runtime --timestamp=none --sign "$identity" --identifier "$2" --requirements "=designated => identifier \"$2\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$1"
+}
+sign "$app" "$id"
+codesign --verify --strict --deep "$app"
+codesign -d -r- "$app"

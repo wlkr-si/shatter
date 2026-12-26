@@ -1,0 +1,25 @@
+namespace shatter.native
+
+pub shareable extern service Apple {
+    priv fn send(op: [u8], json: [u8]) -> u64 = "shatter_call";
+    priv fn next(seconds: f64) -> u64 = "shatter_event";
+    priv fn size(reply: u64) -> u64 = "shatter_size";
+    priv fn take(reply: u64, mut out: [u8]) = "shatter_take";
+    pub fn resident() -> bool = "shatter_resident";
+    pub fn run() = "shatter_app_run";
+    pub fn stop() = "shatter_app_stop";
+}
+
+priv fn receive(reply: u64) -> str needs { Apple } {
+    if reply == 0 { return "" }
+    let bytes: Vec<u8> = Vec.filled(Apple.size(reply), 0)
+    Apple.take(reply, mut bytes)
+    std.text.from_utf8(bytes) ?? ""
+}
+
+pub fn call(op: str, json: str) -> str needs { Apple, std.sys.Env } {
+    if op == "keys.set" && (std.sys.Env.var("SHATTER_DEV") ?? "") == "1" { return r#"{"code":"refused","error":"Global keys are disabled in development."}"# }
+    receive(Apple.send(std.bytes.of_str(op), std.bytes.of_str(json)))
+}
+
+pub fn event(seconds: f64) -> str needs { Apple } { receive(Apple.next(seconds)) }

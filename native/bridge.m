@@ -140,3 +140,9 @@ void shatter_app_stop(void) {
     [NSApp postEvent:nudge atStart:YES];
   });
 }
+
+bool shatter_resident(void) {
+  @autoreleasepool {
+    return getppid() == 1 && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"si.wlkr.shatter"];
+  }
+}

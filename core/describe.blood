@@ -1,0 +1,24 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct Command { pub command: str, pub ask: str, pub purpose: str, pub changes: bool }
+
+pub fn entry(command: str, ask: str, purpose: str, changes: bool) -> Command {
+    Command { command: command.clone(), ask: ask.clone(), purpose: purpose.clone(), changes }
+}
+
+pub fn commands() -> Vec<Command> {
+    [
+        entry("status", "status", "See the resident and its home", false),
+        entry("ask JSON", "", "Send a single request to the resident", true),
+        entry("describe", "describe", "List commands and refusal codes", false),
+    ]
+}
+
+pub fn describe() -> str {
+    let codes: Map<str, u8> = Map.new()
+    for code in ["failed", "usage", "not-found", "permission", "busy", "conflict", "refused", "not-running", "timeout"] {
+        codes.insert(code.clone(), exit_code(code))
+    }
+    "{\"version\":\"$VERSION\",\"commands\":${std.json.encode(commands())},\"codes\":${std.json.encode(codes)}}"
+}

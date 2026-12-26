@@ -1,0 +1,110 @@
+namespace shatter.cli
+
+priv const LIMIT: u64 = 8_388_608
+
+priv fn send(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    b.push_str(text)
+    b.push_byte('\n')
+    let until = std.sys.Clock.now() + 3_000_000_000
+    let at: u64 = 0
+    while at < b.len() {
+        if std.sys.Clock.now() > until { return false }
+        let n = try { std.sys.Net.send_from(fd, b, at)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path } }
+                std.time.sleep(std.time.millis(1))
+                continue
+            }
+        }
+        at += n
+    }
+    true
+}
+
+priv fn receive(fd: std.os.Fd, patience: u64) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.with_capacity(4096)
+    let until = std.sys.Clock.now() + patience
+    loop {
+        if std.sys.Clock.now() > until { return shatter.refuse("timeout", "The socket timed out. Check status before retrying.") }
+        let n = try { std.sys.Net.recv(fd, mut b)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path } }
+                std.time.sleep(std.time.millis(2))
+                continue
+            }
+        }
+        if b.len() > LIMIT { return shatter.refuse("usage", "Keep JSON below 8 MiB.") }
+        if n == 0 || b.view_of()[b.len() - 1] == '\n' { break }
+    }
+    b.to_str() ?? ""
+}
+
+pub fn talk(path: str, request: str, patience: u64) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    try {
+        let fd = std.sys.Unix.connect(path)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.set_nonblocking(fd, true)?
+        if !send(fd, request)? { return shatter.refuse("timeout", "Shatter did not read the request.") }
+        let reply = receive(fd, patience)?.trim()
+        if reply.is_empty() { return shatter.refuse("failed", "The resident closed the connection.") }
+        reply
+    } catch {
+        std.sys.IoError { .. } => shatter.refuse("not-running", "Start Shatter with shatter up."),
+    }
+}
+
+priv fn worker(listener: std.os.Fd) needs { shatter.engine.World } {
+    while true {
+        try {
+            let fd = std.sys.Net.accept(listener)?
+            defer std.sys.Net.close_quiet(move fd)
+            std.sys.Net.set_nonblocking(fd, true)?
+            let line = receive(fd, 3_000_000_000)?
+            if line.is_empty() { continue }
+            let reply = shatter.engine.answer(line)
+            let _ = send(fd, reply)?
+        } catch { std.sys.IoError { .. } => std.time.sleep(std.time.millis(10)) }
+    }
+}
+
+priv fn events() needs { shatter.engine.World } {
+    while true {
+        let next = shatter.native.event(10.0)
+        if !next.is_empty() { shatter.engine.event(next) }
+    }
+}
+
+priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
+    if !shatter.native.Apple.resident() { return print_reply(shatter.refuse("refused", "Start the signed application through launchd with shatter up."), false) }
+    let root = home()
+    for dir in [root.clone(), "$root/run"] {
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
+        let stat = std.sys.Fs.lstat(dir)?
+        if !(stat.kind is .Dir) || stat.mode & 63 != 0 { return print_reply(shatter.refuse("permission", "Shatter needs a private home and run directory."), false) }
+    }
+    let lock = std.sys.Fs.open("$root/run/shatter.lock", .ReadWriteCreateNoFollow)?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let path = door()
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    let listener = std.sys.Unix.listen_with_mode(path, 64, 384)?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Stdio.eprintln("Shatter ${shatter.VERSION} started")
+    let env = std.sys.Env.snapshot()
+    provide { std.sys.Env.Fixed(move env) } { scope {
+        let queue = fork { events() }
+        let first = fork { worker(listener) }
+        let second = fork { worker(listener) }
+        let third = fork { worker(listener) }
+        let fourth = fork { worker(listener) }
+        shatter.native.Apple.run()
+        first.join_ok()
+        second.join_ok()
+        third.join_ok()
+        fourth.join_ok()
+        queue.join_ok()
+    }
+    }
+    0
+}

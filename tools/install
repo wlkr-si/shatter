@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ "${1:-}" != --built ]; then tools/bundle; fi
+app=/Applications/Shatter.app
+root=$HOME/.shatter
+label=si.wlkr.shatter
+plist="$HOME/Library/LaunchAgents/$label.plist"
+link="$HOME/.local/bin/shatter"
+bin="$app/Contents/MacOS/Shatter"
+if [ -e "$link" ] || [ -L "$link" ]; then
+  [ "$(readlink "$link")" = "$bin" ] || { echo "Keep the existing $link." >&2; exit 1; }
+fi
+mkdir -p "$HOME/.local/bin"
+requirement() { codesign -d -r- "$1" 2>&1 | grep '^designated =>'; }
+before=$(requirement "$app")
+after=$(requirement build/Shatter.app)
+printf 'Installed %s\nCandidate %s\n' "$before" "$after"
+[ -n "$after" ] && [ "$before" = "$after" ] || exit 1
+stage=$(mktemp -d /Applications/.shatter.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+ditto build/Shatter.app "$stage/Shatter.app"
+codesign --verify --deep --strict "$stage/Shatter.app"
+[ "$(requirement "$stage/Shatter.app")" = "$before" ]
+swap() {
+  /usr/bin/python3 - "$app" "$stage/Shatter.app" <<'PY'
+import ctypes, os, sys
+lib = ctypes.CDLL(None, use_errno=True)
+if lib.renamex_np(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 2):
+    raise OSError(ctypes.get_errno(), "Could not exchange the two bundles")
+PY
+}
+if [ -e "$plist" ]; then cp "$plist" "$stage/previous.plist"; fi
+swap
+if ! tools/job "$label" "$root" "$app" "$plist"; then
+  tools/job "$label" "$root" "$app" "$plist" down || true
+  swap
+  if [ -e "$stage/previous.plist" ]; then
+    cp "$stage/previous.plist" "$plist"
+    launchctl bootstrap "gui/$(id -u)" "$plist"
+  else
+    rm -f "$plist"
+  fi
+  exit 1
+fi
+if [ ! -L "$link" ]; then ln -s "$bin" "$link"; fi

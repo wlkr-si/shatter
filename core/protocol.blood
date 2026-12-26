@@ -1,0 +1,43 @@
+namespace shatter
+
+pub const VERSION: str = "0.0.1"
+
+@derive(std.Json)
+pub struct Refusal { pub code: str, pub error: str }
+
+pub fn refuse(code: str, message: str) -> str {
+    std.json.encode(Refusal { code: code.clone(), error: message.clone() })
+}
+
+pub fn exit_code(code: str) -> u8 {
+    match code {
+        "usage" => 2,
+        "not-found" => 3,
+        "permission" => 4,
+        "busy" => 5,
+        "conflict" => 6,
+        "refused" => 7,
+        "not-running" => 8,
+        "timeout" => 9,
+        _ => 1,
+    }
+}
+
+pub fn field(json: str, key: str) -> std.json.Value {
+    (std.json.decode<std.json.Value>(json) ?? std.json.Value.Null).get(key) ?? .Null
+}
+
+pub fn text(json: str, key: str) -> str { field(json, key).as_str() ?? "" }
+pub fn flag(json: str, key: str) -> bool { field(json, key).as_bool() ?? false }
+pub fn quote(value: str) -> str { std.json.encode(value) }
+
+pub fn put(json: str, key: str, value: str) -> str {
+    let obj = std.json.object()
+    if (std.json.decode<std.json.Value>(json) ?? .Null) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != key { obj.push(keys[i], values[i]) }
+        }
+    }
+    obj.push(key, std.json.decode<std.json.Value>(value) ?? .Null)
+    std.json.encode(obj.finish())
+}

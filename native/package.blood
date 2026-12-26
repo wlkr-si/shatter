@@ -1,0 +1,11 @@
+Package {
+    name: "shatter.native"
+    ffi: Ffi {
+        symbols: ["shatter_*"]
+        macos: Link {
+            c_sources: ["bridge.m", "capture.m", "image.m", "overlay.m", "render.m", "effects.m", "text.m", "pin.m", "record.m", "stitch.m", "desk.m", "net.m"]
+            c_flags: ["-fobjc-arc", "-Wall"]
+            frameworks: ["AppKit", "Foundation", "ScreenCaptureKit", "AVFoundation", "CoreMedia", "CoreVideo", "CoreImage", "CoreGraphics", "CoreText", "ImageIO", "UniformTypeIdentifiers", "Vision", "Carbon", "Security", "QuartzCore", "VideoToolbox", "Accelerate", "ApplicationServices"]
+        }
+    }
+}

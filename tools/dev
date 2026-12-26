@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+key=$(pwd -P | shasum | cut -c1-12)
+export SHATTER_HOME="${SHATTER_DEV_HOME:-$HOME/.shatter-dev/$key}"
+export SHATTER_DEV=1
+label=si.wlkr.shatter.dev.$key
+app="$PWD/build/Shatter.app"
+plist="$SHATTER_HOME/run/$label.plist"
+case "${1:-status}" in
+  home) echo "$SHATTER_HOME" ;;
+  label) echo "$label" ;;
+  up|restart)
+    tools/bundle "${2:-}"
+    exec tools/job "$label" "$SHATTER_HOME" "$app" "$plist"
+    ;;
+  down) exec tools/job "$label" "$SHATTER_HOME" "$app" "$plist" down ;;
+  *) exec "$app/Contents/MacOS/Shatter" "${1:-status}" "${@:2}" ;;
+esac

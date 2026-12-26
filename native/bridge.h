@@ -25,6 +25,7 @@ uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, 
 uint64_t shatter_event(double seconds);
 size_t shatter_size(uint64_t reply);
 void shatter_take(uint64_t reply, uint8_t *out, size_t length);
+bool shatter_resident(void);
 void shatter_app_run(void);
 void shatter_app_stop(void);
 

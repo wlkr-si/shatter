@@ -1,4 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-tools/probe screen.none >/dev/null 2>&1 || [ $? -eq 1 ]
+blood check
+blood lint core native engine cli
+mkdir -p build
+tools/slot blood build shatter.cli.main --dev -o build/Shatter
+build/Shatter --version --json

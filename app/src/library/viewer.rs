@@ -221,7 +221,7 @@ fn import(s: &mut Window, tx: &mut Tx) {
                     }
                     if !dry {
                         s.library.viewer = None;
-                        s.notice = format!("Imported {n} pictures");
+                        s.notice = format!("Imported {n} {}", if n == 1 { "picture" } else { "pictures" });
                     }
                     if skipped > 0 {
                         s.notice = format!("{} of {} pictures · {skipped} unreadable", n, data["total"]);
@@ -248,7 +248,7 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
         && !viewer.entering_path
     {
         controls = controls.child(
-            ui::control(k, "folder-edit-path", &display_text(&picture.name), |s, tx| {
+            ui::control(k, "folder-edit-path", &library_text(&picture.name), |s, tx| {
                 if let Some(viewer) = &mut s.library.viewer {
                     viewer.entering_path = true;
                     tx.focus_when_shown("folder-picture-path", true);
@@ -257,8 +257,8 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
             .grow(1.)
             .min_w(0.)
             .justify_start()
-            .help(display_text(&picture.path))
-            .child(k.label(&display_text(&picture.name), k.ink, 14., 500.).truncate().min_w(0.)),
+            .help(library_text(&picture.path))
+            .child(k.label(&library_text(&picture.name), k.ink, 14., 500.).truncate_middle()),
         );
     } else {
         controls = controls
@@ -286,17 +286,19 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
             .w_full()
             .gap(8.)
             .center_y()
-            .child(k.label(&place(path), k.soft, 13., 500.).truncate().grow(1.).min_w(0.))
+            .child(k.label(&library_text(&place(path)), k.soft, 13., 500.).truncate_middle().grow(1.).help_when_truncated(library_text(path)))
             .child(button(k, "cancel-import", "Cancel", false, |s, _| {
                 if let Some(v) = &mut s.library.viewer {
                     v.importing = None
                 }
             }))
-            .child(button(k, "confirm-import", &format!("Import {count} pictures"), true, import));
-    } else if viewer.loading {
-        controls = controls.child(k.label(&viewer.progress, k.soft, 13., 500.));
+            .child(button(k, "confirm-import", &format!("Import {count} {}", if *count == 1 { "picture" } else { "pictures" }), true, import));
+    } else if viewer.import_socket.is_some() {
+        let progress = if viewer.progress.is_empty() { "Reading…" } else { &viewer.progress };
+        controls = controls.child(k.label(progress, k.soft, 13., 500.).role("status").w(104.).truncate());
     } else {
-        controls = controls.child(button(k, "import-folder", "Import folder", false, import).disabled(viewer.path.text.trim().is_empty()));
+        controls =
+            controls.child(button(k, "import-folder", "Import folder", false, import).disabled(viewer.loading || viewer.path.text.trim().is_empty()));
     }
     let mut canvas = el().grow(1.).min_h(0.).w_full().fill(k.mat).radius(6.).border(1., k.line);
     if let Some(picture) = &viewer.picture {
@@ -342,7 +344,7 @@ pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
         canvas = canvas
             .key("folder-picture")
             .role("image")
-            .label(display_text(&picture.name))
+            .label(library_text(&picture.name))
             .clip_rounded(6.)
             .child(face)
             .on_layout(|s: &mut Window, [_, _, w, h]| {

@@ -68,9 +68,10 @@ impl Item {
     }
     fn current(&self) -> bool {
         let identity = field(&self.meta, "match_directory");
-        self.path.parent().and_then(|dir| dir.metadata().ok()).is_some_and(|info| {
-            self.directory == Some(info.ino()) && (identity.is_empty() || identity == format!("{}-{}", info.dev(), info.ino()))
-        })
+        self.path
+            .parent()
+            .and_then(|dir| dir.metadata().ok())
+            .is_some_and(|info| self.directory == Some(info.ino()) && (identity.is_empty() || identity == format!("{}-{}", info.dev(), info.ino())))
     }
     fn values(&self, i: usize) -> Vec<&str> {
         match i {
@@ -696,10 +697,18 @@ impl Window {
     }
 }
 pub(crate) fn display_text(value: &str) -> String {
+    safe_text(value, 256)
+}
+
+fn library_text(value: &str) -> String {
+    safe_text(value, 8192)
+}
+
+fn safe_text(value: &str, limit: usize) -> String {
     use std::fmt::Write;
     let mut shown = String::new();
     for (i, ch) in value.chars().enumerate() {
-        if i == 256 {
+        if i == limit {
             shown.push('…');
             break;
         }
@@ -760,7 +769,7 @@ fn source(kind: &str) -> String {
 }
 
 fn details(l: &Library, k: Look, v: &Value) -> El {
-    let panel = col().w(212.).min_w(212.).grow(0.).gap(12.).px(16.).py(12.).child(
+    let panel = col().grow(0.).gap(12.).px(12.).py(12.).child(
         row().w_full().center_y().justify_between().child(k.label("Details", k.ink, 14., 600.)).child(glyph(
             k,
             "close-details",
@@ -778,7 +787,12 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
     } else {
         button(k, "edit", "Edit", true, |s, _| s.go("Editor"))
     };
-    let mut pane = scroll("details").w_full().gap(16.).child(k.label(&display_text(name(v)), k.ink, 16., 500.).wrap());
+    let name_text = library_text(name(v));
+    let mut pane = scroll("details")
+        .w_full()
+        .gap(14.)
+        .padding(4.)
+        .child(k.label(&name_text, k.ink, 15., 500.).w_full().truncate_middle().help_when_truncated(name_text));
     pane = details::form(l, v, k, pane);
     if l.draft.is_some() {
         return panel.child(pane);
@@ -797,8 +811,13 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
         ("Saved", place(field(v, "saved"))),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
     ] {
-        if !item.is_empty() && !(title == "File name" && item == name(v)) {
-            pane = pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(k.label(&display_text(&item), k.ink, 13., 400.).wrap()))
+        if !item.is_empty() && !(title == "File name" && item == name(v) && item.chars().count() < 30) {
+            let text = library_text(&item);
+            let mut value = k.label(&text, k.ink, 13., 400.).w_full().wrap_anywhere();
+            if title == "Size" {
+                value = value.font(k.text(13., 400.).mono());
+            }
+            pane = pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(value))
         }
     }
     panel.child(action.w_full()).child(pane)
@@ -907,7 +926,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let id = item.id();
     let selected = s.library.picks.contains(id);
     let current = item.current();
-    let title = display_text(if current { name(v) } else { id });
+    let title = library_text(if current { name(v) } else { id });
     let drag_id = item.id.clone();
     let open_id = item.id.clone();
     let (key_id, toggle_id, range_id, menu_id, select_id, details_id) =
@@ -915,6 +934,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let video = v["kind"] == "video";
     let ext = if video { "mp4" } else { "png" };
     let filename = format!("{id}.{ext}");
+    let list = s.library.list();
     let height = (w - 6.) * 0.59 + 6.;
     let tile = el()
         .key(format!("capture-{id}"))
@@ -969,7 +989,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .absolute(0., 0.)
         .size(w, height)
         .clip_rounded(6.)
-        .fill(k.mat)
+        .fill(if list { k.mat.mix(k.ink, 0.04) } else { k.mat })
         .group_fill(k.mat.mix(k.ink, 0.07))
         .group_motion(motion::EXIT, motion::EXIT)
         .press(k.ink.alpha(0.12))
@@ -979,17 +999,77 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .a11y_hidden();
     if s.library.prefs["library_preview"] != true {
         face = face.matched(id).matched_motion(motion::FLIGHT);
+        if s.library.details || s.library.completing {
+            face = face.matched_in_place();
+        }
     }
     if current && let Some(cache) = &s.cache {
-        face = s.library.paint(face, &s.library.thumbnail(cache, item), k);
+        let thumb = s.library.thumbnail(cache, item);
+        if thumb.error().is_some() {
+            face = face.center().child(icon(&icons::INFO, 16.).color(k.soft));
+        } else {
+            face = s.library.paint(face, &thumb, k);
+        }
     }
     face = face.child(
         el().absolute(0., 0.).w_full().h_full().radius(6.).border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line }).inert(),
     );
+    let edge = if list { 0. } else { 1. };
+    let fill = if list { k.page.alpha(0.) } else { k.page };
+    let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick_id(&select_id, false, true))
+        .absolute(8., 8.)
+        .size(26., 26.)
+        .border(edge, k.line)
+        .fill(fill)
+        .role("checkbox")
+        .checked(selected)
+        .help(if selected { "Deselect" } else { "Select" })
+        .child(if selected {
+            el().size(15., 15.).center().radius(4.).fill(k.focus).child(icon(&icons::CHECK, 13.).color(k.page))
+        } else {
+            el().size(15., 15.).radius(4.).border(1.5, k.soft)
+        })
+        .group_opacity(if selected { 1. } else { 0. }, 1.);
+    let details = glyph(k, &format!("details-{id}"), &format!("Details for {title}"), &icons::INFO, move |s, tx| {
+        if let Some(i) = s.library.index(&details_id) {
+            s.library.pick(i, false, false);
+            s.library.details = true;
+            tx.focus_when_shown("close-details", true);
+        }
+    })
+    .absolute(w - 34., 8.)
+    .size(26., 26.)
+    .border(edge, k.line)
+    .fill(fill)
+    .help("Details")
+    .group_opacity(0., 1.);
+    let favorite = v["tags"].as_array().is_some_and(|tags| tags.iter().any(|t| t == "favorite"));
+    let fav_id = item.id.clone();
+    let star = ui::control(k, &format!("favorite-{id}"), if favorite { "Remove favorite" } else { "Favorite" }, move |s, _| {
+        let capture = fav_id.clone();
+        s.run(move || ask(json!({"ask":"history.tag","id":capture.as_ref(),"tag":"favorite","remove":favorite})), |s, _| s.search());
+    })
+    .size(26., 26.)
+    .border(edge, k.line)
+    .fill(fill)
+    .help(if favorite { "Remove favorite" } else { "Favorite" })
+    .a11y_selected(favorite)
+    .child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.ink }, 17., 500.))
+    .group_opacity(if favorite { 1. } else { 0. }, 1.);
+    if list {
+        return list::row_item(s, k, item, w, [tile, face, select, details, star]);
+    }
     let location = field(&s.library.prefs, "library_title");
     let above = location == "above";
-    let offset = if above { 28_f32.max(k.field_height() - 4.) } else { 0. };
-    let mut caption = row().w_full().px(3.).min_h(28.).center_y().gap(5.).child(k.label(&title, k.ink, 13., 500.).truncate().min_w(0.).grow(1.));
+    let caption_height = 28_f32.max(k.field_height() - 4.);
+    let offset = if above { caption_height } else { 0. };
+    let mut caption = row()
+        .w_full()
+        .px(3.)
+        .min_h(caption_height)
+        .center_y()
+        .gap(5.)
+        .child(k.label(&title, k.ink, 13., 500.).truncate_middle().help_when_truncated(title.clone()).grow(1.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited").help("Edited"))
     }
@@ -1000,46 +1080,9 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     if video && !split_caption {
         caption = caption.child(k.label(&item.duration, k.soft, 12., 500.))
     }
-    let opacity = if s.library.picks.is_empty() { 0. } else { 1. };
-    let edge = if s.library.list() { 0. } else { 1. };
-    let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick_id(&select_id, false, true))
-        .absolute(8., 8.)
-        .size(26., 26.)
-        .border(edge, k.line)
-        .fill(k.page)
-        .a11y_selected(selected)
-        .child(if selected { icon(&icons::CHECK, 15.).color(k.focus) } else { icon(&icons::CIRCLE, 12.).color(k.soft) })
-        .group_opacity(opacity, 1.);
-    let details = glyph(k, &format!("details-{id}"), &format!("Details for {title}"), &icons::INFO, move |s, _| {
-        if let Some(i) = s.library.index(&details_id) {
-            s.library.pick(i, false, false);
-            s.library.details = true;
-        }
-    })
-    .absolute(w - 34., 8.)
-    .size(26., 26.)
-    .border(edge, k.line)
-    .fill(k.page)
-    .group_opacity(opacity, 1.);
-    let favorite = v["tags"].as_array().is_some_and(|tags| tags.iter().any(|t| t == "favorite"));
-    let fav_id = item.id.clone();
-    let star = ui::control(k, &format!("favorite-{id}"), if favorite { "Remove favorite" } else { "Favorite" }, move |s, _| {
-        let capture = fav_id.clone();
-        s.run(move || ask(json!({"ask":"history.tag","id":capture.as_ref(),"tag":"favorite","remove":favorite})), |s, _| s.search());
-    })
-    .size(26., 26.)
-    .border(edge, k.line)
-    .fill(k.page)
-    .help(if favorite { "Remove favorite" } else { "Favorite" })
-    .a11y_selected(favorite)
-    .child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.ink }, 17., 500.))
-    .group_opacity(if favorite || s.library.list() { 1. } else { opacity }, 1.);
-    if s.library.list() {
-        return list::row_item(s, k, item, w, [tile, face, select, details, star]);
-    }
     let tile = tile.child(face);
     let time = k.label(&item.time, k.soft, 12., 400.);
-    let mut card = col().key(format!("card-{id}")).w(w).hover_group();
+    let mut card = col().key(format!("card-{id}")).w(w).hover_group().hover_motion(motion::EXIT, motion::EXIT);
     if field(v, "match_directory").is_empty() {
         card = card.transition(Transition::opacity()).transition_motion(motion::ENTER, motion::EXIT);
     }
@@ -1058,7 +1101,8 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     }
     let line = field(v, "match");
     if current && !line.is_empty() && line != title {
-        card = card.child(k.label(line, k.soft, 12., 400.).key(format!("match-{id}")).px(3.).max_w(w).truncate());
+        let line = library_text(line);
+        card = card.child(k.label(&line, k.soft, 12., 400.).key(format!("match-{id}")).px(3.).max_w(w).truncate().help_when_truncated(line));
     }
     card.child(select.absolute(8., 8. + offset)).child(star.absolute(w - 64., 8. + offset)).child(details.absolute(w - 34., 8. + offset))
 }
@@ -1077,7 +1121,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
             } else if k.scale > 1.5 {
                 k.field_height() + 17. * k.scale + 12.
             } else {
-                48.
+                k.field_height() + 16.
             }
     };
     let plan = l.layout(cols);
@@ -1147,7 +1191,7 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
             continue;
         }
         let active = !value.is_empty();
-        let text = if active { display_text(value) } else { title.to_owned() };
+        let text = if active { library_text(value) } else { title.to_owned() };
         bar = bar.child(
             ui::control(k, &format!("filter-{}", title.to_lowercase()), title, move |s, tx| {
                 let l = &mut s.library;
@@ -1200,7 +1244,7 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
         && let Some(pos) = l.position()
     {
         let it = &l.items[l.visible[pos]];
-        let title = display_text(if it.current() { name(&it.meta) } else { it.id() });
+        let title = library_text(if it.current() { name(&it.meta) } else { it.id() });
         let mut actions = row().center_y().gap(8.);
         if it.current() && it.meta["kind"] != "video" {
             let (id, name) = (it.id().to_owned(), title.to_owned());
@@ -1214,14 +1258,15 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
             .grow(1.)
             .px(24.)
             .pb(20.)
+            .gap(8.)
             .child(
-                row().w_full().justify_between().center_y().child(k.label(&title, k.ink, 14., 500.).min_w(0.).truncate()).child(actions.child(glyph(
-                    k,
-                    "close-preview",
-                    "Close preview",
-                    &icons::X,
-                    |s, tx| s.library.close_preview(tx),
-                ))),
+                row()
+                    .w_full()
+                    .gap(12.)
+                    .justify_between()
+                    .center_y()
+                    .child(k.label(&title, k.ink, 14., 500.).truncate_middle().help_when_truncated(title))
+                    .child(actions.child(glyph(k, "close-preview", "Close preview", &icons::X, |s, tx| s.library.close_preview(tx)))),
             )
             .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
     }
@@ -1312,9 +1357,12 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
     if l.denied {
         page = page.child(permission(k))
     }
+    let inspected = l.position().map(|pos| &l.items[l.visible[pos]]).filter(|item| l.details && item.current());
     let pane = l.picks.len() == 1 && !l.details && l.prefs["library_preview"] == true;
     let cols = ((width - 34.) / (218. * k.scale.min(1.4))).floor();
-    let pane_w = if !pane {
+    let pane_w = if inspected.is_some() {
+        (width * 0.32).clamp(240., 340.)
+    } else if !pane {
         0.
     } else if l.list() || cols < 2. {
         (width * 0.34).min(420.)
@@ -1357,18 +1405,15 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
                     .label("Preview pane")
                     .w(pane_w)
                     .pr(24.)
-                    .pt(34.)
+                    .pt(if l.list() { 68. } else { 34. })
                     .pb(12.)
                     .gap(8.)
                     .child(preview(s, k, item).w_full().grow(1.).min_h(0.)),
             );
         }
     }
-    if l.details
-        && let Some(item) = l.position().map(|pos| &l.items[l.visible[pos]])
-        && item.current()
-    {
-        body = body.child(details(l, k, &item.meta).absolute(width - 228., 0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
+    if let Some(item) = inspected {
+        body = body.child(details(l, k, &item.meta).w(pane_w - 24.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
     }
     page = page.child(body);
     if l.list() && l.choose_columns && !l.visible.is_empty() {
@@ -1399,7 +1444,7 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
                 "app" => "App",
                 _ => "Name",
             };
-            let text = display_text(text.trim_matches('"'));
+            let text = library_text(text.trim_matches('"'));
             popup = popup.child(
                 ui::control(k, &format!("complete-{i}"), &format!("{text}, {category}"), move |s, tx| {
                     s.library.query = TextEdit::new(&value);
@@ -1446,7 +1491,7 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
                 }
             });
         for (j, option) in std::iter::once(String::new()).chain(l.choices[i].iter().cloned()).enumerate() {
-            let text = if j == 0 { "All".into() } else { display_text(&option) };
+            let text = if j == 0 { "All".into() } else { library_text(&option) };
             let active = l.filters[i] == option;
             choices = choices.child(
                 ui::control(k, &format!("choice-{j}"), &text, move |s, tx| {

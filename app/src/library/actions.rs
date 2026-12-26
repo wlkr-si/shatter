@@ -190,19 +190,22 @@ pub(super) fn menu(s: &mut Window, i: usize, p: PointerPress, tx: &mut Tx) {
     })
 }
 pub(super) fn bar(l: &Library, k: Look) -> El {
-    let mut bar = row().w_full().px(24.).h(40.).center_y().gap(6.);
+    let mut bar = row().w_full().px(24.).py(7.).center_y().gap(6.).flex_wrap();
     if let Some(tag) = &l.tag {
         return bar
             .child(
                 k.input(tag, 14.)
-                    .w(200.)
+                    .w(240.)
+                    .px(8.)
+                    .h(k.field_height())
+                    .fill(k.mat)
                     .key("tag-name")
                     .label("Tag name")
                     .placeholder("Tag name", k.soft)
                     .on_edit(|s: &mut Window| s.library.tag.as_mut().unwrap())
                     .on_submit(|s: &mut Window, tx| s.library_action("history.tag", tx)),
             )
-            .child(button(k, "apply-tag", "Apply", true, |s, tx| s.library_action("history.tag", tx)))
+            .child(button(k, "apply-tag", "Apply", true, |s, tx| s.library_action("history.tag", tx)).disabled(tag.text.trim().is_empty()))
             .child(button(k, "cancel-tag", "Cancel", false, |s, _| s.library.tag = None));
     }
     if !l.picks.is_empty() {
@@ -219,7 +222,12 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
         }))
     }
     if !l.undo.is_empty() {
-        bar = bar.child(button(k, "undo-trash", &format!("Undo trash ({})", l.undo.len()), false, |s, tx| s.library_action("restore", tx)))
+        let count = l.undo.len();
+        let label = if count == 1 { "1 capture moved to Trash".to_owned() } else { format!("{count} captures moved to Trash") };
+        if l.picks.is_empty() {
+            bar = bar.child(k.label(&label, k.soft, 13., 400.).role("status"));
+        }
+        bar = bar.child(button(k, "undo-trash", "Undo", false, |s, tx| s.library_action("restore", tx)).help(label).help_keys(["⌘", "Z"]))
     }
     bar
 }
@@ -241,7 +249,8 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         if l.completing {
             l.completing = false
         } else if l.choose_columns {
-            l.choose_columns = false
+            l.choose_columns = false;
+            tx.focus("columns", true)
         } else if l.large {
             l.close_preview(tx)
         } else if l.tag.is_some() {

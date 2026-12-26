@@ -27,7 +27,11 @@ pub(super) fn cutout(s: &mut Window, tx: &mut Tx) {
         },
         move |s, pixels| {
             let l = &mut s.library;
-            if s.page == "Library" && l.details && l.picks.contains(&id) && l.index(&id).is_some_and(|i| l.items[i].directory == directory && l.items[i].current()) {
+            if s.page == "Library"
+                && l.details
+                && l.picks.contains(&id)
+                && l.index(&id).is_some_and(|i| l.items[i].directory == directory && l.items[i].current())
+            {
                 l.compare = Some(Compare { ids: [id.clone(), id], cutout: Some((pixels, directory)), split: 0.5, size: [0.; 2] });
             }
         },
@@ -62,10 +66,10 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
             return col().w_full().grow(1.).px(24.).child(header).child(k.label("Picture changed. Open the comparison again.", k.soft, 14., 500.));
         }
         let foreground = c.cutout.as_ref().filter(|_| i == 1);
-        let title = if foreground.is_some() { "Cutout".into() } else { display_text(name(&it.meta)) };
+        let title = if foreground.is_some() { "Cutout".into() } else { library_text(name(&it.meta)) };
         let side = row().min_w(0.).grow(1.).w(0.);
         let side = if i == 1 { side.justify_end() } else { side };
-        header = header.child(side.child(k.label(&title, k.ink, 14., 500.).truncate().min_w(0.)));
+        header = header.child(side.child(k.label(&title, k.ink, 14., 500.).truncate_middle().help_when_truncated(title)));
         if let Some(cache) = &s.cache {
             let (left, width) = if i == 0 { (0., cut) } else { (cut, w - cut) };
             let path = if it.edited { it.path.as_path() } else { Path::new(field(&it.meta, "original")) };
@@ -83,7 +87,7 @@ pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
         .child(el().absolute(cut - 1., 0.).size(2., h).fill(k.focus).inert())
         .child(
             row()
-                .absolute(cut - 16., (h - 34.) / 2.)
+                .absolute((cut - 16.).clamp(0., (w - 32.).max(0.)), (h - 34.) / 2.)
                 .size(32., 34.)
                 .radius(6.)
                 .fill(k.page)

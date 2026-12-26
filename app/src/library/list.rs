@@ -7,6 +7,8 @@ static CHOOSE: rune::Icon = rune::Icon {
     body: r#"<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M9 4v16M15 4v16" stroke="currentColor" stroke-width="1.8"/>"#,
 };
 
+const LEADING: f32 = 94.;
+const TRAILING: f32 = 64.;
 const COLUMNS: [&str; 8] = ["name", "title", "size", "app", "tags", "time", "source", "notes"];
 
 impl Window {
@@ -30,13 +32,30 @@ impl Library {
             })
             .collect()
     }
-    fn sizes(&self, w: f32) -> Vec<(&str, f32)> {
+    fn sizes(&self, w: f32, scale: f32) -> Vec<(&str, f32)> {
         let mut cols = self.fields();
-        let scale = ((w - 158.) / cols.iter().map(|c| c.1).sum::<f32>()).min(1.);
-        for c in &mut cols {
-            c.1 = (c.1 * scale).floor();
+        let available = w - LEADING - TRAILING;
+        let minimum = |key: &str| {
+            scale
+                * match key {
+                    "name" => 100.,
+                    "size" => 108.,
+                    "time" => 70.,
+                    _ => 64.,
+                }
+        };
+        let mut needed = cols.iter().map(|c| minimum(c.0)).sum::<f32>();
+        while needed > available && cols.len() > 1 {
+            let i = cols.iter().rposition(|c| c.0 != "name").unwrap_or(cols.len() - 1);
+            needed -= minimum(cols.remove(i).0);
         }
-        let spare = w - 158. - cols.iter().map(|c| c.1).sum::<f32>();
+        let extra = cols.iter().map(|c| (c.1 - minimum(c.0)).max(0.)).sum::<f32>();
+        let ratio = ((available - needed) / extra.max(1.)).clamp(0., 1.);
+        for (key, width) in &mut cols {
+            let min = minimum(key);
+            *width = (min + (*width - min).max(0.) * ratio).floor().min(available);
+        }
+        let spare = available - cols.iter().map(|c| c.1).sum::<f32>();
         if let Some(name) = cols.iter_mut().find(|c| c.0 == "name") {
             name.1 += spare;
         }
@@ -75,77 +94,94 @@ fn label(key: &str) -> String {
 }
 
 pub(super) fn header(l: &Library, k: Look, w: f32) -> El {
-    let mut line = row().w_full().pl(118.).pr(40.).h(34.).center_y();
-    let columns = l.sizes(w);
+    let mut line = row().w_full().pl(24. + LEADING).pr(26.).h(34.).center_y();
+    let columns = l.sizes(w, k.scale);
+    let stored = l.fields();
     let flexible = columns.iter().position(|c| c.0 == "name");
-    let count = columns.len();
-    for (index, (key, width)) in columns.into_iter().enumerate() {
+    for (index, &(key, width)) in columns.iter().enumerate() {
         let after = flexible.is_some_and(|i| i <= index);
-        let target = index + usize::from(after);
         let title = label(key);
-        let slider = target < count;
-        let stored = l.fields();
+        let target = columns.get(index + usize::from(after)).and_then(|c| stored.iter().position(|v| v.0 == c.0));
+        let slider = target.is_some();
+        let target = target.unwrap_or(stored.len());
         let (resize_name, resize_width) = stored.get(target).copied().unwrap_or((key, width));
         line = line.child(
-            row().w(width).center_y().pl(8.).child(k.label(&title, k.soft, 12., 500.).grow(1.).min_w(0.).truncate()).child(
-                el().key(format!("width-{key}"))
-                    .label(format!("Resize {}", label(resize_name)))
-                    .role("slider")
-                    .focusable(slider)
-                    .range_value(f64::from(resize_width), 64., 480.)
-                    .range_step(1.)
-                    .size(if slider { 12. } else { 0. }, 24.)
-                    .center()
-                    .hover_group()
-                    .child(el().w(1.).h(14.).fill(k.soft).group_opacity(0., 1.))
-                    .on_step(move |s: &mut Window, n, tx| {
-                        let mut fields = s.library.fields();
-                        let Some((_, width)) = fields.get_mut(target) else { return };
-                        *width = (*width + n as f32).round().clamp(64., 480.);
-                        let value = column_value(&fields);
-                        tx.instant();
-                        s.library_setting("library_columns", value);
-                    })
-                    .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
-                        let mut fields = s.library.fields();
-                        let Some((_, w)) = fields.get_mut(target) else { return };
-                        if d.phase == Phase::Down {
-                            d.data = *w;
-                        }
-                        *w = (d.data
-                            + if d.cancelled() {
-                                0.
-                            } else if after {
-                                -d.dx
-                            } else {
-                                d.dx
-                            })
-                        .round()
-                        .clamp(64., 480.);
-                        let value = column_value(&fields);
-                        tx.instant();
-                        if d.phase == Phase::Up && !d.cancelled() {
+            row()
+                .w(width)
+                .center_y()
+                .pl(8.)
+                .child(k.label(&title, k.soft, 12., 500.).grow(1.).min_w(0.).truncate().help_when_truncated(title.clone()))
+                .child(
+                    el().key(format!("width-{key}"))
+                        .label(format!("Resize {}", label(resize_name)))
+                        .role("slider")
+                        .focusable(slider)
+                        .range_value(f64::from(resize_width), 64., 480.)
+                        .range_step(1.)
+                        .size(if slider { 12. } else { 0. }, 24.)
+                        .center()
+                        .hover_group()
+                        .child(el().w(1.).h(14.).fill(k.soft).group_opacity(0., 1.))
+                        .on_step(move |s: &mut Window, n, tx| {
+                            let mut fields = s.library.fields();
+                            let Some((_, width)) = fields.get_mut(target) else { return };
+                            *width = (*width + n as f32).round().clamp(64., 480.);
+                            let value = column_value(&fields);
+                            tx.instant();
                             s.library_setting("library_columns", value);
-                        } else {
-                            s.library.prefs["library_columns"] = value;
-                        }
-                    }),
-            ),
+                        })
+                        .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
+                            let mut fields = s.library.fields();
+                            let Some((_, w)) = fields.get_mut(target) else { return };
+                            if d.phase == Phase::Down {
+                                d.data = *w;
+                            }
+                            *w = (d.data
+                                + if d.cancelled() {
+                                    0.
+                                } else if after {
+                                    -d.dx
+                                } else {
+                                    d.dx
+                                })
+                            .round()
+                            .clamp(64., 480.);
+                            let value = column_value(&fields);
+                            tx.instant();
+                            if d.phase == Phase::Up && !d.cancelled() {
+                                s.library_setting("library_columns", value);
+                            } else {
+                                s.library.prefs["library_columns"] = value;
+                            }
+                        }),
+                ),
         );
     }
-    line.child(el().grow(1.)).child(glyph(k, "columns", "Columns", &CHOOSE, |s, _| s.library.choose_columns ^= true))
+    line.child(el().grow(1.)).child(
+        glyph(k, "columns", "Columns", &CHOOSE, |s, tx| {
+            s.library.choose_columns ^= true;
+            if s.library.choose_columns {
+                tx.focus_when_shown(if matches!(s.library.fields().as_slice(), [("name", _)]) { "column-title" } else { "column-name" }, true);
+            }
+        })
+        .expanded(l.choose_columns),
+    )
 }
 pub(super) fn menu(l: &Library, k: Look) -> El {
-    let mut menu = col()
+    let fields = l.fields();
+    let mut menu = scroll("column-menu")
+        .raise()
+        .grow(0.)
         .w(164.)
         .padding(6.)
         .gap(2.)
         .fill(k.page)
         .radius(8.)
         .border(1., k.line)
-        .anchored("columns", rune::Side::Bottom, rune::Align::End, 4.)
+        .anchored_fit("columns", rune::Side::Bottom, rune::Align::End, 4.)
         .panel(k, 0., 0.)
-        .key("column-menu")
+        .focus_group()
+        .focus_return("columns")
         .role("listbox")
         .on_any_press(|s: &mut Window, _, p, _| {
             if p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h {
@@ -153,7 +189,7 @@ pub(super) fn menu(l: &Library, k: Look) -> El {
             }
         });
     for key in COLUMNS {
-        let checked = l.fields().iter().any(|f| f.0 == key);
+        let checked = fields.iter().any(|f| f.0 == key);
         let title = label(key);
         menu = menu.child(
             ui::control(k, &format!("column-{key}"), &title, move |s, _| {
@@ -171,6 +207,8 @@ pub(super) fn menu(l: &Library, k: Look) -> El {
             .justify_start()
             .px(8.)
             .gap(8.)
+            .role("option")
+            .disabled(checked && fields.len() == 1)
             .a11y_selected(checked)
             .child(icon(&icons::CHECK, 14.).color(k.focus).opacity(if checked { 1. } else { 0. }))
             .child(k.label(&title, k.ink, 13., 500.)),
@@ -181,19 +219,32 @@ pub(super) fn menu(l: &Library, k: Look) -> El {
 
 pub(super) fn row_item(s: &Window, k: Look, item: &Item, w: f32, [tile, face, select, details, star]: [El; 5]) -> El {
     let selected = s.library.picks.contains(item.id());
-    let mut line = row().w(w).h(50.).center_y().hover_group().radius(6.).fill(if selected { k.focus.alpha(0.09) } else { k.page }).hover(k.mat);
-    let mut cells = row().w(w).h(50.).pl(94.).center_y().inert();
+    let secondary = if selected { k.ink } else { k.soft };
+    let mut cells = row().w(w).h(50.).pl(LEADING).center_y();
     if item.current() {
-        for (key, width) in s.library.sizes(w) {
-            cells = cells.child(
-                row().w(width).px(8.).child(k.label(&display_text(&cell(item, key)), if key == "name" { k.ink } else { k.soft }, 13., 500.).min_w(0.).truncate()),
-            );
+        for (key, width) in s.library.sizes(w, k.scale) {
+            let value = library_text(&cell(item, key));
+            let text = match key {
+                "name" => k.label(&value, k.ink, 13., 500.).truncate_middle(),
+                "size" => k.label(&value, secondary, 12., 400.).font(k.text(12., 400.).mono()).truncate(),
+                _ => k.label(&value, secondary, 13., 400.).truncate(),
+            };
+            cells = cells.child(row().w(width).px(8.).child(text.help_when_truncated(value)));
         }
     }
-    line = line.child(tile.size(w, 50.).child(face.absolute(32., 5.).size(60., 40.)).child(cells));
-    line.child(select.absolute(2., 12.).group_opacity(1., 1.))
+    row()
+        .w(w)
+        .h(50.)
+        .center_y()
+        .hover_group()
+        .hover_motion(motion::EXIT, motion::EXIT)
+        .radius(6.)
+        .fill(if selected { k.page.mix(k.focus, 0.045) } else { k.page })
+        .hover(if selected { k.page.mix(k.focus, 0.075) } else { k.mat })
+        .child(tile.size(w, 50.).focus_ring(2., 0., k.focus).child(face.absolute(32., 5.).size(60., 40.)).child(cells))
+        .child(select.absolute(2., 12.))
         .child(star.absolute(w - 62., 12.))
-        .child(details.absolute(w - 30., 12.).group_opacity(1., 1.))
+        .child(details.absolute(w - 30., 12.))
 }
 
 pub(super) fn scrollbar(l: &Library, k: Look, free: f32) -> El {

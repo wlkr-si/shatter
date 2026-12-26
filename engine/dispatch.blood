@@ -20,7 +20,7 @@ pub fn answer(request: str) -> str needs { World } {
         "capture.status" | "capture.stop" => timed_control(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "monitor" | "highlight" => tool_request(request),
-        "color.convert" | "ruler" | "index" | "file.hash" | "file.metadata" | "network" | "clipboard.view" | "window.inspect" => tool_request(request),
+        "color.convert" | "color.copy" | "ruler" | "index" | "file.hash" | "file.metadata" | "network" | "clipboard.view" | "window.inspect" => tool_request(request),
         "image.icon" | "image.beautify" | "image.clone" | "image.cutout" => tool_request(request),
         "image.combine" | "image.compare" | "image.split" | "image.resize" => tool_request(request),
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),

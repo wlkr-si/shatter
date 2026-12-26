@@ -102,10 +102,7 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
 
 pub fn tool_request(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
-    if op == "image.icon" || op == "image.beautify" || op == "image.cutout" || op == "image.clone" {
-        return try { single_picture(op, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
-    }
-    try { if op.starts_with("image.") { picture_tools(op, request)? } else { read_tool(op, request)? } } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    try { run_tool(op, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn measure(req: str) -> str {
@@ -176,7 +173,12 @@ priv fn inspect_window(request: str) -> str needs { World } {
     shatter.refuse("not-found", "Choose an open window ID from windows.")
 }
 
-priv fn read_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
+    if op == "image.icon" || op == "image.beautify" || op == "image.cutout" || op == "image.clone" {
+        return single_picture(op, req)?
+    }
+    if op.starts_with("image.") { return picture_tools(op, req)? }
+    if op == "color.copy" { return copy_colour(req)? }
     if op == "share.fetch" { return share_fetch(req)? }
     if op == "share.browse" { return browse_storage(req)? }
     if op == "share.folder" { return share_folder(req)? }
@@ -455,4 +457,30 @@ priv fn share_fetch(req: str) -> str needs { World } fails { std.sys.IoError } {
     if share_problem(response) { return response }
     if read_json(profile(id))? != profile_text { return shatter.refuse("conflict","The uploader changed during the download.") }
     uploader_request("{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(file)},\"timeout\":75}")
+}
+
+priv fn copy_colour(req: str) -> str needs { World } fails { std.sys.IoError } {
+    let dry = shatter.flag(req,"dry")
+    let board = shatter.field(req,"pasteboard")
+    if !board.is_null() && shatter.text(req,"pasteboard").trim().is_empty() { return shatter.refuse("usage","Give a private pasteboard name or omit it.") }
+    let sample = if !shatter.field(req,"path").is_null() {
+        run_tool("color.convert",req)?
+    } else {
+        let x = shatter.field(req,"x")
+        let y = shatter.field(req,"y")
+        if !(x.is_null() && y.is_null()) && !(x.is_number() && y.is_number()) {
+            return shatter.refuse("usage","Give both x and y, or neither for the pointer.")
+        }
+        if dry { return r#"{"dry":true,"changed":false}"# }
+        let query = if x.is_null() { r#"{"ask":"color"}"# } else { "{\"ask\":\"color\",\"x\":${x.encode()},\"y\":${y.encode()}}" }
+        screen_query(query)
+    }
+    if !shatter.text(sample,"error").is_empty() { return sample }
+    let hex = shatter.text(sample,"hex")
+    if hex.is_empty() { return shatter.refuse("failed","The sample returned no colour.") }
+    let input = "{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(hex)},\"dry\":$dry}"
+    if !board.is_null() { input = shatter.put(input,"pasteboard",board.encode()) }
+    let result = picture(input)
+    if !shatter.text(result,"error").is_empty() { return result }
+    shatter.put(result,"hex",shatter.quote(hex))
 }

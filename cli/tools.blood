@@ -14,7 +14,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
         let field = key[2..key.len()]
         let value = args[i + 1]
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
-        if key == "--out" || key == "--folder" {
+        if key == "--out" || key == "--folder" || key == "--path" {
             request = shatter.put(request, field, shatter.quote(absolute(value)))
         } else if key == "--direction" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
             request = shatter.put(request, field, shatter.quote(value))
@@ -81,6 +81,19 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "index" if args.len() == 2 || (args.len() == 3 && args[2] == "--recursive") => {
             ask("{\"ask\":\"index\",\"folder\":${shatter.quote(absolute(args[1]))},\"recursive\":${args.len() == 3}}")
+        }
+        "color" if args.len() >= 2 && args[1] == "copy" => {
+            let input = "{\"ask\":\"color.copy\",\"dry\":$dry}"
+            let i: u64 = 2
+            if args.len() > 3 && !args[2].starts_with("--") {
+                for key in ["x","y"] {
+                    let number: Option<i64> = try std.num.parse_i64(args[i])
+                    let .Some(value) = number else { return usage("Give X and Y in points or file pixels.") }
+                    input = shatter.put(input,key,"$value")
+                    i += 1
+                }
+            }
+            tool_flags(args,i,input,["--path","--pasteboard"])
         }
         "ruler" | "color" => {
             let sample = verb == "color" && args[1] == "pick"

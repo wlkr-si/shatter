@@ -2,6 +2,8 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <ifaddrs.h>
 #import <net/if.h>
+#import <net/if_mib.h>
+#import <sys/sysctl.h>
 #import <net/if_dl.h>
 #import <Vision/Vision.h>
 #import <CoreImage/CoreImage.h>
@@ -203,6 +205,7 @@ static NSDictionary *Colour(NSDictionary *input, NSError **error) {
   NSColor *color = [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
   CGFloat hue, sat, value;
   [color getHue:&hue saturation:&sat brightness:&value alpha:NULL];
+  if (hue >= 1) hue = 0;
   CGFloat light = value * (1-sat/2);
   CGFloat saturation = light <= 0 || light >= 1 ? 0 : (value-light)/MIN(light,1-light);
   NSString *hex = [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(r*255), lround(g*255), lround(b*255)];
@@ -220,8 +223,12 @@ static NSDictionary *Counters(NSError **error) {
   NSMutableArray *items = [NSMutableArray array];
   for (struct ifaddrs *it = addresses; it; it = it->ifa_next) {
     if (!it->ifa_addr || it->ifa_addr->sa_family != AF_LINK || !it->ifa_data || !(it->ifa_flags & IFF_UP)) continue;
-    struct if_data *stats = it->ifa_data;
-    [items addObject:@{@"interface": @(it->ifa_name), @"received": @(stats->ifi_ibytes), @"sent": @(stats->ifi_obytes)}];
+    int index = ((struct sockaddr_dl *)it->ifa_addr)->sdl_index;
+    int mib[] = {CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, index, IFDATA_GENERAL};
+    struct ifmibdata stats;
+    size_t size = sizeof(stats);
+    if (sysctl(mib, 6, &stats, &size, NULL, 0)) continue;
+    [items addObject:@{@"interface": @(it->ifa_name), @"received": @(stats.ifmd_data.ifi_ibytes), @"sent": @(stats.ifmd_data.ifi_obytes)}];
   }
   freeifaddrs(addresses);
   return @{@"interfaces": items};

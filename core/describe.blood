@@ -79,6 +79,7 @@ pub fn commands() -> Vec<Command> {
         entry("monitor status|stop", "monitor", "Check or dismiss the display test", true),
         entry("highlight start [--out PNG] [--pressed] [--front] [--seconds N]", "highlight", "Preview or show a click-through pointer halo", true),
         entry("highlight status|stop", "highlight", "Check or dismiss the pointer halo", true),
+        entry("color copy [X Y] [--path FILE] [--pasteboard NAME]", "color.copy", "Copy the hex value at a screen point, pointer or file pixel", true),
         entry("color convert HEX | color convert R G B", "color.convert", "Convert sRGB to hex, RGB, HSL and HSV", false),
         entry("color pick FILE X Y", "color.convert", "Sample a pixel from the top left of a picture", false),
         entry("ruler X Y X2 Y2 [--scale N]", "ruler", "Measure pixel distance, clockwise angle, bounds and area", false),

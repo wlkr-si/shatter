@@ -18,9 +18,9 @@ Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools
 
 ## Coverage boundaries
 
-The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. The gallery maps all 29 captions in page order, including the repeated theme view. These labels identify screens but cannot establish every visible setting. The legacy shortcut reference maps actions to command evidence, without claiming that the Windows keystroke works on macOS. Video-only interactions and individual historical options beyond the release index remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
+The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. The gallery maps all 29 captions in page order, including the repeated theme view. These labels identify screens but cannot establish every visible setting. The legacy shortcut reference maps actions to command evidence, without claiming that the Windows keystroke works on macOS. The item tables below track historical coverage separately. Video-only interactions remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
 
-[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare-convert-and-compare-pictures) · [Read, search and translate](#read-search-and-translate) · [Pointer, color and pins](#pointer-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload-links-and-storage) · [Launch, automation and preferences](#launch-automation-and-preferences) · [Legacy shortcut reference](#legacy-shortcut-reference) · [Published gallery by screen](#published-gallery-by-screen) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index)
+[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare-convert-and-compare-pictures) · [Read, search and translate](#read-search-and-translate) · [Pointer, color and pins](#pointer-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload-links-and-storage) · [Launch, automation and preferences](#launch-automation-and-preferences) · [Legacy shortcut reference](#legacy-shortcut-reference) · [Published gallery by screen](#published-gallery-by-screen) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index) · [Changelog by item](#changelog-by-item)
 
 
 ## Capture and selection
@@ -1239,3 +1239,865 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ZUploader 1.2](https://getsharex.com/changelog#zuploader-12---2010-05-13) | 1 | Windows shell extension. Finder uses services instead. |
 | [ZUploader 1.1](https://getsharex.com/changelog#zuploader-11---2010-04-06) | 1 | Proxy and legacy UI choices differ. |
 | [ZUploader 1.0](https://getsharex.com/changelog#zuploader-10---2010-03-28) | 1 | Initial release. No independent capability listed. |
+
+## Changelog by item
+
+The tables below cover 656 of the 2,135 list entries in 20 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. The tables above give the command arguments, fixtures and remaining options. The same capability can recur across releases, so these counts are separate.
+
+Ran **108** · Pending **169** · Gap **204** · Access **40** · Windows **23** · Note **112**
+
+<details>
+<summary>22.5.0 · 52 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v22.5.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | OCR group |
+| 2 | Pending | Local recognition ran with Apple Vision. No claim for the listed language count. |
+| 3 | Gap | Clickable word outlines and preview zoom |
+| 4 | Ran | Paragraph grouping, `text --paragraphs` |
+| 5 | Ran | Searchable text, `settings set index_text true` and `history search Total` |
+| 6 | Note | Retired language and scale preferences |
+| 7 | Gap | Layered sprite editor |
+| 8 | Note | Editor group |
+| 9 | Gap | Reposition and reset toolbar |
+| 10 | Gap | Compact layout |
+| 11 | Gap | Right-click removal preference |
+| 12 | Gap | Automatic window sizing |
+| 13 | Pending | Opening zoom on small files |
+| 14 | Pending | Start a live grab from the editor |
+| 15 | Pending | Automatic callout sizing |
+| 16 | Ran | Lens border, `edit add magnify` with width |
+| 17 | Pending | Fractional type sizes through 1000 |
+| 18 | Pending | Live crop coordinates |
+| 19 | Pending | Eraser rotation |
+| 20 | Pending | Shift-constrained pen segments |
+| 21 | Pending | Image aspect while dragging |
+| 22 | Pending | Shift Return in labels |
+| 23 | Gap | Color history in the editor palette |
+| 24 | Gap | Reorder both toolbars |
+| 25 | Note | Selection group |
+| 26 | Pending | Live startup time |
+| 27 | Ran | Ellipse and freehand, `overlay shape` |
+| 28 | Gap | Assign confirmation to a mouse button |
+| 29 | Pending | Confirm hovered window with Return |
+| 30 | Gap | Wheel action choice |
+| 31 | Gap | Toolbar scale |
+| 32 | Gap | Toolbar follows pointer between screens |
+| 33 | Pending | Editor display placement |
+| 34 | Gap | Animated previews throughout the library |
+| 35 | Gap | Preview location |
+| 36 | Gap | Scrollbar thickness |
+| 37 | Gap | Display choice for notifications |
+| 38 | Note | Photo workspace group |
+| 39 | Gap | Promote background to layer |
+| 40 | Gap | Drop a layer into trash |
+| 41 | Gap | Paste editable type layers |
+| 42 | Ran | Animated crop via `video trim --crop`. Resizing during trim remains open. |
+| 43 | Pending | Export dialog format coverage |
+| 44 | Gap | Open QR links by modifier click |
+| 45 | Pending | Video conversion estimates |
+| 46 | Gap | Effect result ranking |
+| 47 | Pending | Scaling of utility windows |
+| 48 | Pending | Keyboard and screen reader navigation |
+| 49 | Gap | Display diagnostics report |
+| 50 | Gap | Clipboard goal chooser |
+| 51 | Note | Runtime upgrade |
+| 52 | Gap | Development release channel |
+
+</details>
+
+<details>
+<summary>22.4.0 · 20 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v22.4.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Gap | List and tile preference |
+| 2 | Gap | Preview visibility preference |
+| 3 | Gap | Live spacing preview |
+| 4 | Gap | Icon pack prompt |
+| 5 | Gap | Legacy icons throughout |
+| 6 | Ran | Measure color runs via `overlay ruler`. See remaining ruler interactions above. |
+| 7 | Note | Editor group |
+| 8 | Gap | Drag to resize canvas |
+| 9 | Gap | Automatic canvas expansion |
+| 10 | Ran | Pen arrowheads via `edit add pen --heads end` |
+| 11 | Ran | Rounded arrows via `edit add arrow --radius` |
+| 12 | Gap | Alternate tool shortcuts |
+| 13 | Pending | Hover geometry |
+| 14 | Note | Recorder group |
+| 15 | Gap | HDR conversion toggle |
+| 16 | Gap | Pre-recording device bar |
+| 17 | Gap | Automatic fallback from AVC to HEVC |
+| 18 | Gap | Clipboard goal chooser |
+| 19 | Pending | One-off delay on live capture |
+| 20 | Gap | Remember deletion prompt choice |
+
+</details>
+
+<details>
+<summary>22.3.0 · 8 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v22.3.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Gap | Legacy icon set |
+| 2 | Note | Selection group |
+| 3 | Ran | Several areas, `overlay area add` |
+| 4 | Gap | Compact layout |
+| 5 | Gap | Movable toolbar |
+| 6 | Pending | Live transparent capture |
+| 7 | Pending | Editor opening display |
+| 8 | Pending | Time to first capture |
+
+</details>
+
+<details>
+<summary>22.2.0 · 11 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v22.2.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Product icon redesign |
+| 2 | Ran | `image convert --lossless` for WebP. Separate compression effort remains open. |
+| 3 | Note | Photo workspace group |
+| 4 | Gap | Full translation coverage |
+| 5 | Gap | Open layered workspace automatically |
+| 6 | Gap | Open layered workspace from library |
+| 7 | Windows | Explorer extension is Windows-specific |
+| 8 | Gap | Custom title bar for photo documents |
+| 9 | Ran | WebP via `image convert --lossless` |
+| 10 | Gap | Saved export preferences |
+| 11 | Gap | Clear recent photo documents |
+
+</details>
+
+<details>
+<summary>22.1.0 · 10 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v22.1.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Gap | Layered photo workspace |
+| 2 | Pending | Native GIF recording |
+| 3 | Gap | Custom selection toolbar |
+| 4 | Ran | Clone via `overlay tool clone` |
+| 5 | Ran | Local totals via `history stats` |
+| 6 | Note | Annotation icon redesign |
+| 7 | Gap | Searchable typeface chooser |
+| 8 | Pending | Dimming outside the region |
+| 9 | Pending | Rectangle gesture details |
+| 10 | Pending | Legacy crop gesture |
+
+</details>
+
+<details>
+<summary>22.0.0 · 101 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v22.0.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Recorder group |
+| 2 | Pending | Native recording |
+| 3 | Pending | System sound during recording |
+| 4 | Access | Microphone consent |
+| 5 | Access | Camera consent |
+| 6 | Gap | Preflight device bar |
+| 7 | Pending | Recording delay |
+| 8 | Pending | Per-session sound |
+| 9 | Access | Microphone choice |
+| 10 | Access | Camera choice |
+| 11 | Pending | Cursor inclusion |
+| 12 | Pending | Mouse highlight while recording |
+| 13 | Pending | Maximum recording rate |
+| 14 | Gap | Automatic highlight preference |
+| 15 | Gap | Restart within recording |
+| 16 | Gap | Timer switch |
+| 17 | Gap | Button labels switch |
+| 18 | Note | Retired recorder dependencies |
+| 19 | Gap | HDR screenshot adjustment |
+| 20 | Windows | Windows installer signing |
+| 21 | Windows | Windows executable warning |
+| 22 | Note | Utility redesign |
+| 23 | Note | Screen tools group |
+| 24 | Ran | `color convert` |
+| 25 | Ran | `highlight start --out` preview |
+| 26 | Ran | `pin open --hidden` |
+| 27 | Ran | `overlay ruler` |
+| 28 | Ran | `overlay pick` on file |
+| 29 | Note | Image group |
+| 30 | Ran | `cutout` |
+| 31 | Ran | `icon` |
+| 32 | Ran | `beautify` |
+| 33 | Ran | `combine` |
+| 34 | Ran | `compare` |
+| 35 | Ran | `image convert` |
+| 36 | Ran | `edit apply` |
+| 37 | Ran | `effects sheet` |
+| 38 | Ran | `resize` |
+| 39 | Ran | `split` |
+| 40 | Ran | `image thumb` |
+| 41 | Gap | Dedicated viewer |
+| 42 | Ran | `effects batch` with watermark |
+| 43 | Note | Video group |
+| 44 | Ran | `video join` to GIF |
+| 45 | Ran | `video trim` on GIF |
+| 46 | Ran | `video render` |
+| 47 | Gap | Standalone player |
+| 48 | Ran | `video sheet` |
+| 49 | Ran | `video trim` |
+| 50 | Note | Data group |
+| 51 | Access | AI provider |
+| 52 | Ran | `hash --check` |
+| 53 | Ran | `index` |
+| 54 | Ran | `metadata` |
+| 55 | Ran | `text` |
+| 56 | Ran | `codes read` |
+| 57 | Access | Remote storage accounts |
+| 58 | Note | System group |
+| 59 | Access | Control another app’s window |
+| 60 | Ran | `clipboard view` on a named board |
+| 61 | Pending | Window inspection |
+| 62 | Pending | Display patterns |
+| 63 | Pending | Network activity view |
+| 64 | Gap | Categorized tool grid |
+| 65 | Gap | Hide individual tools |
+| 66 | Pending | Video in image history |
+| 67 | Pending | Trim video from history menu |
+| 68 | Pending | Trim GIF from history menu |
+| 69 | Pending | Drop target for sharing |
+| 70 | Gap | Toast actions |
+| 71 | Gap | Notification sizing |
+| 72 | Pending | Search across settings |
+| 73 | Note | Runtime update |
+| 74 | Note | Encoder dependency update |
+| 75 | Gap | Czech localization |
+| 76 | Gap | Swedish localization |
+| 77 | Gap | Hindi localization |
+| 78 | Gap | Thai localization |
+| 79 | Gap | Danish localization |
+| 80 | Gap | Full window translation |
+| 81 | Pending | Eraser edge blending |
+| 82 | Note | About novelty |
+| 83 | Note | Editor novelty |
+| 84 | Access | S3 multipart transfer |
+| 85 | Access | S3 parallel parts |
+| 86 | Access | S3 removal rights |
+| 87 | Access | img.fish account or service |
+| 88 | Access | Immich server |
+| 89 | Access | MEGA account |
+| 90 | Access | uPaste service change |
+| 91 | Access | Vault.ooo service |
+| 92 | Pending | First launch experience |
+| 93 | Gap | Always-on-top switch |
+| 94 | Gap | Title-bar theme switch |
+| 95 | Gap | Viewer zoom pivot |
+| 96 | Gap | Reset zoom by middle click |
+| 97 | Gap | PNG compression level |
+| 98 | Gap | PNG filter selector |
+| 99 | Gap | JPEG sampling |
+| 100 | Gap | GIF quantizer |
+| 101 | Gap | BMP depth |
+
+</details>
+
+<details>
+<summary>21.0.0 · 54 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v21.0.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Ran | `cutout` |
+| 2 | Ran | `compare` |
+| 3 | Gap | Full localization |
+| 4 | Note | Editor group |
+| 5 | Gap | Toolbar customization |
+| 6 | Pending | Color sampling from the editor |
+| 7 | Pending | Editor notifications |
+| 8 | Gap | Notification setting in editor |
+| 9 | Ran | Cursor stamp via `edit apply` |
+| 10 | Gap | Blur behind spotlight |
+| 11 | Gap | Double-click emoji chooser |
+| 12 | Gap | Double-click image chooser |
+| 13 | Gap | Hide all editor bars |
+| 14 | Note | Step formats |
+| 15 | Ran | Numeric steps via `edit add step` |
+| 16 | Ran | Uppercase letters via `edit add step` |
+| 17 | Ran | Lowercase letters via `edit add step` |
+| 18 | Ran | Uppercase Roman via `edit add step` |
+| 19 | Ran | Lowercase Roman via `edit add step` |
+| 20 | Note | Label alignment |
+| 21 | Pending | Left alignment in both tools |
+| 22 | Pending | Centered alignment in both tools |
+| 23 | Pending | Right alignment in both tools |
+| 24 | Pending | Bold for both callouts and steps |
+| 25 | Pending | Italic callouts |
+| 26 | Gap | Switchable tails on steps and callouts |
+| 27 | Gap | Save automatically on exit confirmation |
+| 28 | Note | Stroke patterns |
+| 29 | Ran | Solid stroke via `edit apply` |
+| 30 | Pending | Dashed stroke on every listed tool |
+| 31 | Pending | Dotted stroke on every listed tool |
+| 32 | Gap | Named dash-dot style |
+| 33 | Gap | Named dash-dot-dot style |
+| 34 | Note | Rotation group |
+| 35 | Pending | Rotate box |
+| 36 | Pending | Rotate ellipse |
+| 37 | Pending | Rotate callout |
+| 38 | Pending | Rotate marker |
+| 39 | Pending | Rotate blur |
+| 40 | Pending | Rotate pixelation |
+| 41 | Pending | Rotate lens |
+| 42 | Pending | Modifier to bypass picking |
+| 43 | Pending | Modifier to constrain creation |
+| 44 | Gap | Favorite effects menu |
+| 45 | Pending | Elliptical spotlight and lens |
+| 46 | Pending | Interactive gradient stops |
+| 47 | Note | Shadow controls |
+| 48 | Gap | Individual shadow color |
+| 49 | Gap | Individual shadow blur |
+| 50 | Gap | Individual shadow opacity |
+| 51 | Gap | Individual shadow X offset |
+| 52 | Gap | Individual shadow Y offset |
+| 53 | Note | Novelty |
+| 54 | Windows | GeForce overlay filtering targets Windows gaming software |
+
+</details>
+
+<details>
+<summary>20.2.0 · 27 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v20.2.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Editor group |
+| 2 | Ran | Picture mark via `edit apply` |
+| 3 | Note | Arrow choices |
+| 4 | Ran | Double head via `edit add pen --heads both` |
+| 5 | Pending | Basic arrow style |
+| 6 | Ran | Plain line via `edit apply` |
+| 7 | Gap | Arrow preview menu |
+| 8 | Ran | Starting number via `edit add step` |
+| 9 | Pending | Printing shortcut |
+| 10 | Pending | Draw from beyond bounds |
+| 11 | Note | Editor menu group |
+| 12 | Pending | System appearance |
+| 13 | Pending | Theme selector |
+| 14 | Pending | System accent |
+| 15 | Gap | Custom accent |
+| 16 | Pending | Persistent window position |
+| 17 | Gap | Exit preference |
+| 18 | Gap | Fit on open preference |
+| 19 | Gap | Quick crop preference |
+| 20 | Gap | Auto-close after task |
+| 21 | Gap | Editor auto-copy preference |
+| 22 | Gap | Insert dialog preference |
+| 23 | Gap | Editor-specific settings pane |
+| 24 | Gap | Legacy editor switch |
+| 25 | Pending | Middle-drag panning |
+| 26 | Gap | Insertion dialog placement |
+| 27 | Note | Encoder dependency update |
+
+</details>
+
+<details>
+<summary>20.1.0 · 19 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v20.1.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Editor group |
+| 2 | Gap | Choose legacy editor |
+| 3 | Pending | High-density display behavior |
+| 4 | Pending | Insert line break via shortcut |
+| 5 | Pending | Font selection in labels |
+| 6 | Note | Arrow style group |
+| 7 | Gap | Classic selector |
+| 8 | Gap | Modern selector |
+| 9 | Pending | Bend control for lines |
+| 10 | Gap | Pasted picture placement dialog |
+| 11 | Gap | Insert centered |
+| 12 | Gap | Append below |
+| 13 | Gap | Append to right |
+| 14 | Gap | Quick crop mode |
+| 15 | Pending | Copy and task shortcuts |
+| 16 | Pending | Pen hit testing |
+| 17 | Ran | Save new file via `export` |
+| 18 | Pending | Open latest from notification |
+| 19 | Pending | Recent local file links |
+
+</details>
+
+<details>
+<summary>20.0.4 · 1 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v20.0.4)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Maintenance |
+
+</details>
+
+<details>
+<summary>20.0.2 · 83 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v20.0.2)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Windows | Microsoft Store architecture |
+| 2 | Note | Editor rewrite |
+| 3 | Note | Annotation group |
+| 4 | Pending | Select with V |
+| 5 | Ran | Box via `edit apply` |
+| 6 | Ran | Ellipse via `edit apply` |
+| 7 | Ran | Line via `edit apply` |
+| 8 | Ran | Arrow via `edit apply` |
+| 9 | Ran | Pen via `edit apply` |
+| 10 | Ran | Label via `edit apply` |
+| 11 | Ran | Emoji via `edit add emoji` with platform glyphs |
+| 12 | Ran | Callout via `edit apply` |
+| 13 | Ran | Step via `edit apply` |
+| 14 | Ran | Marker via `edit apply` |
+| 15 | Ran | Erase via `edit apply` |
+| 16 | Ran | Blur via `edit apply` |
+| 17 | Ran | Pixelation via `edit apply` |
+| 18 | Ran | Magnifier via `edit apply` |
+| 19 | Ran | Spotlight via `edit apply` |
+| 20 | Pending | Interactive crop |
+| 21 | Ran | Remove strip via `edit add cut` |
+| 22 | Note | Background group |
+| 23 | Pending | Margin and padding separately |
+| 24 | Pending | Backdrop padding |
+| 25 | Gap | Smart padding |
+| 26 | Pending | Backdrop corners |
+| 27 | Pending | Shadow radius |
+| 28 | Pending | Aspect presets |
+| 29 | Pending | All backdrop modes |
+| 30 | Note | Effect families |
+| 31 | Gap | Complete geometry set |
+| 32 | Gap | Complete adjustment set |
+| 33 | Gap | Complete filter set |
+| 34 | Gap | Complete drawing set |
+| 35 | Note | File shortcuts |
+| 36 | Pending | New document |
+| 37 | Pending | Open document |
+| 38 | Ran | `save` to folder |
+| 39 | Ran | `export` to named path |
+| 40 | Pending | Editor exit |
+| 41 | Note | Task shortcuts |
+| 42 | Pending | Run tasks from editor |
+| 43 | Pending | Cancel from editor |
+| 44 | Ran | `clipboard write` on named board |
+| 45 | Ran | `save` to folder |
+| 46 | Ran | `export` with path |
+| 47 | Ran | `pin open --hidden` |
+| 48 | Ran | `uploader test` on loopback |
+| 49 | Note | Editing shortcuts |
+| 50 | Ran | `edit undo` |
+| 51 | Ran | `edit redo` |
+| 52 | Pending | Remove one mark |
+| 53 | Pending | Remove all marks |
+| 54 | Gap | Flatten into the original |
+| 55 | Pending | Cut mark |
+| 56 | Pending | Copy mark |
+| 57 | Pending | Paste mark |
+| 58 | Pending | Duplicate mark |
+| 59 | Pending | Move to front |
+| 60 | Pending | Move forward |
+| 61 | Pending | Move backward |
+| 62 | Ran | `edit order` to back |
+| 63 | Note | Editor preferences |
+| 64 | Gap | Legacy mode |
+| 65 | Pending | Follow appearance |
+| 66 | Pending | System accent |
+| 67 | Pending | Remember location |
+| 68 | Gap | Exit dialog preference |
+| 69 | Gap | Fit on open preference |
+| 70 | Gap | Close on task preference |
+| 71 | Gap | Copy on edit preference |
+| 72 | Gap | Crosshair preference |
+| 73 | Access | PrivateBin server |
+| 74 | Note | Historic MEGA retirement |
+| 75 | Access | AI model discovery |
+| 76 | Gap | Hash result icons |
+| 77 | Pending | Curve smoothing |
+| 78 | Access | SFTP performance with a server |
+| 79 | Windows | Filtering non-activatable Win32 windows |
+| 80 | Access | Compatible model endpoint |
+| 81 | Access | Configurable AI endpoint |
+| 82 | Note | Emoji asset change |
+| 83 | Ran | `copy folder` on named board |
+
+</details>
+
+<details>
+<summary>19.0.2 · 1 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v19.0.2)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Maintenance |
+
+</details>
+
+<details>
+<summary>19.0.1 · 21 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v19.0.1)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Pending | Initial sharing default on a fresh install |
+| 2 | Access | Opt-in AI analysis |
+| 3 | Access | Provider credentials |
+| 4 | Note | Provider list |
+| 5 | Access | OpenAI access |
+| 6 | Access | Gemini access |
+| 7 | Access | OpenRouter access |
+| 8 | Access | Custom model endpoint |
+| 9 | Note | Encoder dependency update |
+| 10 | Ran | Spotlight via `overlay tool spotlight` |
+| 11 | Pending | Center guide on a region |
+| 12 | Pending | Light and transparent gesture performance |
+| 13 | Pending | Automatic history paging |
+| 14 | Gap | Thumbnail height preference |
+| 15 | Pending | Stop timer via global shortcut |
+| 16 | Gap | Machine name in exported filename |
+| 17 | Gap | Sticker manipulation controls |
+| 18 | Gap | Per-machine destination profiles |
+| 19 | Ran | Directory-only reports via `index --folders-only` |
+| 20 | Gap | Pin zoom increment |
+| 21 | Note | Storage dependency |
+
+</details>
+
+<details>
+<summary>18.0.1 · 1 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v18.0.1)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Maintenance |
+
+</details>
+
+<details>
+<summary>18.0.0 · 35 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v18.0.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Runtime change |
+| 2 | Note | Installer size |
+| 3 | Windows | Windows 7 requirements |
+| 4 | Note | History group |
+| 5 | Note | Storage implementation |
+| 6 | Note | Migration of legacy data |
+| 7 | Gap | Bulk folder import |
+| 8 | Ran | Favorite via `history tag latest favorite` |
+| 9 | Ran | Tag via `history tag` |
+| 10 | Gap | Edit metadata freely |
+| 11 | Gap | Rename underlying file |
+| 12 | Ran | `history remove` to trash |
+| 13 | Pending | Delete file and record as a pair |
+| 14 | Ran | Details via `history show` |
+| 15 | Pending | Dedicated image-only history |
+| 16 | Ran | Totals via `history stats` |
+| 17 | Note | Menu artwork |
+| 18 | Pending | Dark appearance |
+| 19 | Pending | Quick QR workflow |
+| 20 | Pending | QR sound |
+| 21 | Pending | QR shortcut |
+| 22 | Pending | Video thumbnails |
+| 23 | Pending | Play overlay |
+| 24 | Windows | Windows associations for the two custom extensions |
+| 25 | Gap | Scrolling method selector |
+| 26 | Gap | Separate copy sound |
+| 27 | Pending | Metadata drop target |
+| 28 | Gap | Hide desktop icons |
+| 29 | Pending | Restore off-screen window |
+| 30 | Note | Destination page move |
+| 31 | Note | About layout |
+| 32 | Note | About links |
+| 33 | Gap | Delete from notification |
+| 34 | Note | Retired Twitter integration |
+| 35 | Note | Retired Jira integration |
+
+</details>
+
+<details>
+<summary>17.1.0 · 20 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v17.1.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Ran | Inspect via `metadata` and re-encode via `image convert`. Lossless stripping is open. |
+| 2 | Pending | Metadata shortcut |
+| 3 | Pending | Dark scrollbars |
+| 4 | Note | Encoder dependency |
+| 5 | Ran | HEVC via `video sample --codec hevc` |
+| 6 | Note | Workflow artwork |
+| 7 | Note | Command group |
+| 8 | Ran | Pin path via `pin open --hidden` |
+| 9 | Ran | File pin via `pin open --hidden` |
+| 10 | Ran | Conversion via `video render` |
+| 11 | Ran | OCR via `text` |
+| 12 | Ran | QR via `codes read` |
+| 13 | Ran | Checksum via `hash` |
+| 14 | Ran | Upload via local `uploader test` |
+| 15 | Ran | Properties via `metadata` |
+| 16 | Ran | Metadata-free re-encode via `image convert` |
+| 17 | Gap | Separate checksum sound |
+| 18 | Note | DNS utility retired |
+| 19 | Pending | Arrow keys on focused pin |
+| 20 | Note | Retired appearance toggle |
+
+</details>
+
+<details>
+<summary>17.0.0 · 28 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v17.0.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Scrolling group |
+| 2 | Gap | Ignore last 50 pixels |
+| 3 | Gap | Detect persistent footer |
+| 4 | Pending | Copy after live scroll |
+| 5 | Note | Action sound group |
+| 6 | Gap | Recorder sounds |
+| 7 | Gap | Scroll sound |
+| 8 | Gap | Pin sound |
+| 9 | Gap | Picker sound |
+| 10 | Gap | Window styling sound |
+| 11 | Gap | Browser action sound |
+| 12 | Gap | OCR sound |
+| 13 | Gap | Shortcut toggle sound |
+| 14 | Gap | Play on completion preference |
+| 15 | Gap | Custom completion file |
+| 16 | Gap | Silent OCR notification setting |
+| 17 | Pending | Notification suppression |
+| 18 | Gap | Arabic localization |
+| 19 | Windows | Registry controls |
+| 20 | Pending | History on task failure |
+| 21 | Access | Restore third-party frame |
+| 22 | Access | Change active window frame |
+| 23 | Access | Change third-party window stacking |
+| 24 | Gap | Close all pins shortcut |
+| 25 | Note | Logo retirement |
+| 26 | Note | Photos retirement |
+| 27 | Note | Shortener retirement |
+| 28 | Note | Old uploader syntax retired |
+
+</details>
+
+<details>
+<summary>16.1.0 · 20 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v16.1.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Release channel group |
+| 2 | Gap | Release selector |
+| 3 | Gap | Prerelease selector |
+| 4 | Gap | Development selector |
+| 5 | Gap | Region shade preference |
+| 6 | Note | Scroll group |
+| 7 | Pending | Progress indicator |
+| 8 | Pending | Automatic stop |
+| 9 | Pending | Stitching throughput |
+| 10 | Pending | Wheel isolation |
+| 11 | Gap | Scrolling help shortcut |
+| 12 | Note | Encoder dependency |
+| 13 | Pending | Escape release action |
+| 14 | Gap | Quick action icon detection |
+| 15 | Pending | Cut backdrop |
+| 16 | Windows | Browser host registration in Windows |
+| 17 | Gap | Installer progress wording |
+| 18 | Gap | Extension setup choice |
+| 19 | Access | Drive permissions |
+| 20 | Access | Drive folder selection |
+
+</details>
+
+<details>
+<summary>16.0.1 · 1 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v16.0.1)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Maintenance |
+
+</details>
+
+<details>
+<summary>16.0.0 · 143 entries</summary>
+
+[Original notes](https://getsharex.com/changelog#v16.0.0)
+
+| # | Status | Mac action or difference |
+| ---: | --- | --- |
+| 1 | Note | Recording group |
+| 2 | Note | Encoder dependency |
+| 3 | Windows | Desktop Duplication API |
+| 4 | Windows | Windows GPU duplication route |
+| 5 | Pending | Pause through menu |
+| 6 | Pending | Recorder control layout |
+| 7 | Windows | NVIDIA preset on unsupported Mac hardware |
+| 8 | Windows | NVIDIA tuning on unsupported Mac hardware |
+| 9 | Windows | AMF usage on Windows |
+| 10 | Windows | AMF bitrate on Windows |
+| 11 | Gap | GIF palette and dither selectors |
+| 12 | Gap | Reset recording choices |
+| 13 | Pending | Actual frame-rate ceiling |
+| 14 | Note | Scrolling rewrite |
+| 15 | Pending | Live scroll interface |
+| 16 | Pending | Overlap detection quality |
+| 17 | Note | Obsolete scroll choices |
+| 18 | Pending | Stitch throughput |
+| 19 | Pending | Stitch between snapshots |
+| 20 | Gap | Pan scroll preview |
+| 21 | Note | Scrolling options |
+| 22 | Gap | Start delay |
+| 23 | Gap | Return to top |
+| 24 | Gap | Inter-scroll delay |
+| 25 | Gap | Scroll distance |
+| 26 | Gap | Automatic scroll destination |
+| 27 | Pending | Active region indicator |
+| 28 | Pending | Toggle scroll hotkey |
+| 29 | Note | Editor group |
+| 30 | Ran | `edit undo` and `edit redo` |
+| 31 | Pending | Unsaved edit detection |
+| 32 | Access | Load remote picture |
+| 33 | Pending | Copy shortcut |
+| 34 | Note | Framing group |
+| 35 | Pending | Frame action in context menu |
+| 36 | Pending | Frame after capture |
+| 37 | Pending | Frame shortcut |
+| 38 | Note | Framing options |
+| 39 | Pending | Margin value |
+| 40 | Pending | Padding value |
+| 41 | Gap | Smart padding |
+| 42 | Pending | Corner radius |
+| 43 | Pending | Shadow radius |
+| 44 | Pending | Shadow opacity |
+| 45 | Gap | Shadow distance |
+| 46 | Gap | Shadow direction |
+| 47 | Gap | Shadow color |
+| 48 | Note | Background modes |
+| 49 | Pending | Gradient backdrop |
+| 50 | Ran | Solid via `effects sheet` |
+| 51 | Ran | Image via `effects sheet` |
+| 52 | Access | Desktop picture access |
+| 53 | Pending | Transparent backdrop |
+| 54 | Note | Pin group |
+| 55 | Note | Pin toolbar |
+| 56 | Pending | Copy from pin |
+| 57 | Ran | Scale via `pin set --zoom` |
+| 58 | Pending | Pin options popover |
+| 59 | Ran | Close via `pin close` |
+| 60 | Gap | Auto-hide toolbar rule |
+| 61 | Note | Pin settings |
+| 62 | Ran | Position via `pin set --x --y` |
+| 63 | Gap | Pin offset preference |
+| 64 | Pending | Pin stacking |
+| 65 | Pending | Zoom origin |
+| 66 | Gap | Pin shadow switch |
+| 67 | Gap | Border switch |
+| 68 | Gap | Pin border thickness |
+| 69 | Gap | Pin outline color |
+| 70 | Gap | Minimized pin size |
+| 71 | Pending | Pin menus and popovers |
+| 72 | Windows | Windows corner policy |
+| 73 | Note | Pin worker implementation |
+| 74 | Note | Conversion group |
+| 75 | Gap | AV1 encoder |
+| 76 | Windows | NVIDIA encoders unavailable on Apple silicon |
+| 77 | Windows | Intel Quick Sync unavailable on Apple silicon |
+| 78 | Windows | AMF encoders unavailable on Apple silicon |
+| 79 | Gap | Target video bitrate |
+| 80 | Gap | Custom encoder argument box |
+| 81 | Gap | Output extension override |
+| 82 | Pending | Silent input handling across animation formats |
+| 83 | Note | QR group |
+| 84 | Note | QR form layout |
+| 85 | Ran | `codes make --size 257` |
+| 86 | Pending | Combined QR actions |
+| 87 | Note | Inspection group |
+| 88 | Note | Inspector layout |
+| 89 | Pending | Window listing |
+| 90 | Access | Set another window’s stacking |
+| 91 | Access | Set another window’s opacity |
+| 92 | Note | Checksum rename |
+| 93 | Note | Checksum interface change |
+| 94 | Note | OCR group |
+| 95 | Gap | OCR scaling preference |
+| 96 | Pending | Korean spacing |
+| 97 | Gap | Close OCR after service link |
+| 98 | Gap | Stored target window shortcut |
+| 99 | Note | Shortcut artwork |
+| 100 | Gap | Search autocomplete |
+| 101 | Note | Browser extension group |
+| 102 | Access | Browser link shortening |
+| 103 | Note | Extension wording |
+| 104 | Gap | Browser image upload |
+| 105 | Gap | Browser video upload |
+| 106 | Gap | Browser audio upload |
+| 107 | Gap | Browser text upload |
+| 108 | Gap | Data URLs in extension |
+| 109 | Gap | Extension after-capture actions |
+| 110 | Gap | Gradient preset library |
+| 111 | Gap | Gradient grid |
+| 112 | Note | Effect group |
+| 113 | Gap | Random effect selection |
+| 114 | Gap | Effect summaries |
+| 115 | Ran | Image backdrop via `effects sheet` |
+| 116 | Gap | Pixelation border |
+| 117 | Gap | Crop padding |
+| 118 | Gap | Automatic shadow expansion |
+| 119 | Gap | Particle edge controls |
+| 120 | Pending | Radius values for Gaussian blur |
+| 121 | Gap | Hebrew localization |
+| 122 | Access | Azure cache metadata |
+| 123 | Access | OneDrive links |
+| 124 | Access | Dropbox link style |
+| 125 | Note | Retired Gfycat |
+| 126 | Note | Retired Teknik |
+| 127 | Gap | Retry prompt for clipboard uploads |
+| 128 | Pending | Exit safeguard while recording |
+| 129 | Note | Profile editor width |
+| 130 | Pending | Output prompt mapping |
+| 131 | Note | Input prompt rename |
+| 132 | Note | Tray animation |
+| 133 | Pending | Escape in all windows |
+| 134 | Access | Google Lens service |
+| 135 | Note | Social name change |
+| 136 | Note | Update preference move |
+| 137 | Pending | Failed shortcut retry |
+| 138 | Pending | Hex channels |
+| 139 | Note | Configuration serialization |
+| 140 | Pending | Live progress in the main window |
+| 141 | Windows | Windows installer destination |
+| 142 | Windows | Windows named pipes |
+| 143 | Windows | Windows Snipping Tool shortcut |
+
+</details>

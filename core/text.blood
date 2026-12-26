@@ -185,8 +185,24 @@ priv fn match_text_boxes(reading: str, on: str, limit: u64, wrap: bool, whole: b
 }
 
 priv fn review_reply(reply: str, review: Vec<std.json.Value>, incomplete: bool = false) -> str {
-    if review.is_empty() { return put_text(reply, "advice", "Check the whole picture before sharing. Private words can be missed.") }
-    let result = put(reply, "review", std.json.encode(review))
+    if review.is_empty() && !incomplete { return put_text(reply, "advice", "Check the whole picture before sharing. Private words can be missed.") }
+    let places = review.map { area =>
+        let message = match text(area.encode(), "reason") {
+            "Cut off at edge" => "Cut off at the edge",
+            "Incomplete key block" => "Key block may be incomplete",
+            "Incomplete reading" => "Could not check the whole picture",
+            "Possible continuation" => "Could be the rest of a value",
+            "Private path" => "Path may contain private details",
+            "Small text" => "Text is small",
+            "Uncertain reading" | "Unread text" => "Could not read this",
+            "Unmatched field" => "Label suggests a private value",
+            "Unusual value" => "Looks like a private value",
+            "Unverified bank number" | "Unverified number" => "Check this number",
+            _ => "",
+        }
+        if message.is_empty() { area.clone() } else { parse_json(put_text(area.encode(), "message", message)) }
+    }
+    let result = if places.is_empty() { reply.clone() } else { put(reply, "review", std.json.encode(places)) }
     if incomplete {
         return put_text(put(result, "incomplete", "true"), "warning", "The text reading was incomplete. Check the picture before sharing.")
     }

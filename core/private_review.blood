@@ -22,13 +22,32 @@ priv fn doubt(mut places: Vec<Doubt>, box: PickBox, reason: str) {
     places.push(Doubt { box, reason: reason.clone() })
 }
 
-priv fn review_box(box: PickBox, page: Reading, reason: str) -> std.json.Value {
+priv fn review_padding(box: PickBox, page: Reading) -> PickBox {
     let pad = std.num.max<i64>(3, std.num.min(box.h, box.w) / 4)
     let x = std.num.max<i64>(0, box.x - pad)
     let y = std.num.max<i64>(0, box.y - pad)
     let w = std.num.min(page.w, box.x + box.w + pad) - x
     let h = std.num.min(page.h, box.y + box.h + pad) - y
-    parse_json("{\"x\":$x,\"y\":$y,\"w\":$w,\"h\":$h,\"reason\":${quote(reason)}}")
+    PickBox { x, y, w, h }
+}
+
+priv fn review_box(box: PickBox, reason: str) -> std.json.Value {
+    parse_json("{\"x\":${box.x},\"y\":${box.y},\"w\":${box.w},\"h\":${box.h},\"reason\":${quote(reason)}}")
+}
+
+priv fn visible_review_parts(box: PickBox, cover: PickBox) -> Vec<PickBox> {
+    if !boxes_touch(box, cover, 0) { return [box] }
+    let left = std.num.max(box.x, cover.x)
+    let top = std.num.max(box.y, cover.y)
+    let right = std.num.min(box.x + box.w, cover.x + cover.w)
+    let bottom = std.num.min(box.y + box.h, cover.y + cover.h)
+    let parts: Vec<PickBox> = [
+        PickBox { x: box.x, y: box.y, w: box.w, h: top - box.y },
+        PickBox { x: box.x, y: top, w: left - box.x, h: bottom - top },
+        PickBox { x: right, y: top, w: box.x + box.w - right, h: bottom - top },
+        PickBox { x: box.x, y: bottom, w: box.w, h: box.y + box.h - bottom },
+    ]
+    parts.filter { part => part.w > 0 && part.h > 0 }
 }
 
 priv fn mixed_code(value: str) -> bool {
@@ -146,7 +165,9 @@ priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bo
     let linked = hits.any { hit => contains_center(area, hit) }
     if !linked && !ordinary && page.review_covers.any({ cover =>
         same_row(area, cover) && ((area.x - cover.x - cover.w).abs() <= short / 2 || (cover.x - area.x - area.w).abs() <= short / 2)
-    }) { doubt(mut places, area, "Possible continuation") }
+    }) && !line.words.any({ word => private_caption(std.text.lower(word.text)) }) {
+        doubt(mut places, area, "Possible continuation")
+    }
     if sensitive && !linked && (value == "street" || value == "road" || value == "avenue") {
         doubt(mut places, area, "Possible continuation")
     }
@@ -242,7 +263,7 @@ priv fn check_wraps(page: Reading, hits: Vec<PickBox>, mut places: Vec<Doubt>) {
 priv fn private_review(page: Reading, hits: Vec<PickBox>, previous: Vec<std.json.Value>) -> Vec<std.json.Value> {
     let places: Vec<Doubt> = []
     if page.incomplete || page.lines.len() > 4096 || hits.len() > 4096 || page.review_covers.len() > 4096 {
-        return [review_box(PickBox { w: page.w, h: page.h }, page, "Incomplete reading")]
+        return [review_box(PickBox { w: page.w, h: page.h }, "Incomplete reading")]
     }
     let all = std.text.lower(page.text)
     let sensitive = all.contains("ship to:") || all.contains("bank statement") || all.contains("payment details") || all.contains("tax return") ||
@@ -273,12 +294,28 @@ priv fn private_review(page: Reading, hits: Vec<PickBox>, previous: Vec<std.json
         if !prompt { doubt(mut places, box, "Uncertain reading") }
     }
     check_wraps(page, hits, mut places)
+    let incomplete = review_box(PickBox { w: page.w, h: page.h }, "Incomplete reading")
+    if page.lines.is_empty() || places.len() >= 256 { return [incomplete] }
     places.sort_by { a, b => if a.box.y == b.box.y { std.Ord.cmp(a.box.x, b.box.x) } else { std.Ord.cmp(a.box.y, b.box.y) } }
-    let result = places.map { spot => review_box(spot.box, page, spot.reason) }
-    if page.lines.is_empty() || places.len() >= 256 {
-        result.push(review_box(PickBox { w: page.w, h: page.h }, page, "Incomplete reading"))
+    if page.review_covers.is_empty() { return places.map { spot => review_box(review_padding(spot.box, page), spot.reason) } }
+    let visible: Vec<Doubt> = []
+    for spot in places {
+        if page.review_covers.any({ cover => contains(placement_word(cover), placement_word(spot.box)) }) { continue }
+        let parts: Vec<PickBox> = [review_padding(spot.box, page)]
+        for cover in page.review_covers {
+            let next: Vec<PickBox> = []
+            for part in parts { next.append_move(visible_review_parts(part, cover)) }
+            if next.len() > 256 { return [incomplete] }
+            parts = next
+            if parts.is_empty() { break }
+        }
+        for part in parts {
+            if boxes_touch(part, spot.box, 0) { visible.push(Doubt { box: part, reason: spot.reason.clone() }) }
+        }
+        if visible.len() > 256 { return [incomplete] }
     }
-    result
+    visible.sort_by { a, b => if a.box.y == b.box.y { std.Ord.cmp(a.box.x, b.box.x) } else { std.Ord.cmp(a.box.y, b.box.y) } }
+    visible.map { spot => review_box(spot.box, spot.reason) }
 }
 
 priv fn incomplete_review(review: Vec<std.json.Value>) -> bool {
@@ -291,7 +328,7 @@ priv fn reviewed_boxes(page: Reading, kinds: Vec<str>, limit: u64) -> str {
     let hits = std.json.decode<Vec<PickBox>>(field(reply, "boxes").encode()) ?? []
     let previous = std.json.decode<Vec<std.json.Value>>(field(reply, "review").encode()) ?? []
     let review = private_review(page, hits, previous)
-    review_reply(without_fields(reply, ["warning", "review", "advice"]), review, incomplete_review(review))
+    review_reply(without_fields(reply, ["warning", "review", "advice"]), review, flag(reply, "truncated") || incomplete_review(review))
 }
 
 priv fn reviewed_scan(page: Reading, names: Vec<str>) -> PrivateScan {
@@ -304,12 +341,15 @@ priv fn reviewed_scan(page: Reading, names: Vec<str>) -> PrivateScan {
 
 pub fn same_review_geometry(doc: EditDocument) -> bool {
     if doc.crop.is_some() || doc.outset.is_some() || doc.backdrop.is_some() { return false }
-    if doc.marks.any({ m => mark_text(m, "kind") == "cut" && !((m.get("hidden") ?? .Null).as_bool() ?? false) }) { return false }
+    if doc.marks.any({ m =>
+        !((m.get("hidden") ?? .Null).as_bool() ?? false) &&
+            (mark_text(m, "kind") == "cut" || mark_text(m, "kind") == "redact" && number(m, "rotate") != 0.0)
+    }) { return false }
     for effect in doc.effects {
         if !((effect.get("enabled") ?? .Null).as_bool() ?? true) { continue }
         match mark_text(effect, "kind") {
             "auto-crop" | "canvas" | "crop" | "flip" | "force-proportions" | "resize" | "rotate" | "scale" |
-            "skew" | "border" | "reflection" | "shadow" | "glow" | "outline" | "torn-edge" | "wave-edge" => return false,
+            "skew" | "tile" | "slice" | "border" | "reflection" | "shadow" | "glow" | "outline" | "torn-edge" | "wave-edge" => return false,
             _ => (),
         }
     }

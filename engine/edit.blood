@@ -28,7 +28,11 @@ priv fn with_private_ink(path: str, page: str, client: i32 = -1) -> str needs { 
         let dir = std.path.parent(path) ?? ""
         let saved = read_json("$dir/edit.json") ?? ""
         let .Ok(doc) = try shatter.edit_decode(saved) else { return shatter.put(page, "incomplete", "true") }
-        if !shatter.same_review_geometry(doc) { return shatter.put(page, "incomplete", "true") }
+        let original_meta = read_json("$dir/meta.json") ?? ""
+        if !shatter.same_review_geometry(doc) || option_count(page, "w", 0) != option_count(original_meta, "w", 0) ||
+            option_count(page, "h", 0) != option_count(original_meta, "h", 0) {
+            return shatter.put(page, "incomplete", "true")
+        }
         source = shatter.put(page, "review_covers", std.json.encode(shatter.review_covers(doc)))
     }
     let scan = unread_ink(path, page, client)

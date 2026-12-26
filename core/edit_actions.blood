@@ -200,7 +200,7 @@ pub fn placement_reply(reply: str, report: EditPlacement) -> str {
     let result = reply.clone()
     if !report.counts.is_empty() { result = put(result, "counts", std.json.encode(report.counts)) }
     if !report.matches.is_empty() { result = put(result, "matches", std.json.encode(report.matches)) }
-    if report.counts.is_empty() && report.review.is_empty() { return result }
+    if report.counts.is_empty() && report.review.is_empty() && !report.incomplete { return result }
     review_reply(result, report.review, report.incomplete)
 }
 

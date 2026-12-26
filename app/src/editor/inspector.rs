@@ -506,7 +506,7 @@ fn private_places(e: &Editor, k: Look, body: El) -> El {
         .w_full()
         .gap(6.)
         .child(header)
-        .child(k.label(field(place, "reason"), k.danger, 13., 500.).key("review-reason").role("status").wrap().w_full());
+        .child(k.label(field(place, "message"), k.danger, 13., 500.).key("review-reason").role("status").wrap().w_full());
     if place["reason"] != "Incomplete reading" {
         section = section.child(
             button(k, "redact-place", "Redact this place", true, |s, _| {

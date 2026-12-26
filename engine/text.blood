@@ -107,6 +107,9 @@ pub fn read_text(request: str, client: i32 = -1) -> str needs { World } {
     let file = !shatter.field(request, "out").is_null()
     let out = shatter.text(request, "out")
     if file {
+        if std.text.lower(shatter.text(shatter.field(request, "on").encode(), "pattern").trim()) == "private" {
+            return shatter.refuse("usage", "Private review returns boxes. Use text without a pattern to save a transcript.")
+        }
         let problem = report_problem(out, ".txt")
         if !problem.is_empty() { return problem }
     }
@@ -150,8 +153,12 @@ priv fn recognize_text(request: str, client: i32) -> str needs { World } {
     let query = text_preferences(shatter.put(input, "list", "false"))
     let on = shatter.field(request, "on")
     let pattern = !((on.get("pattern") ?? .Null).as_str() ?? "").is_empty()
+    let private = std.text.lower(shatter.text(on.encode(), "pattern").trim()) == "private"
+    if private && (shape != "original" || join || prose) {
+        return shatter.refuse("usage", "Private review returns boxes. Use text without a pattern to format a transcript.")
+    }
     let accurate = shatter.flag(request, "accurate") || pattern || shape != "original"
-    let saved = if stamp.is_empty() { "" } else {
+    let saved = if stamp.is_empty() || private { "" } else {
         try { words_corrected(id, stamp)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
     }
     if !shatter.text(saved, "code").is_empty() { return saved }
@@ -190,17 +197,17 @@ priv fn recognize_text(request: str, client: i32) -> str needs { World } {
             std.json.encode(reading)
         }
     if !shatter.text(page, "error").is_empty() { return page }
-    let result = if shatter.flag(request, "plain") {
+    let result = if private || shatter.flag(request, "plain") {
         let source = std.json.Value.parse(page) ?? .Null
         let summary = std.json.object()
-        for key in ["w", "h", "text", "recognition", "incomplete"] { summary.push(key, source.get(key) ?? .Null) }
+        for key in ["w", "h", "recognition", "incomplete"] { summary.push(key, source.get(key) ?? .Null) }
+        if !private { summary.push("text", source.get("text") ?? .Null) }
         summary.push("line_count", std.json.Value.from_u64((source.get("lines") ?? .Null).len()))
         summary.finish().encode()
     } else { page.clone() }
     if on.is_object() {
         if pattern {
-            let review = std.text.lower(shatter.text(on.encode(), "pattern").trim()) == "private"
-            matched = shatter.text_boxes(if review { with_private_ink(path, page, client) } else { page }, on.encode())
+            matched = shatter.text_boxes(if private { with_private_ink(path, page, client) } else { page }, on.encode())
             if !shatter.text(matched, "error").is_empty() { return matched }
         }
         result = shatter.put(result, "boxes", shatter.field(matched, "boxes").encode())
@@ -240,7 +247,7 @@ priv fn recognize_text(request: str, client: i32) -> str needs { World } {
     }
     if id.is_empty() { return result }
     let changed = false
-    if !identity.is_empty() && saved.is_empty() {
+    if !private && !identity.is_empty() && saved.is_empty() {
         changed = try { keep_reading(input, identity, page)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
     }
     if !dir.is_empty() && words_stamp(dir) != stamp { return words_conflict() }

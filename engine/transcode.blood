@@ -19,6 +19,13 @@ priv fn movie_input(request: str, client: i32) -> str needs { World } {
     visible_request(obj.finish().encode(), client) catch { HeldBack { reply } => reply }
 }
 
+priv fn movie_snapshot(path: str) -> FilmSnapshot needs { World } fails { std.sys.IoError } {
+    let id = library_owner(std.sys.Fs.resolve(path)?)?
+    let dir = "${home()}/captures/$id"
+    let (saved, stack) = if id.is_empty() { ("", "") } else { edit_snapshot("$dir/edit.json", "$dir/edit-history.json", true)? }
+    FilmSnapshot { id, dir, path:path.clone(), saved, stack }
+}
+
 priv fn movie_file(request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let path = shatter.text(request, "path")
     let out = shatter.text(request, "out")
@@ -44,18 +51,18 @@ priv fn movie_file(request: str, client: i32) -> str needs { World } fails { std
             plan = shatter.put_text(plan, "binary", binary)
         }
     }
+    if !list {
+        if cut && ext != "mov" && ext != "mp4" { return shatter.refuse("usage", "Choose a new MP4 or MOV path.") }
+        let dest = check_tool_path(out, false)?
+        if !dest.is_empty() { return dest }
+        if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
+    }
+    if planned_movie(request, client) is .Some(reply) { return reply }
     let checked = check_tool_path(path, true)?
     if !checked.is_empty() { return checked }
     let input = shatter.put(request, "client", "$client")
     if list { return shatter.native.call("video.keyframes", input) }
-    if cut && ext != "mov" && ext != "mp4" { return shatter.refuse("usage", "Choose a new MP4 or MOV path.") }
-    let dest = check_tool_path(out, false)?
-    if !dest.is_empty() { return dest }
-    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
-    let id = library_owner(std.sys.Fs.resolve(path)?)?
-    let dir = "${home()}/captures/$id"
-    let (saved, stack) = if id.is_empty() { ("", "") } else { edit_snapshot("$dir/edit.json", "$dir/edit-history.json", true)? }
-    let item = FilmSnapshot { id, dir, path, saved, stack }
+    let item = movie_snapshot(path)?
     if !item.saved.is_empty() && item.path != "${item.dir}/render.mp4" {
         return shatter.refuse("conflict", "The video changed. Try the capture ID again.")
     }
@@ -86,7 +93,9 @@ pub fn movie_request(input: str, client: i32) -> str needs { World } {
     if !shatter.text(request, "code").is_empty() { return request }
     if shatter.text(request, "ask") == "video.trim" && (!shatter.flag(request, "lossless") || std.text.lower(shatter.text(request, "out")).ends_with(".gif")) {
         if std.text.lower(shatter.text(request, "out")).ends_with(".mov") { return shatter.refuse("usage", "Choose --lossless for MOV cuts or export as MP4.") }
-        return video(request, client)
+        let result = video(request, client)
+        if shatter.text(result, "code") == "not-found" && planned_movie(request, client) is .Some(reply) { return reply }
+        return result
     }
     try { movie_file(request, client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
@@ -130,4 +139,104 @@ pub fn movie_control(request: str) -> str needs { World } {
     if !shatter.workflow_name(job) { return shatter.refuse("usage", "Choose a short job name.") }
     let action = if shatter.text(request, "ask") == "video.convert.cancel" { "cancel" } else { "status" }
     shatter.native.call("cut.$action", shatter.put_text(request, "job", job))
+}
+
+pub fn publish_sheet(source: str, out: str, reply: str) -> str needs { World } fails { std.sys.IoError } {
+    let folder = shatter.frame_folder(out)
+    let tiles = shatter.frame_folder(source)
+    if std.sys.Fs.exists(out)? || std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new sheet and frame folder.") }
+    if !shatter.flag(reply, "dry") {
+        let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(tiles)},\"out\":${shatter.quote(folder)}}")
+        if !shatter.text(moved, "code").is_empty() { return moved }
+        let copy = try std.sys.Fs.copy_file_with(source, out, std.sys.CopyOptions { overwrite: .FailIfExists })
+        if copy is .Err(std.sys.IoError { kind, .. }) {
+            return shatter.put_text(file_error(kind), "frames_saved_in", folder)
+        }
+    }
+    shatter.put_text(shatter.put_text(reply, "path", out), "folder", folder)
+}
+
+priv fn sheet_files(request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
+    let out = shatter.text(request, "out")
+    let dest = check_tool_path(out, false)?
+    if !dest.is_empty() { return dest }
+    let folder = shatter.frame_folder(out)
+    if std.sys.Fs.exists(out)? || std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new sheet and frame folder.") }
+    let name = std.path.file_name(out) ?? ""
+    let ext = output_extension(name)
+    let stem = std.path.with_extension(name, "") ?? ""
+    let dry = shatter.flag(request, "dry")
+    let path = shatter.text(request, "path")
+    let checked = check_tool_path(path, !dry)?
+    if !checked.is_empty() { return checked }
+    let item = movie_snapshot(path)?
+    if !item.saved.is_empty() && item.path != "${item.dir}/render.mp4" {
+        return shatter.refuse("conflict", "The video changed. Try the capture ID again.")
+    }
+    let stage = "${home()}/run/outbox/transfer-sheet-${std.sys.Clock.now()}"
+    let sheet = "$stage/$name"
+    let tiles = shatter.frame_folder(sheet)
+    if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
+    defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
+    let plan = std.json.object()
+    if shatter.parse_json(request) is .Object { keys, values } {
+        for i in 0..keys.len() { if keys[i] != "keep_separate" { plan.push(keys[i], values[i]) } }
+    }
+    let reply = video(shatter.put_text(plan.finish().encode(), "out", sheet), client)
+    if !shatter.text(reply, "code").is_empty() { return reply }
+    if !dry { std.sys.Fs.create_dir_mode(tiles, 448)? }
+    let times = shatter.field(reply, "times")
+    let width = shatter.field(request, "width").as_u64() ?? 256
+    let frame = shatter.put_text(r#"{"ask":"video.frame"}"#, "path", shatter.text(request, "path"))
+    if width > 0 { frame = shatter.put(frame, "width", "$width") }
+    let quality = shatter.field(request, "quality")
+    if !quality.is_null() { frame = shatter.put(frame, "quality", quality.encode()) }
+    let names: Vec<str> = []
+    for i in 0..times.len() {
+        let index = if i < 9 { "00${i+1}" } else if i < 99 { "0${i+1}" } else { "${i+1}" }
+        let file = "$stem-$index.$ext"
+        names.push(file.clone())
+        if dry { continue }
+        let at = (times.at(i) ?? .Null).encode()
+        let result = video(shatter.put_text(shatter.put(frame, "at", at), "out", "$tiles/$file"), client)
+        if !shatter.text(result, "code").is_empty() { return result }
+    }
+    let waiting = shatter.native.call("film.check-client", "{\"client\":$client}")
+    if !shatter.text(waiting, "code").is_empty() { return waiting }
+    if !item.id.is_empty() {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        if !film_current(item)? { return shatter.refuse("conflict", "The video changed while making the sheet. Try again.") }
+    }
+    publish_sheet(sheet, out, shatter.put(reply, "files", std.json.encode(names)))?
+}
+
+pub fn movie_pictures(input: str, client: i32) -> str needs { World } {
+    let options = shatter.frame_request(input)
+    if !shatter.text(options, "code").is_empty() { return options }
+    let request = movie_input(options, client)
+    if !shatter.text(request, "code").is_empty() { return request }
+    let result = if shatter.flag(request, "keep_separate") {
+        try { sheet_files(request, client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    } else { video(request, client) }
+    if shatter.text(result, "code") == "not-found" && planned_movie(request, client) is .Some(reply) { return reply }
+    result
+}
+
+priv fn planned_movie(request: str, client: i32) -> Option<str> needs { World } {
+    let path = shatter.text(request, "path")
+    if !shatter.flag(request, "dry") || !path.ends_with("/render.mp4") || (std.sys.Fs.exists(path) ?? true) { return .None }
+    let id = library_owner(path) ?? ""
+    if id.is_empty() || !has_edit("${home()}/captures/$id") { return .None }
+    let plan = outgoing(id, r#"{"dry":true}"#, client)
+    if !shatter.text(plan, "code").is_empty() { return .Some(plan) }
+    let duration = shatter.field(plan, "duration").as_f64() ?? 0.0
+    let from = shatter.field(request, "from").as_f64() ?? (shatter.field(request, "at").as_f64() ?? 0.0)
+    let to = shatter.field(request, "to").as_f64() ?? duration
+    if from < 0.0 || from >= to || to > duration { return .Some(shatter.refuse("usage", "Choose times within the edited video.")) }
+    let out = shatter.text(request, "out")
+    let reply = "{\"dry\":true,\"changed\":false,\"render_required\":true,\"duration\":$duration}"
+    if !out.is_empty() { reply = shatter.put_text(reply, "path", out) }
+    if shatter.flag(request, "keep_separate") { reply = shatter.put_text(reply, "folder", shatter.frame_folder(out)) }
+    .Some(reply)
 }

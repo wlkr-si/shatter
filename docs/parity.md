@@ -668,8 +668,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Timestamp switch | Ran | `video sheet three.gif --columns 3 --rows 1 --width 0 --margin 5 --gap 10 --no-times --out grid.png` made an 870 × 197 strip. |
 | Native frame width | Ran | `video sheet three.gif --columns 3 --rows 1 --width 0 --margin 5 --gap 10 --no-times --out grid.png` made an 870 × 197 strip. |
 | Single JPEG frame | Ran | `video frame FILE --at 0.5 --out still.jpg --quality 85` produced a 640 × 360 JPEG. |
-| Keep separate files switch | Gap | Frame and sheet exports are separate commands. |
-| Filename suffix | Gap | Frame and sheet exports are separate commands. |
+| Keep separate files switch | Ran | `video sheet latest --columns 2 --rows 2 --width 128 --random --seed 7 --suffix -grid --keep-separate --out proof.jpg --quality 95` wrote the sheet and four numbered JPEGs. The cover appeared in both. |
+| Filename suffix | Ran | `video frame latest --at 1 --suffix -still --out proof.png` wrote proof-still.png. The same option named proof-grid.jpg and its frame folder. |
 
 ## Files and system tools
 

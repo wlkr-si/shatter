@@ -11,7 +11,7 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let i: u64 = 3
     while i < args.len() {
         let option = args[i]
-        if option == "--lossless" || option == "--two-pass" {
+        if option == "--lossless" || option == "--two-pass" || option == "--keep-separate" || option == "--random" || option == "--header" || option == "--shadow" || option == "--no-times" {
             request = shatter.put(request, option[2..].clone().replace("-", "_"), "true")
             i += 1
             continue
@@ -20,15 +20,21 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let value = args[i + 1]
         match option {
             "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
-            "--preset" | "--codec" | "--audio" | "--hardware" | "--tone-map" | "--job" => {
+            "--suffix" | "--preset" | "--codec" | "--audio" | "--hardware" | "--tone-map" | "--job" => {
                 request = shatter.put_text(request, option[2..].clone().replace("-", "_"), value)
             }
             "--args" => {
                 if !shatter.parse_json(value).is_array() { return usage("Give --args a JSON array of strings.") }
                 request = shatter.put(request, "args", value)
             }
+            "--quality" => {
+                let quality = std.num.parse_f64(value) ?? -1.0
+                if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
+                request = shatter.put(request, "quality", "${quality / 100.0}")
+            }
+            "--at" | "--index" | "--rows" | "--columns" | "--width" | "--margin" | "--gap" | "--border" | "--seed" |
             "--from" | "--to" | "--timeout" => {
-                if !shatter.parse_json(value).is_number() { return usage("Give seconds after $option.") }
+                if !shatter.parse_json(value).is_number() { return usage("Give a number after $option.") }
                 request = shatter.put(request, option[2..].clone(), value)
             }
             _ => return usage("Unknown video option $option."),
@@ -36,4 +42,24 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
         i += 2
     }
     ask(request)
+}
+
+priv fn ask_frames(request: str, patience: u64, cancelled: || -> bool) -> str needs { World } {
+    let plan = shatter.frame_request(request)
+    if !shatter.text(plan, "code").is_empty() { return plan }
+    let out = shatter.text(plan, "out")
+    if !shatter.flag(plan, "keep_separate") || !(shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out) ?? out)) {
+        return staged_ask_client(plan, patience, cancelled, false)
+    }
+    try {
+        let stage = "${home()}/run/outbox/transfer-frames-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+        let dry = shatter.flag(plan, "dry")
+        if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
+        defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
+        let source = "$stage/${std.path.file_name(out) ?? ""}"
+        let reply = staged_ask_client(shatter.put_text(plan, "out", source), patience, cancelled, false)
+        if !shatter.text(reply, "code").is_empty() { return reply }
+        if cancelled() { return shatter.refuse("refused", "The contact sheet was canceled.") }
+        shatter.engine.publish_sheet(source, out, reply)?
+    } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
 }

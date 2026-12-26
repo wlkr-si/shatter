@@ -17,6 +17,7 @@ pub fn ask_client(request: str, cancelled: || -> bool, stage_capture: bool) -> s
     let name = shatter.text(request, "ask")
     if name.starts_with("connect.") { return shatter.engine.connect_request(request) }
     let patience: u64 = if name == "status" { 3_000_000_000 } else if name.starts_with("backup.") { 1_800_000_000_000 } else if name.starts_with("video.") { 180_000_000_000 } else if name == "share" || name.starts_with("share.") || name.starts_with("uploader.") { 125_000_000_000 } else { 60_000_000_000 }
+    if name == "video.sheet" || name == "video.frame" { return ask_frames(request, patience, cancelled) }
     if name == "history.folder" { patience = 1_800_000_000_000 }
     if name == "wait" { patience = shatter.wait_limit(request) + 1_000_000_000 }
     let reply = if name == "capture" { ask_still(request, patience, cancelled, stage_capture) } else { staged_ask_client(request, patience, cancelled, false) }
@@ -121,7 +122,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "record" => record_command(args, dry),
         "video" if args.len() > 1 && (args[1] == "edit" || args[1] == "render") => video_edit_command(args, dry),
-        "video" if args.len() > 1 && (args[1] == "convert" || args[1] == "keyframes" || (args[1] == "trim" && args.len() > 2 && capture_reference(args[2]))) => movie_command(args, dry),
+        "video" if args.len() > 1 && (args[1] == "frame" || args[1] == "sheet" || args[1] == "convert" || args[1] == "keyframes" || (args[1] == "trim" && args.len() > 2 && capture_reference(args[2]))) => movie_command(args, dry),
         "video" => video_command(args, dry),
         "--help" | "help" if args.len() == 1 => "{\"help\":${shatter.quote(QUICK_HELP)}}",
         "--help" | "help" | "describe" => shatter.describe_topic(std.text.join(args.slice(1, args.len()), " ")),

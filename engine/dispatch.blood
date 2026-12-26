@@ -90,6 +90,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "status" => with_timed_status(resident_status()),
         "record.export" => export_recording(request, client),
         _ if name.starts_with("record.") => record(request),
+        "video.frame" | "video.sheet" => movie_pictures(request, client),
         "video.convert.cancel" | "video.convert.status" => movie_control(request),
         "video.convert" | "video.keyframes" | "video.trim" => movie_request(request, client),
         "video.join" => join_video(request, client),

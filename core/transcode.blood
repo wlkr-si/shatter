@@ -169,3 +169,29 @@ pub fn movie_plan(request: str, ext: str, demuxer: str) -> str {
     plan = put(plan, "timeout", "$timeout")
     put(plan, "arguments", std.json.encode(args))
 }
+
+pub fn frame_request(request: str) -> str {
+    let obj = std.json.object()
+    let out = text(request, "out")
+    if parse_json(request) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "suffix" {
+                let suffix = values[i].as_str() ?? ""
+                if suffix.is_empty() || suffix.len() > 80 || suffix.contains("/") || suffix.contains("\\") || suffix.contains(":") || visible(suffix) != suffix {
+                    return refuse("usage", "Give a filename suffix of up to 80 bytes without path separators.")
+                }
+                let stem = std.path.with_extension(out, "") ?? ""
+                if stem.is_empty() || stem.len() >= out.len() { return refuse("usage", "Choose a PNG or JPEG filename.") }
+                out = "$stem$suffix${out[stem.len()..]}"
+            } else if keys[i] == "keep_separate" {
+                if text(request, "ask") != "video.sheet" || !values[i].is_bool() { return refuse("usage", "Set keep_separate to true or false on a contact sheet.") }
+                if flag(request, "keep_separate") { obj.push("keep_separate", values[i]) }
+            } else if keys[i] != "out" { obj.push(keys[i], values[i]) }
+        }
+    }
+    if !out.starts_with("/") || out.contains("\0") { return refuse("usage", "Give a new output path.") }
+    obj.push("out", .Str { value: out })
+    obj.finish().encode()
+}
+
+pub fn frame_folder(path: str) -> str { "${std.path.with_extension(path, "") ?? path}-frames" }

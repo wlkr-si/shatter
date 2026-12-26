@@ -1,5 +1,4 @@
-#import "bridge.h"
-#import <CoreImage/CoreImage.h>
+#import "image.h"
 
 @interface ShatterPin : NSPanel
 @property(copy) NSString *identifierKey;
@@ -43,24 +42,14 @@
 static NSMutableDictionary<NSString *, ShatterPin *> *pins;
 
 static NSImage *PinImage(NSString *path, NSError **error) {
-  if (![path isKindOfClass:NSString.class] || !path.length) {
-    *error = ShatterRefusal(@"usage", @"Give a picture path.");
-    return nil;
-  }
-  if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
-    *error = ShatterRefusal(@"not-found", @"The picture was not found.");
-    return nil;
-  }
-  CIImage *source = [CIImage imageWithContentsOfURL:[NSURL fileURLWithPath:path] options:@{kCIImageApplyOrientationProperty: @YES}];
-  if (!source || CGRectIsEmpty(source.extent) || source.extent.size.width * source.extent.size.height > 134217728) {
-    *error = ShatterRefusal(@"refused", @"Choose a readable picture of at most 128 megapixels.");
-    return nil;
+  NSString *limit = @"Choose a readable picture of at most 128 megapixels.";
+  CIImage *source = ShatterReadImage(path, @"refused", limit, error);
+  if (!source) return nil;
+  if (CGRectIsEmpty(source.extent) || source.extent.size.width * source.extent.size.height > 134217728) {
+    return ShatterFail(error, @"refused", limit);
   }
   CGImageRef frame = [[CIContext context] createCGImage:source fromRect:source.extent];
-  if (!frame) {
-    *error = ShatterRefusal(@"failed", @"Could not draw this picture.");
-    return nil;
-  }
+  if (!frame) return ShatterFail(error, @"failed", @"Could not draw this picture.");
   NSImage *image = [[NSImage alloc] initWithCGImage:frame size:source.extent.size];
   CGImageRelease(frame);
   return image;
@@ -90,10 +79,7 @@ static ShatterPin *FindPin(NSDictionary *input, NSError **error) {
 }
 
 static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error) {
-  if (!shatter_resident()) {
-    *error = ShatterRefusal(@"not-running", @"Open pins through the Shatter resident.");
-    return nil;
-  }
+  if (!shatter_resident()) return ShatterFail(error, @"not-running", @"Open pins through the Shatter resident.");
   ShatterPin *pin = nil;
   NSString *source = [input[@"source_id"] isKindOfClass:NSString.class] ? input[@"source_id"] : input[@"path"];
   if (opening) {
@@ -113,8 +99,7 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error
   CGFloat opacity = [input[@"opacity"] ?: before[@"opacity"] ?: @1 doubleValue];
   NSSize size = PinSize(image, zoom);
   if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
-    *error = ShatterRefusal(@"refused", @"Choose a lower zoom for this picture.");
-    return nil;
+    return ShatterFail(error, @"refused", @"Choose a lower zoom for this picture.");
   }
   CGFloat x = [input[@"x"] ?: before[@"x"] ?: @64 doubleValue];
   CGFloat y = [input[@"y"] ?: before[@"y"] ?: @64 doubleValue];
@@ -162,21 +147,14 @@ static NSDictionary *PinShot(NSDictionary *input, NSError **error) {
   CGFloat opacity = pin ? pin.alphaValue : [input[@"opacity"] ?: @1 doubleValue];
   NSSize size = PinSize(image, zoom);
   if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
-    *error = ShatterRefusal(@"refused", @"Choose a lower zoom for this picture.");
-    return nil;
+    return ShatterFail(error, @"refused", @"Choose a lower zoom for this picture.");
   }
   NSString *out = input[@"out"];
-  if (!out.length) {
-    *error = ShatterRefusal(@"usage", @"Give a new PNG output path.");
-    return nil;
-  }
+  if (!out.length) return ShatterFail(error, @"usage", @"Give a new PNG output path.");
   if ([input[@"dry"] boolValue]) return @{@"dry": @YES, @"changed": @NO, @"w": @(size.width), @"h": @(size.height)};
   NSBitmapImageRep *png = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:size.width pixelsHigh:size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
   NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithBitmapImageRep:png];
-  if (!context) {
-    *error = ShatterRefusal(@"failed", @"Could not draw the pin.");
-    return nil;
-  }
+  if (!context) return ShatterFail(error, @"failed", @"Could not draw the pin.");
   [NSGraphicsContext saveGraphicsState];
   @try {
     NSGraphicsContext.currentContext = context;
@@ -185,10 +163,7 @@ static NSDictionary *PinShot(NSDictionary *input, NSError **error) {
     [NSGraphicsContext restoreGraphicsState];
   }
   NSData *data = [png representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
-    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
-    return nil;
-  }
+  if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
   return @{@"path": out, @"w": @(size.width), @"h": @(size.height), @"opacity": @(opacity), @"zoom": @(zoom), @"changed": @YES};
 }
 

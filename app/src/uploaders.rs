@@ -400,6 +400,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
 }
 
 struct Profile {
+    tls_mode: Option<&'static str>,
     no_overwrite: bool,
     kind: &'static str,
     title: &'static str,
@@ -435,13 +436,22 @@ impl Profile {
         Self {
             kind,
             title,
+            tls_mode: None,
             no_overwrite: false,
             fields: keys.into_iter().map(|(key, label)| (key, label, TextEdit::new(""))).collect(),
             secrets: hidden.into_iter().map(|(key, label)| (key, label, SecretInput::empty().single_line())).collect(),
         }
     }
+    fn tls_mode(&self) -> &'static str {
+        self.tls_mode.unwrap_or_else(|| {
+            if self.fields.iter().any(|(key, _, edit)| *key == "Port" && edit.text.trim().parse::<u16>() == Ok(21)) { "explicit" } else { "implicit" }
+        })
+    }
     fn request(&self) -> Reply<Value> {
         let mut doc = json!({"Storage":self.kind});
+        if self.kind == "ftps" {
+            doc["TLSMode"] = json!(self.tls_mode());
+        }
         if matches!(self.kind, "ftp" | "ftps") {
             doc["AllowInsecure"] = json!(self.kind == "ftp");
             doc["NoOverwrite"] = json!(self.no_overwrite);

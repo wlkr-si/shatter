@@ -709,8 +709,10 @@ priv fn share_history(request: str) -> str needs { World } fails { std.sys.IoErr
     let items: Vec<std.json.Value> = []
     let limit = shatter.field(request, "limit").as_u64() ?? 100
     if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a history limit from 1 to 1000.") }
+    let until = std.sys.Clock.now()+5_000_000_000
     for name in ids {
-        let entry = std.json.decode<std.json.Value>(share_receipt(store_link(read_json("${profile_dir()}/$name")?))) ?? .Null
+        let item = store_link(read_json("${profile_dir()}/$name")?,until)
+        let entry = std.json.decode<std.json.Value>(share_receipt(item)) ?? .Null
         if entry.is_object() { items.push(move entry) }
         if items.len() == limit { break }
     }
@@ -732,6 +734,12 @@ priv fn share_delete(id: str, request: str) -> str needs { World } fails { std.s
             std.sys.Fs.write_atomic(path, shatter.put(item, "deletion", shatter.quote("")))?
         }
         return "{\"changed\":false}"
+    }
+    if !shatter.text(item,"rename_target").is_empty() {
+        if !shatter.flag(request,"dry") && shatter.flag(request,"yes") {
+            item = resolve_rename(item,path,std.sys.Clock.now()+5_000_000_000) ?? item.clone()
+        }
+        if !shatter.text(item,"rename_target").is_empty() { return rename_unconfirmed() }
     }
     if !shatter.text(item, "storage").is_empty() { return store_delete(item, path, request)? }
     if deletion.is_empty() { return shatter.refuse("not-found", "The host did not supply a deletion link.") }
@@ -1014,6 +1022,9 @@ priv fn finish_share(request: str) -> str needs { World } fails { std.sys.IoErro
     if !issue.is_empty() { return issue }
     if !share_id_valid(id) { return shatter.refuse("usage","Choose an upload receipt.") }
     let receipt = read_json("${profile_dir()}/share-$id.json")?
+    if !shatter.text(receipt,"rename_target").is_empty() && !shatter.flag(request,"dry") {
+        receipt = recheck_rename(id,std.sys.Clock.now()+5_000_000_000) ?? receipt.clone()
+    }
     if shatter.flag(receipt,"unconfirmed") || shatter.flag(receipt,"deleted") { return shatter.refuse("refused","Choose a confirmed upload.") }
     let link = receipt_action(shatter.put_text(request,"action","show"))?
     if share_problem(link) { return link }
@@ -1048,13 +1059,14 @@ priv fn profile_output(id: str, request: str) -> str needs { World } fails { std
     if kind.is_empty() {
         portable = shatter.backup_profile(shatter.modern_profile(spec)).replace(shatter.BACKUP_REQUIRED,"REPLACE_CREDENTIAL")
     } else {
-        for key in ["Storage","Endpoint","Folder","Link","Host","Port","ContentType","Region","Expires","RenameBucket","NoOverwrite","AllowInsecure"] {
+        for key in ["Storage","Endpoint","Folder","Link","Host","Port","TLSMode","ContentType","Region","Expires","RenameBucket","NoOverwrite","AllowInsecure"] {
             let value = shatter.field(raw,key)
             if !value.is_null() { portable = shatter.put(portable,key,value.encode()) }
         }
         if kind == "s3" {
             portable = shatter.put_text(shatter.put_text(portable,"AccessKey","REPLACE_CREDENTIAL"),"SecretKey","REPLACE_CREDENTIAL")
         } else if kind == "ftp" || kind == "ftps" {
+            if kind == "ftps" && shatter.text(raw,"TLSMode").is_empty() { portable = shatter.put_text(portable,"TLSMode","implicit") }
             portable = shatter.put_text(shatter.put_text(portable,"Username","REPLACE_CREDENTIAL"),"Password","REPLACE_CREDENTIAL")
         } else if !shatter.text(raw,"Credential").is_empty() {
             portable = shatter.put_text(portable,"Authorization","REPLACE_CREDENTIAL")

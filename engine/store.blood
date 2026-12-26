@@ -340,7 +340,15 @@ priv fn http_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
     shatter.refuse("usage", "Give a storage key.")
 }
 
-priv fn store_link(item: str) -> str needs { World } {
+priv fn store_link(receipt: str, until: u64 = 0) -> str needs { World } {
+    let item = receipt.clone()
+    if !shatter.text(item,"rename_target").is_empty() {
+        let deadline = if until == 0 { std.sys.Clock.now()+5_000_000_000 } else { until }
+        item = recheck_rename(shatter.text(item,"id"),deadline) ?? item.clone()
+        if !shatter.text(item,"rename_target").is_empty() || shatter.flag(item,"deleted") {
+            return receipt_warning(shatter.put_text(item,"url",""),shatter.text(rename_unconfirmed(),"error"))
+        }
+    }
     let stamp = shatter.text(item, "stamp")
     if stamp.is_empty() || shatter.text(item, "storage") != "s3" || shatter.flag(item, "deleted") { return item.clone() }
     let id = shatter.text(item, "uploader")

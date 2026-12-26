@@ -248,6 +248,9 @@ pub(super) fn menu(k: Look, id: &str) -> El {
                         if matches!(field(&spec, "Storage"), "ftp" | "ftps") {
                             let mut p = Profile::new(if spec["Storage"] == "ftp" { "ftp" } else { "ftps" }, "FTP");
                             p.no_overwrite = spec["NoOverwrite"] == true;
+                            if p.kind == "ftps" {
+                                p.tls_mode = Some(if spec["TLSMode"] == "explicit" { "explicit" } else { "implicit" });
+                            }
                             for (key, _, edit) in &mut p.fields {
                                 if let Some(value) = spec.get(*key) {
                                     *edit = TextEdit::new(value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
@@ -315,7 +318,23 @@ pub(super) fn protocol(k: Look, p: &Profile) -> El {
             .child(rune::el().size(16., 16.).radius(8.).fill(if on { k.page } else { rune::Color::WHITE })),
     );
     let setting = row().center_y().gap(10.).child(k.label(option, k.ink, 14., 400.).w(160. * k.scale.min(1.5)).wrap().shrink_by(0.)).child(toggle);
-    col().gap(10.).child(choice).child(setting)
+    let mut form = col().gap(10.).child(choice);
+    if p.kind == "ftps" {
+        let mut modes = row().gap(6.).center_y().child(k.label("TLS", k.ink, 14., 400.).w(164. * k.scale.min(1.5)));
+        for (mode, title) in [("explicit", "Explicit"), ("implicit", "Implicit")] {
+            let on = mode == p.tls_mode();
+            modes = modes.child(
+                button(k, &format!("tls-{mode}"), title, on, move |s, _| {
+                    if let Some(profile) = &mut s.uploaders.profile {
+                        profile.tls_mode = Some(mode);
+                    }
+                })
+                .a11y_selected(on),
+            );
+        }
+        form = form.child(modes);
+    }
+    form.child(setting)
 }
 
 fn header(b: &Browser, k: Look) -> El {

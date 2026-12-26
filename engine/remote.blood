@@ -96,6 +96,58 @@ priv fn remote_read(job: StoreJob, until: u64, mut items: Vec<shatter.RemoteItem
     shatter.refuse("refused", "Choose a smaller folder with at most 10000 entries.")
 }
 
+priv fn rename_unconfirmed() -> str {
+    shatter.put(shatter.refuse("refused", "The rename is unconfirmed. Check that exactly one of the old and new names exists before deleting or renaming."), "unconfirmed", "true")
+}
+
+priv fn resolve_rename(item: str, path: str, until: u64) -> str needs { World } fails { std.sys.IoError } {
+    let target = shatter.text(item,"rename_target")
+    let key = shatter.text(item,"key")
+    let id = shatter.text(item,"uploader")
+    if target.is_empty() || shatter.flag(item,"deleted") || !share_id_valid(id) { return item.clone() }
+    let spec = read_json(profile(id))?
+    let kind = shatter.text(spec,"Storage")
+    if spec.contains(shatter.BACKUP_REQUIRED) || !remote_kind(kind) || shatter.text(spec,"StoreID").is_empty() ||
+        shatter.text(spec,"StoreID") != shatter.text(item,"store_id") || !shatter.remote_key(key,kind) || !shatter.remote_key(target,kind) { return item.clone() }
+    let parts = key.split("/")
+    let leaf = parts[parts.len()-1]
+    let folder = if parts.len() == 1 { "" } else { key[0..key.len()-leaf.len()-1].clone() }
+    let next = target.split("/")
+    let name = next[next.len()-1]
+    if target != (if folder.is_empty() { name.clone() } else { "$folder/$name" }) { return item.clone() }
+    let items: Vec<shatter.RemoteItem> = []
+    let issue = remote_read(StoreJob { spec:spec.clone(), key:folder }, until, mut items)?
+    if !issue.is_empty() { return item.clone() }
+    let current = ""
+    for entry in items {
+        if entry.name != leaf && entry.name != name { continue }
+        if entry.folder || !current.is_empty() { return item.clone() }
+        current = entry.name.clone()
+    }
+    if current.is_empty() { return item.clone() }
+    let .Object { keys, values } = shatter.parse_json(item) else { return item.clone() }
+    let result = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] != "unconfirmed" && keys[i] != "rename_target" { result.push(keys[i],values[i]) }
+    }
+    let fixed = result.finish().encode()
+    if current == name {
+        fixed = shatter.put_text(shatter.put_text(shatter.put(fixed,"renamed","true"),"key",target),"url",store_url(spec,target))
+    }
+    std.sys.Fs.write_atomic(path,fixed)?
+    size_change(["uploaders/share-${shatter.text(item,"id")}.json"])
+    fixed
+}
+
+priv fn recheck_rename(id: str, until: u64) -> str needs { World } fails { std.sys.IoError } {
+    if !share_id_valid(id) { return "" }
+    let lock = std.sys.Fs.open("${home()}/run/share-delete-$id.lock", .ReadWriteCreateNoFollow)?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let path = "${profile_dir()}/share-$id.json"
+    resolve_rename(read_json(path)?,path,until)?
+}
+
 priv fn remote_rename(job: StoreJob, target: str, until: u64) -> str needs { World } fails { std.sys.IoError } {
     let store = shatter.text(job.spec, "StoreID")
     let shared = ""
@@ -103,6 +155,11 @@ priv fn remote_rename(job: StoreJob, target: str, until: u64) -> str needs { Wor
         if !(entry.kind is .File) || !entry.name.starts_with("share-") || !entry.name.ends_with(".json") { continue }
         let item = read_json("${profile_dir()}/${entry.name}") ?? ""
         if shatter.flag(item, "deleted") || shatter.text(item, "store_id") != store { continue }
+        let pending = shatter.text(item,"rename_target")
+        if !pending.is_empty() && (pending == target || pending == job.key || shatter.text(item,"key") == target || shatter.text(item,"key") == job.key) {
+            item = recheck_rename(shatter.text(item,"id"),until) ?? item.clone()
+            if !shatter.text(item,"rename_target").is_empty() { return rename_unconfirmed() }
+        }
         if shatter.text(item, "key") == target { return shatter.refuse("conflict", "Shatter shared a file under this name. Choose another name.") }
         if shatter.text(item, "key") == job.key { shared = entry.name["share-".len()..entry.name.len()-5].clone() }
     }
@@ -113,14 +170,20 @@ priv fn remote_rename(job: StoreJob, target: str, until: u64) -> str needs { Wor
     let path = "${profile_dir()}/share-$shared.json"
     let item = read_json(path)?
     if shatter.flag(item, "deleted") || shatter.text(item, "key") != job.key { return shatter.refuse("conflict", "The shared file changed. List the folder again.") }
-    let reply = remote_move(StoreJob { spec:job.spec.clone(), key:job.key.clone() }, target, until)?
-    if share_problem(reply) { return reply }
-    let moved = shatter.put_text(shatter.put_text(shatter.put(item, "renamed", "true"), "key", target), "url", store_url(job.spec, target))
-    std.sys.Fs.write_atomic(path, moved) catch {
-        std.sys.IoError { .. } => return receipt_warning(reply, "The file was renamed but its upload receipt could not be saved."),
-    }
+    if !shatter.text(item,"rename_target").is_empty() { return rename_unconfirmed() }
+    if shatter.flag(item,"unconfirmed") { return shatter.refuse("refused","Choose a confirmed upload.") }
+    let pending = shatter.put_text(shatter.put(item,"unconfirmed","true"),"rename_target",target)
+    std.sys.Fs.write_atomic(path,pending)?
     size_change(["uploaders/share-$shared.json"])
-    reply
+    let reply = remote_call(job,"rename",target,until) catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    let fixed = resolve_rename(pending,path,std.sys.Clock.now()+5_000_000_000) ?? pending.clone()
+    if !shatter.text(fixed,"rename_target").is_empty() { return rename_unconfirmed() }
+    if shatter.text(fixed,"key") == target {
+        if share_problem(reply) { return receipt_warning("{\"changed\":true}", "The server did not confirm the rename. The listing shows only the new name.") }
+        return reply
+    }
+    if share_problem(reply) { return reply }
+    shatter.refuse("failed","The server kept the old name.")
 }
 
 priv fn remote_move(job: StoreJob, target: str, until: u64) -> str needs { World } fails { std.sys.IoError } {

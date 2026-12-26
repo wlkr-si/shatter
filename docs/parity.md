@@ -851,13 +851,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | OAuth destinations | Access | Needs a separately approved provider account. No provider-specific success inferred from SXCU support. |
 | Commercial hosting | Access | Needs a separately approved provider account. No provider-specific success inferred from SXCU support. |
 | FTP | Ran | `uploader test ftp --file examples/code.png` returned a loopback receipt. Missing AllowInsecure was refused, a wrong password returned permission, and receipt deletion removed the upload. |
-| FTPS | Ran | `uploader test ftps --file examples/code.png` refused the untrusted loopback certificate and uploaded with the test CA. Implicit TLS and protected data channels. |
+| FTPS | Ran | `uploader test ftps --file examples/code.png` refused the untrusted loopback certificate and uploaded with the test CA. `remote list noauth` and `remote list noprot` stopped before login. Explicit and implicit FTPS both transferred 111499 bytes over TLS. |
 | S3 listing | Ran | `remote list s3` returned six entries across two signed loopback pages. The continuation token included +, / and =. |
 | Remote search | Ran | `remote list sftp --search CODE --sort size --desc --limit 1` found code.png. Search matched inside the current folder on all five servers. |
 | Sort controls | Ran | `remote list sftp Archive --sort name --offset 12 --limit 12` returned photos 13–16 of 16. Name, Kind and Size also sort in the window. |
 | Remote download | Ran | `remote download dav "Review copy.png" --out dav.png` matched the 111499-byte original, as did all five servers. A repeat conflicted. Broken pictures and dropped transfers left no file. |
 | Remote folder creation | Ran | `remote mkdir ftps Proof` made the folder. Repeating returned changed false on all five loopback servers. |
-| Rename | Ran | `remote rename ftp summer.png "Review copy.png"` worked. An occupied name conflicted on all five servers. FTP requires server-enforced no replacement and S3 requires conditional RenameObject. |
+| Rename | Ran | `remote rename ftp summer.png "Review copy.png"` worked. An occupied name conflicted on all five servers. FTP requires server-enforced no replacement and S3 requires conditional RenameObject. `remote rename explicit KEY hang.png` recovered after a 45-second timeout. `share delete ID --yes` used the new key and refused ambiguous names. |
 | Remote image preview | Ran | `remote preview s3 code.png --out s3-small.png` wrote a 960 × 640 PNG. The same picture opened from a search in the offscreen window. |
 
 ## Launch, automation and preferences

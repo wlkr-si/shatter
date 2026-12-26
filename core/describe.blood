@@ -98,7 +98,7 @@ pub fn commands() -> Vec<Command> {
         entry("clone FILE X Y W H X2 Y2 --out PNG", "image.clone", "Copy a rectangle to a second position on a new picture", true),
         entry("icon FILE --out FILE.icns|FILE.ico", "image.icon", "Fit a picture into multiple square icon sizes", true),
         entry("cutout FILE --out PNG", "image.cutout", "Keep the foreground subjects found by Vision on transparency", true),
-        entry("combine FILE|ID FILE|ID... --out PNG [--direction horizontal|vertical] [--gap PX]", "image.combine", "Join pictures in order on a transparent canvas", true),
+        entry("combine FILE|ID FILE|ID... --out PNG [--direction horizontal|vertical] [--gap PX] [--wrap COUNT] [--align left|center|right|top|bottom] [--fill HEX]", "image.combine", "Join in columns (left, center, right) or horizontal rows (top, center, bottom). Wrap 0 keeps one strip. Omit fill for transparency.", true),
         entry("compare LEFT RIGHT [--tolerance 0-255] [--skip X Y W H] [--view changes|overlay|side] [--out PNG] [--max PIXELS]", "image.compare", "Compare files or IDs by pixels, areas and words. Repeat --skip for ignored pixel boxes", true),
         entry("split FILE|ID --folder NEW_DIR [--columns N] [--rows N]", "image.split", "Split into PNG tiles, two by two by default", true),
         entry("resize FILE|ID... --folder NEW_DIR [--max PX]", "image.resize", "Fit pictures inside a maximum side without enlargement", true),

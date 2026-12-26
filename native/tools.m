@@ -80,6 +80,14 @@ static NSDictionary *Combine(NSDictionary *input, ShatterError error) {
   size_t w = [input[@"w"] unsignedIntegerValue], h = [input[@"h"] unsignedIntegerValue];
   CGContextRef c = Canvas(w, h, error);
   if (!c) return nil;
+  NSString *fill = input[@"fill"];
+  if (fill) {
+    unsigned int rgba = 0;
+    [[NSScanner scannerWithString:[fill substringFromIndex:1]] scanHexInt:&rgba];
+    if (fill.length == 7) rgba = (rgba << 8) | 255;
+    CGContextSetRGBFillColor(c, (rgba >> 24) / 255., ((rgba >> 16) & 255) / 255., ((rgba >> 8) & 255) / 255., (rgba & 255) / 255.);
+    CGContextFillRect(c, CGRectMake(0, 0, w, h));
+  }
   for (NSDictionary *item in input[@"tiles"]) @autoreleasepool {
     CGImageRef image = Pixels(item[@"path"], error);
     if (!image) { CGContextRelease(c); return nil; }

@@ -1,0 +1,54 @@
+namespace shatter
+
+@derive(Copy)
+pub struct PictureSize {
+    w: u64,
+    h: u64,
+}
+
+pub fn combine_layout(request: str, paths: Vec<str>, sizes: Vec<PictureSize>, gap: u64, vertical: bool) -> str {
+    let wrap = field(request, "wrap")
+    let count = if wrap.is_null() { 0 } else { wrap.as_u64() ?? std.u64.MAX }
+    if count > 128 { return refuse("usage", "Wrap after 1 to 128 pictures, or use 0 for no wrapping.") }
+    let limit = if count == 0 { paths.len() } else { count }
+    let fill = field(request, "fill")
+    if !fill.is_null() && !hex_color(fill.as_str() ?? "") { return refuse("usage", "Give a fill color as #RRGGBB or #RRGGBBAA.") }
+    let align = field(request, "align")
+    let start = if vertical { "left" } else { "top" }
+    let end = if vertical { "right" } else { "bottom" }
+    let position = if align.is_null() { start.clone() } else { align.as_str() ?? "" }
+    if position != start && position != "center" && position != end { return refuse("usage", "Align to $start, center or $end.") }
+    let tiles: Vec<str> = []
+    let length: u64 = 0
+    let breadth: u64 = 0
+    let first: u64 = 0
+    while first < paths.len() {
+        let stop = std.num.min(first + limit, paths.len())
+        let span: u64 = 0
+        for i in first..stop {
+            span = std.num.max(span, if vertical { sizes[i].w } else { sizes[i].h })
+        }
+        let along: u64 = 0
+        if first > 0 { breadth += gap }
+        for i in first..stop {
+            if i > first { along += gap }
+            let spare = span - (if vertical { sizes[i].w } else { sizes[i].h })
+            let across = breadth + (if position == end { spare } else if position == "center" { spare / 2 } else { 0 })
+            let x = if vertical { across } else { along }
+            let y = if vertical { along } else { across }
+            tiles.push("{\"path\":${quote(paths[i])},\"x\":$x,\"y\":$y}")
+            along += if vertical { sizes[i].h } else { sizes[i].w }
+        }
+        length = std.num.max(length, along)
+        breadth += span
+        if length > 67108864 / breadth { return refuse("refused", "Combine fewer or smaller pictures.") }
+        first = stop
+    }
+    let width = if vertical { breadth } else { length }
+    let height = if vertical { length } else { breadth }
+    let data = "{\"w\":$width,\"h\":$height}"
+    if flag(request, "dry") { return put(put(data, "dry", "true"), "changed", "false") }
+    data = put(data, "tiles", "[${std.text.join(tiles, ",")}]")
+    if !fill.is_null() { data = put(data, "fill", fill.encode()) }
+    put_text(data, "out", text(request, "out"))
+}

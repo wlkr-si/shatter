@@ -68,6 +68,8 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 
 ## Other common tasks
 
+- `combine A B C --direction horizontal --wrap 2 --align center --gap 12 --fill '#FFFFFF' --out sheet.png` makes rows of two. Omit the fill for transparency. Use top, center or bottom for rows and left, center or right for vertical columns. A dry run gives the pixel dimensions.
+
 - `window film ID --duration 8` records the open Shatter window even when covered. Use its numeric `window.id` from status. It returns a silent recording in history, without a pointer, at up to 10 snapshots per second.
 - `video join intro.png clip.mp4 end.png --still 3 --width 1440 --height 900 --out cut.mp4` fits pictures and videos in order into a silent MP4. Each picture holds for three seconds by default.
 - `video render latest --preset demo --mark '{"kind":"redact","x":48,"y":40,"w":355,"h":115}' --out demo.mp4` finishes the generated video in one pass. Use original pixels and seconds. Use `--preset pr` for a quiet, smaller copy with still parts sped up, or `--idle cut` to skip them. Review quiet scenes first. Add `--max-bytes N` or `--max-duration SEC` for hard limits.

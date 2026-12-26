@@ -51,8 +51,7 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
         return shatter.refuse("usage", "Use horizontal or vertical, gap 0–4096, tolerance 0–255 and max 1–32768.")
     }
     let tiles: Vec<str> = []
-    let width: u64 = 0
-    let height: u64 = 0
+    let sizes: Vec<shatter.PictureSize> = []
     for i in 0..paths.len() {
         let path = paths[i].clone()
         if path == "latest" || shatter.capture_id(path) {
@@ -84,20 +83,17 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
                 }
             }
         } else if !resize {
-            let pad = if i > 0 { gap } else { 0 }
-            let x = if vertical { 0 } else { width + pad }
-            let y = if vertical { height + pad } else { 0 }
-            tiles.push("{\"path\":${shatter.quote(path)},\"x\":$x,\"y\":$y}")
-            if x + w > width { width = x + w }
-            if y + h > height { height = y + h }
-            if width > 67108864 / height { return shatter.refuse("refused", "Combine fewer or smaller pictures.") }
+            sizes.push(shatter.PictureSize { w: w, h: h })
         }
+    }
+    if op == "image.combine" {
+        let plan = shatter.combine_layout(request, paths, sizes, gap, vertical)
+        if dry || !shatter.text(plan, "error").is_empty() { return plan }
+        return shatter.native.call(op, plan)
     }
     if dry { return r#"{"dry":true,"changed":false}"# }
     if compare { return compare_pictures(shatter.put(shatter.put(request, "left", shatter.quote(paths[0])), "right", shatter.quote(paths[1]))) }
-    if split || resize { return picture_folder(op, request, paths, tiles, max)? }
-    let data = shatter.put(request, "tiles", "[${std.text.join(tiles, ",")}]")
-    shatter.native.call(op, shatter.put(shatter.put(data, "w", "$width"), "h", "$height"))
+    picture_folder(op, request, paths, tiles, max)?
 }
 
 priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, max: u64) -> str needs { World } fails { std.sys.IoError } {

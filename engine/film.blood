@@ -12,7 +12,14 @@ priv fn film_current(item: FilmSnapshot) -> bool needs { std.sys.Fs } fails { st
     item.id.is_empty() || (std.sys.Fs.lstat(item.dir)?.kind is .Dir && optional_document("${item.dir}/edit.json")? == item.saved && optional_document("${item.dir}/edit-history.json")? == item.stack)
 }
 
-priv fn film_save(item: FilmSnapshot, after: str, history: shatter.EditHistory) -> str needs { World } fails { std.sys.IoError } {
+priv fn film_draw(op: str, item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, stage: str, bitrate: u64) -> str needs { World } {
+    let events = if plan.pointer { std.json.encode(source.events) } else { "[]" }
+    let input = shatter.put(std.json.encode(plan),"marks",std.json.encode(doc.marks))
+    let paths = "\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)}"
+    shatter.native.call(op,"{${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events}")
+}
+
+priv fn film_save(item: FilmSnapshot, after: str, history: shatter.EditHistory, poster: str) -> str needs { World } fails { std.sys.IoError } {
     let stack = "${item.dir}/edit-history.json"
     let records = std.json.encode(history)
     if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused","Use a smaller movie edit.") }
@@ -23,7 +30,10 @@ priv fn film_save(item: FilmSnapshot, after: str, history: shatter.EditHistory) 
     if std.sys.Fs.exists(cached)? { std.sys.Fs.remove(cached)? }
     std.sys.Fs.write_atomic(stack, records)?
     errdefer { if item.stack.is_empty() { std.sys.Fs.remove(stack) ?? () } else { std.sys.Fs.write_atomic(stack,item.stack) ?? () } }
-    std.sys.Fs.write_atomic("${item.dir}/edit.json",after)?
+    let path = "${item.dir}/edit.json"
+    std.sys.Fs.write_atomic(path,after)?
+    errdefer { if item.saved.is_empty() { std.sys.Fs.remove(path) ?? () } else { std.sys.Fs.write_atomic(path,item.saved) ?? () } }
+    std.sys.Fs.rename(poster,"${item.dir}/render.png")?
     ""
 }
 
@@ -53,9 +63,7 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     let result = if !edited && shatter.text(request,"ask") != "video.render" {
         shatter.native.call("video.trim","{$paths}")
     } else {
-        let events = if plan.pointer { std.json.encode(source.events) } else { "[]" }
-        let input = shatter.put(std.json.encode(plan),"marks",std.json.encode(doc.marks))
-        shatter.native.call("film.render","{${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events}")
+        film_draw("film.render",item,doc,plan,source,stage,bitrate)
     }
     if !shatter.text(result,"error").is_empty() { return result }
     if bytes > 0 && std.sys.Fs.lstat(stage)?.len > bytes {
@@ -124,7 +132,11 @@ priv fn film_work(meta: str, request: str) -> str needs { World } fails { std.sy
     if changed {
         shatter.edit_remember(mut history,action,before)
         history.revision += 1
-        let refused = film_save(item,after,history)?
+        let poster = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}.png"
+        defer { std.sys.Fs.remove(poster) ?? () }
+        let shown = film_draw("film.poster",item,doc,plan,source,poster,0)
+        if !shatter.text(shown,"error").is_empty() { return shown }
+        let refused = film_save(item,after,history,poster)?
         if !refused.is_empty() { return refused }
         std.sys.Fs.write_atomic("${home()}/run/library-edits",id) ?? ()
         size_change(["captures/$id"])
@@ -132,7 +144,8 @@ priv fn film_work(meta: str, request: str) -> str needs { World } fails { std.sy
     }
     let clicks: u64 = 0
     for point in source.events { if point[3] == 1 { clicks += 1 } }
-    let summary = "\"points\":${source.events.len()},\"clicks\":$clicks,\"burned\":${source.burned},\"truncated\":${source.truncated}"
+    let fps = shatter.field(info,"fps").as_f64() ?? 30.0
+    let summary = "\"fps\":$fps,\"points\":${source.events.len()},\"clicks\":$clicks,\"burned\":${source.burned},\"truncated\":${source.truncated}"
     let state = "\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"edited\":${!doc.marks.is_empty()}"
     "{\"id\":\"$id\",\"w\":${source.w},\"h\":${source.h},\"duration\":${source.duration},\"plan\":${std.json.encode(plan)},\"edit\":$after,$summary,$state,\"changed\":$changed,\"dry\":$dry}"
 }

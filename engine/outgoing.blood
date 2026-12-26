@@ -61,7 +61,7 @@ priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
             match key {
                 "title" | "app" | "bundle" | "original" | "saved" | "shared" => result.push(key, .Str { value: "" }),
                 "name" => result.push(key, .Str { value: "Shatter-$id" }),
-                "thumb" => result.push(key, .Str { value: if shatter.text(meta, "kind") == "video" { "" } else { "$dir/render.png" } }),
+                "thumb" => result.push(key, .Str { value: "$dir/render.png" }),
                 "edited" | "target" | "saved_file" => {}
                 _ => result.push(key, values[i]),
             }

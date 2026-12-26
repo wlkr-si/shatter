@@ -299,6 +299,41 @@ static AVAssetReaderAudioMixOutput *Audio(AVAsset *movie, NSArray *spans, float 
   return audio;
 }
 
+static NSDictionary *Poster(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, NSError **error) {
+  ShatterFilm *film = [ShatterFilm new];
+  if (![film prepare:plan track:track error:error]) return nil;
+  double first = [plan[@"spans"][0][@"from"] doubleValue];
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
+  if (!reader) return nil;
+  reader.timeRange = CMTimeRangeFromTimeToTime(Stamp(first), movie.duration);
+  AVAssetReaderTrackOutput *frames = Frames(reader, track, kCVPixelFormatType_32BGRA, error);
+  if (!frames) return nil;
+  while (reader.status == AVAssetReaderStatusReading) @autoreleasepool {
+    CMSampleBufferRef sample = [frames copyNextSampleBuffer];
+    if (!sample) break;
+    @try {
+      double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+      BOOL visible = NO;
+      for (NSDictionary *span in plan[@"spans"]) {
+        if (t >= [span[@"from"] doubleValue] && t < [span[@"to"] doubleValue]) { visible = YES; break; }
+      }
+      if (!visible) continue;
+      CIImage *image = [film frame:CMSampleBufferGetImageBuffer(sample) time:t];
+      if (!image) return nil;
+      CGFloat scale = MIN(1, 1280./MAX(image.extent.size.width,image.extent.size.height));
+      image = [image imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
+      CGImageRef frame = [film.context createCGImage:image fromRect:image.extent];
+      if (!frame) return nil;
+      NSData *data = ShatterEncodeImage(frame,UTTypePNG,nil);
+      CGImageRelease(frame);
+      [reader cancelReading];
+      if (!data || !ShatterWriteImage(data,plan[@"out"],NSDataWritingWithoutOverwriting,error)) return nil;
+      return @{@"changed":@YES};
+    } @finally { CFRelease(sample); }
+  }
+  return ShatterFail(error, @"refused", @"Keep at least one frame.");
+}
+
 static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, NSError **error) {
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
@@ -417,12 +452,13 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
 }
 
 void ShatterOpenFilm(void) {
-  for (NSString *op in @[@"film.still", @"film.render"]) {
+  for (NSString *op in @[@"film.still", @"film.render", @"film.poster"]) {
     ShatterRegister(op, ^NSDictionary *(NSDictionary *input, NSError **error) {
       AVURLAsset *movie = ShatterReadMovie(input,error);
       if (!movie) return nil;
       AVAssetTrack *video = Tracks(movie,AVMediaTypeVideo).firstObject;
       if (!video) return ShatterFail(error, @"refused", @"Choose a readable movie.");
+      if ([op isEqual:@"film.poster"]) return Poster(movie,video,input,error);
       return [op isEqual:@"film.still"] ? Still(movie,video,error) : Compose(movie,video,input,error);
     });
   }

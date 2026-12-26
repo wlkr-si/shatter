@@ -103,6 +103,10 @@ The saved file record in `meta.json` keeps format, quality, revision and a finge
 
 The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter` by default. The folder names in `captures` are the IDs and sort by time. `latest` works wherever an ID does.
 
+## Search
+
+`history.search` matches the visible history record and words from `text.json`. The resident keeps a disposable in-memory copy, refreshing changed entries before ranking the next query. Publishing an edit leaves the earlier reading out of the new directory. An edited capture accepts only a reading tied to its current edit file. Source labels stay hidden. The window uses the matching line and word boxes in rendered pixel coordinates.
+
 ## Picture output
 
 Conversions, rendered edits and effect output share one writer. ImageIO reports available formats at runtime, and libwebp is built into the native package for WebP. `image formats` supplies the command, export menu and settings. AVIF is a still format. Unedited animated PNG, GIF and WebP files retain their frames when converted to animated PNG or WebP. The still editor flattens a marked-up picture. Movies can be exported as looping GIF, WebP or animated PNG through the movie path.

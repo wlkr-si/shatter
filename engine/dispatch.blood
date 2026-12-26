@@ -1,6 +1,6 @@
 namespace shatter.engine
 
-pub bundle World = { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Stdio, shatter.native.Apple, std.tasks.Tasks, CaptureTimer }
+pub bundle World = { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Stdio, shatter.native.Apple, std.tasks.Tasks, CaptureTimer, Search }
 
 pub fn home() -> str needs { std.sys.Env } {
     std.sys.Env.var_non_empty("SHATTER_HOME") ?? "${std.sys.Env.var("HOME") ?? "/"}/.shatter"

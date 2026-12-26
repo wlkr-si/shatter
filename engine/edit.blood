@@ -147,7 +147,7 @@ priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditH
     for entry in std.sys.Fs.list(dir)? {
         let name = entry.name
         if !(entry.kind is .File) { return shatter.refuse("refused", "A capture must contain regular files.") }
-        if name == "edit.json" || name == "edit-history.json" || (!thumb.is_empty() && name == "thumb.jpg") { continue }
+        if name == "text.json" || name == "edit.json" || name == "edit-history.json" || (!thumb.is_empty() && name == "thumb.jpg") { continue }
         if name.starts_with("render.") || name.starts_with("preview.") { continue }
         std.sys.Fs.link_os(std.path.OsPath.from_str("$dir/$name"), std.path.OsPath.from_str("$stage/$name"))?
     }
@@ -159,6 +159,7 @@ priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditH
     }
     if !thumb.is_empty() { queue_copy(id, history.revision, after, saved)? }
     std.sys.Fs.exchange(dir, stage)?
+    Search.changed(id)
     ""
 }
 

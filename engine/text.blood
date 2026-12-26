@@ -5,6 +5,7 @@ priv fn keep_reading(id: str, page: str) -> bool needs { World } fails { std.sys
     defer { std.sys.Fs.close(move lock) ?? () }
     let dir = "${home()}/captures/$id"
     if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: dir } }
+    if has_edit(dir) { return false }
     let file = "$dir/text.json"
     if (read_json(file) ?? "") == page { return false }
     std.sys.Fs.write_atomic(file, page)?

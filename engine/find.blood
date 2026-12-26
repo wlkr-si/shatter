@@ -1,0 +1,142 @@
+namespace shatter.engine
+
+pub struct Catalog {
+    entries: Map<str, shatter.SearchEntry> = Map.new()
+    unreadable: Set<str> = Set.new()
+}
+
+pub struct Changes {
+    reset: bool = true
+    ids: Set<str> = Set.new()
+    generation: u64 = 0
+}
+
+pub shareable service Search {
+    fn update(change: |mut Catalog| -> str) -> str
+    fn changed(id: str)
+    fn take() -> Changes
+    fn generation() -> u64
+    fn schedule(id: str)
+    fn next(wait: bool) -> str
+}
+
+priv fn drain_search(move q: std.sync.Channel<str>) { std.sync.Channel.release(move q) }
+
+pub layer ResidentSearch(): Search {
+    let files: std.sync.Shared<std.sync.Mutex<Catalog>> = std.sync.Shared.new_mutex<Catalog>(Catalog {})
+    let changes: std.sync.Shared<std.sync.Mutex<Changes>> = std.sync.Shared.new_mutex<Changes>(Changes {})
+    let queue: std.sync.Channel<str> = std.sync.Channel.new<str>(0)
+    defer drain_search(move queue)
+    fn update(change: |mut Catalog| -> str) -> str {
+        std.sync.Shared.with_mutex<Catalog, str>(files, change)
+    }
+    fn changed(id: str) {
+        std.sync.Shared.with_mutex<Changes, ()>(changes, |mut c: Changes| {
+            if id == "*" { c.reset = true } else { let _ = c.ids.insert(id.clone()) }
+            c.generation += 1
+        })
+    }
+    fn schedule(id: str) {
+        let _ = queue.try_send(id.clone())
+    }
+    fn take() -> Changes {
+        std.sync.Shared.with_mutex<Changes, Changes>(changes, |mut c: Changes| -> Changes {
+            let generation = c.generation
+            std.mem.replace(mut c, Changes { reset: false, generation })
+        })
+    }
+    fn generation() -> u64 {
+        std.sync.Shared.with_mutex<Changes, u64>(changes, |mut c: Changes| -> u64 { c.generation })
+    }
+    fn next(wait: bool) -> str {
+        if wait { return queue.recv() ?? "" }
+        if queue.try_recv() is .Ok(id) { return id }
+        ""
+    }
+}
+
+priv fn index_stamp(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let info = std.sys.Fs.lstat(dir)?
+    if !(info.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: dir.clone() } }
+    if !has_edit(dir) { return "original" }
+    let edit = std.sys.Fs.lstat("$dir/edit.json")?
+    if !(edit.kind is .File) { fail std.sys.IoError { kind: .Denied, path: dir.clone() } }
+    "edit-${watch_key(edit)}-${edit.modified.ns}"
+}
+
+priv fn index_page(dir: str, stamp: str) -> shatter.FindPage needs { std.sys.Fs } {
+    let data = read_json("$dir/text.json") ?? ""
+    if !data.is_empty() && (try std.json.decode<shatter.FindPage>(data)) is .Ok(page) {
+        if page.indexed == stamp || (stamp == "original" && page.indexed.is_empty()) { return page }
+    }
+    shatter.FindPage {}
+}
+
+priv fn refresh_entry(mut cache: Catalog, folder: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    let dir = "$folder/$id"
+    let _ = cache.entries.remove(id)
+    let _ = cache.unreadable.remove(id)
+    if !(std.sys.Fs.exists(dir) ?? true) { return }
+    let _ = cache.unreadable.insert(id.clone())
+    if !(record_folder(folder, id) ?? false) { return }
+    let stamp = index_stamp(dir) ?? ""
+    let meta = visible_record(folder, read_json("$dir/meta.json") ?? "").trim()
+    let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else { return }
+    if item.id != id || !meta.starts_with("{") || !meta.ends_with("}") { return }
+    let page = if stamp.is_empty() { shatter.FindPage {} } else { index_page(dir, stamp) }
+    let date = std.time.parse_rfc3339(item.at) ?? std.time.Timestamp { ns: 0 }
+    let local = std.time.local(date) ?? std.time.utc(date)
+    let day = std.time.days_from_civil(local.date)
+    cache.entries.insert(id.clone(), shatter.search_entry(item, meta, page, day, std.time.format_civil(local, "%Y-%m-%d")))
+    let _ = cache.unreadable.remove(id)
+}
+
+@derive(Copy)
+priv struct RankedCapture {
+    index: u64
+    hit: shatter.SearchHit
+}
+
+priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64) -> str {
+    let hits: Vec<RankedCapture> = []
+    let entries = cache.entries.values_view()
+    for i in 0..entries.len() {
+        if shatter.find_hit(entries[i], query) is .Some(hit) { hits.push(RankedCapture { index: i, hit }) }
+    }
+    hits.sort_by { a, b =>
+        if a.hit.score == b.hit.score { std.Ord.cmp(entries[b.index].id, entries[a.index].id) }
+        else { std.Ord.cmp(b.hit.score, a.hit.score) }
+    }
+    let rows: Vec<str> = []
+    for hit in hits {
+        rows.push(shatter.find_result(entries[hit.index], query, hit.hit))
+        if rows.len() == limit { break }
+    }
+    let json = "[${std.text.join(rows, ",")}]"
+    "{\"items\":$json,\"captures\":$json,\"count\":${rows.len()},\"unreadable\":${std.json.encode(cache.unreadable.items())}}"
+}
+
+priv fn search_records(folder: str, raw: str, limit: u64) -> str needs { World } {
+    if raw.len() > 1024 { return shatter.refuse("usage", "Use a shorter search.") }
+    let now = std.sys.Clock.wall()
+    let query = shatter.find_query(raw, std.time.days_from_civil((std.time.local(now) ?? std.time.utc(now)).date))
+    if query.terms.len() + query.apps.len() + query.kinds.len() + query.tags.len() > 32 {
+        return shatter.refuse("usage", "Use up to 32 search words.")
+    }
+    Search.update { mut cache =>
+        for _ in 0..3u64 {
+            let dirty = Search.take()
+            if dirty.reset {
+                cache.entries.clear()
+                cache.unreadable.clear()
+                let ids = try { capture_ids(folder)? } catch { std.sys.IoError { kind, .. } => { Search.changed("*"); return file_error(kind) } }
+                for id in ids { refresh_entry(mut cache, folder, id) }
+            } else {
+                for id in dirty.ids.items_view() { refresh_entry(mut cache, folder, id) }
+            }
+            let answer = if limit == 0 { "" } else { ranked(cache, query, limit) }
+            if Search.generation() == dirty.generation { return answer }
+        }
+        shatter.refuse("busy", "The library is changing. Try the search again.")
+    }
+}

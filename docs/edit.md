@@ -67,7 +67,7 @@ Edit replies include the capture's `revision`, which increases whenever an edit 
 
 ## Which version leaves the library
 
-An ID requests the saved edit. Text, codes and look use its visible pixels and report `edited:true` for an edited picture. Text also reports `redacted:true` when a solid cover is present. Coordinates refer to the rendered image. History search can still match a private reading indexed before the edit. History hides the source paths and labels for edited captures. Use `history show ID --original` only when the original is wanted.
+An ID requests the saved edit. Text, codes and look use its visible pixels and report `edited:true` for an edited picture. Text also reports `redacted:true` when a solid cover is present. Coordinates refer to the rendered image. History search drops the earlier reading as soon as an edit is published. Only words from the visible result can match. History hides the source paths and labels for edited captures. Use `history show ID --original` only when the original is wanted.
 
 A replacement preview over a saved edit requires `render ID --edit DOCUMENT --original`. This lets the editor position marks before geometry effects. Export always uses the saved edit. Effects previews append effects to that edit. Updating it replaces the thumbnail, refreshes pins and dismisses the previous toast. A workflow checks earlier text against the visible edit. It keeps the reading when the words and requested match boxes agree and supersedes a reading that could reveal covered words.
 

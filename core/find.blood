@@ -1,0 +1,184 @@
+namespace shatter
+
+pub struct FindQuery {
+    terms: Vec<str> = []
+    apps: Vec<str> = []
+    tags: Vec<str> = []
+    kinds: Vec<str> = []
+    first: i64 = std.i64.MIN
+    last: i64 = std.i64.MAX
+}
+
+pub fn find_query(raw: str, today: i64) -> FindQuery {
+    let q = FindQuery {}
+    let parts = std.text.lower(raw).replace("\n", " ").replace("\t", " ").split(" ").filter { part => !part.is_empty() }
+    let i: u64 = 0
+    while i < parts.len() {
+        let part = parts[i]
+        i += 1
+        if part.starts_with("app:") { q.apps.push(part[4..].clone()); continue }
+        if part.starts_with("tag:") { q.tags.push(part[4..].clone()); continue }
+        if part.starts_with("kind:") { q.kinds.push(part[5..].clone()); continue }
+        let day = today
+        let span: i64 = 1
+        if part == "yesterday" { day -= 1 }
+        else if part == "last" && i < parts.len() && parts[i] == "week" {
+            day -= 7 + ((today + 3) % 7 + 7) % 7
+            span = 7
+            i += 1
+        } else if part != "today" {
+            if part.len() == 10 && part.byte(4) == '-' && part.byte(7) == '-' &&
+                (try std.time.parse_rfc3339("${part}T00:00:00Z")) is .Ok(stamp) {
+                day = std.time.days_from_civil(std.time.utc(stamp).date)
+            } else { q.terms.push(part.clone()); continue }
+        }
+        q.first = std.num.max(q.first, day)
+        q.last = std.num.min(q.last, day + span - 1)
+    }
+    q
+}
+
+@derive(std.Json)
+pub struct FoundWord {
+    pub text: str
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+}
+
+@derive(std.Json)
+pub struct FoundLine {
+    pub text: str
+    pub words: Vec<FoundWord> = []
+}
+
+@derive(std.Json)
+pub struct FindPage {
+    pub w: i64 = 0
+    pub h: i64 = 0
+    pub text: str = ""
+    pub lines: Vec<FoundLine> = []
+    pub codes: Vec<FoundWord> = []
+    pub indexed: str = ""
+}
+
+priv struct SearchLine {
+    text: str
+    folded: str
+    words: Vec<FoundWord>
+}
+
+pub struct SearchEntry {
+    pub id: str
+    pub meta: str
+    pub day: i64
+    app: str
+    bundle: str
+    tags: Vec<str>
+    kind: str
+    date: str
+    lines: Vec<SearchLine> = []
+    w: i64
+    h: i64
+}
+
+priv fn SearchEntry.add(mut e: SearchEntry, label: str, words: Vec<FoundWord>) {
+    if !label.is_empty() { e.lines.push(SearchLine { text: label.clone(), folded: std.text.lower(label), words: words.clone() }) }
+}
+
+pub fn search_entry(item: Capture, meta: str, page: FindPage, day: i64, date: str) -> SearchEntry {
+    let e = SearchEntry {
+        id: item.id.clone(), meta: meta.clone(), day, date: date.clone(), app: std.text.lower(item.app),
+        bundle: std.text.lower(item.bundle), kind: item.kind.clone(), tags: item.tags.map { t => std.text.lower(t) },
+        w: page.w, h: page.h,
+    }
+    for line in page.lines { e.add(line.text, line.words) }
+    if page.lines.is_empty() { for line in page.text.lines() { e.add(line, []) } }
+    for code in page.codes { e.add(code.text, [code.clone()]) }
+    for tag in item.tags { e.add(tag, []) }
+    for label in [item.name.clone(), item.app.clone(), item.title.clone(), item.bundle.clone(), item.source.clone(), item.kind.clone(), item.id.clone()] {
+        e.add(label, [])
+    }
+    e
+}
+
+priv fn word_byte(c: u8) -> bool {
+    c >= 128 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
+priv fn term_score(term: str, line: str) -> u64 {
+    if line == term { return 6 }
+    if (try line.find(term)) is .Ok(at) {
+        let end = at + term.len()
+        if at == 0 || !word_byte(line.byte(at - 1)) {
+            if end == line.len() || !word_byte(line.byte(end)) { return 5 }
+            return 4
+        }
+        return 3
+    }
+    if term.len() < 4 || term.len() > 64 || line.len() + 1 < term.len() { return 0 }
+    let start: u64 = 0
+    while start < line.len() {
+        while start < line.len() && !word_byte(line.byte(start)) { start += 1 }
+        let end = start
+        while end < line.len() && word_byte(line.byte(end)) { end += 1 }
+        if end - start + 1 >= term.len() && end - start <= term.len() + 1 &&
+            std.text.damerau_levenshtein(term, line[start..end], 1).is_some() { return 1 }
+        start = end
+    }
+    0
+}
+
+@derive(Copy)
+pub struct SearchHit {
+    pub score: u64
+    pub line: u64
+}
+
+pub fn find_hit(e: SearchEntry, q: FindQuery) -> Option<SearchHit> {
+    if e.day < q.first || e.day > q.last { return .None }
+    for app in q.apps { if !e.app.contains(app) && !e.bundle.contains(app) { return .None } }
+    for kind in q.kinds { if !e.kind.starts_with(kind) { return .None } }
+    for tag in q.tags { if !e.tags.contains(tag) { return .None } }
+    let hit = SearchHit { score: 0, line: 0 }
+    let best: u64 = 0
+    for term in q.terms {
+        let score: u64 = 0
+        for i in 0..e.lines.len() {
+            let value = term_score(term, e.lines[i].folded)
+            if value > best { hit.line = i; best = value }
+            score = std.num.max(score, value)
+            if score == 6 { break }
+        }
+        if score == 0 { return .None }
+        hit.score += score
+    }
+    .Some(hit)
+}
+
+pub fn find_result(e: SearchEntry, q: FindQuery, hit: SearchHit) -> str {
+    let reason = if !q.terms.is_empty() { e.lines[hit.line].text.clone() }
+        else if !q.tags.is_empty() { q.tags[0].clone() }
+        else if !q.apps.is_empty() { if e.app.is_empty() { e.bundle.clone() } else { e.app.clone() } }
+        else if !q.kinds.is_empty() { e.kind.clone() }
+        else { e.date.clone() }
+    let boxes: Vec<Vec<i64>> = []
+    if !q.terms.is_empty() {
+        for line in e.lines {
+            for word in line.words {
+                let label = std.text.lower(word.text)
+                for term in q.terms {
+                    if term_score(term, label) != 0 {
+                        boxes.push([word.x, word.y, word.w, word.h])
+                        break
+                    }
+                }
+                if boxes.len() == 32 { break }
+            }
+            if boxes.len() == 32 { break }
+        }
+    }
+    let extra = "\"match\":${quote(brief(reason, 256))},\"match_boxes\":${std.json.encode(boxes)},\"match_w\":${e.w},\"match_h\":${e.h}"
+    "{${e.meta[1..e.meta.len()-1]},$extra}"
+}

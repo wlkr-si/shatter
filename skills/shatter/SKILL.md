@@ -82,6 +82,10 @@ shatter wait FILE --until 'some words' --timeout 3
 
 `look` returns original-pixel boxes. Use `--text-only` for rows without a preview and `--max 640` to shrink just the preview. `wait` also accepts `--gone WORDS`, `--change` or `--still SECONDS`. A timeout exits 9. `since ID --from NEW_FILE` repeats a file-region capture and compares it.
 
+Check a named reference with `compare approved.png current.png --check --skip 0 0 100 30 --area chart 0 30 400 200`. Read `pass` for the whole unskipped picture. A difference is a successful comparison with `pass:false`. Add `--out diff.png` to keep the marked pixels. The same options work with `since`. For MCP use `{"ask":"image.compare","left":"/absolute/approved.png","right":"/absolute/current.png","check":true,"areas":{"chart":{"x":0,"y":30,"w":400,"h":200}}}`. Check skips OCR and the preview. The `areas` reply lists only names with changed pixels and their counts.
+
+Repeat `--area NAME X Y W H` up to 32 times. With `wait FILE --change` or `--still SECONDS`, only the named areas matter. Use the same `areas` object in MCP and `skip` as an array of pixel rectangles. A change in any watched area finishes the wait. Still requires all watched areas to stay quiet together.
+
 For a lossless clip cut, use `video trim PATH --lossless --from SECONDS --to SECONDS --out FILE.mov` and read the returned interval. `video convert PATH --out FILE.webm` needs an FFmpeg already installed on the Mac. Set `ffmpeg_path` to choose it.
 
 For approved live capture, `screen permission` checks access without prompting, and `displays` and `windows` list targets. Use `capture window --app APP --no-save --no-copy` or `capture region X Y W H --no-save --no-copy` in screen points. Both flags leave the library original. Add `--around WORDS` to crop to a match. `look` and `wait` also accept a window, screen or region. Use the installed app for live work.

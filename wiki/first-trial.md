@@ -37,3 +37,25 @@ The help-only replay used the command catalog, effect settings and generated exa
 - An edit in a blank corner preserved the workflow reading. A workflow that covered an email superseded the earlier reading. The hidden pin produced an offscreen PNG and closed.
 - A folder share saved a receipt. Deleting the receipt’s copy moved it to Trash. A second deletion reported no change, and a replaced file was refused.
 - The offscreen capture animation decoded at 768 × 512. A live walkthrough remains open.
+
+## Eight jobs over MCP, 2026-12-26
+
+Using the skill and `shatter_describe`, I ran the jobs through `tools/dev mcp` on 6da73b7 and replayed them after #66. Both used signed development builds, generated pictures and the same isolated Library. A call is one `shatter_ask`. Tokens count the exact text of each returned MCP content block with `o200k_base`, including the outside-data warning, excluding the JSON-RPC wrapper and image data. Discovery, fixture setup and independent verification are separate. The first run returned three JPEGs and the replay none. A wrong turn is a failed or misdirected job call needing a retry. There were zero in either run.
+
+| Job | Calls before | Calls after | Tokens before | Tokens after | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Check an approved page, ignoring its clock | 1 | 1 | 116 | 47 | Passed on 952,000 compared pixels |
+| Find changes in twelve areas | 1 | 1 | 188 | 73 | Three changed, with 1,479, 2,346 and 624 pixels |
+| Point an arrow and step at the same words on 20 pictures | 20 | 1 | 6,408 | 123 | 40 marks followed the moving words |
+| Redact a folder of five pictures | 5 | 1 | 1,597 | 108 | 10 emails, five phone numbers and five URLs covered |
+| Wait for a 300 × 200 area to settle for 0.25 seconds | 1 | 1 | 57 | 57 | Two frames, no OCR reads |
+| Report a bug with the before and after files and a marked difference | 1 | 1 | 191 | 78 | 2,970 changed pixels outside the clock, same difference PNG |
+| Find last week's receipt by its contents | 1 | 1 | 467 | 467 | `last week notebook` returned the seeded December 17 receipt |
+| Locate “winter proofs” without a preview | 1 | 1 | 54 | 54 | Box at 571,168 measuring 133 × 25 pixels |
+| **Total** | **31** | **8** | **9,078** | **1,007** | **All 26 exported PNGs matched byte for byte** |
+
+To repeat, use `examples/dashboard.png` as approved. Fill x=1110–1160, y=40–68 with navy for the clock. Add red rectangles at 420–470,265–310 and 970–995,622–645 for the bug, including both endpoints. Compare the clock version and the bug separately against approved, skipping `1100 0 100 80` except for the twelve-area job. That job used three columns and four rows of 400 × 200 pixels. The first run mapped boxes to cells by hand. The replay used `check:true` and named `areas` for exact counts. The named reference is an ordinary PNG or capture ID. No separate approval store is needed.
+
+Roll `examples/chat.png` down by 1 through 20 pixels, naming the files in order. Use the first five again in a separate folder. Send `prepare` with `arrow` and `step` both set to “winter proofs” for the first job and `redact:"private"` for the second. Replace individual `path` and `out` calls with one `paths` array containing the folder and a fresh output `folder`. The originals stay in place. The batch returns counts in place of transcripts. Inspect the pictures before sharing because OCR can miss words.
+
+Separate checks covered both occurrences of “Nora Vale” in each of five pictures. Missing text in the second picture stopped publication with `not-found` and `index:2`. A watch on chart and footer ignored the clock, then reported 2,345 and 624 changed pixels with one chart pixel skipped. A static watch timed out. Changing live window contents and display layouts still need an approved installed-app check.

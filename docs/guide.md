@@ -26,6 +26,10 @@ Select two pictures and choose **Compare**. Drag the divider to see more of eith
 
 ![Comparison of the original and framed dashboard](pictures/compare.png)
 
+To check a page against a named reference, use `shatter compare approved.png current.png --check --skip 1100 0 100 80 --area chart 400 200 400 200 --out diff.png --json`. This ignores a clock in the top right. The result gives `pass:true` when at least one pixel was compared and none differed beyond the tolerance. Read `pass` even when the command succeeds. The optional output marks the differences. Omit `--check` for a preview, boxes and word changes. These options also work with `since ID`.
+
+Repeat `--area NAME X Y W H` to count changes in up to 32 rectangles, in pixels from the top left. Each changed area gets its own count, even where areas overlap. The overall comparison still covers the whole picture except skipped boxes. With `shatter wait current.png --area chart 400 200 400 200 --area footer 800 600 400 200 --change --timeout 10`, only changes in those areas count. Use `--still 1` in place of `--change` to wait for a full second of quiet in both.
+
 ## Mark up and finish a picture
 
 Open a capture in the editor and choose a tool. Hover to see its shortcut. **Shapes** includes rectangles, ellipses, triangles, polygons, stars and freeform shapes. Select a mark in **Layers** to change its color, size or order. **Command–D** duplicates it and **Command–Z** undoes the last edit.

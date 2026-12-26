@@ -170,6 +170,11 @@ static NSDictionary *Split(NSDictionary *input, ShatterError error) {
 }
 
 static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
+  NSDictionary *areas = input[@"areas"];
+  if (areas && (![areas isKindOfClass:NSDictionary.class] || areas.count > 32))
+    return ShatterFail(error, @"usage", @"Give up to 32 named areas.");
+  NSArray *names = areas.allKeys;
+  size_t areaCount = names.count;
   CGImageRef a = Pixels(input[@"left"], error);
   if (!a) return nil;
   CGImageRef b = Pixels(input[@"right"], error);
@@ -191,8 +196,24 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   BOOL reveal = [input[@"view"] isEqual:@"reveal"];
   BOOL monochrome = [input[@"view"] isEqual:@"mask"];
   size_t divider = w * [input[@"divider"] unsignedIntegerValue] / 100;
-  NSMutableData *mask = [input[@"skip"] count] ? [NSMutableData dataWithLength:w*h] : nil;
+  typedef struct { size_t x, y, right, bottom; } Extent;
+  Extent regions[32];
+  size_t differences[32] = {0};
+  for (size_t i = 0; i < areaCount; i++) {
+    NSDictionary *box = areas[names[i]];
+    size_t x = MIN(w, [box[@"x"] unsignedIntegerValue]), y = MIN(h, [box[@"y"] unsignedIntegerValue]);
+    regions[i] = (Extent){x, y, x + MIN(w-x, [box[@"w"] unsignedIntegerValue]), y + MIN(h-y, [box[@"h"] unsignedIntegerValue])};
+  }
+  BOOL onlyAreas = areaCount && [input[@"only_areas"] boolValue];
+  NSMutableData *mask = (onlyAreas || [input[@"skip"] count]) ? [NSMutableData dataWithLength:w*h] : nil;
   uint8_t *excluded = mask.mutableBytes;
+  if (onlyAreas) {
+    memset(excluded, 1, w*h);
+    for (size_t i = 0; i < areaCount; i++) {
+      Extent r = regions[i];
+      for (size_t y = r.y; y < r.bottom; y++) memset(excluded + y*w+r.x, 0, r.right-r.x);
+    }
+  }
   for (NSDictionary *box in input[@"skip"]) {
     size_t x = MIN(w, [box[@"x"] unsignedIntegerValue]), y = MIN(h, [box[@"y"] unsignedIntegerValue]);
     size_t width = MIN(w-x, [box[@"w"] unsignedIntegerValue]), height = MIN(h-y, [box[@"h"] unsignedIntegerValue]);
@@ -200,7 +221,6 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   }
   size_t step = MAX(12, (MAX(w,h)+95)/96);
   size_t cols = (w+step-1)/step;
-  typedef struct { size_t x, y, right, bottom; } Extent;
   NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
   Extent *bounds = cells.mutableBytes;
   for (size_t y = 0; y < h; y++) for (size_t x = 0; x < w; x++, p += 4, q += 4) {
@@ -213,6 +233,10 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
     }
     if (diff) {
       changed++;
+      for (size_t i = 0; i < areaCount; i++) {
+        Extent r = regions[i];
+        if (x >= r.x && x < r.right && y >= r.y && y < r.bottom) differences[i]++;
+      }
       Extent *cell = &bounds[(y/step)*cols+x/step];
       if (!cell->right) *cell = (Extent){x,y,x+1,y+1};
       else {
@@ -244,6 +268,11 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"matching": @(count - changed), @"pixels": @(count), @"tiles": tiles,
                                     @"equal": @((BOOL)(changed == 0)), @"similarity": @(count ? 1.0 - (double)changed/count : 1.0),
                                     @"w": @(w), @"h": @(h)} mutableCopy];
+  if (areaCount) {
+    NSMutableDictionary *hits = [NSMutableDictionary dictionary];
+    for (size_t i = 0; i < areaCount; i++) if (differences[i]) hits[names[i]] = @(differences[i]);
+    result[@"areas"] = hits;
+  }
   if (input[@"out"]) {
     NSDictionary *saved = SaveCanvas(left, input[@"out"], error);
     if (!saved) return nil;

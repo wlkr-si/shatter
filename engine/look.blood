@@ -10,7 +10,7 @@ priv fn look_source(request: str) -> str needs { World } {
             match key {
                 "ask" | "max" | "dry" | "languages" | "text_only" => {}
                 "find" if !waiting => {}
-                "change" | "until" | "gone" | "timeout" | "still" | "skip" if waiting => {}
+                "change" | "until" | "gone" | "timeout" | "still" | "skip" | "areas" if waiting => {}
                 "path" if kind.is_empty() => source.push(key, values[i]),
                 "id" => source.push(key, values[i]),
                 "kind" | "app" | "title" | "window" | "shadow" | "pointer" | "display" | "all" | "rect" | "x" | "y" | "w" | "h" | "from" if !kind.is_empty() => source.push(key, values[i]),
@@ -148,6 +148,8 @@ pub fn look(request: str) -> str needs { World } {
 }
 
 priv fn compare_issue(request: str) -> str {
+    let check = shatter.field(request, "check")
+    if !check.is_null() && !check.is_bool() { return "Set check to true or false." }
     let mode = shatter.field(request, "view")
     if !mode.is_null() {
         let choice = mode.as_str() ?? ""
@@ -164,6 +166,21 @@ priv fn compare_issue(request: str) -> str {
 }
 
 priv fn skip_issue(request: str) -> str {
+    let areas = shatter.field(request, "areas")
+    if !areas.is_null() {
+        let .Object { keys, values } = areas else { return "Give areas as named pixel rectangles." }
+        if keys.len() == 0 || keys.len() > 32 { return "Give 1 to 32 named areas." }
+        let seen: Set<str> = Set.new()
+        for i in 0..keys.len() {
+            let name = keys[i]
+            if name.trim().is_empty() || name.len() > 80 || !seen.insert(name.clone()) { return "Give each area a different name of 1 to 80 bytes." }
+            let box = std.json.decode<shatter.PickBox>(values[i].encode()) ?? shatter.PickBox {}
+            if values[i].len() != 4 || values[i].get_view("x").is_none() || values[i].get_view("y").is_none() ||
+                !box.valid() || box.x < 0 || box.y < 0 || box.x > 67108864 || box.y > 67108864 || box.w > 67108864 || box.h > 67108864 {
+                return "Give each area x, y, w and h in whole pixels, with positive width and height."
+            }
+        }
+    }
     let skip = shatter.field(request, "skip")
     if skip.is_null() { return "" }
     let .Ok(boxes) = try std.json.decode<Vec<shatter.PickBox>>(skip.encode()) else { return "Give skip as a list of pixel rectangles." }
@@ -197,13 +214,26 @@ priv fn compare_pictures(request: str) -> str needs { World } {
     let tolerance = option_count(request, "tolerance", 0)
     let job = "{\"left\":${shatter.quote(left)},\"right\":${shatter.quote(right)},\"skip\":${std.json.encode(skip)},\"tolerance\":$tolerance,\"view\":${shatter.quote(mode)}}"
     if mode == "reveal" { job = shatter.put(job, "divider", std.text.show(option_count(request, "divider", 50))) }
-    if mode != "side" { job = shatter.put(job, "out", shatter.quote(path)) }
+    let check = shatter.flag(request, "check")
+    let named = shatter.field(request, "areas")
+    if !named.is_null() { job = shatter.put(job, "areas", named.encode()) }
+    let draw = !check || !out.is_empty()
+    if draw && mode != "side" { job = shatter.put(job, "out", shatter.quote(path)) }
     let result = shatter.native.call("image.compare", job)
     if !shatter.reply_text(result, "error").is_empty() { return result }
-    if mode == "side" {
+    if draw && mode == "side" {
         let paths = "[${shatter.quote(left)},${shatter.quote(right)}]"
         let side = tool_request("{\"ask\":\"image.combine\",\"paths\":$paths,\"direction\":\"horizontal\",\"out\":${shatter.quote(path)}}")
         if !shatter.text(side, "error").is_empty() { return side }
+    }
+    if check {
+        let pixels = option_count(result, "pixels", 0)
+        let different = option_count(result, "different", 0)
+        let pass = pixels > 0 && different == 0
+        let summary = "{\"pass\":$pass,\"different\":$different,\"pixels\":$pixels,\"changed\":${!out.is_empty()}}"
+        if !named.is_null() { summary = shatter.put(summary, "areas", shatter.field(result, "areas").encode()) }
+        if !out.is_empty() { summary = shatter.put_text(summary, "out", out) }
+        return summary
     }
     let reply = std.json.object()
     let areas: Vec<shatter.PickBox> = []
@@ -230,6 +260,8 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
     let still = ((shatter.field(request, "still").as_f64() ?? 0.0) * 1_000_000_000.0).to_u64()
     let skip = shatter.field(request, "skip")
     let masks = if skip.is_null() { "[]" } else { skip.encode() }
+    let named = shatter.field(request, "areas")
+    let watch = if named.is_null() { "" } else { ",\"areas\":${named.encode()},\"only_areas\":true" }
     let dir = "${home()}/run/outbox/transfer-wait-${std.sys.Clock.now()}"
     std.sys.Fs.create_dir_mode(dir, 448)?
     defer { std.sys.Fs.remove_tree(dir) ?? () }
@@ -281,12 +313,16 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
             matched = (shatter.field(matches, "boxes").encode() != "[]") == (mode == "until")
         } else if !words {
             if frames == 1 { quiet = timer.elapsed_ns() }
-            else if next != digest {
-                let delta = shatter.native.call("image.compare", "{\"left\":${shatter.quote(previous)},\"right\":${shatter.quote(path)},\"skip\":$masks}")
+            else if next != digest || (frames == 2 && !named.is_null()) {
+                let delta = shatter.native.call("image.compare", "{\"left\":${shatter.quote(previous)},\"right\":${shatter.quote(path)},\"skip\":$masks$watch}")
                 if !shatter.reply_text(delta, "error").is_empty() { return delta }
+                if !named.is_null() && option_count(delta, "pixels", 0) == 0 {
+                    return shatter.refuse("usage", "Leave at least one visible pixel in the watched areas.")
+                }
                 if !shatter.flag(delta, "equal") {
                     quiet = timer.elapsed_ns()
                     if mode == "change" {
+                        if !named.is_null() { matches = shatter.put(matches, "areas", shatter.field(delta, "areas").encode()) }
                         let tiles = std.json.decode<Vec<shatter.PickBox>>(shatter.field(delta, "tiles").encode()) ?? []
                         let boxes = shatter.changed_areas(tiles)
                         matches = shatter.put(matches, "boxes", std.json.encode(boxes.slice(0, std.num.min(64, boxes.len()))))
@@ -295,7 +331,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
                     }
                 }
             }
-            if mode == "still" { matched = timer.elapsed_ns() - quiet >= still }
+            if mode == "still" { matched = frames > 1 && timer.elapsed_ns() - quiet >= still }
         }
         if matched || timer.elapsed_ns() >= limit { break }
         digest = next.clone()
@@ -306,6 +342,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
     if disconnected() { return shatter.refuse("refused", "The wait caller disconnected.") }
     let elapsed = timer.elapsed_ns()
     let answer = "{\"condition\":\"$mode\",\"frames\":$frames,\"reads\":$reads,\"ms\":${elapsed / 1_000_000},\"boxes\":${shatter.field(matches, "boxes").encode()}}"
+    if matched && mode == "change" && !named.is_null() { answer = shatter.put(answer, "areas", shatter.field(matches, "areas").encode()) }
     if words { answer = shatter.put(answer, "ocr", "\"estimate\"") }
     if shatter.flag(matches, "truncated") { answer = shatter.put(answer, "truncated", "true") }
     if shatter.flag(input, "edited") { answer = shatter.put(answer, "edited", "true") }
@@ -334,7 +371,9 @@ priv fn wait_picture_client(request: str, disconnected: || -> bool) -> str needs
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let skip = skip_issue(request)
     if !skip.is_empty() { return shatter.refuse("usage", skip) }
-    if !shatter.field(request, "skip").is_null() && (mode == "until" || mode == "gone") { return shatter.refuse("usage", "Use --skip with --change or --still.") }
+    if (!shatter.field(request, "skip").is_null() || !shatter.field(request, "areas").is_null()) && (mode == "until" || mode == "gone") {
+        return shatter.refuse("usage", "Use --area and --skip with --change or --still.")
+    }
     let size = preview_size(request)
     if size == 0 || size > 2048 { return shatter.refuse("usage", "Give a maximum side from 1 to 2048 pixels.") }
     let limit = shatter.wait_limit(request)

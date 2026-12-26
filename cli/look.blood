@@ -6,16 +6,15 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let source: Vec<str> = ["capture", args[1].clone()]
     let options = "{}"
     let skip: Vec<shatter.PickBox> = []
+    let areas: Map<str, shatter.PickBox> = Map.new()
     let waiting = args[0] == "wait"
     let i: u64 = 2
     while i < args.len() {
         let option = args[i]
         i += 1
-        if waiting && option == "--skip" {
-            let parsed = skip_option(args, i)
-            if !parsed.box.valid() { return usage("Use --skip X Y W H in pixels.") }
-            skip.push(parsed.box)
-            i = parsed.end
+        if waiting && (option == "--area" || option == "--skip") {
+            let issue = comparison_box(args, mut i, option, mut areas, mut skip)
+            if !issue.is_empty() { return usage(issue) }
             continue
         }
         if option == "--text-only" { options = shatter.put(options, "text_only", "true"); continue }
@@ -45,6 +44,7 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if (std.json.Value.parse(options) ?? .Null) is .Object { keys, values } {
         for j in 0..keys.len() { input = shatter.put(input, keys[j], values[j].encode()) }
     }
+    if !areas.is_empty() { input = shatter.put(input, "areas", std.json.encode(areas)) }
     if !skip.is_empty() { input = shatter.put(input, "skip", std.json.encode(skip)) }
     ask(input)
 }
@@ -92,23 +92,45 @@ priv fn skip_option(args: Vec<str>, start: u64) -> SkipOption {
         w: std.num.parse_i64(parts[2]) ?? 0, h: std.num.parse_i64(parts[3]) ?? 0 }, end }
 }
 
+priv fn comparison_box(args: Vec<str>, mut i: u64, option: str, mut areas: Map<str, shatter.PickBox>, mut skip: Vec<shatter.PickBox>) -> str {
+    let named = option == "--area"
+    let name = args.get(i) ?? ""
+    let parsed = skip_option(args, if named { i + 1 } else { i })
+    if named {
+        if !parsed.box.valid() || name.starts_with("--") { return "Use --area NAME X Y W H in pixels." }
+        if areas.contains(name) { return "Give each area a different name." }
+        if areas.len() == 32 { return "Give up to 32 named areas." }
+        areas.insert(name, parsed.box)
+    } else {
+        if !parsed.box.valid() { return "Use --skip X Y W H in pixels." }
+        skip.push(parsed.box)
+    }
+    i = parsed.end
+    ""
+}
+
 priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { World } {
     let request = input.clone()
     let i = start
+    let areas: Map<str, shatter.PickBox> = Map.new()
     let skip: Vec<shatter.PickBox> = []
     while i < args.len() {
         let option = args[i]
         i += 1
+        if option == "--check" {
+            if shatter.flag(request, "check") { return usage("Use --check only once.") }
+            request = shatter.put(request, "check", "true")
+            continue
+        }
         if i >= args.len() || !option.starts_with("--") || args[i].starts_with("--") { return usage("Give a value for $option.") }
         let value = args[i]
         let key = option[2..option.len()]
         if !shatter.field(request, key).is_null() { return usage("Use $option only once.") }
         match option {
-            "--skip" => {
-                let parsed = skip_option(args, i)
-                if !parsed.box.valid() { return usage("Use --skip X Y W H in pixels.") }
-                skip.push(parsed.box)
-                i = parsed.end - 1
+            "--area" | "--skip" => {
+                let issue = comparison_box(args, mut i, option, mut areas, mut skip)
+                if !issue.is_empty() { return usage(issue) }
+                continue
             }
             "--from" if args[0] == "since" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
             "--out" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
@@ -122,6 +144,7 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
         }
         i += 1
     }
+    if !areas.is_empty() { request = shatter.put(request, "areas", std.json.encode(areas)) }
     ask(shatter.put(request, "skip", std.json.encode(skip)))
 }
 

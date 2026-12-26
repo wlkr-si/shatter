@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **963 option and action rows** across **4
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 415 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 421 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 113 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 368 | A useful behavior or option is missing or incomplete. |
+| Gap | 362 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -65,17 +65,17 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pixelation | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
 | Solid cover | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
 | Pre-capture text | Pending | `overlay tool text` then place the label. |
-| Pre-capture ellipse mark | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Line | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Pen | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Pre-capture ellipse mark | Ran | `overlay open FILE --after-select adjust`, select, then `overlay key o --shift`, `l` or `b` with Shift and drag. Commit with `overlay key return`. All three stayed editable on export. |
+| Line | Ran | `overlay open FILE --after-select adjust`, select, then `overlay key o --shift`, `l` or `b` with Shift and drag. Commit with `overlay key return`. All three stayed editable on export. |
+| Blur | Ran | `overlay open FILE --after-select adjust`, select, then `overlay key o --shift`, `l` or `b` with Shift and drag. Commit with `overlay key return`. All three stayed editable on export. |
+| Pre-capture step | Ran | Select an area. `overlay key s --shift` then two `overlay click X Y` actions saved steps 1 and 2. Shift+C placed a pointer. Undo and replacement at scale 2 kept step 1. |
+| Pointer stamp | Ran | Select an area. `overlay key s --shift` then two `overlay click X Y` actions saved steps 1 and 2. Shift+C placed a pointer. Undo and replacement at scale 2 kept step 1. |
+| Pre-capture pen | Ran | `overlay tool pen`, down, moves and up saved four points. A single click left no pen mark. Also checked scaled coordinates. |
 | Callout | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Step | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Picture stamp | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Clone | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Emoji | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Pointer stamp | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Smart eraser | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Blur | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Magnify | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Spotlight | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Remap mouse buttons | Gap | No corresponding user setting in the checked schema. |

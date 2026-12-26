@@ -24,6 +24,8 @@ pub struct PickStroke {
     pub x2: i64 = 0
     pub y2: i64 = 0
     pub text: str = ""
+    pub points: Vec<PickPoint> = []
+    pub n: u64 = 0
 }
 
 @derive(Copy, std.Json)
@@ -324,11 +326,27 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         if action == "down" && r.contains(s.x, s.y) {
             s.commit_stroke()
             s.draft = PickStroke { kind: s.tool.clone(), x: s.x, y: s.y, x2: s.x, y2: s.y }
+            if s.tool == "step" {
+                s.draft.n = 1
+                for stroke in s.strokes { if stroke.kind == "step" { s.draft.n += 1 } }
+            }
             s.dragging = true
         }
         if s.dragging {
             s.draft.x2 = std.num.clamp(s.x, r.x, r.x + r.w)
             s.draft.y2 = std.num.clamp(s.y, r.y, r.y + r.h)
+            if s.tool == "pen" {
+                let last = s.draft.points.len()
+                let pt = PickPoint { x: s.draft.x2, y: s.draft.y2 }
+                if last == 0 || s.draft.points[last - 1].x != pt.x || s.draft.points[last - 1].y != pt.y {
+                    if last == 2048 {
+                        let shorter: Vec<PickPoint> = []
+                        for i in 0..last { if i % 2 == 0 { shorter.push(s.draft.points[i]) } }
+                        s.draft.points = shorter
+                    }
+                    s.draft.points.push(pt)
+                }
+            }
             if action == "up" {
                 s.dragging = false
                 if s.tool != "text" { s.commit_stroke() }
@@ -430,6 +448,17 @@ pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
         if key == "a" { return "aspect" }
         if key == "m" { return "ruler" }
         if key == "i" { return "picker" }
+        if !shape {
+            match key {
+                "l" => return "line",
+                "o" => return "oval",
+                "f" => return "pen",
+                "s" => return "step",
+                "c" => return "cursor",
+                "b" => return "blur",
+                _ => {},
+            }
+        }
     }
     match key {
         "o" => "ellipse",
@@ -471,7 +500,9 @@ pub fn PickStroke.visible(m: PickStroke) -> bool {
     match m.kind {
         "" => false,
         "text" => !m.text.trim().is_empty(),
-        "arrow" => m.x != m.x2 || m.y != m.y2,
+        "arrow" | "line" => m.x != m.x2 || m.y != m.y2,
+        "step" | "cursor" => true,
+        "pen" => m.points.len() >= 2,
         _ => m.x != m.x2 && m.y != m.y2,
     }
 }
@@ -510,11 +541,11 @@ pub fn Selection.choose(mut s: Selection, tool: str) -> str {
         else { let _ = s.strokes.pop() ?? PickStroke {} }
         return ""
     }
-    let tools: Vec<str> = ["select", "arrow", "rect", "text", "marker", "pixelate", "redact"]
-    if !tools.contains(tool) { return "Choose select, arrow, box, text, highlight, pixelate or cover." }
+    let tools: Vec<str> = ["select", "arrow", "rect", "text", "marker", "pixelate", "redact", "line", "ellipse", "oval", "pen", "step", "cursor", "blur"]
+    if !tools.contains(tool) { return "Choose a drawing tool from describe overlay." }
     if tool != "select" && (!s.fixed || !s.rect.valid()) { return "Select an area before drawing." }
     s.commit_stroke()
-    s.tool = tool.clone()
+    s.tool = if tool == "oval" { "ellipse" } else { tool.clone() }
     if tool != "select" { s.more = false }
     ""
 }
@@ -527,10 +558,22 @@ priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str
     let unit = std.num.max<i64>(2, (std.num.min(area.w, area.h) * scale + 100) / 200)
     let width = std.num.max(unit, 3 * scale)
     let fields = match m.kind {
+        "step" => "\"x\":$x,\"y\":$y,\"n\":${m.n},\"size\":${std.num.max(unit * 11,32 * scale)}",
+        "cursor" => "\"x\":$x,\"y\":$y,\"size\":${std.num.max(unit * 9,24 * scale)}",
+        "line" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2,\"width\":$width",
+        "pen" => {
+            let points: Vec<str> = []
+            for p in m.points { points.push("[${(p.x - r.x) * scale},${(p.y - r.y) * scale}]") }
+            "\"points\":[${std.text.join(points, ",")}],\"width\":$width"
+        }
         "arrow" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2,\"width\":${std.num.max(unit, 6 * scale)}",
         "text" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 7, 18 * scale)}",
         _ => {
-            let extra = if m.kind == "rect" { ",\"width\":$width" } else { "" }
+            let extra = match m.kind {
+                "rect" | "ellipse" => ",\"width\":$width",
+                "blur" => ",\"size\":${std.num.max(unit * 4,8 * scale)}",
+                _ => "",
+            }
             "\"x\":${std.num.min(x,x2)},\"y\":${std.num.min(y,y2)},\"w\":${span(x,x2)},\"h\":${span(y,y2)}$extra"
         }
     }

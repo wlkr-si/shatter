@@ -60,6 +60,8 @@ Use `sound render shutter cue.wav` to measure a cue silently. Names are `shutter
 
 Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and `overlay drag 40 60 220 150`. Use `overlay tool text`, `overlay click 80 90` and `overlay type "Check this"` for a label. Return commits an active label. Shift+Return adds a line, and Escape closes the overlay. Use `overlay undo` or `overlay shot FILE` before pressing Return with no active label to keep the original and editable marks. Use `overlay press copy --pasteboard NAME` for a private copy instead.
 
+Inside a selected area, use `overlay tool ellipse`, `line` or `blur` and drag. Click with `step` or `cursor`. For `pen` use `overlay down X Y`, successive `overlay move X Y` and `overlay up X Y`. The drawing keys are Shift+O, Shift+L, Shift+B, Shift+S, Shift+C and Shift+F respectively. Blur is cosmetic. Use Redact to hide private details.
+
 Add `--after-select capture` to `overlay open` to capture a rectangle or highlighted target on release. Use `adjust` to leave the selection open or `setting` to use the saved preference. During a drag, `overlay key tab` switches the release action. Add `--command` to `overlay up`, `drag` or `click` to invert it at release.
 
 The selection and editor share V for Select, A for Arrow, R for Rectangle, T for Text, M for Highlighter, I for Pixelate and X for Redact. In the selection, ⇧A locks the aspect ratio, ⇧M opens Ruler and ⇧I opens Color Picker.

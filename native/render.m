@@ -612,7 +612,7 @@ CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *ma
 
 void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
   CGContextRef c = NSGraphicsContext.currentContext.CGContext;
-  if ([mark[@"kind"] isEqual:@"pixelate"]) {
+  if ([mark[@"kind"] isEqual:@"pixelate"] || [mark[@"kind"] isEqual:@"blur"]) {
     CGRect r = Box(mark);
     CGImageRef patch = CGImageCreateWithImageInRect(base,r);
     if (!patch) return;

@@ -14,6 +14,11 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
 @property BOOL collapsed;
 @property BOOL smooth;
 @property BOOL centered;
+@property BOOL keyboardEligible;
+@property BOOL keyboardArmed;
+@property NSUInteger keyboardTicket;
+- (void)holdKeyboard;
+- (void)releaseKeyboard;
 @property NSInteger collapsedSize;
 @property NSInteger zoomStep;
 @property NSInteger opacityStep;
@@ -23,8 +28,56 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
 @end
 
 @implementation ShatterPin
-- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeKeyWindow { return self.keyboardArmed; }
 - (BOOL)canBecomeMainWindow { return NO; }
+- (void)resignKeyWindow {
+  [super resignKeyWindow];
+  self.keyboardArmed = NO;
+}
+- (void)holdKeyboard {
+  if (!self.keyboardEligible || !self.visible || self.ignoresMouseEvents) return;
+  self.keyboardArmed = YES;
+  [self makeKeyWindow];
+  if (!self.keyWindow) {
+    self.keyboardArmed = NO;
+    return;
+  }
+  NSUInteger ticket = ++self.keyboardTicket;
+  __weak ShatterPin *weakPin = self;
+  ShatterAfter(dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC), ^{
+    ShatterPin *pin = weakPin;
+    if (pin.keyboardTicket == ticket) [pin releaseKeyboard];
+  });
+}
+- (void)releaseKeyboard {
+  self.keyboardArmed = NO;
+  if (!self.keyWindow) return;
+  [self orderOut:nil];
+  [self orderFrontRegardless];
+}
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+  if (!self.keyboardArmed) return [super performKeyEquivalent:event];
+  NSEventModifierFlags mods = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption |
+                                                    NSEventModifierFlagControl);
+  if (mods != NSEventModifierFlagCommand) return [super performKeyEquivalent:event];
+  NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+  NSString *action = nil;
+  NSInteger steps = 0;
+  if ([key isEqual:@"c"]) action = @"copy";
+  else if ([key isEqual:@"0"]) action = @"reset";
+  else if ([key isEqual:@"="] || [key isEqual:@"+"]) { action = @"wheel"; steps = 1; }
+  else if ([key isEqual:@"-"]) { action = @"wheel"; steps = -1; }
+  if (!action) return [super performKeyEquivalent:event];
+  [self releaseKeyboard];
+  ShatterEmit(@"pin.input", @{@"id":self.identifierKey, @"action":action, @"steps":@(steps)});
+  return YES;
+}
+- (void)keyDown:(NSEvent *)event {
+  if (!self.keyboardArmed) return;
+  if ([self performKeyEquivalent:event]) return;
+  [self releaseKeyboard];
+  if (event.keyCode == 53) ShatterEmit(@"pin.input", @{@"id":self.identifierKey, @"action":@"close"});
+}
 @end
 
 static NSColor *PinColor(NSString *text) {
@@ -91,6 +144,9 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
 @property NSTrackingArea *tracking;
 @property BOOL hovering;
 @property CGFloat wheel;
+@property NSPoint pressPoint;
+@property NSPoint pressOrigin;
+@property BOOL moved;
 @end
 
 @implementation ShatterPinView
@@ -147,10 +203,32 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
     if (event.modifierFlags & NSEventModifierFlagOption)
       ShatterEmit(@"pin.input", @{@"id": pin.identifierKey, @"action": @"close", @"all":@YES});
     else ShatterEmit(@"pin.input", @{@"id": pin.identifierKey, @"action": @"toggle"});
+  } else if (pin.keyboardEligible) {
+    _pressPoint = NSEvent.mouseLocation;
+    _pressOrigin = pin.frame.origin;
+    _moved = NO;
+    SHAnimate(self,SHRest,SHLift);
   } else {
     SHAnimate(self,SHRest,SHLift);
     [pin performWindowDragWithEvent:event];
     [self settle];
+  }
+}
+- (void)mouseDragged:(NSEvent *)event {
+  ShatterPin *pin = (ShatterPin *)self.window;
+  if (!pin.keyboardEligible || event.clickCount != 1) return;
+  NSPoint point = NSEvent.mouseLocation;
+  CGFloat dx = point.x - _pressPoint.x, dy = point.y - _pressPoint.y;
+  if (!_moved && hypot(dx, dy) < 3) return;
+  _moved = YES;
+  [pin setFrameOrigin:NSMakePoint(_pressOrigin.x + dx, _pressOrigin.y + dy)];
+}
+- (void)mouseUp:(NSEvent *)event {
+  ShatterPin *pin = (ShatterPin *)self.window;
+  if (!pin.keyboardEligible || event.clickCount != 1) return;
+  SHAnimate(self,SHLift,SHRest);
+  if (!_moved && [self mouse:[self convertPoint:event.locationInWindow fromView:nil] inRect:self.bounds]) {
+    [pin holdKeyboard];
   }
 }
 - (void)rightMouseUp:(NSEvent *)event {
@@ -204,7 +282,8 @@ static NSDictionary *PinState(ShatterPin *pin) {
            @"border":@(pin.border), @"border_color":pin.borderColor, @"background":pin.backdrop,
            @"collapsed": @(pin.collapsed), @"collapsed_size": @(pin.collapsedSize), @"center": @(pin.centered),
            @"smooth": @(pin.smooth), @"shadow": @(pin.hasShadow), @"zoom_step": @(pin.zoomStep), @"opacity_step": @(pin.opacityStep),
-           @"hidden": pin.visible ? @NO : @YES, @"key": @(pin.keyWindow)};
+           @"hidden": pin.visible ? @NO : @YES, @"key": @(pin.keyWindow),
+           @"keyboard_eligible": @(pin.keyboardEligible)};
 }
 
 static NSSize PinSize(NSImage *image, CGFloat zoom, BOOL collapsed, NSInteger limit, NSInteger border) {
@@ -291,6 +370,11 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
     pin.modified = modified;
     pin.sourcePath = [source hasPrefix:@"/"] ? source : input[@"path"];
   }
+  if (opening && input[@"interactive_keyboard"]) {
+    pin.keyboardEligible = [input[@"interactive_keyboard"] isEqual:@YES] && !ShatterLiveRestriction();
+    if (!pin.keyboardEligible) [pin releaseKeyboard];
+  }
+  if (through && !hidden) [pin releaseKeyboard];
   pin.hasShadow = [input[@"shadow"] ?: before[@"shadow"] ?: @YES boolValue];
   pin.smooth = [input[@"smooth"] ?: before[@"smooth"] ?: @YES boolValue];
   pin.centered = centered;
@@ -410,6 +494,8 @@ void ShatterOpenPin(void) {
     NSArray *targets = all ? pins.allValues : @[pin];
     if ([input[@"dry"] boolValue]) return @{@"changed":@NO,@"dry":@YES,@"count":@(targets.count)};
     for (ShatterPin *target in targets) {
+      target.keyboardArmed = NO;
+      if (target.keyWindow) [target orderOut:nil];
       [pins removeObjectForKey:target.identifierKey];
       SHDismiss(target);
       ShatterEmit(@"pin.closed", @{@"id":target.identifierKey});

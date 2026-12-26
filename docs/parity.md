@@ -94,7 +94,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Stop scroll | Ran | `scroll stop` added a final frame and joined 14 overlapping frames into 672 × 978. The initial frame was 672 × 432. No row match was ambiguous. |
 | Automatic scrolling | Access | `scroll start --window ID --auto` needs approval for control of another app. |
 | Join overlapping sections | Ran | `stitch A B --step 220 --out long.png` joined two 600 × 500 crops into 600 × 720. |
-| Per-frame scrolling success colors | Gap | The file run reports dimensions. It does not demonstrate live indicators. |
+| Per-frame scrolling success colors | Ran | `scroll status` and `scroll shot FILE.png` showed joined, guessed and failed frame states from two generated scroll runs. |
 | Interactive scroll troubleshooting | Ran | Four generated frames failed at pairs 1–2 and 2–3. `scroll retry --skip 2 --out repaired.png` produced a pixel-exact 256 × 400 page from the kept frames and cleared them. |
 
 ## After a capture and history
@@ -961,7 +961,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pin Ctrl-wheel fade | Ran | `pin wheel ID -2 --option` faded a hidden pin to 90 percent at a five percent step. Hardware input remains unverified. |
 | Pin Escape or secondary click | Ran | `pin close ID` closed a hidden pin. No physical click. |
 | Pin middle-button reset | Ran | `pin reset ID` restored 100 percent. Hardware input was excluded. |
-| Pin Ctrl+C | Gap | Pins stay non-key. Use the hover Copy control or `pin copy ID --pasteboard NAME` for the full-size picture with current edits. |
+| Pin Ctrl+C | Pending | macOS uses Command-C on a clicked pin from the capture preview. `pin copy ID --pasteboard NAME` copied the full picture from a hidden command pin with `key:false`. Verify keyboard input and focus return on the installed app. |
 | Pin double-click collapse | Ran | `pin collapse ID` and `pin expand ID` exercised the two thumbnail states without physical input. |
 | R tool, rect | Ran | `edit ID apply examples/marks.json` rendered `m8`. See [mark controls](edit.md). |
 | E tool, ellipse | Ran | `edit ID apply examples/marks.json` rendered `m9`. See [mark controls](edit.md). |
@@ -1196,12 +1196,12 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Selection animation switch | Pending | `settings set overlay_animation false` read back false in `overlay state`. Verify the opening and capture transitions live. |
 | Region dim strength | Ran | `overlay wheel 3 --shift` changed the surrounding shade from 40 to 55 percent. Increase Contrast sets a 54 percent minimum. |
 | Active monitor toolbar following | Ran | With `overlay_follow_pointer` on, `overlay move 220 225` then `overlay move 811 261` moved the only toolbar from x 198 to 798 in `overlay shot` on a split file. |
-| Scroll to top before start | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Scroll to top before start | Pending | `settings get scroll_top_first` reported a false default. `scroll start --file FILE --height 180 --top --dry-run` reported the option without touching the screen. Verify a supported area with existing Accessibility access on the installed app. |
 | Scrolling start delay | Ran | `scroll start --file examples/dashboard.png --height 500 --delay-ms 1100` began with zero frames. Stopping a second run during its delay cancelled it. |
 | Scroll amount | Ran | `--amount 180` took three 500-row samples of the 800-row picture. The joined page matched every pixel. Automatic wheel input still needs access. |
 | Scroll interval | Ran | `--interval-ms 400` sampled once, twice and then three times after the delay. The third frame finished the file run. |
 | Ignored bottom edge setting | Ran | `stitch A B --ignore-bottom 35` excluded different footers and produced a pixel-exact 600 × 685 page. The same flag on `scroll start --file` gave 1200 × 765. |
-| Live preview panning | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Live preview panning | Ran | `scroll pan 250` moved the generated capture preview from 42.84 to 292.84 points. Offscreen pictures showed different frames. Verify pointer dragging on the installed app. |
 | Toolbar lock | Ran | `press editor_locked` in Arrange tools locked the top rail. `drag 19 116 440 732` left `editor_edge` at top. |
 | Insert picture below | Ran | `edit latest insert below skew.png` added a 480 × 340 image at (0,200) and grew a 300 × 200 canvas to 480 × 540. |
 | Insert picture to the right | Ran | `edit latest insert right margins.png` placed a 300 × 200 image at (480,0). Export gave 780 × 540. |

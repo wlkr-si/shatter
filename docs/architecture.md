@@ -25,6 +25,12 @@ Timed captures, scrolling and recording each have one active session. Start with
 
 A failed scroll join keeps one private set of up to 256 frames and 256 MiB under the Shatter run folder. `scroll status` gives one-based frame numbers and failed pairs. Run `scroll retry --skip FRAME` to drop a bad frame, or give `--step PX` (negative for upward scrolling) or `--overlap PX` (downward) when a match needs an estimate. Repeat `--skip` for more frames. Use `--dry-run` to check the plan. A saved page, `scroll discard`, or one day clears the frames. Repair survives a resident restart. Only the finished page enters the Library. Use `scroll start --frame FIRST --frame SECOND ...` to follow the same path with ordered pictures.
 
+The scroll preview shows a check for a joined frame, a tilde for an estimated join and a cross for a failed join. Drag or scroll the preview to pan it. `scroll pan POINTS` moves down for positive points and up for negative points. `scroll shot FILE.png` pictures that view. File samples include their picture pixels. Shots of live runs show frame positions and states while the actual live pixels stay in Shatter. The failed preview accepts a signed step in pixels and offers Retry and Discard.
+
+`scroll_top_first` defaults to false. Override it for one run with `--top` or `--no-top`. Shatter sets a supported vertical scrollbar to its minimum only with existing Accessibility access. A missing permission or unsupported target leaves the page where it is. File samples report `top:"file"`.
+
+Click the picture on a pin opened from the capture preview to use Command-C, Escape, Command-Plus, Command-Minus or Command-0. The pin returns keyboard focus as soon as it handles an action. Command pins remain non-key and expose Copy, Close and zoom through the corresponding `pin` commands.
+
 Record Area and Record Screen start directly after area selection or the menu action. `record setup --front` opens the floating setup bar before starting. `record setup --sample` holds the same controls offscreen. `record shot FILE.png` lists the controls and the current plan. Use `record press KEY` on keys from the picture. Area switches a selection to the screen or opens the area picker. In the sample it chooses a 448 × 270 area. The format button cycles MP4, GIF and M4A. GIF shows the animation rate (`gif_fps`) and has no audio controls. M4A selects one sound source. The setup ID guards presses until Record or Cancel. No stream or writer opens during setup.
 
 The defaults are `record_area` (an empty array or four display coordinates), `record_system_audio`, `record_microphone`, `record_countdown`, `record_fps`, `record_format`, `record_highlight`, `record_timer` and `record_labels`. Per-take options override them. With automatic countdown (−1), interactive recording counts down three seconds before starting. Command starts default to zero. During an optional `--countdown 0..30`, the recorder reserves its ID and reports `countdown` with seconds remaining. Stop cancels it without creating a capture. While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
@@ -94,7 +100,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `animation.m` | `video.webp` `video.apng` |
 | `cut.m` | `video.keyframes` `video.cut` `cut.tags` `cut.convert` `cut.status` `cut.cancel` |
 | `film.m` | `film.still` `film.render` `film.poster` |
-| `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop`, event `scroll.tick` |
+| `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` `scroll.top` `scroll.expire` `scroll.preview.*`, events `scroll.tick` `scroll.expire` `scroll.control` |
 | `motion.m` | `motion.film` `sound.play` `sound.render` `sound.import` |
 | `desk.m` | `keys.check` `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `desk.press` `toast.show` `toast.state` `toast.shot` `toast.press` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `desk.ready` `key` `tray` `toast` |
 | `system.m` | `system.pick` `system.release` `system.share` `system.space` `system.sizes` `system.size-update` `system.workflow-uses` `system.trash` `system.stop` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |

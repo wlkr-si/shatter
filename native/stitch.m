@@ -277,37 +277,424 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   return @{@"w": @(width), @"h": @(total), @"changed": @YES};
 }
 
+enum { PreviewWidth = 306, PreviewHeight = 380, PreviewHeader = 54, PreviewFooter = 48 };
+
+static NSRect PreviewViewport(void) {
+  return NSMakeRect(12, PreviewHeader, PreviewWidth-24, PreviewHeight-PreviewHeader-PreviewFooter);
+}
+
+static NSImage *ScrollThumbnail(NSString *path) {
+  if (!ShatterPath(path) || !path.isAbsolutePath) return nil;
+  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+  if (!source) return nil;
+  NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                            (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@320};
+  CGImageRef thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+  CFRelease(source);
+  if (!thumbnail) return nil;
+  NSImage *image = [[NSImage alloc] initWithCGImage:thumbnail size:NSZeroSize];
+  CGImageRelease(thumbnail);
+  return image;
+}
+
+static NSColor *FrameColor(NSString *state) {
+  if ([state isEqual:@"joined"]) return [NSColor colorWithSRGBRed:.2 green:.95 blue:.51 alpha:1];
+  if ([state isEqual:@"guessed"]) return [NSColor colorWithSRGBRed:1 green:.77 blue:.35 alpha:1];
+  if ([state isEqual:@"failed"]) return [NSColor colorWithSRGBRed:1 green:.58 blue:.54 alpha:1];
+  return [NSColor colorWithWhite:.68 alpha:1];
+}
+
+@interface ShatterScrollPreview : NSView
+@property(copy) NSDictionary *model;
+@property NSMutableDictionary<NSString *, NSImage *> *pictures;
+@property NSArray<NSNumber *> *positions;
+@property NSArray<NSNumber *> *markers;
+@property CGFloat imageHeight;
+@property CGFloat pictureWidth;
+@property CGFloat pan;
+@property CGFloat maxPan;
+@property CGFloat dragY;
+@property BOOL follow;
+@property NSTextField *stepField;
+@property NSArray<NSButton *> *buttons;
+- (void)update:(NSDictionary *)input;
+- (NSDictionary *)status;
+- (BOOL)panBy:(CGFloat)points dry:(BOOL)dry;
+@end
+
+@implementation ShatterScrollPreview
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (instancetype)initWithFrame:(NSRect)frame {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    self.pictures = [NSMutableDictionary dictionary];
+    self.follow = YES;
+    self.accessibilityLabel = @"Scroll preview";
+    NSMutableArray *buttons = [NSMutableArray array];
+    NSArray *titles = @[@"Stop", @"Retry", @"Discard"];
+    NSArray *keys = @[@"stop", @"retry", @"discard"];
+    for (NSUInteger index = 0; index < titles.count; index++) {
+      NSButton *button = [NSButton buttonWithTitle:titles[index] target:self action:@selector(press:)];
+      button.frame = NSMakeRect(index == 1 ? 116 : 218, PreviewHeight-36, index == 1 ? 84 : 76, 24);
+      button.identifier = keys[index];
+      button.accessibilityIdentifier = keys[index];
+      button.bezelStyle = NSBezelStyleRounded;
+      button.hidden = YES;
+      [self addSubview:button];
+      [buttons addObject:button];
+    }
+    self.buttons = buttons;
+    self.stepField = [NSTextField textFieldWithString:@""];
+    self.stepField.placeholderString = @"Step in px";
+    self.stepField.accessibilityLabel = @"Step in pixels";
+    self.stepField.accessibilityIdentifier = @"step";
+    self.stepField.frame = NSMakeRect(12, PreviewHeight-36, 94, 24);
+    self.stepField.target = self;
+    self.stepField.action = @selector(press:);
+    self.stepField.hidden = YES;
+    [self addSubview:self.stepField];
+  }
+  return self;
+}
+- (void)press:(NSControl *)sender {
+  NSString *action = [sender isKindOfClass:NSButton.class] ? sender.identifier : @"retry";
+  NSMutableDictionary *args = [@{@"session":self.model[@"session"], @"action":action} mutableCopy];
+  if ([action isEqual:@"retry"]) {
+    NSScanner *scanner = [NSScanner scannerWithString:self.stepField.stringValue];
+    NSInteger step;
+    if (![scanner scanInteger:&step] || !scanner.isAtEnd || !step || step < -8192 || step > 8192) {
+      self.stepField.placeholderString = @"1–8192 px";
+      return;
+    }
+    args[@"step"] = @(step);
+  }
+  ShatterEmit(@"scroll.control", args);
+}
+- (void)update:(NSDictionary *)input {
+  BOOL firstFailure = ![self.model[@"state"] isEqual:@"failed"] && [input[@"state"] isEqual:@"failed"];
+  self.model = input;
+  NSArray<NSNumber *> *deltas = input[@"deltas"];
+  NSArray<NSString *> *paths = input[@"paths"];
+  NSRect viewport = PreviewViewport();
+  CGFloat w = [input[@"w"] doubleValue], h = [input[@"h"] doubleValue];
+  CGFloat scale = w ? MIN(1, (viewport.size.width - 44) / w) : 1;
+  self.pictureWidth = MIN(w * scale, viewport.size.width - 44);
+  self.imageHeight = h * scale;
+  NSMutableArray *positions = [NSMutableArray array], *markers = [NSMutableArray array];
+  CGFloat offset = 0, low = 0, high = 0;
+  for (NSNumber *delta in deltas) {
+    offset += delta.doubleValue * scale;
+    low = MIN(low, offset);
+    high = MAX(high, offset);
+    [positions addObject:@(offset)];
+  }
+  CGFloat last = -26;
+  for (NSUInteger i = 0; i < positions.count; i++) {
+    CGFloat y = [positions[i] doubleValue] - low;
+    positions[i] = @(y);
+    last = MAX(y + 4, last + 20);
+    [markers addObject:@(last)];
+  }
+  self.positions = positions;
+  self.markers = markers;
+  self.maxPan = MAX(0, MAX(high - low + self.imageHeight, last + 18) - viewport.size.height);
+  if (firstFailure && self.follow) {
+    NSArray *states = input[@"states"];
+    NSUInteger first = [states indexOfObject:@"failed"];
+    if (first == NSNotFound) first = [states indexOfObject:@"guessed"];
+    if (first < markers.count) {
+      self.follow = NO;
+      self.pan = MAX(0, [markers[first] doubleValue] - viewport.size.height/2);
+    }
+  }
+  self.pan = self.follow ? self.maxPan : MIN(self.pan, self.maxPan);
+  for (NSString *path in self.pictures.allKeys) {
+    if (![paths containsObject:path]) [self.pictures removeObjectForKey:path];
+  }
+  for (NSString *path in paths) {
+    if (!self.pictures[path]) {
+      NSImage *image = ScrollThumbnail(path);
+      if (image) self.pictures[path] = image;
+    }
+  }
+  BOOL failed = [input[@"state"] isEqual:@"failed"];
+  self.buttons[0].hidden = ![input[@"state"] isEqual:@"watching"];
+  self.buttons[1].hidden = !failed;
+  self.buttons[2].hidden = !failed;
+  self.stepField.hidden = !failed;
+  self.needsDisplay = YES;
+}
+- (void)drawRect:(NSRect)dirty {
+  [[NSColor colorWithWhite:.045 alpha:1] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
+  [[NSColor colorWithWhite:.25 alpha:1] setStroke];
+  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:8 yRadius:8] stroke];
+  NSString *state = self.model[@"state"];
+  BOOL failed = [state isEqual:@"failed"], done = [state isEqual:@"done"];
+  NSString *title = failed ? @"Join needs repair" : done ? @"Page saved" :
+                    [state isEqual:@"joining"] ? @"Joining frames" : @"Scrolling capture";
+  [title drawAtPoint:NSMakePoint(12, 10) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium],
+                                                        NSForegroundColorAttributeName:NSColor.whiteColor}];
+  NSArray *states = self.model[@"states"];
+  NSString *count = [NSString stringWithFormat:@"%lu %@", states.count, states.count == 1 ? @"frame" : @"frames"];
+  NSParagraphStyle *style = [NSParagraphStyle defaultParagraphStyle];
+  NSMutableParagraphStyle *line = [style mutableCopy];
+  line.lineBreakMode = NSLineBreakByTruncatingTail;
+  NSString *subtitle = failed && [self.model[@"reason"] length] ? self.model[@"reason"] : count;
+  [subtitle drawInRect:NSMakeRect(12, 30, PreviewWidth-24, 17) withAttributes:@{
+    NSFontAttributeName:[NSFont systemFontOfSize:11], NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1],
+    NSParagraphStyleAttributeName:line}];
+  NSRect viewport = PreviewViewport();
+  [[NSColor colorWithWhite:.10 alpha:1] setFill];
+  NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:viewport xRadius:6 yRadius:6];
+  [edge fill];
+  [NSGraphicsContext saveGraphicsState];
+  [edge addClip];
+  NSArray *paths = self.model[@"paths"];
+  CGFloat x = NSMinX(viewport) + (viewport.size.width - 40 - self.pictureWidth) / 2;
+  for (NSUInteger i = 0; i < self.positions.count; i++) {
+    NSRect area = NSMakeRect(x, NSMinY(viewport) + [self.positions[i] doubleValue] - self.pan,
+                             self.pictureWidth, self.imageHeight);
+    if (!NSIntersectsRect(area, viewport) || i >= paths.count) continue;
+    NSImage *image = self.pictures[paths[i]];
+    if (image) [image drawInRect:area fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                       fraction:1 respectFlipped:YES hints:nil];
+    else {
+      [[NSColor colorWithWhite:.15 alpha:1] setFill];
+      NSRectFill(area);
+    }
+  }
+  for (NSUInteger i = 0; i < states.count && i < self.markers.count; i++) {
+    CGFloat y = NSMinY(viewport) + [self.markers[i] doubleValue] - self.pan;
+    if (y + 18 < NSMinY(viewport) || y > NSMaxY(viewport)) continue;
+    NSColor *color = FrameColor(states[i]);
+    NSString *mark = @{@"joined":@"✓", @"guessed":@"~", @"failed":@"×"}[states[i]] ?: @"–";
+    [mark drawAtPoint:NSMakePoint(NSMaxX(viewport)-39,y-1)
+      withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
+                       NSForegroundColorAttributeName:color}];
+    [[NSString stringWithFormat:@"%lu", i+1] drawAtPoint:NSMakePoint(NSMaxX(viewport)-25,y)
+      withAttributes:@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightMedium],
+                       NSForegroundColorAttributeName:color}];
+  }
+  [NSGraphicsContext restoreGraphicsState];
+}
+- (BOOL)panBy:(CGFloat)points dry:(BOOL)dry {
+  CGFloat next = MAX(0, MIN(self.maxPan, self.pan + points));
+  if (dry || next == self.pan) return NO;
+  self.follow = next == self.maxPan;
+  self.pan = next;
+  self.needsDisplay = YES;
+  return YES;
+}
+- (void)mouseDown:(NSEvent *)event { self.dragY = event.locationInWindow.y; }
+- (void)mouseDragged:(NSEvent *)event {
+  [self panBy:event.locationInWindow.y - self.dragY dry:NO];
+  self.dragY = event.locationInWindow.y;
+}
+- (void)scrollWheel:(NSEvent *)event {
+  [self panBy:-event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 16) dry:NO];
+}
+- (NSDictionary *)status {
+  NSMutableArray *controls = [NSMutableArray arrayWithObject:@"pan"];
+  if (!self.stepField.hidden) [controls addObject:@"step"];
+  for (NSButton *button in self.buttons) if (!button.hidden) [controls addObject:button.identifier];
+  return @{@"points":@(self.pan), @"max_points":@(self.maxPan), @"controls":controls,
+           @"visible":@(self.window.visible), @"frame_states":self.model[@"states"] ?: @[]};
+}
+@end
+
+@interface ShatterScrollPanel : NSPanel
+@end
+@implementation ShatterScrollPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+static ShatterScrollPreview *scrollPreview;
+static ShatterScrollPanel *scrollPanel;
+
+static void ClearScrollPreview(void) {
+  [scrollPanel orderOut:nil];
+  scrollPanel = nil;
+  scrollPreview = nil;
+}
+
+static NSDictionary *DrawScrollShot(NSDictionary *input, ShatterError error) {
+  NSString *out = input[@"out"];
+  if (!ShatterPath(out) || !out.isAbsolutePath) return ShatterFail(error, @"usage", @"Give a new PNG output path.");
+  NSMutableDictionary *reply = [scrollPreview.status mutableCopy];
+  BOOL dry = [input[@"dry"] boolValue];
+  NSRect pixels = [scrollPreview convertRectToBacking:scrollPreview.bounds];
+  reply[@"w"] = @(pixels.size.width);
+  reply[@"h"] = @(pixels.size.height);
+  if (!dry) {
+    ShatterScrollPreview *view = scrollPreview;
+    __attribute__((objc_precise_lifetime)) NSPanel *offscreen = nil;
+    if (![scrollPreview.model[@"sample"] boolValue]) {
+      NSMutableDictionary *model = [scrollPreview.model mutableCopy];
+      NSMutableArray *placeholders = [NSMutableArray array];
+      for (NSUInteger i = 0; i < [model[@"paths"] count]; i++) [placeholders addObject:@""];
+      model[@"paths"] = placeholders;
+      view = [[ShatterScrollPreview alloc] initWithFrame:scrollPreview.bounds];
+      [view update:model];
+      view.pan = scrollPreview.pan;
+      offscreen = [[NSPanel alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
+                                              backing:NSBackingStoreBuffered defer:YES];
+      offscreen.contentView = view;
+    }
+    NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    if (!bitmap) return ShatterFail(error, @"failed", @"Could not draw the scroll preview.");
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+    NSData *png = ShatterEncodeImage(bitmap.CGImage, UTTypePNG, nil);
+    if (!png) return ShatterFail(error, @"failed", @"Could not encode the scroll preview.");
+    if (!ShatterWriteImage(png, out, NSDataWritingWithoutOverwriting, error)) return nil;
+    reply[@"path"] = out;
+    reply[@"w"] = @(bitmap.pixelsWide);
+    reply[@"h"] = @(bitmap.pixelsHigh);
+  }
+  reply[@"changed"] = dry ? @NO : @YES;
+  reply[@"dry"] = @(dry);
+  return reply;
+}
+
+static void RegisterScrollPreview(void) {
+  ShatterRegisterMain(@"scroll.preview", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (![input[@"paths"] isKindOfClass:NSArray.class] || ![input[@"states"] isKindOfClass:NSArray.class] ||
+        ![input[@"deltas"] isKindOfClass:NSArray.class] || [input[@"states"] count] > 256 || [input[@"paths"] count] > 256 ||
+        [input[@"deltas"] count] > 256 || ![input[@"session"] isKindOfClass:NSNumber.class]) {
+      return ShatterFail(error, @"usage", @"Give a scroll session and up to 256 frame states.");
+    }
+    NSRect frame = NSMakeRect(0, 0, PreviewWidth, PreviewHeight);
+    if (![scrollPreview.model[@"session"] isEqual:input[@"session"]]) ClearScrollPreview();
+    if (!scrollPreview) {
+      scrollPreview = [[ShatterScrollPreview alloc] initWithFrame:frame];
+      NSRect visible = (NSScreen.mainScreen ?: NSScreen.screens.firstObject).visibleFrame;
+      frame.origin = NSMakePoint(NSMaxX(visible)-PreviewWidth-16, NSMaxY(visible)-PreviewHeight-16);
+      if (NSApp && shatter_resident()) {
+        scrollPanel = [[ShatterScrollPanel alloc] initWithContentRect:frame
+             styleMask:NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        scrollPanel.contentView = scrollPreview;
+        scrollPanel.opaque = NO;
+        scrollPanel.backgroundColor = NSColor.clearColor;
+        scrollPanel.hasShadow = YES;
+        scrollPanel.hidesOnDeactivate = NO;
+        scrollPanel.becomesKeyOnlyIfNeeded = YES;
+        scrollPanel.level = NSFloatingWindowLevel;
+      }
+    }
+    [scrollPreview update:input];
+    if ([input[@"visible"] boolValue] && !ShatterLiveRestriction()) {
+      if (!scrollPanel.visible) [scrollPanel orderFrontRegardless];
+    } else if (scrollPanel.visible) [scrollPanel orderOut:nil];
+    return scrollPreview.status;
+  });
+  ShatterRegisterMain(@"scroll.preview.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (!scrollPreview || [scrollPreview.model[@"session"] isEqual:input[@"session"]]) ClearScrollPreview();
+    return @{};
+  });
+  for (NSString *operation in @[@"state", @"pan", @"shot"]) {
+    ShatterRegisterMain([@"scroll.preview." stringByAppendingString:operation], ^NSDictionary *(NSDictionary *input, ShatterError error) {
+      if (!scrollPreview || ![scrollPreview.model[@"session"] isEqual:input[@"session"]]) {
+        return ShatterFail(error, @"not-found", @"There is no preview for that scroll capture.");
+      }
+      if ([operation isEqual:@"shot"]) return DrawScrollShot(input, error);
+      if ([operation isEqual:@"state"]) return scrollPreview.status;
+      BOOL dry = [input[@"dry"] boolValue];
+      BOOL changed = [scrollPreview panBy:[input[@"points"] doubleValue] dry:dry];
+      NSMutableDictionary *reply = [scrollPreview.status mutableCopy];
+      reply[@"changed"] = @(changed);
+      reply[@"dry"] = @(dry);
+      return reply;
+    });
+  }
+}
+
 static NSNumber *activeSession;
 
 static BOOL CanScroll(void) {
   return AXIsProcessTrusted() && CGPreflightPostEventAccess();
 }
 
+static BOOL FrontWindow(NSDictionary *target, CGRect *bounds) {
+  pid_t pid = [target[@"pid"] intValue];
+  CGWindowID windowID = [target[@"window"] unsignedIntValue];
+  if (pid <= 0 || !windowID || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != pid) return NO;
+  NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+  for (NSDictionary *window in windows) {
+    if ([window[(__bridge NSString *)kCGWindowLayer] integerValue] != 0) continue;
+    return [window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] == windowID &&
+           [window[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid &&
+           CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(__bridge NSString *)kCGWindowBounds], bounds);
+  }
+  return NO;
+}
+
+static NSString *GoToTop(NSDictionary *target) {
+  if (ShatterLiveRestriction() || !shatter_resident() || !AXIsProcessTrusted()) return @"access-unavailable";
+  if (!CGPreflightScreenCaptureAccess()) return @"screen-unavailable";
+  CGRect bounds;
+  if ([target[@"kind"] isEqual:@"window"]) {
+    if (!FrontWindow(target, &bounds)) return @"target-unavailable";
+  } else {
+    bounds = CGRectMake([target[@"x"] doubleValue], [target[@"y"] doubleValue],
+                        [target[@"w"] doubleValue], [target[@"h"] doubleValue]);
+    if (CGRectIsEmpty(bounds)) return @"target-unavailable";
+  }
+  pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  if (front <= 0 || front == NSProcessInfo.processInfo.processIdentifier) return @"target-unavailable";
+  AXUIElementRef system = AXUIElementCreateSystemWide(), element = NULL;
+  AXUIElementSetMessagingTimeout(system, 0.15);
+  AXUIElementCopyElementAtPosition(system, CGRectGetMidX(bounds), CGRectGetMidY(bounds), &element);
+  CFRelease(system);
+  NSString *status = @"target-unavailable";
+  for (int depth = 0; element && depth < 12; depth++) {
+    pid_t pid = 0;
+    if (AXUIElementGetPid(element, &pid) != kAXErrorSuccess || pid != front) break;
+    CFTypeRef bar = NULL;
+    if (AXUIElementCopyAttributeValue(element, kAXVerticalScrollBarAttribute, &bar) == kAXErrorSuccess &&
+        bar && CFGetTypeID(bar) == AXUIElementGetTypeID()) {
+      CFTypeRef minimum = NULL;
+      if (AXUIElementCopyAttributeValue(bar, kAXMinValueAttribute, &minimum) == kAXErrorSuccess && minimum &&
+          CFGetTypeID(minimum) == CFNumberGetTypeID() &&
+          NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == front &&
+          AXUIElementSetAttributeValue(bar, kAXValueAttribute, minimum) == kAXErrorSuccess) status = @"moved";
+      if (minimum) CFRelease(minimum);
+    }
+    if (bar) CFRelease(bar);
+    if ([status isEqual:@"moved"]) break;
+    CFTypeRef parent = NULL;
+    AXUIElementCopyAttributeValue(element, kAXParentAttribute, &parent);
+    CFRelease(element);
+    element = NULL;
+    if (parent && CFGetTypeID(parent) == AXUIElementGetTypeID()) element = parent;
+    else if (parent) CFRelease(parent);
+  }
+  if (element) CFRelease(element);
+  return status;
+}
+
 static BOOL Advance(NSDictionary *frame, ShatterError error) {
+  if (ShatterLiveRestriction()) {
+    *error = ShatterLiveRestriction();
+    return NO;
+  }
   if (!CanScroll()) {
     *error = ShatterRefusal(@"permission", @"Automatic scrolling needs existing Accessibility access. Scroll by hand instead.");
     return NO;
   }
-  pid_t pid = [frame[@"pid"] intValue];
-  CGWindowID target = [frame[@"window"] unsignedIntValue];
-  NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-  if (pid > 0 && target && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid) {
-    for (NSDictionary *window in windows) {
-      if ([window[(__bridge NSString *)kCGWindowLayer] integerValue] != 0) continue;
-      if ([window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] != target ||
-          [window[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid) break;
-      CGRect bounds;
-      if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(__bridge NSString *)kCGWindowBounds], &bounds)) break;
-      int amount = frame[@"amount"] ? [frame[@"amount"] intValue] : (int)floor(bounds.size.height * 0.4);
-      if (amount >= bounds.size.height) {
-        *error = ShatterRefusal(@"usage", @"Choose a scroll amount smaller than the window.");
-        return NO;
-      }
-      if (amount <= 0) break;
-      CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -amount);
-      if (!wheel) break;
+  CGRect bounds;
+  if (FrontWindow(frame, &bounds)) {
+    int amount = frame[@"amount"] ? [frame[@"amount"] intValue] : (int)floor(bounds.size.height * 0.4);
+    if (amount >= bounds.size.height) {
+      *error = ShatterRefusal(@"usage", @"Choose a scroll amount smaller than the window.");
+      return NO;
+    }
+    CGEventRef wheel = amount > 0 ? CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -amount) : NULL;
+    if (wheel) {
       CGEventSetLocation(wheel, CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds)));
-      CGEventPostToPid(pid, wheel);
+      CGEventPostToPid([frame[@"pid"] intValue], wheel);
       CFRelease(wheel);
       return YES;
     }
@@ -323,6 +710,9 @@ static void RegisterScrolling(void) {
       if ([input[@"auto"] boolValue]) return @{@"active": @((BOOL)(activeSession != nil)), @"available": @(CanScroll())};
       return @{@"active": @((BOOL)(activeSession != nil))};
     }
+  });
+  ShatterRegister(@"scroll.top", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return @{@"top": GoToTop(input)};
   });
   ShatterRegister(@"scroll.start", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSNumber *session = input[@"session"];
@@ -369,6 +759,7 @@ static void RegisterScrolling(void) {
 
 void ShatterOpenStitch(void) {
   RegisterScrolling();
+  RegisterScrollPreview();
   ShatterRegister(@"stitch", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSArray *files = input[@"files"];
     if (![files isKindOfClass:NSArray.class] || !files.count || files.count > 256) {

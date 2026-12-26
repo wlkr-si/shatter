@@ -23,10 +23,10 @@ pub fn answer(input: str) -> str needs { World } {
 }
 
 pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str needs { World } {
-    if shatter.text(input,"ask") == "video.gif" && edited_gif(input,client) is .Some(reply) { return reply }
-    if scroll_private(std.json.Value.parse(input) ?? .Null) {
+    if input.contains("/") && scroll_private(std.json.Value.parse(input) ?? .Null) {
         return shatter.refuse("refused", "Scroll frames are private. Use scroll retry to save the joined picture.")
     }
+    if shatter.text(input,"ask") == "video.gif" && edited_gif(input,client) is .Some(reply) { return reply }
     let request = visible_request(input, client) catch { HeldBack { reply } => return reply }
     let name = shatter.text(request, "ask")
     match name {
@@ -36,7 +36,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "text.view" => words_view(request),
         "text.copy" | "text.correct" => words_action(request),
         "text.link" => words_link(request),
-        "scroll.start" | "scroll.status" | "scroll.stop" | "scroll.retry" | "scroll.discard" => scroll(request),
+        "scroll.start" | "scroll.status" | "scroll.stop" | "scroll.retry" | "scroll.discard" | "scroll.pan" | "scroll.shot" => scroll(request),
         "stitch" => stitch(request),
         "look" => look(request),
         "wait" => wait_picture_client(request, disconnected),
@@ -126,6 +126,14 @@ pub fn event(json: str) needs { World } {
         "record.control" => { let _ = record(json) }
         "record.ended" => recorded(json),
         "scroll.tick" => { let _ = scroll(json) }
+        "scroll.control" => {
+            let action = shatter.text(json, "action")
+            if action == "stop" || action == "retry" || action == "discard" {
+                let request = shatter.put("{\"ask\":\"scroll.$action\"}", "session", shatter.field(json, "session").encode())
+                if action == "retry" { request = shatter.put(request, "step", shatter.field(json, "step").encode()) }
+                let _ = scroll(request)
+            }
+        }
         "scroll.expire" => { let _ = scroll(shatter.put_text(json, "ask", "scroll.expire")) }
         "capture.tick" => timed_tick(json),
         "system.reopen" => { let _ = window_request("{\"ask\":\"window.show\",\"page\":\"\",\"front\":true}") }
@@ -138,7 +146,12 @@ pub fn event(json: str) needs { World } {
             }
             desk_event(json)
         }
-        "key" | "tray" | "toast" => desk_event(json),
+        "toast" => {
+            if shatter.text(json, "name") == "pin" && shatter.text(json, "kind") == "picture" && shatter.flag(json, "front") && !dev() {
+                pin_from_preview(json)
+            } else { desk_event(json) }
+        }
+        "key" | "tray" => desk_event(json),
         "pin.input" => pin_input(json),
         "overlay.input" => { let _ = overlay("overlay.act", json, true) }
         _ => {}

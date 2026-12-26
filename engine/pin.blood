@@ -91,7 +91,8 @@ priv fn copy_pin(request: str, id: str, source: str) -> str needs { World } {
     picture(shatter.put_text(write, "path", path))
 }
 
-pub fn pin(request: str) -> str needs { World } {
+pub fn pin(raw: str, interactive: bool = false) -> str needs { World } {
+    let request = if shatter.text(raw, "ask") == "pin.open" { shatter.put(raw, "interactive_keyboard", "${interactive && !dev()}") } else { raw.clone() }
     let op = shatter.text(request, "ask")
     let id = shatter.text(request, "id")
     if op == "pin.list" { return shatter.native.call(op, "{}") }
@@ -141,4 +142,12 @@ pub fn pin(request: str) -> str needs { World } {
 pub fn pin_input(event: str) needs { World } {
     let op = match shatter.text(event, "action") { "close" => "pin.close", "copy" => "pin.copy", _ => "pin.set" }
     let _ = pin(shatter.put_text(event, "ask", op))
+}
+
+pub fn pin_from_preview(event: str) needs { World } {
+    let id = shatter.text(event, "id")
+    let source = if id.is_empty() { shatter.text(event, "path") } else { id }
+    let result = pin(shatter.put_text(r#"{"ask":"pin.open"}"#, "path", source), true)
+    let code = shatter.text(result, "code")
+    if !code.is_empty() { note("desk", code) }
 }

@@ -174,6 +174,8 @@ impl Step {
                     | "algorithm"
                     | "job"
                     | "right"
+                    | "link_pattern"
+                    | "link_replacement"
                     | "pattern"
                     | "tag"
                     | "program"

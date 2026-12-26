@@ -35,6 +35,8 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             "--id" => "id",
             "--uploader" => "uploader",
             "--format" | "--quality" if shatter.text(initial, "ask") == "share" => option[2..].clone(),
+            "--link-pattern" if shatter.text(initial, "ask") == "share" || shatter.text(initial, "ask") == "uploader.test" => "link_pattern",
+            "--link-replacement" if shatter.text(initial, "ask") == "share" || shatter.text(initial, "ask") == "uploader.test" => "link_replacement",
             "--to" if shatter.text(initial, "ask") == "share" => "to",
             "--file" => "path",
             "--input-file" => "input_path",
@@ -45,6 +47,9 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             "--limit" => "limit",
             "--method" => "method",
             _ => return usage("Use describe to see upload options."),
+        }
+        if (field == "link_pattern" || field == "link_replacement") && !shatter.field(request, field).is_null() {
+            return usage("Give $option only once.")
         }
         if field == "quality" {
             let quality = std.num.parse_f64(value) ?? -1.0

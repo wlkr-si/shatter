@@ -68,9 +68,11 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `desk.m` | `keys.check` `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `desk.press` `toast.show` `toast.state` `toast.shot` `toast.press` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `desk.ready` `key` `tray` `toast` |
 | `system.m` | `system.pick` `system.release` `system.share` `system.space` `system.sizes` `system.size-update` `system.workflow-uses` `system.trash` `system.stop` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |
 | `store.m` | `secret.store-http` `secret.store-trash` |
-| `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.status` `net.cancel` `net.regex` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many`, event `share.progress` |
+| `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.status` `net.cancel` `net.regex` `net.link-rewrite` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many`, event `share.progress` |
 
 `secret.import` reads an SXCU or storage profile from a file or a pipe and returns a profile with origin-bound Keychain references for detected credentials. `net.send` resolves the references in Objective-C and filters the resolved credentials from the reply before Blood sees it. The protected copy is stored in `uploaders/ID.sxcu`. Receipts keep public links, HTTP status and the capture ID. Deletion links are protected separately in Keychain. A private journal tracks keys until a profile or receipt adopts them. Trash empty calls `purge_uploader(path)` before removing a trashed uploader.
+
+For SXCU uploads, `link_pattern` and `link_replacement` apply to the public receipt URL after the uploader extracts and validates it. The command checks the expression before sending bytes. A rewrite that produces an invalid link keeps the original and adds a warning to the receipt.
 
 An explicit window capture with `--app Shatter` or `--app si.wlkr.shatter` targets this resident’s window helper. `status` shows whether it has a capture target. The general window list and automatic window selection omit Shatter.
 

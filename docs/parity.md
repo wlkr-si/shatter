@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 562 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 563 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 73 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 261 | A useful behavior or option is missing or incomplete. |
+| Gap | 260 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -1260,7 +1260,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Secondary uploader | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
 | Route by extension | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
 | Pre-copy predicted URL | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
-| Regex rewrite of final link | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Regex rewrite of final link | Ran | `share ID --uploader NAME --link-pattern REGEX --link-replacement TEXT` rewrote the loopback URL. Receipt readback and its decoded QR gave the same result. An invalid replacement kept the original link. |
 | Built-in transfer retries | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
 | Uploader export | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
 | SXCU editor with syntax highlighting | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |

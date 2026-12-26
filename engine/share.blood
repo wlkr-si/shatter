@@ -415,6 +415,14 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
             }
         }
     }
+    if !url.is_empty() && !shatter.field(request, "link_pattern").is_null() {
+        let rewrite = shatter.native.call("net.link-rewrite", shatter.put_text(request, "url", url))
+        let candidate = shatter.text(rewrite, "url")
+        let checked = shatter.native.call("net.public-link", "{\"url\":${shatter.quote(candidate)}}")
+        if share_problem(rewrite) || !same_reach(spec.request_url, candidate) || share_problem(checked) {
+            warnings.push("The link rewrite did not produce a valid HTTP link. Kept the original link.")
+        } else { url = candidate.clone() }
+    }
     let private_response = ShareContext {
         input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
         prompt: context.prompt.clone(), reply: result.clone(), response: true, deletion: true, stamp: context.stamp,
@@ -468,6 +476,17 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let spec = if storage { shatter.Sxcu {} } else { shatter.sxcu_read(raw) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the uploader's $field field."),
     } }
+    let pattern = shatter.field(request, "link_pattern")
+    let replacement = shatter.field(request, "link_replacement")
+    if !pattern.is_null() || !replacement.is_null() {
+        if storage { return shatter.refuse("usage", "Use a link rewrite with an SXCU uploader.") }
+        if !pattern.is_str() || (!replacement.is_null() && !replacement.is_str()) {
+            return shatter.refuse("usage", "Give link_pattern and the optional link_replacement as text.")
+        }
+        let rule = shatter.put_text(shatter.put_text("{}", "link_pattern", pattern.as_str() ?? ""), "link_replacement", replacement.as_str() ?? "")
+        let valid = shatter.native.call("net.link-rewrite", rule)
+        if share_problem(valid) { return valid }
+    }
     let capture_key = if stored { shatter.text(request, "id") } else { "" }
     let meta = if stored { capture(capture_key) } else { "{}" }
     if share_problem(meta) { return meta }

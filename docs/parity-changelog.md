@@ -2,7 +2,7 @@
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The [parity tables](parity.md) give examples, fixtures and remaining options. The [release index](parity.md#changelog-index) summarizes each release. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **319** · Pending **585** · Gap **551** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
+Ran **320** · Pending **585** · Gap **550** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -1213,7 +1213,7 @@ Ran **319** · Pending **585** · Gap **551** · Out of scope **7** · Access **
 | 8 | Gap | Bayer scale |
 | 9 | Pending | Encoding progress |
 | 10 | Pending | Watch move handling |
-| 11 | Gap | Regex rewrite of result URL |
+| 11 | Ran | Regex rewrite of the published SXCU link via `share --link-pattern --link-replacement` |
 | 12 | Ran | Compare two files via `hash FILE --compare OTHER` |
 | 13 | Ran | `clipboard view` on named board |
 | 14 | Note | Effects reference |

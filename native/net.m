@@ -990,6 +990,41 @@ static NSDictionary *Extract(NSDictionary *input, ShatterError error) {
   return @{@"value": range.location == NSNotFound ? @"" : [text substringWithRange:range]};
 }
 
+static NSDictionary *RewriteLink(NSDictionary *input, ShatterError error) {
+  NSString *pattern = String(input[@"link_pattern"]) ?: @"";
+  NSString *replacement = String(input[@"link_replacement"]) ?: @"";
+  if (!pattern.length || pattern.length > 512 || replacement.length > 1024 ||
+      !SafeLine(pattern) || !SafeLine(replacement)) {
+    return Reject(error, @"usage", @"Give a link pattern up to 512 characters and a replacement up to 1024.");
+  }
+  NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+  if (!regex) return Reject(error, @"usage", @"The link regular expression is invalid.");
+  NSString *url = String(input[@"url"]);
+  if (!url) return @{@"valid":@YES};
+  const NSUInteger limit = 8192;
+  if (url.length > limit) return Reject(error, @"refused", @"The upload link is too long to rewrite.");
+  NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.25;
+  NSMutableString *output = [NSMutableString string];
+  __block NSUInteger cursor = 0;
+  __block BOOL expired = NO, oversized = NO;
+  [regex enumerateMatchesInString:url options:NSMatchingReportProgress range:NSMakeRange(0, url.length)
+    usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
+      if (NSProcessInfo.processInfo.systemUptime >= deadline) { expired = YES; *stop = YES; return; }
+      if (!match) return;
+      NSRange range = match.range;
+      NSString *piece = [regex replacementStringForResult:match inString:url offset:0 template:replacement];
+      NSUInteger prefix = range.location - cursor;
+      if (output.length + prefix + piece.length > limit) { oversized = YES; *stop = YES; return; }
+      [output appendString:[url substringWithRange:NSMakeRange(cursor, prefix)]];
+      [output appendString:piece];
+      cursor = NSMaxRange(range);
+    }];
+  if (expired) return Reject(error, @"timeout", @"The link regular expression took too long.");
+  if (oversized || output.length + url.length - cursor > limit) return Reject(error, @"refused", @"The rewritten link is too long.");
+  [output appendString:[url substringFromIndex:cursor]];
+  return @{@"url":output};
+}
+
 void ShatterOpenNet(void) {
   ShatterOpenStore();
   TransferLock = [NSLock new];
@@ -1015,6 +1050,9 @@ void ShatterOpenNet(void) {
   ShatterRegister(@"net.send", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return Send(input, error); }
     @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not build the HTTP request."); }
+  });
+  ShatterRegister(@"net.link-rewrite", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return RewriteLink(input, error);
   });
   ShatterRegister(@"net.public-link", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *url = String(input[@"url"]) ?: @"";

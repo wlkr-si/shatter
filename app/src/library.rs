@@ -813,7 +813,9 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
     } else {
         button(k, "edit", "Edit", false, |s, _| s.go("Editor"))
     };
-    let name_text = library_text(name(v));
+    let title = field(v, "title");
+    let heading = if title.trim().is_empty() { name(v) } else { title };
+    let name_text = library_text(heading);
     let mut pane = scroll("details")
         .w_full()
         .gap(14.)
@@ -830,17 +832,16 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
     ];
     let other = [
         ("File name", field(v, "name").to_owned()),
-        ("Title", field(v, "title").to_owned()),
         ("Notes", field(v, "notes").to_owned()),
         ("Saved", place(field(v, "saved"))),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
     ];
-    let mut actions = row().w_full().gap(4.).child(action.px(5.)).child(details::edit_button(k).px(5.));
+    let mut actions = row().w_full().gap(4.).flex_wrap().child(action.px(5.)).child(details::edit_button(k).px(5.));
     if v["kind"] != "video" {
         actions = actions.child(button(k, "compare-cutout", "Compare cutout", false, compare::cutout).px(5.));
     }
     let add_fact = |pane: El, (title, item): (&str, String)| {
-        if item.is_empty() || title == "File name" && item == name(v) && item.chars().count() < 30 {
+        if item.is_empty() || title == "File name" && item == heading && item.chars().count() < 30 {
             return pane;
         }
         let text = library_text(&item);

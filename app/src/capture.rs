@@ -17,7 +17,7 @@ pub fn button_bar(s: &Window, k: Look) -> El {
     }
     let mut actions = row().center_y().gap(12.);
     if s.pending > 0 {
-        actions = actions.child(k.label("Working…", k.soft, 12., 400.).role("status").key("working"))
+        actions = actions.child(k.working())
     }
     actions.child(
         ui::control(k, "capture", "Capture", toggle)
@@ -35,31 +35,23 @@ const CHOICES: [(&str, &str); 6] =
     [("region", "Area"), ("window", "Window"), ("screen", "Screen"), ("scroll", "Scroll"), ("record", "Record"), ("text", "Text")];
 
 pub fn choices(k: Look, prefs: &Value) -> El {
-    let mut menu = col()
+    let mut menu = ui::popup(k, col(), 1., |s, y| {
+        if y >= 52. {
+            s.capture_menu = false;
+        }
+    })
         .key("capture-menu")
-        .panel(k, 1., 0.)
         .label("Capture")
         .role("menu")
         .focus_return("capture")
         .on_key(|_: &mut Window, event, tx| key(event, tx))
         .w(172. * k.scale.min(2.))
-        .padding(5.)
-        .gap(2.)
-        .fill(k.page)
         .clip_rounded(8.)
-        .border(1., k.line)
-        .anchored("capture", Side::Bottom, Align::End, 6.)
-        .on_any_press(|s: &mut Window, _, p, _| {
-            if (p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h) && p.window_y >= 52. {
-                s.capture_menu = false;
-            }
-        });
+        .anchored("capture", Side::Bottom, Align::End, 6.);
     for (key, name) in CHOICES {
         let chord = prefs[format!("hotkey_{key}")].as_str().filter(|v| !v.is_empty()).map(settings::symbols);
         let title = chord.as_ref().map_or_else(|| name.to_string(), |chord| format!("{name}, {chord}"));
-        let mut choice = ui::control(k, &format!("capture-{key}"), &title, move |s, _| s.capture(key))
-            .role("menuitem")
-            .w_full()
+        let mut choice = ui::menu_item(k, &format!("capture-{key}"), &title, move |s, _| s.capture(key))
             .px(9.)
             .justify_between()
             .child(k.label(name, k.ink, 13., 500.).a11y_hidden());

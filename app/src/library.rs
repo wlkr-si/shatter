@@ -1349,7 +1349,7 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
     }
     heading = heading.child(k.label("Captures", k.ink, 21., 600.).role("heading"));
     if s.pending > 0 && l.denied {
-        heading = heading.child(k.label("Working…", k.soft, 12., 400.).pl(10.).key("working").role("status"));
+        heading = heading.child(k.working().pl(10.));
     } else if !l.items.is_empty() || s.pending == 0 {
         heading = heading.child(k.label(&l.visible.len().to_string(), k.soft, 14., 400.).pl(10.));
     }
@@ -1435,22 +1435,11 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
         page = page.child(list::menu(l, k));
     }
     if l.completing && !l.suggestions.is_empty() {
-        let mut popup = col()
+        let mut popup = ui::popup(k, col(), 1., |s, _| s.library.completing = false)
             .key("completions")
             .raise()
             .anchored("search-field", rune::Side::Bottom, rune::Align::End, 6.)
-            .w(search_width.max(248.))
-            .padding(5.)
-            .gap(2.)
-            .fill(k.page)
-            .border(1., k.line)
-            .radius(8.)
-            .panel(k, 1., 0.)
-            .on_any_press(|s: &mut Window, _, p, _| {
-                if p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h {
-                    s.library.completing = false
-                }
-            });
+            .w(search_width.max(248.));
         for (i, entry) in l.suggestions.iter().enumerate() {
             let value = entry.clone();
             let (kind, text) = entry.split_once(':').unwrap_or(("", entry));
@@ -1480,16 +1469,15 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
     }
     if let Some(i) = l.menu {
         let target = format!("filter-{}", ["app", "kind", "tag", "date"][i]);
-        let mut choices = scroll("choices")
+        let mut choices = ui::popup(k, scroll("choices"), 0.5, |s, y| {
+            if y > 102. {
+                s.library.menu = None
+            }
+        })
             .w(240.)
             .raise()
             .grow(0.)
             .max_h(220.)
-            .padding(5.)
-            .gap(2.)
-            .fill(k.page)
-            .border(1., k.line)
-            .radius(8.)
             .anchored_fit(target.clone(), rune::Side::Bottom, rune::Align::Start, 6.)
             .role("listbox")
             .focus_group()
@@ -1497,12 +1485,6 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
             .on_focus_within_change(move |s: &mut Window, on, tx| {
                 if !on && s.library.menu == Some(i) && tx.focused() != Some(target.as_str()) {
                     s.library.menu = None;
-                }
-            })
-            .panel(k, 0.5, 0.)
-            .on_any_press(|s: &mut Window, _, p, _| {
-                if (p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h) && p.window_y > 102. {
-                    s.library.menu = None
                 }
             });
         for (j, option) in std::iter::once(String::new()).chain(l.choices[i].iter().cloned()).enumerate() {

@@ -355,12 +355,7 @@ fn arrow_choices(m: &Value, k: Look, key: &'static str, choices: &[(&'static str
 }
 
 fn font_list(edit: &TextEdit, k: Look) -> El {
-    let input = k
-        .input(edit, 13.)
-        .key("font-search")
-        .label("Search fonts")
-        .placeholder("Search fonts", k.soft)
-        .w_full()
+    let input = k.prompted(edit, "font-search", "Search fonts")
         .spellcheck(false)
         .on_edit_opt(|s: &mut Window| s.editor.font.as_mut());
     let mut body = col()
@@ -370,7 +365,7 @@ fn font_list(edit: &TextEdit, k: Look) -> El {
             s.editor.font = None;
             tx.blur()
         })))
-        .child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(6.).child(input));
+        .child(k.field(row().w_full().center_y().child(input)));
     let query = edit.text.trim().to_lowercase();
     let mut found = false;
     for family in rune::text::installed_families() {

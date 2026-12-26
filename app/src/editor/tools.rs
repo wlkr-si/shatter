@@ -340,7 +340,7 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
     let panel = p.panel?;
     let mut items = vec![];
     let width = (246. * k.scale).min(w - 20.);
-    let mut menu = ui::scroll("editor-choices")
+    let mut menu = ui::popup(k, ui::scroll("editor-choices"), 0.5, |s, _| s.editor.palette.dismiss())
         .on_key(|_: &mut Window, key, tx| {
             match key.key {
                 Key::Up => tx.focus_previous_in("editor-choices", true),
@@ -349,18 +349,11 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
             }
             true
         })
-        .panel(k, 0.5, 0.)
         .role("menu")
         .w(width)
-        .padding(5.)
-        .fill(k.page)
+        .gap(0.)
         .clip_rounded(8.)
-        .border(1., k.ink.alpha(0.20))
-        .on_any_press(|s: &mut Window, _, at, _| {
-            if at.x < 0. || at.y < 0. || at.x > at.w || at.y > at.h {
-                s.editor.palette.dismiss();
-            }
-        });
+        .border(1., k.ink.alpha(0.20));
     match panel {
         Panel::Group(i) => {
             for &id in p.groups.get(i)? {
@@ -404,14 +397,11 @@ pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
         }
         let name = name.child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.));
         menu = menu.child(
-            control(k, &key, title, move |s, tx| s.editor_action(id, tx))
-                .role("menuitem")
+            ui::menu_item(k, &key, title, move |s, tx| s.editor_action(id, tx))
                 .help(p.help(id, title))
                 .a11y_selected(id == e.tool)
-                .w_full()
                 .h(line)
                 .min_h(line)
-                .px(8.)
                 .justify_between()
                 .child(name)
                 .child(k.label(&p.hint(id), k.soft, 12., 400.)),

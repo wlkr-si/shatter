@@ -234,11 +234,7 @@ fn import(s: &mut Window, tx: &mut Tx) {
 }
 
 pub(super) fn view(s: &Window, viewer: &Viewer, k: Look) -> El {
-    let input = k
-        .input(&viewer.path, 13.)
-        .key("folder-picture-path")
-        .label("Picture path")
-        .placeholder("Picture path", k.soft)
+    let input = k.prompted(&viewer.path, "folder-picture-path", "Picture path")
         .spellcheck(false)
         .w_full()
         .on_edit_opt(|s: &mut Window| s.library.viewer.as_mut().map(|v| &mut v.path))

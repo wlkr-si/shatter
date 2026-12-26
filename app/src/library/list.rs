@@ -166,25 +166,15 @@ pub(super) fn header(l: &Library, k: Look, w: f32) -> El {
 }
 pub(super) fn menu(l: &Library, k: Look) -> El {
     let fields = l.fields();
-    let mut menu = scroll("column-menu")
+    let mut menu = ui::popup(k, scroll("column-menu"), 0., |s, _| s.library.choose_columns = false)
         .raise()
         .grow(0.)
         .w(164.)
         .padding(6.)
-        .gap(2.)
-        .fill(k.page)
-        .radius(8.)
-        .border(1., k.line)
         .anchored_fit("columns", rune::Side::Bottom, rune::Align::End, 4.)
-        .panel(k, 0., 0.)
         .focus_group()
         .focus_return("columns")
-        .role("listbox")
-        .on_any_press(|s: &mut Window, _, p, _| {
-            if p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h {
-                s.library.choose_columns = false;
-            }
-        });
+        .role("listbox");
     for key in COLUMNS {
         let checked = fields.iter().any(|f| f.0 == key);
         let title = label(key);

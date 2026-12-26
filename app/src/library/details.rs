@@ -72,10 +72,7 @@ pub(super) fn form(d: &Draft, v: &Value, k: Look, mut pane: El) -> El {
         }
         pane = pane.child(
             col().gap(4.).w_full().child(k.label(title, k.soft, 12., 500.)).child(
-                k.input(&d.fields[i], 13.)
-                    .key(format!("detail-{key}"))
-                    .label(title)
-                    .w_full()
+                k.entry(&d.fields[i], format!("detail-{key}"), title)
                     .px(6.)
                     .h(k.field_height())
                     .fill(k.mat)

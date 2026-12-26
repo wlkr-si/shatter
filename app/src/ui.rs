@@ -121,6 +121,26 @@ impl Look {
             .color(self.ink)
     }
 
+    pub fn entry(self, edit: &TextEdit, key: impl Into<String>, name: &str) -> El {
+        self.input(edit, 13.).key(key.into()).label(name.to_owned()).w_full()
+    }
+
+    pub fn prompted(self, edit: &TextEdit, key: impl Into<String>, name: &str) -> El {
+        self.entry(edit, key, name).placeholder(name.to_owned(), self.soft)
+    }
+
+    pub fn field(self, input: El) -> El {
+        input.h(self.field_height()).px(8.).radius(6.).fill(self.mat).border(1., self.line)
+    }
+
+    pub fn status(self, name: &str, size: f32) -> El {
+        self.label(name, self.soft, size, 400.).role("status")
+    }
+
+    pub fn working(self) -> El {
+        self.status("Working…", 12.).key("working")
+    }
+
     pub fn space(self) -> f32 {
         if self.roomy { 6. } else { 0. }
     }
@@ -148,6 +168,24 @@ pub fn button(k: Look, key: &str, name: &str, primary: bool, act: impl Fn(&mut W
         .fill(if primary { k.ink } else { k.ink.alpha(0.055) })
         .child(k.label(name, if primary { k.page } else { k.ink }, 13., 500.).a11y_hidden())
 }
+pub fn popup(k: Look, body: El, x: f32, outside: fn(&mut Window, f32)) -> El {
+    body.panel(k, x, 0.)
+        .padding(5.)
+        .gap(2.)
+        .fill(k.page)
+        .radius(8.)
+        .border(1., k.line)
+        .on_any_press(move |s: &mut Window, _, p, _| {
+            if p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h {
+                outside(s, p.window_y)
+            }
+        })
+}
+
+pub fn menu_item(k: Look, key: &str, title: &str, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
+    control(k, key, title, act).role("menuitem").w_full().px(8.).justify_start()
+}
+
 pub fn scroll(key: &str) -> El {
     col().key(key.to_owned()).grow(1.).min_h(0.).min_w(0.).scroll(ScrollSpec::default()).scroll_edge_fade(12.)
 }

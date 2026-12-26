@@ -593,7 +593,7 @@ fn lines(w: &Words, page: &Value, k: Look) -> El {
     let readings = items(page, "lines");
     let codes = items(page, "codes");
     if readings.is_empty() && codes.is_empty() {
-        list = list.child(k.label("No words or codes found", k.soft, 13., 400.).py(10.).role("status"));
+        list = list.child(k.status("No words or codes found", 13.).py(10.));
     }
     let count = readings.len() + codes.len() + usize::from(!codes.is_empty());
     if count > 128 {
@@ -801,7 +801,7 @@ pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
         } else {
             "Could not read the picture"
         };
-        let mut waiting = col().grow(1.).w_full().center().gap(12.).child(k.label(status, k.soft, 14., 400.).role("status"));
+        let mut waiting = col().grow(1.).w_full().center().gap(12.).child(k.status(status, 14.));
         if !w.pending {
             waiting = waiting.child(button(k, "words-reload", "Read again", false, |s, _| read(s)));
         }

@@ -119,12 +119,7 @@ fn backdrop(e: &Editor, k: Look) -> El {
         panel = panel.child(inspector::stepper(e, k, key, name, if key == "shadow" { value * 100. } else { value }, step, max));
     }
     if let Some(path) = &e.finish.picture {
-        let input = k
-            .input(path, 13.)
-            .w_full()
-            .key("backdrop-path")
-            .label("Picture path")
-            .placeholder("Picture path", k.soft)
+        let input = k.prompted(path, "backdrop-path", "Picture path")
             .on_edit_opt(|s: &mut Window| s.editor.finish.picture.as_mut())
             .on_submit(|s: &mut Window, tx| {
                 let Some(path) = s.editor.finish.picture.as_ref().map(|x| x.text.clone()) else { return };
@@ -149,7 +144,7 @@ fn backdrop(e: &Editor, k: Look) -> El {
     panel.child(footer)
 }
 fn field_box(k: Look, input: El) -> El {
-    row().w_full().h(k.field_height()).px(8.).radius(6.).center_y().fill(k.mat).border(1., k.line).child(input)
+    k.field(row().w_full().center_y().child(input))
 }
 fn save_field(s: &mut Window, i: usize, kind: &str, tx: &mut Tx) {
     let Some((key, edit)) = &s.editor.finish.field else { return };
@@ -280,10 +275,7 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
         {
             body = body.child(k.label(&title, k.soft, 12., 400.)).child(field_box(
                 k,
-                k.input(input, 13.)
-                    .key("effect-value")
-                    .label(title)
-                    .w_full()
+                k.entry(input, "effect-value", &title)
                     .on_edit_opt(|s: &mut Window| s.editor.finish.field.as_mut().map(|(_, f)| f))
                     .on_submit(move |s: &mut Window, tx| save_field(s, i, &kind, tx)),
             ));
@@ -380,12 +372,7 @@ fn effects(e: &Editor, k: Look) -> El {
             body = body.child(properties(e, k, i, effect))
         }
     }
-    let input = k
-        .input(&f.query, 13.)
-        .key("effect-search")
-        .label("Search effects")
-        .placeholder("Search effects", k.soft)
-        .w_full()
+    let input = k.prompted(&f.query, "effect-search", "Search effects")
         .on_edit(|s: &mut Window| &mut s.editor.finish.query);
     let mut choices = col().w_full().gap(5.);
     let mut submit = None;
@@ -466,11 +453,7 @@ fn effects(e: &Editor, k: Look) -> El {
         let path_label = if folder { "Picture folder" } else if f.group == "lookup-table" { "Lookup table path" } else { "Picture path" };
         body = body.child(field_box(
             k,
-            k.input(path, 13.)
-                .w_full()
-                .key("effect-path")
-                .label(path_label)
-                .placeholder(path_label, k.soft)
+            k.prompted(path, "effect-path", path_label)
                 .on_edit_opt(|s: &mut Window| s.editor.finish.picture.as_mut())
                 .on_submit(move |s: &mut Window, tx| {
                     let mut list = rows(&s.editor.doc, "effects");
@@ -526,11 +509,7 @@ fn save_preset(s: &mut Window, tx: &mut Tx) {
     refresh_presets(s, Some(request))
 }
 fn presets(e: &Editor, k: Look) -> El {
-    let search = k.input(&e.finish.preset_query, 13.)
-        .key("preset-search")
-        .label("Search presets")
-        .placeholder("Search presets", k.soft)
-        .w_full()
+    let search = k.prompted(&e.finish.preset_query, "preset-search", "Search presets")
         .on_edit(|s: &mut Window| &mut s.editor.finish.preset_query)
         .on_submit(|s: &mut Window, _| refresh_presets(s, None));
     let sort = match e.finish.preset_sort {
@@ -547,7 +526,7 @@ fn presets(e: &Editor, k: Look) -> El {
         refresh_presets(s, None)
     }));
     if e.finish.presets.is_empty() {
-        body = body.child(k.label(if e.finish.preset_query.text.is_empty() { "No presets" } else { "No matches" }, k.soft, 13., 400.).role("status"));
+        body = body.child(k.status(if e.finish.preset_query.text.is_empty() { "No presets" } else { "No matches" }, 13.));
     }
     for entry in &e.finish.presets {
         let name = entry.as_str().unwrap_or_else(|| field(entry, "name"));
@@ -586,12 +565,7 @@ fn presets(e: &Editor, k: Look) -> El {
                 ),
         );
     }
-    let input = k
-        .input(&e.finish.name, 13.)
-        .key("preset-name")
-        .label("Preset name")
-        .w_full()
-        .placeholder("Preset name", k.soft)
+    let input = k.prompted(&e.finish.name, "preset-name", "Preset name")
         .on_edit(|s: &mut Window| &mut s.editor.finish.name)
         .on_submit(save_preset);
     let mut actions = row().gap(6.).flex_wrap().w_full().child(button(

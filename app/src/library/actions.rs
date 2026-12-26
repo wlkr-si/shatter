@@ -226,7 +226,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
         let count = l.undo.len();
         let label = if count == 1 { "1 capture moved to Trash".to_owned() } else { format!("{count} captures moved to Trash") };
         if l.picks.is_empty() {
-            bar = bar.child(k.label(&label, k.soft, 13., 400.).role("status"));
+            bar = bar.child(k.status(&label, 13.));
         }
         bar = bar.child(button(k, "undo-trash", "Undo", false, |s, tx| s.library_action("restore", tx)).help(label).help_keys(["⌘", "Z"]))
     }

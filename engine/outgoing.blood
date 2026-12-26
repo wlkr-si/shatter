@@ -153,5 +153,7 @@ priv fn visible_value(key: str, value: std.json.Value, dry: bool) -> std.json.Va
 pub fn visible_request(request: str) -> str needs { World } fails { HeldBack } {
     let parsed = std.json.Value.parse(request) ?? .Null
     if !parsed.is_object() { return request.clone() }
-    visible_value("", parsed, shatter.flag(request, "dry"))?.encode()
+    let dry = parsed.get("dry") ?? .Bool { value: false }
+    if !dry.is_bool() { fail HeldBack { reply: shatter.refuse("usage", "Set dry to true or false.") } }
+    visible_value("", parsed, dry.as_bool() ?? false)?.encode()
 }

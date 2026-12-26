@@ -14,7 +14,8 @@ priv fn viewer_choice(request: str, picked: bool) -> str needs { World } fails {
     if !picked && (shatter.guarded_path(folder) || shatter.guarded_path(parent)) {
         return shatter.refuse("permission", "Choose the picture through shatter view.")
     }
-    let direction = shatter.field(request, "direction").as_str() ?? "current"
+    let option = shatter.field(request, "direction")
+    let direction = if option.is_null() { "current" } else { option.as_str() ?? "" }
     if direction != "current" && direction != "next" && direction != "previous" {
         return shatter.refuse("usage", "Choose current, next or previous.")
     }

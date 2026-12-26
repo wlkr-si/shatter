@@ -19,6 +19,10 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static CGImageRef Pixels(NSString *path, ShatterError error) {
+  if (!ShatterPath(path) || !path.isAbsolutePath) {
+    ShatterFail(error, @"usage", @"Give an absolute picture path.");
+    return NULL;
+  }
   CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
   if (!source) {
     *error = ShatterRefusal(@"failed", @"ImageIO could not read this picture.");
@@ -345,9 +349,13 @@ static BOOL HashCheckpoint(ShatterHashJob *job, NSDictionary *input, NSUInteger 
 static NSDictionary *HashControl(NSDictionary *input, BOOL cancel, ShatterError error) {
   NSString *name = input[@"job"];
   if (![name isKindOfClass:NSString.class] || !name.length) return ShatterFail(error, @"usage", @"Give the hash job ID.");
+  if (input[@"dry"] && CFGetTypeID((__bridge CFTypeRef)input[@"dry"]) != CFBooleanGetTypeID()) {
+    return ShatterFail(error, @"usage", @"Set dry to true or false.");
+  }
+  BOOL dry = [input[@"dry"] boolValue];
   [HashLock lock];
   ShatterHashJob *job = HashJobs[name];
-  BOOL changed = cancel && job && !job.cancelled && ![input[@"dry"] boolValue];
+  BOOL changed = cancel && job && !job.cancelled && !dry;
   if (changed) job.cancelled = YES;
   NSDictionary *status = job ? @{@"job":name, @"state":job.cancelled ? @"cancelling" : @"running",
     @"file":@(job.file), @"files":@(job.files), @"bytes":@(job.bytes), @"total":@(job.total)} : @{@"job":name, @"state":@"idle"};
@@ -355,14 +363,14 @@ static NSDictionary *HashControl(NSDictionary *input, BOOL cancel, ShatterError 
   if (!cancel) return status;
   NSMutableDictionary *reply = [status mutableCopy];
   reply[@"changed"] = @(changed);
-  if ([input[@"dry"] boolValue]) reply[@"dry"] = @YES;
+  if (dry) reply[@"dry"] = @YES;
   return reply;
 }
 
 static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *algorithm, BOOL stamp,
                             ShatterHashJob *job, NSUInteger file, ShatterError error) {
   NSString *path = input[file == 2 ? @"right" : @"path"];
-  if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
+  if (!ShatterPath(path) || !path.isAbsolutePath) {
     *error = ShatterRefusal(@"usage", @"Give an absolute file path.");
     return nil;
   }
@@ -429,6 +437,10 @@ static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *al
 
 static NSDictionary *HashFiles(NSDictionary *input, ShatterError error) {
   NSString *algorithm = input[@"algorithm"] ?: @"sha256";
+  if (![algorithm isKindOfClass:NSString.class] || (input[@"right"] && !ShatterPath(input[@"right"])) ||
+      (input[@"client"] && ![input[@"client"] isKindOfClass:NSNumber.class])) {
+    return ShatterFail(error, @"usage", @"Check the hash algorithm, comparison file and client.");
+  }
   NSNumber *selected = [algorithm isEqual:@"sha256"] ? @(ChecksumSHA256) :
     @{@"crc32":@(ChecksumCRC32), @"md5":@(ChecksumMD5), @"sha1":@(ChecksumSHA1),
       @"sha384":@(ChecksumSHA384), @"sha512":@(ChecksumSHA512)}[algorithm];
@@ -820,6 +832,9 @@ static NSData *SizedICO(CGImageRef image, NSArray<NSNumber *> *sizes, ShatterErr
 
 static NSDictionary *Icon(CGImageRef image, NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
+  if (!ShatterPath(out) || !out.isAbsolutePath || ![@[@"ico", @"icns"] containsObject:out.pathExtension.lowercaseString]) {
+    return ShatterFail(error, @"usage", @"Give an absolute ICO or ICNS destination.");
+  }
   BOOL mac = [out.pathExtension.lowercaseString isEqual:@"icns"];
   id requested = input[@"sizes"];
   NSArray<NSNumber *> *sizes = mac ? @[@16,@32,@128,@256,@512,@32,@64,@256,@512,@1024] : @[@16,@32,@48,@64,@128,@256];

@@ -244,10 +244,21 @@ static NSDictionary *MakeCode(NSDictionary *input, ShatterError error) {
   NSString *kind = input[@"kind"] ?: @"qr";
   NSString *out = input[@"out"];
   NSString *text = input[@"text"];
+  for (NSString *key in @[@"scale", @"size"]) {
+    id value = input[key];
+    if (!value) continue;
+    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID() ||
+        [value doubleValue] != [value integerValue] || [value integerValue] < 1) {
+      return ShatterFail(error, @"usage", @"Choose a whole number for the code size or scale.");
+    }
+  }
+  if (input[@"size"] && (input[@"scale"] || ![kind isEqual:@"qr"] || [input[@"size"] integerValue] < 64 || [input[@"size"] integerValue] > 2048)) {
+    return ShatterFail(error, @"usage", @"Choose a QR size from 64 to 2048 without a scale.");
+  }
   NSInteger scale = [input[@"scale"] integerValue] ?: 8;
   NSDictionary *filters = @{@"qr": @"CIQRCodeGenerator", @"code128": @"CICode128BarcodeGenerator",
                             @"aztec": @"CIAztecCodeGenerator", @"pdf417": @"CIPDF417BarcodeGenerator"};
-  if (!filters[kind] || ![text isKindOfClass:NSString.class] || !text.length || !out.length || scale < 1 || scale > 16) {
+  if (![kind isKindOfClass:NSString.class] || !filters[kind] || ![text isKindOfClass:NSString.class] || !text.length || !ShatterPath(out) || !out.isAbsolutePath || scale < 1 || scale > 16) {
     return ShatterFail(error, @"usage", @"Choose qr, code128, aztec or pdf417, text, a PNG path and a scale from 1 to 16.");
   }
   CIFilter *filter = [CIFilter filterWithName:filters[kind]];

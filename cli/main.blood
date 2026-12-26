@@ -97,6 +97,8 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "clipboard" if args.len() > 1 && args[1] == "view" => tools_command(args, dry),
         "monitor" | "highlight" => tools_command(args, dry),
         "hash" | "metadata" | "index" | "ruler" | "inspect" | "network" => tools_command(args, dry),
+        "sprite" => sprite_command(args, dry),
+        "archive" => archive_command(args, dry),
         "beautify" | "clone" | "icon" | "cutout" => tools_command(args, dry),
         "combine" | "compare" | "split" | "resize" => tools_command(args, dry),
         "image" | "clipboard" => picture_command(args, dry),

@@ -393,7 +393,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Tilemaps | Gap | Grid split and image combination work on flattened files only. |
 | Sprite slices | Gap | Grid split and image combination work on flattened files only. |
 | Layered pixel painting | Out of scope | Shatter is a capture app. |
-| Sprite sheet import and export | Gap | Grid split and image combination work on flattened files only. |
+| Sprite sheet import and export | Ran | `sprite make FRAMES --folder SHEET --columns 2` wrote a 74 × 52 PNG and JSON map. `sprite split SHEET MAP --folder FRAMES` recovered all three frames with identical decoded RGBA hashes and refused a map with traversal. |
 
 ## Prepare, convert and compare pictures
 
@@ -1030,8 +1030,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Animated GIF recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
 | Animated WebP recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
 | Animated PNG recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
-| Generic ZIP compression | Gap | The library backup utility packages captures. No general-purpose archive action was established. |
-| Generic 7z compression | Gap | The library backup utility packages captures. No general-purpose archive action was established. |
+| Generic ZIP compression | Ran | `archive DIR FILE --out FILE.zip` and a `file.archive` workflow step wrote ZIPs. Python and bsdtar read the payloads. Links were omitted and an existing output was refused. |
+| Generic 7z compression | Ran | `archive DIR FILE --out FILE.7z` used installed 7zz. bsdtar listed the members and read both files with matching contents. The symlink was omitted. |
 
 ## Published effect examples
 

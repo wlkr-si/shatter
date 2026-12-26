@@ -4,6 +4,7 @@
 #import "src/webp/mux.h"
 #import <zlib.h>
 #import <copyfile.h>
+#import <dirent.h>
 #import <fcntl.h>
 #import <limits.h>
 #import <signal.h>
@@ -1356,8 +1357,150 @@ static NSDictionary *NameFolder(NSDictionary *input, ShatterError error) {
   return ShatterFail(error, @"failed", @"Could not write the picture in the save subfolder.");
 }
 
+typedef struct {
+  uint64_t bytes;
+  NSUInteger nodes, skipped;
+  BOOL dry;
+} ArchiveScan;
+
+static BOOL CopyArchiveBytes(int source, int target, off_t size) {
+  uint8_t buffer[65536];
+  for (off_t left = size; left > 0;) {
+    ssize_t got = read(source, buffer, (size_t)MIN(left, (off_t)sizeof buffer));
+    if (got < 0 && errno == EINTR) continue;
+    if (got <= 0) return NO;
+    for (ssize_t at = 0; at < got;) {
+      ssize_t sent = write(target, buffer + at, (size_t)(got - at));
+      if (sent < 0 && errno == EINTR) continue;
+      if (sent <= 0) return NO;
+      at += sent;
+    }
+    left -= got;
+  }
+  return YES;
+}
+
+static BOOL StageArchiveEntry(int base, int dest, const char *name, NSUInteger depth, ArchiveScan *scan, ShatterError error);
+
+static BOOL StageArchiveChildren(int source, int dest, NSUInteger depth, ArchiveScan *scan, ShatterError error) {
+  int duplicate = fcntl(source, F_DUPFD_CLOEXEC, 0);
+  DIR *dir = duplicate < 0 ? NULL : fdopendir(duplicate);
+  if (!dir) {
+    if (duplicate >= 0) close(duplicate);
+    ShatterFail(error, @"failed", @"Could not read an archive source folder.");
+    return NO;
+  }
+  BOOL ok = YES;
+  for (;;) {
+    errno = 0;
+    struct dirent *entry = readdir(dir);
+    if (!entry) {
+      if (errno) { ShatterFail(error, @"failed", @"Could not finish reading a source folder."); ok = NO; }
+      break;
+    }
+    if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+    if (!StageArchiveEntry(source, dest, entry->d_name, depth + 1, scan, error)) { ok = NO; break; }
+  }
+  closedir(dir);
+  return ok;
+}
+
+static BOOL StageArchiveEntry(int base, int dest, const char *name, NSUInteger depth, ArchiveScan *scan, ShatterError error) {
+  if (++scan->nodes > 4096 || depth > 32) {
+    ShatterFail(error, @"refused", @"Choose at most 4096 archive entries through 32 levels of folders.");
+    return NO;
+  }
+  struct stat info;
+  if (fstatat(base, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+    ShatterFail(error, @"not-found", @"An archive input could not be read.");
+    return NO;
+  }
+  if (!S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode)) {
+    if (depth > 0) { scan->skipped++; return YES; }
+    ShatterFail(error, @"refused", @"Choose a regular file or folder without a symbolic link.");
+    return NO;
+  }
+  BOOL directory = S_ISDIR(info.st_mode);
+  int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (directory ? O_DIRECTORY : 0);
+  int source = openat(base, name, flags);
+  struct stat actual;
+  if (source < 0 || fstat(source, &actual) || info.st_dev != actual.st_dev || info.st_ino != actual.st_ino ||
+      (directory ? !S_ISDIR(actual.st_mode) : !S_ISREG(actual.st_mode))) {
+    if (source >= 0) close(source);
+    ShatterFail(error, @"refused", @"An archive input changed while opening it.");
+    return NO;
+  }
+  BOOL success = NO;
+  int target = -1;
+  if (directory) {
+    if (!scan->dry && mkdirat(dest, name, 0700) == 0)
+      target = openat(dest, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (scan->dry || target >= 0) success = StageArchiveChildren(source, target, depth, scan, error);
+  } else {
+    if (actual.st_size < 0 || (uint64_t)actual.st_size > 2147483648ULL - scan->bytes) {
+      close(source);
+      ShatterFail(error, @"refused", @"Choose at most 2 GiB of archive inputs.");
+      return NO;
+    }
+    scan->bytes += actual.st_size;
+    if (scan->dry) success = YES;
+    else {
+      target = openat(dest, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+      if (target >= 0) success = CopyArchiveBytes(source, target, actual.st_size);
+      struct stat after;
+      if (success && (fstat(source, &after) || actual.st_size != after.st_size ||
+          actual.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec || actual.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec)) {
+        success = NO;
+        ShatterFail(error, @"conflict", @"An archive input changed while copying it.");
+      }
+    }
+  }
+  if (target >= 0) {
+    struct timespec dates[] = {actual.st_atimespec, actual.st_mtimespec};
+    if (success && futimens(target, dates) != 0) success = NO;
+    if (close(target) != 0) success = NO;
+  }
+  close(source);
+  if (!success && !*error) ShatterFail(error, @"failed", @"Could not stage the archive inputs.");
+  return success;
+}
+
+static NSDictionary *StageArchive(NSDictionary *input, ShatterError error) {
+  NSArray *sources = input[@"sources"];
+  NSString *folder = input[@"folder"];
+  BOOL dry = [input[@"dry"] boolValue];
+  if (![sources isKindOfClass:NSArray.class] || !sources.count || sources.count > 128 ||
+      (!dry && (!ShatterPath(folder) || ![folder hasPrefix:@"/"])))
+    return ShatterFail(error, @"usage", @"Give 1 to 128 archive inputs and a private staging folder.");
+  int dest = dry ? -1 : open(folder.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (!dry && dest < 0) return ShatterFail(error, @"failed", @"Could not open the archive staging folder.");
+  ArchiveScan scan = {0, 0, 0, dry};
+  BOOL success = YES;
+  for (NSString *path in sources) {
+    if (!ShatterPath(path) || ![path hasPrefix:@"/"] || path.length < 2) { success = NO; break; }
+    NSArray<NSString *> *parts = path.pathComponents;
+    int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    for (NSUInteger i = 1; fd >= 0 && i + 1 < parts.count; i++) {
+      NSString *part = parts[i];
+      int next = RelativeComponent(part) ? openat(fd, part.fileSystemRepresentation,
+          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+      close(fd);
+      fd = next;
+    }
+    NSString *name = parts.lastObject;
+    success = fd >= 0 && RelativeComponent(name) && StageArchiveEntry(fd, dest, name.fileSystemRepresentation, 0, &scan, error);
+    if (fd >= 0) close(fd);
+    if (!success) break;
+  }
+  if (dest >= 0) close(dest);
+  if (success) return @{@"entries": @(scan.nodes - scan.skipped), @"skipped": @(scan.skipped), @"input_bytes": @(scan.bytes)};
+  if (!*error) ShatterFail(error, @"refused", @"Archive source folders must have no symbolic links in their paths.");
+  return nil;
+}
+
 void ShatterOpenImage(void) {
   ShatterOpenAnimation();
+  ShatterRegister(@"archive.stage", ^NSDictionary *(NSDictionary *input, ShatterError error) { return StageArchive(input, error); });
   ShatterRegister(@"name.offset", ^NSDictionary *(NSDictionary *input, ShatterError error) { return NameOffset(input, error); });
   ShatterRegister(@"name.folder", ^NSDictionary *(NSDictionary *input, ShatterError error) { return NameFolder(input, error); });
   ShatterRegister(@"image.options", ^NSDictionary *(NSDictionary *input, ShatterError error) {
@@ -1368,7 +1511,13 @@ void ShatterOpenImage(void) {
     for (NSString *format in @[@"png", @"jpeg", @"heic", @"tiff", @"gif", @"avif", @"webp", @"apng", @"bmp"]) {
       if (CanWrite(format)) [formats addObject:format];
     }
-    return @{@"formats": formats};
+    NSDictionary *options = @{
+      @"png": @{@"colors": @[@2, @256], @"dither": @YES, @"level": @[@0, @9],
+                @"filters": @[@"none", @"sub", @"up", @"average", @"paeth"]},
+      @"jpeg": @{@"chroma": @[@"4:4:4", @"4:2:2", @"4:2:0"], @"chroma_encoder": @"ffmpeg"},
+      @"bmp": @{@"depths": @[@1, @4, @8, @16, @24, @32]}
+    };
+    return @{@"formats": formats, @"options": options};
   });
   ShatterRegister(@"image.info", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     CGImageSourceRef source = OpenPicture(InputPath(input), error);

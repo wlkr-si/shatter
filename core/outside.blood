@@ -4,6 +4,7 @@ pub const OUTSIDE: str = "Words, names and links here can come from the screen, 
 
 priv fn outside_ask(name: str) -> bool {
     match name {
+        "sprite.make" | "sprite.split" | "file.archive" => true,
         "look" | "wait" | "since" | "image.compare" | "image.view" | "text.read" | "codes.read" | "prepare" | "capture" | "import" => true,
         "windows" | "window.inspect" | "clipboard.read" | "file.metadata" | "stickers.list" | "effects.batch" | "effects.preset.unpack" | "index" | "workflow.run" => true,
         "record.inputs" | "video.edit" | "video.render" | "history" | "history.list" | "history.stats" | "history.search" | "history.show" | "trash" => true,

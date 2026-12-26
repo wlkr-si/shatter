@@ -32,3 +32,29 @@ priv fn picture_option(input: str, option: str, value: str) -> str {
         _ => usage("Unknown picture option $option."),
     }
 }
+
+pub fn sprite_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let verb = args.get(1) ?? ""
+    let base = "{\"ask\":${shatter.quote("sprite.$verb")},\"dry\":$dry}"
+    if verb == "make" && args.len() >= 5 {
+        let request = shatter.put_text(base, "source_folder", absolute(args[2]))
+        return tool_flags(args, 3, request, ["--folder", "--columns"])
+    }
+    if verb == "split" && args.len() == 6 {
+        let request = shatter.put_text(shatter.put_text(base, "path", picture_source(args[2])), "file", absolute(args[3]))
+        return tool_flags(args, 4, request, ["--folder"])
+    }
+    usage("Use sprite make SOURCE_DIR --folder NEW_DIR [--columns N] or sprite split SHEET MAP --folder NEW_DIR.")
+}
+
+pub fn archive_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let paths: Vec<str> = []
+    let i: u64 = 1
+    while i < args.len() && args[i] != "--out" {
+        paths.push(absolute(args[i]))
+        i += 1
+    }
+    if paths.is_empty() || i + 2 != args.len() { return usage("Use archive PATH [PATH ...] --out NEW.zip|NEW.7z.") }
+    let out = shatter.quote(absolute(args[i + 1]))
+    ask("{\"ask\":\"file.archive\",\"sources\":${std.json.encode(paths)},\"out\":$out,\"dry\":$dry}")
+}

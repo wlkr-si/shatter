@@ -66,3 +66,220 @@ priv fn animation_output(meta: str, options: str, format: str) -> str needs { Wo
 priv fn animation_export(meta: str, options: str, format: str) -> str needs { World } {
     try { animation_output(meta, options, format)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
+
+priv fn sprite_leaf(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") || name.len() > 240 || name.contains("/") || name.contains("\\") || name.contains(":") { return false }
+    for c in name.chars() { if c < 32 || c == 127 { return false } }
+    true
+}
+
+priv fn sprite_frames(folder: str) -> Vec<str> needs { World } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    let extensions: Vec<str> = ["png", "jpeg", "jpg", "tiff", "tif", "bmp", "heic", "webp", "gif", "avif"]
+    for item in std.sys.Fs.list(folder)? {
+        let ext = std.text.lower(output_extension(item.name))
+        if !sprite_leaf(item.name) || !extensions.contains(ext) { continue }
+        if !(std.sys.Fs.lstat("$folder/${item.name}")?.kind is .File) { continue }
+        names.push(item.name.clone())
+        if names.len() > 128 { break }
+    }
+    names.sort()
+    names
+}
+
+priv fn sprite_bounds(info: str) -> bool {
+    let w = option_count(info, "w", 0)
+    let h = option_count(info, "h", 0)
+    h > 0 && w > 0 && w <= 67108864 / h
+}
+
+priv fn make_sprite(request: str, out: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+    let source = shatter.text(request, "source_folder")
+    let issue = check_tool_path(source, false)?
+    if !issue.is_empty() { return issue }
+    let real = std.sys.Fs.resolve(source)?
+    let library = std.sys.Fs.resolve(home())?
+    if real == library || real.starts_with("$library/") { return shatter.refuse("refused", "Choose a folder of exported frames outside the library.") }
+    if !(std.sys.Fs.lstat(source)?.kind is .Dir) { return shatter.refuse("usage", "Choose a folder of picture frames.") }
+    let names = sprite_frames(source)?
+    if names.is_empty() || names.len() > 128 { return shatter.refuse("usage", "Choose a folder with 1 to 128 picture frames.") }
+    let columns = option_count(request, "columns", 8)
+    if columns < 1 || columns > 128 { return shatter.refuse("usage", "Choose 1 to 128 columns.") }
+    let sizes: Vec<str> = []
+    let unique: Set<str> = Set.new()
+    let cell_w: u64 = 0
+    let cell_h: u64 = 0
+    for item in names {
+        if disconnected() { return shatter.refuse("refused", "The sprite request was canceled.") }
+        let path = "$source/$item"
+        let info = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
+        if !shatter.text(info, "error").is_empty() { return info }
+        if !sprite_bounds(info) { return shatter.refuse("refused", "Choose frames up to 64 megapixels.") }
+        let w = option_count(info, "w", 0)
+        let h = option_count(info, "h", 0)
+        cell_w = std.num.max(cell_w, w)
+        cell_h = std.num.max(cell_h, h)
+        let name = std.path.with_extension(item, "png") ?? ""
+        if !sprite_leaf(name) || !unique.insert(std.text.lower(name)) { return shatter.refuse("conflict", "Give each frame a distinct name before its extension.") }
+        sizes.push("{\"name\":${shatter.quote(name)},\"w\":$w,\"h\":$h}")
+    }
+    let cols = std.num.min(columns, names.len())
+    let height = ((names.len() + cols - 1) / cols) * cell_h
+    let width = cols * cell_w
+    if width > 32768 || height > 32768 || width > 67108864 / height {
+        return shatter.refuse("refused", "Choose a sprite sheet up to 32768 pixels per side and 64 megapixels.")
+    }
+    let frames: Vec<str> = []
+    let tiles: Vec<str> = []
+    for i in 0..names.len() {
+        let frame = shatter.put(shatter.put(sizes[i], "x", "${(i % cols) * cell_w}"), "y", "${(i / cols) * cell_h}")
+        frames.push(frame.clone())
+        tiles.push(shatter.put_text(frame, "path", "$source/${names[i]}"))
+    }
+    let map = "{\"version\":1,\"width\":$width,\"height\":$height,\"frames\":[${std.text.join(frames, ",")}]}"
+    let dry = shatter.flag(request, "dry")
+    let result = "{\"changed\":${!dry},\"dry\":$dry,\"sheet\":${shatter.quote("$out/sheet.png")},\"map\":${shatter.quote("$out/map.json")},\"frames\":${names.len()},\"w\":$width,\"h\":$height}"
+    if dry { return result }
+    let stage = std.path.join(std.path.parent(out) ?? "/", ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let plan = "{\"out\":${shatter.quote("$stage/sheet.png")},\"w\":$width,\"h\":$height,\"tiles\":[${std.text.join(tiles, ",")}]}"
+    let made = shatter.native.call("image.combine", plan)
+    if !shatter.text(made, "error").is_empty() { return made }
+    std.sys.Fs.write_atomic("$stage/map.json", map)?
+    if disconnected() { return shatter.refuse("refused", "The sprite request was canceled.") }
+    let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(out)}}")
+    if !shatter.text(moved, "error").is_empty() { return moved }
+    result
+}
+
+priv fn unpack_sprite(request: str, out: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+    let map = shatter.text(request, "file")
+    let issue = check_tool_path(map, true)?
+    if !issue.is_empty() { return issue }
+    let source = picture_request(request)
+    if !shatter.text(source, "error").is_empty() { return source }
+    let path = shatter.text(source, "path")
+    let check = check_tool_path(path, true)?
+    if !check.is_empty() { return check }
+    let info = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
+    if !shatter.text(info, "error").is_empty() { return info }
+    if !sprite_bounds(info) { return shatter.refuse("refused", "Choose a sprite sheet up to 64 megapixels.") }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(map, 262144)?.to_str() ?? ""
+    let w = option_count(info, "w", 0)
+    let h = option_count(info, "h", 0)
+    let frames = std.json.decode<Vec<std.json.Value>>(shatter.field(raw, "frames").encode()) ?? []
+    if option_count(raw, "version", 0) != 1 || option_count(raw, "width", 0) != w ||
+       option_count(raw, "height", 0) != h || frames.is_empty() || frames.len() > 128 {
+        return shatter.refuse("usage", "Choose a version 1 sprite map that matches the sheet and has 1 to 128 frames.")
+    }
+    let tiles: Vec<str> = []
+    let unique: Set<str> = Set.new()
+    for frame in frames {
+        let obj = frame.encode()
+        let name = shatter.text(obj, "name")
+        let x = option_count(obj, "x", w)
+        let y = option_count(obj, "y", h)
+        let tw = option_count(obj, "w", 0)
+        let th = option_count(obj, "h", 0)
+        if !sprite_leaf(name) || !name.ends_with(".png") || !unique.insert(std.text.lower(name)) ||
+           x >= w || y >= h || tw == 0 || th == 0 || tw > w - x || th > h - y {
+            return shatter.refuse("usage", "Give each frame a unique PNG name and a whole-pixel rectangle inside the sheet.")
+        }
+        tiles.push("{\"x\":$x,\"y\":$y,\"w\":$tw,\"h\":$th,\"out\":${shatter.quote("$out/$name")}}")
+    }
+    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"items\":[${std.text.join(tiles, ",")}]}" }
+    picture_folder("image.split", shatter.put_text(request, "folder", out), [path], tiles, disconnected)?
+}
+
+priv fn sprite_request(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+    let folder = shatter.text(request, "folder")
+    let issue = check_tool_path(folder, false)?
+    if !issue.is_empty() { return issue }
+    if std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new output folder.") }
+    let out = std.sys.Fs.resolve(folder)?
+    if shatter.text(request, "ask") == "sprite.make" { make_sprite(request, out, disconnected)? }
+    else { unpack_sprite(request, out, disconnected)? }
+}
+
+pub fn sprite(request: str, disconnected: || -> bool) -> str needs { World } {
+    try { sprite_request(request, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn archive_tool(format: str) -> str needs { std.sys.Fs } {
+    if format == "zip" { return "/usr/bin/bsdtar" }
+    for root in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"] {
+        for name in ["7zz", "7z", "7za"] {
+            let path = "$root/$name"
+            if std.sys.Fs.exists(path) ?? false { return path }
+        }
+    }
+    ""
+}
+
+priv fn archive_receipt(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+    let dry = shatter.flag(request, "dry")
+    let out = shatter.text(request, "out")
+    let issue = check_tool_path(out, false)?
+    if !issue.is_empty() { return issue }
+    let format = std.text.lower(output_extension(out))
+    if format != "zip" && format != "7z" { return shatter.refuse("usage", "Choose a new .zip or .7z output path.") }
+    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new archive path.") }
+    let program = archive_tool(format)
+    if program.is_empty() { return shatter.refuse("not-found", "Choose ZIP or make 7z, 7zz or 7za available in a standard executable folder.") }
+    let id = shatter.text(request, "id")
+    let sources = std.json.decode<Vec<str>>(shatter.field(request, "sources").encode()) ?? []
+    if !id.is_empty() {
+        if !sources.is_empty() { return shatter.refuse("usage", "Choose an archive capture ID or file paths.") }
+        let result = if dry { edit(shatter.put_text("{\"ask\":\"edit.show\"}", "id", id)) } else { outgoing(id, "{}") }
+        if !shatter.text(result, "error").is_empty() { return result }
+        sources.push(shatter.text(result, "path"))
+    }
+    if sources.is_empty() || sources.len() > 128 { return shatter.refuse("usage", "Give 1 to 128 files or folders for the archive.") }
+    let library = std.sys.Fs.resolve(home())?
+    let names: Set<str> = Set.new()
+    let members: Vec<str> = []
+    let paths: Vec<str> = []
+    for source in sources {
+        if !source.starts_with("/") || source.contains("\0") || source.split("/").contains("..") {
+            return shatter.refuse("usage", "Give absolute archive input paths without traversal.")
+        }
+        let clean = std.path.normalize(source)
+        let path = if clean.starts_with("/tmp/") || clean.starts_with("/var/") { "/private$clean" } else { clean.clone() }
+        let match_path = if path.starts_with("/System/Volumes/Data/") { path[20..].clone() } else { path.clone() }
+        let name = std.path.file_name(path) ?? ""
+        if name.is_empty() || path == "/" { return shatter.refuse("refused", "Choose local archive inputs.") }
+        if shatter.guarded_path(match_path) { return shatter.refuse("refused", "Choose archive inputs outside protected folders.") }
+        if library == match_path || library.starts_with("$match_path/") || (id.is_empty() && match_path.starts_with("$library/")) {
+            return shatter.refuse("refused", "Archive exported files or a capture ID instead of Shatter’s private files.")
+        }
+        if !names.insert(std.text.lower(name)) { return shatter.refuse("conflict", "Choose archive inputs with distinct names.") }
+        members.push("./$name")
+        paths.push(path.clone())
+    }
+    let stage = "${home()}/run/outbox/transfer-archive-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
+    defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
+    let files = "$stage/in"
+    if !dry { std.sys.Fs.create_dir_mode(files, 448)? }
+    let input = "{\"sources\":${std.json.encode(paths)},\"folder\":${shatter.quote(files)},\"dry\":$dry}"
+    let scan = shatter.native.call("archive.stage", input)
+    if !shatter.text(scan, "error").is_empty() { return scan }
+    if disconnected() { return shatter.refuse("refused", "The archive request was canceled.") }
+    let reply = shatter.put_text(shatter.put_text(scan, "out", out), "format", format)
+    if dry { return shatter.put(shatter.put(reply, "changed", "false"), "dry", "true") }
+    let packed = "$stage/packed.$format"
+    let args: Vec<str> = if format == "zip" {
+        ["--no-xattrs", "--no-acls", "--no-mac-metadata", "--format", "zip", "-cf", packed.clone(), "--"]
+    } else { ["a", "-t7z", "-bd", "-mmt=2", "-snl", "-spd", "--", packed.clone()] }
+    for member in members { args.push(member.clone()) }
+    let result = process_file(program, move args, 40, files)
+    if !shatter.text(result, "error").is_empty() { return result }
+    if disconnected() { return shatter.refuse("refused", "The archive request was canceled.") }
+    let _ = std.sys.Fs.copy_file_with(packed, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    shatter.put(reply, "changed", "true")
+}
+
+pub fn archive(request: str, disconnected: || -> bool) -> str needs { World } {
+    try { archive_receipt(request, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

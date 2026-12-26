@@ -4,7 +4,7 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     let time = std.time.parse_rfc3339(shatter.text(meta, "at")) ?? std.sys.Clock.wall()
     let zone = shatter.field(request, "time_zone")
     let date = if zone.is_null() { std.time.local(time) ?? std.time.utc(time) } else {
-        let offset = shatter.native.call("name.offset", "{\"zone\":${zone.encode()},\"seconds\":${time.ns / 1000000000}}")
+        let offset = shatter.native.call("name.offset", "{\"zone\":${zone.encode()},\"seconds\":${std.i64.div_floor(time.ns, 1000000000)}}")
         if !shatter.text(offset, "code").is_empty() { return offset }
         std.time.at_offset(time, shatter.field(offset, "seconds").as_i64() ?? 0)
     }
@@ -128,13 +128,13 @@ pub fn file_action(request: str) -> str needs { World } {
     try { save_file(request, meta)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
-priv fn process_file(program: str, move args: Vec<str>, seconds: u64) -> str needs { std.sys.Process, std.sys.Env } {
+priv fn process_file(program: str, move args: Vec<str>, seconds: u64, cwd: str = "/") -> str needs { std.sys.Process, std.sys.Env } {
     let env: Vec<str> = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
     for key in ["HOME", "USER", "LANG", "TMPDIR"] {
         if std.sys.Env.var_non_empty(key) is .Some(value) { env.push("$key=$value") }
         else if key == "LANG" { env.push("LANG=en_US.UTF-8") }
     }
-    let command = std.sys.Command { program: program.clone(), args, cwd: "/", env: .Some(env), stdout: .Null, stderr: .Null, timeout_ns: seconds * 1_000_000_000 }
+    let command = std.sys.Command { program: program.clone(), args, cwd: cwd.clone(), env: .Some(env), stdout: .Null, stderr: .Null, timeout_ns: seconds * 1_000_000_000 }
     let result = std.sys.Process.run_status(command) catch {
         std.sys.IoError { kind: .TimedOut, .. } => return shatter.refuse("timeout", "The program exceeded its time limit."),
         std.sys.IoError { .. } => return shatter.refuse("failed", "Check the program path and executable permission."),

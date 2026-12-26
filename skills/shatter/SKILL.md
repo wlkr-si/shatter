@@ -69,6 +69,8 @@ For approved live capture, `screen permission` checks access without prompting, 
 
 - `codes read FILE` and `codes make 'some text' --out code.png` read and make codes.
 - `effects list` gives effect fields. Use `effects preview FILE --effects '[{"kind":"border","size":12}]' --out framed.png` or `effects add ID --preset NAME` for an undoable edit. Add `region:[x,y,w,h]` to an effect to limit it to an area. Use `effects preset list --query WORDS`, `effects preset pack NAME FILE` and `effects preset unpack NAME FILE`. Run `effects batch FILE ... --folder DIR --preset NAME --preview FIRST.png` for the first result before running the batch.
+- `sprite make FRAMES --folder NEW_DIR` writes a PNG sheet and JSON map. Use `sprite split NEW_DIR/sheet.png NEW_DIR/map.json --folder RESTORED` to recover the frames as PNGs.
+- `archive PATH [PATH ...] --out X.zip` packs local files or folders. Use `.7z` with an installed 7z or 7zz. An approved workflow can use `{"ask":"file.archive","id":"%id","out":"/absolute/new.zip"}` or provide a `sources` array of absolute paths.
 - `combine A B --direction horizontal --out joined.png` joins pictures. `compare LEFT RIGHT` reports changed pixels, boxes and words. Add `--skip X Y W H` to exclude an area.
 - `settings set hide_desktop_icons true` omits Finder’s desktop icons from display and area captures and recordings. It leaves Finder alone.
 - `video convert PATH|ID --out clip.webm --preset vp9-vorbis --two-pass --job demo` encodes the visible edit. Check `video convert status demo` or stop it with `video convert cancel demo`. Use `--preset hevc` for Apple HEVC, or an audio filename such as `sound.opus` for just sound. Extra formats use local FFmpeg. Set `ffmpeg_path` if needed.

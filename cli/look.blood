@@ -1,0 +1,38 @@
+namespace shatter.cli
+
+pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() < 2 || args[1].starts_with("--") { return usage("Give a window, region, screen, file or capture ID.") }
+    let live = args[1] == "window" || args[1] == "region" || args[1] == "screen" || args[1] == "last"
+    let source: Vec<str> = ["capture", args[1].clone()]
+    let options = std.json.object()
+    let i: u64 = 2
+    while i < args.len() {
+        let option = args[i]
+        i += 1
+        if option == "--find" || option == "--max" {
+            if i >= args.len() || args[i].starts_with("--") { return usage("Give a value for $option.") }
+            if option == "--find" { options.push("find", .Str { value: args[i].clone() }) }
+            else { options.push("max", std.json.Value.parse("${std.num.parse_u64(args[i]) ?? 0}") ?? .Null) }
+            i += 1
+        } else if live { source.push(option.clone()) }
+        else { return usage("Unexpected argument $option.") }
+    }
+    let input = if live { capture_input(source, dry) }
+        else { "{\"path\":${shatter.quote(picture_source(args[1]))},\"dry\":$dry}" }
+    if !shatter.text(input, "error").is_empty() { return input }
+    input = shatter.put(input, "ask", shatter.quote(args[0]))
+    if options.finish() is .Object { keys, values } {
+        for j in 0..keys.len() { input = shatter.put(input, keys[j], values[j].encode()) }
+    }
+    ask(input)
+}
+
+priv fn look_image(args: std.json.Value, reply: str) -> str needs { World } {
+    let op = (args.get("ask") ?? .Null).as_str() ?? ""
+    if op != "look" { return "" }
+    let path = shatter.text(reply, "preview")
+    if !path.starts_with("${home()}/run/outbox/transfer-look-") { return "" }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4_194_304) ?? { return "" }
+    let data = std.enc.base64_str(bytes.view_of(), .Standard)
+    ",{\"type\":\"image\",\"mimeType\":\"image/jpeg\",\"data\":\"$data\"}"
+}

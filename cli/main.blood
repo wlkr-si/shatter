@@ -14,7 +14,7 @@ pub fn ask(request: str) -> str needs { World } {
     let patience: u64 = if name == "status" { 3_000_000_000 } else if name.starts_with("video.") { 180_000_000_000 } else if name == "share" || name.starts_with("share.") || name.starts_with("uploader.") { 125_000_000_000 } else { 60_000_000_000 }
     let reply = if name == "capture" { ask_still(request, patience) } else { staged_ask(request, patience) }
     if shatter.reply_text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() {
-        if name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
+        if name == "look" || name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
             let ready = lifecycle("up", false)
             if !shatter.flag(ready, "running") { return ready }
             if name == "capture" { return ask_still(request, patience) }
@@ -30,6 +30,7 @@ Usage: shatter COMMAND [OPTIONS]
   capture window --app APP     Capture a window by app name
   capture region X Y W H       Capture an area in screen points
   prepare --file FILE --out PNG  Read, mark up and export in one call
+  look SOURCE [--find WORDS]   Read a window, region, screen, file or capture
   text PATH|ID                Read the words in a picture
   edit ID add KIND            Mark up or redact a picture
   export ID --out FILE        Write a flattened picture
@@ -66,6 +67,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "history" | "trash" | "restore" => history_command(args, dry),
         "scroll" => scroll_command(args, dry),
         "stitch" => stitch_command(args, dry),
+        "look" => look_command(args, dry),
         "capture" => capture_command(args, dry),
         "prepare" => prepare_command(args, dry),
         "color" if args.len() > 1 && (args[1] == "convert" || args[1] == "pick" || args[1] == "copy") => tools_command(args, dry),

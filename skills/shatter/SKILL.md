@@ -50,3 +50,7 @@ Export writes fresh pixels. Check the result visually before sharing because OCR
 - `history remove ID` moves a capture to the trash. `restore ID` brings it back.
 
 For MCP connect over stdio with `shatter mcp`. Use `shatter_status`, `shatter_describe` with a `topic` such as `capture region`, and `shatter_ask` with a request such as `{"ask":"text.read","id":"latest"}`. MCP file paths are absolute. The [command examples](REFERENCE.md) cover the rest.
+
+## Look without saving a capture
+
+Use `look window --app APP --find 'Save changes'` for just the matching boxes. Replace the window with `region X Y W H`, `screen`, a picture path or a capture ID. Omit `--find` for rows of `[x,y,w,h,text]`, codes, likely private fields and a temporary JPEG. `--max 640` limits the preview side. All positions stay in original pixels. MCP `shatter_ask` accepts `{"ask":"look","path":"/absolute/picture.png","max":640}` and returns the preview inline.

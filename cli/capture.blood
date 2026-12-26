@@ -72,6 +72,13 @@ pub fn capture_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if (kind == "status" || kind == "stop") && args.len() == 2 {
         return ask("{\"ask\":\"capture.$kind\",\"dry\":$dry}")
     }
+    let request = capture_input(args, dry)
+    if !shatter.text(request, "error").is_empty() { return request }
+    ask(request)
+}
+
+priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
+    let kind = args.get(1) ?? ""
     let kinds: Vec<str> = ["screen", "region", "last", "window"]
     if !kinds.contains(kind) { return usage("Choose capture screen, window, region or last.") }
     let request = "{\"ask\":\"capture\",\"kind\":${shatter.quote(kind)},\"dry\":$dry}"
@@ -130,7 +137,7 @@ pub fn capture_command(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put(request, keys[j], "$v")
         }
     }
-    ask(request)
+    request
 }
 
 priv fn publish_capture(reply: str, folder: str, patience: u64) -> str needs { World } {

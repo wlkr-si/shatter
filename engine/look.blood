@@ -1,0 +1,102 @@
+namespace shatter.engine
+
+priv fn look_source(request: str) -> str needs { World } {
+    let kind = shatter.text(request, "kind")
+    let source = std.json.object()
+    if (std.json.Value.parse(request) ?? .Null) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            match key {
+                "ask" | "max" | "find" | "dry" => {}
+                "path" if kind.is_empty() => source.push(key, values[i]),
+                "id" => source.push(key, values[i]),
+                "kind" | "app" | "title" | "window" | "shadow" | "pointer" | "display" | "all" | "rect" | "x" | "y" | "w" | "h" | "from" if !kind.is_empty() => source.push(key, values[i]),
+                _ => return shatter.refuse("usage", "Unexpected source option $key."),
+            }
+        }
+    }
+    let input = source.finish().encode()
+    if kind.is_empty() {
+        if !shatter.field(input, "path").is_null() && !shatter.field(input, "id").is_null() { return shatter.refuse("usage", "Choose one path or capture ID.") }
+        let picture = picture_request(input)
+        if !shatter.text(picture, "error").is_empty() { return picture }
+        let path = shatter.text(picture, "path")
+        let problem = try { check_tool_path(path, true)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+        if !problem.is_empty() { return problem }
+        return picture
+    }
+    let issue = capture_issue(input, kind)
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    if kind == "region" || kind == "last" {
+        let from = shatter.text(input, "from")
+        if !from.is_empty() {
+            let problem = try { check_tool_path(from, true)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+            if !problem.is_empty() { return problem }
+        }
+        return capture_area(input, kind)
+    }
+    input
+}
+
+priv fn look_frame(input: str, path: str) -> str needs { World } {
+    if !shatter.text(input, "kind").is_empty() { return take_picture(input, path) }
+    let id = shatter.text(input, "id")
+    if !id.is_empty() { return capture(id) }
+    input.clone()
+}
+
+priv fn preview_size(request: str) -> u64 {
+    let size = shatter.field(request, "max")
+    if size.is_null() { 640 } else { size.as_u64() ?? 0 }
+}
+
+priv fn look_preview(path: str, size: u64, reply: str) -> str needs { World } {
+    let folder = "${home()}/run/outbox"
+    let now = std.sys.Clock.now()
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        if !entry.name.starts_with("transfer-look-") || !entry.name.ends_with(".jpg") { continue }
+        let stamp = std.num.parse_u64(entry.name[14..entry.name.len() - 4]) ?? now
+        if stamp < now && now - stamp > 600_000_000_000 { std.sys.Fs.remove("$folder/${entry.name}") ?? () }
+    }
+    let out = "$folder/transfer-look-$now.jpg"
+    let result = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(out)},\"max\":$size,\"exclusive\":true}")
+    if !shatter.text(result, "error").is_empty() { return result }
+    shatter.put(reply, "preview", shatter.quote(out))
+}
+
+priv fn look_read(path: str) -> str needs { World } {
+    let raw = shatter.native.call("text.read", "{\"path\":${shatter.quote(path)},\"accurate\":true}")
+    if !shatter.reply_text(raw, "error").is_empty() { return raw }
+    shatter.reading_order(raw)
+}
+
+priv fn look_answer(path: str, frame: str, reading: str, size: u64) -> str needs { World } {
+    let .Ok(page) = try std.json.decode<shatter.Reading>(reading) else { return shatter.refuse("failed", "Could not read the picture.") }
+    let codes = shatter.native.call("codes.read", "{\"path\":${shatter.quote(path)}}")
+    if !shatter.text(codes, "error").is_empty() { return codes }
+    let app = shatter.quote(shatter.text(frame, "app"))
+    let title = shatter.quote(shatter.text(frame, "title"))
+    let rows = shatter.look_rows(page)
+    let sensitive = shatter.look_private(reading)
+    let reply = "{\"app\":$app,\"title\":$title,\"w\":${page.w},\"h\":${page.h},\"rows\":$rows,\"codes\":${shatter.field(codes, "codes").encode()},\"private\":$sensitive}"
+    look_preview(path, size, reply)
+}
+
+pub fn look(request: str) -> str needs { World } {
+    let size = preview_size(request)
+    if size == 0 || size > 2048 { return shatter.refuse("usage", "Give a maximum side from 1 to 2048 pixels.") }
+    let find = shatter.text(request, "find").trim()
+    if find.is_empty() && !shatter.field(request, "find").is_null() { return shatter.refuse("usage", "Give words to find.") }
+    let input = look_source(request)
+    if !shatter.text(input, "error").is_empty() { return input }
+    if shatter.flag(request, "dry") { return r#"{"dry":true,"changed":false}"# }
+    let temp = "${home()}/run/outbox/transfer-frame-${std.sys.Clock.now()}.png"
+    defer { std.sys.Fs.remove(temp) ?? () }
+    let frame = look_frame(input, temp)
+    if !shatter.text(frame, "error").is_empty() { return frame }
+    let path = shatter.field(input, "path").as_str() ?? temp
+    let reading = look_read(path)
+    if !shatter.reply_text(reading, "error").is_empty() { return reading }
+    if !find.is_empty() { return shatter.text_boxes(reading, "{\"text\":${shatter.quote(find)}}") }
+    look_answer(path, frame, reading, size)
+}

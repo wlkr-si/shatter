@@ -59,3 +59,33 @@ To repeat, use `examples/dashboard.png` as approved. Fill x=1110–1160, y=40–
 Roll `examples/chat.png` down by 1 through 20 pixels, naming the files in order. Use the first five again in a separate folder. Send `prepare` with `arrow` and `step` both set to “winter proofs” for the first job and `redact:"private"` for the second. Replace individual `path` and `out` calls with one `paths` array containing the folder and a fresh output `folder`. The originals stay in place. The batch returns counts in place of transcripts. Inspect the pictures before sharing because OCR can miss words.
 
 Separate checks covered both occurrences of “Nora Vale” in each of five pictures. Missing text in the second picture stopped publication with `not-found` and `index:2`. A watch on chart and footer ignored the clock, then reported 2,345 and 624 changed pixels with one chart pixel skipped. A static watch timed out. Changing live window contents and display layouts still need an approved installed-app check.
+
+## First hour with files, 2026-12-26 (#78)
+
+I wrote these jobs down before opening the implementation. The first pass used the no-argument help, skill, describe catalog and replies on f524722. The replay used the same sources on f69d113 in a fresh development home. Both used a generated 720 × 400 inventory table and a silent three-second test pattern. Each invocation counts once, including settings lookup, retries, deliberately bad inputs and the uploader test. Discovery, making the inputs, starting the local server, checking files and cleanup are separate.
+
+| Job | Before | After | Result or wrong turn |
+| --- | ---: | ---: | --- |
+| Import the table | 1 | 1 | Got a capture ID. The quick help now starts with import and explains latest. |
+| Crop and label | 2 | 2 | Cropped to 640 × 360 and added Stock. |
+| Hide SAMPLE and export | 2 | 2 | One solid redaction, 18,586-byte PNG. |
+| Compare versions | 1 | 1 | Side-by-side picture, 66,305 different pixels. |
+| Trim a clip | 1 | 1 | 0.5 to 2 seconds produced 1.5 seconds. |
+| Make a GIF under 1 MB | 1 | 1 | 18 frames, 151,072 bytes. |
+| Read the visible table | 1 | 1 | Plain text paired Orchid with 32 and Violet with 18. SAMPLE was gone. |
+| Find Orchid | 2 | 1 | Zero results immediately after editing, then one. The replay did other jobs before searching. This depends on background indexing. |
+| Tag and tidy | 2 | 2 | Tagged stock and set the title to Inventory. |
+| Default to GIF recording | 2 | 1 | Needed settings list. The catalog now gives the record_format example. |
+| Save and run a workflow | 3 | 2 | Guessed an array and ask text. The old error asked for an object without its shape. The guide now shows steps and text.read with %id. |
+| Import and try a local uploader | 4 | 2 | Import worked but guessing /upload and a top-level url gave HTTP 404. I checked the fixture contract after the blind run. The skill now supplies the complete /multipart example. Both successful uploads returned 200 and matched the PNG byte for byte. |
+| Back up | 1 | 1 | Six files, one flattened capture. |
+| Restore one capture | 2 | 2 | Moved it to Trash and restored the same ID. No whole-library restore. |
+| Undo the mistaken label | 2 | 2 | Added Oops, then undid it. The next export matched the earlier PNG byte for byte. |
+| Recover from --otu | 2 | 2 | Generic export options became a direct suggestion for --out. Exit 2. |
+| Recover from histry list | 2 | 2 | General help became a suggestion for history. Exit 2. |
+| Recover from a missing file | 2 | 2 | Import now asks for an existing picture or video instead of suggesting an ID. Exit 3. |
+| Recover from history show zzz | 2 | 2 | The reply now names history list as well as latest. Exit 2. |
+| Recover from export latest without a path | 2 | 2 | The existing reply already named --out NEW_FILE. Exit 2. |
+| Total | 37 | 32 | Five fewer calls, including one due to timing. |
+
+The five intentional refusals still take one bad call and one corrected call each. Suggestions only use published words from the matching command family. They never run the correction.

@@ -317,23 +317,36 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
         let why = if reason.is_empty() { "The server returned HTTP $status." } else { "HTTP $status: $reason" }
         return shatter.refuse("failed", why)
     }
-    let reported = if spec.url.is_empty() { shatter.text(result, "body").trim() } else { share_template(spec.url, spec, response)? }
+    let warnings: Vec<str> = []
+    let reported = if spec.url.is_empty() { shatter.text(result, "body").trim() }
+        else { share_template(spec.url, spec, response) catch {
+            shatter.SxcuError { .. } => { warnings.push("The upload link expression failed."); "" },
+        } }
     let outputbox = spec.url.starts_with("{outputbox:") || spec.url.starts_with(r"$outputbox:")
-    if reported.is_empty() && !outputbox { return shatter.refuse("failed", "The server did not return an upload link.") }
     let url = if outputbox { "" } else { reported.clone() }
-    let thumbnail = share_template(spec.thumbnail, spec, response)?
+    let thumbnail = share_template(spec.thumbnail, spec, response) catch {
+        shatter.SxcuError { .. } => { warnings.push("The thumbnail link expression failed."); "" },
+    }
+    if url.is_empty() && !outputbox && warnings.is_empty() { warnings.push("The server did not return an upload link.") }
     for link in [url.clone(), thumbnail.clone()] {
         if !link.is_empty() {
             let checked = shatter.native.call("net.public-link", "{\"url\":${shatter.quote(link)}}")
-            if share_problem(checked) { return checked }
+            if share_problem(checked) {
+                warnings.push(shatter.text(checked, "error"))
+                if link == url { url = "" }
+                if link == thumbnail { thumbnail = "" }
+            }
         }
     }
     let private_response = ShareContext {
         input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
         prompt: context.prompt.clone(), reply: result.clone(), response: true, deletion: true, stamp: context.stamp,
     }
-    let deletion = share_template(spec.deletion, spec, private_response)?
-    "{\"status\":$status,\"url\":${shatter.quote(url)},\"thumbnail\":${shatter.quote(thumbnail)},\"deletion\":${shatter.quote(deletion)},\"output\":${shatter.quote(if outputbox { reported.clone() } else { "" })}}"
+    let deletion = share_template(spec.deletion, spec, private_response) catch {
+        shatter.SxcuError { .. } => { warnings.push("The deletion link expression failed."); "" },
+    }
+    "{\"status\":$status,\"url\":${shatter.quote(url)},\"thumbnail\":${shatter.quote(thumbnail)},\"deletion\":${shatter.quote(deletion)},\"warning\":${shatter.quote(std.text.join(warnings, " "))},\"output\":${shatter.quote(if outputbox { reported.clone() } else { "" })}}"
+
 }
 
 priv fn share_render(meta: str, out: str) -> str needs { World } fails { std.sys.IoError } {
@@ -346,6 +359,32 @@ priv fn share_render(meta: str, out: str) -> str needs { World } fails { std.sys
         return shatter.native.call("video.trim", args)
     }
     edit("{\"ask\":\"export\",\"id\":${shatter.quote(id)},\"out\":${shatter.quote(out)},\"format\":\"png\"}")
+}
+
+priv fn receipt_warning(receipt: str, message: str) -> str {
+    let existing = shatter.text(receipt, "warning")
+    let warning = if existing.is_empty() { message.clone() } else { "$existing $message" }
+    shatter.put(receipt, "warning", shatter.quote(warning))
+}
+
+priv fn keep_receipt(path: str, receipt: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write_atomic(path, receipt)?
+        receipt.clone()
+    } catch {
+        std.sys.IoError { .. } => receipt_warning(receipt, "Shatter could not save the upload receipt."),
+    }
+}
+
+priv fn receipt_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
+    let until = std.sys.Clock.now() + 3_000_000_000
+    loop {
+        try { return state_lock()? } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) || std.sys.Clock.now() >= until { fail std.sys.IoError { kind, path } }
+            },
+        }
+    }
 }
 
 priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fails { std.sys.IoError } {
@@ -383,24 +422,23 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the $field."),
     }
     if share_problem(reply) { return reply }
-    let lock = state_lock()?
-    defer { std.sys.Fs.close(move lock) ?? () }
-    let recovered = recover_uploader_journals()?
-    if !recovered.is_empty() { return recovered }
     let receipt_path = "${profile_dir()}/share-$generated.json"
-    let journal = "${profile_dir()}/journal-share-$generated.json"
-    defer { let _ = recover_journal(journal, receipt_path, "") ?? "" }
     let deletion = shatter.text(reply, "deletion")
-    let protected = if deletion.is_empty() { "" } else {
-        let sealed = shatter.native.call("secret.link", "{\"url\":${shatter.quote(deletion)},\"journal\":${shatter.quote(journal)}}")
-        if share_problem(sealed) { return sealed }
-        shatter.text(sealed, "link")
-    }
-    let receipt = shatter.put(reply, "deletion", shatter.quote(protected))
+    let receipt = shatter.put(reply, "deletion", shatter.quote(""))
     let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
     let receipt = shatter.put(shatter.put(receipt, "transfer", shatter.quote(transfer)), "changed", "true")
-    std.sys.Fs.write_atomic(receipt_path, receipt)?
-    receipt
+    if deletion.is_empty() { return keep_receipt(receipt_path, receipt) }
+    let initial = receipt_warning(receipt, "The deletion link has not been saved.")
+    let _ = keep_receipt(receipt_path, initial)
+    let lock = receipt_lock() catch {
+        std.sys.IoError { .. } => return keep_receipt(receipt_path, receipt_warning(receipt, "The library was busy. The deletion link could not be saved.")),
+    }
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let journal = "${profile_dir()}/journal-share-$generated.json"
+    defer { let _ = recover_journal(journal, receipt_path, "") ?? "" }
+    let sealed = shatter.native.call("secret.link", "{\"url\":${shatter.quote(deletion)},\"journal\":${shatter.quote(journal)}}")
+    if share_problem(sealed) { return keep_receipt(receipt_path, receipt_warning(receipt, shatter.text(sealed, "error"))) }
+    keep_receipt(receipt_path, shatter.put(receipt, "deletion", shatter.quote(shatter.text(sealed, "link"))))
 }
 
 priv fn share_history(request: str) -> str needs { World } fails { std.sys.IoError } {

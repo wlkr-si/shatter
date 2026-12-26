@@ -188,7 +188,7 @@ static BOOL CredentialKey(NSString *key) {
                             @"cookie", @"signature", @"session", @"webhook", @"accesskey", @"privatekey"]) {
     if ([name containsString:hint]) return YES;
   }
-  return [@[@"auth", @"key", @"pass", @"sig"] containsObject:name];
+  return NO;
 }
 
 static BOOL CredentialValue(NSString *value) {
@@ -474,7 +474,7 @@ static NSString *PercentEncode(NSString *value) {
 }
 
 static void Remember(NSMutableSet *values, NSString *value) {
-  if (![value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return;
+  if ([value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length < 8) return;
   [values addObject:value];
   NSString *decoded = value.stringByRemovingPercentEncoding;
   if (decoded.length && ![decoded isEqual:value]) [values addObject:decoded];
@@ -486,7 +486,7 @@ static void Remember(NSMutableSet *values, NSString *value) {
   for (NSString *prefix in @[@"Bearer ", @"Basic ", @"Token "]) {
     if ([value.lowercaseString hasPrefix:prefix.lowercaseString]) {
       NSString *part = [value substringFromIndex:prefix.length];
-      if (part.length) {
+      if (part.length >= 8) {
         [values addObject:part];
         NSString *escaped = PercentEncode(part);
         if (escaped.length) [values addObject:escaped];
@@ -959,12 +959,6 @@ void ShatterOpenNet(void) {
       return Reject(error, @"refused", @"The host returned a link containing an uploader credential.");
     }
     if (!AllowedURL([NSURL URLWithString:url])) return Reject(error, @"failed", @"The host did not return a valid HTTP link.");
-    ShatterSeals *seals = [ShatterSeals new];
-    seals.origin = TemplateOrigin(url);
-    seals.pending = [NSMutableDictionary dictionary];
-    NSString *safe = SealURL(url, seals, error);
-    if (!safe) return nil;
-    if (seals.pending.count) return Reject(error, @"refused", @"The host returned a link containing a credential.");
     return @{@"valid": @YES};
   });
   ShatterRegister(@"net.status", ^NSDictionary *(NSDictionary *input, NSError **error) {

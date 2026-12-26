@@ -88,6 +88,16 @@ class Host(BaseHTTPRequestHandler):
             elif target.path == "/remove/multipart" and self.command in {"GET", "DELETE"}:
                 assert parse_qs(target.query)["token"] == ["loopback-deletion-fixture"]
                 self.send(204)
+            elif target.path == "/object" and self.command == "POST":
+                message = BytesParser(policy=policy.default).parsebytes(
+                    b"Content-Type: " + content_type.encode() + b"\r\n\r\n" + body
+                )
+                parts = {part.get_param("name", header="content-disposition"): part for part in message.iter_parts()}
+                assert parts["file"].get_payload(decode=True).startswith(b"\x89PNG")
+                assert parts["key"].get_payload(decode=True) == b"uploads/sample.png"
+                self.send(200, json.dumps({
+                    "url": f"{base}/uploads/2b5f775c02dc4b628d4a5d904e35f29e.png?X-Amz-Signature=stream-test",
+                }), "application/json")
             elif target.path == "/ordinary" and self.command == "POST":
                 assert parse_qs(body.decode()) == {"public": ["1"], "format": ["json"], "type": ["file"]}
                 self.send(200, json.dumps({"json": {"file": f"{base}/files/1.json"}}), "application/json")

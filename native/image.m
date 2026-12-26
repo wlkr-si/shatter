@@ -869,6 +869,10 @@ static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
   if (input[@"dry"] && CFGetTypeID((__bridge CFTypeRef)input[@"dry"]) != CFBooleanGetTypeID()) {
     return ShatterFail(error, @"usage", @"Set dry to true or false.");
   }
+  BOOL directory = NO;
+  if (![NSFileManager.defaultManager fileExistsAtPath:out.stringByDeletingLastPathComponent isDirectory:&directory] || !directory) {
+    return ShatterFail(error, @"not-found", @"Choose an existing output folder.");
+  }
   NSData *inputData = MetadataSource(InputPath(input), error);
   if (!inputData) return nil;
   CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)inputData, NULL);

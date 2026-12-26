@@ -107,10 +107,8 @@ priv fn recognize_text(request: str) -> str needs { World } {
 }
 
 pub fn png_destination(out: str) -> str needs { std.sys.Fs } {
-    if !out.starts_with("/") || !std.text.lower(out).ends_with(".png") { return shatter.refuse("usage", "Give a new PNG output path.") }
     if shatter.guarded_path(out) { return shatter.refuse("refused", "Pass this output through the Shatter command.") }
-    if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output path.") }
-    ""
+    report_problem(out, ".png")
 }
 
 pub fn codes(request: str) -> str needs { World } {

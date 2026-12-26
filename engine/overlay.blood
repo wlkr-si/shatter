@@ -49,13 +49,17 @@ priv struct PickGroup {
     out: str
 }
 
+priv fn clear_pick_files(groups: Vec<PickGroup>) needs { std.sys.Fs } {
+    for group in groups { std.sys.Fs.remove(group.out) ?? () }
+}
+
 priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> str needs { World } {
     let s = state.selection
     let bounds = s.extent()
     let areas = s.areas.clone()
     if s.fixed || areas.is_empty() { areas.push(s.area()) }
     let groups: Vec<PickGroup> = []
-    let root = "${home()}/run/pick-${state.session}"
+    let root = "${home()}/run/outbox/transfer-pick-${state.session}"
     if s.combine == "separate" && areas.len() > 1 {
         for i in 0..areas.len() {
             groups.push(PickGroup { rect: areas[i].rect, areas: [areas[i].clone()], out: "$root-$i.png" })
@@ -63,6 +67,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
     } else {
         groups.push(PickGroup { rect: bounds, areas, out: "$root.png" })
     }
+    defer { clear_pick_files(groups) }
     let result = shatter.native.call("overlay.act", shatter.put(token, "groups", std.json.encode(groups)))
     if !shatter.flag(result, "confirmed") { return result }
     std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", std.json.encode(bounds)) ?? ()
@@ -96,7 +101,7 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str) -> st
         return answer(shatter.put(rect, "ask", "\"scroll.start\""))
     }
     if state.purpose != "text" { return finish_areas(state, token, exit, request) }
-    let file = "${home()}/run/pick-${state.session}.png"
+    let file = "${home()}/run/outbox/transfer-pick-${state.session}.png"
     let result = shatter.native.call("overlay.act", shatter.put(token, "confirm", shatter.quote(file)))
     if !shatter.flag(result, "confirmed") { return result }
     defer { std.sys.Fs.remove(file) ?? () }
@@ -117,12 +122,12 @@ priv fn keep_pick(file: str, box: shatter.PickBox, scale: i64, marks: str, front
     let rect = std.json.encode(box)
     let meta = shatter.put(rect, "scale", "$scale")
     let receipt = ingest(file, shatter.put(shatter.put(meta, "source", "\"overlay\""), "name", "\"Selection.png\""))
-    if !shatter.text(receipt, "error").is_empty() { return shatter.put(receipt, "path", shatter.quote(file)) }
-    std.sys.Fs.remove(file) ?? ()
+    if !shatter.text(receipt, "error").is_empty() { return receipt }
     let id = shatter.text(receipt, "id")
     if marks != "[]" {
         let applied = edit("{\"ask\":\"edit.apply\",\"id\":${shatter.quote(id)},\"if_revision\":0,\"edit\":{\"marks\":$marks}}")
         if !shatter.text(applied, "error").is_empty() { return pick_failure(applied, id) }
+        receipt = visible_record("${home()}/captures", receipt)
         receipt = shatter.put(receipt, "edit", std.json.encode(shatter.field(applied, "edit")))
         receipt = shatter.put(receipt, "render", shatter.quote(shatter.text(applied, "path")))
     }

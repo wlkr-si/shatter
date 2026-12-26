@@ -46,7 +46,9 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
         }
         "show" | "remove" | "restore" => {
-            if args.len() != at + 1 { return usage("Give $act a capture ID or latest.") }
+            if act == "show" && args.len() == at + 2 && args[at+1] == "--original" {
+                request = shatter.put(request, "original", "true")
+            } else if args.len() != at + 1 { return usage("Give $act a capture ID or latest.") }
             request = shatter.put(request, "id", shatter.quote(args[at]))
         }
         "tag" => {

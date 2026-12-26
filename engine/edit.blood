@@ -10,7 +10,9 @@ priv fn optional_document(path: str) -> str needs { std.sys.Fs } fails { std.sys
 priv fn edit_snapshot(path: str, stack: str, history: bool) -> (str, str) needs { World } fails { std.sys.IoError } {
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
-    (optional_document(path)?, if history { optional_document(stack)? } else { "" })
+    let saved = optional_document(path)?
+    if saved.is_empty() && std.sys.Fs.exists(stack)? { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+    (saved, if history { optional_document(stack)? } else { "" })
 }
 
 priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool) -> str needs { World } {
@@ -87,7 +89,7 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     } else if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
     if shatter.flag(request, "dry") { return "{\"dry\":true,\"changed\":false,\"path\":${shatter.quote(out)}}" }
     let committed = !external && format == "png" && shatter.field(request, "edit").is_null()
-    let stage = if committed { "${home()}/run/render-${std.sys.Clock.now()}.png" } else { out.clone() }
+    let stage = if committed { "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.png" } else { out.clone() }
     defer { if committed { std.sys.Fs.remove(stage) ?? () } }
     let result = edit_render(item.original, doc, stage, format, quality, external)
     if !shatter.text(result, "error").is_empty() { return result }
@@ -172,7 +174,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         history.revision += 1
         let records = std.json.encode(history)
         if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused", "Use a smaller edit document.") }
-        let stage = "${home()}/run/render-${std.sys.Clock.now()}.png"
+        let stage = "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.png"
         defer { std.sys.Fs.remove(stage) ?? () }
         let thumb = "$stage.jpg"
         defer { std.sys.Fs.remove(thumb) ?? () }
@@ -186,9 +188,9 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
             return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
         }
         std.sys.Fs.write_atomic(stack, records)?
-        errdefer { std.sys.Fs.write_atomic(stack, old_stack) ?? () }
+        errdefer { if old_stack.is_empty() { std.sys.Fs.remove(stack) ?? () } else { std.sys.Fs.write_atomic(stack, old_stack) ?? () } }
         std.sys.Fs.write_atomic(path, after)?
-        errdefer { std.sys.Fs.write_atomic(path, saved) ?? () }
+        errdefer { if saved.is_empty() { std.sys.Fs.remove(path) ?? () } else { std.sys.Fs.write_atomic(path, saved) ?? () } }
         std.sys.Fs.rename(stage, "$dir/render.png")?
         errdefer { std.sys.Fs.remove("$dir/render.png") ?? () }
         std.sys.Fs.rename(thumb, "$dir/thumb.jpg")?

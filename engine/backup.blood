@@ -73,15 +73,17 @@ priv fn system_share(request: str) -> str needs { World } fails { std.sys.IoErro
     let id = shatter.text(item, "id")
     let video = shatter.text(item, "kind") == "video"
     let ext = if video { "mp4" } else { "png" }
-    let original = shatter.text(item, "original")
     let folder = "${home()}/run/system-share"
     let out = "$folder/$id-${std.sys.Clock.now()}.$ext"
     let front = shatter.flag(request, "front")
     let dry = shatter.flag(request, "dry")
     let share = "{\"path\":${shatter.quote(out)},\"front\":${front && !dry}}"
-    if dry || !front {
-        let shown = shatter.native.call("system.share", shatter.put(share, "path", shatter.quote(original)))
-        return shatter.put(shatter.put(shown, "id", shatter.quote(id)), "dry", "$dry")
+    if dry { return outgoing(id, r#"{"dry":true}"#) }
+    if !front {
+        let file = outgoing(id, "{}")
+        if system_problem(file) { return file }
+        let shown = shatter.native.call("system.share", shatter.put(share, "path", shatter.field(file, "path").encode()))
+        return shatter.put(shatter.put(shown, "id", shatter.quote(id)), "dry", "false")
     }
     library_dir(folder)?
     let before = std.sys.Clock.wall().ns - 86_400_000_000_000

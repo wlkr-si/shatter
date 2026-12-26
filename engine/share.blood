@@ -417,7 +417,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     if dry {
         return "{\"uploader\":${shatter.quote(id)},\"transfer\":${shatter.quote(transfer)},\"changed\":false,\"dry\":true}"
     }
-    let out = "${home()}/run/share-$generated.$ext"
+    let out = "${home()}/run/outbox/transfer-share-$generated.$ext"
     defer { if stored { std.sys.Fs.remove(out) ?? () } }
     if stored {
         let made = outgoing(capture_id, shatter.put("{}", "out", shatter.quote(out)))

@@ -10,7 +10,7 @@ priv fn outgoing_movie(meta: str, options: str) -> str needs { World } fails { s
     let out = shatter.text(options, "out")
     let cached = out.is_empty()
     if cached { out = "$dir/render.mp4" }
-    let stage = if cached { "${home()}/run/render-${std.sys.Clock.now()}.mp4" } else { out.clone() }
+    let stage = if cached { "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.mp4" } else { out.clone() }
     defer { if cached && !dry { std.sys.Fs.remove(stage) ?? () } }
     let path = shatter.quote(shatter.text(meta, "original"))
     let made = video("{\"ask\":\"video.trim\",\"path\":$path,\"out\":${shatter.quote(stage)},\"dry\":$dry}")
@@ -54,4 +54,25 @@ pub fn picture_request(request: str) -> str needs { World } {
     if shatter.video_path(source) { return shatter.refuse("usage", "Choose a picture or export a video frame.") }
     let input = shatter.put(shatter.put(request, "path", shatter.quote(source)), "id", shatter.field(file, "id").encode())
     shatter.put(input, "edited", shatter.field(file, "edited").encode())
+}
+
+priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
+    let id = shatter.text(meta, "id")
+    let dir = "$folder/$id"
+    if !shatter.capture_id(id) || !(std.sys.Fs.exists("$dir/edit.json") ?? true) { return meta.clone() }
+    let result = std.json.object()
+    if (std.json.Value.parse(meta) ?? .Null) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            match key {
+                "title" | "app" | "bundle" | "original" | "saved" | "shared" => result.push(key, .Str { value: "" }),
+                "name" => result.push(key, .Str { value: "Shatter-$id" }),
+                "thumb" => result.push(key, .Str { value: if shatter.text(meta, "kind") == "video" { "" } else { "$dir/render.png" } }),
+                "edited" => {}
+                _ => result.push(key, values[i]),
+            }
+        }
+    }
+    result.push("edited", .Bool { value: true })
+    result.finish().encode()
 }

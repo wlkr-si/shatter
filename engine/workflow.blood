@@ -57,7 +57,7 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     if staged && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
     if std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "Choose a new output path or pattern.") }
     if !dry { std.sys.Fs.make_dir_all(folder)? }
-    let output = if staged { "${home()}/run/workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
+    let output = if staged { "${home()}/run/outbox/transfer-workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
     defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }
     let target = "\"out\":${shatter.quote(output)},\"dry\":$dry"
     let quality = std.json.encode((shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0)
@@ -102,7 +102,7 @@ priv fn workflow_file(meta: str) -> str needs { World } {
 
 priv fn run_program(step: str, meta: str) -> str needs { World } {
     let movie = shatter.text(meta, "kind") == "video"
-    let path = "${home()}/run/action-${std.sys.Clock.now()}.${if movie { "mp4" } else { "png" }}"
+    let path = "${home()}/run/outbox/transfer-action-${std.sys.Clock.now()}.${if movie { "mp4" } else { "png" }}"
     let out = shatter.quote(path)
     let result = outgoing(shatter.text(meta, "id"), "{\"out\":$out}")
     if !shatter.text(result, "error").is_empty() { return result }
@@ -301,6 +301,7 @@ priv fn after_ingest(name: str, doc: str, initial: str) -> str needs { World } {
     let results: Vec<str> = []
     let url = ""
     let changed = shatter.flag(initial, "changed")
+    let saved_here = ""
     let start = std.time.Timer.start()
     for step in shatter.workflow_steps(doc) {
         let item = std.json.encode(step)
@@ -320,13 +321,26 @@ priv fn after_ingest(name: str, doc: str, initial: str) -> str needs { World } {
             return shatter.put(shatter.put(failure, "changed", "${changed || shatter.flag(reply, "changed")}"), "results", "[${std.text.join(results, ",")}]")
         }
         if op == "share" { url = shatter.text(reply, "url") }
-        if op == "save" { meta = shatter.put(meta, "saved", shatter.quote(shatter.text(reply, "path"))) }
+        if op == "save" {
+            saved_here = shatter.text(reply, "path")
+            meta = shatter.put(meta, "saved", shatter.quote(saved_here))
+        }
+        if (op == "edit" || op.starts_with("edit.") || op == "effect.add") && shatter.flag(reply, "changed") {
+            saved_here = ""
+            for previous in mut results {
+                if shatter.flag(previous, "skipped") { continue }
+                let verb = shatter.field(previous, "ask").encode()
+                previous = "{\"ask\":$verb,\"changed\":${shatter.flag(previous, "changed")},\"superseded\":true}"
+            }
+        }
         if op == "history.tag" { meta = capture(id) }
         changed = changed || shatter.flag(reply, "changed")
         results.push(shatter.put(reply, "ask", shatter.quote(op)))
     }
     let final = shatter.put(shatter.put(initial, "workflow_name", shatter.quote(name)), "changed", "$changed")
-    shatter.put(shatter.put(final, "saved", shatter.quote(shatter.text(meta, "saved"))), "results", "[${std.text.join(results, ",")}]")
+    final = visible_record("${home()}/captures", final)
+    if !saved_here.is_empty() { final = shatter.put(final, "saved", shatter.quote(saved_here)) }
+    shatter.put(final, "results", "[${std.text.join(results, ",")}]")
 }
 
 priv fn workflow_source(request: str, doc: str) -> str needs { World } {

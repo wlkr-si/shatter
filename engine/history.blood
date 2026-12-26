@@ -52,7 +52,7 @@ priv fn scan(folder: str, ids: Vec<str>, start: u64, end: u64, query: str, limit
             let words = read_json("$folder/$id/text.json") ?? ""
             if words.is_empty() || !std.text.lower(shatter.text(words, "text")).contains(query) { continue }
         }
-        page.items.push(std.json.decode<std.json.Value>(meta) ?? .Null)
+        page.items.push(std.json.decode<std.json.Value>(visible_record(folder, meta)) ?? .Null)
         if page.items.len() == limit { break }
     }
     page
@@ -144,7 +144,10 @@ priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoEr
     if !shatter.capture_id(id) { return shatter.refuse("usage", "Use a capture ID or latest.") }
     let dry = shatter.flag(request, "dry")
     match name {
-        "history.show" => capture_record(folder, id)?,
+        "history.show" => {
+            let record = capture_record(folder, id)?
+            if shatter.flag(request, "original") { record } else { visible_record(folder, record) }
+        }
         "history.tag" => tag_capture(folder, id, request)?,
         "history.remove" => move_capture(captures, trash, id, dry)?,
         "restore" => move_capture(trash, captures, id, dry)?,

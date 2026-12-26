@@ -265,7 +265,7 @@ priv fn capture_frame(input: str, previous: str) -> str needs { World } {
     let kind = shatter.text(input, "kind")
     let from = shatter.text(input, "from")
     let is_area = kind == "region"
-    let path = "${home()}/run/still-${std.sys.Clock.now()}.png"
+    let path = "${home()}/run/outbox/transfer-still-${std.sys.Clock.now()}.png"
     let frame = take_picture(input, path)
     if !shatter.text(frame, "error").is_empty() { return frame }
     defer { std.sys.Fs.remove(path) ?? () }

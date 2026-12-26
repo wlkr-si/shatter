@@ -53,7 +53,7 @@ pub fn commands() -> Vec<Command> {
         entry("export ID --out PATH [--format png|jpeg|tiff|heic|bgra] [--quality NUMBER]", "export", "Write a flattened picture without original metadata", true),
         entry("history list [--limit N]", "history.list", "List captures newest first", false),
         entry("history search QUERY [--limit N]", "history.search", "Find captures by name, source, tag, ID, title or indexed text", false),
-        entry("history show ID", "history.show", "Read one capture record", false),
+        entry("history show ID [--original]", "history.show", "Read the capture record. Request --original for private source metadata", false),
         entry("history tag ID TAG [--remove]", "history.tag", "Add or remove a tag", true),
         entry("history remove ID", "history.remove", "Move a capture to the trash", true),
         entry("trash [--limit N]", "trash", "List recoverable captures", false),

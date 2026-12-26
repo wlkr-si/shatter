@@ -38,7 +38,9 @@ static CGImageRef Pixels(NSString *path, ShatterError error) {
     NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
                               (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
                               (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(MAX(w,h))};
-    image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+    NSInteger orientation = [info[(__bridge NSString *)kCGImagePropertyOrientation] integerValue];
+    image = orientation <= 1 ? CGImageSourceCreateImageAtIndex(source, 0, NULL)
+                             : CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
     if (!image) *error = ShatterRefusal(@"failed", @"ImageIO could not decode this picture.");
   }
   CFRelease(source);
@@ -83,8 +85,38 @@ static NSDictionary *SaveCanvas(CGContextRef c, NSString *out, ShatterError erro
   return result;
 }
 
+static NSDictionary *Sprite(NSDictionary *input, size_t w, size_t h, ShatterError error) {
+  if (!w || !h || w > 67108864 / h) return ShatterFail(error, @"refused", @"Choose a sprite sheet up to 64 megapixels.");
+  NSMutableData *data = [NSMutableData dataWithLength:w * h * 4];
+  uint8_t *pixels = data.mutableBytes;
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  for (NSDictionary *item in input[@"tiles"]) @autoreleasepool {
+    CGImageRef image = Pixels(item[@"path"], error);
+    if (!image) { CGColorSpaceRelease(space); return nil; }
+    size_t x = [item[@"x"] unsignedIntegerValue], y = [item[@"y"] unsignedIntegerValue];
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    BOOL fits = x < w && y < h && width <= w - x && height <= h - y &&
+      width == [item[@"w"] unsignedIntegerValue] && height == [item[@"h"] unsignedIntegerValue];
+    BOOL ready = fits && ShatterRGBA(image, space, pixels + 4 * (y * w + x), w * 4);
+    CGImageRelease(image);
+    if (!ready) {
+      CGColorSpaceRelease(space);
+      return ShatterFail(error, fits ? @"failed" : @"conflict", fits ? @"Could not decode a sprite frame." : @"A frame changed size.");
+    }
+  }
+  CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+  CGImageRef sheet = CGImageCreate(w, h, 8, 32, w * 4, space, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaLast,
+                                   provider, NULL, false, kCGRenderingIntentDefault);
+  CGDataProviderRelease(provider);
+  CGColorSpaceRelease(space);
+  BOOL ok = WritePNG(sheet, input[@"out"], error);
+  CGImageRelease(sheet);
+  return ok ? @{@"changed":@YES} : nil;
+}
+
 static NSDictionary *Combine(NSDictionary *input, ShatterError error) {
   size_t w = [input[@"w"] unsignedIntegerValue], h = [input[@"h"] unsignedIntegerValue];
+  if ([input[@"sprite"] boolValue]) return Sprite(input, w, h, error);
   CGContextRef c = Canvas(w, h, error);
   if (!c) return nil;
   NSString *fill = input[@"fill"];

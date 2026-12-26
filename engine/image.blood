@@ -146,7 +146,7 @@ priv fn make_sprite(request: str, out: str, disconnected: || -> bool) -> str nee
     let stage = std.path.join(std.path.parent(out) ?? "/", ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
     std.sys.Fs.create_dir_mode(stage, 448)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
-    let plan = "{\"out\":${shatter.quote("$stage/sheet.png")},\"w\":$width,\"h\":$height,\"tiles\":[${std.text.join(tiles, ",")}]}"
+    let plan = "{\"sprite\":true,\"out\":${shatter.quote("$stage/sheet.png")},\"w\":$width,\"h\":$height,\"tiles\":[${std.text.join(tiles, ",")}]}"
     let made = shatter.native.call("image.combine", plan)
     if !shatter.text(made, "error").is_empty() { return made }
     std.sys.Fs.write_atomic("$stage/map.json", map)?

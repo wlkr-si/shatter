@@ -1,4 +1,5 @@
 #import "image.h"
+#import <Accelerate/Accelerate.h>
 #import <CommonCrypto/CommonDigest.h>
 #import "src/webp/encode.h"
 #import "src/webp/mux.h"
@@ -193,26 +194,20 @@ static CGImageRef Normalize(CGImageRef image, size_t w, size_t h, BOOL opaque, B
   return pixels;
 }
 
+BOOL ShatterRGBA(CGImageRef image, CGColorSpaceRef space, void *pixels, size_t stride) {
+  vImage_CGImageFormat format = {.bitsPerComponent = 8, .bitsPerPixel = 32, .colorSpace = space,
+    .bitmapInfo = kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaLast};
+  vImage_Buffer buffer = {pixels, CGImageGetHeight(image), CGImageGetWidth(image), stride};
+  return vImageBuffer_InitWithCGImage(&buffer, &format, NULL, image, kvImageNoAllocate) == kvImageNoError;
+}
+
 static BOOL ImportWebP(CGImageRef image, WebPPicture *picture) {
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   NSMutableData *data = [NSMutableData dataWithLength:w * h * 4];
-  CGColorSpaceRef space = CGImageGetColorSpace(image);
-  CGContextRef canvas = CGBitmapContextCreate(data.mutableBytes, w, h, 8, w * 4, space,
-      kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
-  if (!canvas) return NO;
-  CGContextSetBlendMode(canvas, kCGBlendModeCopy);
-  CGContextDrawImage(canvas, CGRectMake(0, 0, w, h), image);
-  CGContextRelease(canvas);
-  uint8_t *rgba = data.mutableBytes;
-  for (size_t i = 0; i < w * h * 4; i += 4) {
-    unsigned alpha = rgba[i + 3];
-    if (alpha && alpha < 255) {
-      for (size_t c = 0; c < 3; c++) rgba[i + c] = MIN(255, (rgba[i + c] * 255 + alpha / 2) / alpha);
-    }
-  }
+  if (!ShatterRGBA(image, CGImageGetColorSpace(image), data.mutableBytes, w * 4)) return NO;
   picture->width = (int)w;
   picture->height = (int)h;
-  return WebPPictureImportRGBA(picture, rgba, (int)(w * 4));
+  return WebPPictureImportRGBA(picture, data.bytes, (int)(w * 4));
 }
 
 static NSData *WebPStill(CGImageRef image, double quality, BOOL lossless, BOOL keep, ShatterError error) {
@@ -222,6 +217,7 @@ static NSData *WebPStill(CGImageRef image, double quality, BOOL lossless, BOOL k
     return ShatterFail(error, @"failed", @"Could not initialize the WebP encoder.");
   }
   config.lossless = lossless;
+  config.exact = lossless;
   config.quality = lossless ? 75 : quality * 100;
   config.use_sharp_yuv = 1;
   picture.use_argb = 1;
@@ -316,13 +312,9 @@ NSData *ShatterIndexedPixels(CGImageRef image, unsigned limit, BOOL dither,
   if (count > 67108864) return ShatterFail(error, @"refused", @"Choose a palette picture up to 64 megapixels.");
   NSMutableData *pixels = [NSMutableData dataWithLength:count * 4];
   CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef ctx = CGBitmapContextCreate(pixels.mutableBytes, w, h, 8, w * 4, space,
-      kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+  BOOL ready = ShatterRGBA(image, space, pixels.mutableBytes, w * 4);
   CGColorSpaceRelease(space);
-  if (!ctx) return ShatterFail(error, @"failed", @"Could not prepare the palette picture.");
-  CGContextSetBlendMode(ctx, kCGBlendModeCopy);
-  CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
-  CGContextRelease(ctx);
+  if (!ready) return ShatterFail(error, @"failed", @"Could not prepare the palette picture.");
   uint8_t (*rgba)[4] = pixels.mutableBytes;
   NSMutableData *indexes = [NSMutableData dataWithLength:count];
   uint8_t *indices = indexes.mutableBytes;
@@ -333,9 +325,6 @@ NSData *ShatterIndexedPixels(CGImageRef image, unsigned limit, BOOL dither,
   BOOL exact = YES;
   for (size_t i = 0; i < count; i++) {
     uint8_t *pixel = rgba[i];
-    unsigned alpha = pixel[3];
-    if (alpha && alpha < 255)
-      for (unsigned c = 0; c < 3; c++) pixel[c] = MIN(255, (pixel[c] * 255 + alpha / 2) / alpha);
     if (!exact) continue;
     uint32_t key;
     memcpy(&key, pixel, sizeof key);
@@ -656,6 +645,12 @@ static NSData *AtSize(CGImageRef image, size_t side, NSDictionary *options, doub
   double scale = MIN(1.0, side / (double)MAX(w, h));
   BOOL keep = [options[@"keep"] boolValue];
   NSString *format = options[@"format"];
+  CGColorSpaceRef space = CGImageGetColorSpace(image);
+  BOOL rgb = space && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB;
+  if (scale == 1 && rgb && CGImageGetBitsPerComponent(image) == 8 &&
+      (keep || [(__bridge NSString *)CGColorSpaceGetName(space) isEqual:(__bridge NSString *)kCGColorSpaceSRGB]) &&
+      ([format isEqual:@"png"] || [format isEqual:@"tiff"] || [options[@"lossless"] boolValue]))
+    return EncodePicture(image, options, quality, error);
   CGImageRef pixels = Normalize(image, MAX(1, lround(w * scale)), MAX(1, lround(h * scale)),
                                 [@[@"jpeg", @"bmp"] containsObject:format], keep, error);
   if (!pixels) return nil;

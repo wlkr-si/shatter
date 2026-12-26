@@ -22,19 +22,12 @@ impl Window {
         }
         match action {
             "open" => {
-                if let Some(&i) = l.visible.iter().find(|&&i| l.items[i].id() == ids[0]) {
+                if let Some(i) = l.index(&ids[0]) {
                     tx.focus_when_shown("tab-editor", true);
                     self.open_capture(i)
                 }
             }
-            "preview" => {
-                if l.large {
-                    l.close_preview(tx)
-                } else {
-                    l.large = true;
-                    tx.focus_when_shown("close-preview", true);
-                }
-            }
+            "preview" => l.toggle_preview(tx),
             "copy" => {
                 let count = ids.len();
                 let pending = Arc::new(());
@@ -339,12 +332,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             if pos.is_none() {
                 l.pick(l.visible[0], false, false)
             }
-            if l.large {
-                l.close_preview(tx)
-            } else {
-                l.large = true;
-                tx.focus_when_shown("close-preview", true);
-            }
+            l.toggle_preview(tx)
         }
         Key::Command('a') => l.picks = l.visible.iter().map(|&i| l.items[i].id().into()).collect(),
         Key::Command('c') if !l.picks.is_empty() => s.library_action("copy", tx),

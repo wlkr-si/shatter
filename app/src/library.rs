@@ -65,6 +65,10 @@ fn has_edit(dir: &Path) -> bool {
     })
 }
 
+fn directory_inode(dir: &Path) -> Option<u64> {
+    Some(dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?.ino())
+}
+
 fn preview_stamp(path: &Path) -> Option<(u64, i64, i64)> {
     let info = path.symlink_metadata().ok()?;
     info.is_file().then_some((info.ino(), info.ctime(), info.ctime_nsec()))
@@ -80,8 +84,7 @@ impl Item {
     fn load(root: &Path, meta: Value) -> Option<Self> {
         let id: Arc<str> = field(&meta, "id").into();
         let dir = root.join(id.as_ref());
-        let info = dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?;
-        let directory = Some(info.ino());
+        let directory = Some(directory_inode(&dir)?);
         let render = dir.join("render.png");
         let edited = meta["edited"] == true;
         if edited != has_edit(&dir) {
@@ -91,27 +94,21 @@ impl Item {
             let _ = ask(json!({"ask":"render","id":meta["id"]}));
         }
         let path = if edited { render } else { dir.join("thumb.jpg") };
-        let duration = if meta["kind"] == "video" {
-            let path = field(&meta, "original");
-            if edited {
-                ask(json!({"ask":"video.edit","id":meta["id"],"action":"show"}))
-                    .ok()
-                    .and_then(|v| v["plan"]["duration"].as_f64())
-                    .map(|seconds| {
-                        let n = seconds.round() as u64;
-                        format!("▶ {}:{:02}", n / 60, n % 60)
-                    })
-                    .unwrap_or_else(|| "Unavailable".into())
-            } else if !Path::new(path).is_file() {
-                "Missing video".into()
-            } else if let Some(seconds) = ask(json!({"ask":"video.info","path":path})).ok().and_then(|v| v["duration"].as_f64()) {
-                let seconds = seconds.round() as u64;
-                format!("▶ {}:{:02}", seconds / 60, seconds % 60)
-            } else {
-                "Video".into()
-            }
-        } else {
+        let duration = if meta["kind"] != "video" {
             String::new()
+        } else if !edited && !Path::new(field(&meta, "original")).is_file() {
+            "Missing video".into()
+        } else {
+            let seconds = if edited {
+                ask(json!({"ask":"video.edit","id":meta["id"],"action":"show"})).ok().and_then(|v| v["plan"]["duration"].as_f64())
+            } else {
+                ask(json!({"ask":"video.info","path":field(&meta, "original")})).ok().and_then(|v| v["duration"].as_f64())
+            };
+            match seconds.map(|n| n.round() as u64) {
+                Some(n) => format!("▶ {}:{:02}", n / 60, n % 60),
+                None if edited => "Unavailable".into(),
+                None => "Video".into(),
+            }
         };
         let modified = preview_stamp(&path);
         let animated = OnceCell::new();
@@ -307,6 +304,14 @@ impl Library {
             tx.focus_when_shown(format!("details-{}", self.items[self.visible[pos]].id()), tx.by_keys());
         }
     }
+    fn toggle_preview(&mut self, tx: &mut Tx) {
+        if self.large {
+            self.close_preview(tx)
+        } else {
+            self.large = true;
+            tx.focus_when_shown("close-preview", true);
+        }
+    }
     fn close_preview(&mut self, tx: &mut Tx) {
         self.end_preview();
         self.restore_scroll(tx);
@@ -356,26 +361,28 @@ impl Library {
         let loaded = |img: &Image| img.is_ready() || img.error().is_some();
         self.images.borrow().iter().all(|(_, _, image)| loaded(image)) && self.preview.borrow().as_ref().is_none_or(|p| loaded(&p.full))
     }
+    fn evict(&self, cache: &ImageCache, stale: impl Fn(&Path) -> bool, stale_preview: impl Fn(&Path) -> bool) {
+        self.images.borrow_mut().retain(|(path, _, image)| {
+            let keep = !stale(path);
+            if !keep {
+                cache.evict(image.id());
+            }
+            keep
+        });
+        if let Some(p) = self.preview.borrow_mut().take_if(|p| stale_preview(&p.path)) {
+            cache.evict(p.full.id());
+        }
+    }
     pub fn refresh_render(&mut self, cache: &ImageCache, meta: Value) {
         let Some(i) = self.items.iter().position(|it| it.meta["id"] == meta["id"]) else { return };
-        let item = &mut self.items[i];
+        let item = &self.items[i];
         let path = PathBuf::from(field(&meta, "thumb"));
         let Some(modified) = preview_stamp(&path) else { return };
         if item.edited && item.modified == Some(modified) && item.path == path {
             return;
         }
-        self.images.get_mut().retain(|(p, _, img)| {
-            if *p == item.path || *p == path {
-                cache.evict(img.id());
-                return false;
-            }
-            true
-        });
-        if self.preview.get_mut().as_ref().is_some_and(|p| p.path.parent() == path.parent())
-            && let Some(p) = self.preview.take()
-        {
-            cache.evict(p.full.id());
-        }
+        self.evict(cache, |p| p == item.path || p == path, |p| p.parent() == path.parent());
+        let item = &mut self.items[i];
         item.directory = path.parent().and_then(|dir| dir.metadata().ok()).map(|m| m.ino());
         item.path = path;
         item.edited = true;
@@ -412,18 +419,7 @@ impl Library {
                 let new = entries.iter().find(|it| it.id() == id);
                 !matches!((old, new), (Some(a),Some(b)) if a.path == b.path && a.modified == b.modified && a.directory == b.directory)
             };
-            self.images.get_mut().retain(|(path, _, image)| {
-                if stale(path) {
-                    cache.evict(image.id());
-                    return false;
-                }
-                true
-            });
-            if self.preview.get_mut().as_ref().is_some_and(|p| stale(&p.path))
-                && let Some(p) = self.preview.take()
-            {
-                cache.evict(p.full.id());
-            }
+            self.evict(cache, stale, stale);
         }
         self.items = entries;
         self.dates();
@@ -617,33 +613,28 @@ impl Window {
         self.library.prefs = prefs;
     }
     pub(super) fn library_preferences(&mut self) {
-        let generation = self.library.prefs_generation;
-        self.run_quietly(|| ask(json!({"ask":"settings.list"})), move |s, reply| {
-            if s.library.prefs_generation == generation {
-                s.apply_preferences(reply);
-            }
-        });
+        self.read_preferences(None)
     }
     pub fn start_page(&mut self) {
-        let page = self.editor_generation();
-        let preferences = self.library.prefs_generation;
+        self.read_preferences(Some(self.editor_generation()))
+    }
+    fn read_preferences(&mut self, opening: Option<u64>) {
+        let generation = self.library.prefs_generation;
         self.dispatch(
             || ask(json!({"ask":"settings.list"})),
             move |s, result| {
+                let current = opening.is_none_or(|page| s.editor_generation() == page);
                 match result {
-                    Ok(reply) => {
-                        if s.library.prefs_generation == preferences {
-                            s.apply_preferences(reply);
-                        }
-                    }
+                    Ok(reply) if s.library.prefs_generation == generation => s.apply_preferences(reply),
+                    Ok(_) => (),
                     Err(why) => {
-                        if s.editor_generation() == page {
+                        if current {
                             s.fail(why);
                         }
                         return;
                     }
                 }
-                if s.editor_generation() == page {
+                if opening.is_some() && current {
                     match s.page {
                         "Library" => s.load_library(),
                         page => s.show_page(page),
@@ -1040,7 +1031,7 @@ struct DropSource {
 
 impl DropSource {
     fn read(id: &str, dir: &Path) -> Option<Self> {
-        let directory = dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?.ino();
+        let directory = directory_inode(dir)?;
         let edit = preview_stamp(&dir.join("edit.json"));
         if has_edit(dir) != edit.is_some() {
             return None;

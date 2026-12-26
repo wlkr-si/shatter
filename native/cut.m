@@ -907,7 +907,7 @@ static NSDictionary *InspectVideo(NSDictionary *input, NSFileHandle *file, NSMut
   return info;
 }
 
-static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
+static ShatterOp const Convert = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   BOOL apple = [input[@"apple"] boolValue], dry = [input[@"dry"] boolValue];
   NSString *key = input[@"job"];
   int passes = [input[@"passes"] intValue];
@@ -956,9 +956,9 @@ static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
   } @finally {
     if (!dry) @synchronized (jobs) { [jobs removeObjectForKey:key]; }
   }
-}
+};
 
-static NSDictionary *Tags(NSDictionary *input, ShatterError error) {
+static ShatterOp const Tags = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   if ([input[@"demuxer"] isEqual:@"mov"]) {
     AVURLAsset *movie = ShatterReadMovie(input, error);
     if (!movie) return nil;
@@ -979,15 +979,15 @@ static NSDictionary *Tags(NSDictionary *input, ShatterError error) {
     if (stream[@"tags"]) tags[[NSString stringWithFormat:@"track-%@", stream[@"index"]]] = stream[@"tags"];
   }
   return @{@"tags":tags};
-}
+};
 
 void ShatterOpenCut(void) {
   jobs = [NSMutableDictionary dictionary];
   ShatterRegister(@"cut.join", ^NSDictionary *(NSDictionary *input, ShatterError error) { return JoinPackets(input,VideoClock()+120,error); });
   ShatterRegister(@"video.keyframes", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Cut(input, YES, error); });
   ShatterRegister(@"video.cut", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Cut(input, NO, error); });
-  ShatterRegister(@"cut.convert", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Convert(input, error); });
+  ShatterRegister(@"cut.convert", Convert);
   ShatterRegister(@"cut.status", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Control(input, NO); });
   ShatterRegister(@"cut.cancel", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Control(input, YES); });
-  ShatterRegister(@"cut.tags", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Tags(input, error); });
+  ShatterRegister(@"cut.tags", Tags);
 }

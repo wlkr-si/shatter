@@ -159,12 +159,10 @@ static NSDictionary *SecretOp(NSDictionary *input, ShatterError error, NSString 
 static NSString *Seal(NSString *literal, ShatterSeals *seals, ShatterError error) {
   if (!literal.length) return @"";
   if (!seals.origin) {
-    ShatterFail(error, @"usage", @"Credentials require a fixed HTTPS request origin or a local mock origin.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Credentials require a fixed HTTPS request origin or a local mock origin.");
   }
   if (seals.pending.count >= 256) {
-    ShatterFail(error, @"usage", @"The uploader has too many credential values.");
-    return nil;
+    return ShatterFail(error, @"usage", @"The uploader has too many credential values.");
   }
   NSString *account = [@"sxcu-" stringByAppendingString:NSUUID.UUID.UUIDString];
   seals.pending[account] = SecretData(seals.origin, literal);
@@ -240,8 +238,7 @@ static BOOL SyntaxEscape(unichar ch) {
 static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar stop, BOOL protect,
                               ShatterSeals *seals, NSUInteger depth, ShatterError error) {
   if (depth > 24) {
-    ShatterFail(error, @"usage", @"The uploader template is nested too deeply.");
-    return nil;
+    return ShatterFail(error, @"usage", @"The uploader template is nested too deeply.");
   }
   static NSSet *plain;
   static NSSet *calls;
@@ -297,8 +294,7 @@ static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar sto
             if (separator == end) { syntax = call; break; }
           }
           if (!syntax) {
-            ShatterFail(error, @"usage", @"An uploader template expression is unclosed.");
-            return nil;
+            return ShatterFail(error, @"usage", @"An uploader template expression is unclosed.");
           }
         }
       }
@@ -353,8 +349,7 @@ static NSString *SealURL(NSString *value, ShatterSeals *seals, ShatterError erro
   NSUInteger at = firstBreak.location == NSNotFound ? value.length : firstBreak.location;
   NSString *authority = [value substringWithRange:NSMakeRange(authorityStart, at - authorityStart)];
   if ([authority containsString:@"@"]) {
-    ShatterFail(error, @"usage", @"Put URL credentials in request headers or parameters.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Put URL credentials in request headers or parameters.");
   }
   NSMutableString *result = [[value substringToIndex:at] mutableCopy];
   BOOL webhook = NO;
@@ -573,8 +568,7 @@ static void Remember(NSMutableSet *values, NSString *value) {
 
 static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *origin, NSUInteger depth, ShatterError error) {
   if (depth > 24) {
-    ShatterFail(error, @"usage", @"The request template is nested too deeply.");
-    return nil;
+    return ShatterFail(error, @"usage", @"The request template is nested too deeply.");
   }
   NSMutableString *out = [NSMutableString string];
   NSUInteger start = 0;
@@ -591,8 +585,7 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *ori
       NSData *bytes = coded ? [[NSData alloc] initWithBase64EncodedString:coded options:0] : nil;
       NSString *text = bytes ? [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] : nil;
       if (!text) {
-        ShatterFail(error, @"usage", @"A request literal is invalid.");
-        return nil;
+        return ShatterFail(error, @"usage", @"A request literal is invalid.");
       }
       [out appendString:text];
       start = NSMaxRange(end);
@@ -609,8 +602,7 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *ori
         if (ch == '}' && --nested == 0) break;
       }
       if (at == value.length) {
-        ShatterFail(error, @"usage", @"A Base64 expression is unclosed.");
-        return nil;
+        return ShatterFail(error, @"usage", @"A Base64 expression is unclosed.");
       }
       NSUInteger previous = used.count;
       NSString *text = ResolveDepth([value substringWithRange:NSMakeRange(first, at - first)], used, origin, depth + 1, error);
@@ -634,20 +626,17 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *ori
     NSRange end = [value rangeOfString:@"}" options:0 range:NSMakeRange(keyStart, value.length - keyStart)];
     NSString *name = end.location == NSNotFound ? nil : [value substringWithRange:NSMakeRange(keyStart, end.location - keyStart)];
     if (!Account(name)) {
-      ShatterFail(error, @"usage", @"A Keychain reference is invalid.");
-      return nil;
+      return ShatterFail(error, @"usage", @"A Keychain reference is invalid.");
     }
     OSStatus status;
     NSData *data = ReadSecret(name, &status);
     id entry = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     NSString *secret = [entry isKindOfClass:NSDictionary.class] ? String(entry[@"value"]) : nil;
     if (!secret.length) {
-      ShatterFail(error, status == errSecItemNotFound ? @"not-found" : @"permission", @"A required Keychain item is unavailable. Reimport the uploader if needed.");
-      return nil;
+      return ShatterFail(error, status == errSecItemNotFound ? @"not-found" : @"permission", @"A required Keychain item is unavailable. Reimport the uploader if needed.");
     }
     if (!origin || ![String(entry[@"origin"]) isEqual:origin]) {
-      ShatterFail(error, @"permission", @"An uploader credential belongs to a different request origin.");
-      return nil;
+      return ShatterFail(error, @"permission", @"An uploader credential belongs to a different request origin.");
     }
     start = NSMaxRange(end);
     if (![secret hasSuffix:@"/"] || start == value.length) Remember(used, secret);
@@ -745,18 +734,15 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
   NSData *fileBytes = nil;
   if (file.length) {
     if (!file.isAbsolutePath) {
-      ShatterFail(error, @"usage", @"Give an absolute upload file path.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Give an absolute upload file path.");
     }
     NSDictionary *info = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
     if (![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > MaxUpload) {
-      ShatterFail(error, @"refused", @"The upload must be a regular file no larger than 128 MB.");
-      return nil;
+      return ShatterFail(error, @"refused", @"The upload must be a regular file no larger than 128 MB.");
     }
     fileBytes = [NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:nil];
     if (!fileBytes || fileBytes.length > MaxUpload) {
-      ShatterFail(error, @"failed", @"Shatter could not read the upload file.");
-      return nil;
+      return ShatterFail(error, @"failed", @"Shatter could not read the upload file.");
     }
   }
   if ([kind isEqual:@"JSON"] || [kind isEqual:@"XML"]) {
@@ -771,16 +757,14 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
     return fileBytes ?: [text dataUsingEncoding:NSUTF8StringEncoding];
   }
   if (![kind isEqual:@"MultipartFormData"]) {
-    ShatterFail(error, @"usage", @"The upload body type is unknown.");
-    return nil;
+    return ShatterFail(error, @"usage", @"The upload body type is unknown.");
   }
   NSString *boundary = NSUUID.UUID.UUIDString;
   *contentType = [@"multipart/form-data; boundary=" stringByAppendingString:boundary];
   NSMutableData *body = [NSMutableData data];
   for (NSString *key in fields) {
     if (!SafeLine(key)) {
-      ShatterFail(error, @"usage", @"A multipart field name is invalid.");
-      return nil;
+      return ShatterFail(error, @"usage", @"A multipart field name is invalid.");
     }
     Append(body, [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"%@\"\r\n\r\n%@\r\n", boundary, QuotePart(key), fields[key]]);
   }
@@ -788,8 +772,7 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
     NSString *name = String(input[@"fileField"]);
     NSString *filename = String(input[@"filename"]) ?: file.lastPathComponent;
     if (!name.length || !filename.length || !SafeLine(name) || !SafeLine(filename)) {
-      ShatterFail(error, @"usage", @"Give a valid multipart file field and file name.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Give a valid multipart file field and file name.");
     }
     NSString *mime = [UTType typeWithFilenameExtension:filename.pathExtension].preferredMIMEType ?: @"application/octet-stream";
     Append(body, [NSString stringWithFormat:@"--%@\r\nContent-Disposition: form-data; name=\"%@\"; filename=\"%@\"\r\nContent-Type: %@\r\n\r\n", boundary, QuotePart(name), QuotePart(filename), mime]);
@@ -1028,7 +1011,7 @@ static NSDictionary *SealLink(NSDictionary *input, ShatterError error) {
   return @{@"link": [NSString stringWithFormat:@"%@/%@", origin, ref]};
 }
 
-static NSDictionary *RemoveAccounts(NSDictionary *input, ShatterError error) {
+static ShatterOp const RemoveAccounts = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   id names = input[@"accounts"];
   if (![names isKindOfClass:NSArray.class] || [names count] > 256) return ShatterFail(error, @"usage", @"A credential journal is invalid.");
   for (id value in names) {
@@ -1044,7 +1027,7 @@ static NSDictionary *RemoveAccounts(NSDictionary *input, ShatterError error) {
     }
   }
   return @{@"changed":@(removed > 0), @"removed":@(removed)};
-}
+};
 
 static NSDictionary *Extract(NSDictionary *input, ShatterError error) {
   NSString *text = String(input[@"text"]) ?: @"";
@@ -1077,7 +1060,7 @@ static NSDictionary *Extract(NSDictionary *input, ShatterError error) {
   return @{@"matched":@YES, @"value": range.location == NSNotFound ? @"" : [text substringWithRange:range]};
 }
 
-static NSDictionary *RewriteLink(NSDictionary *input, ShatterError error) {
+static ShatterOp const RewriteLink = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *pattern = String(input[@"link_pattern"]) ?: @"";
   NSString *replacement = String(input[@"link_replacement"] ?: @"");
   if (!replacement || (input[@"url"] && !String(input[@"url"]))) {
@@ -1115,7 +1098,7 @@ static NSDictionary *RewriteLink(NSDictionary *input, ShatterError error) {
   if (oversized || output.length + url.length - cursor > limit) return ShatterFail(error, @"refused", @"The rewritten link is too long.");
   [output appendString:[url substringFromIndex:cursor]];
   return @{@"url":output};
-}
+};
 
 void ShatterOpenNet(void) {
   ShatterOpenStore();
@@ -1166,9 +1149,7 @@ void ShatterOpenNet(void) {
     @try { return Send(input, error); }
     @catch (NSException *exception) { return ShatterFail(error, @"failed", @"Shatter could not build the HTTP request."); }
   });
-  ShatterRegister(@"net.link-rewrite", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return RewriteLink(input, error);
-  });
+  ShatterRegister(@"net.link-rewrite", RewriteLink);
   ShatterRegister(@"net.public-link", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *url = String(input[@"url"]) ?: @"";
     if (url.length > MaxLink) return ShatterFail(error, @"refused", @"The upload link is too long to keep.");
@@ -1221,9 +1202,7 @@ void ShatterOpenNet(void) {
     @try { return SealLink(input, error); }
     @catch (NSException *exception) { return ShatterFail(error, @"failed", @"Shatter could not protect the deletion link."); }
   });
-  ShatterRegister(@"secret.remove-many", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return RemoveAccounts(input, error);
-  });
+  ShatterRegister(@"secret.remove-many", RemoveAccounts);
   ShatterRegister(@"net.regex", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return Extract(input, error); }
     @catch (NSException *exception) { return ShatterFail(error, @"usage", @"The response expression is invalid."); }

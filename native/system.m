@@ -156,7 +156,7 @@ void ShatterSystemStart(NSApplication *app) {
   dispatch_resume(termination);
 }
 
-static NSDictionary *CopiedPick(NSDictionary *input, ShatterError error) {
+static ShatterOp const CopiedPick = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *batch = input[@"batch"];
   NSNumber *number = input[@"index"];
   NSString *out = input[@"out"];
@@ -193,7 +193,7 @@ static NSDictionary *CopiedPick(NSDictionary *input, ShatterError error) {
   if (scoped) [url stopAccessingSecurityScopedResource];
   if (!copied) return ShatterFail(error, @"permission", @"The selected file could not be read as a regular file.");
   return @{};
-}
+};
 
 void ShatterOpenSystem(void) {
   pickedFiles = [NSMutableDictionary dictionary];
@@ -282,9 +282,7 @@ void ShatterOpenSystem(void) {
     } else [NSApp replyToApplicationShouldTerminate:YES];
     return @{};
   });
-  ShatterRegister(@"system.pick", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return CopiedPick(input, error);
-  });
+  ShatterRegister(@"system.pick", CopiedPick);
   ShatterRegister(@"system.release", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *batch = input[@"batch"];
     @synchronized (pickedFiles) {

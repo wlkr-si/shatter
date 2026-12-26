@@ -751,7 +751,7 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
   return ShatterWrittenVideo(out, error);
 }
 
-static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
+static ShatterOp const JoinVideo = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   if ([input[@"format"] isEqual:@"gif"]) return GIFSequence(input, nil, error);
   NSURL *out = ShatterVideoOutput(input, error);
   if (!out) return nil;
@@ -849,7 +849,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
   } @finally {
     if (writer.file.status == AVAssetWriterStatusWriting) [writer.file cancelWriting];
   }
-}
+};
 
 static NSDictionary *TrimGIF(NSDictionary *input, ShatterError error) {
   ShatterGIF *gif = ReadGIF(input, error);
@@ -1201,7 +1201,7 @@ NSDictionary *ShatterVideoGIF(NSDictionary *input, ShatterError error) {
 }
 
 void ShatterOpenVideo(void) {
-  ShatterRegister(@"video.join", ^NSDictionary *(NSDictionary *input, ShatterError error) { return JoinVideo(input, error); });
+  ShatterRegister(@"video.join", JoinVideo);
   ShatterRegister(@"video.gif", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ShatterVideoGIF(input, error); });
   ShatterRegister(@"video.info", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (GIFPath(input)) {

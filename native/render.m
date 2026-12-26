@@ -1267,7 +1267,7 @@ static CGContextRef Notes(CGContextRef picture, NSArray *marks, ShatterError err
   return canvas;
 }
 
-static NSDictionary *Render(NSDictionary *input, ShatterError error) {
+static ShatterOp const Render = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"] ?: input[@"in"] ?: input[@"source"];
   NSString *out = input[@"out"];
   NSDictionary *edit = input[@"edit"] ?: input[@"document"] ?: input;
@@ -1318,7 +1318,7 @@ static NSDictionary *Render(NSDictionary *input, ShatterError error) {
     return nil;
   }
   return @{@"path":out, @"out":out, @"format":format, @"w":@(w), @"h":@(h), @"bytes":@(bytes.length), @"stride":@(w * 4)};
-}
+};
 
 void ShatterOpenRender(void) {
   ShatterRegister(@"render.measure", ^NSDictionary *(NSDictionary *input, ShatterError error) {
@@ -1340,7 +1340,5 @@ void ShatterOpenRender(void) {
   ShatterRegister(@"render.kinds", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return @{@"kinds":Kinds()};
   });
-  ShatterRegister(@"render", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Render(input, error);
-  });
+  ShatterRegister(@"render", Render);
 }

@@ -480,7 +480,7 @@ static void ShowCountdown(NSString *session, int seconds) {
   });
 }
 
-static NSDictionary *BarShot(NSDictionary *input, ShatterError error) {
+static ShatterOp const BarShot = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   if (!bar) return ShatterFail(error, @"not-running", @"Start a recording first.");
   NSURL *out = ShatterVideoOutput(input, error);
   if (!out) return nil;
@@ -507,7 +507,7 @@ static NSDictionary *BarShot(NSDictionary *input, ShatterError error) {
       @"y":@(NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(recordPanel.frame)),@"elapsed":bar.setup || bar.time.hidden ? @"" : bar.time.stringValue,
       @"recording":bar.session,@"keys":keys,@"disabled":disabled,@"titles":titles,@"timer":@(bar.showTimer),@"labels":@(bar.labels),
       @"setup":@(bar.setup),@"hide_desktop_icons":@(bar.hideDesktopIcons),@"plan":bar.plan ?: @{}};
-}
+};
 
 static dispatch_queue_t recorderQueue;
 static NSDictionary *setupState;
@@ -1640,7 +1640,7 @@ void ShatterOpenRecord(void) {
     if (!ConnectedMicrophone(device)) return ShatterFail(error, @"not-found", @"Choose a connected microphone from record inputs.");
     return @{@"connected":@YES};
   });
-  ShatterRegisterMain(@"record.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) { return BarShot(input, error); });
+  ShatterRegisterMain(@"record.shot", BarShot);
   ShatterRegister(@"record.start", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (![input[@"source"] isEqual:@"sample"] && (*error = ShatterLiveRestriction())) return nil;
     if (NSThread.isMainThread) return ShatterFail(error, @"refused", @"Start recording through the resident request socket.");

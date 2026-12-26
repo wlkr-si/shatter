@@ -1544,7 +1544,7 @@ NSDictionary *ShatterWriteBoard(NSDictionary *input, NSData *png, BOOL clear, Sh
   }
 }
 
-static NSDictionary *Copy(NSDictionary *input, ShatterError error) {
+static ShatterOp const Copy = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *text = input[@"text"];
   NSString *path = InputPath(input);
   NSData *data = nil;
@@ -1563,7 +1563,7 @@ static NSDictionary *Copy(NSDictionary *input, ShatterError error) {
     if (!data) return nil;
   }
   return ShatterWriteBoard(input, data, NO, error);
-}
+};
 
 static NSDictionary *ReadClipboard(NSDictionary *input, ShatterError error) {
   NSPasteboard *board = ShatterBoard(input);
@@ -1731,7 +1731,7 @@ static NSData *StripJPEG(NSData *source, NSUInteger orientation, ShatterError er
   return ShatterFail(error, @"failed", @"The JPEG did not end with a complete picture.");
 }
 
-static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
+static ShatterOp const StripMetadata = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
   if (!ShatterPath(out) || !out.isAbsolutePath) return ShatterFail(error, @"usage", @"Give a new output path.");
   if (input[@"dry"] && CFGetTypeID((__bridge CFTypeRef)input[@"dry"]) != CFBooleanGetTypeID()) {
@@ -1766,9 +1766,9 @@ static NSDictionary *StripMetadata(NSDictionary *input, ShatterError error) {
   if ([input[@"dry"] boolValue]) return @{@"format":format, @"changed":@NO, @"dry":@YES};
   if (!ShatterWriteImage(output, out, NSDataWritingWithoutOverwriting, error)) return nil;
   return @{@"format":format, @"changed":@YES, @"out":out, @"bytes":@(output.length)};
-}
+};
 
-static NSDictionary *NameOffset(NSDictionary *input, ShatterError error) {
+static ShatterOp const NameOffset = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *name = input[@"zone"];
   NSNumber *seconds = input[@"seconds"];
   if (!ShatterPath(name) || ![seconds isKindOfClass:NSNumber.class])
@@ -1777,14 +1777,14 @@ static NSDictionary *NameOffset(NSDictionary *input, ShatterError error) {
   if (!zone) return ShatterFail(error, @"usage", @"Give an IANA time zone such as America/Chicago or UTC.");
   NSDate *date = [NSDate dateWithTimeIntervalSince1970:seconds.doubleValue];
   return @{@"seconds": @([zone secondsFromGMTForDate:date])};
-}
+};
 
 static BOOL RelativeComponent(NSString *part) {
   return ShatterPath(part) && [part lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 255 &&
       ![part isEqual:@"."] && ![part isEqual:@".."] && ![part containsString:@"/"];
 }
 
-static NSDictionary *NameFolder(NSDictionary *input, ShatterError error) {
+static ShatterOp const NameFolder = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *root = input[@"root"], *relative = input[@"relative"], *name = input[@"name"], *source = input[@"source"];
   if (!ShatterPath(root) || ![root hasPrefix:@"/"] || !ShatterPath(relative) || !RelativeComponent(name))
     return ShatterFail(error, @"usage", @"Give a save folder, a relative subfolder and a filename.");
@@ -1832,7 +1832,7 @@ static NSDictionary *NameFolder(NSDictionary *input, ShatterError error) {
   if (published) return @{@"changed": @YES};
   if (copied && cause == EEXIST) return ShatterFail(error, @"conflict", @"Choose a new filename.");
   return ShatterFail(error, @"failed", @"Could not write the picture in the save subfolder.");
-}
+};
 
 typedef struct {
   uint64_t bytes;
@@ -1942,7 +1942,7 @@ static BOOL StageArchiveEntry(int base, int dest, const char *name, NSUInteger d
   return success;
 }
 
-static NSDictionary *StageArchive(NSDictionary *input, ShatterError error) {
+static ShatterOp const StageArchive = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSArray *sources = input[@"sources"];
   NSString *folder = input[@"folder"];
   BOOL dry = [input[@"dry"] boolValue];
@@ -1973,13 +1973,13 @@ static NSDictionary *StageArchive(NSDictionary *input, ShatterError error) {
   if (success) return @{@"entries": @(scan.nodes - scan.skipped), @"skipped": @(scan.skipped), @"input_bytes": @(scan.bytes)};
   if (!*error) ShatterFail(error, @"refused", @"Archive source folders must have no symbolic links in their paths.");
   return nil;
-}
+};
 
 void ShatterOpenImage(void) {
   ShatterOpenAnimation();
-  ShatterRegister(@"archive.stage", ^NSDictionary *(NSDictionary *input, ShatterError error) { return StageArchive(input, error); });
-  ShatterRegister(@"name.offset", ^NSDictionary *(NSDictionary *input, ShatterError error) { return NameOffset(input, error); });
-  ShatterRegister(@"name.folder", ^NSDictionary *(NSDictionary *input, ShatterError error) { return NameFolder(input, error); });
+  ShatterRegister(@"archive.stage", StageArchive);
+  ShatterRegister(@"name.offset", NameOffset);
+  ShatterRegister(@"name.folder", NameFolder);
   ShatterRegister(@"image.options", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return ShatterPictureOptions(input, NO, error);
   });
@@ -2007,9 +2007,7 @@ void ShatterOpenImage(void) {
   ShatterRegister(@"image.convert", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Convert(input, NO, error);
   });
-  ShatterRegister(@"file.metadata.strip", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return StripMetadata(input, error);
-  });
+  ShatterRegister(@"file.metadata.strip", StripMetadata);
   ShatterRegister(@"image.thumb", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Convert(input, YES, error);
   });
@@ -2034,7 +2032,5 @@ void ShatterOpenImage(void) {
       return RetractPrediction(input, failure);
     });
   });
-  ShatterRegister(@"clipboard.write", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Copy(input, error);
-  });
+  ShatterRegister(@"clipboard.write", Copy);
 }

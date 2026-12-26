@@ -339,7 +339,7 @@ static NSDictionary *ReadCodes(NSDictionary *input, CIImage *picture, uint64_t g
   return @{@"codes": codes, @"w": @(size.width), @"h": @(size.height)};
 }
 
-static NSDictionary *MakeCode(NSDictionary *input, ShatterError error) {
+static ShatterOp const MakeCode = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *kind = input[@"kind"] ?: @"qr";
   NSString *out = input[@"out"];
   NSString *text = input[@"text"];
@@ -394,7 +394,7 @@ static NSDictionary *MakeCode(NSDictionary *input, ShatterError error) {
   NSData *data = [png representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
   if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
   return info;
-}
+};
 
 void ShatterOpenText(void) {
   indexLock = [NSLock new];
@@ -411,9 +411,7 @@ void ShatterOpenText(void) {
   ShatterRegister(@"codes.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return ReadCodes(input, TextPicture(input, error), 0, error);
   });
-  ShatterRegister(@"codes.make", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return MakeCode(input, error);
-  });
+  ShatterRegister(@"codes.make", MakeCode);
   ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Recognize(input, NO, NO, error);
   });

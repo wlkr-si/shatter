@@ -471,7 +471,7 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
   return answer;
 }
 
-static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
+static ShatterOp const PinShot = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   ShatterPin *pin = input[@"id"] ? FindPin(input, error) : nil;
   if (input[@"id"] && !pin) return nil;
   NSImage *image = pin ? pin.picture : PinImage(input[@"path"], error);
@@ -522,7 +522,7 @@ static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
   NSMutableArray *keys = [NSMutableArray array];
   for (NSArray *item in actions) [keys addObject:item[0]];
   return @{@"path": out, @"w": @(size.width), @"h": @(size.height), @"opacity": @(opacity), @"zoom": @(zoom), @"controls":keys, @"changed": @YES};
-}
+};
 
 void ShatterOpenPin(void) {
   pins = [NSMutableDictionary dictionary];
@@ -551,9 +551,7 @@ void ShatterOpenPin(void) {
     }
     return @{@"changed": @NO};
   });
-  ShatterRegisterMain(@"pin.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return PinShot(input, error);
-  });
+  ShatterRegisterMain(@"pin.shot", PinShot);
   ShatterRegisterMain(@"pin.close", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     ShatterPin *pin = pins[input[@"id"] ?: @""];
     BOOL all = [input[@"all"] boolValue];

@@ -424,7 +424,7 @@ static NSAppearance *DeskAppearance(void) {
   return NSApp.effectiveAppearance ?: NSAppearance.currentDrawingAppearance;
 }
 
-static NSDictionary *TrayShot(NSDictionary *input, ShatterError error) {
+static ShatterOp const TrayShot = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
   NSString *name = [input[@"menu"] isKindOfClass:NSString.class] ? input[@"menu"] : @"";
   NSArray *items = TrayItems(name.length > 0);
@@ -471,7 +471,7 @@ static NSDictionary *TrayShot(NSDictionary *input, ShatterError error) {
     }
   },error)) return nil;
   return @{@"path":out,@"items":items,@"menu":name,@"changed":@YES};
-}
+};
 
 static NSArray<NSDictionary *> *ToastButtons(void) {
   return @[@{@"key":@"edit",@"title":@"Edit",@"symbol":@"pencil"},
@@ -939,7 +939,7 @@ void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
   }];
 }
 
-static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
+static ShatterOp const ShowToast = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"];
   NSString *poster = [input[@"poster"] isKindOfClass:NSString.class] ? input[@"poster"] : nil;
   BOOL failedCopy = [input[@"failed_copy"] isEqual:@YES];
@@ -1023,7 +1023,7 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
   }
   [result addEntriesFromDictionary:@{@"changed":@YES,@"open":(preview == view ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),@"path":out ?: @""}];
   return result;
-}
+};
 
 void ShatterOpenDesk(void) {
   [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
@@ -1079,9 +1079,7 @@ void ShatterOpenDesk(void) {
   ShatterRegisterMain(@"tray.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return TrayState();
   });
-  ShatterRegisterMain(@"tray.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return TrayShot(input,error);
-  });
+  ShatterRegisterMain(@"tray.shot", TrayShot);
   ShatterRegisterMain(@"desk.press", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *event = input[@"kind"];
     if (![@[@"key",@"tray",@"toast"] containsObject:event]) {
@@ -1099,9 +1097,7 @@ void ShatterOpenDesk(void) {
     } else ShatterEmit(event,input);
     return @{@"queued":@YES,@"changed":@YES,@"event":event,@"name":input[@"name"] ?: @""};
   });
-  ShatterRegisterMain(@"toast.show", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return ShowToast(input,error);
-  });
+  ShatterRegisterMain(@"toast.show", ShowToast);
   ShatterRegisterMain(@"toast.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return ToastState();
   });

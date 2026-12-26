@@ -143,12 +143,10 @@ static NSData *ConfiguredCue(NSDictionary *input, NSMutableDictionary *reply, Sh
   return ReadCue(custom,gain,reply,error);
 }
 
-static NSDictionary *Film(NSDictionary *input, ShatterError error);
+static ShatterOp const Film;
 
 void ShatterOpenMotion(void) {
-  ShatterRegister(@"motion.film", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Film(input,error);
-  });
+  ShatterRegister(@"motion.film", Film);
   ShatterRegister(@"sound.import", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *target = input[@"target"];
     if (!ShatterPath(target)) return ShatterFail(error,@"usage",@"Choose a sound destination.");
@@ -706,7 +704,7 @@ CGImageRef SHCreateMotionImage(CIImage *source) {
   return [context createCGImage:source fromRect:source.extent];
 }
 
-static NSDictionary *Film(NSDictionary *input, ShatterError error) {
+static ShatterOp const Film = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"], *moment = input[@"moment"];
   int fps = [input[@"fps"] intValue];
   BOOL overlay = [input[@"ask"] isEqual:@"overlay.film"];
@@ -770,4 +768,4 @@ static NSDictionary *Film(NSDictionary *input, ShatterError error) {
     @"springs":@{@"x":SpringInfo(Across),@"y_scale":SpringInfo(Drop),@"enter":SpringInfo(PoseTime(SHEnter,SHRest)),
                  @"press":SpringInfo(PoseTime(SHRest,SHPressed)),@"exit":SpringInfo(PoseTime(SHRest,SHExit))},
     @"snap_ms":@(reduced ? 0 : Snap*1000)};
-}
+};

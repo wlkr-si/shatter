@@ -875,7 +875,7 @@ static NSDictionary *Write(CGImageRef image, NSDictionary *input, ShatterError e
   return ShatterWritePicture(image, options, error);
 }
 
-static NSDictionary *Apply(NSDictionary *input, ShatterError error) {
+static ShatterOp const Apply = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   EffectPictures read = Pictures(0);
   CIImage *image = read(input[@"path"], NO, error);
   if (!image) return nil;
@@ -888,9 +888,9 @@ static NSDictionary *Apply(NSDictionary *input, ShatterError error) {
   NSDictionary *reply = Write(pixels, input, error);
   CGImageRelease(pixels);
   return reply;
-}
+};
 
-static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
+static ShatterOp const Sheet = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   EffectPictures read = Pictures(0);
   CIImage *original = read(input[@"path"], NO, error);
   if (!original) return nil;
@@ -990,7 +990,7 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
   reply[@"effects"] = @(Catalog().count);
   reply[@"samples"] = samples;
   return reply;
-}
+};
 
 static void ChartText(CGContextRef ctx, NSString *text, CGFloat x, CGFloat y, CGFloat width, CGFloat size, NSString *face, BOOL muted, BOOL right) {
   CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)face, size, NULL);
@@ -1018,7 +1018,7 @@ static void ChartText(CGContextRef ctx, NSString *text, CGFloat x, CGFloat y, CG
   CFRelease(font);
 }
 
-static NSDictionary *HistoryChart(NSDictionary *input, ShatterError error) {
+static ShatterOp const HistoryChart = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSArray *groups = input[@"groups"];
   if (![groups isKindOfClass:NSArray.class] || groups.count > 4)
     return ShatterFail(error, @"usage", @"Give up to four groups of history counts.");
@@ -1073,16 +1073,16 @@ static NSDictionary *HistoryChart(NSDictionary *input, ShatterError error) {
   NSDictionary *reply = Write(pixels, input, error);
   CGImageRelease(pixels);
   return reply;
-}
+};
 
 void ShatterOpenEffects(void) {
-  ShatterRegister(@"history.chart", ^NSDictionary *(NSDictionary *input, ShatterError error) { return HistoryChart(input, error); });
+  ShatterRegister(@"history.chart", HistoryChart);
   ShatterRegister(@"effects.list", ^NSDictionary *(NSDictionary *input, ShatterError error) { return @{@"items":Catalog()}; });
   ShatterRegister(@"effects.cube.check", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
     if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) return ShatterFail(error, @"usage", @"Give an absolute .cube path.");
     return ShatterCubeFile(path, error) ? @{@"valid":@YES} : nil;
   });
-  ShatterRegister(@"effects.apply", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Apply(input, error); });
-  ShatterRegister(@"effects.sheet", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Sheet(input, error); });
+  ShatterRegister(@"effects.apply", Apply);
+  ShatterRegister(@"effects.sheet", Sheet);
 }

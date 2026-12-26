@@ -311,6 +311,10 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
 }
 
 fn main() {
+    if !line::isolated_home() {
+        println!("{}", json!({"code":"refused","error":"Use tools/dev or set SHATTER_HOME to a separate absolute directory for this build."}));
+        std::process::exit(7);
+    }
     rune::set_app_id("si.wlkr.shatter.window");
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     tools::take_shot_args(&mut args);

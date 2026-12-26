@@ -447,7 +447,8 @@ static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *
   NSTask *task = [NSTask new];
   task.executableURL = [NSURL fileURLWithPath:@(executable)];
   task.arguments = @[@"--codec-worker", payload];
-  task.environment = @{@"LC_ALL":@"C"};
+  NSString *home = NSProcessInfo.processInfo.environment[@"SHATTER_HOME"];
+  task.environment = home ? @{@"LC_ALL":@"C", @"SHATTER_HOME":home} : @{@"LC_ALL":@"C"};
   if (input[@"folder"]) task.currentDirectoryURL = [NSURL fileURLWithPath:input[@"folder"] isDirectory:YES];
   task.qualityOfService = NSQualityOfServiceUtility;
   task.standardInput = source;

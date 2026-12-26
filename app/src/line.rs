@@ -4,6 +4,26 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub fn isolated_home() -> bool {
+    let installed = "/Applications/Shatter.app/Contents/Helpers/Shatter Window.app/Contents/MacOS/ShatterWindow";
+    if std::env::current_exe().and_then(std::fs::canonicalize).is_ok_and(|exe| exe == std::path::Path::new(installed)) {
+        return true;
+    }
+    let Some(root) = std::env::var_os("SHATTER_HOME").map(PathBuf::from) else { return false };
+    let reserved = |path: &std::path::Path| path.iter().any(|name| name.eq_ignore_ascii_case(".shatter"));
+    if !root.is_absolute() || reserved(&root) {
+        return false;
+    }
+    let Ok(base) = root.canonicalize() else { return false };
+    if base.parent().is_none() || reserved(&base) {
+        return false;
+    }
+    ["run", "run/shatter.sock", "run/window.sock"].iter().all(|name| match base.join(name).symlink_metadata() {
+        Ok(item) => !item.is_symlink(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    })
+}
+
 pub fn home() -> PathBuf {
     std::env::var_os("SHATTER_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".shatter"))
 }

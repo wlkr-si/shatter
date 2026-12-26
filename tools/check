@@ -26,4 +26,4 @@ blood check
 blood lint core native engine cli
 mkdir -p build
 tools/slot blood build shatter.cli.main --dev -o build/Shatter
-build/Shatter --version --json
+SHATTER_HOME="$(tools/dev home)" build/Shatter --version --json

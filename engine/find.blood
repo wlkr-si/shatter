@@ -221,7 +221,7 @@ priv fn IndexReader.stop(mut r: IndexReader) needs { std.sys.Process } {
 
 priv fn start_reader() -> std.sys.IoChild needs { World } fails { std.sys.IoError } {
     let program = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
-    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? ""}", "BLOOD_THREADS=1", "PATH=/usr/bin:/bin"]
+    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? ""}", "SHATTER_HOME=${home()}", "BLOOD_THREADS=1", "PATH=/usr/bin:/bin"]
     let command = std.sys.Command { program, args: ["--index-reader"], cwd: "/", env: .Some(move env), stdout: .Capture, stderr: .Null, timeout_ns: 3_600_000_000_000 }
     std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
 }

@@ -492,6 +492,17 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
 
 void ShatterOpenCapture(void) {
   RegisterInventory();
+  ShatterRegister(@"screen.timer", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    double seconds = [input[@"seconds"] doubleValue];
+    if (!Resident() || !isfinite(seconds) || seconds < 0 || seconds > 86400) {
+      *error = ShatterRefusal(@"usage", @"Schedule a timer in the resident within the next day.");
+      return nil;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      ShatterEmit(@"capture.tick", input);
+    });
+    return @{@"changed": @YES};
+  });
   ShatterRegister(@"screen.capture", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return Capture(input, NO, error);
   });

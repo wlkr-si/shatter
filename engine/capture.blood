@@ -40,6 +40,9 @@ priv fn capture_issue(request: str, kind: str) -> str {
             let valid = match key {
                 "ask" | "kind" => true,
                 "dry" | "copy" | "save" | "pointer" | "cursor" => v.is_bool(),
+                "every" => (v.as_f64() ?? 0.0) >= 0.25 && (v.as_f64() ?? 0.0) <= 86400.0,
+                "limit" => (v.as_u64() ?? 0) > 0,
+                "skip_unchanged" => v.is_bool(),
                 "all" => kind == "screen" && v.is_bool(),
                 "shadow" => kind == "window" && v.is_bool(),
                 "window" | "id" | "display" => {
@@ -59,6 +62,11 @@ priv fn capture_issue(request: str, kind: str) -> str {
             if !valid { return "Invalid $key for capture $kind." }
         }
     }
+    let timed = !shatter.field(request, "every").is_null()
+    if timed != !shatter.field(request, "limit").is_null() || (!timed && shatter.flag(request, "skip_unchanged")) {
+        return "Use --every SECONDS and --limit COUNT together for timed capture."
+    }
+    if timed && !shatter.text(request, "out").is_empty() { return "Use --save for separate timed files instead of one --out path." }
     if shatter.flag(request, "all") && shatter.field(request, "display").is_number() { return "Choose either one display or all displays." }
     if !shatter.text(request, "from").is_empty() && (shatter.flag(request, "pointer") || shatter.flag(request, "cursor")) {
         return "A file region cannot include the live pointer."
@@ -105,7 +113,7 @@ priv fn capture_area(request: str, kind: str) -> str needs { World } {
 priv fn take_picture(request: str, path: str) -> str needs { World } {
     let kind = shatter.text(request, "kind")
     let from = shatter.text(request, "from")
-    let input = if kind == "window" { selected_window(request) } else { request.clone() }
+    let input = if kind == "window" && shatter.field(request, "pid").is_null() { selected_window(request) } else { request.clone() }
     if !shatter.text(input, "error").is_empty() { return input }
     if from.is_empty() { return shatter.native.call("screen.capture", shatter.put(input, "out", shatter.quote(path))) }
     let rect = std.json.encode(shatter.field(request, "rect"))
@@ -134,7 +142,7 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
     let id = shatter.text(record, "id")
     let original = shatter.quote(shatter.text(record, "original"))
     let out = shatter.text(request, "out")
-    let defaults = out.is_empty() && !shatter.flag(request, "copy") && !shatter.flag(request, "save")
+    let defaults = shatter.field(request, "every").is_null() && out.is_empty() && !shatter.flag(request, "copy") && !shatter.flag(request, "save")
     let save = shatter.field(request, "save").as_bool() ?? defaults
     let copy = shatter.field(request, "copy").as_bool() ?? defaults
     let result = record.clone()
@@ -166,11 +174,29 @@ pub fn capture_still(request: str) -> str needs { World } {
     if !from.is_empty() && !(std.sys.Fs.exists(from) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
     if shatter.flag(input, "dry") { return shatter.put(input, "changed", "false") }
     let delay = shatter.field(request, "delay").as_f64() ?? 0.0
+    if !shatter.field(input, "every").is_null() {
+        let plan = if kind == "window" { selected_window(input) } else { input.clone() }
+        if !shatter.text(plan, "error").is_empty() { return plan }
+        if from.is_empty() && !shatter.flag(shatter.native.call("screen.permission", "{}"), "granted") {
+            return shatter.refuse("permission", "Allow Screen Recording for Shatter before starting timed capture.")
+        }
+        return timed_control(plan)
+    }
     if delay > 0.0 { std.time.sleep(std.time.millis((delay * 1000.0).to_i64())) }
+    capture_frame(input, "")
+}
+
+priv fn capture_frame(input: str, previous: str) -> str needs { World } {
+    let kind = shatter.text(input, "kind")
+    let from = shatter.text(input, "from")
+    let is_area = kind == "region"
     let path = "${home()}/run/still-${std.sys.Clock.now()}.png"
     let frame = take_picture(input, path)
     if !shatter.text(frame, "error").is_empty() { return frame }
     defer { std.sys.Fs.remove(path) ?? () }
+    if shatter.capture_id(previous) && (same_picture(path, "${home()}/captures/$previous/original.png") ?? false) {
+        return r#"{"changed":false,"skipped":true}"#
+    }
     let source = if !from.is_empty() { "file-region" } else if is_area { "region" } else { kind.clone() }
     let meta = shatter.put(shatter.put(frame, "source", shatter.quote(source)), "name", shatter.quote("$source.png"))
     let record = ingest(path, meta)
@@ -189,4 +215,120 @@ pub fn capture_still(request: str) -> str needs { World } {
         return shatter.put(shatter.put(result, "changed", "true"), "id", shatter.quote(shatter.text(record, "id")))
     }
     result
+}
+
+priv fn same_picture(path: str, last: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.lstat(path)?.len != std.sys.Fs.lstat(last)?.len { return false }
+    let a = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912)?
+    let b = std.sys.Fs.read_regular_bounded_nofollow(last, 536870912)?
+    std.bytes.eq(a.view_of(), b.view_of())
+}
+
+@derive(std.Json)
+priv struct Timed {
+    session: str = ""
+    state: str = "idle"
+    every: f64 = 0.0
+    limit: u64 = 0
+    attempts: u64 = 0
+    stored: u64 = 0
+    skipped: u64 = 0
+    last_id: str = ""
+    failure: str = ""
+    reason: str = ""
+}
+
+priv fn timed_active(t: Timed) -> bool {
+    t.state == "waiting" || t.state == "capturing" || t.state == "stopping"
+}
+
+priv fn timed_path() -> str needs { std.sys.Env } { "${home()}/run/timed.json" }
+
+priv fn timed_state() -> Timed needs { World } {
+    let t = std.json.decode<Timed>(read_json(timed_path()) ?? "") ?? Timed {}
+    if t.session.starts_with("${std.sys.Process.pid()}-") { return t }
+    Timed {}
+}
+
+priv fn timed_view(t: Timed) -> str {
+    shatter.put(std.json.encode(t), "active", "${timed_active(t)}")
+}
+
+pub fn with_timed_status(status: str) -> str needs { World } {
+    let t = timed_state()
+    let reply = shatter.put(status, "timed", timed_view(t))
+    if timed_active(t) { return shatter.put(reply, "busy", "true") }
+    reply
+}
+
+priv fn alarm(t: Timed, input: str, seconds: f64) needs { World } {
+    let _ = shatter.native.call("screen.timer", "{\"session\":${shatter.quote(t.session)},\"seconds\":${std.json.encode(seconds)},\"input\":$input}")
+}
+
+priv fn timed_change(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let t = timed_state()
+    let dry = shatter.flag(request, "dry")
+    if shatter.text(request, "ask") == "capture.stop" {
+        if dry || !timed_active(t) || t.state == "stopping" { return shatter.put(timed_view(t), "changed", "false") }
+        t.state = if t.state == "capturing" { "stopping" } else { "stopped" }
+        std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
+    } else {
+        if timed_active(t) { return shatter.refuse("busy", "A timed capture is active. Check capture status or use capture stop.") }
+        t = Timed {
+            session: "${std.sys.Process.pid()}-${std.sys.Clock.now()}", state: "waiting",
+            every: shatter.field(request, "every").as_f64() ?? 0.0, limit: shatter.field(request, "limit").as_u64() ?? 0,
+        }
+        std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
+        alarm(t, request, shatter.field(request, "delay").as_f64() ?? 0.0)
+    }
+    shatter.put(timed_view(t), "changed", "true")
+}
+
+pub fn timed_control(request: str) -> str needs { World } {
+    if shatter.text(request, "ask") == "capture.status" { return timed_view(timed_state()) }
+    try { timed_change(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn timed_step(event: str) needs { World } fails { std.sys.IoError } {
+    let session = shatter.text(event, "session")
+    let input = std.json.encode(shatter.field(event, "input"))
+    let start = std.time.Timer.start()
+    let before = {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let t = timed_state()
+        if t.session != session || t.state != "waiting" { return }
+        t.state = "capturing"
+        std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
+        t
+    }
+    let previous = if shatter.flag(input, "skip_unchanged") { before.last_id.clone() } else { "" }
+    let result = capture_frame(input, previous)
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let t = timed_state()
+    if t.session != session { return }
+    t.attempts += 1
+    if shatter.flag(result, "skipped") { t.skipped += 1 }
+    if !shatter.text(result, "id").is_empty() {
+        t.last_id = shatter.text(result, "id")
+        t.stored += 1
+    }
+    if !shatter.text(result, "error").is_empty() {
+        t.state = "failed"
+        t.failure = shatter.text(result, "code")
+        t.reason = shatter.text(result, "error")
+    } else if t.state == "stopping" { t.state = "stopped" }
+    else if t.attempts >= t.limit { t.state = "done" }
+    else { t.state = "waiting" }
+    std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
+    if t.state == "waiting" {
+        alarm(t, input, std.num.max(0.0, t.every - start.elapsed_ns().to_f64() / 1000000000.0))
+    }
+}
+
+pub fn timed_tick(event: str) needs { World } {
+    try { timed_step(event)? } catch { std.sys.IoError { .. } => note("capture.tick", "failed") }
 }

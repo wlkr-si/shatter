@@ -15,6 +15,7 @@ pub fn answer(request: str) -> str needs { World } {
         "codes.read" | "codes.make" => codes(request),
         "text.read" | "text.languages" => read_text(request),
         "capture" => capture_still(request),
+        "capture.status" | "capture.stop" => timed_control(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),
         "keys.list" | "keys.set" | "keys.press" | "tray.state" | "tray.shot" | "tray.press" | "toast.show" | "toast.open" | "sound.play" => desk(name, request),
@@ -30,7 +31,7 @@ pub fn answer(request: str) -> str needs { World } {
         "settings.list" | "settings.get" | "settings.set" | "settings.apply" => settings(request),
         "skill" => skill(),
         "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),
-        "status" => resident_status(),
+        "status" => with_timed_status(resident_status()),
         _ if name.starts_with("record.") => record(request),
         _ if name.starts_with("video.") => video(request),
         "native" => {
@@ -48,6 +49,7 @@ pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
         "record.control" => { let _ = record(json) }
         "record.ended" => recorded(json),
+        "capture.tick" => timed_tick(json),
         "desk.ready" | "key" | "tray" | "toast" => desk_event(json),
         "pin.input" => pin_input(json),
         "overlay.input" => { let _ = overlay("overlay.act", json) }

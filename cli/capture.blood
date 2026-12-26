@@ -69,6 +69,9 @@ pub fn screen_command(args: Vec<str>) -> str needs { World } {
 
 pub fn capture_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let kind = args.get(1) ?? ""
+    if (kind == "status" || kind == "stop") && args.len() == 2 {
+        return ask("{\"ask\":\"capture.$kind\",\"dry\":$dry}")
+    }
     let kinds: Vec<str> = ["screen", "region", "last", "window"]
     if !kinds.contains(kind) { return usage("Choose capture screen, window, region or last.") }
     let request = "{\"ask\":\"capture\",\"kind\":${shatter.quote(kind)},\"dry\":$dry}"
@@ -87,6 +90,10 @@ pub fn capture_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         if !option.starts_with("--") { return usage("Unexpected capture argument $option.") }
         let key = option[2..option.len()]
+        if key == "skip-unchanged" {
+            request = shatter.put(request, "skip_unchanged", "true")
+            continue
+        }
         let on: Vec<str> = ["all", "pointer", "cursor", "shadow", "copy", "save"]
         if on.contains(key) {
             request = shatter.put(request, if key == "cursor" { "pointer" } else { key.clone() }, "true")
@@ -103,7 +110,8 @@ pub fn capture_command(args: Vec<str>, dry: bool) -> str needs { World } {
         match key {
             "out" | "from" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
             "pasteboard" | "title" | "app" => { request = shatter.put(request, key, shatter.quote(value)) }
-            "delay" => { request = shatter.put(request, key, std.json.encode(std.num.parse_f64(value) ?? -1.0)) }
+            "limit" => { request = shatter.put(request, key, "${std.num.parse_u64(value) ?? 0}") }
+            "delay" | "every" => { request = shatter.put(request, key, std.json.encode(std.num.parse_f64(value) ?? -1.0)) }
             "display" if value == "all" => { request = shatter.put(request, "all", "true") }
             "display" | "id" | "window" => {
                 let id = std.num.parse_u64(value) ?? 0

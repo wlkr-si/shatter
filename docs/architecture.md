@@ -33,7 +33,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 
 | File | Operations |
 | --- | --- |
-| `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` |
+| `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.convert` `image.thumb` `image.compare` `image.combine` `image.split` `clipboard.read` `clipboard.write` |
 | `overlay.m` | `overlay.open` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, event `overlay.done` |
 | `render.m` | `render` `render.kinds` |

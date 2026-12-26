@@ -585,7 +585,13 @@ impl Window {
                 if let (Some(cache), Some(meta)) = (&s.cache, tile) {
                     s.library.refresh_render(cache, meta);
                 }
-                if add {
+                if reply["counts"].is_object() {
+                    s.notice = field(&reply, "warning").to_owned();
+                    if reply["changed"] == false && s.notice.is_empty() {
+                        s.notice = "No private words found".into()
+                    }
+                    e.select("")
+                } else if add {
                     let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();
                     e.select(&new);
                 } else if crop || e.current().is_none() {

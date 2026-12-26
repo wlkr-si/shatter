@@ -120,7 +120,7 @@ pub fn prepare(request: str, client: i32, disconnected: || -> bool) -> str needs
     shatter.put_text(facts, "text", shatter.text(visible, "text"))
 }
 
-priv fn batch_picture(options: str, path: str, before: std.sys.Stat, out: str, client: i32, mut totals: shatter.EditPlacement) -> str needs { World } fails { std.sys.IoError } {
+priv fn batch_picture(options: str, path: str, before: std.sys.Stat, out: str, client: i32, index: u64, mut totals: shatter.EditPlacement) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(options, "dry")
     let snapshot = "${home()}/run/inbox/transfer-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
     let copy = "$snapshot/picture"
@@ -145,6 +145,9 @@ priv fn batch_picture(options: str, path: str, before: std.sys.Stat, out: str, c
         }
         let history = shatter.EditHistory {}
         shatter.edit_validate(mut edit, mut history, option_count(reading, "w", 0), option_count(reading, "h", 0))?
+        for area in report.review {
+            totals.review.push(shatter.parse_json(shatter.put(area.encode(), "index", "$index")))
+        }
         for key in report.counts.keys_view() {
             totals.counts.insert(key.clone(), (totals.counts.get(key) ?? 0) + (report.counts.get(key) ?? 0))
         }
@@ -200,7 +203,7 @@ priv fn prepare_batch(request: str, client: i32, disconnected: || -> bool) -> st
             if !issue.is_empty() { return shatter.put(issue, "index", "${i+1}") }
             let before = std.sys.Fs.lstat(paths[i])?
             sources.push(before)
-            batch_picture(request, paths[i], before, "$stage/${i+1}.png", client, mut totals)?
+            batch_picture(request, paths[i], before, "$stage/${i+1}.png", client, i + 1, mut totals)?
         } catch {
             std.sys.IoError { kind, .. } => file_error(kind)
         }

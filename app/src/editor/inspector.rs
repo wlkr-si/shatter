@@ -438,6 +438,11 @@ fn options(e: &Editor, k: Look) -> El {
             box_ = box_.child(edges);
         }
     }
+    if tool == "redact" && mark.is_none() {
+        box_ = box_.child(button(k, "redact-private", "Redact private words", false, |s, _| {
+            s.edit(json!({"ask":"edit.add","mark":{"kind":"redact","color":s.editor.color,"on":{"pattern":"private"}}}))
+        }))
+    }
     if tool == "crop" && e.doc["crop"].is_object() {
         box_ = box_.child(button(k, "uncrop", "Remove crop", false, |s, _| s.edit(json!({"ask":"edit.crop","crop":null}))))
     }

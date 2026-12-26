@@ -235,7 +235,18 @@ priv fn match_text_boxes(reading: str, on: str, limit: u64, wrap: bool, whole: b
             }
         }
     }
-    "{\"boxes\":${std.json.encode(all)},\"counts\":${counts.finish().encode()}}"
+    let review: Vec<std.json.Value> = []
+    for line in page.lines {
+        if line.confidence < 0.5 { review.push(parse_json(std.json.encode(line_box(line)))) }
+    }
+    if page.lines.is_empty() { review.push(parse_json(std.json.encode(PickBox { w: page.w, h: page.h }))) }
+    review_reply("{\"boxes\":${std.json.encode(all)},\"counts\":${counts.finish().encode()}}", review)
+}
+
+priv fn review_reply(reply: str, review: Vec<std.json.Value>) -> str {
+    if review.is_empty() { return reply.clone() }
+    let places = if review.len() == 1 { "1 place" } else { "${review.len()} places" }
+    put_text(put(reply, "review", std.json.encode(review)), "warning", "Check $places before sharing. Some words were unclear.")
 }
 
 priv fn scan_text_boxes(page: Reading, literal: str, kind: str, limit: u64, wrap: bool, mode: u64, whole: bool = false) -> str {

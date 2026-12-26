@@ -184,6 +184,7 @@ priv fn cover_box(box: PickBox, page: Reading) -> PickBox {
 }
 
 pub struct EditPlacement {
+    pub review: Vec<std.json.Value> = []
     pub counts: Map<str, u64> = Map.new()
     pub matches: Map<str, u64> = Map.new()
 }
@@ -192,7 +193,7 @@ pub fn placement_reply(reply: str, report: EditPlacement) -> str {
     let result = reply.clone()
     if !report.counts.is_empty() { result = put(result, "counts", std.json.encode(report.counts)) }
     if !report.matches.is_empty() { result = put(result, "matches", std.json.encode(report.matches)) }
-    result
+    review_reply(result, report.review)
 }
 
 pub fn edit_match_selector(value: std.json.Value) -> bool {
@@ -241,6 +242,9 @@ pub fn edit_place(mut doc: EditDocument, reading: str) -> EditPlacement fails { 
         let matched = placement_boxes(sorted, on.encode(), !cover)
         if !text(matched, "error").is_empty() { fail EditError { message: text(matched, "error") } }
         let boxes = std.json.decode<Vec<PickBox>>(field(matched, "boxes").encode()) ?? []
+        if field(matched, "review") is .List { items } {
+            for i in 0..items.len() { report.review.push(items[i].clone()) }
+        }
         let tally = field(matched, "counts")
         if tally is .Object { keys, values } {
             for i in 0..keys.len() {

@@ -106,7 +106,12 @@ priv fn recognize_text(request: str) -> str needs { World } {
     } else { page.clone() }
     if on.is_object() {
         result = shatter.put(result, "boxes", shatter.field(matched, "boxes").encode())
-        if pattern { result = shatter.put(result, "counts", shatter.field(matched, "counts").encode()) }
+        if pattern {
+            for key in ["counts", "review", "warning"] {
+                let value = shatter.field(matched, key)
+                if !value.is_null() { result = shatter.put(result, key, value.encode()) }
+            }
+        }
     }
     if join {
         let lines: Vec<str> = []

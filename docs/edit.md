@@ -114,6 +114,8 @@ A visual mark uses the first match in reading order and prefers whole words when
 
 Text-targeted redact, pixelate and blur default to every occurrence. A pattern always covers every match. Use `--on-pattern email`, comma-separated kinds such as `email,phone` or `private` for all six kinds (`email`, `phone`, `card`, `key`, `ip`, `url`). The reply gives a `counts` entry for each requested pattern, including zero. Cover padding stops at neighboring words.
 
+In the editor choose Redact, then Redact private words (`redact-private`). This sends `edit.add` with `{"kind":"redact","on":{"pattern":"private"}}` and the chosen color. Undo removes the group in one step. When words are unclear the notice gives the number of places to check before sharing. Look for `warning` and `review` in pattern replies. Review boxes use the same pixel coordinates as matches. A batch box includes the one-based picture `index`. Always inspect the result. Recognition can miss words without a warning.
+
 Use `edit ID duplicate MARK` (`edit.duplicate` with `mark_id`) to put a copy on top with a new ID, 12 pixels down and right. A cut copies in place. Use `edit ID clear` (`edit.clear`) to remove all marks together, keeping the crop, canvas margins, effects and backdrop. Unlock the affected marks first. Each command takes one undo.
 
 Edit replies include the capture's `revision`, which increases whenever an edit is saved, including undo and redo. Requests that change edits can pass `if_revision` to refuse a stale change. `edit.show` with `if_revision` returns `unchanged: true` and skips the document when the revision still matches. Undo and redo remember up to 50 changes each and trim older entries to keep the history bounded.

@@ -29,7 +29,7 @@ One line of JSON with `ask`, answered by one line of JSON. A refusal is `{"error
 
 ## The native door
 
-`native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker sleeps until the watched folders change, with a 1.5 second timeout only while there are folders to check. No Blood callbacks, no pointers in Blood. Pixels never cross the door. Operations read and write files by path. For the live overlay, ScreenCaptureKit passes its frozen image directly to AppKit inside the native call.
+`native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker waits for a configuration change. It wakes every 1.5 seconds with watched folders, or every minute for enabled retention or a failed size recount. With none of those, it waits indefinitely. No Blood callbacks, no pointers in Blood. Pixels never cross the door. Operations read and write files by path. For the live overlay, ScreenCaptureKit passes its frozen image directly to AppKit inside the native call.
 
 Each file registers its operations in one function named in `bridge.h`. Operations run on the caller's thread and may block it; `ShatterRegisterMain` runs one on the main thread. Rectangles for the screen are global points with the origin at the top left of the main display. Rectangles inside an image are pixels with the origin at the top left.
 
@@ -86,7 +86,7 @@ Backups include settings, workflows, uploader profiles and effect presets with t
 
 ## Retention and removal
 
-`status` reports logical bytes for the library, its capture folder and its trash. The totals exclude the run directory. Shatter caches them and measures the library outside the state lock. `keep_days` and `keep_bytes` default to zero. An enabled limit checks at startup, when its setting changes and about once a minute. `keep --dry-run` previews the current limits. Retention moves captures to Shatter’s trash, where `restore ID` can recover them. It keeps the newest capture, captures under an hour old, captures tagged `keep` and captures in use.
+`status` reports logical bytes for the library, its capture folder and its trash. The totals exclude the run directory. Shatter caches them and measures the library outside the state lock. It counts at startup and updates the cache as captures change. While watches or retention are active it reconciles the totals every 15 minutes. When idle it waits for another wake or restart to discover external file changes. `keep_days` and `keep_bytes` default to zero. An enabled limit checks at startup, when its setting changes and about once a minute. `keep --dry-run` previews the current limits. Retention moves captures to Shatter’s trash, where `restore ID` can recover them. It keeps the newest capture, captures under an hour old, captures tagged `keep` and captures in use.
 
 `uninstall --dry-run` lists the bundle, login item and CLI link that belong to this copy of Shatter. `uninstall` stops its resident and moves those items to macOS Trash. Add `--library` to move the Shatter library too and remove its Keychain items after the move.
 

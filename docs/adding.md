@@ -8,3 +8,5 @@ Use Blood 0.0.21. Run `tools/dev up`, then `tools/dev status --json`. Each check
 4. In `core/settings.blood` add one `setting("show_something", "boolean", .Bool { value: false }, "What it switches on"),` to `schema`. Give defaults as std.json.Value. Keep credentials out of settings.
 
 Run `tools/check` and prove the command in the signed dev app. Commit, then `tools/land`.
+
+For any new capture source call `ingest(path, request)` inside the engine. Pass an absolute file path and a JSON object with source, name, scale, x, y, display, app, bundle, title, tags and dry as available. The result is the capture object including id, original, thumb and changed, or a refusal. The source file stays yours.

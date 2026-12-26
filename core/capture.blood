@@ -1,0 +1,45 @@
+namespace shatter
+
+@derive(std.Json)
+pub struct Capture {
+    pub id: str
+    pub at: str
+    pub kind: str
+    pub w: u64
+    pub h: u64
+    pub scale: f64 = 1.0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub display: u64 = 0
+    pub app: str = ""
+    pub bundle: str = ""
+    pub title: str = ""
+    pub source: str
+    pub name: str
+    pub tags: Vec<str> = []
+    pub saved: str = ""
+    pub shared: str = ""
+    pub original: str
+    pub thumb: str
+}
+
+pub fn capture_id(id: str) -> bool {
+    if id.len() < 20 || id.len() > 32 || id.byte(8) != '-' || id.byte(15) != '-' { return false }
+    for i in 0..id.len() {
+        if i == 8 || i == 15 { continue }
+        let c = id.byte(i)
+        if !(c >= '0' && c <= '9') && !(i >= 16 && c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+pub fn video_path(path: str) -> bool {
+    let lower = std.text.lower(path)
+    lower.ends_with(".mp4") || lower.ends_with(".mov") || lower.ends_with(".m4v")
+}
+
+pub fn matches_capture(item: Capture, query: str) -> bool {
+    if query.is_empty() { return true }
+    let words = "${item.id} ${item.name} ${item.title} ${item.app} ${item.bundle} ${item.source} ${item.kind} ${std.text.join(item.tags, " ")}"
+    std.text.lower(words).contains(std.text.lower(query))
+}

@@ -1,0 +1,71 @@
+namespace shatter.engine
+
+priv fn media_extension(path: str, info: str, video: bool) -> str {
+    if video {
+        let lower = std.text.lower(path)
+        if lower.ends_with(".mov") { return "mov" }
+        if lower.ends_with(".m4v") { return "m4v" }
+        return "mp4"
+    }
+    let format = shatter.text(info, "format")
+    match format {
+        "jpeg" => "jpg",
+        "png" | "gif" | "webp" | "bmp" | "tiff" | "heic" | "avif" => format,
+        _ => "",
+    }
+}
+
+priv fn store_capture(path: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute path to an image or movie.") }
+    if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused", "Choose a regular image or video file.") }
+    let video = shatter.video_path(path)
+    let source = shatter.text(request, "source")
+    let hint = shatter.text(request, "name")
+    let names = path.split("/")
+    let now = std.sys.Clock.wall()
+    let id = std.time.format_civil(std.time.utc(now), "%Y%m%d-%H%M%S-%N")
+    let stage = "${home()}/run/import-$id"
+    let dir = "${home()}/captures/$id"
+    let dry = shatter.flag(request, "dry")
+    let input = "{\"path\":${shatter.quote(path)}}"
+    let info = shatter.native.call(if video { "video.info" } else { "image.info" }, input)
+    if !shatter.text(info, "error").is_empty() { return info }
+    let ext = media_extension(path, info, video)
+    if ext.is_empty() { return shatter.refuse("refused", "Convert this file to PNG or JPEG first.") }
+    let tags = std.json.decode<Vec<str>>(std.json.encode(shatter.field(request, "tags"))) ?? []
+    let capture = shatter.Capture {
+        id, at: std.time.format_rfc3339(now), kind: if video { "video" } else { "image" },
+        w: shatter.field(info, "w").as_u64() ?? 0, h: shatter.field(info, "h").as_u64() ?? 0,
+        scale: shatter.field(request, "scale").as_f64() ?? 1.0,
+        x: shatter.field(request, "x").as_f64() ?? 0.0, y: shatter.field(request, "y").as_f64() ?? 0.0,
+        display: shatter.field(request, "display").as_u64() ?? 0,
+        app: shatter.text(request, "app"), bundle: shatter.text(request, "bundle"), title: shatter.text(request, "title"),
+        source: if source.is_empty() { "import" } else { source },
+        name: if hint.is_empty() { names[names.len() - 1].clone() } else { hint },
+        original: "$dir/original.$ext", thumb: "$dir/thumb.jpg", tags,
+    }
+    let meta = std.json.encode(capture)
+    if dry { return shatter.put(shatter.put(meta, "dry", "true"), "changed", "false") }
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let original = "$stage/original.$ext"
+    let _ = std.sys.Fs.copy_file(path, original)?
+    let picture = if video { "$stage/frame.png" } else { original.clone() }
+    if video {
+        let frame = shatter.native.call("video.frame", "{\"path\":${shatter.quote(original)},\"out\":${shatter.quote(picture)},\"width\":400}")
+        if !shatter.text(frame, "error").is_empty() { return frame }
+    }
+    let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(picture)},\"out\":${shatter.quote("$stage/thumb.jpg")},\"max\":400}")
+    if !shatter.text(thumb, "error").is_empty() { return thumb }
+    if video { std.sys.Fs.remove(picture)? }
+    std.sys.Fs.write_atomic("$stage/meta.json", meta)?
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if std.sys.Fs.exists(dir)? || std.sys.Fs.exists("${home()}/trash/${capture.id}")? { return shatter.refuse("conflict", "The capture ID is in use. Try again.") }
+    std.sys.Fs.rename(stage, dir)?
+    shatter.put(meta, "changed", "true")
+}
+
+pub fn ingest(path: str, request: str) -> str needs { World } {
+    try { store_capture(path, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

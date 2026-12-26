@@ -9,6 +9,7 @@ pub fn entry(command: str, ask: str, purpose: str, changes: bool) -> Command {
 
 pub fn commands() -> Vec<Command> {
     [
+        entry("import FILE [--name NAME] [--tag TAG]", "import", "Keep an original and thumbnail in the library", true),
         entry("status", "status", "See the resident and its home", false),
         entry("ask JSON", "", "Send a single request to the resident", true),
         entry("describe", "describe", "List commands and refusal codes", false),

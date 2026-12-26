@@ -1,0 +1,45 @@
+namespace shatter.engine
+
+pub fn file_error(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => shatter.refuse("not-found", "Check the file path or capture ID."),
+        .Exists | .NotEmpty => shatter.refuse("conflict", "There is already a file here."),
+        .Denied => shatter.refuse("permission", "Check access to the file and Shatter home."),
+        .WouldBlock => shatter.refuse("busy", "Shatter is updating the library. Try again."),
+        _ => shatter.refuse("failed", "Could not update Shatter files: ${std.text.show(kind)}."),
+    }
+}
+
+pub fn state_lock() -> std.os.Fd needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open("${home()}/run/state.lock", .ReadWriteCreateNoFollow)?
+    errdefer { std.sys.Fs.close(move lock) ?? () }
+    let until = std.sys.Clock.now() + 1_000_000_000
+    loop {
+        try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) || std.sys.Clock.now() >= until { fail std.sys.IoError { kind, path } }
+                std.time.sleep(std.time.millis(2))
+                continue
+            }
+        }
+        return lock
+    }
+}
+
+priv fn library_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? {
+        try { std.sys.Fs.create_dir_mode(path, 448)? } catch {
+            std.sys.IoError { kind, path: at } => if !(kind is .Exists) { fail std.sys.IoError { kind, path: at } }
+        }
+    }
+    if !(std.sys.Fs.lstat(path)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+}
+
+pub fn library() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    for folder in ["captures", "trash", "workflows", "uploaders"] { library_dir("${home()}/$folder")? }
+}
+
+pub fn read_json(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read_regular_bounded(path, 8_388_608)?
+    b.to_str() ?? ""
+}

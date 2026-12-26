@@ -12,6 +12,7 @@ pub fn answer(request: str) -> str needs { World } {
     let name = shatter.text(request, "ask")
     match name {
         "describe" => shatter.describe(),
+        "import" => ingest(shatter.text(request, "path"), request),
         "status" => "{\"running\":true,\"version\":\"${shatter.VERSION}\",\"home\":${shatter.quote(home())},\"dev\":${dev()}}",
         "native" => {
             if !dev() { return shatter.refuse("refused", "Use tools/dev for native operations.") }

@@ -31,7 +31,7 @@ static UTType *Destination(NSString *format, NSError **error) {
 }
 
 static CGImageSourceRef OpenPicture(NSString *path, NSError **error) {
-  if (!path.length) {
+  if (![path isKindOfClass:NSString.class] || !path.length || [path containsString:@"\0"]) {
     *error = ShatterRefusal(@"usage", @"Give the path of a picture.");
     return NULL;
   }
@@ -48,7 +48,7 @@ static NSDictionary *PictureInfo(CGImageSourceRef source, NSError **error) {
   NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
   NSNumber *w = properties[(__bridge NSString *)kCGImagePropertyPixelWidth];
   NSNumber *h = properties[(__bridge NSString *)kCGImagePropertyPixelHeight];
-  if (!w.integerValue || !h.integerValue) {
+  if (w.integerValue <= 0 || h.integerValue <= 0) {
     *error = ShatterRefusal(@"failed", @"The file has no readable picture.");
     return nil;
   }
@@ -66,7 +66,8 @@ static CGImageRef Decode(CGImageSourceRef source, NSInteger limit, NSError **err
   NSDictionary *info = PictureInfo(source, error);
   if (!info) return NULL;
   NSInteger w = [info[@"w"] integerValue], h = [info[@"h"] integerValue];
-  if (limit < 0 || ((!limit || limit >= MAX(w, h)) && w > 134217728 / h)) {
+  double ratio = limit ? MIN(1, limit / (double)MAX(w, h)) : 1;
+  if (limit < 0 || ceil(w * ratio) * ceil(h * ratio) > 134217728) {
     *error = ShatterRefusal(@"refused", @"Choose a smaller picture or thumbnail size.");
     return NULL;
   }
@@ -119,7 +120,7 @@ static NSData *EncodePicture(CGImageRef image, UTType *type, double quality, BOO
 
 static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, BOOL thumb, NSError **error) {
   NSString *out = input[@"out"];
-  if (!out.length) {
+  if (![out isKindOfClass:NSString.class] || !out.length || [out containsString:@"\0"]) {
     *error = ShatterRefusal(@"usage", @"Give an output path.");
     return nil;
   }
@@ -132,6 +133,10 @@ static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, 
   if (quality < 0 || quality > 1 || !isfinite(quality) || limit < (thumb ? 1 : 0) || limit > 32768) {
     *error = ShatterRefusal(@"usage", @"Use quality 0 to 100 and a size between 1 and 32768.");
     return nil;
+  }
+  if ([input[@"dry"] boolValue]) {
+    if (!PictureInfo(source, error)) return nil;
+    return @{@"dry": @YES, @"changed": @NO, @"format": format, @"path": out};
   }
   CGImageRef pixels = Decode(source, limit, error);
   if (!pixels) return nil;

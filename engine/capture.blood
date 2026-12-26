@@ -3,6 +3,12 @@ namespace shatter.engine
 pub fn picture(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
     let out = shatter.text(request, "out")
+    if op.starts_with("clipboard.") && !shatter.field(request, "pasteboard").is_null() && shatter.text(request, "pasteboard").trim().is_empty() {
+        return shatter.refuse("usage", "Give a private pasteboard name or omit it.")
+    }
+    if op == "clipboard.write" && shatter.field(request, "text").is_str() && !shatter.text(request, "path").is_empty() {
+        return shatter.refuse("usage", "Copy either text or a picture.")
+    }
     let writes = op == "image.convert" || op == "image.thumb" || (op == "clipboard.read" && !out.is_empty())
     if writes && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
     if op.starts_with("image.") || (op == "clipboard.write" && !shatter.field(request, "text").is_str()) {
@@ -11,7 +17,7 @@ pub fn picture(request: str) -> str needs { World } {
         if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
     }
     if writes && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
-    if shatter.flag(request, "dry") && (writes || op == "clipboard.write") {
+    if shatter.flag(request, "dry") && op.starts_with("clipboard.") {
         return r#"{"changed":false,"dry":true}"#
     }
     shatter.native.call(op, shatter.put(request, "exclusive", "true"))
@@ -67,6 +73,9 @@ priv fn capture_issue(request: str, kind: str) -> str {
         return "Use --every SECONDS and --limit COUNT together for timed capture."
     }
     if timed && !shatter.text(request, "out").is_empty() { return "Use --save for separate timed files instead of one --out path." }
+    if shatter.field(request, "id").is_number() && shatter.field(request, "window").is_number() {
+        return "Give just one window ID."
+    }
     if shatter.flag(request, "all") && shatter.field(request, "display").is_number() { return "Choose either one display or all displays." }
     if !shatter.text(request, "from").is_empty() && (shatter.flag(request, "pointer") || shatter.flag(request, "cursor")) {
         return "A file region cannot include the live pointer."

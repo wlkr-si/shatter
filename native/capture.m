@@ -76,9 +76,12 @@ static SCShareableContent *Content(BOOL fresh, NSError **error) {
   }
 }
 
+static BOOL ShatterBundle(NSString *identifier) {
+  return [identifier isEqual:@"si.wlkr.shatter"] || [identifier hasPrefix:@"si.wlkr.shatter."];
+}
+
 static BOOL Ours(SCRunningApplication *app) {
-  return app.processID == getpid() || [app.bundleIdentifier isEqual:@"si.wlkr.shatter"] ||
-         [app.bundleIdentifier hasPrefix:@"si.wlkr.shatter."];
+  return app.processID == getpid() || ShatterBundle(app.bundleIdentifier);
 }
 
 static CGPoint Pointer(void) {
@@ -157,7 +160,7 @@ static void RegisterInventory(void) {
       Warm();
       [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil usingBlock:^(NSNotification *event) {
         NSRunningApplication *app = event.userInfo[NSWorkspaceApplicationKey];
-        if ([app.bundleIdentifier hasPrefix:@"si.wlkr.shatter."]) {
+        if (ShatterBundle(app.bundleIdentifier)) {
           @synchronized (SCShareableContent.class) { snapshot = nil; loading = nil; }
           Warm();
         }
@@ -313,7 +316,7 @@ static NSDictionary *FrontWindow(CGRect bounds) {
         !CGRectIntersectsRect(bounds, frame)) continue;
     pid_t pid = [entry[(__bridge NSString *)kCGWindowOwnerPID] intValue];
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-    if (!app || pid == getpid() || [app.bundleIdentifier hasPrefix:@"si.wlkr.shatter."]) continue;
+    if (!app || pid == getpid() || ShatterBundle(app.bundleIdentifier)) continue;
     return @{@"app": app.localizedName ?: @"", @"bundle": app.bundleIdentifier ?: @"",
              @"title": entry[(__bridge NSString *)kCGWindowName] ?: @"", @"window": entry[(__bridge NSString *)kCGWindowNumber]};
   }

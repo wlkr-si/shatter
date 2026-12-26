@@ -22,9 +22,17 @@ priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: 
 
 priv fn with_private_ink(path: str, page: str, client: i32 = -1) -> str needs { World } {
     if !shatter.reply_text(page, "code").is_empty() { return page.clone() }
+    let source = page.clone()
+    if path.ends_with("/render.png") && path.starts_with("${home()}/captures/") {
+        let dir = std.path.parent(path) ?? ""
+        let saved = read_json("$dir/edit.json") ?? ""
+        let .Ok(doc) = try shatter.edit_decode(saved) else { return shatter.put(page, "incomplete", "true") }
+        if !shatter.same_review_geometry(doc) { return shatter.put(page, "incomplete", "true") }
+        source = shatter.put(page, "review_covers", std.json.encode(shatter.review_covers(doc)))
+    }
     let scan = unread_ink(path, page, client)
     let boxes = shatter.field(scan, "boxes")
-    let result = if boxes.len() > 0 { shatter.put(page, "unread", boxes.encode()) } else { page.clone() }
+    let result = if boxes.len() > 0 { shatter.put(source, "unread", boxes.encode()) } else { source }
     if !boxes.is_array() || shatter.flag(scan, "limited") { shatter.put(result, "incomplete", "true") } else { result }
 }
 
@@ -39,7 +47,7 @@ priv fn review_render(mut report: shatter.EditPlacement, item: shatter.Capture, 
     let reading = with_private_ink(path, shatter.reading_order(raw), client)
     let scan = shatter.text_boxes(reading, r#"{"pattern":"private"}"#)
     if !shatter.reply_text(scan, "code").is_empty() { return }
-    report.review = shatter.visible_review(prior, scan)
+    report.review = std.json.decode<Vec<std.json.Value>>(shatter.field(scan, "review").encode()) ?? []
     report.incomplete = shatter.flag(scan, "incomplete")
 }
 

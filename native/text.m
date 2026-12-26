@@ -1,4 +1,4 @@
-#import "bridge.h"
+#import "support.h"
 #import <Vision/Vision.h>
 #import <CoreImage/CoreImage.h>
 
@@ -12,22 +12,12 @@ static NSMutableDictionary *Reading(NSString *text, CGRect rect, CGSize size, fl
 
 static CIImage *TextPicture(NSDictionary *input, NSError **error) {
   NSString *path = input[@"path"];
-  if (![path isKindOfClass:NSString.class] || !path.length) {
-    *error = ShatterRefusal(@"usage", @"Give a picture path.");
-    return nil;
-  }
-  if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
-    *error = ShatterRefusal(@"not-found", @"The picture was not found.");
-    return nil;
-  }
+  if (![path isKindOfClass:NSString.class] || !path.length) return ShatterFail(error, @"usage", @"Give a picture path.");
+  if (![NSFileManager.defaultManager fileExistsAtPath:path]) return ShatterFail(error, @"not-found", @"The picture was not found.");
   CIImage *image = [CIImage imageWithContentsOfURL:[NSURL fileURLWithPath:path] options:@{kCIImageApplyOrientationProperty: @YES}];
-  if (!image || CGRectIsEmpty(image.extent)) {
-    *error = ShatterRefusal(@"failed", @"The picture could not be read.");
-    return nil;
-  }
+  if (!image || CGRectIsEmpty(image.extent)) return ShatterFail(error, @"failed", @"The picture could not be read.");
   if (image.extent.size.width * image.extent.size.height > 134217728) {
-    *error = ShatterRefusal(@"refused", @"Choose a smaller picture.");
-    return nil;
+    return ShatterFail(error, @"refused", @"Choose a smaller picture.");
   }
   return image;
 }
@@ -41,8 +31,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, NSError **error) {
   if ([input[@"list"] boolValue]) return @{@"languages": supported};
   NSArray *languages = input[@"languages"] ?: @[];
   if (![languages isKindOfClass:NSArray.class] || ![[NSSet setWithArray:languages] isSubsetOfSet:[NSSet setWithArray:supported]]) {
-    *error = ShatterRefusal(@"usage", @"Choose languages from text languages.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Choose languages from text languages.");
   }
   if (languages.count) request.recognitionLanguages = languages;
   else request.automaticallyDetectsLanguage = YES;
@@ -111,8 +100,7 @@ static NSDictionary *Recognize(NSDictionary *input, NSError **error) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{ slots = dispatch_semaphore_create(2); });
   if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW)) {
-    *error = ShatterRefusal(@"busy", @"Vision is reading other pictures. Try again shortly.");
-    return nil;
+    return ShatterFail(error, @"busy", @"Vision is reading other pictures. Try again shortly.");
   }
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block NSDictionary *answer = nil;
@@ -131,8 +119,7 @@ static NSDictionary *Recognize(NSDictionary *input, NSError **error) {
     }
   });
   if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC))) {
-    *error = ShatterRefusal(@"timeout", @"Vision is still preparing recognition. Try again shortly.");
-    return nil;
+    return ShatterFail(error, @"timeout", @"Vision is still preparing recognition. Try again shortly.");
   }
   if (!answer) *error = failure ?: ShatterRefusal(@"failed", @"Vision could not read the picture.");
   return answer;
@@ -166,27 +153,19 @@ static NSDictionary *MakeCode(NSDictionary *input, NSError **error) {
   NSDictionary *filters = @{@"qr": @"CIQRCodeGenerator", @"code128": @"CICode128BarcodeGenerator",
                             @"aztec": @"CIAztecCodeGenerator", @"pdf417": @"CIPDF417BarcodeGenerator"};
   if (!filters[kind] || ![text isKindOfClass:NSString.class] || !text.length || !out.length || scale < 1 || scale > 16) {
-    *error = ShatterRefusal(@"usage", @"Choose qr, code128, aztec or pdf417, text, a PNG path and a scale from 1 to 16.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Choose qr, code128, aztec or pdf417, text, a PNG path and a scale from 1 to 16.");
   }
   CIFilter *filter = [CIFilter filterWithName:filters[kind]];
   NSData *message = [text dataUsingEncoding:[kind isEqual:@"code128"] ? NSASCIIStringEncoding : NSUTF8StringEncoding];
   if (!message || message.length > 3000 || ([kind isEqual:@"code128"] && message.length > 128)) {
-    *error = ShatterRefusal(@"usage", @"Choose a shorter message. Code 128 needs ASCII.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Choose a shorter message. Code 128 needs ASCII.");
   }
   [filter setValue:message forKey:@"inputMessage"];
   CIImage *code = filter.outputImage;
-  if (!code || CGRectIsEmpty(code.extent)) {
-    *error = ShatterRefusal(@"refused", @"This code cannot hold that message.");
-    return nil;
-  }
+  if (!code || CGRectIsEmpty(code.extent)) return ShatterFail(error, @"refused", @"This code cannot hold that message.");
   CGRect frame = CGRectInset(code.extent, -4, -4);
   NSInteger w = frame.size.width * scale, h = frame.size.height * scale;
-  if (w * h > 33554432) {
-    *error = ShatterRefusal(@"refused", @"Choose a smaller scale.");
-    return nil;
-  }
+  if (w * h > 33554432) return ShatterFail(error, @"refused", @"Choose a smaller scale.");
   NSDictionary *info = @{@"path": out, @"kind": kind, @"w": @(w), @"h": @(h), @"changed": [input[@"dry"] boolValue] ? @NO : @YES};
   if ([input[@"dry"] boolValue]) return info;
   CGImageRef bars = [[CIContext context] createCGImage:code fromRect:code.extent];
@@ -194,8 +173,7 @@ static NSDictionary *MakeCode(NSDictionary *input, NSError **error) {
   CGContextRef ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:png].CGContext;
   if (!ctx || !bars) {
     if (bars) CGImageRelease(bars);
-    *error = ShatterRefusal(@"failed", @"Could not draw this code.");
-    return nil;
+    return ShatterFail(error, @"failed", @"Could not draw this code.");
   }
   CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
   CGContextFillRect(ctx, CGRectMake(0, 0, w, h));

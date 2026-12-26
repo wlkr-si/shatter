@@ -1,4 +1,4 @@
-#import "bridge.h"
+#import "support.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -19,20 +19,16 @@ static UTType *Destination(NSString *format, NSError **error) {
   NSDictionary *types = @{@"png": UTTypePNG, @"jpeg": UTTypeJPEG, @"heic": UTTypeHEIC,
                           @"tiff": UTTypeTIFF, @"gif": UTTypeGIF, @"webp": UTTypeWebP};
   UTType *type = types[format];
-  if (!type) {
-    *error = ShatterRefusal(@"usage", @"Choose png, jpeg, heic, tiff, gif or webp.");
-    return nil;
-  }
+  if (!type) return ShatterFail(error, @"usage", @"Choose png, jpeg, heic, tiff, gif or webp.");
   NSArray *writers = CFBridgingRelease(CGImageDestinationCopyTypeIdentifiers());
   if (![writers containsObject:type.identifier]) {
-    *error = ShatterRefusal(@"refused", [NSString stringWithFormat:@"This Mac cannot write %@ pictures.", format]);
-    return nil;
+    return ShatterFail(error, @"refused", [NSString stringWithFormat:@"This Mac cannot write %@ pictures.", format]);
   }
   return type;
 }
 
 static CGImageSourceRef OpenPicture(NSString *path, NSError **error) {
-  if (![path isKindOfClass:NSString.class] || !path.length || [path containsString:@"\0"]) {
+  if (!ShatterPath(path)) {
     *error = ShatterRefusal(@"usage", @"Give the path of a picture.");
     return NULL;
   }
@@ -49,10 +45,7 @@ static NSDictionary *PictureInfo(CGImageSourceRef source, NSError **error) {
   NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
   NSNumber *w = properties[(__bridge NSString *)kCGImagePropertyPixelWidth];
   NSNumber *h = properties[(__bridge NSString *)kCGImagePropertyPixelHeight];
-  if (w.integerValue <= 0 || h.integerValue <= 0) {
-    *error = ShatterRefusal(@"failed", @"The file has no readable picture.");
-    return nil;
-  }
+  if (w.integerValue <= 0 || h.integerValue <= 0) return ShatterFail(error, @"failed", @"The file has no readable picture.");
   NSInteger orientation = [properties[(__bridge NSString *)kCGImagePropertyOrientation] integerValue];
   BOOL swap = orientation >= 5 && orientation <= 8;
   NSString *type = (__bridge NSString *)CGImageSourceGetType(source);
@@ -93,10 +86,7 @@ static NSData *EncodePicture(CGImageRef image, UTType *type, double quality, BOO
   BOOL opaque = [type isEqual:UTTypeJPEG];
   CGContextRef canvas = CGBitmapContextCreate(NULL, w, h, 8, 0, space, (CGBitmapInfo)(opaque ? kCGImageAlphaNoneSkipLast : kCGImageAlphaPremultipliedLast));
   CGColorSpaceRelease(space);
-  if (!canvas) {
-    *error = ShatterRefusal(@"failed", @"Could not allocate the picture.");
-    return nil;
-  }
+  if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the picture.");
   CGRect bounds = CGRectMake(0, 0, w, h);
   if (opaque) {
     CGContextSetRGBFillColor(canvas, 1, 1, 1, 1);
@@ -121,9 +111,8 @@ static NSData *EncodePicture(CGImageRef image, UTType *type, double quality, BOO
 
 static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, BOOL thumb, NSError **error) {
   NSString *out = input[@"out"];
-  if (![out isKindOfClass:NSString.class] || !out.length || [out containsString:@"\0"]) {
-    *error = ShatterRefusal(@"usage", @"Give an output path.");
-    return nil;
+  if (!ShatterPath(out)) {
+    return ShatterFail(error, @"usage", @"Give an output path.");
   }
   NSString *format = Format(input[@"format"] ?: (out.pathExtension.length ? out.pathExtension : (thumb ? @"jpeg" : @"png")));
   UTType *type = Destination(format, error);
@@ -132,8 +121,7 @@ static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, 
   if (quality > 1) quality /= 100;
   NSInteger limit = [(input[@"max"] ?: input[@"size"] ?: (thumb ? @400 : @0)) integerValue];
   if (quality < 0 || quality > 1 || !isfinite(quality) || limit < (thumb ? 1 : 0) || limit > 32768) {
-    *error = ShatterRefusal(@"usage", @"Use quality 0 to 100 and a size between 1 and 32768.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Use quality 0 to 100 and a size between 1 and 32768.");
   }
   if ([input[@"dry"] boolValue]) {
     if (!PictureInfo(source, error)) return nil;
@@ -158,8 +146,7 @@ static NSDictionary *Convert(NSDictionary *input, BOOL thumb, NSError **error) {
   NSString *path = InputPath(input);
   NSString *out = input[@"out"];
   if ([path.stringByResolvingSymlinksInPath isEqual:out.stringByResolvingSymlinksInPath]) {
-    *error = ShatterRefusal(@"conflict", @"Choose an output path different from the original.");
-    return nil;
+    return ShatterFail(error, @"conflict", @"Choose an output path different from the original.");
   }
   CGImageSourceRef source = OpenPicture(path, error);
   if (!source) return nil;
@@ -201,15 +188,13 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
       if (![png writeToURL:file options:NSDataWritingAtomic error:error]) return nil;
       if (![item setString:file.absoluteString forType:NSPasteboardTypeFileURL]) {
         [files removeItemAtURL:file error:nil];
-        *error = ShatterRefusal(@"failed", @"Could not attach the picture as a file.");
-        return nil;
+        return ShatterFail(error, @"failed", @"Could not attach the picture as a file.");
       }
     }
     [board clearContents];
     if (![board writeObjects:@[item]]) {
       if (file) [files removeItemAtURL:file error:nil];
-      *error = ShatterRefusal(@"busy", @"The clipboard changed. Try copying again.");
-      return nil;
+      return ShatterFail(error, @"busy", @"The clipboard changed. Try copying again.");
     }
     if (folder) {
       for (NSURL *old in [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil]) {
@@ -248,10 +233,7 @@ static NSDictionary *Paste(NSDictionary *input, NSError **error) {
   if (type && ![input[@"kind"] isEqual:@"text"]) {
     NSData *bytes = [board dataForType:type];
     CGImageSourceRef source = bytes ? CGImageSourceCreateWithData((__bridge CFDataRef)bytes, NULL) : NULL;
-    if (!source) {
-      *error = ShatterRefusal(@"failed", @"The picture on the clipboard could not be read.");
-      return nil;
-    }
+    if (!source) return ShatterFail(error, @"failed", @"The picture on the clipboard could not be read.");
     NSMutableDictionary *answer = [(input[@"out"] ? WritePicture(source, input, NO, error) : PictureInfo(source, error)) mutableCopy];
     CFRelease(source);
     answer[@"kind"] = @"image";
@@ -259,8 +241,7 @@ static NSDictionary *Paste(NSDictionary *input, NSError **error) {
   }
   NSString *text = [board stringForType:NSPasteboardTypeString];
   if (text && !input[@"out"] && ![input[@"kind"] isEqual:@"image"]) return @{@"text": text, @"kind": @"text"};
-  *error = ShatterRefusal(@"not-found", @"The clipboard has no matching picture or text.");
-  return nil;
+  return ShatterFail(error, @"not-found", @"The clipboard has no matching picture or text.");
 }
 
 void ShatterOpenImage(void) {

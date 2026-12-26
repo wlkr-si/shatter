@@ -2,9 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/probe
+header=native/bridge.h
+for h in native/*.h; do if [ "$h" -nt "$header" ]; then header=$h; fi; done
 for f in native/*.m; do
   o=build/probe/$(basename "$f").o
-  if [ ! -e "$o" ] || [ "$f" -nt "$o" ] || [ native/bridge.h -nt "$o" ]; then
+  if [ ! -e "$o" ] || [ "$f" -nt "$o" ] || [ "$header" -nt "$o" ]; then
     clang -fobjc-arc -O1 -Wall -Werror -mmacosx-version-min=15.0 -c "$f" -o "$o"
   fi
 done

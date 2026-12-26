@@ -1,4 +1,4 @@
-#import "bridge.h"
+#import "support.h"
 #import <Accelerate/Accelerate.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <ImageIO/ImageIO.h>
@@ -19,7 +19,7 @@ static CGContextRef Bitmap(int w, int h) {
 }
 
 static CGContextRef ReadFrame(NSString *path, int w, int h, NSError **error) {
-  if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath || [path containsString:@"\0"]) {
+  if (!ShatterPath(path) || !path.isAbsolutePath) {
     *error = ShatterRefusal(@"usage", @"Give absolute paths to the frames.");
     return NULL;
   }
@@ -184,8 +184,7 @@ static NSDictionary *Measure(NSArray *files, NSError **error) {
       h = (int)CGBitmapContextGetHeight(context);
       if ((uint64_t)files.count * h * h > 500000000 || (uint64_t)files.count * w * h > 536870912) {
         CGContextRelease(context);
-        *error = ShatterRefusal(@"refused", @"Use fewer frames or a smaller scroll area.");
-        return nil;
+        return ShatterFail(error, @"refused", @"Use fewer frames or a smaller scroll area.");
       }
       top = bottom = h / 3;
     }
@@ -234,34 +233,23 @@ static NSDictionary *Join(NSDictionary *input, NSError **error) {
   if (![offsets isKindOfClass:NSArray.class] || offsets.count != files.count || !out.isAbsolutePath ||
       w < 32 || w > 16384 || h < 32 || h > 8192 || top < 0 || bottom < 0 || top >= h || bottom >= h ||
       top + bottom >= h || right < 0 || right >= w) {
-    *error = ShatterRefusal(@"usage", @"Give the measured dimensions, offsets and a PNG destination.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Give the measured dimensions, offsets and a PNG destination.");
   }
   NSInteger height = h - top - bottom, width = w - right;
-  if ([offsets.firstObject integerValue] != 0) {
-    *error = ShatterRefusal(@"usage", @"Start the offsets at zero.");
-    return nil;
-  }
+  if ([offsets.firstObject integerValue] != 0) return ShatterFail(error, @"usage", @"Start the offsets at zero.");
   NSInteger low = 0, high = 0;
   for (NSNumber *offset in offsets) {
     NSInteger y = offset.integerValue;
     if (y < -131072 || y > 131072 || y > high + height || y < low - height) {
-      *error = ShatterRefusal(@"refused", @"Choose a shorter series of overlapping pictures.");
-      return nil;
+      return ShatterFail(error, @"refused", @"Choose a shorter series of overlapping pictures.");
     }
     low = MIN(low, y);
     high = MAX(high, y);
   }
   NSInteger total = high - low + height;
-  if (width * total > 134217728) {
-    *error = ShatterRefusal(@"refused", @"Choose a smaller area or a shorter page.");
-    return nil;
-  }
+  if (width * total > 134217728) return ShatterFail(error, @"refused", @"Choose a smaller area or a shorter page.");
   CGContextRef canvas = Bitmap((int)width, (int)total);
-  if (!canvas) {
-    *error = ShatterRefusal(@"failed", @"Could not allocate the scroll picture.");
-    return nil;
-  }
+  if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the scroll picture.");
   uint32_t *output = CGBitmapContextGetData(canvas);
   NSInteger start = 0, end = 0;
   for (NSUInteger i = 0; i < files.count; i++) {
@@ -289,10 +277,7 @@ static NSDictionary *Join(NSDictionary *input, NSError **error) {
   BOOL ok = dest && image && CGImageDestinationFinalize(dest);
   if (dest) CFRelease(dest);
   CGImageRelease(image);
-  if (!ok) {
-    *error = ShatterRefusal(@"failed", @"Could not encode the joined picture.");
-    return nil;
-  }
+  if (!ok) return ShatterFail(error, @"failed", @"Could not encode the joined picture.");
   if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
     if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
     return nil;
@@ -346,13 +331,11 @@ static void RegisterScrolling(void) {
   ShatterRegister(@"scroll.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSNumber *session = input[@"session"];
     if (!shatter_resident() || ![session isKindOfClass:NSNumber.class] || !session.unsignedLongLongValue) {
-      *error = ShatterRefusal(@"refused", @"Use scroll start in the signed resident.");
-      return nil;
+      return ShatterFail(error, @"refused", @"Use scroll start in the signed resident.");
     }
     @synchronized (gate) {
       if (activeSession && ![activeSession isEqual:session]) {
-        *error = ShatterRefusal(@"busy", @"Finish the current scroll capture first.");
-        return nil;
+        return ShatterFail(error, @"busy", @"Finish the current scroll capture first.");
       }
       if (input[@"advance"] && !Advance(input[@"advance"], error)) return nil;
       activeSession = session;
@@ -378,8 +361,7 @@ void ShatterOpenStitch(void) {
   ShatterRegister(@"stitch", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSArray *files = input[@"files"];
     if (![files isKindOfClass:NSArray.class] || !files.count || files.count > 256) {
-      *error = ShatterRefusal(@"usage", @"Give up to 256 frames in scroll order.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Give up to 256 frames in scroll order.");
     }
     return input[@"offsets"] ? Join(input, error) : Measure(files, error);
   });

@@ -1,14 +1,9 @@
-#import "bridge.h"
+#import "support.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreText/CoreText.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <errno.h>
-
-static id Refuse(NSError **error, NSString *code, NSString *message) {
-  *error = ShatterRefusal(code, message);
-  return nil;
-}
 
 static NSError *ScreenPermission(void) {
   return ShatterRefusal(@"permission", @"Allow Shatter in System Settings > Privacy & Security > Screen & System Audio Recording.");
@@ -33,23 +28,21 @@ static NSError *RecordProblem(NSError *error) {
 
 static BOOL Wait(dispatch_semaphore_t done, double seconds, NSError **error) {
   if (!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC))) return YES;
-  Refuse(error, @"timeout", @"The video operation took too long. Try a shorter clip.");
+  ShatterFail(error, @"timeout", @"The video operation took too long. Try a shorter clip.");
   return NO;
 }
 
 static NSURL *VideoURL(NSDictionary *input, NSString *key, NSError **error) {
   NSString *path = input[key];
-  if (![path isKindOfClass:NSString.class] || !path.length || [path containsString:@"\0"]) {
-    return Refuse(error, @"usage", [NSString stringWithFormat:@"Supply a file name for %@.", key]);
+  if (!ShatterPath(path)) {
+    return ShatterFail(error, @"usage", [NSString stringWithFormat:@"Supply a file name for %@.", key]);
   }
   NSURL *url = [NSURL fileURLWithPath:path.stringByExpandingTildeInPath];
   BOOL folder = NO;
   BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:url.path isDirectory:&folder];
   if ([key isEqual:@"path"]) {
-    if (!exists || folder) return Refuse(error, @"not-found", @"Choose an existing video file.");
-  } else if (exists) {
-    return Refuse(error, @"conflict", @"Choose a new output path. That name is already in use.");
-  }
+    if (!exists || folder) return ShatterFail(error, @"not-found", @"Choose an existing video file.");
+  } else if (exists) return ShatterFail(error, @"conflict", @"Choose a new output path. That name is already in use.");
   return url;
 }
 
@@ -60,7 +53,7 @@ static AVURLAsset *Movie(NSDictionary *input, NSError **error) {
   for (AVAssetTrack *track in movie.tracks) {
     if ([track.mediaType isEqual:AVMediaTypeVideo] && CMTIME_IS_NUMERIC(movie.duration) && movie.duration.value > 0) return movie;
   }
-  return Refuse(error, @"refused", @"Choose a readable movie with a video track.");
+  return ShatterFail(error, @"refused", @"Choose a readable movie with a video track.");
 }
 
 static NSDictionary *Info(AVURLAsset *movie) {
@@ -98,9 +91,9 @@ static NSDictionary *Trim(NSDictionary *input, NSError **error) {
   if (!out) return nil;
   double start = [input[@"from"] doubleValue], duration = CMTimeGetSeconds(movie.duration);
   double end = input[@"to"] ? [input[@"to"] doubleValue] : duration;
-  if (!(0 <= start && start < end && end <= duration)) return Refuse(error, @"usage", @"Choose start and end times inside the video, in seconds.");
+  if (!(0 <= start && start < end && end <= duration)) return ShatterFail(error, @"usage", @"Choose start and end times inside the video, in seconds.");
   AVAssetExportSession *session = [AVAssetExportSession exportSessionWithAsset:movie presetName:AVAssetExportPresetHighestQuality];
-  if (![session.supportedFileTypes containsObject:AVFileTypeMPEG4]) return Refuse(error, @"refused", @"This video cannot be exported to MP4.");
+  if (![session.supportedFileTypes containsObject:AVFileTypeMPEG4]) return ShatterFail(error, @"refused", @"This video cannot be exported to MP4.");
   session.outputURL = out;
   session.outputFileType = AVFileTypeMPEG4;
   session.timeRange = CMTimeRangeFromTimeToTime(Seconds(start), Seconds(end));
@@ -171,12 +164,12 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
   if (!out) return nil;
   AVAssetImageGenerator *frames = Frames(movie);
   double duration = CMTimeGetSeconds(movie.duration), at = [input[@"at"] doubleValue];
-  if (!(at >= 0 && at < duration)) return Refuse(error, @"usage", @"Choose a frame time inside the video, in seconds.");
+  if (!(at >= 0 && at < duration)) return ShatterFail(error, @"usage", @"Choose a frame time inside the video, in seconds.");
   int columns = sheet ? [input[@"columns"] ?: @4 intValue] : 1;
   int rows = sheet ? [input[@"rows"] ?: @3 intValue] : 1;
   int width = [input[@"width"] ?: (sheet ? @256 : @0) intValue];
   if (columns < 1 || rows < 1 || columns > 12 || rows > 12 || width < (sheet ? 64 : 0) || width > 8192)
-    return Refuse(error, @"usage", @"Use 1–12 rows and columns and tiles 64–8192 pixels wide.");
+    return ShatterFail(error, @"usage", @"Use 1–12 rows and columns and tiles 64–8192 pixels wide.");
   if (width) frames.maximumSize = CGSizeMake(width, 8192);
   CGImageRef picture = NULL;
   CGContextRef ctx = NULL;
@@ -197,7 +190,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
       h = (int)CGImageGetHeight(frame) + 24;
       if ((double)w * h * count > 32000000 || !(ctx = Bitmap(NULL, w * columns, h * rows, 0))) {
         CGImageRelease(frame);
-        return Refuse(error, @"refused", @"Choose fewer or smaller contact sheet tiles.");
+        return ShatterFail(error, @"refused", @"Choose fewer or smaller contact sheet tiles.");
       }
       CGContextSetRGBFillColor(ctx, .07, .08, .1, 1);
       CGContextFillRect(ctx, CGRectMake(0, 0, w * columns, h * rows));
@@ -211,7 +204,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
     picture = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
   }
-  if (!picture) return Refuse(error, @"failed", @"Could not make the picture.");
+  if (!picture) return ShatterFail(error, @"failed", @"Could not make the picture.");
   NSMutableData *png = [NSMutableData data];
   CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
   CGImageDestinationAddImage(dest, picture, NULL);
@@ -238,7 +231,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
       AVNumberOfChannelsKey:@(channels), AVEncoderBitRateKey:@(channels * 96000)};
   AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:settings];
   input.expectsMediaDataInRealTime = YES;
-  if (![_file canAddInput:input]) return Refuse(error, @"refused", @"Cannot add this audio track to the movie.");
+  if (![_file canAddInput:input]) return ShatterFail(error, @"refused", @"Cannot add this audio track to the movie.");
   [_file addInput:input];
   return input;
 }
@@ -259,7 +252,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
       sourcePixelBufferAttributes:@{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
       (id)kCVPixelBufferWidthKey:@(w), (id)kCVPixelBufferHeightKey:@(h), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}}];
   if (![_file canAddInput:_video]) {
-    Refuse(error, @"refused", @"The movie cannot use those video settings.");
+    ShatterFail(error, @"refused", @"The movie cannot use those video settings.");
     return NO;
   }
   [_file addInput:_video];
@@ -334,7 +327,7 @@ static NSDictionary *Sample(NSDictionary *input, NSError **error) {
   int fps = [input[@"fps"] ?: @30 intValue];
   double duration = [input[@"duration"] ?: @10 doubleValue];
   if (fps < 1 || fps > 120 || !(duration > 0 && duration <= 600))
-    return Refuse(error, @"usage", @"Choose 1–120 fps and a sample up to 600 seconds long.");
+    return ShatterFail(error, @"usage", @"Choose 1–120 fps and a sample up to 600 seconds long.");
   ShatterWriter *writer = [ShatterWriter new];
   if (![writer open:out width:640 height:360 fps:fps options:input live:NO error:error]) return nil;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
@@ -436,7 +429,7 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSU
   int last = 0;
   *written = 0;
   for (int i = 0; i < count; i++) {
-    if (until.timeIntervalSinceNow <= 0) return Refuse(error, @"timeout", @"Try a shorter video or smaller GIF.");
+    if (until.timeIntervalSinceNow <= 0) return ShatterFail(error, @"timeout", @"Try a shorter video or smaller GIF.");
     int start = (int)llround((double)i * ticks / count);
     int end = (int)llround((double)(i + 1) * ticks / count);
     CGImageRef frame = CopyFrame(frames, CMTimeMultiplyByRatio(movie.duration, i, count), error);
@@ -444,7 +437,7 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSU
     CGContextRef ctx = Bitmap(pixels.mutableBytes, w, h, w * 4);
     if (!ctx) {
       CGImageRelease(frame);
-      return Refuse(error, @"failed", @"Could not allocate a GIF frame.");
+      return ShatterFail(error, @"failed", @"Could not allocate a GIF frame.");
     }
     CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), frame);
     CGContextRelease(ctx);
@@ -468,7 +461,7 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSU
     BOOL ok;
     @autoreleasepool { ok = delta && AppendDelta(gif, delta, rect.origin.x, rect.origin.y, end - start, &delayAt); }
     if (delta) CGImageRelease(delta);
-    if (!ok) return Refuse(error, @"failed", @"ImageIO could not encode a GIF frame.");
+    if (!ok) return ShatterFail(error, @"failed", @"ImageIO could not encode a GIF frame.");
     (*written)++;
     last = start;
     if (gif.length >= limit) return nil;
@@ -488,9 +481,9 @@ static NSDictionary *GIF(NSDictionary *input, NSError **error) {
   double duration = CMTimeGetSeconds(movie.duration);
   long long budget = [input[@"max_bytes"] ?: @134217728 longLongValue];
   if (width < 1 || width > 4096 || fps < 1 || fps > 50 || budget < 1)
-    return Refuse(error, @"usage", @"Use 1–50 fps, a width of 1–4096 and a positive byte limit.");
+    return ShatterFail(error, @"usage", @"Use 1–50 fps, a width of 1–4096 and a positive byte limit.");
   if (original <= 0 || height <= 0 || duration * fps > 18000)
-    return Refuse(error, @"refused", @"Trim the video first or use a lower frame rate.");
+    return ShatterFail(error, @"refused", @"Trim the video first or use a lower frame rate.");
   int w = MIN(width, original), ticks = MAX(2, (int)llround(duration * 100));
   int count = MAX(1, MIN(ticks / 2, (int)llround(duration * fps)));
   int readable = MIN(w, 320);
@@ -498,7 +491,7 @@ static NSDictionary *GIF(NSDictionary *input, NSError **error) {
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
   for (;;) {
     int h = MAX(1, (int)llround((double)w * height / original));
-    if (h > 8192 || w * h > 12000000) return Refuse(error, @"refused", @"Choose a smaller GIF width.");
+    if (h > 8192 || w * h > 12000000) return ShatterFail(error, @"refused", @"Choose a smaller GIF width.");
     int written;
     NSData *data;
     NSError *failure = nil;
@@ -516,7 +509,7 @@ static NSDictionary *GIF(NSDictionary *input, NSError **error) {
     else if (count > MAX(2, duration * 4)) count = MAX(2, count * 2 / 3);
     else if (w > 48) w = MAX(48, w * 3 / 4);
     else if (count > 2 && ticks <= 65535 * (count / 2)) count = MAX(2, count / 2);
-    else return Refuse(error, @"refused", @"The GIF cannot fit. Increase the byte limit or trim the video.");
+    else return ShatterFail(error, @"refused", @"The GIF cannot fit. Increase the byte limit or trim the video.");
   }
 }
 
@@ -621,7 +614,7 @@ static void CloseBar(void) {
 }
 
 static NSDictionary *BarShot(NSDictionary *input, NSError **error) {
-  if (!bar) return Refuse(error, @"not-running", @"Start a recording first.");
+  if (!bar) return ShatterFail(error, @"not-running", @"Start a recording first.");
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
   NSBitmapImageRep *bitmap = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
@@ -711,11 +704,10 @@ static ShatterRecording *current;
       _canShow = YES;
       break;
     }
-    if (!filter) return Refuse(error, @"not-found", @"Choose a visible window outside Shatter.");
+    if (!filter) return ShatterFail(error, @"not-found", @"Choose a visible window outside Shatter.");
   } else {
     BOOL area = _options[@"w"] != nil;
-    CGRect region = CGRectMake([_options[@"x"] doubleValue], [_options[@"y"] doubleValue],
-                               [_options[@"w"] doubleValue], [_options[@"h"] doubleValue]);
+    CGRect region = ShatterRect(_options);
     if (!display && !area) display = CGMainDisplayID();
     NSMutableArray *exclude = [NSMutableArray array];
     for (SCRunningApplication *app in content.applications) {
@@ -740,14 +732,14 @@ static ShatterRecording *current;
       if (area) config.sourceRect = CGRectOffset(region, -screen.frame.origin.x, -screen.frame.origin.y);
       break;
     }
-    if (!filter) return Refuse(error, @"not-found", @"Choose a connected display or an area inside one display.");
+    if (!filter) return ShatterFail(error, @"not-found", @"Choose a connected display or an area inside one display.");
   }
   CGFloat scale = MAX(1, filter.pointPixelScale);
   if (![_options[@"codec"] isEqual:@"hevc"]) scale = MIN(scale, MIN(4096 / frame.size.width, 2304 / frame.size.height));
   config.width = 2 * floor(frame.size.width * scale / 2);
   config.height = 2 * floor(frame.size.height * scale / 2);
   if (config.width < 2 || config.height < 2 || config.width * config.height > 36000000)
-    return Refuse(error, @"usage", @"Choose a recording area between 2 pixels and 36 megapixels.");
+    return ShatterFail(error, @"usage", @"Choose a recording area between 2 pixels and 36 megapixels.");
   _location = @{@"x":@(frame.origin.x), @"y":@(frame.origin.y), @"scale":@(scale), @"display":@(display)};
   config.minimumFrameInterval = CMTimeMake(1, _fps);
   config.pixelFormat = kCVPixelFormatType_32BGRA;
@@ -991,7 +983,7 @@ static ShatterRecording *current;
   _url = VideoURL(options, @"out", error);
   if (!_url) return nil;
   if (_fps < 1 || _fps > 120 || _limit < 0 || !isfinite(_limit))
-    return Refuse(error, @"usage", @"Use 1–120 fps and a positive duration.");
+    return ShatterFail(error, @"usage", @"Use 1–120 fps and a positive duration.");
   __block BOOL reserved = NO;
   dispatch_sync(recorderQueue, ^{
     if (!current && ![lastRecording[@"state"] isEqual:@"saving"]) {
@@ -1000,7 +992,7 @@ static ShatterRecording *current;
       reserved = YES;
     }
   });
-  if (!reserved) return Refuse(error, @"busy", @"Stop the current recording and wait for it to finish.");
+  if (!reserved) return ShatterFail(error, @"busy", @"Stop the current recording and wait for it to finish.");
   BOOL ready = NO;
   __block NSDictionary *reply;
   @try {
@@ -1020,7 +1012,7 @@ static ShatterRecording *current;
       }
     });
   }
-  if (!reply && _stopRequested) return Refuse(error, @"refused", @"The recording was stopped before it started.");
+  if (!reply && _stopRequested) return ShatterFail(error, @"refused", @"The recording was stopped before it started.");
   if (!reply) *error = RecordProblem(*error ?: _startupFailure);
   return reply;
 }
@@ -1097,7 +1089,7 @@ static void OpenRecorder(void) {
   recorderQueue = dispatch_queue_create("si.wlkr.shatter.record", work);
   ShatterRegisterMain(@"record.shot", ^NSDictionary *(NSDictionary *input, NSError **error) { return BarShot(input, error); });
   ShatterRegister(@"record.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    if (NSThread.isMainThread) return Refuse(error, @"refused", @"Start recording through the resident request socket.");
+    if (NSThread.isMainThread) return ShatterFail(error, @"refused", @"Start recording through the resident request socket.");
     return [[ShatterRecording new] start:input error:error];
   });
   RecordOp(@"record.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
@@ -1108,17 +1100,17 @@ static void OpenRecorder(void) {
     return state;
   });
   RecordOp(@"record.pause", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return Refuse(error, @"conflict", @"That recording ended.");
-    if (!current) return Refuse(error, @"not-running", @"Start a recording first.");
+    if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return ShatterFail(error, @"conflict", @"That recording ended.");
+    if (!current) return ShatterFail(error, @"not-running", @"Start a recording first.");
     if ([current isStarting])
-      return Refuse(error, @"busy", @"Wait for the recording to finish starting.");
+      return ShatterFail(error, @"busy", @"Wait for the recording to finish starting.");
     return [current pause:[input[@"paused"] ?: @YES boolValue]];
   });
   RecordOp(@"record.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!current && ([lastRecording[@"state"] isEqual:@"saving"] || [lastRecording[@"recording"] isEqual:input[@"recording"]])) {
       return @{@"changed":@NO, @"state":lastRecording[@"state"], @"recording":lastRecording[@"recording"]};
     }
-    if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return Refuse(error, @"conflict", @"That recording ended.");
+    if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return ShatterFail(error, @"conflict", @"That recording ended.");
     if (!current) return @{@"changed":@NO, @"state":lastRecording[@"state"] ?: @"idle"};
     return [current stop];
   });

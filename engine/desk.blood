@@ -4,14 +4,23 @@ priv fn configured_keys(stored: std.json.Value) -> str needs { World } {
     workflow_keys(base_keys(stored), "", "")
 }
 
-priv fn base_keys(stored: std.json.Value) -> str {
+priv fn base_keys(stored: std.json.Value) -> str needs { World } {
     let table = std.json.object()
     for def in shatter.schema() {
         if def.key.starts_with("hotkey_") {
             table.push(def.key[7..def.key.len()].clone(), effective_setting(def, stored))
         }
     }
-    std.json.encode(table.finish())
+    let raw = std.json.encode(table.finish())
+    if !system_problem(apply_keys(raw, true)) { return raw }
+    let clean = "{}"
+    for def in shatter.schema() {
+        if !def.key.starts_with("hotkey_") { continue }
+        let name = def.key[7..def.key.len()].clone()
+        let candidate = shatter.put_text(clean, name, shatter.text(raw, name))
+        clean = if system_problem(apply_keys(candidate, true)) { shatter.put_text(clean, name, "") } else { candidate }
+    }
+    clean
 }
 
 priv fn menu_for(table: str) -> str needs { World } {

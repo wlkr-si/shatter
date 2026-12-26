@@ -80,7 +80,13 @@ pub fn resident_status() -> str needs { World } {
         if !stored.is_object() { unreadable.push("settings.json") }
     }
     let options = std.json.object()
-    for def in shatter.schema() { options.push(def.key, setting_value(def.key)) }
+    let stored = stored_settings() ?? .Null
+    let shortcuts = base_keys(stored)
+    for def in shatter.schema() {
+        let value = if def.key.starts_with("hotkey_") { shatter.field(shortcuts, def.key[7..def.key.len()]) }
+            else { effective_setting(def, stored) }
+        options.push(def.key, value)
+    }
     let overlay = shatter.flag(shatter.native.call("overlay.state", "{}"), "open")
     let recording = shatter.native.call("record.state", "{}")
     let scrolling = shatter.native.call("scroll.state", "{}")

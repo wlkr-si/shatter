@@ -44,6 +44,8 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
     defer { std.sys.Fs.close(move lock) ?? () }
     let stored = stored_settings()?
     if !stored.is_object() { return shatter.refuse("failed", "Repair settings.json before making changes. It must contain a JSON object.") }
+    let shortcuts = base_keys(stored)
+    let proposed = shortcuts.clone()
     let rows: Vec<std.json.Value> = []
     let next = std.json.encode(stored)
     let changed = false
@@ -68,9 +70,12 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
         }
         let cue = shatter.cue_setting(keys[i])
         if !cue.is_empty() && (values[i].as_str() ?? "") != "none" { enable_cues.push(cue) }
+        let shortcut = def.key.starts_with("hotkey_")
+        if shortcut { proposed = shatter.put(proposed, def.key[7..def.key.len()], values[i].encode()) }
         if name == "settings.set" {
             let expected = shatter.field(request, "if_value")
-            if !expected.is_null() && !matches_setting(expected, effective_setting(def, stored)) {
+            let current = if shortcut { shatter.field(shortcuts, def.key[7..def.key.len()]) } else { effective_setting(def, stored) }
+            if !expected.is_null() && !matches_setting(expected, current) && !matches_setting(values[i], current) {
                 return shatter.refuse("conflict", "This setting changed. Reload Settings and try again.")
             }
         }
@@ -90,13 +95,13 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
             next = shatter.put(next, "sound_actions", std.json.encode(active))
         }
     }
+    let before = if changed || proposed != shortcuts { workflow_keys(shortcuts, "", "") } else { "" }
+    let after = if proposed != shortcuts { workflow_keys(proposed, "", "") } else { before.clone() }
+    if before != after {
+        let result = apply_keys(after, dry || !changed)
+        if !shatter.text(result, "error").is_empty() { return result }
+    }
     if changed {
-        let before = configured_keys(stored)
-        let after = configured_keys(std.json.decode<std.json.Value>(next) ?? .Null)
-        if before != after {
-            let result = apply_keys(after, dry)
-            if !shatter.text(result, "error").is_empty() { return result }
-        }
         if !dry {
             try { std.sys.Fs.write_atomic("${home()}/settings.json", "$next\n")? } catch {
                 std.sys.IoError { kind, path } => {
@@ -115,7 +120,9 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
         if name == "settings.get" || name == "settings.set" {
             if key != def.key { continue }
         }
-        let value = effective_setting(def, current)
+        let value = if def.key.starts_with("hotkey_") {
+            shatter.field(if dry { shortcuts } else { proposed }, def.key[7..def.key.len()])
+        } else { effective_setting(def, current) }
         let row = shatter.put(std.json.encode(def), "value", std.json.encode(value))
         if name != "settings.list" && !shatter.cue_setting(def.key).is_empty() {
             row = shatter.put(row, "sound_actions", cue_actions(current).encode())

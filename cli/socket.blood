@@ -85,7 +85,7 @@ priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatte
 
 priv fn events() needs { shatter.engine.World } {
     while true {
-        let next = shatter.native.event(10.0)
+        let next = shatter.native.event(0.0)
         if !next.is_empty() { shatter.engine.event(next) }
     }
 }

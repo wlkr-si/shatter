@@ -4,6 +4,7 @@ static NSMutableDictionary<NSString *, ShatterOp> *ops;
 static NSMutableDictionary<NSNumber *, NSData *> *replies;
 static NSMutableArray<NSData *> *events;
 static NSCondition *gate;
+static dispatch_semaphore_t watch;
 static uint64_t next_reply;
 
 static void Open(void) {
@@ -13,6 +14,7 @@ static void Open(void) {
     replies = [NSMutableDictionary dictionary];
     events = [NSMutableArray array];
     gate = [NSCondition new];
+    watch = dispatch_semaphore_create(0);
     ShatterOpenCapture();
     ShatterOpenImage();
     ShatterOpenTools();
@@ -100,14 +102,28 @@ uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, 
 
 uint64_t shatter_event(double seconds) {
   Open();
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
-  [gate lock];
-  while (events.count == 0 && [gate waitUntilDate:until]) {
+  @autoreleasepool {
+    NSDate *until = seconds > 0 ? [NSDate dateWithTimeIntervalSinceNow:seconds] : nil;
+    [gate lock];
+    while (events.count == 0) {
+      if (!until) [gate wait];
+      else if (![gate waitUntilDate:until]) break;
+    }
+    NSData *data = events.firstObject;
+    if (data) [events removeObjectAtIndex:0];
+    [gate unlock];
+    return data ? Keep(data) : 0;
   }
-  NSData *data = events.firstObject;
-  if (data) [events removeObjectAtIndex:0];
-  [gate unlock];
-  return data ? Keep(data) : 0;
+}
+
+bool shatter_watch_wait(double seconds) {
+  Open();
+  return dispatch_semaphore_wait(watch, seconds > 0 ? dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)) : DISPATCH_TIME_FOREVER) == 0;
+}
+
+void shatter_watch_changed(void) {
+  Open();
+  dispatch_semaphore_signal(watch);
 }
 
 size_t shatter_size(uint64_t reply) {

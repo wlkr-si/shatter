@@ -3,6 +3,8 @@ namespace shatter.native
 pub shareable extern service Apple {
     priv fn send(op: [u8], json: [u8]) -> u64 = "shatter_call";
     priv fn next(seconds: f64) -> u64 = "shatter_event";
+    pub fn watch_wait(seconds: f64) -> bool = "shatter_watch_wait";
+    pub fn watch_changed() = "shatter_watch_changed";
     priv fn size(reply: u64) -> u64 = "shatter_size";
     priv fn take(reply: u64, mut out: [u8]) = "shatter_take";
     pub fn resident() -> bool = "shatter_resident";

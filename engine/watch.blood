@@ -116,6 +116,7 @@ priv fn watch_update(request: str) -> str needs { World } fails { std.sys.IoErro
     if changed && !dry {
         library_dir("${home()}/watch-seen")?
         std.sys.Fs.write_atomic(watch_file(), std.json.encode(next))?
+        shatter.native.Apple.watch_changed()
     }
     "{\"changed\":${changed && !dry},\"dry\":$dry}"
 }
@@ -172,11 +173,12 @@ priv fn watch_once(w: WatchFolder, previous: Map<str, std.sys.Stat>, mut next: M
 pub fn watch_loop() needs { World } {
     let previous: Map<str, std.sys.Stat> = Map.new()
     while true {
-        std.time.sleep(std.time.millis(1500))
+        let folders = watch_config() ?? []
         let next: Map<str, std.sys.Stat> = Map.new()
-        for w in watch_config() ?? [] {
+        for w in folders {
             try { watch_once(w, previous, mut next)? } catch { std.sys.IoError { .. } => note("watch", "failed") }
         }
-        previous = next
+        let changed = shatter.native.Apple.watch_wait(if folders.is_empty() { 0.0 } else { 1.5 })
+        previous = if changed { Map.new() } else { next }
     }
 }

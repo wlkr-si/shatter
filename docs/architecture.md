@@ -29,7 +29,7 @@ One line of JSON with `ask`, answered by one line of JSON. A refusal is `{"error
 
 ## The native door
 
-`native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. No Blood callbacks, no pointers in Blood. Pixels never cross the door: operations read and write files by path.
+`native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker sleeps until the watched folders change, with a 1.5 second timeout only while there are folders to check. No Blood callbacks, no pointers in Blood. Pixels never cross the door: operations read and write files by path.
 
 Each file registers its operations in one function named in `bridge.h`. Operations run on the caller's thread and may block it; `ShatterRegisterMain` runs one on the main thread. Rectangles for the screen are global points with the origin at the top left of the main display. Rectangles inside an image are pixels with the origin at the top left.
 

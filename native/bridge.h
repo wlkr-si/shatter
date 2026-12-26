@@ -25,6 +25,8 @@ void ShatterOpenNet(void);
 
 uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, size_t json_length);
 uint64_t shatter_event(double seconds);
+bool shatter_watch_wait(double seconds);
+void shatter_watch_changed(void);
 size_t shatter_size(uint64_t reply);
 void shatter_take(uint64_t reply, uint8_t *out, size_t length);
 bool shatter_resident(void);

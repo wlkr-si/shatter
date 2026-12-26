@@ -325,7 +325,15 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
             },
         }
     };
-    form = form.child(settings.child(detail));
+    settings = settings.child(detail);
+    if !f.error.is_empty() {
+        settings = settings.child(button(k, "dismiss", "Dismiss", false, |s, _| {
+            if let Some(form) = s.movie.as_mut().and_then(|v| v.export.as_mut()) {
+                form.error.clear();
+            }
+        }));
+    }
+    form = form.child(settings);
     let hint = format!("{} path", f.extension().to_uppercase());
     let path = row().grow(1.).min_w(0.).h(k.field_height()).center_y().px(10.).fill(k.mat).radius(6.).child(
         k.input(&f.input, 13.)

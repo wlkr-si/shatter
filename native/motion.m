@@ -114,10 +114,8 @@ static void Spring(CALayer *layer, NSString *key, id from, id to, double duratio
   spring.stiffness = omega*omega;
   spring.damping = 2*omega;
   spring.duration = duration;
-  if (delay > 0) {
-    spring.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil]+delay;
-    spring.fillMode = kCAFillModeBackwards;
-  }
+  spring.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil]+delay;
+  spring.fillMode = kCAFillModeBackwards;
   spring.fromValue = from;
   spring.toValue = to;
   spring.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
@@ -201,7 +199,7 @@ NSRect SHToastFrame(NSRect source, NSSize image) {
   return Corner(display.visibleFrame,SHToastSize(image));
 }
 
-static const double Snap = .025, Across = .166, Drop = .20, Develop = .10;
+static const double Snap = .020, Across = .145, Drop = .170, Develop = .10;
 
 static double Response(double t, double duration) {
   if (t <= 0) return 0;
@@ -272,7 +270,7 @@ static void Flight(CALayer *stage, CGImageRef picture, NSRect from, NSRect to, B
   Track(carrier,@"transform.translation.x",NSMidX(source)-NSMidX(target),0,t,delay,Across);
   Track(carrier,@"transform.translation.y",NSMidY(source)-NSMidY(target),0,t,delay,Drop);
   if (editing) {
-    Track(tile,@"opacity",1,0,t,.15,Drop-.15);
+    Track(tile,@"opacity",1,0,t,.135,Drop-.135);
   } else {
     CALayer *shade = [CALayer layer];
     shade.frame = tile.bounds;
@@ -320,14 +318,15 @@ void SHFly(NSImage *image, NSRect start, NSRect end, BOOL editing, void (^arrive
   panel.ignoresMouseEvents = YES;
   panel.contentView.wantsLayer = YES;
   travel = panel;
+  double duration = reduced ? Develop : editing ? Drop : Snap+Drop;
+  dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW,duration*NSEC_PER_SEC);
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   Flight(panel.contentView.layer,picture,NSOffsetRect(start,-span.origin.x,-span.origin.y),
          NSOffsetRect(end,-span.origin.x,-span.origin.y),editing,reduced,NAN);
   [panel orderFrontRegardless];
   [CATransaction commit];
-  double duration = reduced ? Develop : editing ? Drop : Snap+Drop;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,duration*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+  dispatch_after(deadline,dispatch_get_main_queue(),^{
     if (travel != panel) return;
     arrived();
     if (travel == panel) SHInterrupt();
@@ -581,5 +580,5 @@ static NSDictionary *Film(NSDictionary *input, NSError **error) {
     @"curve":@"1 - (1 + t*sqrt(k/m))*exp(-t*sqrt(k/m))",
     @"springs":@{@"x":SpringInfo(Across),@"y_scale":SpringInfo(Drop),@"enter":SpringInfo(PoseTime(SHEnter,SHRest)),
                  @"press":SpringInfo(PoseTime(SHRest,SHPressed)),@"exit":SpringInfo(PoseTime(SHRest,SHExit))},
-    @"snap_ms":@(Snap*1000)};
+    @"snap_ms":@(reduced ? 0 : Snap*1000)};
 }

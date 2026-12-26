@@ -550,22 +550,27 @@ void ShatterOpenDesk(void) {
     if (![preview.token isEqual:input[@"session"]] || !toast.visible) return @{@"changed":@NO};
     NSImage *picture = preview.image;
     NSRect start = toast.frame;
-    InterruptToast();
-    NSArray *rect = input[@"rect"];
+    NSRect image = NSZeroRect;
+    for (NSArray *tile in input[@"tiles"]) {
+      if (![tile isKindOfClass:NSArray.class] || tile.count != 4) continue;
+      NSRect part = NSMakeRect([tile[0] doubleValue],[tile[1] doubleValue],[tile[2] doubleValue],[tile[3] doubleValue]);
+      image = NSUnionRect(image,part);
+    }
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
-    if ([rect isKindOfClass:NSArray.class] && rect.count == 4 && [app.bundleIdentifier isEqual:@"si.wlkr.shatter.window"]) {
+    if (!NSIsEmptyRect(image) && [app.bundleIdentifier isEqual:@"si.wlkr.shatter.window"]) {
       NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,kCGNullWindowID));
       for (NSDictionary *window in windows) {
         if ([window[(id)kCGWindowOwnerPID] intValue] != app.processIdentifier || [window[(id)kCGWindowLayer] intValue]) continue;
         CGRect frame;
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds],&frame)) continue;
-        CGFloat x = NSMinX(frame)+[rect[0] doubleValue];
-        CGFloat y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(frame)+[input[@"height"] doubleValue]-[rect[1] doubleValue]-[rect[3] doubleValue];
-        NSRect end = NSMakeRect(x,y,[rect[2] doubleValue],[rect[3] doubleValue]);
-        if (!NSIsEmptyRect(end)) SHFly(picture,start,end,YES,^{});
-        break;
+        CGFloat x = NSMinX(frame)+NSMinX(image);
+        CGFloat y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(frame)+[input[@"height"] doubleValue]-NSMaxY(image);
+        InterruptToast();
+        SHFly(picture,start,(NSRect){NSMakePoint(x,y),image.size},YES,^{});
+        return @{@"changed":@YES};
       }
     }
+    CloseToast();
     return @{@"changed":@YES};
   });
   ShatterRegisterMain(@"toast.invalidate", ^NSDictionary *(NSDictionary *input, NSError **error) {

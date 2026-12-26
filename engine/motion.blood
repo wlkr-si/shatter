@@ -27,16 +27,16 @@ pub fn handoff_to_editor(session: str) needs { World } {
     if session.is_empty() { return }
     let tree = shatter.field(window_request(r#"{"ask":"window.tree","tree":true}"#), "tree")
     let elements = tree.get("elements") ?? .Null
-    let input = shatter.put("{}", "session", shatter.quote(session))
-    let height = (tree.get("viewport") ?? .Null).at(1) ?? .Null
+    let tiles: Vec<str> = []
     for i in 0..elements.len() {
         let part = elements.at(i) ?? .Null
-        if (part.get("key") ?? .Null).as_str() == .Some("render") {
-            input = shatter.put(input, "rect", (part.get("rect") ?? .Null).encode())
-            input = shatter.put(input, "height", height.encode())
-            break
-        }
+        let key = (part.get("key") ?? .Null).as_str() ?? ""
+        if key == "render" || key.starts_with("render-") { tiles.push((part.get("rect") ?? .Null).encode()) }
     }
+    let height = (tree.get("viewport") ?? .Null).at(1) ?? .Null
+    let input = shatter.put("{}", "session", shatter.quote(session))
+    input = shatter.put(input, "tiles", "[${std.text.join(tiles, ",")}]")
+    input = shatter.put(input, "height", height.encode())
     let _ = shatter.native.call("toast.edited", input)
 }
 

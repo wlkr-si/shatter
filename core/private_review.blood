@@ -112,7 +112,7 @@ priv fn field_value(page: Reading, index: u64, first: u64) -> Option<PickBox> {
         let right = same_row(line_box(line), line_box(next)) && gap >= -size / 3 && gap <= size * 20
         let under = below >= -size / 3 && below <= size * 2 && (next.x - line.x).abs() <= size * 2
         if !right && !under { continue }
-        let score = if right { gap } else { below + size * 4 }
+        let score = if right { gap } else { page.w + std.num.max<i64>(0, below) }
         if score < distance {
             distance = score
             best = .Some(line_box(next))
@@ -180,7 +180,7 @@ priv fn inspect_row(page: Reading, index: u64, hits: Vec<PickBox>, sensitive: bo
                 let parent = std.text.lower(line.words[i - 1].text)
                 if ["source", "example", "sample", "error", "status", "zip", "postal", "product"].any({ word => word == parent }) { continue }
             }
-            let prose: Vec<str> = ["your", "a", "the", "my", "reset", "change", "new"]
+            let prose: Vec<str> = ["your", "a", "the", "my", "reset", "change", "new", "forgot", "copy", "hide", "show"]
             if cut == raw.len() && i > 0 && !has_numbers && !value.contains("@") &&
                 prose.contains(std.text.lower(line.words[i - 1].text)) { continue }
             let first = if inline { i } else { i + 1 }

@@ -48,6 +48,7 @@ priv fn watch_active(w: WatchFolder) -> bool needs { World } {
 priv fn watch_failure(info: std.sys.Stat) -> str needs { World } {
     let path = "${watch_marker(watch_key(info))}.failed"
     let data = read_json(path) ?? ""
+    if shatter.text(data, "code") == "busy" { return "" }
     if (shatter.field(data, "size").as_u64() ?? 0) != info.len || (shatter.field(data, "mtime").as_i64() ?? 0) != info.modified.ns { return "" }
     data
 }
@@ -164,7 +165,7 @@ priv fn watch_once(w: WatchFolder, previous: Map<str, std.sys.Stat>, mut next: M
         let parts = file.split("/")
         let label = shatter.quote(parts[parts.len() - 1])
         let failure = "${watch_marker(key)}.failed"
-        if !code.is_empty() {
+        if !code.is_empty() && code != "busy" {
             std.sys.Fs.write_atomic(failure, "{\"code\":${shatter.quote(code)},\"name\":$label,\"size\":${info.len},\"mtime\":${info.modified.ns}}")?
         } else if std.sys.Fs.exists(failure)? { std.sys.Fs.remove(failure)? }
         size_change(["watch-seen/$key.failed"])

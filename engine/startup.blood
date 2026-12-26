@@ -24,7 +24,7 @@ pub fn sweep_transfers() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoErr
         for item in std.sys.Fs.list(seen)? {
             if !(item.kind is .File) || item.name.ends_with(".failed") { continue }
             let path = "$seen/${item.name}"
-            let id = read_json(path)?
+            let .Ok(id) = try read_json(path) else { continue }
             if imports.contains(id) && !std.sys.Fs.exists("${home()}/captures/$id")? && !std.sys.Fs.exists("${home()}/trash/$id")? {
                 std.sys.Fs.remove(path)?
             }

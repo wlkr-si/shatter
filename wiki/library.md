@@ -8,6 +8,8 @@ Import builds a directory in `run` before giving it its capture ID. At publicati
 
 A watched import also records the source device and inode. Stop after that marker but before the rename by recreating the matching `run/import-ID` folder and `watch-seen` marker while the resident is down. The old startup discarded the folder and skipped the source forever. Startup now clears that marker only for an unfinished import absent from both captures and trash. Two starts yielded one tagged capture.
 
+An unreadable or oversized marker for another file no longer prevents startup from recovering an interrupted import. A watched file that meets a busy library is retried. Holding the state lock through one import attempt and releasing it produced one capture of that file.
+
 Compare `status --json` library counts with regular file lengths outside `run`. File capture, rendering, OCR and save formerly left 323,587 capture bytes reported against 450,057 on disk. Folder sharing, adding a watch, importing, removing the watch and importing an uploader missed another 1,062 bytes in a separate run. Those writers now update the affected entries. All nine checkpoints matched the file lengths. A full recount checks its generation before replacing the cache. External changes can wait for the next recount, normally every 15 minutes with watches or retention enabled, or a later wake or restart when idle.
 
 ## Publishing an edit

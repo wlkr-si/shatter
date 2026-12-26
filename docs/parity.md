@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 630 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 633 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 248 | A useful behavior or option is missing or incomplete. |
+| Gap | 245 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -86,8 +86,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pre-capture picture stamp | Ran | `overlay stamp FILE 730 270 260 260` and `overlay stamp ID 65 195 600 400` placed a QR image and a covered receipt. Removing the source edit did not change the stamped copy. Both stayed editable on acceptance. |
 | Remap mouse buttons | Gap | No corresponding user setting in the checked schema. |
 | Reorder selection toolbar | Gap | No corresponding user setting in the checked schema. |
-| Compact toolbar | Gap | No corresponding user setting in the checked schema. |
-| Toolbar size | Gap | No corresponding user setting in the checked schema. |
+| Compact toolbar | Ran | `overlay toolbar compact` drew 24-point buttons in one row on a 400-point file. |
+| Toolbar size | Ran | `overlay toolbar large` drew 36-point controls. Backtick cycles compact, large and normal sizes. The choice lasts until the overlay closes. |
 | Alternate tool shortcuts | Gap | No corresponding user setting in the checked schema. |
 | Scroll wheel action | Ran | `overlay wheel 3` enlarged the grid. Shift changes dimming, Option changes magnification and the ruler changes tolerance. No mouse remapping. |
 | Live scroll | Ran | `scroll start --window ID` watched an independently scrolling fixture. `scroll status` reported 13 distinct frames from 13 samples. No scroll input was sent to macOS. |
@@ -547,7 +547,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Middle-click axis | Ran | `overlay press axis` switched the preview from horizontal (331 px) to vertical (182 px). The middle button sends that action. Hardware input is unverified. |
 | Mouse wheel tolerance | Ran | `overlay mode ruler` and `overlay wheel 2` set tolerance to two percent. Hardware input is unverified. |
 | Right-click individual line | Ran | `overlay remove-line 85 80` removed the earlier horizontal reading and kept the 182 px vertical line. A second attempt returned `not-found`. Physical right-click is unverified. |
-| Snap dragged area to content | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
+| Snap dragged area to content | Ran | `overlay press fit-content` (Q) tightened a 330 × 150 point rectangle to 166 × 91 at 2×. Q again restored it. Requires a plain margin on all four sides before marking. |
 | Pointer highlight preview | Ran | `highlight start --out highlight.png --pressed` wrote a file. |
 | Radius | Ran | `highlight start --radius 32 --out halo.png` rendered a 72 × 72 halo with four points of padding. |
 | Per-button colors | Ran | `--button left`, `right` and `middle` produced the configured #FF3300, #217EFF and #10EF40 strokes in three file previews. |
@@ -1121,7 +1121,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 16](https://x.com/ShareX/status/2096602597134110879) | Ran | Time selection via `video trim` |
 | [Post 17](https://x.com/ShareX/status/2093938295751291024) | Gap | Detect disconnects in network history |
 | [Post 18](https://x.com/ShareX/status/2091345454017503610) | Note | Anniversary |
-| [Post 19](https://x.com/ShareX/status/2086892296524415378) | Gap | Snap a measured rectangle to content. `overlay ruler` measures a color run. |
+| [Post 19](https://x.com/ShareX/status/2086892296524415378) | Ran | `overlay press fit-content` trimmed a plain margin. The next press restored the dragged rectangle. |
 | [Post 20](https://x.com/ShareX/status/2072210469838864497) | Note | Milestone |
 | [Post 21](https://x.com/ShareX/status/2070997583984492789) | Ran | Foreground isolation via `cutout` |
 | [Post 22](https://x.com/ShareX/status/2069905786566770876) | Ran | Comparison via `compare` |

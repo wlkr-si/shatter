@@ -367,7 +367,8 @@ priv fn act_pick(request: str) -> str needs { World } {
             return shatter.refuse("usage", "Give x and y in whole points.")
         }
     }
-    let current = shatter.native.call("overlay.state", if pointing { request.clone() } else { "{}" })
+    let fit = action == "key" && (shatter.text(request, "key") == "q" || shatter.text(request, "key") == "fit-content")
+    let current = shatter.native.call("overlay.state", if pointing { request.clone() } else if fit { r#"{"fit":true}"# } else { "{}" })
     let state = try { std.json.decode<PickState>(current)? } catch {
         std.json.Bad { .. } => return shatter.refuse("not-running", "Open the overlay first.")
     }
@@ -414,6 +415,14 @@ priv fn act_pick(request: str) -> str needs { World } {
             state.selection.dim = std.num.clamp(state.selection.dim + steps * 5, 0, 100)
         } else {
             state.selection.loupe.wheel(steps, mods.option)
+        }
+    } else if action == "toolbar" || action == "key" && (key == "toolbar" || key == "`") {
+        if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
+        state.selection.toolbar = if action == "toolbar" {
+            if key != "compact" && key != "normal" && key != "large" { return shatter.refuse("usage", "Choose compact, normal or large.") }
+            key.clone()
+        } else {
+            match state.selection.toolbar { "normal" => "compact", "compact" => "large", _ => "normal" }
         }
     } else if action == "key" && (key == "crosshair" || key == "c") {
         state.selection.crosshair = !state.selection.crosshair
@@ -503,6 +512,23 @@ priv fn act_pick(request: str) -> str needs { World } {
         return shatter.refuse("usage", "Switch back to capture mode to edit the area.")
     } else if action == "key" && (key == "geometry" || raw == "cmd+c" && (!state.selection.fixed || state.selection.dragging || mods.shift || !marking)) {
         copy = true
+    } else if marking && fit {
+        if !state.selection.fixed || state.selection.dragging || state.selection.shape != "rectangle" ||
+            state.selection.size.valid() || !state.selection.strokes.is_empty() || state.selection.draft.visible() {
+            return shatter.refuse("usage", "Select an unlocked rectangle before adding marks.")
+        }
+        if state.selection.trimmed == state.selection.rect && state.selection.untrimmed.valid() {
+            state.selection.rect = state.selection.untrimmed
+            state.selection.untrimmed = shatter.PickBox {}
+            state.selection.trimmed = shatter.PickBox {}
+        } else {
+            let inside = std.json.decode<shatter.PickBox>(shatter.field(current, "content").encode()) ?? shatter.PickBox {}
+            if !inside.valid() || inside == state.selection.rect { return shatter.refuse("not-found", "No plain margin around this content.") }
+            state.selection.untrimmed = state.selection.rect
+            state.selection.rect = inside
+            state.selection.trimmed = inside
+        }
+        state.selection.more = false
     } else if marking && action == "stamp" {
         return pick_stamp(mut state, current, request, token)
     } else if marking && (action == "size" || action == "key" && sizes.contains(key)) {
@@ -532,6 +558,10 @@ priv fn act_pick(request: str) -> str needs { World } {
             if !problem.is_empty() { return shatter.refuse(if key == "undo" { "conflict" } else { "usage" }, problem) }
         }
     } else { return shatter.refuse("usage", "Choose an action from shatter describe overlay.") }
+    if state.selection.trimmed.valid() && (state.selection.rect != state.selection.trimmed || !state.selection.fixed) {
+        state.selection.untrimmed = shatter.PickBox {}
+        state.selection.trimmed = shatter.PickBox {}
+    }
     let updated = pick_update(mut state, current, request, token, copy, close)
     if saved { shatter.put(updated, "changed", "true") } else { updated }
 }

@@ -148,6 +148,27 @@ static NSUInteger displayGeneration;
            @"pixels":@(end - first), @"scale":@(_scale)};
 }
 
+- (NSRect)contentIn:(NSRect)rect {
+  if (NSIsEmptyRect(rect) || !NSContainsRect(_bounds,rect)) return NSZeroRect;
+  NSRect pixels = NSIntersectionRect([self pixelsFor:rect],NSMakeRect(0,0,_pixels.pixelsWide,_pixels.pixelsHigh));
+  if (NSIsEmptyRect(pixels)) return NSZeroRect;
+  NSInteger x0 = NSMinX(pixels), y0 = NSMinY(pixels), x1 = NSMaxX(pixels), y1 = NSMaxY(pixels);
+  NSInteger l = x1, t = y1, r = x0, b = y0;
+  const uint8_t *base = [self sampleX:x0 y:y0];
+  for (NSInteger y=y0; y<y1; y++) {
+    const uint8_t *p = [self sampleX:x0 y:y];
+    for (NSInteger x=x0; x<x1; x++, p+=4) {
+      if (abs(p[0]-base[0]) <= 2 && abs(p[1]-base[1]) <= 2 && abs(p[2]-base[2]) <= 2 && abs(p[3]-base[3]) <= 2) continue;
+      l = MIN(l,x);
+      t = MIN(t,y);
+      r = MAX(r,x+1);
+      b = y+1;
+    }
+  }
+  if (l >= r || t >= b || l == x0 || t == y0 || r == x1 || b == y1) return NSZeroRect;
+  return NSIntersectionRect(rect,NSIntegralRect(NSMakeRect(NSMinX(_bounds)+l/_scale,NSMinY(_bounds)+t/_scale,(r-l)/_scale,(b-t)/_scale)));
+}
+
 - (NSDictionary *)state:(NSDictionary *)input {
   NSPoint p = NSMakePoint([_selection[@"x"] doubleValue], [_selection[@"y"] doubleValue]);
   NSPoint pixel = [self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
@@ -165,6 +186,8 @@ static NSUInteger displayGeneration;
   reply[@"tool"] = _selection[@"tool"] ?: @"select";
   reply[@"buttons"] = Buttons(self,_bounds);
   reply[@"mode"] = _selection[@"mode"] ?: @"capture";
+  if ([input[@"fit"] boolValue] && [_selection[@"fixed"] boolValue] && ![_selection[@"dragging"] boolValue])
+    reply[@"content"] = Coordinates([self contentIn:Box(_selection[@"rect"])]);
   if (_ruler) reply[@"ruler"] = _ruler;
   if (_hoverRun) reply[@"hover"] = _hoverRun;
   if (_picker) {
@@ -263,7 +286,8 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
       @[@"remove-area",@"Remove area",@"minus.square",@"-"], @[@"joined",@"Join areas",@"square.on.square",@"J"],
       @[@"separate",@"Separate captures",@"rectangle.split.2x1",@"K"],
       @[@"crosshair",@"Extend crosshair",@"scope",@"C"], @[@"loupe",@"Loupe",@"magnifyingglass",@"/"],
-      @[@"geometry",@"Copy coordinates",@"number",@"⇧⌘C"],
+      @[@"geometry",@"Copy coordinates",@"number",@"⇧⌘C"], @[@"fit-content",@"Fit to content",@"rectangle.inset.filled",@"Q"],
+      @[@"toolbar",@"Toolbar size",@"textformat.size",@"`"],
       @[@"aspect",@"Lock aspect ratio",@"aspectratio",@"⇧A"], @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"lock.open",@"]"],
       @[@"save-size",@"Save size",@"bookmark",@"G"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
       @[@"ruler",@"Ruler",@"ruler",@"⇧M"], @[@"picker",@"Color picker",@"eyedropper",@"⇧I"]];
@@ -279,9 +303,13 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     tools = [f.purpose isEqual:@"record"] ? @[@[@"return",@"Start recording",@"record.circle",@"↩"]] :
       @[@[@"return",@"Copy text",@"document.on.document",@"↩"]];
   }
-  CGFloat cell = picking ? 44 : 29, row = 29;
+  CGFloat row = [s[@"toolbar"] isEqual:@"compact"] ? 24 : [s[@"toolbar"] isEqual:@"large"] ? 36 : 29;
+  CGFloat cell = picking ? 44 : row;
+  CGFloat single = floor((screen.size.width-16)/tools.count);
+  if (!picking && row == 29 && single >= 24) cell = MIN(cell,single);
   NSInteger cols = MAX(1,MIN((NSInteger)tools.count,(NSInteger)floor((screen.size.width-16)/cell)));
   NSInteger rows = (tools.count + cols-1)/cols;
+  cols = (tools.count + rows-1)/rows;
   CGFloat w = cols*cell, h = rows*row;
   CGFloat x = Fit(floor(NSMidX(r)-w/2),w,NSMinX(screen)+8,NSMaxX(screen)-8);
   CGFloat y = NSMaxY(r)+13;
@@ -297,6 +325,8 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     BOOL enabled = YES;
     if ([key isEqual:@"undo"]) enabled = [s[@"strokes"] count] || f.pending;
     if ([key isEqual:@"add"] || [key isEqual:@"save-size"] || [key isEqual:@"lock"]) enabled = [s[@"fixed"] boolValue];
+    if ([key isEqual:@"fit-content"]) enabled = [s[@"fixed"] boolValue] && [s[@"shape"] isEqual:@"rectangle"] &&
+      NSIsEmptyRect(Box(s[@"size"])) && ![s[@"strokes"] count] && !f.pending;
     if ([key isEqual:@"remove-area"]) enabled = [s[@"areas"] count] > 0;
     BOOL locked = !NSIsEmptyRect(Box(s[@"size"]));
     BOOL selected = [active isEqual:key] || [key isEqual:s[@"shape"] ?: @"rectangle"] ||
@@ -352,7 +382,7 @@ static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent, NSRect screen,
       [label drawAtPoint:NSMakePoint(round(NSMidX(r)-size.width/2),round(NSMidY(r)-size.height/2)) withAttributes:style];
       continue;
     }
-    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
+    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:round(NSHeight(r)*.48) weight:NSFontWeightMedium];
     config = [config configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[color]]];
     NSImage *icon = [[NSImage imageWithSystemSymbolName:b[@"symbol"] accessibilityDescription:b[@"label"]] imageWithSymbolConfiguration:config];
     NSRect dest = NSMakeRect(round(NSMidX(r)-icon.size.width/2),round(NSMidY(r)-icon.size.height/2),icon.size.width,icon.size.height);

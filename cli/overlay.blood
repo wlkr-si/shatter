@@ -105,7 +105,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if w < 1 || h < 1 { return usage("Choose a positive width and height.") }
             ask("{\"ask\":\"overlay.act\",\"action\":\"size\",\"w\":$w,\"h\":$h,$flags}")
         }
-        "ruler" | "size" | "shape" | "area" | "combine" | "mode" | "format" | "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"$action\":${shatter.quote(values[0])},$flags}"),
+        "toolbar" | "ruler" | "size" | "shape" | "area" | "combine" | "mode" | "format" | "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"$action\":${shatter.quote(values[0])},$flags}"),
         "type" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"type\",\"text\":${shatter.quote(values[0])},$flags}"),
         "undo" if values.is_empty() => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":\"undo\",$flags}"),
         "key" | "press" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":${shatter.quote(values[0])},$flags}"),

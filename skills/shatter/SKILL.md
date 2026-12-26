@@ -77,6 +77,8 @@ Inside a selected area, use `overlay tool ellipse`, `line` or `blur` and drag. C
 
 Use `overlay stamp FILE 100 120 64 64` to fit a copy inside the selection, measured from the top left of the frozen image in points. A capture ID uses the visible edit. Undo removes the last stamp. Accepting the area keeps it as an editable image mark.
 
+After dragging a rectangle with a plain margin, press Q (`overlay press fit-content`) to fit the content. Press again to restore the original selection. Do this before marking or locking the size. Use `overlay toolbar compact`, `normal` or `large` to size controls for the current overlay.
+
 During selection or color picking use `overlay wheel 2` to see more pixels, add `--option` to enlarge each pixel, or use negative steps to shrink. Slash toggles the loupe (`overlay press loupe`), C extends the crosshair (`overlay press crosshair`). Shift-scroll (`overlay wheel -2 --shift`) changes the shade outside the area by five percentage points per step. In ruler mode scrolling changes tolerance by one point per step.
 
 Use `overlay press geometry --pasteboard NAME` to copy `X Y W H` in points. Command-C while selecting or Shift-Command-C after release copies the bounds without closing. With a finished selection Command-C copies the picture. Use `overlay key right --control` for the lower right or `--option` for the upper left. Add `--shift` for ten points.

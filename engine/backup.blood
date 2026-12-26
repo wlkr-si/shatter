@@ -299,6 +299,12 @@ priv fn backup_metadata(roots: BackupPaths, name: str, raw: str, portable: bool)
     }
     let parent = std.path.parent(name) ?? ""
     let paths = BackupPaths { base: "${roots.base}/$parent", staged: "${roots.staged}/$parent" }
+    if portable && name.ends_with("/text.json") && shatter.flag(raw, "corrected") && has_edit(paths.staged) {
+        if shatter.text(raw, "indexed") != index_stamp(paths.staged)? { return "{}" }
+        let edit = backup_document(read_json("${paths.staged}/edit.json")?, "The edit is unreadable.")?
+        let data = std.json.encode(backup_assets(edit, paths, true, false)?)
+        return shatter.put_text(raw, "indexed", "backup-${std.enc.hex_32(std.hash.blake3(data))}")
+    }
     if name.ends_with("/meta.json") {
         let parts = parent.split("/")
         return backup_record(raw, parts[parts.len() - 1], paths, portable)?
@@ -593,6 +599,14 @@ priv fn backup_prepare(index: BackupIndex, stage: str, restore: bool) -> Vec<str
     }
     for id in captures.items_view() {
         if !index.files.contains("captures/$id/meta.json") { fail backup_invalid("A capture is missing its record.") }
+        let digest = index.files.lookup("captures/$id/edit.json") ?? ""
+        if restore && !digest.is_empty() && index.files.contains("captures/$id/text.json") {
+            let dir = "$stage/captures/$id"
+            let page = read_json("$dir/text.json")?
+            if shatter.flag(page, "corrected") && shatter.text(page, "indexed") == "backup-$digest" {
+                std.sys.Fs.write_atomic("$dir/text.json", shatter.put_text(page, "indexed", index_stamp(dir)?))?
+            }
+        }
         let thumb = shatter.native.call("image.info", "{\"path\":${shatter.quote("$stage/captures/$id/thumb.jpg")}}")
         if (shatter.field(thumb, "w").as_u64() ?? 9999) > 4096 || (shatter.field(thumb, "h").as_u64() ?? 9999) > 4096 { fail backup_invalid("A capture has an unusable thumbnail.") }
     }

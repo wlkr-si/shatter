@@ -98,6 +98,7 @@ pub struct SearchEntry {
     pub id: str
     pub meta: str
     pub at: std.time.Timestamp
+    directory: str
     app: str
     bundle: str
     tags: Vec<str>
@@ -111,9 +112,9 @@ priv fn SearchEntry.add(mut e: SearchEntry, label: str, words: Vec<FoundWord>) {
     if !label.is_empty() { e.lines.push(SearchLine { text: label.clone(), folded: std.text.lower(label), words: words.clone() }) }
 }
 
-pub fn search_entry(item: Capture, meta: str, page: FindPage, at: std.time.Timestamp) -> SearchEntry {
+pub fn search_entry(item: Capture, meta: str, page: FindPage, at: std.time.Timestamp, directory: str) -> SearchEntry {
     let e = SearchEntry {
-        id: item.id.clone(), meta: meta.clone(), at, app: std.text.lower(item.app),
+        id: item.id.clone(), meta: meta.clone(), at, directory: directory.clone(), app: std.text.lower(item.app),
         bundle: std.text.lower(item.bundle), kind: item.kind.clone(), tags: item.tags.map { t => std.text.lower(t) },
         w: page.w, h: page.h,
     }
@@ -202,6 +203,6 @@ pub fn find_result(e: SearchEntry, q: FindQuery, hit: SearchHit, date: str) -> s
             if boxes.len() == 32 { break }
         }
     }
-    let extra = "\"match\":${quote(brief(reason, 256))},\"match_boxes\":${std.json.encode(boxes)},\"match_w\":${e.w},\"match_h\":${e.h}"
+    let extra = "\"match_directory\":${quote(e.directory)},\"match\":${quote(brief(reason, 256))},\"match_boxes\":${std.json.encode(boxes)},\"match_w\":${e.w},\"match_h\":${e.h}"
     "{${e.meta[1..e.meta.len()-1]},$extra}"
 }

@@ -95,14 +95,15 @@ priv fn refresh_entry(mut cache: Catalog, folder: str, id: str) needs { std.sys.
     let _ = cache.unreadable.remove(id)
     if !(std.sys.Fs.exists(dir) ?? true) { return }
     let _ = cache.unreadable.insert(id.clone())
-    if !(record_folder(folder, id) ?? false) { return }
+    let .Ok(info) = try std.sys.Fs.lstat(dir) else { return }
+    if !(info.kind is .Dir) { return }
     let stamp = index_stamp(dir) ?? ""
     let meta = visible_record(folder, read_json("$dir/meta.json") ?? "").trim()
     let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else { return }
     if item.id != id || !meta.starts_with("{") || !meta.ends_with("}") { return }
     let page = if stamp.is_empty() { shatter.FindPage {} } else { index_page(dir, stamp) }
     let date = std.time.parse_rfc3339(item.at) ?? std.time.Timestamp { ns: 0 }
-    cache.entries.insert(id.clone(), shatter.search_entry(item, meta, page, date))
+    cache.entries.insert(id.clone(), shatter.search_entry(item, meta, page, date, watch_key(info)))
     let _ = cache.unreadable.remove(id)
 }
 

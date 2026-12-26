@@ -30,6 +30,11 @@ impl Item {
     fn id(&self) -> &str {
         field(&self.meta, "id")
     }
+    fn current(&self) -> bool {
+        let identity = field(&self.meta, "match_directory");
+        identity.is_empty()
+            || self.path.parent().and_then(|dir| dir.metadata().ok()).is_some_and(|info| identity == format!("{}-{}", info.dev(), info.ino()))
+    }
     fn values(&self, i: usize) -> Vec<&str> {
         match i {
             0 => vec![field(&self.meta, "app")],
@@ -354,23 +359,28 @@ pub fn watch(handle: AppHandle<Window>) {
         let edits = root.join("run/library-edits");
         let uploads = root.join("uploaders");
         let socket = root.join("run/shatter.sock");
-        let (send, events) = mpsc::channel::<()>();
+        let (send, events) = mpsc::channel::<bool>();
         let captures = dir.clone();
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
-            let relevant = event.map_or(true, |event| {
-                !event.kind.is_access()
-                    && (event.need_rescan()
-                        || event.paths.iter().any(|path| {
-                            let Ok(path) = path.strip_prefix(&captures) else { return false };
-                            path.components().count() <= 1
-                                || path
-                                    .file_name()
-                                    .is_some_and(|name| matches!(name.to_str(), Some("meta.json" | "original.mp4" | "original.png" | "text.json")))
-                        }))
-            });
-            if relevant {
-                let _ = send.send(());
+            if let Ok(event) = event {
+                if event.kind.is_access() {
+                    return;
+                }
+                if !event.need_rescan() {
+                    for path in &event.paths {
+                        let Ok(path) = path.strip_prefix(&captures) else { continue };
+                        if path.components().count() <= 1
+                            || path.file_name().is_some_and(|name| matches!(name.to_str(), Some("meta.json" | "original.mp4" | "original.png")))
+                        {
+                            let _ = send.send(true);
+                        } else if path.ends_with("text.json") {
+                            let _ = send.send(false);
+                        }
+                    }
+                    return;
+                }
             }
+            let _ = send.send(true);
         })
         .ok();
         if let Some(watcher) = &mut watcher {
@@ -379,27 +389,32 @@ pub fn watch(handle: AppHandle<Window>) {
         let modified = || [&dir, &edits, &uploads].map(|path| stamp(path));
         let mut last = modified();
         let mut resident = stamp(&socket);
-        let mut minute = Local::now().timestamp() / 60;
+        let clock = || {
+            let now = Local::now();
+            (now.timestamp() / 60, now.date_naive(), now.offset().local_minus_utc())
+        };
+        let mut time = clock();
         loop {
             std::thread::sleep(Duration::from_millis(550));
-            let rescanned = events.try_iter().count() != 0;
+            let (rescanned, text_changed) = events.try_iter().fold((false, false), |(files, text), file| (files || file, text || !file));
             let next = modified();
             let next_resident = stamp(&socket);
             let restarted = next_resident.is_some() && resident != next_resident;
             resident = next_resident;
-            let now = Local::now().timestamp() / 60;
-            if rescanned || restarted || next != last || minute != now {
+            let now = clock();
+            if rescanned || text_changed || restarted || next != last || time != now {
                 let changed = rescanned || next[..2] != last[..2];
                 let shared = next[2] != last[2];
                 last = next;
-                minute = now;
+                let date_changed = (time.1, time.2) != (now.1, now.2);
+                time = now;
                 handle.update(move |s, _| {
                     if s.page == "Library" {
                         if restarted {
                             s.library();
                             return;
                         }
-                        if changed {
+                        if changed || ((text_changed || date_changed) && !s.library.query.text.trim().is_empty()) {
                             s.search();
                         } else {
                             s.library.dates();
@@ -468,7 +483,10 @@ impl Window {
                 let root = line::home().join("captures");
                 Ok(entries
                     .into_iter()
-                    .map(|meta| {
+                    .map_while(|meta| {
+                        if generation != current.load(Ordering::Relaxed) {
+                            return None;
+                        }
                         let dir = root.join(field(&meta, "id"));
                         let render = dir.join("render.png");
                         let edited = meta["edited"] == true || dir.join("edit.json").is_file();
@@ -499,7 +517,7 @@ impl Window {
                             String::new()
                         };
                         let modified = if edited { stamp(&path) } else { None };
-                        Item { meta, edited, modified, path, day: String::new(), time: String::new(), duration }
+                        Some(Item { meta, edited, modified, path, day: String::new(), time: String::new(), duration })
                     })
                     .collect())
             },
@@ -517,6 +535,10 @@ impl Window {
         );
     }
     fn show_match(&mut self, i: usize) {
+        if !self.library.items[i].current() {
+            self.search();
+            return;
+        }
         if !self.library.large && self.library.items[i].meta["match_boxes"].as_array().is_some_and(|boxes| !boxes.is_empty()) {
             self.library.pick(i, false, false);
             self.library.large = true;
@@ -607,7 +629,10 @@ impl Library {
     }
     pub fn poster(&self, cache: &ImageCache) -> Option<Image> {
         let id = field(self.picture()?, "id");
-        let item = self.items.iter().find(|it| it.id() == id)?;
+        let item = self.items.get(self.index(id)?)?;
+        if !item.current() {
+            return None;
+        }
         if let Some(pos) = self.position() {
             for j in [pos.checked_sub(1), Some(pos + 1)].into_iter().flatten() {
                 if let Some(&i) = self.visible.get(j) {
@@ -629,6 +654,9 @@ impl Library {
 fn preview(s: &Window, k: Look, item: &Item) -> El {
     let panel = el().fill(k.mat).radius(5.).border(1., k.line);
     let Some(cache) = &s.cache else { return panel };
+    if !item.current() {
+        return panel;
+    }
     let thumb = s.library.thumbnail(cache, item);
     let panel = panel.picture(item.id());
     let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
@@ -637,7 +665,8 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
         let full = cache.file_scaled(&path, 1280., 2.);
         full.warm();
         thumb.warm();
-        let shown = if !thumb.is_resident()
+        let shown = if field(&item.meta, "match_directory").is_empty()
+            && !thumb.is_resident()
             && thumb.error().is_none()
             && let Some(old) = preview.as_ref()
         {
@@ -681,7 +710,8 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let v = &item.meta;
     let id = item.id();
     let selected = s.library.picks.contains(id);
-    let title = name(v);
+    let current = item.current();
+    let title = if current { name(v) } else { id };
     let drag_id = id.to_owned();
     let open_id: Rc<str> = id.into();
     let (key_id, toggle_id, range_id, menu_id, select_id, details_id) =
@@ -804,7 +834,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         card = card.child(caption.child(time));
     }
     let line = field(v, "match");
-    if !line.is_empty() {
+    if current && !line.is_empty() {
         card = card.child(k.label(line, k.soft, 12., 400.).key(format!("match-{id}")).px(3.).max_w(w).truncate());
     }
     card.child(select).child(details)
@@ -1032,9 +1062,10 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         body = body.child(grid(s, k, free))
     }
     if l.details
-        && let Some(v) = &l.selected
+        && let Some(item) = l.position().map(|pos| &l.items[l.visible[pos]])
+        && item.current()
     {
-        body = body.child(details(k, v).absolute(width - 228., 0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
+        body = body.child(details(k, &item.meta).absolute(width - 228., 0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
     }
     page = page.child(body);
     if !l.picks.is_empty() || !l.undo.is_empty() {

@@ -109,7 +109,7 @@ The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter
 
 Pictures with edits are rendered to a private transfer file. Movies supply one frame, using the movie compositor for edited posters. Before writing, the worker checks the capture directory and edit identity again under the state lock.
 
-`history.search` matches the visible history record and words from `text.json`. The resident keeps a disposable in-memory copy, refreshing changed entries before ranking the next query. Publishing an edit leaves the earlier reading out of the new directory. An edited capture accepts only a reading tied to its current edit file. Source labels stay hidden. The window uses the matching line and word boxes in rendered pixel coordinates.
+`history.search` matches the visible history record and words from `text.json`. The resident keeps a disposable in-memory copy, refreshing changed entries before ranking the next query. Publishing an edit leaves the earlier reading out of the new directory. An edited capture accepts only a reading tied to its current edit file. Source labels stay hidden. The window shows the matching line and word boxes in rendered pixel coordinates only while the capture directory still matches the search result.
 
 ## Picture output
 

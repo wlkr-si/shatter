@@ -43,21 +43,33 @@ pub fn put_text(json: str, key: str, value: str) -> str {
 
 pub fn copy_fields(base: str, source: str, keys: Vec<str>) -> str {
     let fields = parse_json(source)
-    let result = base.clone()
+    let selected: Vec<str> = []
     for key in keys {
-        let value = fields.get(key) ?? .Null
-        if !value.is_null() { result = put_value(result, key, value) }
+        if fields.get_view(key) is .Some(value) && !value.is_null() { selected.push(key.clone()) }
     }
-    result
+    if selected.is_empty() { return base.clone() }
+    let obj = object_except(base, { key => selected.contains(key) })
+    for key in selected { obj.push(key, fields.get(key) ?? .Null) }
+    obj.finish().encode()
 }
 
-priv fn put_value(json: str, key: str, value: std.json.Value) -> str {
+pub fn object_except(json: str, skip: |str| -> bool) -> std.json.ObjectBuilder {
     let obj = std.json.object()
     if parse_json(json) is .Object { keys, values } {
         for i in 0..keys.len() {
-            if keys[i] != key { obj.push(keys[i], values[i]) }
+            if !skip(keys[i]) { obj.push(keys[i], values[i]) }
         }
     }
+    obj
+}
+
+pub fn without_fields(json: str, skip: Vec<str>) -> str {
+    object_except(json, { key => skip.contains(key) }).finish().encode()
+}
+
+priv fn put_value(json: str, key: str, value: std.json.Value) -> str {
+    let replaced = key.clone()
+    let obj = object_except(json, { name => name == replaced })
     obj.push(key, value)
     std.json.encode(obj.finish())
 }

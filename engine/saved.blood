@@ -178,11 +178,7 @@ pub fn command_copy(reply: str) -> str needs { World } {
     let id = shatter.text(reply, "id")
     let path = shatter.text(reply, "earlier_copy")
     if path.is_empty() || !copy_guarded(path) || !finish_copy(id, "", true) { return reply.clone() }
-    let obj = std.json.object()
-    if shatter.parse_json(reply) is .Object { keys, values } {
-        for i in 0..keys.len() {
-            if keys[i] != "earlier_copy" { obj.push(keys[i], values[i]) }
-        }
-    }
-    shatter.put(obj.finish().encode(), "changed", "true")
+    let obj = shatter.object_except(reply, { key => key == "earlier_copy" || key == "changed" })
+    obj.push("changed", .Bool { value: true })
+    obj.finish().encode()
 }

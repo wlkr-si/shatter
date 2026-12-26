@@ -374,16 +374,6 @@ priv fn next_record_choice(value: u64, choices: Vec<u64>) -> u64 {
     choices[0]
 }
 
-priv fn without_record_fields(input: str, skip: Vec<str>) -> str {
-    let result = std.json.object()
-    if shatter.parse_json(input) is .Object { keys, values } {
-        for i in 0..keys.len() {
-            if !skip.contains(keys[i]) { result.push(keys[i].clone(), values[i].clone()) }
-        }
-    }
-    result.finish().encode()
-}
-
 priv fn record_press(request: str) -> str needs { World } {
     let state = shatter.native.call("record.state", "{}")
     let session = shatter.text(state, "recording")
@@ -408,12 +398,12 @@ priv fn record_press(request: str) -> str needs { World } {
     } else if key == "area" {
         if format == "m4a" { return shatter.refuse("usage", "Choose a video format for an area.") }
         let screen = shatter.field(plan, "w").is_null() && shatter.field(plan, "window").is_null()
-        plan = without_record_fields(plan, ["display", "window", "x", "y", "w", "h"])
+        plan = shatter.without_fields(plan, ["display", "window", "x", "y", "w", "h"])
         if shatter.text(request, "ask") == "record.start" {
             for field in ["x", "y", "w", "h"] { plan = shatter.put(plan, field, shatter.field(request, field).encode()) }
         } else if screen {
             if shatter.text(plan, "source") == "sample" {
-                plan = without_record_fields(plan, ["width"])
+                plan = shatter.without_fields(plan, ["width"])
                 plan = shatter.put(shatter.put(shatter.put(shatter.put(plan, "x", "0"), "y", "0"), "w", "448"), "h", "270")
             } else {
                 if dry { return r#"{"dry":true,"changed":false}"# }
@@ -432,16 +422,16 @@ priv fn record_press(request: str) -> str needs { World } {
         let next = if format == "mp4" { "gif" } else if format == "gif" { "m4a" } else { "mp4" }
         plan = shatter.put_text(plan, "format", next)
         if next == "gif" {
-            plan = without_record_fields(plan, ["bitrate", "quality", "microphone_id"])
+            plan = shatter.without_fields(plan, ["bitrate", "quality", "microphone_id"])
             plan = shatter.put(shatter.put(plan, "system_audio", "false"), "microphone", "false")
         }
         if next == "m4a" {
-            plan = without_record_fields(plan, ["codec", "colors", "palette", "dither", "width", "gif_fps", "max_bytes"])
+            plan = shatter.without_fields(plan, ["codec", "colors", "palette", "dither", "width", "gif_fps", "max_bytes"])
             plan = shatter.put(plan, "system_audio", "true")
         }
     } else if key == "system_audio" || key == "microphone" {
         if format == "gif" { return shatter.refuse("usage", "Choose MP4 or M4A for sound.") }
-        if key == "microphone" || format == "m4a" { plan = without_record_fields(plan, ["microphone_id"]) }
+        if key == "microphone" || format == "m4a" { plan = shatter.without_fields(plan, ["microphone_id"]) }
         if format == "m4a" {
             plan = shatter.put(shatter.put(plan, "system_audio", "${key == "system_audio"}"), "microphone", "${key == "microphone"}")
         } else { plan = shatter.put(plan, key, "${!shatter.flag(plan, key)}") }

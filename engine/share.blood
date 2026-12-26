@@ -767,12 +767,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
 
 priv fn share_receipt(item: str) -> str {
     if shatter.field(item, "folder_store").is_null() && shatter.field(item,"prediction").is_null() { return item.clone() }
-    let .Object { keys, values } = shatter.parse_json(item) else { return item.clone() }
-    let result = std.json.object()
-    for i in 0..keys.len() {
-        if keys[i] != "folder_store" && keys[i] != "prediction" { result.push(keys[i], values[i]) }
-    }
-    result.finish().encode()
+    shatter.without_fields(item, ["folder_store", "prediction"])
 }
 
 priv fn receipt_file(entry: std.sys.DirEntry) -> bool {

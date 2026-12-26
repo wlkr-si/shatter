@@ -83,9 +83,34 @@ priv struct McpCall {
 }
 
 priv const MCP_WORKERS: u64 = 8
+priv const MCP_PIPE_BUF: u64 = 512
 
-priv fn mcp_write(writer: std.sync.Mutex<u8>, reply: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    writer.with { _ => std.sys.Stdio.write_out("$reply\n")? }
+priv fn mcp_send(line: [u8]) -> bool needs { std.sys.Clock, std.sys.Stdio, std.sys.Poll } fails { std.sys.IoError } {
+    let until = std.sys.Clock.now() + 3_000_000_000
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll, 1, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable)) catch {
+        std.sys.IoError { kind: .Invalid, .. } => {
+            std.sys.Stdio.write_out(line)?
+            return true
+        }
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+    let ready: Vec<std.sys.PollEvent> = []
+    let at: u64 = 0
+    while at < line.len() {
+        let now = std.sys.Clock.now()
+        if now >= until { return false }
+        if std.sys.Poll.wait(mut poll, mut ready, .Some(until - now))? == 0 { continue }
+        let end = std.num.min(at + MCP_PIPE_BUF, line.len())
+        std.sys.Stdio.write_out(line[at..end])?
+        at = end
+    }
+    true
+}
+
+priv fn mcp_write(reply: str) needs { std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Poll } {
+    if !(mcp_send(std.bytes.of_str("$reply\n")) ?? false) { std.sys.Process.exit(1) }
 }
 
 priv fn mcp_dispatch(line: str, calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>) -> str {
@@ -131,14 +156,14 @@ priv fn mcp_cancelled(active: std.sync.Mutex<Map<str, bool>>, closed: std.sync.A
     active.with { pending => pending.lookup(id) ?? true }
 }
 
-priv fn mcp_worker(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>, closed: std.sync.Atomic<bool>) needs { World } {
+priv fn mcp_worker(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>, closed: std.sync.Atomic<bool>) needs { World, std.sys.Poll } {
     while (try calls.recv()) is .Ok(job) {
         let reply = if mcp_cancelled(active, closed, job.id) { "" } else {
             mcp_call(job.id, job.params, { => mcp_cancelled(active, closed, job.id) })
         }
         writer.with { _ =>
             let cancelled = active.with { mut pending => pending.remove(job.id) ?? true }
-            if !cancelled && !closed.load(.SeqCst) { std.sys.Stdio.write_out("$reply\n") ?? () }
+            if !cancelled && !closed.load(.SeqCst) { mcp_write(reply) }
         }
     }
 }
@@ -149,7 +174,7 @@ priv fn mcp_line(bytes: [u8], calls: std.sync.Channel<McpCall>, active: std.sync
     mcp_dispatch(line, calls, active)
 }
 
-priv fn mcp_read(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn mcp_read(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<str, bool>>, writer: std.sync.Mutex<u8>) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Poll } fails { std.sys.IoError } {
     let b = std.bytes.Bytes.new()
     let skip = false
     loop {
@@ -159,14 +184,14 @@ priv fn mcp_read(calls: std.sync.Channel<McpCall>, active: std.sync.Mutex<Map<st
         while at < b.len() {
             let end = std.bytes.find_byte(b.view_of(), at, b.len(), '\n')
             if !skip && end - start > LIMIT {
-                mcp_write(writer, rpc_error("null", -32600, "Keep JSON at or below 8 MiB."))?
+                writer.with { _ => mcp_write(rpc_error("null", -32600, "Keep JSON at or below 8 MiB.")) }
                 skip = true
             }
             if end == b.len() { break }
             at = end + 1
             if !skip {
                 let reply = mcp_line(b.view_of()[start..end], calls, active)
-                if !reply.is_empty() { mcp_write(writer, reply)? }
+                if !reply.is_empty() { writer.with { _ => mcp_write(reply) } }
             }
             skip = false
             start = at
@@ -184,7 +209,7 @@ pub fn mcp() -> u8 needs { World } fails { std.sys.IoError } {
     defer { let _ = std.sync.Mutex.into_inner(move writer) }
     let closed = std.sync.Atomic.new(false)
     let env = std.sys.Env.snapshot()
-    provide { std.sys.Env.Fixed(move env) } {
+    provide { std.sys.Env.Fixed(move env), std.sys.Poll.Live } {
         scope {
             let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             for _ in 0..=MCP_WORKERS { workers.push_linear(fork { mcp_worker(calls, active, writer, closed) }) }

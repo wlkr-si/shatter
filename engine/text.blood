@@ -325,7 +325,7 @@ priv fn keep_word_page(revision: WordRevision, page: str, request: str) -> str n
 }
 
 pub fn words_view(request: str) -> str needs { World } {
-    let shape = copy_shape_option(request, "auto")
+    let shape = copy_shape_option(request, "original")
     if shape.is_empty() { return shape_usage() }
     let id = word_capture(request)
     let dir = if id.is_empty() { "" } else { "${home()}/captures/$id" }
@@ -356,7 +356,10 @@ pub fn words_view(request: str) -> str needs { World } {
         if !shatter.text(raw, "code").is_empty() { return raw }
         page = shatter.reading_order(raw)
         if !shatter.text(page, "code").is_empty() { return page }
-        if valid && shatter.flag(prior, "corrected") { page = shatter.reread_words(page, prior) }
+        if valid && shatter.flag(prior, "corrected") {
+            page = shatter.reread_words(page, prior)
+            if !shatter.text(page, "code").is_empty() { return page }
+        }
         let decoded = decoded_codes(input)
         if !shatter.text(decoded, "code").is_empty() { return decoded }
         page = shatter.put(page, "codes", shatter.field(decoded, "codes").encode())
@@ -370,8 +373,10 @@ pub fn words_view(request: str) -> str needs { World } {
     for key in ["w", "h", "recognition", "incomplete", "lines", "text", "codes", "corrected", "indexed", "word_options", "reading"] {
         if (try data.get(key)) is .Ok(value) { public.push(key, value) }
     }
-    let layout = shatter.word_copy(page, shape) ?? return words_conflict()
-    public.push("copy", shatter.parse_json(std.json.encode(layout)))
+    if shape != "original" {
+        let layout = shatter.word_copy(page, shape) ?? return words_conflict()
+        public.push("copy", shatter.parse_json(std.json.encode(layout)))
+    }
     public.push("id", .Str { value: id.clone() })
     public.push("path", .Str { value: path.clone() })
     public.push("directory", .Str { value: stamp.split(":").get(0) ?? "" })

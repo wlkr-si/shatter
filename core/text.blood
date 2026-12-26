@@ -455,7 +455,7 @@ priv fn same_line(a: ReadLine, b: ReadLine) -> bool {
 pub fn reread_words(raw: str, prior: str) -> str {
     let .Ok(page) = try std.json.decode<Reading>(raw) else { return raw.clone() }
     let .Ok(old) = try std.json.decode<Reading>(prior) else { return raw.clone() }
-    if page.w != old.w || page.h != old.h { return raw.clone() }
+    if page.w != old.w || page.h != old.h { return corrected_words_conflict() }
     let originals = std.json.object()
     for line in old.lines {
         if !line.corrected { continue }
@@ -465,18 +465,22 @@ pub fn reread_words(raw: str, prior: str) -> str {
             if found < page.lines.len() { found = page.lines.len(); break }
             found = i
         }
-        if found == page.lines.len() { continue }
+        if found == page.lines.len() { return corrected_words_conflict() }
         let matched = page.lines[found]
         let matches: u64 = 0
         for other in old.lines {
             if same_line(other, matched) { matches += 1 }
             if matches > 1 { break }
         }
-        if matches != 1 { continue }
+        if matches != 1 { return corrected_words_conflict() }
         originals.push("${found + 1}", parse_json(std.json.encode(matched)))
         replace_line(mut page.lines[found], line.text)
     }
     put(written_page(mut page), "original_lines", originals.finish().encode())
+}
+
+priv fn corrected_words_conflict() -> str {
+    refuse("conflict", "The new reading could not place a saved correction. Use the previous reading settings or restore the corrected line.")
 }
 
 pub fn selected_words(raw: str, rows: Vec<u64>) -> str {
@@ -589,7 +593,9 @@ priv fn copy_shape(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, grid: Vec<i64>) ->
         for i in row {
             let line = lines[i]
             let s = line.text
-            if code_line(s) || s.starts_with("$ ") || s.starts_with(">>> ") || s.contains(" = ") || s == "}" { program += 1 }
+            if s.starts_with("$ ") || s.starts_with(">>> ") { return "code" }
+            if s.contains("(") && (s.starts_with("def ") || s.starts_with("fn ") || s.starts_with("func ") || s.starts_with("function ")) { return "code" }
+            if code_line(s) || s.contains(" = ") || s == "}" { program += 1 }
             if line.words.len() <= 2 && !s.ends_with(".") { short += 1 }
             if grid.any({ x => (line.x - x).abs() <= line.h }) { cells += 1 }
         }
@@ -641,7 +647,14 @@ priv fn copy_contact(raw: str) -> str {
     out
 }
 
-priv fn copy_piece(line: ReadLine, index: u64, prefix: str, shape: str) -> CopyLine {
+priv fn copy_sensitive_word(s: str) -> bool {
+    for c in s.chars() {
+        if (c >= 48 && c <= 57) || c == 43 || c == 45 || c == 61 || c == 0x2212 { return true }
+    }
+    false
+}
+
+priv fn copy_piece(line: ReadLine, index: u64, prefix: str, shape: str, structured: bool = false) -> CopyLine {
     let uncertain: Vec<u64> = []
     let words: Vec<str> = []
     let source = line.text
@@ -650,7 +663,9 @@ priv fn copy_piece(line: ReadLine, index: u64, prefix: str, shape: str) -> CopyL
         for i in 0..line.words.len() {
             let word = line.words[i]
             let part = if syntax { copy_symbols(word.text) } else if shape == "code" { word.text.clone() } else { copy_number(word.text) }
-            if word.confidence < 0.8 || part != word.text { uncertain.push(i + 1) }
+            if structured || shape != "text" || word.confidence < 0.8 || part != word.text || copy_sensitive_word(word.text) {
+                uncertain.push(i + 1)
+            }
             words.push(move part)
         }
     }
@@ -658,7 +673,11 @@ priv fn copy_piece(line: ReadLine, index: u64, prefix: str, shape: str) -> CopyL
     if !line.corrected && syntax {
         if s.contains("(") || s.contains("=") { s = s.replace(". ", ".") }
         s = s.replace(" )", ")").replace(" ,", ",")
-             .replace(" ;", ";").replace("= =", "==").replace("! =", "!=").replace("> =", ">=").replace("< =", "<=")
+            .replace(" ;", ";").replace("= =", "==").replace("! =", "!=").replace("> =", ">=").replace("< =", "<=")
+        if s.ends_with(") :") {
+            s = s[..s.len() - 2].clone()
+            s.push(":")
+        }
     }
     if !line.corrected && shape != "code" && (s.contains("@") || s.contains("://") || s.contains(": //")) {
         s = copy_contact(s)
@@ -692,7 +711,7 @@ priv fn copy_address(a: str, b: str) -> bool {
     false
 }
 
-priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, mut pieces: Vec<CopyLine>) {
+priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, structured: bool, mut pieces: Vec<CopyLine>) {
     let rows = copy_rows(lines, indices, rtl)
     let standalone = indices.len() > 1 && indices.all({ i => copy_stop(lines[i].text) })
     let prior = ""
@@ -701,7 +720,7 @@ priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, mut piece
         for c in 0..rows[r].len() {
             let i = rows[r][c]
             let line = lines[i]
-            let piece = copy_piece(line, i, "", "text")
+            let piece = copy_piece(line, i, "", "text", structured)
             let s = piece.text
             if c > 0 { piece.prefix = if copy_address(prior, s) { "" } else { " " } }
             else if r == 0 { if !pieces.is_empty() { piece.prefix = "\n\n" } }
@@ -732,7 +751,7 @@ priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, mut piece
     }
 }
 
-priv fn copy_sections(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, mut pieces: Vec<CopyLine>) {
+priv fn copy_sections(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, structured: bool, mut pieces: Vec<CopyLine>) {
     let rtl = copy_rtl(lines)
     let section: Vec<u64> = []
     for r in 0..rows.len() {
@@ -743,7 +762,7 @@ priv fn copy_sections(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, mut pieces: Vec
             let b = lines[rows[r + 1][0]]
             if (midline(b) - midline(a)) * 10 <= std.num.max(a.h, b.h) * 17 { continue }
         }
-        for group in copy_columns(lines, section, rtl) { copy_prose(lines, group, rtl, mut pieces) }
+        for group in copy_columns(lines, section, rtl) { copy_prose(lines, group, rtl, structured, mut pieces) }
         section.clear()
     }
 }
@@ -831,7 +850,7 @@ pub fn word_copy(raw: str, shape: str, selected: Vec<u64> = []) -> WordCopy fail
     if !rows.is_empty() {
         if chosen == "code" { copy_code(page.lines, rows, mut pieces) }
         else if chosen == "table" { copy_table(page.lines, rows, grid, mut pieces) }
-        else { copy_sections(page.lines, rows, mut pieces) }
+        else { copy_sections(page.lines, rows, suggested != "text", mut pieces) }
     }
     let picks: Set<u64> = Set.new()
     for row in selected { let _ = picks.insert(row) }

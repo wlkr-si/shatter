@@ -249,12 +249,12 @@ Choose Words in a Library preview, or Read and correct words in the editor menu.
 
 Under **Copy as**, Words selects Text, Code or Table from the picture. Change the choice with `words-shape-text`, `words-shape-code` or `words-shape-table`. Text follows columns, joins wrapped lines and keeps lists. Code uses spaces for indentation. Table uses tabs between cells and keeps blank cells where it finds aligned columns. A red underline and **Check** flag a doubtful reading. Compare the copy with the picture before using it. Missing words and punctuation can go unmarked.
 
-`text view` returns the proposal in `copy.text`. Each entry in `copy.lines` refers to the original one-based `line`, even when the copy order changes. `doubtful` lists the word numbers to check on that line, starting at one. Use that original line number and the current `reading` token for corrections. Omit `--shape` on `text copy` or `text FILE` to keep the original layout.
+`text view --shape auto` returns the proposal in `copy.text`. Each entry in `copy.lines` refers to the original one-based `line`, even when the copy order changes. `doubtful` lists the word numbers to check on that line, starting at one. Use that original line number and the current `reading` token for corrections. Omit `--shape` on `text view`, `text copy` or `text FILE` to keep the original layout.
 
 Search and Translate appear when their address templates are set in Settings under Words. Press the action to preview the full address and press Open to confirm it. Codes offer the same preview for HTTP and HTTPS addresses. Make QR code fits the generated picture to the preview. Copy QR copies that size.
 
 ```sh
-shatter text view latest --json
+shatter text view latest --shape auto --json
 shatter text copy latest --shape auto --pasteboard proof
 shatter text FILE --shape table --plain --out rows.txt
 shatter text correct latest 1 'Corrected words'

@@ -9,13 +9,16 @@ import unicodedata
 from pathlib import Path
 
 
-def read(folder, output):
+def read(folder, output, legacy=None):
     pictures = sorted(folder.glob("*.png"))
     if not pictures:
         raise SystemExit("Choose a folder made by words.swift.")
+    if legacy is not None and str(legacy) != "--legacy":
+        raise SystemExit("Use --legacy for a build without copy shapes.")
+    shape = [] if legacy is not None else ["--shape", "auto"]
     with output.open("x") as dest:
         for i, picture in enumerate(pictures[:1] + pictures):
-            args = ["tools/dev", "text", "view", str(picture), "--json"]
+            args = ["tools/dev", "text", "view", str(picture), *shape, "--json"]
             start = time.monotonic()
             reply = json.loads(subprocess.check_output(args))
             elapsed = (time.monotonic() - start) * 1000
@@ -52,7 +55,7 @@ def score(row):
     split = len(want & got) / len(want | got) if want or got else 1
     order = difflib.SequenceMatcher(None, a.split(), b.split(), autojunk=False).ratio()
     indents = cells = None
-    if row["name"].split("-")[0] in ("python", "javascript", "swift", "terminal"):
+    if row["name"].split("-")[0] in ("python", "javascript", "swift", "rust", "ruby", "terminal"):
         def leading(s):
             return [len(line) - len(line.lstrip(" ")) for line in s.splitlines() if line.strip()]
         indents = similarity(leading(a), leading(b))

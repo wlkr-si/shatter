@@ -1,14 +1,22 @@
 # Copying words from pictures
 
-**31 of 40 new pictures copied exactly (77.5%), up from 6 (15%).** Character accuracy including whitespace rose from 86.9% to 99.6%. The median time for `tools/dev text view FILE --json` went from 165.2 to 177.2 ms, up 7.3%. The means were 178.1 and 176.5 ms. These pictures were made after the formatter at `e6d5933` was frozen for [#84](https://github.com/wlkr-si/shatter/issues/84). The comparison build was `211d962`.
+**7 of 30 fresh review pictures copied exactly (23.3%), up from 6 (20.0%) on `db62027`.** Character accuracy was 96.0% → 96.7%, word order 90.6% → 91.8%, breaks 76.2% → 84.5% and table cells 87.5% on both builds. Raw lines and word boxes matched on all 30 pictures. Median read time was 168.8 → 172.7 ms.
+
+The file-only review fixed unmarked uncertainty. Twenty-one baseline copies had a changed literal or a code or table error, and 16 of those pages had no **Check** mark anywhere. After the fixes, all 20 remaining pages with those errors showed **Check** on the affected line or the adjacent recognized line when a line or cell was missing. The three remaining text mismatches were whitespace. Vision still read `O018` as `0018` and JavaScript `&&` as `&`, dropped a table's `0` and missed closing braces. Code and table readings now flag uncorrected words for review even at full Vision confidence. Text also flags digits and signs. Missing material has no box of its own. Check the source picture before using the copy.
+
+The review fixtures are in `work/83/review/unseen.noindex` with their target text. The source is `draw.py` and the frozen manifest `unseen.json` has SHA-256 `d5c1912af893c194a6b030f44751dfdbe23422920f1bd3de740ab8a3f206d5a1`. Run `wiki/words.py read` from each build with that folder, then `report` on the two JSONL files. The 30 pictures cover tables, aligned lists in two columns, numbered and bulleted lists, Python, JavaScript, Rust, Ruby, terminal, chat and forms. The earlier scores below use different pictures.
+
+## Earlier review
+
+**31 of 40 new pictures copied exactly (77.5%), up from 6 (15%).** Character accuracy including whitespace rose from 86.9% to 99.6%. The median time for `tools/dev text view FILE --shape auto --json` went from 165.2 to 177.2 ms, up 7.3%. The means were 178.1 and 176.5 ms. These pictures were made after the formatter at `e6d5933` was frozen for [#84](https://github.com/wlkr-si/shatter/issues/84). The comparison build was `211d962`.
 
 All six new programming pictures still needed edits. Vision missed or confused punctuation including parentheses, a closing brace and an arrow. It also missed a single-letter shelf entry at both scales and inserted a space in a terminal filename at 2×. Check code against the picture before using it. A **Check** mark catches some uncertain readings, and Vision can be confidently wrong or leave a word out entirely.
 
 ## What gets copied
 
-[Words](../docs/edit.md#reading-words) offers Text, Code or Table. Run `text view FILE --json` and read `copy.text` for the same suggestion. On a capture, use `text copy ID --reading TOKEN --shape auto` or specify a shape. `text FILE --shape table --plain --out rows.txt` produces UTF-8 with tabs between cells. A shape requests accurate recognition. Without a shape, `text FILE` and `text copy ID` keep their previous behavior.
+[Words](../docs/edit.md#reading-words) offers Text, Code or Table. Run `text view FILE --shape auto --json` and read `copy.text` for the same suggestion. On a capture, use `text copy ID --reading TOKEN --shape auto` or specify a shape. `text FILE --shape table --plain --out rows.txt` produces UTF-8 with tabs between cells. A shape requests accurate recognition. Without a shape, `text FILE`, `text view FILE` and `text copy ID` return or copy the original reading.
 
-The result is built from the visible reading. Neither the raw text nor any line or word box differed between builds on these 160 pictures. The saved reading, search and redaction use the original line numbers. The separate copy uses gaps between columns and rows, the widths of recognized characters for code and repeated cell positions for tables. It can join split addresses and words or adjust an O or l inside a number. The copy flags low Vision confidence, substituted glyphs, possible line-end hyphens and unmatched opening braces for review. A saved correction keeps the exact replacement.
+The result is built from the visible reading. Neither the raw text nor any line or word box differed between builds on these 160 pictures. The saved reading, search and redaction use the original line numbers. The separate copy uses gaps between columns and rows, the widths of recognized characters for code and repeated cell positions for tables. It can join split addresses and words or adjust an O or l inside a number. The copy flags low Vision confidence, substituted glyphs, possible line-end hyphens and unmatched opening braces for review. A saved correction keeps the exact replacement. When a reread cannot place a saved correction, it reports a conflict and retains the saved reading.
 
 Changing the shape preserved a selected field when the transcript changed order. On an edited form an old copy token returned `conflict`. The freshly read transcript, presentation and named pasteboard omitted the covered word. Covering part of the first row shifted its box far enough for this form to default to Text. Choose Table explicitly if the suggested arrangement is wrong.
 
@@ -91,16 +99,18 @@ for group in new tuning; do
 done
 measure_words() (
     cd "$1"
-    export SHATTER_DEV_HOME="$work/$2.noindex" SHATTER_WINDOW=0
+    kind=$2
+    shift 2
+    export SHATTER_DEV_HOME="$work/$kind.noindex" SHATTER_WINDOW=0
     trap 'tools/dev down' EXIT
     tools/dev up --no-keys
     tools/dev settings apply '{"index_text":false,"toast":false,"copy_after_capture":false,"save_after_capture":false}' --json
     for group in new tuning; do
-        nice -n 15 python3 "$work/words.py" read "$work/$group.noindex" "$work/$group-$2.jsonl"
+        nice -n 15 python3 "$work/words.py" read "$work/$group.noindex" "$work/$group-$kind.jsonl" "$@"
     done
 )
 measure_words "$after" after
-measure_words "$before" before
+measure_words "$before" before --legacy
 for group in new tuning; do
     python3 "$work/words.py" report "$work/$group-before.jsonl" "$work/$group-after.jsonl"
 done

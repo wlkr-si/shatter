@@ -61,7 +61,7 @@ pub fn look_private(reading: str) -> str {
         if !kept.is_empty() { kinds.push(name, parse_json(std.json.encode(kept))) }
     }
     let answer = "{\"private\":${kinds.finish().encode()}}"
-    if omitted { put(answer, "truncated", "true") } else { answer }
+    review_reply(if omitted { put(answer, "truncated", "true") } else { answer }, found.review)
 }
 
 priv fn boxes_touch(a: PickBox, b: PickBox, gap: i64) -> bool {

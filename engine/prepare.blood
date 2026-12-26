@@ -126,6 +126,9 @@ pub fn prepare(request: str, client: i32, disconnected: || -> bool) -> str needs
     if !shatter.text(visible, "error").is_empty() {
         return shatter.put(facts, "text_error", visible)
     }
+    if shatter.flag(visible, "incomplete") {
+        return shatter.put(facts, "text_error", shatter.refuse("failed", "The exported picture was only partly read. Check it before sharing."))
+    }
     shatter.put_text(facts, "text", shatter.text(visible, "text"))
 }
 

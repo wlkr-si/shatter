@@ -598,11 +598,17 @@ impl Window {
                 if let (Some(cache), Some(meta)) = (&s.cache, tile) {
                     s.library.refresh_render(cache, meta);
                 }
-                if reply["counts"].is_object() {
-                    s.notice = field(&reply, "warning").to_owned();
-                    if reply["changed"] == false && s.notice.is_empty() {
-                        s.notice = "No private words found".into()
-                    }
+                if let Some(counts) = reply["counts"].as_object() {
+                    let covered: u64 = counts.values().filter_map(Value::as_u64).sum();
+                    let warning = field(&reply, "warning");
+                    s.notice = match (covered, warning.is_empty()) {
+                        (0, true) => "No private words found".into(),
+                        (0, false) => warning.into(),
+                        (1, true) => "Covered 1 private value.".into(),
+                        (1, false) => format!("Covered 1 private value. {warning}"),
+                        (_, true) => format!("Covered {covered} private values."),
+                        (_, false) => format!("Covered {covered} private values. {warning}"),
+                    };
                     e.select("")
                 } else if add {
                     let new = e.marks().last().map(|m| field(m, "id").to_owned()).unwrap_or_default();

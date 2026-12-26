@@ -257,7 +257,7 @@ pub fn edit_place(mut doc: EditDocument, reading: str) -> EditPlacement fails { 
         } else {
             report.matches.insert(kind.clone(), (report.matches.get(kind) ?? 0) + boxes.len())
         }
-        if boxes.is_empty() && tally.len() < 2 {
+        if boxes.is_empty() && (!tally.is_object() || (tally.len() < 2 && field(matched, "review").len() == 0)) {
             fail EditError { code: "not-found", message: "No matches for the $kind mark.", wanted, counts: tally.encode() }
         }
         let all = selector.as_str() == .Some("all") || (selector.is_null() && (wanted.is_empty() || cover))

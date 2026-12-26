@@ -241,9 +241,11 @@ priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std
     }
     let journal = "${profile_dir()}/journal-uploader-$id.json"
     defer { if !dry { let _ = recover_journal(journal, profile(id), "") ?? "" } }
-    let saved = shatter.native.call("secret.import", "{\"path\":${shatter.quote(path)},\"journal\":${shatter.quote(journal)},\"dry\":$dry}")
+    let saved = shatter.native.call("secret.import", "{\"source\":${shatter.quote(shatter.text(request, "source"))},\"path\":${shatter.quote(path)},\"journal\":${shatter.quote(journal)},\"dry\":$dry}")
     if share_problem(saved) { return saved }
-    let spec = shatter.sxcu_read(std.json.encode(shatter.field(saved, "spec"))) catch {
+    let protected = std.json.encode(shatter.field(saved, "spec"))
+    if !shatter.text(protected, "Storage").is_empty() { return save_store(id, protected, dry)? }
+    let spec = shatter.sxcu_read(protected) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the uploader's $field field."),
     }
     if !dry { write_uploader(id, spec)? }
@@ -389,9 +391,10 @@ priv fn receipt_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
 
 priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fails { std.sys.IoError } {
     let raw = read_json(profile(id))?
-    let spec = shatter.sxcu_read(raw) catch {
+    let storage = !shatter.text(raw, "Storage").is_empty()
+    let spec = if storage { shatter.Sxcu {} } else { shatter.sxcu_read(raw) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the uploader's $field field."),
-    }
+    } }
     let capture_key = if stored { shatter.text(request, "id") } else { "" }
     let meta = if stored { capture(capture_key) } else { "{}" }
     if share_problem(meta) { return meta }
@@ -408,6 +411,11 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let ext = if shatter.text(meta, "kind") == "video" { "mp4" } else { "png" }
     let filename = if stored && !raw_name.ends_with(".$ext") { "$raw_name.$ext" } else { raw_name.clone() }
     let context = share_context(request, filename)?
+    let folder = expand_dates(shatter.text(raw, "Folder"), context.stamp)
+    let key = if folder.is_empty() { "$generated-$filename" } else { "$folder/$generated-$filename" }
+    if storage && (!shatter.store_path_valid(key) || filename.contains("/") || (!stored && file.is_empty())) {
+        return shatter.refuse("usage", "Give storage a file with a plain name.")
+    }
     let dry = shatter.flag(request, "dry")
     if dry {
         return "{\"uploader\":${shatter.quote(id)},\"transfer\":${shatter.quote(transfer)},\"changed\":false,\"dry\":true}"
@@ -418,9 +426,11 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         let made = share_render(meta, out)?
         if share_problem(made) { return made }
     }
-    let reply = send_uploader(spec, context, if stored { out.clone() } else { file.clone() }, transfer, request) catch {
+    let source = if stored { out.clone() } else { file.clone() }
+    let reply = if storage { store_upload(StoreJob { spec: raw, key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer)))? }
+    else { send_uploader(spec, context, source, transfer, request) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the $field."),
-    }
+    } }
     if share_problem(reply) { return reply }
     let receipt_path = "${profile_dir()}/share-$generated.json"
     let deletion = shatter.text(reply, "deletion")
@@ -474,6 +484,7 @@ priv fn share_delete(id: str, request: str) -> str needs { World } fails { std.s
         }
         return "{\"changed\":false}"
     }
+    if !shatter.text(item, "storage").is_empty() { return store_delete(item, path, request)? }
     if deletion.is_empty() { return shatter.refuse("not-found", "The host did not supply a deletion link.") }
     if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true}" }
     if !shatter.flag(request, "yes") { return shatter.refuse("refused", "Use --yes to ask the host to delete this upload.") }
@@ -492,6 +503,7 @@ priv fn share_delete(id: str, request: str) -> str needs { World } fails { std.s
 
 priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoError } {
     let action = shatter.text(request, "ask")
+    if action == "uploader.presets" { return shatter.uploader_presets() }
     if action == "share.cancel" || action == "share.status" {
         let id = shatter.text(request, "id")
         if !share_id_valid(id) { return shatter.refuse("usage", "Give a transfer ID.") }

@@ -1,4 +1,4 @@
-#import "bridge.h"
+#import "store.h"
 #import <Security/Security.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -403,16 +403,20 @@ static NSString *SealBody(NSString *text, ShatterSeals *seals, NSError **error) 
 }
 
 static NSDictionary *ImportUploader(NSDictionary *input, NSError **error) {
-  NSString *path = String(input[@"path"]);
-  if (!path.isAbsolutePath) return Reject(error, @"usage", @"Give an absolute uploader file path.");
-  NSDictionary *info = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
-  if (!info) return Reject(error, @"not-found", @"The uploader file could not be opened.");
-  if (![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > 256 * 1024) {
-    return Reject(error, @"usage", @"The uploader must be a regular JSON file no larger than 256 KB.");
+  NSData *bytes = [String(input[@"source"]) dataUsingEncoding:NSUTF8StringEncoding];
+  if (!bytes.length) {
+    NSString *path = String(input[@"path"]);
+    if (!path.isAbsolutePath) return Reject(error, @"usage", @"Give an absolute uploader file path.");
+    NSDictionary *info = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    if (!info) return Reject(error, @"not-found", @"The uploader file could not be opened.");
+    if (![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > 256 * 1024) {
+      return Reject(error, @"usage", @"The uploader must be a regular JSON file no larger than 256 KB.");
+    }
+    bytes = [NSData dataWithContentsOfFile:path options:NSDataReadingUncached error:nil];
   }
-  NSData *bytes = [NSData dataWithContentsOfFile:path options:NSDataReadingUncached error:nil];
   id source = bytes && bytes.length <= 256 * 1024 ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
   if (![source isKindOfClass:NSDictionary.class]) return Reject(error, @"usage", @"The uploader file must contain one JSON object.");
+  if (source[@"Storage"]) return ShatterStoreProfile(source, input, error);
   ShatterSeals *seals = [ShatterSeals new];
   seals.pending = [NSMutableDictionary dictionary];
   seals.origin = TemplateOrigin(String(source[@"RequestURL"]) ?: @"");
@@ -946,6 +950,7 @@ static NSDictionary *Extract(NSString *mode, NSDictionary *input, NSError **erro
 }
 
 void ShatterOpenNet(void) {
+  ShatterOpenStore();
   TransferLock = [NSLock new];
   Transfers = [NSMutableDictionary dictionary];
   ShatterRegister(@"net.send", ^NSDictionary *(NSDictionary *input, NSError **error) {

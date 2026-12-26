@@ -1,0 +1,34 @@
+namespace shatter
+
+pub fn uploader_presets() -> str {
+    r#"{"items":[{"id":"catbox","verified":false,"docs":"https://catbox.moe/tools.php","profile":{"Name":"Catbox (unverified)","RequestMethod":"POST","RequestURL":"https://catbox.moe/user/api.php","Body":"MultipartFormData","FileFormName":"fileToUpload","Arguments":{"reqtype":"fileupload"},"URL":"{response}"}},{"id":"paste-rs","verified":false,"docs":"https://paste.rs/","profile":{"Name":"paste.rs (unverified)","DestinationType":"TextUploader","RequestMethod":"POST","RequestURL":"https://paste.rs/","Body":"Binary","URL":"{response}","DeletionURL":"{response}"}}]}"#
+}
+
+pub fn store_path_valid(value: str) -> bool {
+    if value.is_empty() || value.len() > 1024 || value.contains("{shatter-") { return false }
+    for part in value.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part.len() > 255 { return false }
+    }
+    for byte in std.bytes.of_str(value) {
+        if byte < 32 || byte == 127 || byte == '\\' { return false }
+    }
+    true
+}
+
+pub fn store_escape(path: str) -> str {
+    let result: Vec<str> = []
+    for part in path.split("/") {
+        let encoded = ""
+        std.url.encode_component(mut encoded, part)
+        result.push(move encoded)
+    }
+    std.text.join(result, "/")
+}
+
+pub fn sftp_path(value: str) -> bool {
+    for byte in std.bytes.of_str(value) {
+        if byte < 32 || byte == 127 || byte == '"' || byte == '\\' || byte == '*' || byte == '?' ||
+            byte == '[' || byte == ']' || byte == '{' || byte == '}' { return false }
+    }
+    true
+}

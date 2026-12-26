@@ -1,0 +1,166 @@
+namespace shatter.engine
+
+priv fn store_base(spec: str) -> str {
+    let path = shatter.text(spec, "Endpoint")
+    if path.ends_with("/") { return path[0..path.len()-1].clone() }
+    path
+}
+
+priv fn store_identity(info: std.sys.Stat) -> str { "${info.dev}-${info.inode}" }
+
+priv fn save_store(id: str, spec: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {
+    let root = store_base(spec)
+    let kind = shatter.text(spec, "Storage")
+    let folder = shatter.text(spec, "Folder")
+    if !folder.is_empty() && (!shatter.store_path_valid(folder) || folder.split("/").len() > 12) {
+        return shatter.refuse("usage", "Give Folder a relative pattern with at most 12 folders.")
+    }
+    let profile_json = spec.clone()
+    if kind == "folder" {
+        if root.is_empty() { return shatter.refuse("usage", "Choose a folder below the filesystem root.") }
+        let resolved = std.sys.Fs.resolve(root)?
+        let info = std.sys.Fs.lstat(resolved)?
+        let private_root = std.sys.Fs.resolve(home())?
+        if !(info.kind is .Dir) || resolved == private_root || resolved.starts_with("$private_root/") {
+            return shatter.refuse("refused", "Pick an existing destination folder outside Shatter home.")
+        }
+        profile_json = shatter.put(shatter.put(spec, "Endpoint", shatter.quote(resolved)), "Directory", shatter.quote(store_identity(info)))
+    }
+    if kind == "sftp" {
+        if !shatter.sftp_path(root) || !shatter.sftp_path(folder) { return shatter.refuse("usage", "Use plain SFTP folder names without quotes or wildcards.") }
+        if shatter.text(spec, "Host") == "local-pipe" && (!dev() || root != "${home()}/sftp") {
+            return shatter.refuse("refused", "The local SFTP pipe is for the development home only.")
+        }
+    }
+    if !dry { std.sys.Fs.write_atomic(profile(id), profile_json)? }
+    "{\"id\":${shatter.quote(id)},\"changed\":${!dry},\"dry\":$dry}"
+}
+
+priv struct StoreJob {
+    spec: str
+    key: str
+    file: str = ""
+    previous: str = ""
+}
+
+priv fn local_store(job: StoreJob) -> str needs { World } fails { std.sys.IoError } {
+    let root = store_base(job.spec)
+    let key = job.key
+    let file = job.file
+    let previous = job.previous
+    if std.sys.Fs.resolve(root)? != root || store_identity(std.sys.Fs.lstat(root)?) != shatter.text(job.spec, "Directory") {
+        return shatter.refuse("conflict", "The destination folder changed. Import the folder again.")
+    }
+    let parts = key.split("/")
+    let dir = root.clone()
+    for i in 0..parts.len()-1 {
+        dir.push("/${parts[i]}")
+        if previous.is_empty() { library_dir(dir)? }
+        else if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { return shatter.refuse("conflict", "The shared folder changed.") }
+    }
+    let path = "$root/$key"
+    if previous.is_empty() {
+        let _ = std.sys.Fs.copy_file_with(file, path, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    }
+    let info = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, .. } => {
+            if previous.is_empty() { return r#"{"warning":"The copy succeeded but its identity could not be saved."}"# }
+            return file_error(kind)
+        },
+    }
+    let identity = "${store_identity(info)}-${info.len}-${info.modified.ns}"
+    if previous.is_empty() { return "{\"identity\":${shatter.quote(identity)}}" }
+    if !(info.kind is .File) || shatter.text(previous, "identity") != identity {
+        return shatter.refuse("conflict", "The shared file changed. Shatter left it in place.")
+    }
+    shatter.native.call("secret.store-trash", "{\"path\":${shatter.quote(path)}}")
+}
+
+priv fn sftp_store(spec: str, key: str, file: str, seconds: u64) -> str needs { World } fails { std.sys.IoError } {
+    let root = store_base(spec)
+    let host = shatter.text(spec, "Host")
+    let port = shatter.field(spec, "Port").as_u64() ?? 22
+    if !shatter.sftp_path(root) || !shatter.sftp_path(key) || !shatter.sftp_path(file) {
+        return shatter.refuse("usage", "Use plain SFTP file names without quotes or wildcards.")
+    }
+    let batch = "${home()}/run/sftp-${share_id()}"
+    let args: Vec<str> = ["-q", "-b", batch.clone()]
+    if host == "local-pipe" {
+        if !dev() || root != "${home()}/sftp" { return shatter.refuse("refused", "The local pipe requires a development folder.") }
+        args.push("-D")
+        args.push("/usr/libexec/sftp-server")
+    } else {
+        for option in ["-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oPreferredAuthentications=publickey", "-P", "$port", "--", host.clone()] {
+            args.push(option.clone())
+        }
+    }
+    let commands = ""
+    if file.is_empty() { commands.push("rm \"$root/$key\"\n") }
+    else {
+        let dir = root.clone()
+        let parts = key.split("/")
+        for i in 0..parts.len()-1 {
+            dir.push("/${parts[i]}")
+            commands.push("-mkdir \"$dir\"\n")
+        }
+        commands.push("put \"$file\" \"$root/$key\"\n")
+    }
+    std.sys.Fs.write_atomic(batch, commands)?
+    defer { std.sys.Fs.remove(batch) ?? () }
+    let command = std.sys.Command { program: "/usr/bin/sftp", args, cwd: "/", stdout: .Null, stderr: .Null, timeout_ns: seconds * 1_000_000_000 }
+    let result = std.sys.Process.run_status(command) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return shatter.refuse("timeout", "The SFTP transfer timed out."),
+        std.sys.IoError { .. } => return shatter.refuse("failed", "Could not start the system SFTP client."),
+    }
+    if result.timed_out { return shatter.refuse("timeout", "The SFTP transfer timed out.") }
+    if result.status is .Code { code } {
+        if code == 0 { return "{\"changed\":true}" }
+    }
+    shatter.refuse("failed", "Check the SFTP folder, known host and SSH key. Shatter cannot prompt for a password.")
+}
+
+priv fn store_transfer(job: StoreJob, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let seconds = shatter.field(request, "timeout").as_u64() ?? 30
+    if seconds < 1 || seconds > 120 { return shatter.refuse("usage", "Choose a timeout of 1 to 120 seconds.") }
+    match shatter.text(job.spec, "Storage") {
+        "folder" => local_store(job)?,
+        "sftp" => sftp_store(job.spec, job.key, job.file, seconds)?,
+        _ => shatter.refuse("usage", "Unknown storage destination."),
+    }
+}
+
+priv fn store_upload(job: StoreJob, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let spec = job.spec
+    let key = job.key
+    if !shatter.store_path_valid(key) || job.file.is_empty() { return shatter.refuse("usage", "Storage needs a file and a valid name.") }
+    let kind = shatter.text(spec, "Storage")
+    let pattern = shatter.text(spec, "Link")
+    let base = shatter.store_escape(store_base(spec))
+    let encoded = shatter.store_escape(key)
+    let url = if !pattern.is_empty() { pattern.replace("{key}", encoded) }
+        else if kind == "folder" || (kind == "sftp" && shatter.text(spec, "Host") == "local-pipe") { "file://$base/$encoded" }
+        else { "sftp://${shatter.text(spec, "Host")}:${shatter.field(spec, "Port").as_u64() ?? 22}$base/$encoded" }
+    let reply = store_transfer(job, request)?
+    if share_problem(reply) { return reply }
+    let object = shatter.put(shatter.put(reply, "storage", shatter.quote(kind)), "key", shatter.quote(key))
+    shatter.put(shatter.put(object, "store_id", shatter.quote(shatter.text(spec, "StoreID"))), "url", shatter.quote(url))
+}
+
+priv fn store_delete(item: str, path: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let id = shatter.text(item, "uploader")
+    let key = shatter.text(item, "key")
+    let parts = key.split("/")
+    if !share_id_valid(id) || !shatter.store_path_valid(key) || !parts[parts.len()-1].starts_with("${shatter.text(item, "id")}-") {
+        return shatter.refuse("refused", "This receipt has no valid storage key.")
+    }
+    let spec = read_json(profile(id))?
+    if shatter.text(spec, "StoreID").is_empty() || shatter.text(spec, "StoreID") != shatter.text(item, "store_id") {
+        return shatter.refuse("conflict", "Restore the original uploader to delete this upload.")
+    }
+    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true}" }
+    if !shatter.flag(request, "yes") { return shatter.refuse("refused", "Use --yes to delete this upload.") }
+    let reply = store_transfer(StoreJob { spec, key, previous: item.clone() }, request)?
+    if share_problem(reply) { return reply }
+    std.sys.Fs.write_atomic(path, shatter.put(item, "deleted", "true"))?
+    shatter.put(reply, "changed", "true")
+}

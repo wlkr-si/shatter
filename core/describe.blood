@@ -334,11 +334,16 @@ pub fn commands() -> Vec<Command> {
 }
 
 priv fn matches_command(item: Command, topic: str) -> bool {
-    topic.is_empty() || item.ask == topic || item.command == topic || item.command.starts_with("$topic ")
+    if topic.is_empty() || item.ask == topic || item.command == topic || item.command.starts_with("$topic ") { return true }
+    if !topic.starts_with("edit ") && !topic.starts_with("video edit ") { return false }
+    if item.ask == topic.replace(" ", ".") { return true }
+    let short = item.command.replace(" ID ", " ")
+    short == topic || short.starts_with("$topic ")
 }
 
 priv fn nearest_word(word: str, choices: Vec<str>) -> str {
     if word.len() < 2 || word.len() > 64 || choices.contains(word) { return "" }
+    if word == "--output" && choices.contains("--out") { return "--out" }
     let best: u64 = 3
     let answer = ""
     for candidate in choices {
@@ -364,7 +369,10 @@ pub fn command_hint(args: Vec<str>) -> str {
         if !verbs.contains(words[0]) { verbs.push(words[0].clone()) }
         if words[0] != args[0] || words.len() < 2 { continue }
         let action = words[1]
-        if !action.is_empty() && action.byte(0) >= 'a' && action.byte(0) <= 'z' && !actions.contains(action) { actions.push(action.clone()) }
+        if action.is_empty() || action.byte(0) < 'a' || action.byte(0) > 'z' { continue }
+        for choice in action.split("|") {
+            if !actions.contains(choice) { actions.push(choice.clone()) }
+        }
     }
     if !verbs.contains(args[0]) {
         let verb = nearest_word(args[0], verbs)
@@ -421,7 +429,7 @@ pub fn describe_topic(topic: str) -> str {
         "text" | "text.read" => r#"{"ask":"text.read","id":"latest","accurate":true,"plain":true}"#,
         _ => "",
     }
-    if topic == "edit" || topic == "edit kinds" || topic == "edit.kinds" || topic == "edit.add" {
+    if topic == "edit" || topic == "edit kinds" || topic == "edit.kinds" || topic == "edit.add" || topic == "edit add" {
         return put(result, "marks", field(edit_mark_catalog(), "marks").encode())
     }
     if example.is_empty() { result } else { put(result, "example", example) }

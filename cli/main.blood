@@ -52,6 +52,7 @@ Usage: shatter COMMAND [OPTIONS]
   video trim FILE --out MP4   Cut a clip with --from and --to in seconds
   up [--no-keys]              Start Shatter, optionally without shortcuts
   status                      Check the running app and permissions
+  window show library         Reopen the Library behind other windows
   skill                       Read the quick guide
   describe COMMAND            Look up usage and request names
   describe                    List every command
@@ -220,6 +221,9 @@ priv fn dispatch(input: Vec<str>) -> u8 needs { World } {
         return index_reader() ?? 1
     }
     if args.len() == 1 && args[0] == "mcp" && !dry { return mcp() ?? 1 }
+    if args.len() == 2 && args[1] == "--help" {
+        return print_reply(shatter.describe_topic(args[0]), json)
+    }
     if input.is_empty() || (args.len() == 1 && args[0] == "serve") {
         let launched = shatter.native.Apple.launched()
         if input.is_empty() && !launched { return print_reply(command(["--help"], false), json) }

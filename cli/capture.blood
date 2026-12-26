@@ -146,8 +146,10 @@ priv fn publish_capture(reply: str, folder: str, patience: u64) -> str needs { W
 }
 
 priv fn ask_still(request: str, patience: u64) -> str needs { World } {
-    let defaults = shatter.engine.capture_defaults(request)
-    let save = shatter.field(request, "save").as_bool() ?? defaults
+    let policy = shatter.engine.still_policy(request)
+    if !shatter.text(policy, "workflow").is_empty() { return staged_ask(request, patience) }
+    let defaults = shatter.engine.capture_defaults(policy)
+    let save = shatter.field(policy, "save").as_bool() ?? defaults
     if !save || shatter.flag(request, "dry") || !shatter.text(request, "out").is_empty() || !shatter.field(request, "every").is_null() {
         return shatter.engine.published_still(staged_ask(request, patience))
     }
@@ -157,7 +159,7 @@ priv fn ask_still(request: str, patience: u64) -> str needs { World } {
     }
     let issue = shatter.engine.capture_issue(request, shatter.text(request, "kind"))
     if !issue.is_empty() { return usage(issue) }
-    let copy = shatter.field(request, "copy").as_bool() ?? defaults
+    let copy = shatter.field(policy, "copy").as_bool() ?? defaults
     let prepared = shatter.put(shatter.put(request, "save", "false"), "copy", "$copy")
     let reply = staged_ask(prepared, patience)
     let id = shatter.text(reply, "id")

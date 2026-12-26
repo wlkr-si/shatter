@@ -160,10 +160,15 @@ pub fn desk(name: str, request: str) -> str needs { World } {
 }
 
 pub fn announce_capture(receipt: str, rect: str) needs { World } {
-    if shatter.text(receipt, "id").is_empty() { return }
+    if shatter.text(receipt, "id").is_empty() || !shatter.text(receipt, "error").is_empty() { return }
     if setting_value("sound").as_bool() ?? false { let _ = shatter.native.call("sound.play", "{}") }
     if setting_value("toast").as_bool() ?? true {
-        let file = shatter.quote(shatter.text(receipt, "original"))
+        let path = shatter.text(receipt, "original")
+        if !shatter.text(receipt, "workflow_name").is_empty() {
+            path = shatter.text(workflow_file(receipt), "path")
+            if path.is_empty() { return }
+        }
+        let file = shatter.quote(path)
         let id = shatter.quote(shatter.text(receipt, "id"))
         let _ = shatter.native.call("toast.show", "{\"path\":$file,\"id\":$id,\"front\":true,\"from\":$rect}")
     }
@@ -180,8 +185,12 @@ priv fn desk_action(input: str) -> str needs { World } {
     let name = shatter.text(input, "name")
     if event == "toast" { return toast_action(name, input, input) }
     if name.starts_with("workflow.") {
-        let key = shatter.quote(name[9..name.len()])
-        return answer("{\"ask\":\"workflow.run\",\"name\":$key}")
+        let key = name[9..name.len()]
+        if !shatter.workflow_name(key) { return shatter.refuse("usage", "Choose a workflow shortcut.") }
+        let doc = workflow_read(workflow_path(key)) ?? ""
+        let request = "{\"ask\":\"workflow.run\",\"name\":${shatter.quote(key)}}"
+        if !shatter.field(doc, "capture").is_object() { request = shatter.put(request, "id", "\"latest\"") }
+        return answer(request)
     }
     let front = shatter.flag(input, "front")
     if name == "region" || name == "record" || name == "text" || name == "scroll" {

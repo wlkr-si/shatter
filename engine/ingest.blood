@@ -82,11 +82,8 @@ pub fn ingest(path: str, request: str) -> str needs { World } {
     try {
         let doc = ""
         if !name.is_empty() {
-            if !shatter.workflow_name(name) { return shatter.refuse("usage", "Choose a workflow name.") }
-            doc = workflow_read(workflow_path(name))?
-            let issue = shatter.workflow_issue(doc)
-            if !issue.is_empty() { return shatter.refuse("usage", issue) }
-            if !permitted(name, doc) { return permission_refusal(doc) }
+            doc = ready_workflow(name)?
+            if !shatter.text(doc, "error").is_empty() { return doc }
         }
         let result = store_capture(path, request)?
         if name.is_empty() || shatter.flag(request, "dry") || !shatter.text(result, "error").is_empty() { return result }

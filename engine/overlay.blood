@@ -81,11 +81,11 @@ priv fn finish_pick(state: PickState, token: str) -> str needs { World } {
     if !shatter.text(receipt, "error").is_empty() { return shatter.put(receipt, "path", shatter.quote(file)) }
     std.sys.Fs.remove(file) ?? ()
     if shatter.flag(result, "front") {
-        announce_capture(receipt, rect)
         let finished = try { finish_still(receipt, "{}")? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if !shatter.text(finished, "error").is_empty() {
             return shatter.put(shatter.put(finished, "changed", "true"), "id", shatter.quote(shatter.text(receipt, "id")))
         }
+        announce_capture(finished, rect)
         return shatter.put(finished, "rect", rect)
     }
     shatter.put(receipt, "rect", rect)

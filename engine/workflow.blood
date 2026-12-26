@@ -12,7 +12,7 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } {
     if (video && format != "mp4") || (!video && !formats.contains(format)) { return shatter.refuse("usage", "Use png, jpeg, heic or tiff for images and mp4 for movies.") }
     let quality = shatter.field(request, "quality")
     if !quality.is_null() && ((quality.as_f64() ?? -1.0) < 0.0 || (quality.as_f64() ?? -1.0) > 100.0) { return shatter.refuse("usage", "Choose quality from 0 to 100.") }
-    let folder = shatter.field(request, "folder").as_str() ?? (setting_value("save_folder").as_str() ?? "")
+    let folder = shatter.field(request, "folder").as_str() ?? capture_folder()
     if dev() && folder == "~/Pictures/Shatter" { folder = "${home()}/saved" }
     if folder.starts_with("~/") { folder = "${std.sys.Env.var("HOME") ?? ""}/${folder[2..folder.len()]}" }
     if !folder.starts_with("/") { return shatter.refuse("usage", "Choose an absolute save folder.") }
@@ -26,16 +26,26 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
     let id = shatter.text(meta, "id")
     let path = shatter.text(plan, "path")
     let dry = shatter.flag(request, "dry")
-    if !dry { std.sys.Fs.make_dir_all(shatter.text(plan, "folder"))? }
-    let target = "\"out\":${shatter.quote(path)},\"dry\":$dry"
+    let folder = shatter.text(plan, "folder")
+    if guarded_save(folder) { return save_refusal() }
+    let staged = shatter.guarded_path(folder)
+    if staged && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
+    if std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "Choose a new output path or pattern.") }
+    if !dry { std.sys.Fs.make_dir_all(folder)? }
+    let output = if staged { "${home()}/run/workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
+    defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }
+    let target = "\"out\":${shatter.quote(output)},\"dry\":$dry"
     let result = if shatter.text(meta, "kind") == "video" {
         answer("{\"ask\":\"video.trim\",\"path\":${shatter.quote(shatter.text(meta, "original"))},$target}")
     } else {
-        let quality = std.json.encode(shatter.field(request, "quality"))
+        let quality = std.json.encode((shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0)
         answer("{\"ask\":\"export\",\"id\":${shatter.quote(id)},\"quality\":$quality,$target}")
     }
     if !shatter.text(result, "error").is_empty() { return result }
-    if !dry { record_saved(id, path)? }
+    if !dry {
+        if staged { let _ = std.sys.Fs.copy_file_with(output, path, std.sys.CopyOptions { overwrite: .FailIfExists })? }
+        record_saved(id, path)?
+    }
     shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
 }
 
@@ -172,6 +182,9 @@ priv fn workflow_update(request: str, name: str, op: str) -> str needs { World }
     let exists = std.sys.Fs.exists(path)?
     let old = if exists { workflow_read(path)? } else { "" }
     let remove = op == "workflow.remove"
+    if remove && exists && std.text.lower(setting_value("default_workflow").as_str() ?? "") == std.text.lower(name) {
+        return shatter.refuse("conflict", "Choose another default workflow or clear default_workflow first.")
+    }
     let set = op == "workflow.set"
     let check = op == "workflow.check"
     let allow = op == "workflow.allow"
@@ -237,6 +250,10 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
                 obj.push(key, shatter.field(meta, "saved"))
             } else { obj.push(key, values[i]) }
         }
+    }
+    if op == "capture" {
+        if shatter.field(step, "save").is_null() { obj.push("save", .Bool { value: false }) }
+        if shatter.field(step, "copy").is_null() { obj.push("copy", .Bool { value: false }) }
     }
     let target = op.starts_with("edit.") || op.starts_with("history.") || op.starts_with("effect.") || op.starts_with("copy.")
     if !explicit && (target || op == "edit" || op == "render" || op == "export" || op == "save" || op == "share" || op == "print" || op == "reveal" || op == "open") {
@@ -312,10 +329,8 @@ priv fn workflow_do(request: str) -> str needs { World } fails { std.sys.IoError
     let name = shatter.text(request, "name")
     if !shatter.workflow_name(name) { return shatter.refuse("usage", "Use a workflow name without path separators, up to 80 bytes.") }
     if op == "workflow.run" {
-        let doc = workflow_read(workflow_path(name))?
-        let issue = shatter.workflow_issue(doc)
-        if !issue.is_empty() { return shatter.refuse("usage", issue) }
-        if !permitted(name, doc) { return permission_refusal(doc) }
+        let doc = ready_workflow(name)?
+        if !shatter.text(doc, "error").is_empty() { return doc }
         let initial = workflow_source(request, doc)
         if !shatter.text(initial, "error").is_empty() { return initial }
         if shatter.flag(request, "dry") {
@@ -331,4 +346,22 @@ priv fn workflow_do(request: str) -> str needs { World } fails { std.sys.IoError
 
 pub fn workflow(request: str) -> str needs { World } {
     try { workflow_do(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+pub fn still_policy(request: str) -> str needs { World } {
+    if !capture_defaults(request) || !shatter.field(request, "copy").is_null() || !shatter.field(request, "save").is_null() { return request.clone() }
+    let name = setting_value("default_workflow").as_str() ?? ""
+    if !name.is_empty() { return shatter.put(request, "workflow", shatter.quote(name)) }
+    let copy = setting_value("copy_after_capture").as_bool() ?? true
+    let save = setting_value("save_after_capture").as_bool() ?? true
+    shatter.put(shatter.put(request, "copy", "$copy"), "save", "$save")
+}
+
+priv fn ready_workflow(name: str) -> str needs { World } fails { std.sys.IoError } {
+    if !shatter.workflow_name(name) { return shatter.refuse("usage", "Give a workflow name.") }
+    let doc = workflow_read(workflow_path(name))?
+    let issue = shatter.workflow_issue(doc)
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    if !permitted(name, doc) { return permission_refusal(doc) }
+    doc
 }

@@ -181,9 +181,16 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
     let id = shatter.text(record, "id")
     let original = shatter.quote(shatter.text(record, "original"))
     let out = shatter.text(request, "out")
-    let defaults = capture_defaults(request)
-    let save = shatter.field(request, "save").as_bool() ?? defaults
-    let copy = shatter.field(request, "copy").as_bool() ?? defaults
+    let policy = still_policy(request)
+    let name = shatter.text(policy, "workflow")
+    if !name.is_empty() {
+        let doc = ready_workflow(name)?
+        if !shatter.text(doc, "error").is_empty() { return doc }
+        return after_ingest(name, doc, record)
+    }
+    let defaults = capture_defaults(policy)
+    let save = shatter.field(policy, "save").as_bool() ?? defaults
+    let copy = shatter.field(policy, "copy").as_bool() ?? defaults
     let result = record.clone()
     if !out.is_empty() || save {
         if out.is_empty() {

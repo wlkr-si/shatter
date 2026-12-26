@@ -9,6 +9,9 @@ pub fn setting(key: str, kind: str, initial: std.json.Value, meaning: str) -> Se
 
 pub fn schema() -> Vec<Setting> {
     [
+        setting("default_workflow", "string", .Str { value: "" }, "Workflow for new screenshots, or leave empty to use save and copy"),
+        setting("save_after_capture", "boolean", .Bool { value: true }, "Save new screenshots when no default workflow is selected"),
+        setting("copy_after_capture", "boolean", .Bool { value: true }, "Copy new screenshots when no default workflow is selected"),
         setting("save_folder", "string", .Str { value: "~/Pictures/Shatter" }, "Where to save copies"),
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),
@@ -40,6 +43,10 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
     if def.key == "history_limit" {
         let n = value.as_u64() ?? 0
         if n == 0 || n > 1000 { return "Choose a history limit from 1 to 1000." }
+    }
+    if def.key == "default_workflow" {
+        let name = value.as_str() ?? ""
+        if !name.is_empty() && !workflow_name(name) { return "Give a valid workflow name or leave the setting empty." }
     }
     if def.key == "save_folder" {
         let path = value.as_str() ?? ""

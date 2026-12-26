@@ -199,17 +199,25 @@ pub(super) fn number(e: &Editor, k: Look, key: &'static str, title: &'static str
     let text = value.to_string();
     let display = format!("{text}{suffix}");
     if let Some(input) = number_input(e, k, key, title, width) {
-        return input.on_submit(move |s: &mut Window, tx| {
-            let Some((_, edit)) = &s.editor.number else { return };
+        let apply = move |s: &mut Window| {
+            let Some((_, edit)) = &s.editor.number else { return false };
             let raw = edit.text.trim();
-            let next = raw.strip_suffix(suffix).unwrap_or(raw).trim().parse::<f32>();
+            let next = raw.strip_suffix(suffix).unwrap_or(raw).trim().replace(',', ".").parse::<f32>();
             let Some(next) = next.ok().filter(|v| v.is_finite() && (min..=max).contains(v)) else {
-                return s.fail(format!("Enter a value from {min} to {max:.2}."));
+                s.fail(format!("Enter a value from {min} to {max:.2}."));
+                return false;
             };
             s.editor.number = None;
-            tx.blur();
+            s.notice.clear();
+            s.error = false;
             if next != value {
                 set_number(s, key, next)
+            }
+            true
+        };
+        return input.on_key_preview(move |s: &mut Window, event, _| event.key == Key::Tab && !apply(s)).on_submit(move |s, tx| {
+            if apply(s) {
+                tx.focus_when_shown(format!("{key}-value"), true);
             }
         });
     }

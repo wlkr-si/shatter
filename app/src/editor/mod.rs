@@ -869,7 +869,7 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Escape => {
             tx.blur();
-            if s.editor.number.take().is_some() || s.editor.font.take().is_some() || s.editor.input.take().is_some() {
+            if s.editor.font.take().is_some() || s.editor.input.take().is_some() {
                 return true;
             }
             if s.editor.drag.is_some() || s.editor.tool != "select" || !s.editor.selected.is_empty() {
@@ -903,6 +903,14 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         _ => return false,
     }
+    true
+}
+
+pub fn cancel_number(s: &mut Window, tx: &mut Tx) -> bool {
+    let Some((key, _)) = s.editor.number.take() else { return false };
+    s.notice.clear();
+    s.error = false;
+    tx.focus_when_shown(format!("{key}-value"), true);
     true
 }
 

@@ -201,6 +201,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus("capture", true);
         }
         Key::Escape if tools::close_menu(s, tx) => {}
+        Key::Escape if s.page == "Editor" && editor::cancel_number(s, tx) => {}
         Key::Escape if !s.notice.is_empty() && !(s.page == "Editor" && s.editor.loading()) => s.notice.clear(),
         _ if tx.text_focused() && e.key != Key::Escape => return false,
         _ if s.words.is_some() => return false,

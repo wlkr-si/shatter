@@ -223,7 +223,15 @@ priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>
         try {
             let name = shatter.text(line, "ask")
             let status = name == "status"
-            let quick = (name.starts_with("workflow.") && name != "workflow.run" && name != "workflow.goal") || name.starts_with("window.") || name == "overlay.act" || name == "network.stop" || name == "network.status" || name == "record.stop" || name == "record.discard" || name == "record.restart" || name == "record.pause" || name == "scroll.stop" || name == "share.cancel" || name == "file.hash.status" || name == "file.hash.cancel"
+            let quick = match name {
+                "workflow.next" | "workflow.skip" | "workflow.choose" | "workflow.stop" | "workflow.runs" => true,
+                "capture.status" | "capture.stop" | "scroll.status" | "scroll.stop" | "network.status" | "network.stop" => true,
+                "record.status" | "record.stop" | "record.discard" | "record.restart" | "record.pause" => true,
+                "share.status" | "share.cancel" | "file.hash.status" | "file.hash.cancel" | "video.convert.status" | "video.convert.cancel" => true,
+                "overlay.act" | "overlay.close" | "pin.close" => true,
+                "monitor" | "highlight" => match shatter.text(line, "action") { "stop" | "status" => true, _ => false },
+                _ => false,
+            }
             if !status && active.fetch_add(1, .SeqCst) >= 8 && !quick {
                 let _ = active.fetch_sub(1, .SeqCst)
                 let _ = send(fd, shatter.refuse("busy", "Eight requests are in progress. Try again shortly."))?

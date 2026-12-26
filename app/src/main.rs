@@ -13,6 +13,7 @@ mod workflows;
 
 use rune::{App, AppHandle, AppSpec, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, col, row};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use ui::{Look, button, label};
@@ -37,6 +38,7 @@ struct Window {
     editor_watch: Option<mpsc::Sender<Option<(String, u64)>>>,
     pending: usize,
     capture_menu: bool,
+    capture_keys: BTreeMap<String, String>,
     focused: bool,
 }
 
@@ -73,6 +75,7 @@ impl Window {
             editor_watch,
             pending: 0,
             capture_menu: false,
+            capture_keys: BTreeMap::new(),
             focused: false,
         }
     }
@@ -128,12 +131,18 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.page == "Settings" && settings::record(s, e, tx) {
         return true;
     }
+    if s.capture_menu && capture::key(e, tx) {
+        return true;
+    }
     match e.key {
         Key::Command(n @ '1'..='5') => s.go(PAGES[n as usize - '1' as usize]),
         Key::Command('w') => tx.close_window(),
         Key::Command('f') if s.page == "Library" => tx.focus("search", true),
         Key::Command('r') => s.go(s.page),
-        Key::Escape if s.capture_menu => s.capture_menu = false,
+        Key::Escape if s.capture_menu => {
+            s.capture_menu = false;
+            tx.focus("capture", true);
+        }
         Key::Escape if !s.notice.is_empty() => s.notice.clear(),
         _ if s.page == "Library" => return library::key(s, e, tx),
         _ if s.movie.is_some() => return video::key(s, e, tx),
@@ -183,9 +192,6 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             s.library()
         }
     });
-    if s.capture_menu {
-        root = root.child(capture::choices(k))
-    }
     if !s.notice.is_empty() {
         root = root.child(
             row()
@@ -205,14 +211,18 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .child(button(k, "dismiss", "Dismiss", false, |s, _| s.notice.clear())),
         );
     }
-    root.child(match s.page {
+    root = root.child(match s.page {
         "Library" => library::view(s, k, cx.window_width()),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
-        "Editor" => editor::view(s, k, cx.window_width(), cx.window_height() - if s.capture_menu { 44. } else { 0. }),
-        "Settings" => settings::view(s, k, cx.window_width(), cx.window_height() - if s.capture_menu { 44. } else { 0. }),
+        "Editor" => editor::view(s, k, cx.window_width(), cx.window_height()),
+        "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
         _ => workflows::view(s, k, cx.window_width()),
-    })
+    });
+    if s.capture_menu {
+        root = root.child(capture::choices(k, &s.capture_keys, cx.system_text_scale()));
+    }
+    root
 }
 
 fn main() {

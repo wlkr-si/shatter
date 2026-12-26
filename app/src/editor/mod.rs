@@ -265,7 +265,7 @@ impl Window {
                 }
                 s.editor.finish.catalog = rows(&catalog, "items");
                 s.editor.finish.presets = rows(&presets, "items");
-                s.editor.name = field(&meta, "name").into();
+                s.editor.name = library::name(&meta).into();
                 s.editor.id = field(&meta, "id").into();
                 s.editor.width = (n(&meta, "w").min(n(&meta, "h")) / 200.).round().max(2.);
                 s.library.selected = Some(meta);

@@ -561,10 +561,10 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             item = item.child(label(&symbols(field(doc, "hotkey")), k.soft, 13., 500.))
         }
         if program {
-            item = item.child(label(if allowed { "Program allowed" } else { "Program blocked" }, if allowed { k.soft } else { k.danger }, 12., 500.))
+            item = item.child(label(if allowed { "Program allowed" } else { "Needs your OK" }, k.soft, 12., 500.))
         }
         if w.confirm.as_deref() == Some(title) {
-            let target = s.library.selected.as_ref().map_or("latest", |v| field(v, "name"));
+            let target = s.library.selected.as_ref().map_or("latest", library::name);
             item = item.child(button(k, "cancel-run", "Cancel", false, |s, _| s.workflows.confirm = None)).child(
                 button(k, "confirm-run", &format!("Run on {target}"), true, move |s, _| s.run_workflow(run.clone())).max_w(210.).clip_rounded(6.),
             );

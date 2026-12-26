@@ -303,8 +303,23 @@ impl Window {
         self.go("Editor")
     }
 }
-fn name(v: &Value) -> &str {
-    ["name", "title", "app", "id"].iter().map(|key| field(v, key)).find(|x| !x.is_empty()).unwrap_or("Capture")
+pub fn name(v: &Value) -> &str {
+    let filename = field(v, "name");
+    let id = field(v, "id");
+    let generated =
+        filename.strip_prefix("Shatter-").and_then(|rest| rest.strip_prefix(id)).is_some_and(|suffix| matches!(suffix, "" | ".png" | ".mp4"))
+            || matches!(source, "region" | "file-region" | "window" | "screen" | "display" | "all") && filename.strip_suffix(".png") == Some(source)
+            || source == "overlay" && filename == "Selection.png";
+    if !filename.trim().is_empty() && !generated {
+        return filename;
+    }
+    ["title", "app"].into_iter().map(|key| field(v, key)).find(|x| !x.trim().is_empty()).unwrap_or_else(|| match source {
+        "region" | "file-region" | "overlay" => "Area",
+        "screen" | "display" | "all" => "Screen",
+        "window" => "Window",
+        _ if v["kind"] == "video" => "Recording",
+        _ => "Screen",
+    })
 }
 
 fn details(k: Look, v: &Value) -> El {
@@ -324,6 +339,7 @@ fn details(k: Look, v: &Value) -> El {
         )))
         .child(label(name(v), k.ink, 16., 500.).wrap());
     for (title, item) in [
+        ("File name", field(v, "name").to_owned()),
         ("Size", format!("{} × {}", v["w"], v["h"])),
         ("App", field(v, "app").to_owned()),
         ("Window", field(v, "title").to_owned()),
@@ -372,7 +388,6 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let id = item.id();
     let selected = s.library.picks.contains(id);
     let title = name(v);
-    let app = field(v, "app");
     let drag_id = id.to_owned();
     let video = v["kind"] == "video";
     let ext = if video { "mp4" } else { "png" };
@@ -383,6 +398,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .help(title.to_owned())
         .role("button")
         .a11y_selected(selected)
+        .focusable(true)
         .w(w)
         .padding(3.)
         .radius(7.)
@@ -403,8 +419,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     if id == s.library.latest {
         tile = tile.transition(Transition::offset(0., -9.).combined(Transition::opacity()))
     }
-    let mut caption =
-        row().center_y().gap(5.).grow(1.).min_w(0.).child(label(if app.is_empty() { title } else { app }, k.ink, 13., 500.).truncate().min_w(0.));
+    let mut caption = row().center_y().gap(5.).grow(1.).min_w(0.).child(label(title, k.ink, 13., 500.).truncate().min_w(0.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))
     }
@@ -414,19 +429,23 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     if video {
         caption = caption.child(label(&item.duration, k.soft, 12., 500.))
     }
+    let opacity = if s.library.picks.is_empty() { 0. } else { 1. };
     let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick(i, false, true))
-        .w(23.)
+        .w(24.)
         .a11y_selected(selected)
-        .child(if selected { icon(&icons::CHECK, 15.).color(k.focus) } else { icon(&icons::CIRCLE, 12.).color(k.soft) });
-    col().w(w).child(tile).child(
-        row().w_full().center_y().gap(4.).child(select).child(caption).child(label(&item.time, k.soft, 12., 400.)).child(
-            glyph(k, &format!("details-{id}"), &format!("Details for {title}"), &icons::INFO, move |s, _| {
-                s.library.pick(i, false, false);
-                s.library.details = true
-            })
-            .w(22.),
-        ),
-    )
+        .child(if selected { icon(&icons::CHECK, 15.).color(k.focus) } else { icon(&icons::CIRCLE, 12.).color(k.soft) })
+        .group_opacity(opacity, 1.);
+    let details = glyph(k, &format!("details-{id}"), &format!("Details for {title}"), &icons::INFO, move |s, _| {
+        s.library.pick(i, false, false);
+        s.library.details = true
+    })
+    .w(24.)
+    .group_opacity(opacity, 1.);
+    col()
+        .w(w)
+        .hover_group()
+        .child(tile)
+        .child(row().w_full().center_y().gap(4.).child(select).child(caption).child(label(&item.time, k.soft, 12., 400.)).child(details))
 }
 fn grid(s: &Window, k: Look, free: f32) -> El {
     let l = &s.library;

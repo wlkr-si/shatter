@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use rune::{SecretInput, TextStyle, secret_input, text_input};
+use rune::{Image, SecretInput, SurfaceFit, TextStyle, secret_input, text_input};
 use settings::{field_box, page};
 use ui::glyph;
 
@@ -8,11 +8,44 @@ pub struct Uploaders {
     path: TextEdit,
     profiles: Vec<String>,
     active: String,
-    recent: Vec<Value>,
+    recent: Vec<Receipt>,
     confirm: bool,
     profile: Option<Profile>,
     test: Option<(String, TextEdit)>,
     deleting: Option<String>,
+}
+
+struct Receipt {
+    receipt: Value,
+    title: String,
+    host: String,
+    thumbnail: Option<Image>,
+}
+
+impl Receipt {
+    fn new(receipt: Value, meta: Option<&Value>, cache: Option<&ImageCache>) -> Self {
+        let url = field(&receipt, "url");
+        let remote = url.split_once("://");
+        let authority = remote.map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+        let host = authority.rsplit('@').next().unwrap_or_default();
+        let host = if host.is_empty() { field(&receipt, "uploader") } else { host };
+        let basename = |path: &str| path.rsplit('/').find(|part| !part.is_empty()).unwrap_or_default().to_owned();
+        let title = if let Some(meta) = meta {
+            library::name(meta).to_owned()
+        } else {
+            let key = field(&receipt, "key");
+            let path = remote.and_then(|(_, rest)| rest.split_once('/')).map_or("", |(_, path)| path);
+            let file = basename(if key.is_empty() { path.split(['?', '#']).next().unwrap_or_default() } else { key });
+            let id = field(&receipt, "id");
+            let file = file.strip_prefix(id).and_then(|rest| rest.strip_prefix('-')).unwrap_or(&file);
+            if file.is_empty() { "Upload".into() } else { file.to_owned() }
+        };
+        let thumbnail = cache.zip(meta).and_then(|(cache, meta)| {
+            let path = field(meta, "thumb");
+            (!path.is_empty()).then(|| cache.file_scaled(path, 48., 2.))
+        });
+        Self { host: host.to_owned(), receipt, title, thumbnail }
+    }
 }
 
 impl Uploaders {
@@ -40,12 +73,26 @@ impl Window {
             || {
                 let profiles = ask(json!({"ask":"uploader.list"}))?;
                 let recent = ask(json!({"ask":"share.history","limit":20}))?;
-                Ok((profiles, recent))
+                let mut records = BTreeMap::new();
+                let receipts = rows(&recent, "items");
+                for item in &receipts {
+                    let id = field(item, "capture");
+                    if !id.is_empty() {
+                        records.entry(id.to_owned()).or_insert_with(|| ask(json!({"ask":"history.show","id":id})).ok());
+                    }
+                }
+                Ok((profiles, receipts, records))
             },
-            |s, (profiles, recent)| {
+            |s, (profiles, recent, records)| {
                 s.uploaders.profiles = rows(&profiles, "items").into_iter().filter_map(|p| p.as_str().map(str::to_owned)).collect();
                 s.uploaders.active = field(&profiles, "active").into();
-                s.uploaders.recent = rows(&recent, "items");
+                s.uploaders.recent = recent
+                    .into_iter()
+                    .map(|receipt| {
+                        let meta = records.get(field(&receipt, "capture")).and_then(Option::as_ref);
+                        Receipt::new(receipt, meta, s.cache.as_ref())
+                    })
+                    .collect();
             },
         )
     }
@@ -202,12 +249,22 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     }
     if !u.recent.is_empty() {
         list = list.child(label("Recent uploads", k.ink, 16., 600.).mt(20.).role("heading"));
-        for item in &u.recent {
+        for entry in &u.recent {
+            let item = &entry.receipt;
             let id = field(item, "id").to_owned();
             let url = field(item, "url");
-            let mut record = row().w_full().gap(10.).center_y().child(label(field(item, "uploader"), k.ink, 13., 500.).w(126.).truncate());
-            let title = if url.is_empty() { field(item, "key") } else { url };
-            record = record.child(label(title, k.soft, 13., 400.).min_w(0.).grow(1.).truncate());
+            let mut preview = rune::el().size(46., 34.).radius(4.).fill(k.mat).a11y_hidden();
+            if let Some(thumb) = &entry.thumbnail {
+                preview = preview.pixels_fit(thumb.pixels(), SurfaceFit::Fit);
+            }
+            let mut record = row().w_full().min_h(42.).gap(10.).center_y().child(preview).child(
+                col()
+                    .min_w(0.)
+                    .grow(1.)
+                    .gap(2.)
+                    .child(label(&entry.title, k.ink, 13., 500.).truncate().min_w(0.))
+                    .child(label(&entry.host, k.soft, 12., 400.).truncate().min_w(0.)),
+            );
             if item["deleted"] == true {
                 record = record.child(label("Deleted", k.soft, 13., 400.))
             } else if u.deleting.as_ref() == Some(&id) {

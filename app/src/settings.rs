@@ -34,8 +34,8 @@ fn title(key: &str) -> String {
         "hotkey_last" => return "Last region shortcut".into(),
         "hotkey_record" => return "Recording shortcut".into(),
         "hotkey_text" => return "Read text shortcut".into(),
-        "keep_days" => return "Move to Trash after (days, 0 for off)".into(),
-        "keep_bytes" => return "Trash oldest above (bytes, 0 for off)".into(),
+        "keep_days" => return "Keep captures for".into(),
+        "keep_bytes" => return "Keep up to".into(),
         "toast" => return "Preview after capture".into(),
         "sound" => return "Shutter sound".into(),
         _ => {}
@@ -60,6 +60,7 @@ impl Window {
                 };
                 s.settings.fields = rows(&v, "settings")
                     .into_iter()
+                    .filter(|item| item["key"] != "history_limit")
                     .map(|item| {
                         let key = field(&item, "key").to_owned();
                         let value = item["value"].clone();
@@ -200,10 +201,10 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 fn group(key: &str) -> &'static str {
-    if key.contains("record") || key.starts_with("gif_") {
-        "Recording"
-    } else if key.starts_with("hotkey_") {
+    if key.starts_with("hotkey_") {
         "Shortcuts"
+    } else if key.contains("record") || key.starts_with("gif_") {
+        "Recording"
     } else if key.starts_with("keep_") || key.contains("folder") || key.contains("history") || key.contains("format") || key.contains("pattern") {
         "Files"
     } else if key.contains("upload") || key.contains("share") {
@@ -260,6 +261,61 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     }
     choices
 }
+fn retention(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
+    let days = item.key == "keep_days";
+    let choices: &[(u64, &str)] = if days {
+        &[(0, "Always"), (30, "30 days"), (90, "90 days"), (365, "1 year")]
+    } else {
+        &[(0, "No limit"), (5_000_000_000, "5 GB"), (20_000_000_000, "20 GB"), (50_000_000_000, "50 GB")]
+    };
+    let active = item.value.as_u64();
+    let shown = choices.iter().find(|(value, _)| Some(*value) == active).map_or_else(
+        || {
+            let value = active.unwrap_or_default();
+            if days {
+                format!("{value} {}", if value == 1 { "day" } else { "days" })
+            } else {
+                let digits = value.to_string();
+                let mut groups = Vec::new();
+                for chunk in digits.as_bytes().rchunks(3).rev() {
+                    groups.push(std::str::from_utf8(chunk).unwrap_or_default());
+                }
+                format!("{} {}", groups.join(","), if value == 1 { "byte" } else { "bytes" })
+            }
+        },
+        |(_, title)| (*title).to_owned(),
+    );
+    let open = s.settings.choices == Some(i);
+    let mut menu = col().gap(4.).w(w).child(
+        control(k, &format!("setting-{}", item.key), &format!("{}, {shown}", item.title), move |s, _| {
+            s.settings.choices = if open { None } else { Some(i) }
+        })
+        .w_full()
+        .px(9.)
+        .gap(6.)
+        .fill(k.mat)
+        .justify_between()
+        .help(item.meaning.clone())
+        .child(label(&shown, k.ink, 13., 500.).min_w(0.).truncate())
+        .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
+    );
+    if open {
+        for &(value, title) in choices {
+            let key = format!("choose-{}-{value}", item.key);
+            menu = menu.child(
+                button(k, &key, title, active == Some(value), move |s, tx| {
+                    s.settings.choices = None;
+                    s.settings.fields[i].edit = TextEdit::new(value.to_string());
+                    s.save_setting(i, tx)
+                })
+                .w_full()
+                .justify_start(),
+            )
+        }
+    }
+    menu
+}
+
 fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let key = format!("setting-{}", item.key);
     let mut tail = row().center_y().gap(6.);
@@ -301,6 +357,8 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         } else {
             tail = tail.child(el().w(30.))
         }
+    } else if matches!(item.key.as_str(), "keep_days" | "keep_bytes") {
+        tail = tail.child(retention(s, k, i, item, w))
     } else if item.key == "default_workflow" {
         tail = tail.child(menu(s, k, i, &display(&item.value), w))
     } else if item.key.contains("folder") && s.settings.folder != Some(i) {
@@ -346,17 +404,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                     s.save_setting(i, tx)
                 }
             });
-        tail = tail.child(field_box(
-            k,
-            if item.key == "keep_bytes" {
-                168.
-            } else if item.kind == "integer" {
-                100.
-            } else {
-                w
-            },
-            field,
-        ))
+        tail = tail.child(field_box(k, if item.kind == "integer" { 100. } else { w }, field))
     }
     row()
         .w_full()
@@ -371,6 +419,9 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
     let mut list = col().w_full().gap(12.);
     let w = (width * 0.35).min(300.);
     for title in ["After capture", "Shortcuts", "Files", "Sharing", "Recording"] {
+        if title != "Sharing" && !s.settings.fields.iter().any(|field| group(&field.key) == title) {
+            continue;
+        }
         let mut body = col().w_full().gap(3.).child(label(title, k.soft, 13., 600.).role("heading").mb(3.));
         for (i, item) in s.settings.fields.iter().enumerate() {
             if group(&item.key) == title {

@@ -1,5 +1,7 @@
 use super::*;
-use line::ask;
+use line::{ask, field, rows};
+use rune::{Align, Side};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub fn button_bar(s: &Window, k: Look) -> El {
@@ -11,23 +13,83 @@ pub fn button_bar(s: &Window, k: Look) -> El {
         actions = actions.child(label("Working…", k.soft, 12., 400.).role("status").key("working"))
     }
     actions.child(
-        ui::control(k, "capture", "Capture", |s, _| s.capture_menu = !s.capture_menu)
-            .px(11.)
-            .gap(6.)
-            .fill(k.ink.alpha(0.06))
-            .child(rune::icon(&icons::FOCUS, 15.).color(k.ink))
-            .child(label("Capture", k.ink, 13., 500.))
-            .child(rune::icon(&icons::CHEVRONDOWN, 12.).color(k.ink)),
+        ui::control(k, "capture", "Capture", |s, tx| {
+            s.capture_menu = !s.capture_menu;
+            if s.capture_menu {
+                tx.focus_when_shown("capture-region", true);
+                s.run(
+                    || ask(json!({"ask":"settings.list"})),
+                    |s, values| {
+                        s.capture_keys = rows(&values, "settings")
+                            .into_iter()
+                            .filter(|v| field(v, "key").starts_with("hotkey_"))
+                            .map(|v| (field(&v, "key").to_owned(), field(&v, "value").to_owned()))
+                            .collect();
+                    },
+                )
+            }
+        })
+        .expanded(s.capture_menu)
+        .px(11.)
+        .gap(6.)
+        .fill(k.ink.alpha(0.06))
+        .child(rune::icon(&icons::FOCUS, 15.).color(k.ink))
+        .child(label("Capture", k.ink, 13., 500.))
+        .child(rune::icon(&icons::CHEVRONDOWN, 12.).color(k.ink)),
     )
 }
 
-pub fn choices(k: Look) -> El {
-    let mut bar = row().w_full().h(44.).px(24.).gap(6.).center_y();
-    for (key, name) in [("region", "Area"), ("window", "Window"), ("screen", "Screen"), ("scroll", "Scroll"), ("record", "Record"), ("text", "Text")]
-    {
-        bar = bar.child(button(k, &format!("capture-{key}"), name, false, move |s, _| s.capture(key)))
+const CHOICES: [(&str, &str); 6] =
+    [("region", "Area"), ("window", "Window"), ("screen", "Screen"), ("scroll", "Scroll"), ("record", "Record"), ("text", "Text")];
+
+pub fn choices(k: Look, keys: &BTreeMap<String, String>, scale: f32) -> El {
+    let mut menu = col()
+        .key("capture-menu")
+        .label("Capture")
+        .role("group")
+        .w(172. * scale.min(1.5))
+        .padding(5.)
+        .gap(2.)
+        .fill(k.page)
+        .radius(8.)
+        .border(1., k.line)
+        .anchored("capture", Side::Bottom, Align::End, 6.)
+        .on_any_press(|s: &mut Window, _, p, _| {
+            if (p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h) && p.window_y >= 52. {
+                s.capture_menu = false;
+            }
+        });
+    for (key, name) in CHOICES {
+        let chord = keys.get(&format!("hotkey_{key}")).filter(|v| !v.is_empty()).map(|v| settings::symbols(v));
+        let title = chord.as_ref().map_or_else(|| name.to_string(), |chord| format!("{name}, {chord}"));
+        menu = menu.child(
+            ui::control(k, &format!("capture-{key}"), &title, move |s, _| s.capture(key))
+                .h(30. * scale)
+                .w_full()
+                .px(9.)
+                .justify_between()
+                .child(label(name, k.ink, 13., 500.).a11y_hidden())
+                .child(label(chord.as_deref().unwrap_or("—"), k.soft, 13., 400.).a11y_hidden()),
+        );
     }
-    bar
+    menu
+}
+
+pub fn key(e: &KeyEvent, tx: &mut Tx) -> bool {
+    let focus = tx.focused();
+    let at = CHOICES.iter().position(|(id, _)| focus.is_some_and(|key| key.strip_prefix("capture-") == Some(id)));
+    let next = match e.key {
+        Key::Down => at.map_or(0, |i| (i + 1) % CHOICES.len()),
+        Key::Up => at.map_or(CHOICES.len() - 1, |i| (i + CHOICES.len() - 1) % CHOICES.len()),
+        Key::Tab => match (at, e.mods.shift) {
+            (Some(i), true) => (i + CHOICES.len() - 1) % CHOICES.len(),
+            (Some(i), false) => (i + 1) % CHOICES.len(),
+            (None, _) => 0,
+        },
+        _ => return false,
+    };
+    tx.focus(format!("capture-{}", CHOICES[next].0), true);
+    true
 }
 
 fn take(handle: &AppHandle<Window>, kind: &str, front: bool) -> Reply<()> {

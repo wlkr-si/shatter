@@ -1,0 +1,253 @@
+namespace shatter
+
+pub struct SxcuError { pub field: str }
+
+pub struct Sxcu {
+    pub version: str = ""
+    pub name: str = ""
+    pub destination: str = ""
+    pub method: str = "POST"
+    pub request_url: str = ""
+    pub parameters: Map<str, str> = Map.new()
+    pub headers: Map<str, str> = Map.new()
+    pub body: str = "None"
+    pub arguments: Map<str, str> = Map.new()
+    pub data: str = ""
+    pub file_field: str = ""
+    pub url: str = ""
+    pub thumbnail: str = ""
+    pub deletion: str = ""
+    pub error: str = ""
+    pub regex_list: Vec<str> = []
+}
+
+priv fn sxcu_one_of(choices: [str], text: str) -> bool {
+    for choice in choices {
+        if choice == text { return true }
+    }
+    false
+}
+
+priv fn sxcu_text(v: std.json.Value, name: str, fallback: str) -> str fails { SxcuError } {
+    let child = v.get(name) ?? std.json.Value.Null
+    if child.is_null() { return fallback.clone() }
+    if child is .Str { value } { return value.clone() }
+    fail SxcuError { field: name.clone() }
+}
+
+priv fn sxcu_fields(v: std.json.Value, name: str) -> Map<str, str> fails { SxcuError } {
+    let fields: Map<str, str> = Map.new()
+    let child = v.get(name) ?? std.json.Value.Null
+    if child.is_null() { return fields }
+    if child is .Object { keys, values } {
+        for index in 0..keys.len() {
+            if values[index] is .Str { value } {
+                fields.insert(keys[index].clone(), value.clone())
+            } else { fail SxcuError { field: name.clone() } }
+        }
+        return fields
+    }
+    fail SxcuError { field: name.clone() }
+}
+
+priv fn sxcu_regexes(v: std.json.Value) -> Vec<str> fails { SxcuError } {
+    let child = v.get("RegexList") ?? std.json.Value.Null
+    let patterns: Vec<str> = []
+    if child.is_null() { return patterns }
+    if child is .List { items } {
+        for index in 0..items.len() {
+            if items[index] is .Str { value } { patterns.push(value.clone()) }
+            else { fail SxcuError { field: "RegexList" } }
+        }
+        return patterns
+    }
+    fail SxcuError { field: "RegexList" }
+}
+
+pub fn sxcu_read(text: str) -> Sxcu fails { SxcuError } {
+    let raw = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail SxcuError { field: "JSON" } }
+    if !raw.is_object() { fail SxcuError { field: "JSON" } }
+    let url = sxcu_text(raw, "RequestURL", "")?
+    if url.trim().is_empty() { fail SxcuError { field: "RequestURL" } }
+    let method = sxcu_text(raw, "RequestMethod", "POST")?
+    if !sxcu_one_of(["GET", "POST", "PUT", "PATCH", "DELETE"], method) { fail SxcuError { field: "RequestMethod" } }
+    let body = sxcu_text(raw, "Body", "None")?
+    if !sxcu_one_of(["None", "MultipartFormData", "FormURLEncoded", "JSON", "XML", "Binary"], body) { fail SxcuError { field: "Body" } }
+    let destination = sxcu_text(raw, "DestinationType", "")?
+    for value in destination.split(",") {
+        let kind = value.trim()
+        if !sxcu_one_of(["", "None", "ImageUploader", "TextUploader", "FileUploader", "URLShortener", "URLSharingService"], kind) {
+            fail SxcuError { field: "DestinationType" }
+        }
+    }
+    let data = sxcu_text(raw, "Data", sxcu_text(raw, "RequestBody", "")?)?
+    Sxcu {
+        version: sxcu_text(raw, "Version", "")?,
+        name: sxcu_text(raw, "Name", "")?,
+        destination: move destination,
+        method: move method,
+        request_url: move url,
+        parameters: sxcu_fields(raw, "Parameters")?,
+        headers: sxcu_fields(raw, "Headers")?,
+        body: move body,
+        arguments: sxcu_fields(raw, "Arguments")?,
+        data: move data,
+        file_field: sxcu_text(raw, "FileFormName", "")?,
+        url: sxcu_text(raw, "URL", "")?,
+        thumbnail: sxcu_text(raw, "ThumbnailURL", "")?,
+        deletion: sxcu_text(raw, "DeletionURL", "")?,
+        error: sxcu_text(raw, "ErrorMessage", "")?,
+        regex_list: sxcu_regexes(raw)?,
+    }
+}
+
+pub fn sxcu_write(spec: Sxcu) -> str {
+    let object = std.json.object()
+    object.push("Version", std.json.decode<std.json.Value>(std.json.encode(spec.version)) ?? .Null)
+    object.push("Name", std.json.decode<std.json.Value>(std.json.encode(spec.name)) ?? .Null)
+    object.push("DestinationType", std.json.decode<std.json.Value>(std.json.encode(spec.destination)) ?? .Null)
+    object.push("RequestMethod", std.json.decode<std.json.Value>(std.json.encode(spec.method)) ?? .Null)
+    object.push("RequestURL", std.json.decode<std.json.Value>(std.json.encode(spec.request_url)) ?? .Null)
+    object.push("Parameters", std.json.decode<std.json.Value>(std.json.encode(spec.parameters)) ?? .Null)
+    object.push("Headers", std.json.decode<std.json.Value>(std.json.encode(spec.headers)) ?? .Null)
+    object.push("Body", std.json.decode<std.json.Value>(std.json.encode(spec.body)) ?? .Null)
+    object.push("Arguments", std.json.decode<std.json.Value>(std.json.encode(spec.arguments)) ?? .Null)
+    object.push("Data", std.json.decode<std.json.Value>(std.json.encode(spec.data)) ?? .Null)
+    object.push("FileFormName", std.json.decode<std.json.Value>(std.json.encode(spec.file_field)) ?? .Null)
+    object.push("URL", std.json.decode<std.json.Value>(std.json.encode(spec.url)) ?? .Null)
+    object.push("ThumbnailURL", std.json.decode<std.json.Value>(std.json.encode(spec.thumbnail)) ?? .Null)
+    object.push("DeletionURL", std.json.decode<std.json.Value>(std.json.encode(spec.deletion)) ?? .Null)
+    object.push("ErrorMessage", std.json.decode<std.json.Value>(std.json.encode(spec.error)) ?? .Null)
+    object.push("RegexList", std.json.decode<std.json.Value>(std.json.encode(spec.regex_list)) ?? .Null)
+    std.json.encode(object.finish())
+}
+
+pub struct SxcuPart {
+    pub name: str = ""
+    pub text: str = ""
+    pub args: Vec<Vec<SxcuPart>> = []
+}
+
+priv fn sxcu_add_text(mut parts: Vec<SxcuPart>, mut text: str) {
+    if !text.is_empty() {
+        parts.push(SxcuPart { text: std.mem.take(mut text) })
+    }
+}
+
+priv fn sxcu_escape(next: u8) -> bool {
+    next == '{' || next == '}' || next == '|' ||
+        next == '\\' || next == '$'
+}
+
+priv fn sxcu_marker(byte: u8) -> bool { byte == '{' || byte == '$' }
+
+priv fn sxcu_push_char(s: str, mut at: u64, mut out: str) {
+    let start = at
+    at += 1
+    while at < s.len() && !s.is_char_boundary(at) { at += 1 }
+    out.push(s[start..at])
+}
+
+priv fn sxcu_group(text: str, mut at: u64, depth: u64) -> SxcuPart fails { SxcuError } {
+    if depth > 24 { fail SxcuError { field: "template depth" } }
+    let legacy = text.byte(at) == '$'
+    let end: u8 = if legacy { '$' } else { '}' }
+    let open = at
+    at += 1
+    let start = at
+    while at < text.len() && text.byte(at) != ':' && text.byte(at) != end {
+        at += 1
+    }
+    if at == text.len() { fail SxcuError { field: "unclosed template expression" } }
+    let name = text[start..at].clone()
+    if text.byte(at) == end {
+        at += 1
+        if legacy && (name.contains(",") || (std.num.parse_u64(name) ?? 0) > 0) {
+            let old = name.split(",")
+            let args: Vec<Vec<SxcuPart>> = []
+            for value in old { args.push([SxcuPart { text: value.clone() }]) }
+            return SxcuPart { name: "legacy-regex", args: move args }
+        }
+        if name == "prompt" { return SxcuPart { name: "inputbox" } }
+        return SxcuPart { name: move name, text: text[open..at].clone() }
+    }
+    at += 1
+    let args: Vec<Vec<SxcuPart>> = []
+    while at < text.len() {
+        let parts = sxcu_parts(text, mut at, end, depth + 1)?
+        args.push(move parts)
+        if at == text.len() { break }
+        let separator = text.byte(at)
+        at += 1
+        if separator == end {
+            let call = if name == "prompt" { "inputbox" } else if legacy && name == "regex" { "legacy-regex" } else { name.clone() }
+            return SxcuPart { name: call, text: text[open..at].clone(), args: move args }
+        }
+    }
+    fail SxcuError { field: "unclosed template expression" }
+}
+
+priv fn sxcu_parts(s: str, mut at: u64, end: u8, depth: u64) -> Vec<SxcuPart> fails { SxcuError } {
+    let parts: Vec<SxcuPart> = []
+    let text = ""
+    while at < s.len() {
+        let byte = s.byte(at)
+        if end != 0 && (byte == end || byte == '|') { break }
+        if byte == '\\' && at + 1 < s.len() && sxcu_escape(s.byte(at + 1)) {
+            at += 1
+            sxcu_push_char(s, mut at, mut text)
+        } else if sxcu_marker(byte) && !(byte == '$' && at + 1 < s.len() &&
+            (s.byte(at + 1) == '.' || s.byte(at + 1) == '[')) {
+            sxcu_add_text(mut parts, mut text)
+            let part = sxcu_group(s, mut at, depth)?
+            parts.push(move part)
+        } else {
+            sxcu_push_char(s, mut at, mut text)
+        }
+    }
+    sxcu_add_text(mut parts, mut text)
+    parts
+}
+
+pub fn sxcu_template(text: str) -> Vec<SxcuPart> fails { SxcuError } {
+    let at: u64 = 0
+    sxcu_parts(text, mut at, 0, 0)?
+}
+
+priv fn sxcu_select(v: std.json.Value, key: str) -> std.json.Value {
+    if v.is_object() { return v.get(key) ?? std.json.Value.Null }
+    if v.is_array() { return v.at(std.num.parse_u64(key) ?? std.u64.MAX) ?? std.json.Value.Null }
+    std.json.Value.Null
+}
+
+pub fn sxcu_json_path(input: str, pattern: str) -> str fails { SxcuError } {
+    let item = std.json.Value.parse(input) catch { std.json.Bad { .. } => return "" }
+    let at: u64 = 0
+    if pattern.starts_with(r"$") { at += 1 }
+    while at < pattern.len() && !item.is_null() {
+        if pattern.byte(at) == '.' { at += 1 }
+        if at == pattern.len() { fail SxcuError { field: "JSONPath" } }
+        let start = at
+        if pattern.byte(at) == '[' {
+            at += 1
+            let first = at
+            let quote: u8 = if at < pattern.len() && (pattern.byte(at) == '"' || pattern.byte(at) == '\'') { pattern.byte(at) } else { ']' }
+            if quote != ']' { at += 1 }
+            let key_start = at
+            while at < pattern.len() && pattern.byte(at) != quote { at += 1 }
+            if at == pattern.len() { fail SxcuError { field: "JSONPath" } }
+            let key = pattern[key_start..at]
+            if quote != ']' { at += 1 }
+            if at == pattern.len() || pattern.byte(at) != ']' || first == at { fail SxcuError { field: "JSONPath" } }
+            at += 1
+            item = sxcu_select(item, key)
+        } else {
+            while at < pattern.len() && pattern.byte(at) != '.' && pattern.byte(at) != '[' { at += 1 }
+            if start == at { fail SxcuError { field: "JSONPath" } }
+            item = sxcu_select(item, pattern[start..at])
+        }
+    }
+    if item.is_null() { return "" }
+    if item is .Str { value } { return value.clone() }
+    item.encode()
+}

@@ -1,6 +1,23 @@
 namespace shatter.engine
 
 priv fn pin_options(request: str) -> str {
+    if !shatter.field(request, "anchor").is_null() || !shatter.field(request, "inset").is_null() {
+        let corners: Vec<str> = ["top-left", "top-right", "bottom-left", "bottom-right", "center"]
+        let anchor = shatter.text(request, "anchor")
+        if !corners.contains(anchor) || !shatter.field(request, "x").is_null() || !shatter.field(request, "y").is_null() {
+            return shatter.refuse("usage", "Choose an anchor instead of an x or y position.")
+        }
+        if option_count(request, "inset", 0) > 4096 || anchor == "center" && !shatter.field(request, "inset").is_null() {
+            return shatter.refuse("usage", "Use an inset of 0 to 4096 points with a corner anchor.")
+        }
+    }
+    if option_count(request, "border", 0) > 10 { return shatter.refuse("usage", "Choose a border from 0 to 10 points.") }
+    for key in ["border_color", "background"] {
+        if shatter.field(request, key).is_null() { continue }
+        let color = shatter.text(request, key)
+        if key == "background" && color == "clear" { continue }
+        if color.len() != 7 || !shatter.hex_color(color) { return shatter.refuse("usage", "Choose a pin color in #RRGGBB.") }
+    }
     for key in ["zoom", "opacity", "x", "y"] {
         let field = shatter.field(request, key)
         if field.is_null() { continue }
@@ -110,10 +127,11 @@ pub fn pin(request: str) -> str needs { World } {
             let collapsed = (item.get("collapsed") ?? .Null).encode()
             let size = (item.get("collapsed_size") ?? .Null).encode()
             let opacity = (item.get("opacity") ?? .Null).encode()
+            let style = "\"border\":${(item.get("border") ?? .Null).encode()},\"border_color\":${(item.get("border_color") ?? .Null).encode()},\"background\":${(item.get("background") ?? .Null).encode()}"
             let dry = shatter.flag(request, "dry")
             let file = picture_request("{\"id\":${shatter.quote(source)},\"dry\":$dry}")
             if !shatter.text(file, "error").is_empty() { return file }
-            return shatter.native.call(op, "{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,\"zoom\":$zoom,\"opacity\":$opacity,\"hover\":${shatter.flag(request, "hover")},\"smooth\":$smooth,\"collapsed\":$collapsed,\"collapsed_size\":$size,\"dry\":$dry}")
+            return shatter.native.call(op, "{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,$style,\"zoom\":$zoom,\"opacity\":$opacity,\"hover\":${shatter.flag(request, "hover")},\"smooth\":$smooth,\"collapsed\":$collapsed,\"collapsed_size\":$size,\"dry\":$dry}")
         }
     }
     if op == "pin.copy" { return shatter.refuse("not-found", "Use an open ID from pin list.") }

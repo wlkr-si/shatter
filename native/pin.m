@@ -17,6 +17,9 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
 @property NSInteger collapsedSize;
 @property NSInteger zoomStep;
 @property NSInteger opacityStep;
+@property NSInteger border;
+@property(copy) NSString *borderColor;
+@property(copy) NSString *backdrop;
 @end
 
 @implementation ShatterPin
@@ -24,14 +27,34 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
-void SHDrawPin(NSImage *image, NSRect bounds) {
-  [image drawInRect:bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+static NSColor *PinColor(NSString *text) {
+  if (text.length != 7) return NSColor.clearColor;
+  unsigned rgb = 0;
+  [[NSScanner scannerWithString:[text substringFromIndex:1]] scanHexInt:&rgb];
+  return [NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
+}
+
+static void DrawPicture(NSImage *image, NSRect bounds, CGFloat border, NSString *color, NSString *backdrop) {
+  NSRect content = NSInsetRect(bounds,border,border);
+  if (border > 0) {
+    [PinColor(color) setStroke];
+    NSBezierPath *frame = [NSBezierPath bezierPathWithRect:NSInsetRect(bounds,border/2,border/2)];
+    frame.lineWidth = border;
+    [frame stroke];
+  }
+  [PinColor(backdrop) setFill];
+  NSRectFillUsingOperation(content,NSCompositingOperationCopy);
+  [image drawInRect:content fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
   if (SHContrast()) {
     [NSColor.blackColor setStroke];
     [NSBezierPath strokeRect:NSInsetRect(bounds,.5,.5)];
     [NSColor.whiteColor setStroke];
     [NSBezierPath strokeRect:NSInsetRect(bounds,1.5,1.5)];
   }
+}
+
+void SHDrawPin(NSImage *image, NSRect bounds) {
+  DrawPicture(image,bounds,0,@"#FFFFFF",@"clear");
 }
 
 static NSArray *PinActions(NSSize size, BOOL collapsed) {
@@ -75,7 +98,7 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
 - (void)drawRect:(NSRect)rect {
   ShatterPin *pin = (ShatterPin *)self.window;
   NSGraphicsContext.currentContext.imageInterpolation = pin.smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
-  SHDrawPin(pin.picture,self.bounds);
+  DrawPicture(pin.picture,self.bounds,pin.border,pin.borderColor,pin.backdrop);
   if (_hovering) DrawPinActions(self.bounds.size,PinActions(self.bounds.size,pin.collapsed));
 }
 - (void)updateTrackingAreas {
@@ -178,14 +201,15 @@ static NSDictionary *PinState(ShatterPin *pin) {
            @"x": @(NSMinX(frame)), @"y": @(ScreenTop() - NSMaxY(frame)),
            @"w": @(NSWidth(frame)), @"h": @(NSHeight(frame)),
            @"zoom": @(pin.zoom), @"opacity": @(pin.opacity), @"click_through": @(pin.ignoresMouseEvents),
+           @"border":@(pin.border), @"border_color":pin.borderColor, @"background":pin.backdrop,
            @"collapsed": @(pin.collapsed), @"collapsed_size": @(pin.collapsedSize), @"center": @(pin.centered),
            @"smooth": @(pin.smooth), @"shadow": @(pin.hasShadow), @"zoom_step": @(pin.zoomStep), @"opacity_step": @(pin.opacityStep),
            @"hidden": pin.visible ? @NO : @YES, @"key": @(pin.keyWindow)};
 }
 
-static NSSize PinSize(NSImage *image, CGFloat zoom, BOOL collapsed, NSInteger limit) {
-  if (collapsed) zoom = MIN(zoom,limit / MAX(image.size.width,image.size.height));
-  return NSMakeSize(MAX(1, round(image.size.width * zoom)), MAX(1, round(image.size.height * zoom)));
+static NSSize PinSize(NSImage *image, CGFloat zoom, BOOL collapsed, NSInteger limit, NSInteger border) {
+  if (collapsed) zoom = MIN(zoom,(limit - 2*border) / MAX(image.size.width,image.size.height));
+  return NSMakeSize(2*border + MAX(1, round(image.size.width * zoom)), 2*border + MAX(1, round(image.size.height * zoom)));
 }
 
 static ShatterPin *FindPin(NSDictionary *input, ShatterError error) {
@@ -216,13 +240,27 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
   BOOL collapsed = [input[@"collapsed"] ?: before[@"collapsed"] boolValue];
   BOOL centered = [input[@"center"] ?: before[@"center"] ?: @YES boolValue];
   NSInteger limit = [input[@"collapsed_size"] ?: before[@"collapsed_size"] ?: @96 integerValue];
-  NSSize size = PinSize(image, zoom, collapsed, limit);
+  NSInteger border = [input[@"border"] ?: before[@"border"] ?: @0 integerValue];
+  NSSize size = PinSize(image, zoom, collapsed, limit, border);
   if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
     return ShatterFail(error, @"refused", @"Choose a lower zoom for this picture.");
   }
   CGFloat x = [input[@"x"] ?: before[@"x"] ?: @64 doubleValue];
   CGFloat y = [input[@"y"] ?: before[@"y"] ?: @64 doubleValue];
-  if (pin && centered) {
+  NSString *anchor = input[@"anchor"];
+  if (anchor) {
+    NSRect visible = (pin.screen ?: NSScreen.screens.firstObject).visibleFrame;
+    CGFloat inset = [input[@"inset"] ?: @16 doubleValue];
+    if ([anchor isEqual:@"center"]) {
+      x = round(NSMidX(visible)-size.width/2);
+      y = round(ScreenTop()-NSMidY(visible)-size.height/2);
+    } else {
+      if (inset >= MIN(visible.size.width,visible.size.height))
+        return ShatterFail(error,@"usage",@"Choose an inset inside the display.");
+      x = [anchor hasSuffix:@"left"] ? NSMinX(visible)+inset : NSMaxX(visible)-inset-size.width;
+      y = ScreenTop()-([anchor hasPrefix:@"top"] ? NSMaxY(visible)-inset : NSMinY(visible)+inset+size.height);
+    }
+  } else if (pin && centered) {
     if (!input[@"x"]) x += ([before[@"w"] doubleValue]-size.width)/2;
     if (!input[@"y"]) y += ([before[@"h"] doubleValue]-size.height)/2;
   }
@@ -260,6 +298,9 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
   pin.collapsedSize = limit;
   pin.zoomStep = [input[@"zoom_step"] ?: before[@"zoom_step"] ?: @8 integerValue];
   pin.opacityStep = [input[@"opacity_step"] ?: before[@"opacity_step"] ?: @4 integerValue];
+  pin.border = border;
+  pin.borderColor = input[@"border_color"] ?: before[@"border_color"] ?: @"#FFFFFF";
+  pin.backdrop = input[@"background"] ?: before[@"background"] ?: @"clear";
   pin.zoom = zoom;
   pin.opacity = opacity;
   pin.contentView.alphaValue = opacity;
@@ -289,11 +330,15 @@ static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
   BOOL collapsed = pin ? pin.collapsed : [input[@"collapsed"] boolValue];
   BOOL smooth = pin ? pin.smooth : [input[@"smooth"] ?: @YES boolValue];
   NSInteger limit = pin ? pin.collapsedSize : [input[@"collapsed_size"] ?: @96 integerValue];
+  NSInteger border = pin ? pin.border : [input[@"border"] integerValue];
+  NSString *color = pin ? pin.borderColor : input[@"border_color"] ?: @"#FFFFFF";
+  NSString *backdrop = pin ? pin.backdrop : input[@"background"] ?: @"clear";
   if ([input[@"content_only"] boolValue]) {
+    border = 0;
     zoom = opacity = 1;
     collapsed = NO;
   }
-  NSSize size = PinSize(image, zoom, collapsed, limit);
+  NSSize size = PinSize(image, zoom, collapsed, limit, border);
   if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
     return ShatterFail(error, @"refused", @"Choose a lower zoom for this picture.");
   }
@@ -308,8 +353,16 @@ static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
   @try {
     NSGraphicsContext.currentContext = context;
     context.imageInterpolation = smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
-    [image drawInRect:NSMakeRect(0, 0, size.width, size.height) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:opacity];
-    DrawPinActions(size,actions);
+    NSRect bounds = NSMakeRect(0,0,size.width,size.height);
+    if ([input[@"content_only"] boolValue]) {
+      [image drawInRect:bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+    } else {
+      CGContextSetAlpha(context.CGContext,opacity);
+      CGContextBeginTransparencyLayer(context.CGContext,NULL);
+      DrawPicture(image,bounds,border,color,backdrop);
+      DrawPinActions(size,actions);
+      CGContextEndTransparencyLayer(context.CGContext);
+    }
   } @finally {
     [NSGraphicsContext restoreGraphicsState];
   }

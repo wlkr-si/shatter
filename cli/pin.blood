@@ -61,8 +61,11 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
             i += 1
             match option {
                 "--out" if action == "shot" => { req = shatter.put_text(req, "out", absolute(args[i])) }
-                "--zoom-step" | "--opacity-step" | "--collapsed-size" => {
-                    let value = std.num.parse_u64(args[i]) ?? 0
+                "--anchor" | "--border-color" | "--background" => {
+                    req = shatter.put_text(req, option[2..option.len()].clone().replace("-", "_"), args[i])
+                }
+                "--border" | "--inset" | "--zoom-step" | "--opacity-step" | "--collapsed-size" => {
+                    let value = std.num.parse_u64(args[i]) ?? 100001
                     req = shatter.put(req, option[2..option.len()].clone().replace("-", "_"), "$value")
                 }
                 "--x" | "--y" | "--zoom" | "--opacity" => {

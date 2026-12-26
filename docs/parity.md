@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 633 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 638 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 245 | A useful behavior or option is missing or incomplete. |
+| Gap | 240 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -574,13 +574,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Zoom step | Ran | `pin open FILE --hidden --zoom-step 10` and `pin wheel ID 1` raised the width by ten percent. |
 | Opacity step | Ran | `pin open FILE --hidden --opacity-step 5` and `pin wheel ID -2 --option` faded to 90 percent. |
 | Smoothing choice | Ran | `pin open FILE --hidden --no-smooth`, then `pin shot ID --out FILE` drew the thumbnail. `pin set ID --smooth` restored filtering. |
-| Default anchor | Gap | No matching user preference in the schema. |
-| Edge inset | Gap | No matching user preference in the schema. |
+| Default anchor | Ran | `pin open FILE --hidden --anchor top-right` placed the new pin in the usable screen. `pin set ID --anchor bottom-left` and `--anchor center` moved it. Per pin only. |
+| Edge inset | Ran | `--inset 24` to `--inset 64` with the top-right anchor moved the hidden pin from 1544,57 to 1504,97. |
 | Preserve center switch | Ran | `pin wheel ID 1` preserved the center at 400,350. `pin set ID --no-center --zoom 0.5` kept the upper left. |
 | Shadow switch | Ran | `pin open FILE --hidden --no-shadow` then `pin set ID --shadow` changed the panel property. No live picture. |
-| Border width | Gap | No matching user preference in the schema. |
-| Border color | Gap | No matching user preference in the schema. |
-| Background color | Gap | No matching user preference in the schema. |
+| Border width | Ran | `--border 4` framed a 152 × 152 picture at 160 × 160. `pin collapse` kept the frame within 96 × 96. |
+| Border color | Ran | `pin shot ID --out FILE` showed #EE66AA at 3,3 with `--border 4 --border-color #EE66AA`. |
+| Background color | Ran | `--background #112233` showed that color through transparent pixels. `pin copy ID --pasteboard NAME` kept all original pixels including transparency. |
 | Minimized dimensions | Ran | `pin open FILE --hidden --collapsed-size 120` and `pin collapse ID` fit a 120 × 80 thumbnail. |
 | Close-all shortcut | Ran | `pin close --all --dry-run` counted two hidden pins. `pin close --all` closed them. The Option-double-click gesture was not exercised. |
 

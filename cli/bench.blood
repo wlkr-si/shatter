@@ -156,6 +156,7 @@ priv fn Bench.seed(b: Bench, seed: str) needs { World } fails { BenchError, std.
 }
 
 priv fn Bench.measure(b: Bench) -> str needs { World } fails { BenchError, std.sys.IoError } {
+    let before = b.sample()?
     let rows: Map<str, Times> = Map.new()
     rows.insert("status", b.series(["status"])?)
     if b.window { rows.insert("open_empty", b.series(["window", "show", "library"])?) }
@@ -163,6 +164,13 @@ priv fn Bench.measure(b: Bench) -> str needs { World } fails { BenchError, std.s
     let id = shatter.text(seed, "id")
     if b.library {
         b.seed(seed)?
+        let (ready, duration) = b.run(["restart"])?
+        if !shatter.flag(ready, "dev") || shatter.text(ready, "home") != b.root {
+            fail BenchError { message: "Could not reopen the benchmark library." }
+        }
+        before = b.sample()?
+        rows.insert("restart_5000", times([duration]))
+        rows.insert("status_5000", b.series(["status"])?)
         rows.insert("list_5000", b.series(["history", "list", "--limit", "100"])?)
         rows.insert("search_5000", b.series(["history", "search", "needle"])?)
         if b.window { rows.insert("open_5000", b.series(["window", "show", "library"])?) }
@@ -180,7 +188,10 @@ priv fn Bench.measure(b: Bench) -> str needs { World } fails { BenchError, std.s
     let edit = r#"{"version":1,"marks":[{"id":"m1","kind":"rect","x":50,"y":40,"w":160,"h":90}]}"#
     rows.insert("preview", b.series(["render", id, "--edit", edit, "--format", "bgra", "--out", "${b.root}/preview.bgra"])?)
     rows.insert("text", b.series(["text", b.picture.clone()])?)
-    std.json.encode(rows)
+    let timings = std.json.encode(rows)
+    let after = b.sample()?
+    if before.pid != after.pid { fail BenchError { message: "Shatter restarted during measurement." } }
+    "\"start\":${std.json.encode(before)},\"end\":${std.json.encode(after)},\"timings\":$timings"
 }
 
 priv fn Bench.idle_cost(b: Bench) -> str needs { World } fails { BenchError } {
@@ -263,11 +274,7 @@ priv fn Bench.collect(b: Bench, stress: bool) -> str needs { World } fails { Ben
         let memory = if b.load { b.workload()? } else { "null" }
         return "\"idle\":$idle,\"memory\":$memory,"
     }
-    let before = b.sample()?
-    let timings = b.measure()?
-    let after = b.sample()?
-    if before.pid != after.pid { fail BenchError { message: "Shatter restarted during measurement." } }
-    "\"start\":${std.json.encode(before)},\"end\":${std.json.encode(after)},\"timings\":$timings"
+    b.measure()?
 }
 
 priv fn benchmark(args: Vec<str>, dry: bool) -> str needs { World } fails { BenchError, std.sys.IoError } {

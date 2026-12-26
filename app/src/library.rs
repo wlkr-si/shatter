@@ -839,9 +839,12 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
         ("Saved", place(field(v, "saved"))),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
     ];
-    let mut actions = row().w_full().gap(4.).flex_wrap().child(action.px(5.)).child(details::edit_button(k).px(5.));
+    let mut actions = row().w_full().gap(4.).child(action.px(3.)).child(details::edit_button(k).px(3.));
     if v["kind"] != "video" {
-        actions = actions.child(button(k, "compare-cutout", "Compare cutout", false, compare::cutout).px(5.));
+        actions = actions.child(button(k, "compare-cutout", "Compare cutout", false, compare::cutout).px(3.));
+    }
+    if k.scale > 1.35 {
+        actions = actions.flex_wrap();
     }
     let add_fact = |pane: El, (title, item): (&str, String)| {
         if item.is_empty() || title == "File name" && item == heading && item.chars().count() < 30 {
@@ -1454,7 +1457,9 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
         }
     }
     if let Some(item) = inspected {
-        body = body.child(details(l, k, &item.meta).w(pane_w - 24.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.))
+        body = body.child(
+            details(l, k, &item.meta).w(pane_w - 24.).shrink_by(0.).h_full().fill(k.page).border(1., k.line).radius(8.).panel(k, 1., 0.),
+        )
     }
     page = page.child(body);
     if l.list() && l.choose_columns && !l.visible.is_empty() {

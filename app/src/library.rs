@@ -50,6 +50,7 @@ impl Item {
         };
     }
 }
+type Grid = Rc<Vec<(usize, usize, bool)>>;
 pub struct Library {
     pub denied: bool,
     shortcut: String,
@@ -68,6 +69,8 @@ pub struct Library {
     menu: Option<usize>,
     visible: Vec<usize>,
     columns: Cell<usize>,
+    layout: RefCell<Grid>,
+    layout_version: u64,
     images: RefCell<VecDeque<(PathBuf, Image)>>,
     latest: String,
     generation: u64,
@@ -95,12 +98,36 @@ impl Library {
             menu: None,
             visible: vec![],
             columns: Cell::new(1),
+            layout: RefCell::default(),
+            layout_version: 0,
             images: RefCell::default(),
             latest: String::new(),
             generation: 0,
         }
     }
+    fn layout(&self, cols: usize) -> Grid {
+        if self.columns.get() == cols && !self.layout.borrow().is_empty() {
+            return self.layout.borrow().clone();
+        }
+        self.columns.set(cols);
+        let mut plan = vec![];
+        let mut pos = 0;
+        while pos < self.visible.len() {
+            let day = &self.items[self.visible[pos]].day;
+            let count = self.visible[pos..].iter().take_while(|&&i| self.items[i].day == *day).count();
+            for start in (0..count).step_by(cols) {
+                plan.push((pos + start, pos + (start + cols).min(count), start == 0));
+            }
+            pos += count;
+        }
+
+        let grid = Rc::new(plan);
+        *self.layout.borrow_mut() = grid.clone();
+        grid
+    }
     fn filter(&mut self) {
+        self.layout_version += 1;
+        self.layout.take();
         self.visible = self
             .items
             .iter()
@@ -162,6 +189,7 @@ impl Library {
             self.anchor = id.clone();
             if !self.picks.insert(id.clone()) {
                 self.picks.remove(&id);
+                self.selected = self.visible.iter().map(|&j| &self.items[j]).find(|v| self.picks.contains(v.id())).map(|v| v.meta.clone());
             }
         }
         if self.picks.is_empty() {
@@ -235,9 +263,10 @@ impl Window {
         let request = json!({"ask":if query.trim().is_empty(){"history.list"}else{"history.search"},"query":query.trim(),"limit":1000});
         self.run(
             move || {
-                let answer = ask(request)?;
+                let mut answer = ask(request)?;
+                let Value::Array(entries) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
                 let root = line::home().join("captures");
-                Ok(rows(&answer, "captures")
+                Ok(entries
                     .into_iter()
                     .map(|meta| {
                         let dir = root.join(field(&meta, "id"));
@@ -402,20 +431,10 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
 fn grid(s: &Window, k: Look, free: f32) -> El {
     let l = &s.library;
     let cols = ((free + 14.) / 218.).floor().max(1.) as usize;
-    l.columns.set(cols);
+
     let w = ((free + 14.) / cols as f32 - 14.).floor();
     let h = (w - 6.) * 0.59 + 48.;
-    let mut plan = vec![];
-    let mut pos = 0;
-    while pos < l.visible.len() {
-        let day = &l.items[l.visible[pos]].day;
-        let count = l.visible[pos..].iter().take_while(|&&i| l.items[i].day == *day).count();
-        for start in (0..count).step_by(cols) {
-            plan.push((pos + start, pos + (start + cols).min(count), start == 0));
-        }
-        pos += count;
-    }
-    let plan = Rc::new(plan);
+    let plan = l.layout(cols);
     let (key, heights) = (plan.clone(), plan.clone());
     let strips = col()
         .key("capture-rows")
@@ -441,6 +460,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
                 strip.child(r)
             },
         )
+        .virtual_rows_version((l.layout_version, cols))
         .virtual_row_heights(move |_: &Window, i| h + if heights[i].2 { 34. } else { 0. })
         .virtual_overscan(0.6, 0.15);
     scroll("captures").max_w(free + 48.).min_w(free + 48.).child(strips)

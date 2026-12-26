@@ -200,19 +200,26 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let pos = l.visible.iter().position(|&i| l.selected.as_ref().is_some_and(|v| v["id"] == l.items[i].meta["id"]));
-    let cols = l.columns.get() as isize;
+
     match &e.key {
         Key::Left | Key::Right | Key::Up | Key::Down => {
-            let delta = match e.key {
-                Key::Left => -1,
-                Key::Right => 1,
-                Key::Up => -cols,
-                _ => cols,
-            };
-            let to = pos.map_or(0, |pos| pos.saturating_add_signed(delta).min(l.visible.len() - 1));
+            let layout = l.layout(l.columns.get());
+            let row = |pos| layout.partition_point(|&(_, end, _)| end <= pos);
+            let to = pos.map_or(0, |pos| {
+                let line = row(pos);
+                match e.key {
+                    Key::Left => pos.saturating_sub(1),
+                    Key::Right => (pos + 1).min(l.visible.len() - 1),
+                    _ => {
+                        let next = if e.key == Key::Up { line.saturating_sub(1) } else { (line + 1).min(layout.len() - 1) };
+                        let (start, end, _) = layout[next];
+                        (start + pos - layout[line].0).min(end - 1)
+                    }
+                }
+            });
             let i = l.visible[to];
             l.pick(i, e.mods.shift, false);
-            tx.scroll_into_view(format!("capture-{}", l.items[i].id()));
+            tx.scroll_into_view(format!("capture-rows/{}", l.items[l.visible[layout[row(to)].0]].id()));
         }
         Key::Enter => {
             let index = l.visible[pos.unwrap_or_default()];

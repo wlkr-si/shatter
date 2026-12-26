@@ -779,7 +779,8 @@ priv fn copy_shape(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, grid: Vec<i64>) ->
             let s = line.text
             if s.starts_with("$ ") || s.starts_with(">>> ") { return "code" }
             if s.contains("(") && (s.starts_with("def ") || s.starts_with("fn ") || s.starts_with("func ") || s.starts_with("function ")) { return "code" }
-            if code_line(s) || s.contains(" = ") || s == "}" { program += 1 }
+            let signature = s.contains("(") && (s.ends_with("):") || s.ends_with(") :"))
+            if code_line(s) || signature || s.contains(" = ") || s == "}" { program += 1 }
             if line.words.len() <= 2 && !s.ends_with(".") { short += 1 }
             if grid.any({ x => (line.x - x).abs() <= line.h }) { cells += 1 }
         }

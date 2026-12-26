@@ -262,7 +262,8 @@ pub fn edit(request: str) -> str needs { World } {
         let path = shatter.quote("${home()}/captures/$id/render.png")
         let _ = shatter.native.call("toast.invalidate", "{\"id\":${shatter.quote(id)}}")
         let _ = shatter.native.call("pin.refresh", "{\"source_id\":${shatter.quote(id)},\"path\":$path}")
-        if op != "edit.undo" && op != "edit.remove" && op != "edit.reset" { refresh_clipboard(id) }
+        let action = if op == "edit" { shatter.text(request, "action") } else { op[5..].clone() }
+        if action != "undo" && action != "remove" && action != "reset" { refresh_clipboard(id) }
     }
     copy_status(result)
 }

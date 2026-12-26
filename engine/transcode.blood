@@ -153,6 +153,19 @@ pub fn publish_sheet(source: str, out: str, reply: str) -> str needs { World } f
     let tiles = shatter.frame_folder(source)
     if std.sys.Fs.exists(out)? || std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new sheet and frame folder.") }
     if !shatter.flag(reply, "dry") {
+        let parent = std.sys.Fs.resolve(std.path.parent(out) ?? "/")?
+        let remote = std.sys.Fs.lstat(parent)?.dev != std.sys.Fs.lstat(tiles)?.dev
+        let stage = if remote { stage_folder(out)? } else { "" }
+        defer { if remote { std.sys.Fs.remove_tree(stage) ?? () } }
+        if remote {
+            let frames = "$stage/frames"
+            std.sys.Fs.create_dir_mode(frames, 448)?
+            for file in std.sys.Fs.list(tiles)? {
+                if !(file.kind is .File) { return shatter.refuse("failed", "A frame is missing. Make the sheet again.") }
+                publish_copy("$tiles/${file.name}", "$frames/${file.name}")?
+            }
+            tiles = frames
+        }
         let moved = move_copy(tiles, folder)
         if !shatter.text(moved, "code").is_empty() { return moved }
         let copy = try publish_copy(source, out)

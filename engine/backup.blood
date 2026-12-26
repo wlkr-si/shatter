@@ -246,7 +246,7 @@ priv fn backup_member(path: str) -> bool {
     (parts[0] == "workflows" || parts[0] == "effects") && name.ends_with(".json") && shatter.workflow_name(name[0..name.len() - 5])
 }
 
-priv fn backup_files(root: str, captures: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BackupError } {
+priv fn backup_files(root: str, captures: bool, mut skipped: BackupSkipped) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BackupError } {
     let names: Vec<str> = []
     if std.sys.Fs.exists("$root/settings.json")? { names.push("settings.json") }
     for folder in ["workflows", "uploaders", "effects", "sounds", "captures"] {
@@ -257,7 +257,10 @@ priv fn backup_files(root: str, captures: bool) -> Vec<str> needs { std.sys.Fs }
             let file = "$folder/${entry.name}"
             if folder == "captures" {
                 if !shatter.capture_id(entry.name) { continue }
-                if !(std.sys.Fs.lstat("$root/$file")?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: file } }
+                if !(std.sys.Fs.lstat("$root/$file")?.kind is .Dir) {
+                    let _ = skipped.ids.insert(entry.name.clone())
+                    continue
+                }
                 for member in std.sys.Fs.list("$root/$file")? {
                     if shatter.backup_capture_file(member.name) { names.push("$file/${member.name}") }
                 }
@@ -521,9 +524,9 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     let snapshot = "$source/run/inbox/transfer-backup-${std.sys.Clock.now()}"
     if !dry { std.sys.Fs.create_dir_mode(snapshot, 448)? }
     defer { if !dry { std.sys.Fs.remove_tree(snapshot) ?? () } }
-    let paths = if dry { backup_files(source, originals)? } else { backup_snapshot(snapshot, originals)? }
-    let roots = BackupPaths { base: source.clone(), staged: if dry { source.clone() } else { snapshot.clone() } }
     let skipped = BackupSkipped {}
+    let paths = if dry { backup_files(source, originals, mut skipped)? } else { backup_snapshot(snapshot, originals, mut skipped)? }
+    let roots = BackupPaths { base: source.clone(), staged: if dry { source.clone() } else { snapshot.clone() } }
     backup_filter(roots, mut paths, mut skipped)?
     backup_budget(roots.staged, paths)?
     let kept: u64 = 0
@@ -715,11 +718,11 @@ priv fn backup_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fail
 
 priv fn backup_has(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { backup_stat(path)?.is_some() }
 
-priv fn backup_snapshot(stage: str, copies: bool) -> Vec<str> needs { World } fails { std.sys.IoError, BackupError } {
+priv fn backup_snapshot(stage: str, copies: bool, mut skipped: BackupSkipped) -> Vec<str> needs { World } fails { std.sys.IoError, BackupError } {
     let root = home()
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
-    let paths = backup_files(root, copies)?
+    let paths = backup_files(root, copies, mut skipped)?
     for name in paths {
         let source = "$root/$name"
         let out = "$stage/$name"

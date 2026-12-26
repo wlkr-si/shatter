@@ -146,7 +146,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Remove local capture | Ran | `history remove ID`, `restore ID`. |
 | Restore from trash | Ran | `history remove ID`, `restore ID`. |
 | Preview retention | Ran | `keep --dry-run`. No retention policy enabled. |
-| Flattened backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
+| Flattened backup | Ran | `backup make FILE --captures --flattened` and `--originals` both named the linked ID and kept the other capture. `backup check FILE` read four files in each. `backup restore FILE --dry-run` also ran. |
 | Inspect backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Preview restore | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
 | Goal-based after-capture chooser | Pending | `capture region X Y W H --from FILE` returned a goal run with the setting on. `shot FILE --page workflows --do 'press goal-keep'` saved that capture. Send reached the loopback host and showed the after-send choices. Check chooser presentation and focus on the installed capture shortcut. |
@@ -668,7 +668,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Timestamp switch | Ran | `video sheet three.gif --columns 3 --rows 1 --width 0 --margin 5 --gap 10 --no-times --out grid.png` made an 870 × 197 strip. |
 | Native frame width | Ran | `video sheet three.gif --columns 3 --rows 1 --width 0 --margin 5 --gap 10 --no-times --out grid.png` made an 870 × 197 strip. |
 | Single JPEG frame | Ran | `video frame FILE --at 0.5 --out still.jpg --quality 85` produced a 640 × 360 JPEG. |
-| Keep separate files switch | Ran | `video sheet latest --columns 2 --rows 2 --width 128 --random --seed 7 --suffix -grid --keep-separate --out proof.jpg --quality 95` wrote the sheet and four numbered JPEGs. The cover appeared in both. |
+| Keep separate files switch | Ran | `video sheet latest --columns 2 --rows 2 --width 128 --random --seed 7 --suffix -grid --keep-separate --out proof.jpg --quality 95` wrote the sheet and four numbered JPEGs. The cover appeared in both. On a second volume, `video sheet sample.mp4 --columns 2 --rows 2 --width 128 --keep-separate --out proof.jpg` wrote four 128 × 72 JPEGs and refused a repeat. |
 | Filename suffix | Ran | `video frame latest --at 1 --suffix -still --out proof.png` wrote proof-still.png. The same option named proof-grid.jpg and its frame folder. |
 
 ## Files and system tools

@@ -457,6 +457,7 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, Sha
 @interface ShatterRemoteRead : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic) NSMutableData *data;
 @property(nonatomic) NSUInteger limit;
+@property(nonatomic) BOOL direct;
 @property(nonatomic) dispatch_semaphore_t done;
 @property(nonatomic) NSError *failure;
 @end
@@ -468,35 +469,37 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, Sha
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
   if (self.data.length + data.length > self.limit) {
-    self.failure = ShatterRefusal(@"refused", @"Choose a smaller remote folder or file.");
+    self.failure = ShatterRefusal(@"refused", self.direct ? @"Choose a download of at most 32 MiB." : @"Choose a smaller remote folder or file.");
     [task cancel];
   } else [self.data appendData:data];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)failure {
-  if (!self.failure && failure) self.failure = ShatterRefusal(failure.code == NSURLErrorTimedOut ? @"timeout" : @"failed", @"The storage request did not finish.");
+  if (!self.failure && failure) self.failure = ShatterRefusal(failure.code == NSURLErrorTimedOut ? @"timeout" : @"failed",
+      self.direct ? @"Could not download the file." : @"The storage request did not finish.");
   dispatch_semaphore_signal(self.done);
 }
 @end
 
-static NSData *RemoteRead(NSURLRequest *request, NSUInteger limit, NSDictionary *input, ShatterError error) {
-  NSTimeInterval seconds = [input[@"timeout"] doubleValue];
-  NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-  config.HTTPCookieStorage = nil;
-  config.URLCredentialStorage = nil;
-  config.URLCache = nil;
-  config.timeoutIntervalForResource = seconds;
+static NSData *RemoteRead(NSURLRequest *request, NSUInteger limit, NSDictionary *storage, ShatterError error) {
+  BOOL direct = !storage;
+  NSTimeInterval seconds = direct ? 30 : [storage[@"timeout"] doubleValue];
+  NSURLSessionConfiguration *config = ShatterSessionConfiguration(seconds);
+  if (direct) config.HTTPShouldSetCookies = NO;
   ShatterRemoteRead *read = [ShatterRemoteRead new];
+  read.direct = direct;
   read.data = NSMutableData.data;
   read.limit = limit;
   read.done = dispatch_semaphore_create(0);
   NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:read delegateQueue:nil];
-  NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
+  NSURLSessionDataTask *task = direct ? [session dataTaskWithURL:request.URL] : [session dataTaskWithRequest:request];
   [task resume];
   NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + seconds;
-  while (dispatch_semaphore_wait(read.done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))) {
-    BOOL stopped = ShatterFilmClientGone(input);
-    if (!stopped && NSProcessInfo.processInfo.systemUptime < until) continue;
+  dispatch_time_t wait = direct ? 31 * NSEC_PER_SEC : 50 * NSEC_PER_MSEC;
+  while (dispatch_semaphore_wait(read.done, dispatch_time(DISPATCH_TIME_NOW, wait))) {
+    BOOL stopped = !direct && ShatterFilmClientGone(storage);
+    if (!direct && !stopped && NSProcessInfo.processInfo.systemUptime < until) continue;
     [session invalidateAndCancel];
+    if (direct) return ShatterFail(error, @"timeout", @"The download timed out.");
     return ShatterFail(error, stopped ? @"refused" : @"timeout", stopped ? @"The storage request was canceled." : @"The server took too long to answer.");
   }
   [session finishTasksAndInvalidate];
@@ -505,6 +508,10 @@ static NSData *RemoteRead(NSURLRequest *request, NSUInteger limit, NSDictionary 
     return nil;
   }
   NSInteger status = [(NSHTTPURLResponse *)task.response statusCode];
+  if (direct) {
+    if (status == 200 && read.data.length) return read.data;
+    return ShatterFail(error, @"failed", @"Give a direct link to a nonempty file without redirects.");
+  }
   if (status == 200 || status == 201 || status == 204 || (status == 207 && [request.HTTPMethod isEqual:@"PROPFIND"])) return read.data;
   NSString *code = status == 403 || status == 401 ? @"permission" : status == 404 ? @"not-found" :
     status == 412 || status == 409 || status == 405 ? @"conflict" : @"failed";
@@ -673,7 +680,21 @@ static NSDictionary *RemoteHTTP(NSDictionary *input, ShatterError error) {
   return @{@"changed":@YES};
 }
 
+static ShatterOp const Download = ^NSDictionary *(NSDictionary *input, ShatterError error) {
+  NSURL *url = [NSURL URLWithString:input[@"url"]];
+  if (!url.host.length || url.user || url.password || !([url.scheme.lowercaseString isEqual:@"https"] ||
+      ([url.scheme.lowercaseString isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"]))) {
+    return ShatterFail(error, @"usage", @"Give a direct HTTPS link without credentials.");
+  }
+  NSData *data = RemoteRead([NSURLRequest requestWithURL:url], 32 * 1024 * 1024, nil, error);
+  if (!data) return nil;
+  NSError *cause = nil;
+  if (![data writeToFile:input[@"out"] options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
+  return @{@"bytes": @(data.length)};
+};
+
 void ShatterOpenStore(void) {
+  ShatterRegister(@"file.download", Download);
   ShatterRegister(@"store.picture", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSURL *url = [NSURL fileURLWithPath:input[@"file"]];
     CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);

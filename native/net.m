@@ -16,6 +16,15 @@ static NSString * const LiteralPrefix = @"{shatter-literal:";
 
 static BOOL AllowedURL(NSURL *url);
 
+NSURLSessionConfiguration *ShatterSessionConfiguration(NSTimeInterval seconds) {
+  NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+  config.HTTPCookieStorage = nil;
+  config.URLCredentialStorage = nil;
+  config.URLCache = nil;
+  config.timeoutIntervalForResource = seconds;
+  return config;
+}
+
 NSString *ShatterOrigin(NSURL *url) {
   if (!AllowedURL(url)) return nil;
   NSURLComponents *origin = [NSURLComponents new];
@@ -930,13 +939,9 @@ static NSDictionary *Send(NSDictionary *input, ShatterError error) {
 }
 
 static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, ShatterError error) {
-  NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-  configuration.HTTPCookieStorage = nil;
+  NSURLSessionConfiguration *configuration = ShatterSessionConfiguration(seconds);
   configuration.HTTPShouldSetCookies = NO;
-  configuration.URLCredentialStorage = nil;
-  configuration.URLCache = nil;
   configuration.timeoutIntervalForRequest = seconds;
-  configuration.timeoutIntervalForResource = seconds;
   ShatterTransfer *transfer = [ShatterTransfer new];
   transfer.reply = [NSMutableData data];
   transfer.done = dispatch_semaphore_create(0);

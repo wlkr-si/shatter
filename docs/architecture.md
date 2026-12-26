@@ -115,7 +115,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `history.m` | `history.changes` |
 | `capture.m` | `screen.desktop` `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.formats` `image.options` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.write` `name.offset` `name.folder` `archive.stage` |
-| `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `clipboard.clear` `file.metadata.links` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
+| `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `clipboard.clear` `file.metadata.links` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` `render.measure` |
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |
@@ -130,7 +130,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `motion.m` | `motion.film` `sound.play` `sound.render` `sound.import` |
 | `desk.m` | `keys.check` `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `desk.press` `toast.show` `toast.state` `toast.shot` `toast.press` `toast.copied` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `desk.ready` `key` `tray` `toast` |
 | `system.m` | `system.pick` `system.release` `system.share` `system.space` `system.sizes` `system.size-update` `system.workflow-uses` `system.trash` `system.stop` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |
-| `store.m` | `secret.store-http` `secret.store-ftp` `secret.store-remote` `store.picture` `secret.store-trash` |
+| `store.m` | `file.download` `secret.store-http` `secret.store-ftp` `secret.store-remote` `store.picture` `secret.store-trash` |
 | `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.snapshot` `net.xml` `net.status` `net.cancel` `net.regex` `net.link-rewrite` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many`, event `share.progress` |
 
 `secret.import` reads an SXCU or storage profile from a file or a pipe and returns a profile with origin-bound Keychain references for detected credentials. `net.send` resolves the references in Objective-C and filters the resolved credentials from the reply before Blood sees it. The protected copy is stored in `uploaders/ID.sxcu`. Receipts keep public links, HTTP status and the capture ID. Deletion links are protected separately in Keychain. A private journal tracks keys until a profile or receipt adopts them. Trash empty calls `purge_uploader(path)` before removing a trashed uploader.

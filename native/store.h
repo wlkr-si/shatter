@@ -6,6 +6,7 @@ NSString *ShatterSealStore(NSString *scope, NSDictionary *values, NSDictionary *
 NSDictionary *ShatterReadStore(NSString *scope, NSString *reference, ShatterError error);
 NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, ShatterError error);
 NSString *ShatterEncode(NSString *value);
+NSURLSessionConfiguration *ShatterSessionConfiguration(NSTimeInterval seconds);
 NSString *ShatterOrigin(NSURL *url);
 NSXMLDocument *ShatterXML(NSString *text);
 BOOL ShatterCredentialValue(NSString *value);

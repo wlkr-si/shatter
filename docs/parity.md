@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 602 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 605 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 15 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 270 | A useful behavior or option is missing or incomplete. |
+| Gap | 267 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -543,10 +543,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Copy last measure | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
 | Remove last reading | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
 | Clear readings | Ran | 35 clicks kept the last 32. `overlay key right --shift` moved ten points, `overlay press copy --pasteboard NAME` copied 182 px. Backspace restored the previous line and Delete cleared all via `overlay key`. |
-| Preview run on hover | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
-| Middle-click axis | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
+| Preview run on hover | Ran | `overlay move 120 80` previewed 331 px at 2% tolerance with zero retained readings. A subsequent click measured the same length. |
+| Middle-click axis | Ran | `overlay press axis` switched the preview from horizontal (331 px) to vertical (182 px). The middle button sends that action. Hardware input is unverified. |
 | Mouse wheel tolerance | Ran | `overlay mode ruler` and `overlay wheel 2` set tolerance to two percent. Hardware input is unverified. |
-| Right-click individual line | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
+| Right-click individual line | Ran | `overlay remove-line 85 80` removed the earlier horizontal reading and kept the 182 px vertical line. A second attempt returned `not-found`. Physical right-click is unverified. |
 | Snap dragged area to content | Gap | Use a click to measure, Space to switch axis, explicit tolerance and Backspace to remove the latest reading. Drag measures the given endpoints. |
 | Pointer highlight preview | Ran | `highlight start --out highlight.png --pressed` wrote a file. |
 | Radius | Gap | No such per-user highlight controls in the current schema. |

@@ -44,6 +44,7 @@ static NSRect DesktopRect(NSRect r) {
 @property double drawMS;
 @property NSArray *marks;
 @property NSDictionary *ruler;
+@property NSDictionary *hoverRun;
 @property NSDictionary *picker;
 @property BOOL pending;
 @property NSValue *barPointer;
@@ -165,6 +166,7 @@ static NSUInteger displayGeneration;
   reply[@"buttons"] = Buttons(self,_bounds);
   reply[@"mode"] = _selection[@"mode"] ?: @"capture";
   if (_ruler) reply[@"ruler"] = _ruler;
+  if (_hoverRun) reply[@"hover"] = _hoverRun;
   if (_picker) {
     reply[@"picker"] = _picker;
     reply[@"colors"] = _selection[@"colors"] ?: @[];
@@ -482,6 +484,28 @@ static void DrawAreas(SHFrozen *f, NSRect screen, NSColor *accent, BOOL editingT
 
 static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
   NSDictionary *line = f.selection[@"ruler"], *pt = f.ruler[@"points"], *px = f.ruler[@"pixels"];
+  if (f.hoverRun) {
+    BOOL vertical = [f.selection[@"axis"] isEqual:@"vertical"];
+    CGFloat first = [f.hoverRun[@"first"] doubleValue], end = [f.hoverRun[@"end"] doubleValue];
+    NSPoint p = NSMakePoint([f.selection[@"x"] doubleValue],[f.selection[@"y"] doubleValue]);
+    NSBezierPath *guide = NSBezierPath.bezierPath;
+    [guide moveToPoint:vertical ? NSMakePoint(p.x,first) : NSMakePoint(first,p.y)];
+    [guide lineToPoint:vertical ? NSMakePoint(p.x,end) : NSMakePoint(end,p.y)];
+    [[NSColor colorWithWhite:0 alpha:.55] setStroke];
+    guide.lineWidth = 3;
+    [guide stroke];
+    [NSColor.whiteColor setStroke];
+    guide.lineWidth = 1;
+    [guide stroke];
+    if (NSPointInRect(p,screen)) {
+      NSString *label = [NSString stringWithFormat:@"%@ px   %@%%",f.hoverRun[@"pixels"],f.selection[@"tolerance"]];
+      CGFloat w = ceil([label sizeWithAttributes:Type(12)].width)+18;
+      CGFloat x = Fit(p.x+16,w,NSMinX(screen)+6,NSMaxX(screen)-6);
+      CGFloat y = Fit(p.y+14,26,NSMinY(screen)+6,NSMaxY(screen)-6);
+      Plate(NSMakeRect(x,y,w,26));
+      [label drawAtPoint:NSMakePoint(x+9,y+5) withAttributes:Type(12)];
+    }
+  }
   if (!pt || !px) return;
   for (NSDictionary *previous in f.selection[@"rulers"]) {
     NSPoint start = NSMakePoint([previous[@"x"] doubleValue], [previous[@"y"] doubleValue]);
@@ -935,8 +959,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 - (void)mouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (void)mouseDown:(NSEvent *)e { [self pointer:e action:@"down"]; }
 - (void)mouseUp:(NSEvent *)e { [self pointer:e action:@"up"]; }
+- (void)otherMouseUp:(NSEvent *)e {
+  if (e.buttonNumber == 2 && [_frameSource.selection[@"mode"] isEqual:@"ruler"]) [self sendKey:@"axis" shift:NO];
+}
 - (void)rightMouseUp:(NSEvent *)e {
-  if (_frameSource.afterSelect.length) [self sendKey:@"return" shift:NO];
+  if ([_frameSource.selection[@"mode"] isEqual:@"ruler"]) [self pointer:e action:@"remove-line"];
+  else if (_frameSource.afterSelect.length) [self sendKey:@"return" shift:NO];
 }
 - (void)flagsChanged:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
@@ -1352,6 +1380,8 @@ void ShatterOpenOverlay(void) {
       frozen.marks = input[@"marks"] ?: @[];
       frozen.picker = input[@"picker"];
       frozen.ruler = input[@"ruler"];
+      NSPoint at = NSMakePoint([model[@"x"] doubleValue],[model[@"y"] doubleValue]);
+      frozen.hoverRun = [model[@"mode"] isEqual:@"ruler"] && [model[@"hovering"] boolValue] && NSPointInRect(at,frozen.bounds) ? [frozen runAt:at] : nil;
       frozen.pending = [input[@"pending"] boolValue];
       if (!frozen.marks.count) { frozen.preview = nil; frozen.drawn = nil; frozen.previewMask = nil; }
       frozen.revision++;

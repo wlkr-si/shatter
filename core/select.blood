@@ -221,6 +221,7 @@ pub struct Selection {
     pub colors: Vec<str> = []
     pub ruler: PickStroke = PickStroke {}
     pub rulers: Vec<PickStroke> = []
+    pub hovering: bool = false
     pub axis: str = "horizontal"
     pub tolerance: u64 = 0
     pub tool: str = "select"
@@ -331,8 +332,36 @@ pub fn Selection.set_run(mut s: Selection, run: std.json.Value) {
     s.ruler.run_scale = (run.get("scale") ?? .Null).as_u64() ?? 1
 }
 
+priv fn ruler_distance(line: PickStroke, x: i64, y: i64) -> f64 {
+    let dx = (line.x2 - line.x).to_f64()
+    let dy = (line.y2 - line.y).to_f64()
+    let px = (x - line.x).to_f64()
+    let py = (y - line.y).to_f64()
+    let span = dx*dx + dy*dy
+    let t = if span == 0.0 { 0.0 } else { std.num.clamp((px*dx + py*dy) / span, 0.0, 1.0) }
+    (px - dx*t)*(px - dx*t) + (py - dy*t)*(py - dy*t)
+}
+
+pub fn Selection.remove_line(mut s: Selection, x: i64, y: i64) -> bool {
+    if s.ruler.kind.is_empty() || !s.bounds.contains(x,y) { return false }
+    let nearest = s.rulers.len()
+    let distance = ruler_distance(s.ruler,x,y)
+    for i in 0..s.rulers.len() {
+        let d = ruler_distance(s.rulers[i],x,y)
+        if d < distance {
+            nearest = i
+            distance = d
+        }
+    }
+    if distance > 36.0 { return false }
+    if nearest == s.rulers.len() { s.ruler = s.rulers.pop() ?? PickStroke {} }
+    else { let _ = s.rulers.remove(nearest) ?? PickStroke {} }
+    s.hovering = false
+    true
+}
+
 pub fn Selection.ruler_key(mut s: Selection, key: str, shift: bool) -> bool {
-    if key == "space" {
+    if key == "space" || key == "axis" {
         s.axis = if s.axis == "horizontal" { "vertical" } else { "horizontal" }
         return true
     }
@@ -384,6 +413,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         return false
     }
     if s.mode == "ruler" {
+        s.hovering = action == "move" && !s.dragging
         if action == "down" {
             if !s.ruler.kind.is_empty() && !s.dragging {
                 if s.rulers.len() == 31 { s.rulers = s.rulers.slice(1, 31) }

@@ -360,7 +360,7 @@ priv fn act_pick(request: str) -> str needs { World } {
     let mods = try { std.json.decode<shatter.PickModifiers>(request)? } catch {
         std.json.Bad { .. } => return shatter.refuse("usage", "Use true or false for shift, control, option and command.")
     }
-    let pointing = action == "move" || action == "down" || action == "up" || action == "pick"
+    let pointing = action == "move" || action == "down" || action == "up" || action == "pick" || action == "remove-line"
     if pointing {
         if shatter.field(request, "x").as_i64().is_none() || shatter.field(request, "y").as_i64().is_none() {
             return shatter.refuse("usage", "Give x and y in whole points.")
@@ -442,6 +442,12 @@ priv fn act_pick(request: str) -> str needs { World } {
     } else if state.selection.mode == "picker" && (action == "format" || action == "key" && formats.contains(key)) {
         if !formats.contains(key) { return shatter.refuse("usage", "Choose hex, rgb, hsl or oklch.") }
         state.selection.format = key
+    } else if action == "remove-line" {
+        if state.selection.mode != "ruler" { return shatter.refuse("usage", "Choose ruler mode first.") }
+        if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
+        if !state.selection.remove_line(shatter.field(request, "x").as_i64() ?? 0, shatter.field(request, "y").as_i64() ?? 0) {
+            return shatter.refuse("not-found", "Choose a point on a measured line.")
+        }
     } else if pointing {
         let x = shatter.field(request, "x").as_i64() ?? 0
         let y = shatter.field(request, "y").as_i64() ?? 0

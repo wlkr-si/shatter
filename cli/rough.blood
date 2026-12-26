@@ -134,13 +134,14 @@ priv fn Rough.inspect(mut r: Rough) needs { World } fails { BenchError, std.sys.
     r.floor = std.num.min(r.floor, r.last_bytes)
     r.floor_files = std.num.min(r.floor_files, files)
     if r.batches == 128 { r.baseline = r.floor; r.baseline_files = r.floor_files }
-    if r.batches > 128 && r.batches % 64 == 0 {
-        require_rough(r.floor <= r.baseline + 33554432 && r.floor_files <= r.baseline_files + 3, "Sustained footprint or descriptor growth.")?
-    }
     r.high = std.num.max(r.high, sample.footprint_bytes)
     r.peak = std.num.max(r.peak, files)
     let row = "{\"at\":${shatter.quote(std.time.format_rfc3339(std.sys.Clock.wall()))},\"batch\":${r.batches},\"pid\":${r.pid},\"requests\":${r.requests},\"refused\":${r.refused},\"bytes\":${sample.footprint_bytes},\"files\":$files,\"cpu_ms\":${std.json.encode(sample.cpu_ms)}}"
     std.sys.Stdio.eprintln(row)
+    if r.batches > 128 && r.batches % 64 == 0 {
+        require_rough(r.floor <= r.baseline + 33554432, "Batch ${r.batches} ended with a 64-batch minimum of ${r.floor} bytes, up from ${r.baseline}.")?
+        require_rough(r.floor_files <= r.baseline_files + 3, "Batch ${r.batches} ended with a 64-batch minimum of ${r.floor_files} descriptors, up from ${r.baseline_files}.")?
+    }
     require_rough(files <= r.files + 12 && sample.footprint_bytes <= r.low + 100663296, "Resource growth exceeded the batch limit.")?
 }
 

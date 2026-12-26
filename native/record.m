@@ -1518,6 +1518,7 @@ static NSColor *ControlTint(unsigned lightRGB, unsigned darkRGB) {
 }
 
 - (void)press:(NSButton *)sender {
+  if (_stopped || sender.hidden || !sender.enabled) return;
   if (_setup) ShatterEmit(@"record.control", @{@"ask":@"record.press",@"key":[sender.identifier substringFromIndex:7],@"recording":_session});
   else ShatterEmit(@"record.control", @{@"ask":sender.identifier, @"recording":_session});
 }
@@ -1633,8 +1634,9 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible, NSDictionary *opt
   return number;
 }
 
-static void CloseBar(void) {
+static void CloseBar(NSString *session) {
   ShatterAfter(DISPATCH_TIME_NOW, ^{
+    if (bar && ![bar.session isEqual:session]) return;
     ShatterTrayRecording(nil, 0);
     ShowMoveArea(nil, CGRectZero, CGRectZero);
     [bar finish:@"Stopped"];
@@ -2211,7 +2213,7 @@ static ShatterRecording *current;
   if (_countdown) {
     dispatch_source_cancel(_timer);
     _timer = nil;
-    CloseBar();
+    CloseBar(_identifier);
     lastRecording = @{@"state":@"idle",@"recording":_identifier,@"changed":@YES,@"active":@NO,@"cancelled":@YES};
     current = nil;
     return lastRecording;
@@ -2265,11 +2267,10 @@ static ShatterRecording *current;
   if (!_paused && (!CMTIME_IS_VALID(_movedAt) || _latest)) _pauseTime = HostTime();
   _paused = YES;
   _canShow = NO;
-  if (_discard) CloseBar();
-  else ShatterAfter(DISPATCH_TIME_NOW, ^{
+  ShatterAfter(DISPATCH_TIME_NOW, ^{
+    if (bar && ![bar.session isEqual:self.identifier]) return;
     ShatterTrayRecording(nil,0);
     ShowMoveArea(nil,CGRectZero,CGRectZero);
-    if (![bar.session isEqual:self.identifier]) return;
     [bar finish:@"Saving"];
   });
   double duration = [self elapsed];
@@ -2335,7 +2336,7 @@ static ShatterRecording *current;
       current = nil;
       report[@"restart_pending"] = @(self->_restart);
       lastRecording = [report copy];
-      if (!result && !self->_discard) CloseBar();
+      if (!result) CloseBar(self.identifier);
       if (self->_restart && self.options[@"start_request"]) report[@"restart"] = self.options[@"start_request"];
       ShatterEmit(@"record.ended", report);
     });
@@ -2594,10 +2595,13 @@ static ShatterRecording *current;
       return;
     }
     if (!current && (options[@"prior"] ? replacing : !saving)) {
-      if (replacing) recordTrace = nil;
+      if (replacing) {
+        recordTrace = nil;
+        CloseBar(options[@"prior"]);
+      }
       if (setupState) {
+        CloseBar(setupState[@"recording"]);
         setupState = nil;
-        CloseBar();
       }
       self->_starting = YES;
       current = self;
@@ -2606,7 +2610,7 @@ static ShatterRecording *current;
       if (seconds) {
         if ([options[@"controls"] ?: @YES boolValue] && NSApp && !StartBar(self.identifier, ![options[@"source"] isEqual:@"sample"], options)) {
           current = nil;
-          CloseBar();
+          CloseBar(self.identifier);
           return;
         }
         self->_countdown = seconds;
@@ -2655,7 +2659,7 @@ static ShatterRecording *current;
         self.stream = nil;
         if (self.writer.file.status == AVAssetWriterStatusWriting) [self.writer.file cancelWriting];
         if (self.writer.encoder) [NSFileManager.defaultManager removeItemAtURL:self.url error:nil];
-        CloseBar();
+        CloseBar(self.identifier);
         if (self->_stopRequested) lastRecording = @{@"state":@"idle", @"recording":self.identifier, @"cancelled":@YES};
         else if ([options[@"countdown"] intValue]) {
           NSError *failure = RecordProblem(*error ?: self->_startupFailure);
@@ -2858,7 +2862,7 @@ static void OpenRecorder(void) {
       if (![input[@"ask"] isEqual:@"record.stop"]) return ShatterFail(error, @"busy", @"Start the recording first.");
       NSString *identifier = setupState[@"recording"];
       setupState = nil;
-      CloseBar();
+      CloseBar(identifier);
       lastRecording = @{@"state":@"idle",@"recording":identifier,@"active":@NO,@"changed":@YES,@"cancelled":@YES};
       return lastRecording;
     }
@@ -2887,7 +2891,7 @@ static void OpenRecorder(void) {
   });
   RecordOp(@"record.saved", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (![lastRecording[@"recording"] isEqual:input[@"recording"]]) return @{@"changed":@NO};
-    if ([lastRecording[@"state"] isEqual:@"saving"] && ![lastRecording[@"discard"] boolValue]) CloseBar();
+    if ([lastRecording[@"state"] isEqual:@"saving"]) CloseBar(input[@"recording"]);
     recordTrace = nil;
     NSMutableDictionary *completed = [input mutableCopy];
     [completed removeObjectForKey:@"event"];

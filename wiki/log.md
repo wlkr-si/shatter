@@ -13,3 +13,4 @@
 
 - 2026-12-26: Restore now journals its moves and recovers before the resident opens its socket. See [transfers](transfers.md).
 - 2026-12-26 04:00 Wrote the list of known gaps. New building stops at 05:00, reviews at 05:20, then the final install.
+- 2026-12-26 [#15](https://github.com/wlkr-si/shatter/issues/15) checked the command catalog with sample files, fixed keyboard focus and recording-control output paths, and refreshed the guide figures. The pass used a signed development resident with screen capture disabled.

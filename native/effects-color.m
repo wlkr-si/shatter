@@ -211,12 +211,13 @@ static BOOL Sample(CIImage *image, CIContext *renderer, ColorSample *sample) {
   return YES;
 }
 
-static CIImage *Auto(CIImage *image, NSString *kind, NSDictionary *s, CIContext *renderer, ShatterError error) {
+static CIImage *Auto(CIImage *image, NSString *kind, NSDictionary *s, CIContext *renderer,
+                     ShatterColorReference readReference, ShatterError error) {
   ColorSample source = {0};
   if (!Sample(image, renderer, &source)) return ShatterFail(error, @"failed", @"Could not measure the picture colors.");
   if (!source.count) return image;
   if ([kind isEqual:@"match-color"]) {
-    CIImage *reference = s[@"reference"];
+    CIImage *reference = readReference(s[@"path"], error);
     ColorSample target = {0};
     if (!reference) return nil;
     if (!Sample(reference, renderer, &target) || !target.count) return ShatterFail(error, @"usage", @"Choose a color reference with visible pixels.");
@@ -251,7 +252,8 @@ static CIVector *Weights(NSArray *values) {
   return [CIVector vectorWithX:[values[0] doubleValue] Y:[values[1] doubleValue] Z:[values[2] doubleValue] W:0];
 }
 
-CIImage *ShatterColorEffect(CIImage *image, NSString *kind, NSDictionary *s, CIContext *renderer, ShatterError error) {
+CIImage *ShatterColorEffect(CIImage *image, NSString *kind, NSDictionary *s, CIContext *renderer,
+                           ShatterColorReference reference, ShatterError error) {
   if ([kind isEqual:@"exposure"]) return Filter(@"CIExposureAdjust", image, @{@"inputEV":s[@"ev"]});
   if ([kind isEqual:@"vibrance"]) return Filter(@"CIVibrance", image, @{@"inputAmount":s[@"amount"]});
   if ([kind isEqual:@"shadows-highlights"] || [kind isEqual:@"hdr-toning"]) {
@@ -294,5 +296,5 @@ CIImage *ShatterColorEffect(CIImage *image, NSString *kind, NSDictionary *s, CIC
     return Filter(@"CIColorThreshold", gray, @{@"inputThreshold":s[@"level"]});
   }
   if ([kind isEqual:@"gradient-map"]) return Ramp(image, s);
-  return Auto(image, kind, s, renderer, error);
+  return Auto(image, kind, s, renderer, reference, error);
 }

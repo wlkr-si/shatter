@@ -746,7 +746,7 @@ static BOOL ArraySetting(id value, NSString *type) {
   return YES;
 }
 
-static NSMutableDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
+static NSDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
   NSMutableDictionary *settings = [NSMutableDictionary dictionary];
   for (NSString *key in spec) {
     NSDictionary *rule = spec[key];
@@ -798,7 +798,7 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, EffectPictures read, 
     NSString *kind = [effect isKindOfClass:NSDictionary.class] ? effect[@"kind"] : nil;
     NSDictionary *spec = [kind isKindOfClass:NSString.class] ? Specs()[kind] : nil;
     if (!spec) return ShatterFail(error, @"usage", @"Choose a kind from effects list.");
-    NSMutableDictionary *settings = Settings(effect, spec[@"settings"]);
+    NSDictionary *settings = Settings(effect, spec[@"settings"]);
     if (!settings) return ShatterFail(error, @"usage", [NSString stringWithFormat:@"Check the settings for %@ in effects list.", kind]);
     if (![settings[@"enabled"] boolValue]) continue;
     CIImage *whole = image;
@@ -811,14 +811,14 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, EffectPictures read, 
       image = Origin([whole imageByCroppingToRect:region]);
     }
     NSString *group = spec[@"group"];
-    if ([kind isEqual:@"match-color"]) {
-      settings[@"reference"] = read(settings[@"path"], YES, error);
-      if (!settings[@"reference"]) return nil;
-    }
     if ([group isEqual:@"draw"]) image = DrawEffect(image, kind, settings, read, error);
     else if ([group isEqual:@"geometry"]) image = Geometry(image, kind, settings, error);
     else if ([group isEqual:@"color"]) image = ColorEffect(image, kind, settings, error);
-    else if ([group isEqual:@"adjust"]) image = ShatterColorEffect(image, kind, settings, Renderer(), error);
+    else if ([group isEqual:@"adjust"]) {
+      image = ShatterColorEffect(image, kind, settings, Renderer(), ^CIImage *(NSString *path, ShatterError failure) {
+        return read(path, YES, failure);
+      }, error);
+    }
     else if ([group isEqual:@"finish"]) image = Finish(image, kind, settings, error);
     else image = FilterEffect(image, kind, settings);
     if (!image || !Fits(CGRectIntegral(image.extent))) {
@@ -957,7 +957,7 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
       }
       if ([kind isEqual:@"lookup-table"]) {
         NSString *path = input[@"lut"];
-        image = ShatterColorEffect(image, kind, path ? @{@"path":path} : @{}, Renderer(), error);
+        image = ShatterColorEffect(image, kind, path ? @{@"path":path} : @{}, Renderer(), nil, error);
       } else if (i) image = Pipeline(image, @[effect], read, error);
       CGImageRef pixels = image ? [Renderer() createCGImage:image fromRect:image.extent] : NULL;
       if (!pixels) {

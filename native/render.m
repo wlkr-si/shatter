@@ -445,8 +445,9 @@ static CGImageRef Decode(NSString *path, ShatterError error) {
                             (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
                             (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(MAX(w, h)),
                             (__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES};
-  BOOL upright = [properties[(__bridge NSString *)kCGImagePropertyOrientation] integerValue] <= 1;
-  CGImageRef image = upright ? CGImageSourceCreateImageAtIndex(source, 0, NULL)
+  BOOL direct = [properties[(__bridge NSString *)kCGImagePropertyOrientation] integerValue] <= 1 &&
+                [properties[(__bridge NSString *)kCGImagePropertyDepth] integerValue] == 8;
+  CGImageRef image = direct ? CGImageSourceCreateImageAtIndex(source, 0, NULL)
                              : CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
   CFRelease(source);
   if (!image) *error = ShatterRefusal(@"failed", @"The picture could not be decoded.");

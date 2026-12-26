@@ -181,6 +181,7 @@ static void DrawSidebar(Frame frame, int top, int height, uint32_t *output, int 
 }
 
 static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int dy, NSRange left, NSRange right) {
+  if (one == two) return 0;
   const uint32_t *a = one.bytes, *b = two.bytes;
   int w = (int)(one.length / sizeof(uint32_t)) / h;
   int first = -1, last = -1;
@@ -778,8 +779,10 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     NSMutableData *strip = Signature(current);
     NSData *margin = Margin(current);
     if (strips.count) {
+      NSData *firstMargin = margins.firstObject;
+      if ([margin isEqualToData:firstMargin]) margin = firstMargin;
       leading = SameSide(current, reference.bytes, leading, ignored, NO, 0);
-      int bar = ScrollBar(margins.firstObject, margin, h, 0, ignored, 0, NSMakeRange(0,0), NSMakeRange(0,0));
+      int bar = ScrollBar(firstMargin, margin, h, 0, ignored, 0, NSMakeRange(0,0), NSMakeRange(0,0));
       trailing = SameSide(current, reference.bytes, trailing, ignored, YES, bar);
     }
     [margins addObject:margin];

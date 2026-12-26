@@ -183,7 +183,7 @@ pub struct Frame {
     pub origin: Point,
     pub size: Point,
     pub viewport: Point,
-    crop: Bounds,
+    pub crop: Bounds,
 }
 impl Frame {
     pub fn new(e: &Editor, w: f32, h: f32) -> Self {
@@ -194,6 +194,12 @@ impl Frame {
         let offset = [(w - size[0]) / 2. + e.pan[0], (h - size[1]) / 2. + e.pan[1]];
         let crop = Bounds([n(crop, "x"), n(crop, "y")], [n(crop, "x") + e.size()[0] - pad * 2., n(crop, "y") + e.size()[1] - pad * 2.]);
         Self { scale, size, offset, viewport: [w, h], crop, origin: [crop.0[0] - pad, crop.0[1] - pad] }
+    }
+    pub fn clamp_pan(self, pan: Point) -> Point {
+        std::array::from_fn(|i| {
+            let limit = ((self.size[i] - self.viewport[i]) / 2. + 16.).max(0.);
+            pan[i].clamp(-limit, limit)
+        })
     }
     pub fn bounds(self, m: &Value) -> Bounds {
         let mut b = bounds(m);

@@ -10,10 +10,77 @@ pub enum Operation {
 }
 pub struct Gesture {
     op: Operation,
+    guides: [Option<f32>; 2],
     start: Point,
     end: Point,
     mark: Value,
     path: Vec<Point>,
+}
+
+pub struct Coast {
+    from: Point,
+    velocity: Point,
+    start: f64,
+    frame: Frame,
+}
+
+pub fn coast(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
+    let e = &mut s.editor;
+    let Some(glide) = &e.coast else { return false };
+    let duration = (now - glide.start).max(0.) as f32;
+    let left = rune::deceleration::FAST.powf(duration * 1000.);
+    let next =
+        glide.frame.clamp_pan(std::array::from_fn(|i| rune::project(glide.from[i], glide.velocity[i] * (1. - left), rune::deceleration::FAST)));
+    let done = left < 0.005 || (duration > 0. && next == e.pan);
+    e.pan = next;
+    if done {
+        e.coast = None
+    } else {
+        tx.wake_after(Duration::from_millis(8))
+    }
+    tx.instant();
+    true
+}
+
+fn magnify(e: &mut Editor, viewport: Point, at: Point, factor: f32, tx: &mut Tx) -> bool {
+    if e.drag.is_some() || !factor.is_finite() || factor <= 0. {
+        return false;
+    }
+    tx.instant();
+    let [w, h] = viewport;
+    let before = Frame::new(e, w, h);
+    let pixel = before.unmap(at);
+    e.zoom(factor);
+    let after = Frame::new(e, w, h);
+    let pos = after.map(pixel);
+    e.pan = after.clamp_pan(std::array::from_fn(|i| e.pan[i] + at[i] - pos[i]));
+    true
+}
+
+fn snap(e: &Editor, f: Frame, source: Bounds, skip: &str) -> (Point, [Option<f32>; 2]) {
+    let mut guide = [None; 2];
+    let mut shift = [0.; 2];
+    let mut distance = [4. / f.scale; 2];
+    let anchors = |b: Bounds, i: usize| [b.0[i], (b.0[i] + b.1[i]) / 2., b.1[i]];
+    let others = e.marks().iter().filter(|m| m["hidden"] != true && field(m, "id") != skip).map(|m| f.bounds(m));
+    for target in std::iter::once(f.crop).chain(others) {
+        for i in 0..2 {
+            for to in anchors(target, i) {
+                if to < f.crop.0[i] || to > f.crop.1[i] {
+                    continue;
+                }
+                for from in anchors(source, i) {
+                    let offset = to - from;
+                    if offset.abs() < distance[i] {
+                        distance[i] = offset.abs();
+                        shift[i] = offset;
+                        guide[i] = Some(to);
+                    }
+                }
+            }
+        }
+    }
+    (shift, guide)
 }
 
 fn mark(e: &Editor, g: &Gesture) -> Value {
@@ -91,14 +158,15 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
     }
 }
 
-fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame) {
+fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: bool) {
     tx.instant();
     let e = &mut s.editor;
     if e.before_effects.is_some() && !e.editing_marks() && e.tool == "select" {
         return;
     }
-    let p = frame.unmap([d.x, d.y]);
+    let mut p = frame.unmap([d.x, d.y]);
     if d.phase == Phase::Down {
+        e.coast = None;
         if e.tool != "hand"
             && e.zoom <= 1.
             && !Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]).contains([d.x, d.y], 6.)
@@ -106,18 +174,44 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame) {
             return;
         }
         let Some(op) = start(e, p, d, frame, tx) else { return };
-        e.drag = Some(Gesture { op, start: p, end: p, mark: Value::Null, path: vec![p] });
+        if matches!(op, Operation::Draw) && matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "crop") && !d.press_mods().alt {
+            let (offset, _) = snap(e, frame, Bounds(p, p), "");
+            p = std::array::from_fn(|i| p[i] + offset[i])
+        }
+        e.drag = Some(Gesture { op, guides: [None; 2], start: p, end: p, mark: Value::Null, path: vec![p] });
     }
     let Some(mut g) = e.drag.take() else { return };
     if d.cancelled() {
         return;
     }
-    g.end = p;
     let mut delta = [p[0] - g.start[0], p[1] - g.start[1]];
+    let moved = d.dx.hypot(d.dy) > 2.;
+    if moved && !d.press_mods().alt {
+        let target = match &g.op {
+            Operation::Move(m) if kind(m) != "cut" => {
+                let Bounds(a, b) = frame.bounds(m);
+                let translate = |q: Point| std::array::from_fn(|i| q[i] + delta[i]);
+                Some((Bounds(translate(a), translate(b)), field(m, "id")))
+            }
+            Operation::Resize(m, _) if kind(m) != "cut" => Some((Bounds(p, p), field(m, "id"))),
+            Operation::Draw if matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "crop") => Some((Bounds(p, p), "")),
+            _ => None,
+        };
+        if let Some((source, skip)) = target {
+            let (offset, guides) = snap(e, frame, source, skip);
+            g.guides = guides;
+            for i in 0..2 {
+                p[i] += offset[i];
+                delta[i] += offset[i];
+            }
+        }
+    } else {
+        g.guides = [None; 2];
+    }
+    g.end = p;
     if matches!(&g.op,Operation::Move(m) if kind(m)=="cut") {
         delta = delta.map(f32::round)
     }
-    let moved = d.dx.hypot(d.dy) > 2.;
     g.mark = match &g.op {
         Operation::Move(m) => shift(m, delta),
         Operation::Resize(m, i) => preview(m, resize(m, *i, p)),
@@ -128,10 +222,12 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame) {
             mark(e, &g)
         }
         Operation::Pan(pan) => {
-            e.pan = std::array::from_fn(|i| {
-                let bound = ((frame.size[i] - frame.viewport[i]) / 2. + 16.).max(0.);
-                (pan[i] + [d.dx, d.dy][i]).clamp(-bound, bound)
-            });
+            e.pan = frame.clamp_pan([pan[0] + d.dx, pan[1] + d.dy]);
+            let velocity = d.velocity();
+            if !reduced && d.phase == Phase::Up && velocity[0].hypot(velocity[1]) > 30. {
+                e.coast = Some(Coast { from: e.pan, velocity, start: tx.clock(), frame });
+                tx.wake_after(Duration::from_millis(8))
+            }
             Value::Null
         }
         Operation::Words => {
@@ -175,6 +271,9 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame) {
         }
         _ => return,
     };
+    if !matches!(e.tool, "crop" | "cut") {
+        e.pending_mark = Some(g.mark)
+    }
     s.edit(action)
 }
 
@@ -240,13 +339,27 @@ fn overlay(e: &Editor, f: Frame, k: Look) -> Shape {
             shape = shape.rect(Bounds(f.map(b.0), f.map(b.1)).rect(), k.danger.alpha(0.24));
         }
     }
-    let live = e.drag.as_ref().map(|g| &g.mark).filter(|m| !m.is_null()).or_else(|| e.input.as_ref()?.draft.as_ref());
+    let live = e.drag.as_ref().map(|g| &g.mark).filter(|m| !m.is_null()).or(e.pending_mark.as_ref()).or_else(|| e.input.as_ref()?.draft.as_ref());
     if let Some(m) = live {
         shape = stroke(shape, m, f, k)
     }
+    if let Some(g) = &e.drag {
+        for (axis, pos) in g.guides.iter().enumerate() {
+            if let Some(p) = pos {
+                let mut a = f.crop.0;
+                let mut b = f.crop.1;
+                a[axis] = *p;
+                b[axis] = *p;
+                shape = shape.stroke([f.map(a), f.map(b)], 1., k.focus);
+            }
+        }
+    }
+    if e.drag.as_ref().is_some_and(|g| matches!(g.op, Operation::Draw)) {
+        return shape;
+    }
     if let Some(m) = live.or_else(|| e.current()).filter(|m| m["hidden"] != true && m["locked"] != true) {
         let b = f.bounds(m);
-        if !matches!(kind(m), "line" | "arrow") {
+        if !matches!(kind(m), "line" | "arrow" | "rect") {
             let rect = Bounds(f.map(b.0), f.map(b.1));
             shape = outline(outline(shape, rect, 2.5, Color::WHITE), rect, 1., k.focus);
         }
@@ -272,7 +385,21 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
         }
         mat = mat
             .child(canvas(overlay(e, frame, k)).absolute(0., 0.).size(w, h).a11y_hidden())
-            .on_drag(move |s: &mut Window, d, tx| gesture(s, d, tx, frame));
+            .on_drag(move |s: &mut Window, d, tx| gesture(s, d, tx, frame, k.reduced))
+            .on_magnify(move |s: &mut Window, m, tx| !m.cancelled && magnify(&mut s.editor, [w, h], [m.x, m.y], 1. + m.delta, tx))
+            .on_wheel(move |s: &mut Window, wheel, tx| {
+                if wheel.cancelled || s.editor.drag.is_some() || (k.reduced && wheel.momentum) {
+                    return false;
+                }
+                if wheel.mods.cmd || wheel.mods.ctrl || !wheel.precise {
+                    return magnify(&mut s.editor, [w, h], [wheel.x, wheel.y], (wheel.dy / 200.).exp(), tx);
+                }
+                tx.instant();
+                let e = &mut s.editor;
+                e.coast = None;
+                e.pan = frame.clamp_pan([e.pan[0] + wheel.dx, e.pan[1] + wheel.dy]);
+                true
+            });
     }
     mat
 }

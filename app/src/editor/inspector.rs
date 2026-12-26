@@ -63,7 +63,7 @@ fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
 }
 
 fn colors(e: &Editor, k: Look) -> El {
-    let active = e.current().map(|m| field(m, "color")).unwrap_or(&e.color);
+    let active = e.style().map(|m| field(m, "color")).unwrap_or(&e.color);
     let mut bar = row().gap(2.);
     for (name, value) in [
         ("Red", "#FF3B30"),
@@ -92,7 +92,7 @@ fn colors(e: &Editor, k: Look) -> El {
 
 fn control_size(e: &Editor, k: Look, key: &'static str) -> El {
     let value = e
-        .current()
+        .style()
         .map(|m| match key {
             "size" if !m["size"].is_number() => (n(m, "h") / 3.).ceil().max(8.),
             "zoom" if !m["zoom"].is_number() => 2.,

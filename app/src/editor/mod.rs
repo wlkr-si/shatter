@@ -1,4 +1,5 @@
 mod canvas;
+pub(super) use canvas::coast;
 mod finish;
 mod geometry;
 mod inspector;
@@ -58,6 +59,9 @@ pub struct Editor {
     width: f32,
     zoom: f32,
     pan: Point,
+    coast: Option<canvas::Coast>,
+    pending_mark: Option<Value>,
+    restyle: Option<Value>,
     drag: Option<canvas::Gesture>,
     input: Option<Field>,
     export_formats: Vec<String>,
@@ -88,6 +92,9 @@ impl Default for Editor {
             width: 4.,
             zoom: 1.,
             pan: [0., 0.],
+            coast: None,
+            pending_mark: None,
+            restyle: None,
             drag: None,
             input: None,
             export_formats: Vec::new(),
@@ -113,6 +120,7 @@ impl Editor {
         self.displayed().map_or([1., 1.], |picture| picture.size)
     }
     pub fn cancel_drag(&mut self) {
+        self.coast = None;
         self.drag = None;
     }
     fn marks(&self) -> &[Value] {
@@ -133,10 +141,14 @@ impl Editor {
         tx.focus_when_shown(format!("edit-{key}"), true)
     }
     fn zoom(&mut self, factor: f32) {
+        self.coast = None;
         self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.25, (self.size()[1] / 350.).max(8.)) };
         if self.zoom <= 1. {
             self.pan = [0., 0.]
         }
+    }
+    fn style(&self) -> Option<&Value> {
+        self.pending_mark.as_ref().filter(|m| !self.selected.is_empty() && m["id"] == self.selected).or_else(|| self.current())
     }
     fn selection(&self) -> String {
         self.picked.iter().filter_map(|i| self.words.get(*i)).map(|v| field(v, "text")).collect::<Vec<_>>().join(" ")
@@ -395,39 +407,49 @@ impl Window {
         let add = action["ask"] == "edit.add";
         let crop = action["ask"] == "edit.crop";
         let removing = action["ask"] == "edit.remove"
+            || (crop && action["crop"].is_null())
             || (action["ask"] == "edit.apply"
                 && (rows(&action["edit"], "effects").len() < rows(&self.editor.doc, "effects").len()
                     || (self.editor.doc["backdrop"].is_object() && !action["edit"]["backdrop"].is_object())));
         self.run(
             move || {
-                let mut reply = if action["mark"]["path"].is_string() || rows(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
-                    if let Some(path) = action["mark"]["path"].as_str()
-                        && !std::path::Path::new(path).is_absolute()
-                    {
-                        let path = std::path::absolute(path).map_err(|_| "Could not resolve the image path.")?;
-                        action["mark"]["path"] = json!(path);
+                Ok((|| -> Reply<_> {
+                    let mut reply = if action["mark"]["path"].is_string() || rows(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
+                        if let Some(path) = action["mark"]["path"].as_str()
+                            && !std::path::Path::new(path).is_absolute()
+                        {
+                            let path = std::path::absolute(path).map_err(|_| "Could not resolve the image path.")?;
+                            action["mark"]["path"] = json!(path);
+                        }
+                        line::file_command(&["ask", &action.to_string()])?
+                    } else {
+                        ask(action)?
+                    };
+                    let mut picture = edit_picture(&reply)?;
+                    let mut removed = removing && reply["changed"] != false;
+                    let current = ask(json!({"ask":"edit.show","id":reply["id"],"if_revision":reply["revision"]}))?;
+                    let same = current["unchanged"] == true;
+                    if !same {
+                        removed = false;
+                        reply = current;
+                        picture = edit_picture(&reply)?;
+                    } else {
+                        reply["earlier_copy"] = current["earlier_copy"].clone();
                     }
-                    line::file_command(&["ask", &action.to_string()])?
-                } else {
-                    ask(action)?
-                };
-                let mut picture = edit_picture(&reply)?;
-                let mut removed = removing && reply["changed"] != false;
-                let current = ask(json!({"ask":"edit.show","id":reply["id"],"if_revision":reply["revision"]}))?;
-                if current["unchanged"] != true {
-                    removed = false;
-                    reply = current;
-                    picture = edit_picture(&reply)?;
-                } else {
-                    reply["earlier_copy"] = current["earlier_copy"].clone();
-                }
-                Ok((reply, picture, removed))
+                    Ok((reply, picture, removed, same))
+                })())
             },
-            move |s, (reply, picture, removed)| {
+            move |s, result| {
                 let e = &mut s.editor;
                 if s.page != "Editor" || s.editor_generation != generation || e.id != id {
                     return;
                 }
+                let pending = e.pending_mark.take();
+                let retry = e.restyle.take();
+                let (reply, picture, removed, same) = match result {
+                    Ok(data) => data,
+                    Err(reason) => return s.fail(reason),
+                };
                 e.load(&reply, picture);
                 e.removed = removed;
                 if add {
@@ -440,6 +462,11 @@ impl Window {
                     e.zoom(0.)
                 }
                 s.watch_editor();
+                if same && let (Some(mark), Some(changes)) = (pending, retry) {
+                    let mark_id = mark["id"].clone();
+                    s.editor.pending_mark = Some(mark);
+                    s.edit(json!({"ask":"edit.set", "mark_id":mark_id, "mark":changes}))
+                }
             },
         )
     }
@@ -486,6 +513,20 @@ impl Window {
     }
 
     fn patch_mark(&mut self, changes: Value) {
+        let e = &mut self.editor;
+        if (changes["color"].is_string() || changes["width"].is_number())
+            && let Some(m) = e.style()
+        {
+            let next = preview(m, changes.clone());
+            if let Some(previous) = &e.pending_mark {
+                if previous["id"] == next["id"] {
+                    e.pending_mark = Some(next);
+                    e.restyle = Some(preview(e.restyle.as_ref().unwrap_or(&json!({})), changes));
+                }
+                return;
+            }
+            e.pending_mark = Some(next);
+        }
         self.edit(json!({"ask":"edit.set","mark_id":self.editor.selected,"mark":changes}))
     }
     fn choose(&mut self, tool: &'static str, tx: &mut Tx) {

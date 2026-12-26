@@ -264,7 +264,7 @@ fn main() {
         ],
         families: ("Geist", "Geist Mono"),
         on_key: Some(keys),
-        poll: Some(video::poll),
+        poll: Some(|s, now, tx| editor::coast(s, now, tx) || video::poll(s, now, tx)),
         setup: Some(|s, waker| {
             s.waker = Some(waker.clone());
             s.cache = Some(ImageCache::new(waker));

@@ -142,6 +142,8 @@ For Library views use `settings set library_view grid|list`. Choose and size col
 
 Use `remote list ID [FOLDER]` to browse a storage server and `remote download ID FILE --out NEW` to fetch a copy. FTP listings need MLSD. Remote deletion is not available. `settings list` shows the named defaults for the Library, overlay, recording, preview and tools menu.
 
+Use `stitch FIRST.png SECOND.png --dry-run --json` to inspect the offsets and frame states before saving. When rows repeat, give a known `--step PX`. Check `ambiguous` for estimates. Fixed edges appear once. Use `--ignore-bottom PX` to cut rows from the bottom.
+
 For a failed scrolling capture, use `scroll status` to find the bad pairs. Preview a repair with `scroll retry --skip FRAME --dry-run`, or supply a known `--step PX` or `--overlap PX`. Rerun to save the joined page, or use `scroll discard` to clear the private frames.
 
 Use `scroll shot FILE.png` to see join states and `scroll pan POINTS` to move through the preview. `scroll start --top` uses a supported scrollbar when Accessibility is already allowed. Use `--no-top` to override `scroll_top_first` for one run.

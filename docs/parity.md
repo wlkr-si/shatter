@@ -93,7 +93,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Live scroll | Ran | `scroll start --window ID` watched an independently scrolling fixture. `scroll status` reported 13 distinct frames from 13 samples. No scroll input was sent to macOS. |
 | Stop scroll | Ran | `scroll stop` added a final frame and joined 14 overlapping frames into 672 × 978. The initial frame was 672 × 432. No row match was ambiguous. |
 | Automatic scrolling | Access | `scroll start --window ID --auto` needs approval for control of another app. |
-| Join overlapping sections | Ran | `stitch A B --step 220 --out long.png` joined two 600 × 500 crops into 600 × 720. |
+| Join overlapping sections | Ran | `stitch A B --step 220 --out long.png` joined two 600 × 500 crops into 600 × 720. [Generated pages](../wiki/scroll.md) gave 43 exact automatic joins, including 720 × 60,000. Six more matched after `scroll retry` with a known distance. |
 | Per-frame scrolling success colors | Ran | `scroll status` and `scroll shot FILE.png` showed joined, guessed and failed frame states from two generated scroll runs. |
 | Interactive scroll troubleshooting | Ran | Four generated frames failed at pairs 1–2 and 2–3. `scroll retry --skip 2 --out repaired.png` produced a pixel-exact 256 × 400 page from the kept frames and cleared them. |
 
@@ -1317,7 +1317,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 18.0.1](https://getsharex.com/changelog#v18.0.1) | 1 | Maintenance. |
 | [ShareX 18.0.0](https://getsharex.com/changelog#v18.0.0) | 35 | Tags and history ran. Bulk folder import, favorites, rename, desktop icon hiding and scroll methods need review. |
 | [ShareX 17.1.0](https://getsharex.com/changelog#v17.1.0) | 20 | Metadata, file utilities and hidden pins ran. Pin keyboard nudging and sound notifications remain unverified. |
-| [ShareX 17.0.0](https://getsharex.com/changelog#v17.0.0) | 28 | File stitching with footer exclusion and `pin close --all` ran. Automatic footer detection remains open. Retired providers are historical. |
+| [ShareX 17.0.0](https://getsharex.com/changelog#v17.0.0) | 28 | File stitching with footer exclusion and `pin close --all` ran. `stitch` detected a fixed footer and kept it once at 1× and 2× in the [page measurements](../wiki/scroll.md). Retired providers are historical. |
 | [ShareX 16.1.0](https://getsharex.com/changelog#v16.1.0) | 20 | Status and update-channel choices differ. Google Drive folder selection requires an account. |
 | [ShareX 16.0.1](https://getsharex.com/changelog#v16.0.1) | 1 | Maintenance. |
 | [ShareX 16.0.0](https://getsharex.com/changelog#v16.0.0) | 143 | QR sizes, framing, file stitching, effects and movie conversion ran. Desktop Duplication is Windows-specific. AVC target bitrate ran. Additional encoders remain open. |

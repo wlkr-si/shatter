@@ -242,11 +242,11 @@ pub fn view(e: &Editor, k: Look, pane: f32) -> El {
     if let Some(input) = &e.input {
         body = body.child(form(e, k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))
     } else if e.current().is_some() || e.tool != "select" {
-        body = body.child(options(e, k))
+        body = body.child(options(e, k).key("mark-options"))
     } else {
-        body = body.child(finish::view(e, k))
+        body = body.child(finish::view(e, k).key("picture-options"))
     }
-    let mut stack = col().gap(4.).w_full().child(
+    let mut stack = col().key("layers").gap(4.).w_full().child(
         row().w_full().center_y().justify_between().child(k.label("Layers", k.ink, 14., 600.).role("heading")).child(k.label(
             &e.marks().len().to_string(),
             k.soft,
@@ -279,8 +279,16 @@ pub fn view(e: &Editor, k: Look, pane: f32) -> El {
             glyph(k, &format!("visible-{id}"), if hidden { "Show layer" } else { "Hide layer" }, if hidden { &EYEOFF } else { &EYE }, move |s, _| {
                 s.edit(json!({"ask":"edit.set","mark_id":show,"mark":{"hidden":!hidden}}))
             });
-        stack = stack
-            .child(row().w_full().center_y().radius(6.).fill(if on { k.ink.alpha(0.07) } else { rune::Color::TRANSPARENT }).child(item).child(eye));
+        stack = stack.child(
+            row()
+                .key(format!("row-{id}"))
+                .w_full()
+                .center_y()
+                .radius(6.)
+                .fill(if on { k.ink.alpha(0.07) } else { rune::Color::TRANSPARENT })
+                .child(item)
+                .child(eye),
+        );
     }
     body.child(
         stack.child(

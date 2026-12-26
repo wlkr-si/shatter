@@ -359,8 +359,8 @@ fn title_bar(s: &Window, v: &Movie, k: Look, small: bool) -> El {
     bar
 }
 
-fn stage(v: &Movie, k: Look) -> El {
-    let mut stage = el().grow(1.).min_w(0.).h_full().fill(k.mat).clip_rounded(4.).key("movie").label("Movie").role("image");
+fn stage(v: &Movie, k: Look, id: &str) -> El {
+    let mut stage = el().picture(id).grow(1.).min_w(0.).h_full().fill(k.mat).clip_rounded(4.).key("movie").label("Movie").role("image");
     if v.updating {
         return stage.center().child(k.label("Rendering…", k.soft, 13., 500.));
     }
@@ -438,7 +438,11 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
     let small = width < 900. * k.scale;
     let side = (if small { 176. } else { 196. }) * k.scale.min(1.55);
     let w = width - 40.;
-    let mut body = row().w_full().min_h(0.).grow(1.).gap(14.).child(tools(v, k)).child(stage(v, k));
+    let mut body = row().w_full().min_h(0.).grow(1.).gap(14.).child(tools(v, k)).child(stage(
+        v,
+        k,
+        s.library.selected.as_ref().map_or("movie", |m| field(m, "id")),
+    ));
     body = body.child(inspector(v, k, side));
     let mut page = col().w_full().grow(1.).min_h(0.).px(20.).pb(14.).gap(7.).child(title_bar(s, v, k, small)).child(body);
     if let Some((_, input)) = &v.label {
@@ -449,13 +453,11 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
                 .center_y()
                 .child(
                     row().grow(1.).min_w(0.).center_y().h(k.field_height()).px(10.).radius(6.).fill(k.mat).child(
-                        text_input(input, k.text(13., 400.))
+                        k.input(input, 13.)
                             .key("movie-title")
                             .label("Text")
                             .placeholder("Text", k.soft)
-                            .single_line()
                             .w_full()
-                            .color(k.ink)
                             .on_edit_opt(|s: &mut Window| s.movie.as_mut()?.label.as_mut().map(|(_, input)| input))
                             .on_submit(add_label),
                     ),

@@ -61,6 +61,7 @@ pub struct Editor {
     zoom: f32,
     pan: Point,
     coast: Option<canvas::Coast>,
+    pointer: Option<(Point, Point)>,
     pending_mark: Option<Value>,
     restyle: Option<Value>,
     drag: Option<canvas::Gesture>,
@@ -95,6 +96,7 @@ impl Default for Editor {
             zoom: 1.,
             pan: [0., 0.],
             coast: None,
+            pointer: None,
             pending_mark: None,
             restyle: None,
             drag: None,
@@ -150,6 +152,13 @@ impl Editor {
         self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.25, (self.size()[1] / 350.).max(8.)) };
         if self.zoom <= 1. {
             self.pan = [0., 0.]
+        }
+    }
+    fn zoom_at_pointer(&mut self, factor: f32, tx: &mut Tx) {
+        if let Some((size, at)) = self.pointer {
+            canvas::magnify(self, size, at, factor, tx);
+        } else {
+            self.zoom(factor)
         }
     }
     fn style(&self) -> Option<&Value> {
@@ -666,8 +675,8 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('z') => s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}})),
         Key::Command('e') => s.export_field(tx),
         Key::Command('c') if !s.editor.picked.is_empty() => s.copy_words(),
-        Key::Command('=' | '+') => s.editor.zoom(1.25),
-        Key::Command('-') => s.editor.zoom(0.8),
+        Key::Command('=' | '+') => s.editor.zoom_at_pointer(1.25, tx),
+        Key::Command('-') => s.editor.zoom_at_pointer(0.8, tx),
         Key::Command('0') => s.editor.zoom(0.),
         Key::Delete | Key::Backspace if s.editor.current().is_some() => s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected})),
         Key::Text(t) if t.chars().count() == 1 => {

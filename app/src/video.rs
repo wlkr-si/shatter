@@ -1,7 +1,7 @@
 mod timeline;
 use super::*;
 use line::{ask, field, file_command};
-use rune::{Drag, MediaSource, Phase, Player, SurfaceFit, Thumbnails, el, text_input};
+use rune::{Drag, MediaSource, Phase, Player, SurfaceFit, Thumbnails, el};
 use std::time::Duration;
 
 pub struct Movie {
@@ -380,14 +380,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         }
         form = form.child(
             row().grow(1.).min_w(0.).h(32.).center_y().px(10.).fill(k.mat).radius(6.).child(
-                text_input(input, k.text(13., 400.))
+                k.input(input, 13.)
                     .key("video-out")
                     .label(hint)
-                    .color(k.ink)
                     .placeholder(hint, k.soft)
                     .w_full()
-                    .single_line()
-                    .min_h(24.)
                     .on_edit_opt(|s: &mut Window| s.movie.as_mut()?.export.as_mut().map(|(_, e)| e))
                     .on_submit(Window::save_movie),
             ),

@@ -64,11 +64,11 @@ struct Preview {
 }
 impl Preview {
     fn advance(&mut self) -> bool {
-        if self.full.size().is_some() && self.shown.id() != self.full.id() {
+        if self.full.is_resident() && self.shown.id() != self.full.id() {
             self.shown = self.full.clone();
             return true;
         }
-        if self.shown.id() != self.full.id() && self.shown.id() != self.thumb.id() && (self.thumb.is_ready() || self.thumb.error().is_some()) {
+        if self.shown.id() != self.full.id() && self.shown.id() != self.thumb.id() && (self.thumb.is_resident() || self.thumb.error().is_some()) {
             self.shown = self.thumb.clone();
             return true;
         }
@@ -571,7 +571,7 @@ impl Library {
         if self.large
             && let Some(p) = self.preview.borrow().as_ref()
             && p.path.parent() == item.path.parent()
-            && p.full.size().is_some()
+            && p.full.is_resident()
         {
             return Some(p.full.clone());
         }
@@ -579,19 +579,18 @@ impl Library {
     }
 }
 
-fn image(s: &Window, k: Look, item: &Item, large: bool) -> El {
-    let panel = el().picture(item.id()).fill(k.mat).radius(5.).border(1., k.line);
+fn preview(s: &Window, k: Look, item: &Item) -> El {
+    let panel = el().fill(k.mat).radius(5.).border(1., k.line);
     let Some(cache) = &s.cache else { return panel };
     let thumb = s.library.thumbnail(cache, item);
-    if !large {
-        return panel.pixels_fit(thumb.pixels(), SurfaceFit::Fit);
-    }
+    let panel = panel.picture(item.id());
     let path = if item.edited || item.meta["kind"] == "video" { item.path.clone() } else { field(&item.meta, "original").into() };
     let mut preview = s.library.preview.borrow_mut();
     if preview.as_ref().is_none_or(|p| p.path != path) {
         let full = cache.file_scaled(&path, 1280., 2.);
         full.warm();
-        let shown = if thumb.size().is_none()
+        thumb.warm();
+        let shown = if !thumb.is_resident()
             && thumb.error().is_none()
             && let Some(old) = preview.as_ref()
         {
@@ -615,20 +614,22 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let video = v["kind"] == "video";
     let ext = if video { "mp4" } else { "png" };
     let filename = format!("{id}.{ext}");
-    let tile = col()
+    let mut tile = el()
         .key(format!("capture-{id}"))
         .label(title.to_owned())
         .help(title.to_owned())
         .role("button")
         .a11y_selected(selected)
         .feedback(k)
-        .w(w)
-        .padding(3.)
-        .radius(7.)
-        .border(2., if selected { k.focus } else { rune::Color::TRANSPARENT })
+        .matched(id)
+        .matched_motion(motion::FLIGHT)
+        .size(w, (w - 6.) * 0.59 + 6.)
+        .clip_rounded(6.)
+        .fill(k.mat)
+        .border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line })
         .on_press(move |s: &mut Window| s.open_capture(i))
         .on_key(move |s: &mut Window, event, tx| {
-            if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down) {
+            if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down) || matches!(&event.key, Key::Text(t) if t == " ") {
                 if s.library.selected.as_ref().is_none_or(|meta| meta["id"] != s.library.items[i].meta["id"]) {
                     s.library.pick(i, false, false);
                 }
@@ -645,9 +646,11 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
                 let reply = ask(json!({"ask":"render","id":capture})).map_err(std::io::Error::other)?;
                 std::fs::copy(field(&reply, "path"), destination).map(|_| ())
             }))
-        })
-        .child(image(s, k, item, false).size(w - 6., (w - 6.) * 0.59));
-    let mut caption = row().center_y().gap(5.).grow(1.).min_w(0.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.));
+        });
+    if let Some(cache) = &s.cache {
+        tile = tile.pixels_fit(s.library.thumbnail(cache, item).pixels(), SurfaceFit::Fit);
+    }
+    let mut caption = row().w_full().px(3.).min_h(28.).center_y().gap(5.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.).grow(1.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))
     }
@@ -675,7 +678,6 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     .fill(k.page)
     .group_opacity(opacity, 1.);
     let time = k.label(&item.time, k.soft, 12., 400.);
-    let mut line = row().w_full().px(3.).min_h(28.).center_y().gap(8.).child(caption);
     let mut card = col()
         .key(format!("card-{id}"))
         .w(w)
@@ -688,10 +690,9 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         if video {
             description = description.child(k.label(&item.duration, k.soft, 12., 500.));
         }
-        card = card.child(line).child(description);
+        card = card.child(caption).child(description);
     } else {
-        line = line.child(time);
-        card = card.child(line);
+        card = card.child(caption.child(time));
     }
     card.child(select).child(details)
 }
@@ -729,7 +730,8 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
         )
         .virtual_rows_version((l.layout_version, cols))
         .virtual_row_heights(move |_: &Window, i| h + if heights[i].2 { 34. } else { 0. })
-        .virtual_overscan(0.6, 0.15);
+        .virtual_row_heights_version((l.layout_version, cols, h.to_bits()))
+        .virtual_overscan(0.40, 0.10);
     let y = l.scroll_y.clone();
     scroll("captures")
         .max_w(free + 48.)
@@ -797,7 +799,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 &icons::X,
                 |s, tx| s.library.close_preview(tx),
             )))
-            .child(image(s, k, it, true).w_full().min_h(0.).grow(1.));
+            .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
     }
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() {
         let body = col().w_full().grow(1.).center().pb(52.);

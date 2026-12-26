@@ -42,7 +42,7 @@ pub fn coast(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-fn magnify(e: &mut Editor, viewport: Point, at: Point, factor: f32, tx: &mut Tx) -> bool {
+pub(super) fn magnify(e: &mut Editor, viewport: Point, at: Point, factor: f32, tx: &mut Tx) -> bool {
     if e.drag.is_some() || !factor.is_finite() || factor <= 0. {
         return false;
     }
@@ -394,6 +394,16 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
             .child(picture)
             .child(canvas(overlay(e, frame, k)).absolute(0., 0.).size(w, h).a11y_hidden())
             .on_drag(move |s: &mut Window, d, tx| gesture(s, d, tx, frame, k.reduced))
+            .on_pointer_move_local(|s: &mut Window, p, tx| {
+                s.editor.pointer = Some(([p.w, p.h], [p.x, p.y]));
+                tx.live_only()
+            })
+            .on_hover_change(|s: &mut Window, over, tx| {
+                if !over {
+                    s.editor.pointer = None
+                }
+                tx.live_only()
+            })
             .on_magnify(move |s: &mut Window, m, tx| !m.cancelled && magnify(&mut s.editor, [w, h], [m.x, m.y], 1. + m.delta, tx))
             .on_wheel(move |s: &mut Window, wheel, tx| {
                 if wheel.cancelled || s.editor.drag.is_some() || (k.reduced && wheel.momentum) {

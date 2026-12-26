@@ -555,8 +555,10 @@ static SHScene PinScene(NSRect bounds, NSImage *image, BOOL reduced) {
 static SHScene ToastScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced) {
   NSSize size = SHToastSize(image.size);
   NSRect frame = Corner(bounds,size);
+  NSRect expanded = frame;
+  expanded.size.height += 32;
   id card = FilmPicture(size,^{ SHDrawToast(image,NO); });
-  id hover = FilmPicture(size,^{ SHDrawToast(image,YES); });
+  id hover = FilmPicture(expanded.size,^{ SHDrawToast(image,YES); });
   id picture = (__bridge id)[image CGImageForProposedRect:NULL context:nil hints:nil];
   if (!picture || !hover || !card) return nil;
   NSRect editor = SHFit(image.size,NSInsetRect(bounds,48,34));
@@ -574,7 +576,7 @@ static SHScene ToastScene(NSRect bounds, NSImage *image, NSString *moment, BOOL 
       } else Place(c,card,frame,PoseFor(SHRest,reduced));
     } else if ([moment isEqual:@"hover"]) {
       Place(c,card,frame,PoseFor(SHRest,reduced));
-      Place(c,hover,frame,Tween(SHHidden,SHRest,t,reduced));
+      Place(c,hover,expanded,Tween(SHHidden,SHRest,t,reduced));
     } else if ([moment isEqual:@"press"]) {
       Place(c,card,frame,t < .125 ? Tween(SHRest,SHPressed,t,reduced) : Tween(SHPressed,SHRest,t-.125,reduced));
     } else if ([moment isEqual:@"drag"]) {
@@ -587,7 +589,7 @@ static SHScene ToastScene(NSRect bounds, NSImage *image, NSString *moment, BOOL 
       }
     } else {
       BOOL ignored = [moment isEqual:@"ignore"];
-      Place(c,ignored ? card : hover,frame,Tween(SHRest,SHExit,t-(ignored ? 4 : 0),reduced));
+      Place(c,ignored ? card : hover,ignored ? frame : expanded,Tween(SHRest,SHExit,t-(ignored ? 4 : 0),reduced));
     }
   };
 }

@@ -123,7 +123,7 @@ static void DrawPicture(NSImage *image, NSRect bounds, CGFloat border, NSString 
   [PinColor(backdrop) setFill];
   NSRectFillUsingOperation(content,NSCompositingOperationCopy);
   [image drawInRect:content fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-  if (SHContrast()) {
+  if (SHContrast() && MIN(NSWidth(bounds),NSHeight(bounds)) >= 4) {
     [NSColor.blackColor setStroke];
     [NSBezierPath strokeRect:NSInsetRect(bounds,.5,.5)];
     [NSColor.whiteColor setStroke];
@@ -136,23 +136,30 @@ void SHDrawPin(NSImage *image, NSRect bounds) {
 }
 
 static NSArray *PinActions(NSSize size, BOOL collapsed) {
-  if (size.height < 42 || size.width < 72) return @[];
+  if (MIN(size.width,size.height) < 42 || MAX(size.width,size.height) < 72) return @[];
   NSArray *actions = @[@[@"copy",@"Copy",@"doc.on.doc"],
     collapsed ? @[@"expand",@"Expand",@"arrow.up.left.and.arrow.down.right"] : @[@"collapse",@"Collapse",@"arrow.down.right.and.arrow.up.left"],
     @[@"close",@"Close",@"xmark"]];
-  return size.width < 100 ? @[actions[0],actions[2]] : actions;
+  return (size.width < 72 ? size.height : size.width) < 100 ? @[actions[0],actions[2]] : actions;
 }
 
 static NSRect PinPlate(NSSize size, NSUInteger count) {
+  if (size.width < 72) return NSMakeRect(size.width-36,size.height-10-28*count,30,4+28*count);
   return NSMakeRect(size.width-10-28*count,size.height-36,4+28*count,30);
+}
+
+static NSRect PinControl(NSRect plate, NSUInteger i) {
+  if (NSWidth(plate) < NSHeight(plate)) return NSMakeRect(NSMinX(plate)+1,NSMaxY(plate)-30-28*i,28,28);
+  return NSMakeRect(NSMinX(plate)+2+28*i,NSMinY(plate)+1,28,28);
 }
 
 static void DrawPinActions(NSSize size, NSArray *actions) {
   if (!actions.count) return;
   NSRect plate = PinPlate(size,actions.count);
-  [[NSColor colorWithWhite:.08 alpha:.92] setFill];
-  [[NSBezierPath bezierPathWithRoundedRect:plate xRadius:7 yRadius:7] fill];
-  [NSColor.whiteColor setFill];
+  [[NSColor colorWithWhite:.035 alpha:SHSolid() || SHContrast() ? 1 : .96] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:plate xRadius:6 yRadius:6] fill];
+  [[NSColor colorWithWhite:1 alpha:SHContrast() ? 1 : .3] setStroke];
+  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(plate,.5,.5) xRadius:6 yRadius:6] stroke];
   for (NSUInteger i=0; i<actions.count; i++) {
     NSArray *item = actions[i];
     NSImage *symbol = [NSImage imageWithSystemSymbolName:item[2] accessibilityDescription:item[1]];
@@ -160,7 +167,8 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
     if (!icon || NSIsEmptyRect((NSRect){NSZeroPoint,icon.size})) continue;
     CGFloat scale = 16 / MAX(icon.size.width,icon.size.height);
     NSSize fit = NSMakeSize(icon.size.width*scale,icon.size.height*scale);
-    NSRect rect = NSMakeRect(NSMinX(plate)+16+28*i-fit.width/2,NSMidY(plate)-fit.height/2,fit.width,fit.height);
+    NSRect cell = PinControl(plate,i);
+    NSRect rect = NSMakeRect(round(NSMidX(cell)-fit.width/2),round(NSMidY(cell)-fit.height/2),fit.width,fit.height);
     [icon drawInRect:rect];
   }
 }
@@ -168,6 +176,7 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
 @interface ShatterPinView : NSView
 @property NSTrackingArea *tracking;
 @property BOOL hovering;
+@property NSRect toolsArea;
 @property CGFloat wheel;
 @property NSPoint pressPoint;
 @property NSPoint pressOrigin;
@@ -180,7 +189,12 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
   ShatterPin *pin = (ShatterPin *)self.window;
   NSGraphicsContext.currentContext.imageInterpolation = pin.smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
   DrawPicture(pin.picture,self.bounds,pin.border,pin.borderColor,pin.backdrop);
-  if (_hovering) DrawPinActions(self.bounds.size,PinActions(self.bounds.size,pin.collapsed));
+  if (_hovering) {
+    [NSGraphicsContext saveGraphicsState];
+    CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext,NSMinX(_toolsArea),NSMinY(_toolsArea));
+    DrawPinActions(_toolsArea.size,PinActions(_toolsArea.size,pin.collapsed));
+    [NSGraphicsContext restoreGraphicsState];
+  }
 }
 - (void)updateTrackingAreas {
   [super updateTrackingAreas];
@@ -196,17 +210,25 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
   ShatterPin *pin = (ShatterPin *)self.window;
   _hovering = show && !pin.ignoresMouseEvents;
   for (NSView *old in self.subviews.copy) [old removeFromSuperview];
-  NSArray *actions = _hovering ? PinActions(self.bounds.size,pin.collapsed) : @[];
-  NSRect plate = PinPlate(self.bounds.size,actions.count);
+  _toolsArea = self.bounds;
+  if (_hovering && pin.screen) {
+    NSRect visible = [pin convertRectFromScreen:pin.screen.visibleFrame];
+    _toolsArea = NSIntersectionRect(self.bounds,[self convertRect:visible fromView:nil]);
+  }
+  NSArray *actions = _hovering ? PinActions(_toolsArea.size,pin.collapsed) : @[];
+  NSRect plate = NSOffsetRect(PinPlate(_toolsArea.size,actions.count),NSMinX(_toolsArea),NSMinY(_toolsArea));
   for (NSUInteger i=0; i<actions.count; i++) {
     NSArray *item = actions[i];
-    NSButton *button = [NSButton buttonWithTitle:item[1] target:self action:@selector(press:)];
+    NSButton *button = [[SHPlateButton alloc] initWithFrame:PinControl(plate,i)];
+    button.target = self;
+    button.action = @selector(press:);
+    button.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    button.wantsLayer = YES;
     button.identifier = item[0];
     button.accessibilityIdentifier = item[0];
     button.accessibilityLabel = item[1];
     button.toolTip = item[1];
     button.transparent = YES;
-    button.frame = NSMakeRect(NSMinX(plate)+2+28*i,NSMinY(plate),28,30);
     [self addSubview:button];
   }
   self.needsDisplay = YES;
@@ -216,6 +238,7 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
 - (void)settle {
   if (!self.window.visible) return;
   if (!(NSEvent.pressedMouseButtons & 1)) {
+    if (_hovering) [self showTools:YES];
     SHAnimate(self,SHLift,SHRest);
     return;
   }
@@ -252,6 +275,7 @@ static void DrawPinActions(NSSize size, NSArray *actions) {
   ShatterPin *pin = (ShatterPin *)self.window;
   if (!pin.keyboardEligible || event.clickCount != 1) return;
   SHAnimate(self,SHLift,SHRest);
+  if (_moved && _hovering) [self showTools:YES];
   if (!_moved && [self mouse:[self convertPoint:event.locationInWindow fromView:nil] inRect:self.bounds]) {
     [pin holdKeyboard];
   }
@@ -378,6 +402,7 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
     pin.sourceKey = source;
     pin.releasedWhenClosed = NO;
     pin.hidesOnDeactivate = NO;
+    pin.allowsToolTipsWhenApplicationIsInactive = YES;
     pin.opaque = NO;
     pin.backgroundColor = NSColor.clearColor;
     pin.level = NSStatusWindowLevel + 1;

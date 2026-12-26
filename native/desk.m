@@ -512,10 +512,25 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
   return clicks[button] ?: ([button isEqual:@"left"] ? @"open" : @"none");
 }
 
-@interface SHToastButton : NSButton
+@interface SHPlateButton ()
+@property NSTrackingArea *hoverArea;
 @end
 
-@implementation SHToastButton
+@implementation SHPlateButton
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (_hoverArea) [self removeTrackingArea:_hoverArea];
+  _hoverArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect |
+    NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways owner:self userInfo:nil];
+  [self addTrackingArea:_hoverArea];
+}
+- (void)mouseEntered:(NSEvent *)event {
+  if (!self.enabled) return;
+  self.layer.cornerRadius = 4;
+  BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua,NSAppearanceNameAqua]] isEqual:NSAppearanceNameDarkAqua];
+  self.layer.backgroundColor = [NSColor colorWithWhite:dark ? 1 : 0 alpha:dark ? .18 : .1].CGColor;
+}
+- (void)mouseExited:(NSEvent *)event { self.layer.backgroundColor = nil; }
 - (void)highlight:(BOOL)flag {
   [super highlight:flag];
   SHAnimate(self,flag ? SHRest : SHPressed,flag ? SHPressed : SHRest);
@@ -530,7 +545,7 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 @property BOOL dragging;
 @property BOOL failure;
 @property BOOL failedCopy;
-@property BOOL retrying;
+@property(nonatomic) BOOL retrying;
 @property BOOL unconfirmed;
 @property NSNumber *duration;
 @property BOOL hovered;
@@ -546,7 +561,7 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 - (NSString *)click:(NSString *)button;
 - (void)expireLater;
 - (NSArray<NSDictionary *> *)controls;
-- (NSDictionary *)details;
+- (NSDictionary *)details:(BOOL)hover;
 @end
 
 static SHToastView *preview;
@@ -598,10 +613,26 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (NSRect)panelFrame:(BOOL)hover {
+  NSRect frame = NSIsEmptyRect(_target) ? self.bounds : _target;
+  if (hover && !_failure && !_duration && [self controls].count) {
+    CGFloat extra = ceil(28*_controlScale)+4;
+    if ([_options[@"toast_corner"] hasPrefix:@"top"]) frame.origin.y -= extra;
+    frame.size.height += extra;
+  }
+  return frame;
+}
+- (NSRect)pictureFrame {
+  NSRect frame = [self panelFrame:NO];
+  CGFloat offset = NSHeight([self panelFrame:_hovered || _mirrorButtons])-NSHeight(frame);
+  frame.origin = NSMakePoint(0,[_options[@"toast_corner"] hasPrefix:@"top"] ? 0 : offset);
+  return NSInsetRect(frame,4,4);
+}
 - (NSRect)strip {
   CGFloat wide = [self controls].count*32*_controlScale;
   CGFloat high = 28*_controlScale;
-  return NSMakeRect(floor((self.bounds.size.width-wide)/2),NSMaxY(self.bounds)-high-4,wide,high);
+  CGFloat y = [_options[@"toast_corner"] hasPrefix:@"top"] ? NSHeight([self panelFrame:NO]) : 4;
+  return NSMakeRect(floor((self.bounds.size.width-wide)/2),y,wide,high);
 }
 - (NSArray<NSDictionary *> *)controls {
   if (_failedCopy) return @[@{@"key":@"copy",@"title":@"Copy"}];
@@ -620,7 +651,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 - (NSString *)click:(NSString *)button {
   return _failure ? @"none" : ToastClick(_options[@"toast_clicks"],button);
 }
-- (NSDictionary *)details {
+- (NSDictionary *)details:(BOOL)hover {
   NSMutableDictionary *details = [@{@"kind":_failedCopy ? @"failed-copy" : _failure ? @"failed-save" : _duration ? @"video" : @"picture",
     @"buttons":[self controls],@"id":_captureID ?: @"",@"file":_file.path ?: @"",@"session":_token ?: @""} mutableCopy];
   if (_duration) {
@@ -636,8 +667,10 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   details[@"size"] = _options[@"toast_size"] ?: @"standard";
   details[@"seconds"] = _options[@"toast_seconds"] ?: @4;
   details[@"fade_ms"] = _options[@"toast_fade_ms"] ?: @100;
-  details[@"rect"] = @{@"x":@(NSMinX(_target)-NSMinX(_displayFrame)),@"y":@(NSMaxY(_displayFrame)-NSMaxY(_target)),
-    @"w":@(NSWidth(_target)),@"h":@(NSHeight(_target))};
+  NSRect panel = [self panelFrame:hover];
+  if (_failedCopy) details[@"retrying"] = @(_retrying);
+  details[@"rect"] = @{@"x":@(NSMinX(panel)-NSMinX(_displayFrame)),@"y":@(NSMaxY(_displayFrame)-NSMaxY(panel)),
+    @"w":@(NSWidth(panel)),@"h":@(NSHeight(panel))};
   if (_failure) details[@"message"] = _unconfirmed ? @"Copy unconfirmed" : _failedCopy ? @"Not copied" : @"Couldn’t save capture.";
   else details[@"drag"] = @"copy";
   return details;
@@ -655,7 +688,8 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 - (void)loadButtons {
   NSMutableArray *buttons = [NSMutableArray array];
   for (NSDictionary *control in [self controls]) {
-    NSButton *button = [[SHToastButton alloc] initWithFrame:[self boundsForControl:control[@"key"] index:buttons.count]];
+    NSButton *button = [[SHPlateButton alloc] initWithFrame:[self boundsForControl:control[@"key"] index:buttons.count]];
+    button.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     if (!_failure && !_duration) button.image = ToastIcon(control,_controlScale);
     else button.title = @"";
     button.imagePosition = NSImageOnly;
@@ -687,10 +721,13 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   }];
 }
 - (void)hover:(BOOL)on {
+  if (self.hovered == on) return;
   if (on && self == preview) CancelExpiry();
   self.hovered = on;
+  if (self == preview && toast) [toast setFrame:[self panelFrame:on] display:NO];
   for (NSButton *button in self.buttons) {
     BOOL pinned = _failure || [button.identifier isEqual:@"play"];
+    if (!on) button.layer.backgroundColor = nil;
     button.hidden = !(on || pinned);
     if (on && !pinned) SHAnimate(button,SHHidden,SHRest);
   }
@@ -699,6 +736,11 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 }
 - (void)mouseEntered:(NSEvent *)event { [self hover:YES]; }
 - (void)mouseExited:(NSEvent *)event { [self hover:NO]; }
+- (void)setRetrying:(BOOL)retrying {
+  _retrying = retrying;
+  self.buttons.firstObject.enabled = !retrying;
+  self.needsDisplay = YES;
+}
 - (void)performAction:(NSString *)name {
   if ([name isEqual:@"none"]) return;
   if ([name isEqual:@"close"]) {
@@ -714,20 +756,18 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 }
 - (void)choose:(NSButton *)button { [self performAction:button.identifier]; }
 - (void)drawRect:(NSRect)dirty {
-  NSRect frame = self.bounds;
+  NSRect frame = (NSRect){NSZeroPoint,[self panelFrame:_hovered || _mirrorButtons].size};
   [[NSColor colorWithWhite:0.045 alpha:1] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:frame xRadius:8 yRadius:8] fill];
-  if (SHContrast()) {
-    [NSColor.whiteColor setStroke];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,.5,.5) xRadius:8 yRadius:8] stroke];
-  }
+  [[NSColor colorWithWhite:1 alpha:SHContrast() ? 1 : .3] setStroke];
+  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,.5,.5) xRadius:8 yRadius:8] stroke];
   if (_failure) {
     NSRect action = [self boundsForControl:[self controls].firstObject[@"key"] index:0];
     [[NSColor colorWithWhite:.17 alpha:1] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:action xRadius:4 yRadius:4] fill];
     NSDictionary *text = @{NSForegroundColorAttributeName:NSColor.whiteColor,
       NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]};
-    NSString *title = [self controls].firstObject[@"title"];
+    NSString *title = _retrying ? @"Copying" : [self controls].firstObject[@"title"];
     [title drawAtPoint:NSMakePoint(NSMidX(action)-[title sizeWithAttributes:text].width/2,NSMinY(action)+6) withAttributes:text];
     NSDictionary *danger = @{NSForegroundColorAttributeName:[NSColor colorWithSRGBRed:1 green:.58 blue:.54 alpha:1],
       NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]};
@@ -735,8 +775,10 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
     return;
   }
   [NSGraphicsContext saveGraphicsState];
-  NSRect image = SHFit(_image.size,NSInsetRect(frame,4,4));
+  NSRect image = SHFit(_image.size,[self pictureFrame]);
   [[NSBezierPath bezierPathWithRoundedRect:image xRadius:4 yRadius:4] addClip];
+  [[NSColor colorWithWhite:.16 alpha:1] setFill];
+  NSRectFill(image);
   [_image drawInRect:image fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
       respectFlipped:YES hints:@{NSImageHintInterpolation:@(NSImageInterpolationHigh)}];
   [NSGraphicsContext restoreGraphicsState];
@@ -762,8 +804,6 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   }
   if ((!self.hovered && !self.mirrorButtons) || ![self controls].count) return;
   NSRect strip = [self strip];
-  [[NSColor colorWithWhite:0.06 alpha:SHSolid() || SHContrast() ? 1 : .97] setFill];
-  [[NSBezierPath bezierPathWithRoundedRect:strip xRadius:6 yRadius:6] fill];
   if (self.mirrorButtons) {
     NSUInteger i = 0;
     for (NSDictionary *control in [self controls]) {
@@ -785,7 +825,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   if (self == preview) CancelExpiry();
   SHAnimate(self,SHPressed,SHDragged);
   NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:_file];
-  [drag setDraggingFrame:SHFit(_image.size,NSInsetRect(self.bounds,4,4)) contents:_image];
+  [drag setDraggingFrame:SHFit(_image.size,[self pictureFrame]) contents:_image];
   [self beginDraggingSessionWithItems:@[drag] event:e source:self];
 }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
@@ -815,21 +855,22 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 @end
 
 static NSDictionary *ToastState(void) {
-  NSMutableDictionary *state = [[preview details] mutableCopy] ?: [@{@"id":@"",@"file":@"",@"session":@"",@"buttons":ToastButtons()} mutableCopy];
+  NSMutableDictionary *state = [[preview details:preview.hovered] mutableCopy] ?: [@{@"id":@"",@"file":@"",@"session":@"",@"buttons":ToastButtons()} mutableCopy];
   [state addEntriesFromDictionary:@{@"open":(preview ? @YES : @NO),@"visible":@(toast.visible),@"hover":@(preview.hovered)}];
   return state;
 }
 
 static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, BOOL layout, ShatterError error) {
   view.mirrorButtons = hover;
-  NSSize size = layout ? NSMakeSize(640,400) : view.bounds.size;
+  NSSize panel = [view panelFrame:hover].size;
+  NSSize size = layout ? NSMakeSize(640,400) : panel;
   NSString *corner = view.options[@"toast_corner"] ?: @"bottom-right";
   BOOL written = SaveDeskPicture(out,size,^{
     if (layout) {
       BOOL dark = [[DeskAppearance() bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
       [[NSColor colorWithWhite:dark ? .13 : .91 alpha:1] setFill];
       NSRectFill(NSMakeRect(0,0,size.width,size.height));
-      NSRect frame = ToastLocation(NSMakeRect(0,0,size.width,size.height),view.bounds.size,corner);
+      NSRect frame = ToastLocation(NSMakeRect(0,0,size.width,size.height),panel,corner);
       NSAffineTransform *offset = [NSAffineTransform transform];
       [offset translateXBy:frame.origin.x yBy:size.height-NSMaxY(frame)];
       [offset concat];
@@ -950,7 +991,7 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
       [view expireLater];
     }
   }
-  NSMutableDictionary *result = [[view details] mutableCopy];
+  NSMutableDictionary *result = [[view details:out.length && [input[@"hover"] boolValue]] mutableCopy];
   [result addEntriesFromDictionary:@{@"changed":@YES,@"open":(preview == view ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),@"path":out ?: @""}];
   return result;
 }
@@ -967,8 +1008,8 @@ void ShatterOpenDesk(void) {
       if (!display) { InterruptToast(); return; }
       preview.displayFrame = display.visibleFrame;
       preview.displayID = display.deviceDescription[@"NSScreenNumber"];
-      preview.target = ToastLocation(preview.displayFrame,preview.bounds.size,preview.options[@"toast_corner"] ?: @"bottom-right");
-      [toast setFrame:preview.target display:YES];
+      preview.target = ToastLocation(preview.displayFrame,preview.target.size,preview.options[@"toast_corner"] ?: @"bottom-right");
+      [toast setFrame:[preview panelFrame:preview.hovered] display:YES];
     });
   }];
   [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
@@ -1047,7 +1088,7 @@ void ShatterOpenDesk(void) {
   ShatterRegisterMain(@"toast.edited", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (!preview.image || ![preview.token isEqual:input[@"session"]] || !toast.visible) return @{@"changed":@NO};
     NSImage *picture = preview.image;
-    NSRect start = toast.frame;
+    NSRect start = preview.target;
     NSRect image = NSZeroRect;
     for (NSArray *tile in input[@"tiles"]) {
       if (![tile isKindOfClass:NSArray.class] || tile.count != 4) continue;
@@ -1083,7 +1124,7 @@ void ShatterOpenDesk(void) {
     }
     NSString *out = input[@"out"];
     if (!ToastShot(preview,out,[input[@"hover"] boolValue] || preview.hovered,[input[@"layout"] boolValue],error)) return nil;
-    NSMutableDictionary *result = [[preview details] mutableCopy];
+    NSMutableDictionary *result = [[preview details:[input[@"hover"] boolValue] || preview.hovered] mutableCopy];
     [result addEntriesFromDictionary:@{@"path":out,@"changed":@YES}];
     return result;
   });

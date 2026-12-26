@@ -15,6 +15,9 @@ void SHFade(NSView *view, CGFloat from, CGFloat to);
 void SHDismiss(NSPanel *panel);
 void SHStopBar(NSPanel *panel);
 
+@interface SHPlateButton : NSButton
+@end
+
 NSRect SHFit(NSSize image, NSRect area);
 NSSize SHToastSize(NSSize image);
 NSRect SHToastFrame(NSRect source, NSSize image);

@@ -95,7 +95,7 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
 
 fn colors(e: &Editor, k: Look) -> El {
     let active = e.style().map(|m| field(m, "color")).unwrap_or(&e.color);
-    let mut bar = row().gap(2.);
+    let mut bar = row().w_full().gap(2.);
     for (name, value) in [
         ("Red", "#FF3B30"),
         ("Amber", "#FF9500"),
@@ -111,7 +111,10 @@ fn colors(e: &Editor, k: Look) -> El {
                 if s.editor.current().is_some() { s.patch_mark(json!({"color":value})) } else { s.editor.color = value.into() }
             })
             .help(name)
-            .size(24., 24.)
+            .min_w(19.)
+            .max_w(24.)
+            .grow(1.)
+            .h(24.)
             .radius(11.)
             .a11y_selected(on)
             .border(1.5, if on { k.ink } else { rune::Color::TRANSPARENT })

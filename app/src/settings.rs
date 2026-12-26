@@ -362,6 +362,10 @@ fn retention(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     menu
 }
 
+fn setting_label(k: Look, title: &str) -> El {
+    k.label(title, k.ink, 14., 400.).wrap().min_w(0.).self_start().min_h(k.field_height()).align_y(rune::Align::Center)
+}
+
 fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
     let key = format!("setting-{}", item.key);
     let mut tail = row().center_y().gap(6.);
@@ -487,7 +491,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         .center_y()
         .justify_between()
         .gap(8.)
-        .child(k.label(&item.title, k.ink, 14., 400.).wrap().min_w(0.).help(item.meaning.clone()))
+        .child(setting_label(k, &item.title).help(item.meaning.clone()))
         .child(tail)
 }
 pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
@@ -516,7 +520,7 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
             );
         }
         if title == "Sharing" {
-            body = body.child(row().w_full().center_y().justify_between().child(k.label("Default uploader", k.ink, 14., 400.)).child(menu(
+            body = body.child(row().w_full().center_y().justify_between().child(setting_label(k, "Default uploader")).child(menu(
                 s,
                 k,
                 s.settings.fields.len(),

@@ -12,7 +12,7 @@ static BOOL Allowed(void) {
 }
 
 static NSError *ScreenError(NSError *error) {
-  if (error.code == SCStreamErrorUserDeclined || !Allowed()) {
+  if (([error.domain isEqual:SCStreamErrorDomain] && error.code == SCStreamErrorUserDeclined) || !Allowed()) {
     return ShatterRefusal(@"permission", @"Allow Shatter in System Settings > Privacy & Security > Screen & System Audio Recording.");
   }
   return error ?: ShatterRefusal(@"failed", @"ScreenCaptureKit did not return a picture.");
@@ -194,16 +194,19 @@ static void RegisterInventory(void) {
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL window;
 @property(nonatomic) NSError *failure;
-@property(nonatomic, strong) CGImageRef pixels __attribute__((NSObject));
+@property(nonatomic) CGImageRef pixels;
 @end
 
 @implementation ShatterTile
+- (void)dealloc {
+  CGImageRelease(_pixels);
+}
 @end
 
 static void Take(ShatterTile *tile, BOOL cursor, BOOL shadow, dispatch_group_t group) {
   dispatch_group_enter(group);
   void (^finish)(CGImageRef, NSError *) = ^(CGImageRef image, NSError *failure) {
-    tile.pixels = image;
+    tile.pixels = image ? CGImageRetain(image) : NULL;
     tile.failure = failure;
     dispatch_group_leave(group);
   };
@@ -340,6 +343,11 @@ static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, p
   return nil;
 }
 
+static BOOL WindowExists(CGWindowID number, pid_t pid) {
+  NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, number));
+  return windows.count && [windows.firstObject[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid;
+}
+
 static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect *bounds, CGDirectDisplayID display, NSError **error) {
   NSMutableArray *excluded = [NSMutableArray array];
   for (SCRunningApplication *app in content.applications) {
@@ -461,6 +469,14 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
   if (!color && !window) [meta addEntriesFromDictionary:FrontWindow(bounds)];
   if (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
     *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
+    return nil;
+  }
+  if (!Allowed()) {
+    *error = ScreenError(nil);
+    return nil;
+  }
+  if (window && !WindowExists([meta[@"window"] unsignedIntValue], [meta[@"pid"] intValue])) {
+    *error = ShatterRefusal(@"not-found", @"The window closed during capture. Choose another ID from windows.");
     return nil;
   }
   for (ShatterTile *tile in tiles) {

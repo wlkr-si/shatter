@@ -1,13 +1,75 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
+import hmac
 import json
+import sys
+import threading
+from datetime import datetime, timezone
 import time
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlsplit
 from xml.etree import ElementTree
+
+
+def signed(method, target, headers, body):
+    algorithm = "AWS4-HMAC-SHA256"
+    try:
+        if method == "GET":
+            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True)
+            fields = dict(pairs)
+            if len(fields) != len(pairs) or fields["X-Amz-Algorithm"] != algorithm:
+                return False
+            signature = fields.pop("X-Amz-Signature")
+            query = "&".join(sorted(f"{quote(k, safe='')}={quote(v, safe='')}" for k, v in fields.items()))
+            stamp = fields["X-Amz-Date"]
+            credential = fields["X-Amz-Credential"]
+            names = fields["X-Amz-SignedHeaders"]
+            expiry = int(fields["X-Amz-Expires"])
+            if not 1 <= expiry <= 604800:
+                return False
+            payload = "UNSIGNED-PAYLOAD"
+        else:
+            prefix, _, auth = headers.get("Authorization", "").partition(" ")
+            if prefix != algorithm or target.query:
+                return False
+            fields = dict(part.strip().split("=", 1) for part in auth.split(","))
+            signature = fields["Signature"]
+            credential = fields["Credential"]
+            names = fields["SignedHeaders"]
+            stamp = headers["X-Amz-Date"]
+            expiry = 900
+            query = ""
+            payload = hashlib.sha256(body).hexdigest()
+            if payload != headers["X-Amz-Content-Sha256"]:
+                return False
+        now = datetime.now(timezone.utc)
+        age = (now - datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)).total_seconds()
+        access, day, region, service, terminal = credential.split("/")
+        if not -900 <= age <= expiry or day != stamp[:8] or not region or service != "s3" or terminal != "aws4_request":
+            return False
+        if not access or access != credentials["AccessKey"] or not credentials["SecretKey"]:
+            return False
+        keys = names.split(";")
+        required = {"host"} | {k.lower() for k in headers if k.lower().startswith("x-amz-")}
+        if not required.issubset(keys) or keys != sorted(set(keys)):
+            return False
+        canonical_headers = "".join(k + ":" + " ".join(headers[k].split()) + "\n" for k in keys)
+        path = quote(unquote(target.path), safe="/")
+        if path != target.path:
+            return False
+        canonical = "\n".join([method, path, query, canonical_headers, names, payload])
+        scope = credential.split("/", 1)[1]
+        string = "\n".join([algorithm, stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+        key = ("AWS4" + credentials["SecretKey"]).encode()
+        for part in scope.split("/"):
+            key = hmac.digest(key, part.encode(), "sha256")
+        return hmac.compare_digest(hmac.digest(key, string.encode(), "sha256").hex(), signature)
+    except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+        return False
 
 
 class Host(BaseHTTPRequestHandler):
@@ -17,7 +79,7 @@ class Host(BaseHTTPRequestHandler):
         pass
 
     def send(self, status, body="", kind="text/plain", headers=None):
-        data = body.encode()
+        data = body if isinstance(body, bytes) else body.encode()
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
@@ -29,6 +91,39 @@ class Host(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def storage(self, target, body):
+        path = target.path
+        if path.startswith("/s3/"):
+            public = self.command == "GET" and path.startswith("/s3/public/") and not target.query
+            if not public and not signed(self.command, target, self.headers, body):
+                return self.send(403)
+        elif credentials.get("Authorization") != self.headers.get("Authorization"):
+            return self.send(401)
+        with storage_lock:
+            if self.command == "MKCOL" and path.startswith("/dav/"):
+                path = path.rstrip("/")
+                if path in collections:
+                    return self.send(405)
+                if path.rsplit("/", 1)[0] not in collections:
+                    return self.send(409)
+                collections.add(path)
+                return self.send(201)
+            if self.command == "PUT":
+                if path.startswith("/dav/") and path.rsplit("/", 1)[0] not in collections:
+                    return self.send(409)
+                if path in objects and self.headers.get("If-None-Match") == "*":
+                    return self.send(412)
+                objects[path] = body, self.headers.get("Content-Type", "application/octet-stream")
+                return self.send(201 if path.startswith("/dav/") else 200)
+            if path not in objects:
+                return self.send(404)
+            if self.command == "GET":
+                return self.send(200, *objects[path])
+            if self.command == "DELETE":
+                del objects[path]
+                return self.send(204)
+            return self.send(405)
+
     def upload(self):
         target = urlsplit(self.path)
         size = int(self.headers.get("Content-Length", 0))
@@ -37,6 +132,8 @@ class Host(BaseHTTPRequestHandler):
             self.send(413)
             return
         body = self.rfile.read(size)
+        if target.path.startswith(("/s3/", "/dav/")):
+            return self.storage(target, body)
         content_type = self.headers.get("Content-Type", "")
         base = f"http://127.0.0.1:{self.server.server_port}"
         paths = {
@@ -123,7 +220,7 @@ class Host(BaseHTTPRequestHandler):
         except (AssertionError, KeyError, ValueError, ElementTree.ParseError):
             self.send(422, '{"error":"The request failed mock validation."}', "application/json")
 
-    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = upload
+    do_GET = do_POST = do_PUT = do_PATCH = do_MKCOL = do_DELETE = upload
 
 
 parser = argparse.ArgumentParser()
@@ -132,7 +229,12 @@ parser.add_argument("--redirect-port", type=int)
 parser.add_argument("--sink-marker", type=Path)
 parser.add_argument("--received", type=Path)
 parser.add_argument("--authorization-file", type=Path)
+parser.add_argument("--storage-stdin", action="store_true", help="Read one JSON line with fixture AccessKey, SecretKey and optional WebDAV Authorization")
 args = parser.parse_args()
+credentials = json.loads(sys.stdin.readline()) if args.storage_stdin else {}
+objects = {}
+collections = {"/dav"}
+storage_lock = threading.Lock()
 args.authorization = args.authorization_file.read_text().strip() if args.authorization_file else None
 with ThreadingHTTPServer(("127.0.0.1", args.port), Host) as server:
     print(f"http://127.0.0.1:{server.server_port}", flush=True)

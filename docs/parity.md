@@ -20,7 +20,7 @@ Use examples and new output paths for file work. Ask before capturing the screen
 | GIF recording | Record screen to GIF | [ShareX](https://getsharex.com/) | `record start --gif --duration 5` or `video gif FILE --out clip.gif` |
 | Scrolling capture | Scroll and stitch a long page | [Scrolling screenshot](https://getsharex.com/docs/scrolling-screenshot) | `scroll start --area X Y W H`, `scroll status`, `scroll stop` or `stitch FILES` |
 | Auto capture | Repeated captures on a timer | [ShareX](https://getsharex.com/) | `capture screen --every 5 --limit 12 --skip-unchanged`, `capture status`, `capture stop` |
-| Drag-and-drop capture or upload | Drop files into ShareX to process or upload | [ShareX](https://getsharex.com/) | `import FILE --workflow NAME` processes a file. `toast show FILE --front` gives a draggable preview. No general drop target for uploads. |
+| Drag-and-drop capture or upload | Drop files into ShareX to process or upload | [ShareX](https://getsharex.com/) | `import FILE --workflow NAME` processes a file. `system open FILE upload` runs the Finder upload action. `toast show FILE --front` gives a draggable output preview. |
 
 ## After-capture tasks
 
@@ -46,7 +46,7 @@ Use examples and new output paths for file work. Ask before capturing the screen
 | Analyze image | Inspect image properties/content | [ShareX](https://getsharex.com/) | `image info FILE` and `metadata FILE` |
 | Scan QR code | Read a QR code in an image | [ShareX](https://getsharex.com/) | `codes read FILE` |
 | Recognize text | OCR text in an image | [OCR](https://getsharex.com/docs/ocr) | `text FILE --accurate` |
-| Before-upload window | Review or change upload destination and options | [ShareX](https://getsharex.com/) | `window show uploaders`, `window press share`, then `window press send-share` after checking the selection and profile |
+| Before-upload window | Review or change upload destination and options | [ShareX](https://getsharex.com/) | Select a capture and set the default profile. Use `window show uploaders`, `window press share` to review the pair, and `window press send-share` to upload. |
 | Upload image | Upload the resulting image | [ShareX](https://getsharex.com/) | `share ID --uploader NAME` renders the capture before upload |
 | Delete locally | Remove the local capture file | [ShareX](https://getsharex.com/) | `history remove ID` moves the capture to trash. `restore ID` undoes it. |
 
@@ -62,7 +62,7 @@ Use examples and new output paths for file work. Ask before capturing the screen
 | Shorten URL | Send a URL to a shortener | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME --input-file FILE` with a URLShortener profile |
 | Watch folder | Import new files as they arrive | [ShareX](https://getsharex.com/) | `watch add DIR WORKFLOW`, `watch list`, `watch remove DIR` |
 | After-upload window | Choose what to do with upload results | [ShareX](https://getsharex.com/) | `window show uploaders` lists recent uploads. Choose an action by receipt with `share link ID show`, `share link ID copy`, `share link ID open --front` or `share link ID qr --out code.png`. |
-| Share URL | Open system sharing for a result | [ShareX](https://getsharex.com/) | `uploader test NAME --input-file FILE` with a URLSharingService profile. No macOS share sheet. |
+| Share URL | Send a URL to a sharing service | [ShareX](https://getsharex.com/) | `uploader test NAME --input-file FILE` with a URLSharingService profile. For a capture, `system share ID` lists macOS sharing services and `system share ID --front` opens the sheet from the menu bar. |
 | Copy URL | Copy returned upload link | [ShareX](https://getsharex.com/) | `share link ID copy` or a `clipboard.write` workflow step using `%url` |
 | Open URL | Open returned link in a browser | [ShareX](https://getsharex.com/) | `share link ID open --front` for HTTP upload links |
 | Show QR code | Display a QR code for the returned URL | [ShareX](https://getsharex.com/) | `share link ID qr --out code.png` then `pin open code.png` |
@@ -112,24 +112,24 @@ Use examples and new output paths for file work. Ask before capturing the screen
 | Mouse highlighter | Show pointer and click emphasis | [ShareX](https://getsharex.com/) | `highlight start --out preview.png` or `highlight start --front --seconds 60`, then `highlight status` or `highlight stop` |
 | Ruler | Measure screen pixels and rectangles | [Ruler](https://getsharex.com/docs/ruler) | `ruler X Y X2 Y2 --scale 2` for Retina points. Omit scale for pixels. |
 | Screen color picker | Sample and copy a screen pixel | [Screen color picker](https://getsharex.com/docs/screen-color-picker) | `color` at the pointer, `color X Y` or `color copy X Y`. Points outside the displays return not-found. The camera cutout and transparent pixels from ScreenCaptureKit return named refusals. |
-| Background remover | Remove image background | [ShareX](https://getsharex.com/) | `cutout FILE --out subject.png` uses Vision to keep foreground subjects |
+| Background remover | Remove image background | [ShareX](https://getsharex.com/) | `cutout FILE --out subject.png` uses Vision to keep foreground subjects. When Vision finds none, the command returns not-found and leaves the output path free. |
 | Icon converter | Convert image to icon formats | [ShareX](https://getsharex.com/) | `icon FILE --out app.icns` or `icon FILE --out app.ico` |
 | Image beautifier | Add presentation framing and polish | [ShareX](https://getsharex.com/) | `beautify FILE --out framed.png` adds a gradient, shadow and rounded corners |
 | Image combiner | Arrange multiple images in one image | [Image combiner](https://getsharex.com/docs/image-combiner) | `combine A B --direction horizontal --gap 8 --out strip.png`. Default stacking is vertical. |
-| Image comparer | Reveal or diff two images and report similarity | [Image comparer](https://getsharex.com/docs/image-comparer) | `compare LEFT RIGHT --out diff.png` marks changed pixels. Omit --out for counts and similarity alone. |
+| Image comparer | Reveal or diff two images and report similarity | [Image comparer](https://getsharex.com/docs/image-comparer) | `compare LEFT RIGHT --out diff.png` marks changed pixels. Omit --out for counts and similarity alone. The bounding canvas must fit within 64 megapixels. |
 | Image converter | Convert image formats | [ShareX](https://getsharex.com/) | `image convert FILE --out result.jpg` |
 | Image resizer | Resize image files | [ShareX](https://getsharex.com/) | `resize FILES --max 600 --folder NEW_DIR` shrinks a batch proportionally. Use `effects apply` with resize for explicit dimensions. |
-| Image splitter | Split an image into tiles | [ShareX](https://getsharex.com/) | `split FILE --columns 3 --rows 2 --folder NEW_DIR` |
+| Image splitter | Split an image into tiles | [ShareX](https://getsharex.com/) | `split FILE --columns 3 --rows 2 --folder NEW_DIR` keeps every pixel, including odd edge sizes. |
 | Image thumbnailer | Create thumbnail files | [ShareX](https://getsharex.com/) | `image thumb FILE --max 400 --out thumb.jpg` |
 | Image viewer | View an image file | [ShareX](https://getsharex.com/) | `pin open FILE` or `open FILE --front` |
 | Image watermark | Place a text or image watermark | [ShareX](https://getsharex.com/) | `effects apply FILE --effects JSON --out result.png` with watermark-text or watermark-image |
 | Animated GIF maker and trimmer | Make or trim an animated GIF | [ShareX](https://getsharex.com/) | `video trim FILE --from 1 --to 4 --out clip.mp4` then `video gif clip.mp4 --out clip.gif` for video sources |
 | Video converter and trimmer | Convert video or trim its timeline | [ShareX](https://getsharex.com/) | `video trim FILE --out export.mp4` converts supported video to MP4. Set --from and --to to trim. |
-| Video player and thumbnailer | Play a video or extract a thumbnail | [ShareX](https://getsharex.com/) | `open FILE --front` for playback, `video frame FILE --out frame.png` or `video sheet FILE --out sheet.png` for thumbnails |
+| Video player and thumbnailer | Play a video or extract a thumbnail | [ShareX](https://getsharex.com/) | `video frame FILE --out frame.png` or `video sheet FILE --out sheet.png` for thumbnails. Open the movie in a Mac video player for playback. |
 | Hash checker | Calculate or compare file hashes | [Hash checker](https://getsharex.com/docs/hash-checker) | `hash FILE` and `hash FILE --check SHA256` |
-| Index folder | Build an index of files in a folder | [ShareX](https://getsharex.com/) | `index DIR --recursive` returns relative names and byte counts, skipping hidden names and links |
+| Index folder | Build an index of files in a folder | [ShareX](https://getsharex.com/) | `index DIR --recursive` returns relative names and byte counts. It skips hidden entries and links, and refuses protected roots and paths through links. |
 | Metadata | Inspect file metadata | [ShareX](https://getsharex.com/) | `metadata FILE` for dates, size and image properties. `image convert FILE --out clean.png` writes fresh pixels. |
-| Remote storage browser | Browse remote storage | [ShareX](https://getsharex.com/) | `share browse NAME` or `share browse NAME SUBFOLDER` lists SFTP and folder profiles. S3 and WebDAV have `share history` receipts only. |
+| Remote storage browser | Browse remote storage | [ShareX](https://getsharex.com/) | `share browse NAME` or `share browse NAME SUBFOLDER` lists names at SFTP and folder destinations without changing their contents. Use `share history` to see S3 and WebDAV receipts. |
 | Borderless window | Remove window borders for presentation | [ShareX](https://getsharex.com/) | `pin open FILE --click-through`, `pin set ID --x X --y Y --zoom 1` and `pin close ID` control Shatter’s own borderless pictures. Windows-only style flags cannot restyle another Mac app. |
 | Clipboard viewer | Inspect clipboard contents | [ShareX](https://getsharex.com/) | `clipboard view` lists formats. `clipboard read` returns text or picture information. Add --out FILE to save pixels. |
 | Inspect window | Inspect a window and its controls | [ShareX](https://getsharex.com/) | `windows`, `inspect ID` and `window tree` for Shatter controls. Reading other apps’ controls requires Accessibility and is excluded. |
@@ -167,14 +167,14 @@ ShareX's command-line page says any hotkey action can be invoked, but points to 
 | Editor finish shortcuts | Continue, cancel, copy, save, save as, pin, print and upload | [Image editor](https://getsharex.com/docs/image-editor) | `window key cmd+e` opens export, `window key escape` clears selection. Use `export ID --out FILE`, `pin open ID`, `print FILE --yes` and `share ID` for other finish actions. |
 | Region interaction | Select, move, resize, snap, confirm or cancel a region | [Region capture](https://getsharex.com/docs/region-capture) | `overlay open FILE`, `overlay drag X Y X2 Y2`, `overlay key return` and `overlay close` |
 | Pin interaction | Move, close, reset, minimize, scale, fade and copy a pinned image | [Changelog](https://getsharex.com/changelog) | `pin set ID --x X --y Y --zoom 1 --opacity 1 --click-through`, `pin set ID --hidden`, `pin shot ID --out FILE` and `pin close ID` |
-| Command-line workflow | Run workflows, upload files, open tools, import uploader/effect files and auto-close | [Command line](https://getsharex.com/docs/command-line-arguments) | `workflow run NAME FILE`, `-workflow NAME` and `FILE -task NAME`. Commands exit after the reply. Import SXCU with `uploader import FILE` and effect JSON with `effects preset save NAME --effects FILE`. |
+| Command-line workflow | Run workflows, upload files, open tools, import uploader/effect files and auto-close | [Command line](https://getsharex.com/docs/command-line-arguments) | `workflow run NAME FILE` and `FILE -task NAME` take a file. Use `-workflow NAME` with a configured capture source. Commands exit after the reply. Import SXCU with `uploader import FILE` and effect JSON with `effects preset save NAME --effects FILE`. |
 | CLI launch flags | Multiple instances, portable mode, silent tray start, sandbox settings and autoclose | [Command line](https://getsharex.com/docs/command-line-arguments) | `up`, `status` and `down` use a launchd resident. Windows-only portable and tray executable flags have no Mac process equivalent. |
 | Setup CLI switches | Silent install, very silent install, skip launch and update mode | [Command line](https://getsharex.com/docs/command-line-arguments) | Windows only. ShareX installer switches target a Windows setup executable. Shatter uses `tools/install`. |
 | Registry policy values | Disable update checks, uploads or logs, and set the personal path | [Command line](https://getsharex.com/docs/command-line-arguments) | Windows only. macOS has no Windows registry. Use `settings list` and `settings apply JSON` for Shatter settings. |
 
 ## Limits by priority
 
-1. **Uploads.** Folder upload handles up to 100 visible files in one directory. Download and upload accepts a direct link up to 32 MiB. Recent receipts support follow-up actions. Shatter does not offer a macOS share sheet or evaluate arbitrary JSONPath scripts.
+1. **Uploads.** Folder upload handles up to 100 visible files in one directory. Download and upload accepts a direct link up to 32 MiB. Recent receipts support follow-up actions. Use `system share ID` for macOS sharing options. The template reader supports JSON paths with keys and indices.
 2. **Tools.** Browse SFTP and folder destinations directly. For S3 and WebDAV, only Shatter receipts are listed. Clone copies one rectangle. Borderless windows belong to Shatter. Inspecting controls in other apps would require Accessibility access.
 3. **Capture automation.** Use the named shortcuts in `keys list`, timed captures and workflow hotkeys. The ShareX command-line guide points to a source enum for the full hotkey list. This inventory covers only public documentation.
 4. **File actions.** The Mac uses Finder, the default app and the default printer. The command accepts the workflow and task forms above. Windows installer and registry switches have no Mac equivalent.

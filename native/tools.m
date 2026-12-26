@@ -335,18 +335,20 @@ static NSPanel *OverlayPanel(NSRect frame) {
 
 static void Dismiss(NSPanel *panel) {
   if (!panel) return;
-  [panel orderOut:nil];
   if (panel == haloPanel) {
     [haloTick invalidate];
     haloTick = nil;
     haloPanel = nil;
   }
   if (panel == patternPanel) patternPanel = nil;
+  [panel close];
 }
 
 static void Expire(NSPanel *panel, NSInteger seconds) {
+  __weak NSPanel *scheduled = panel;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    if (panel == patternPanel || panel == haloPanel) Dismiss(panel);
+    NSPanel *current = scheduled;
+    if (current && (current == patternPanel || current == haloPanel)) Dismiss(current);
   });
 }
 

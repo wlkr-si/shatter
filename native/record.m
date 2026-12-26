@@ -1652,6 +1652,11 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   NSMutableOrderedSet<NSString *> *_apps;
   CGRect _bounds;
   CGRect _displayFrame;
+  size_t _displayPixelsWide;
+  size_t _displayPixelsHigh;
+  CGWindowID _controlWindow;
+  NSSet<NSNumber *> *_iconIDs;
+  BOOL _updatingIcons;
   SCStreamConfiguration *_config;
   CGPoint _highlightPoint;
   BOOL _held;
@@ -1677,6 +1682,73 @@ static ShatterRecording *current;
 @implementation ShatterRecording
 - (void)dealloc {
   if (_latest) CVPixelBufferRelease(_latest);
+}
+
+- (SCContentFilter *)filterForDisplay:(SCDisplay *)screen content:(SCShareableContent *)content icons:(NSArray<SCWindow *> *)icons {
+  NSMutableArray *exclude = [NSMutableArray array];
+  BOOL includesResident = NO;
+  for (SCRunningApplication *app in content.applications) {
+    if (app.processID == getpid()) includesResident = YES;
+    if (app.processID == getpid() || [app.bundleIdentifier isEqual:@"si.wlkr.shatter"] ||
+        [app.bundleIdentifier hasPrefix:@"si.wlkr.shatter."]) [exclude addObject:app];
+  }
+  if (!includesResident && _controlWindow) {
+    for (SCWindow *window in content.windows) {
+      if (window.windowID != _controlWindow || window.owningApplication.processID != getpid()) continue;
+      _canShow = YES;
+      return [[SCContentFilter alloc] initWithDisplay:screen excludingWindows:[icons arrayByAddingObject:window]];
+    }
+  }
+  if (_starting) _canShow = includesResident;
+  else if (!includesResident && _controlWindow && _canShow) return nil;
+  return [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:exclude exceptingWindows:icons];
+}
+
+- (void)refreshDesktopIcons {
+  if (!_iconIDs || _updatingIcons) return;
+  NSMutableSet *pids = [NSMutableSet set];
+  for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.finder"]) {
+    [pids addObject:@(app.processIdentifier)];
+  }
+  NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
+  if (!windows) return;
+  NSInteger level = CGWindowLevelForKey(kCGDesktopIconWindowLevelKey);
+  NSMutableSet *ids = [NSMutableSet set];
+  for (NSDictionary *window in windows) {
+    if ([window[(id)kCGWindowLayer] integerValue] != level || ![pids containsObject:window[(id)kCGWindowOwnerPID]]) continue;
+    NSNumber *number = window[(id)kCGWindowNumber];
+    if (number) [ids addObject:number];
+  }
+  if ([_iconIDs isEqualToSet:ids]) return;
+  _updatingIcons = YES;
+  __weak ShatterRecording *recording = self;
+  [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
+      completionHandler:^(SCShareableContent *content, NSError *failure) {
+    dispatch_async(recorderQueue, ^{
+      ShatterRecording *take = recording;
+      if (!take || current != take || take->_finishing) return;
+      take->_updatingIcons = NO;
+      NSArray *icons = ShatterDesktopIcons(content, YES);
+      NSSet *found = [NSSet setWithArray:[icons valueForKey:@"windowID"]];
+      if (![found isEqualToSet:ids]) return;
+      for (SCDisplay *screen in content.displays) {
+        if (screen.displayID != [take.location[@"display"] unsignedIntValue]) continue;
+        SCStream *stream = take.stream;
+        SCContentFilter *filter = [take filterForDisplay:screen content:content icons:icons];
+        if (!filter) return;
+        take->_updatingIcons = YES;
+        [stream updateContentFilter:filter completionHandler:^(NSError *problem) {
+          dispatch_async(recorderQueue, ^{
+            ShatterRecording *active = recording;
+            if (!active || current != active || active.stream != stream) return;
+            active->_updatingIcons = NO;
+            if (!problem) active->_iconIDs = found;
+          });
+        }];
+        break;
+      }
+    });
+  }];
 }
 
 - (SCStreamConfiguration *)configure:(ShatterError)error {
@@ -1726,28 +1798,20 @@ static ShatterRecording *current;
     BOOL area = _options[@"w"] != nil;
     CGRect region = ShatterRect(_options);
     if (!display && !area) display = CGMainDisplayID();
-    NSMutableArray *exclude = [NSMutableArray array];
-    for (SCRunningApplication *app in content.applications) {
-      if (app.processID == getpid()) _canShow = YES;
-      if (app.processID == getpid() || [app.bundleIdentifier isEqual:@"si.wlkr.shatter"] ||
-          [app.bundleIdentifier hasPrefix:@"si.wlkr.shatter."]) [exclude addObject:app];
-    }
-    NSArray *icons = ShatterDesktopIcons(content, [_options[@"hide_desktop_icons"] boolValue]);
-    SCWindow *control = nil;
-    for (SCWindow *item in content.windows) {
-      if (panel && item.windowID == panel) control = item;
-    }
-    if (!_canShow && panel && !control && !ShatterMain(^{ [recordPanel orderOut:nil]; }))
-      return ShatterFail(error, @"failed", @"Could not hide the recording controls.");
+    BOOL hide = [_options[@"hide_desktop_icons"] boolValue];
+    NSArray *icons = ShatterDesktopIcons(content, hide);
+    if (hide) _iconIDs = [NSSet setWithArray:[icons valueForKey:@"windowID"]];
+    _controlWindow = panel;
     for (SCDisplay *screen in content.displays) {
       if (display && screen.displayID != display) continue;
       if (area && !CGRectContainsRect(screen.frame, region)) continue;
       display = screen.displayID;
-      if (control && !_canShow) {
-        filter = [[SCContentFilter alloc] initWithDisplay:screen excludingWindows:[icons arrayByAddingObject:control]];
-        _canShow = YES;
-      } else filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:exclude exceptingWindows:icons];
+      filter = [self filterForDisplay:screen content:content icons:icons];
+      if (!_canShow && panel && !ShatterMain(^{ [recordPanel orderOut:nil]; }))
+        return ShatterFail(error, @"failed", @"Could not hide the recording controls.");
       _displayFrame = screen.frame;
+      _displayPixelsWide = CGDisplayPixelsWide(display);
+      _displayPixelsHigh = CGDisplayPixelsHigh(display);
       frame = area ? region : screen.frame;
       if (area) config.sourceRect = CGRectOffset(region, -screen.frame.origin.x, -screen.frame.origin.y);
       break;
@@ -2112,6 +2176,7 @@ static ShatterRecording *current;
       [self end:ScreenPermission()];
       return;
     }
+    [self refreshDesktopIcons];
     if (_writer.microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
       [self end:MicrophonePermission()];
       return;

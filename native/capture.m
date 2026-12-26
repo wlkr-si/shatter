@@ -186,7 +186,7 @@ static void RegisterInventory(void) {
         [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil usingBlock:^(NSNotification *event) {
           ShatterCallback(^{
             NSRunningApplication *app = event.userInfo[NSWorkspaceApplicationKey];
-            if (ShatterBundle(app.bundleIdentifier)) {
+            if (ShatterBundle(app.bundleIdentifier) || [app.bundleIdentifier isEqual:@"com.apple.finder"]) {
               @synchronized (SCShareableContent.class) { snapshot = nil; loading = nil; }
               Warm();
             }
@@ -422,8 +422,9 @@ static BOOL WindowExists(CGWindowID number, pid_t pid) {
 NSArray<SCWindow *> *ShatterDesktopIcons(SCShareableContent *content, BOOL hide) {
   if (!hide) return @[];
   NSMutableArray *icons = [NSMutableArray array];
+  NSInteger level = CGWindowLevelForKey(kCGDesktopIconWindowLevelKey);
   for (SCWindow *window in content.windows) {
-    if (window.windowLayer < 0 && [window.owningApplication.bundleIdentifier isEqual:@"com.apple.finder"]) [icons addObject:window];
+    if (window.windowLayer == level && [window.owningApplication.bundleIdentifier isEqual:@"com.apple.finder"]) [icons addObject:window];
   }
   return icons;
 }

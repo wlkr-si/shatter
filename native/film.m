@@ -1,0 +1,429 @@
+#import "image.h"
+#import <AVFoundation/AVFoundation.h>
+
+extern AVURLAsset *ShatterReadMovie(NSDictionary *input, NSError **error);
+extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha);
+
+static CMTime Stamp(double seconds) { return CMTimeMakeWithSeconds(seconds, 60000); }
+
+static AVAssetReaderTrackOutput *Frames(AVAssetReader *reader, AVAssetTrack *track, OSType type, NSError **error) {
+  NSDictionary *format = @{(id)kCVPixelBufferPixelFormatTypeKey:@(type), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
+  AVAssetReaderTrackOutput *frames = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:format];
+  frames.alwaysCopiesSampleData = NO;
+  if (![reader canAddOutput:frames]) return ShatterFail(error, @"refused", @"Cannot decode this video.");
+  [reader addOutput:frames];
+  if (![reader startReading]) { *error = reader.error; return nil; }
+  return frames;
+}
+
+static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSError **error) {
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
+  if (!reader) return nil;
+  AVAssetReaderTrackOutput *frames = Frames(reader, video, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, error);
+  if (!frames) return nil;
+  NSMutableArray *ranges = [NSMutableArray array];
+  double start = 0, next = 0;
+  uint8_t previous[72][128] = {};
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:60];
+  while (reader.status == AVAssetReaderStatusReading) @autoreleasepool {
+    if (until.timeIntervalSinceNow < 0) {
+      [reader cancelReading];
+      return ShatterFail(error, @"timeout", @"Try a shorter clip to find still parts.");
+    }
+    CMSampleBufferRef sample = [frames copyNextSampleBuffer];
+    if (!sample) break;
+    double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+    if (t >= next) {
+      CVPixelBufferRef pixel = CMSampleBufferGetImageBuffer(sample);
+      if (!pixel || CVPixelBufferLockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly)) {
+        CFRelease(sample);
+        return ShatterFail(error, @"failed", @"Cannot read this frame.");
+      }
+      size_t w = CVPixelBufferGetWidthOfPlane(pixel, 0), h = CVPixelBufferGetHeightOfPlane(pixel, 0);
+      size_t stride = CVPixelBufferGetBytesPerRowOfPlane(pixel, 0);
+      const uint8_t *luma = CVPixelBufferGetBaseAddressOfPlane(pixel, 0);
+      int changes = 0;
+      for (int y = 0; y < 72; y++) for (int x = 0; x < 128; x++) {
+        uint8_t v = luma[((2*y+1)*h/144)*stride + (2*x+1)*w/256];
+        if (abs((int)v - previous[y][x]) > 8) changes++;
+        previous[y][x] = v;
+      }
+      CVPixelBufferUnlockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
+      if (changes > 3) {
+        if (t - start >= 1.5) [ranges addObject:@[@(start + .25), @(t - .25)]];
+        start = t;
+      }
+      next = t + .24;
+    }
+    CFRelease(sample);
+  }
+  if (reader.status != AVAssetReaderStatusCompleted) { *error = reader.error; return nil; }
+  double end = CMTimeGetSeconds(movie.duration);
+  if (end - start >= 1.5) [ranges addObject:@[@(start + .25), @(end - .25)]];
+  return @{@"ranges":ranges};
+}
+
+static CIImage *Shift(CIImage *image, CGFloat x, CGFloat y) {
+  return [image imageByApplyingTransform:CGAffineTransformMakeTranslation(x, y)];
+}
+
+static CIImage *Surface(CGContextRef context) {
+  CGImageRef image = CGBitmapContextCreateImage(context);
+  CIImage *result = image ? [CIImage imageWithCGImage:image] : nil;
+  if (image) CGImageRelease(image);
+  CGContextRelease(context);
+  return result;
+}
+
+static CGContextRef Canvas(CGSize size) {
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef c = CGBitmapContextCreate(NULL, size.width, size.height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(space);
+  return c;
+}
+
+static CIImage *Overlay(CGSize size, NSArray *marks) {
+  CGContextRef empty = Canvas(CGSizeMake(1,1));
+  if (!empty) return nil;
+  CGImageRef source = CGBitmapContextCreateImage(empty);
+  CGContextRelease(empty);
+  if (!source) return nil;
+  CGImageRef image = ShatterMarkedImage(source, size.width, size.height, marks, NO);
+  CGImageRelease(source);
+  if (!image) return nil;
+  CIImage *layer = [CIImage imageWithCGImage:image];
+  CGImageRelease(image);
+  return layer;
+}
+
+static CIColor *Color(NSString *hex) {
+  unsigned int v = 0;
+  if (hex.length >= 7) [[NSScanner scannerWithString:[hex substringWithRange:NSMakeRange(1,6)]] scanHexInt:&v];
+  return [CIColor colorWithRed:(v>>16)/255. green:((v>>8)&255)/255. blue:(v&255)/255. alpha:1];
+}
+
+@interface ShatterFilm : NSObject
+@property CIContext *context;
+@property CGRect crop;
+@property CGRect canvas;
+@property CGRect inset;
+@property CGSize source;
+@property CGAffineTransform orientation;
+@property NSArray *marks;
+@property NSArray *events;
+@property CIImage *background;
+@property CIImage *mask;
+@property CIImage *cursor;
+@property BOOL smooth;
+@property NSArray *visible;
+@property CIImage *labels;
+@end
+
+@implementation ShatterFilm
+- (BOOL)prepare:(NSDictionary *)plan track:(AVAssetTrack *)track error:(NSError **)error {
+  _context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO, kCIContextWorkingColorSpace:NSNull.null}];
+  _marks = plan[@"marks"];
+  _events = plan[@"events"];
+  CGSize natural = track.naturalSize;
+  CGAffineTransform flip = CGAffineTransformMake(1,0,0,-1,0,natural.height);
+  CGRect bounds = CGRectApplyAffineTransform((CGRect){CGPointZero,natural}, track.preferredTransform);
+  _source = bounds.size;
+  _orientation = CGAffineTransformConcat(CGAffineTransformConcat(flip, track.preferredTransform),
+      CGAffineTransformMake(1,0,0,-1,-bounds.origin.x,CGRectGetMaxY(bounds)));
+  _crop = (CGRect){CGPointZero,_source};
+  NSDictionary *back = nil;
+  for (NSDictionary *m in _marks) {
+    if ([m[@"kind"] isEqual:@"crop"]) {
+      _crop = ShatterRect(m);
+      _crop.origin.y = _source.height - CGRectGetMaxY(_crop);
+    }
+    if ([m[@"kind"] isEqual:@"backdrop"]) back = m;
+    if ([m[@"kind"] isEqual:@"pointer"]) {
+      _smooth = [m[@"smooth"] ?: @YES boolValue];
+      CGFloat size = [m[@"size"] ?: @36 doubleValue];
+      _cursor = Overlay(CGSizeMake(ceil(size)+32,ceil(size)+32), @[@{@"kind":@"cursor",@"size":@(size),@"x":@16,@"y":@16}]);
+      if (!_cursor) return NO;
+    }
+  }
+  CGFloat pad = back ? round([back[@"pad"] ?: @64 doubleValue]) : 0;
+  CGFloat w = _crop.size.width + 2*pad, h = _crop.size.height + 2*pad;
+  CGFloat scale = MIN(1, MIN([plan[@"width"] doubleValue]/w, 4096./h));
+  _canvas = CGRectMake(0, 0, 2*floor(w*scale/2), 2*floor(h*scale/2));
+  if (_canvas.size.width < 2 || _canvas.size.height < 2 || _canvas.size.width*_canvas.size.height > 9437184) {
+    ShatterFail(error, @"refused", @"Choose a different crop or a smaller output width.");
+    return NO;
+  }
+  _inset = CGRectInset(_canvas, round(pad*scale), round(pad*scale));
+  if (_inset.size.width < 1 || _inset.size.height < 1) return NO;
+  if (!back) return YES;
+  CGContextRef c = Canvas(_canvas.size);
+  if (!c) return NO;
+  NSArray *colors = back[@"colors"] ?: @[@"#1E1E2E", @"#45475A"];
+  if ([back[@"style"] isEqual:@"gradient"] && colors.count > 1) {
+    NSMutableArray *ramp = [NSMutableArray array];
+    for (NSString *s in colors) [ramp addObject:CFBridgingRelease(CGColorCreateCopyWithAlpha([NSColor colorWithCIColor:Color(s)].CGColor,1))];
+    CGGradientRef gradient = CGGradientCreateWithColors(CGBitmapContextGetColorSpace(c), (__bridge CFArrayRef)ramp, NULL);
+    CGContextDrawLinearGradient(c, gradient, CGPointMake(0,_canvas.size.height), CGPointMake(_canvas.size.width,0),0);
+    CGGradientRelease(gradient);
+  } else {
+    CIColor *ink = Color(back[@"color"] ?: colors.firstObject);
+    CGContextSetRGBFillColor(c,ink.red,ink.green,ink.blue,1);
+    CGContextFillRect(c,_canvas);
+  }
+  CGFloat radius = MIN([back[@"radius"] ?: @12 doubleValue]*scale, MIN(_inset.size.width,_inset.size.height)/2);
+  CGPathRef path = CGPathCreateWithRoundedRect(_inset,radius,radius,NULL);
+  CGFloat shadow = [back[@"shadow"] ?: @0.4 doubleValue];
+  CGColorRef shade = CGColorCreateGenericGray(0,shadow);
+  CGContextSetShadowWithColor(c, CGSizeMake(0,-pad*scale*.12),pad*scale*.46,shade);
+  CGColorRelease(shade);
+  CGContextSetRGBFillColor(c,0,0,0,1);
+  CGContextAddPath(c,path);
+  CGContextFillPath(c);
+  _background = Surface(c);
+  c = Canvas(_canvas.size);
+  if (c) {
+    CGContextSetRGBFillColor(c,1,1,1,1);
+    CGContextAddPath(c,path);
+    CGContextFillPath(c);
+    _mask = Surface(c);
+  }
+  CGPathRelease(path);
+  return _mask && _background;
+}
+
+- (CIImage *)pointer:(double)t over:(CIImage *)image {
+  double ms = t*1000;
+  NSUInteger lo = 0, hi = _events.count;
+  while (lo < hi) {
+    NSUInteger mid = (lo+hi)/2;
+    if ([_events[mid][0] doubleValue] <= ms) lo = mid+1; else hi = mid;
+  }
+  if (!lo) return image;
+  NSArray *a = _events[lo-1];
+  CGFloat x = [a[1] doubleValue], y = [a[2] doubleValue];
+  if (x < 0) return image;
+  if (_smooth && lo < _events.count) {
+    NSArray *b = _events[lo];
+    double begin = MAX([a[0] doubleValue], [b[0] doubleValue]-120);
+    if ([b[1] doubleValue] >= 0 && ms > begin) {
+      double progress = (ms-begin)/([b[0] doubleValue]-begin);
+      x += ([b[1] doubleValue]-x)*progress;
+      y += ([b[2] doubleValue]-y)*progress;
+    }
+  }
+  return [Shift(_cursor, x-16, _source.height-y-_cursor.extent.size.height+16) imageByCompositingOverImage:image];
+}
+
+- (CIImage *)frame:(CVPixelBufferRef)pixel time:(double)t {
+  CIImage *image = [[CIImage imageWithCVPixelBuffer:pixel] imageByApplyingTransform:_orientation];
+  CGRect view = _crop;
+  NSMutableArray *labels = [NSMutableArray array];
+  for (NSDictionary *m in _marks) {
+    if (t < [m[@"from"] doubleValue] || (m[@"to"] && t >= [m[@"to"] doubleValue])) continue;
+    NSString *kind = m[@"kind"];
+    if ([kind isEqual:@"redact"] || [kind isEqual:@"pixelate"]) {
+      CGRect box = CGRectIntegral(ShatterRect(m));
+      box.origin.y = _source.height - CGRectGetMaxY(box);
+      CIImage *cover;
+      if ([kind isEqual:@"redact"]) cover = [CIImage imageWithColor:Color(m[@"color"])];
+      else {
+        CGFloat block = MAX(8, [m[@"size"] ?: @(ceil(box.size.height/3)) doubleValue]);
+        CIImage *part = [[image imageByCroppingToRect:box] imageByClampingToExtent];
+        cover = [part imageByApplyingFilter:@"CIPixellate" withInputParameters:@{kCIInputScaleKey:@(block),
+            kCIInputCenterKey:[CIVector vectorWithX:box.origin.x+block/2 Y:box.origin.y+block/2]}];
+      }
+      image = [[cover imageByCroppingToRect:box] imageByCompositingOverImage:image];
+    } else if ([kind isEqual:@"zoom"]) {
+      double fade = MIN(t-[m[@"from"] doubleValue],[m[@"to"] doubleValue]-t);
+      double f = MIN(1,fade/.32);
+      double scale = 1+([m[@"zoom"] doubleValue]-1)*f*f*(3-2*f);
+      CGFloat dx = _crop.size.width - _crop.size.width/scale, dy = _crop.size.height - _crop.size.height/scale;
+      view = CGRectMake(_crop.origin.x + dx*MIN(1,MAX(0,([m[@"x"] doubleValue]-_crop.origin.x)/_crop.size.width)),
+                        _crop.origin.y + dy*MIN(1,MAX(0,(_source.height-[m[@"y"] doubleValue]-_crop.origin.y)/_crop.size.height)),
+                        _crop.size.width-dx,_crop.size.height-dy);
+    } else if ([kind isEqual:@"text"] || [kind isEqual:@"arrow"]) [labels addObject:m];
+  }
+  if (_cursor) image = [self pointer:t over:image];
+  if (![_visible isEqual:labels]) {
+    _visible = labels;
+    _labels = labels.count ? Overlay(_source, labels) : nil;
+    if (labels.count && !_labels) return nil;
+  }
+  if (_labels) image = [_labels imageByCompositingOverImage:image];
+  CGFloat sx = _inset.size.width/view.size.width, sy = _inset.size.height/view.size.height;
+  image = [[[image imageByCroppingToRect:_crop] imageByClampingToExtent] imageByApplyingTransform:
+      CGAffineTransformMake(sx,0,0,sy,_inset.origin.x-view.origin.x*sx,_inset.origin.y-view.origin.y*sy)];
+  if (_mask) image = [image imageByApplyingFilter:@"CIBlendWithAlphaMask" withInputParameters:@{kCIInputMaskImageKey:_mask,kCIInputBackgroundImageKey:_background}];
+  return [image imageByCroppingToRect:_canvas];
+}
+@end
+
+static NSArray *Tracks(AVAsset *movie, AVMediaType type) {
+  NSMutableArray *tracks = [NSMutableArray array];
+  for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:type]) [tracks addObject:track];
+  return tracks;
+}
+
+static AVAssetReaderAudioMixOutput *Audio(AVAsset *movie, NSArray *spans, float volume, AVAssetReader **reader, NSError **error) {
+  AVMutableComposition *composition = [AVMutableComposition composition];
+  NSMutableArray *inputs = [NSMutableArray array];
+  for (AVAssetTrack *track in Tracks(movie,AVMediaTypeAudio)) {
+    AVMutableCompositionTrack *dest = [composition addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
+    for (NSDictionary *span in spans) {
+      CMTimeRange range = CMTimeRangeFromTimeToTime(Stamp([span[@"from"] doubleValue]),Stamp([span[@"to"] doubleValue]));
+      CMTimeRange overlap = CMTimeRangeGetIntersection(range,track.timeRange);
+      if (!CMTIMERANGE_IS_VALID(overlap) || CMTIMERANGE_IS_EMPTY(overlap)) continue;
+      double rate = [span[@"rate"] doubleValue];
+      CMTime at = CMTimeAdd(Stamp([span[@"at"] doubleValue]),CMTimeMultiplyByFloat64(CMTimeSubtract(overlap.start,range.start),1/rate));
+      if (![dest insertTimeRange:overlap ofTrack:track atTime:at error:error]) return nil;
+      if (rate != 1) [dest scaleTimeRange:CMTimeRangeMake(at,overlap.duration) toDuration:CMTimeMultiplyByFloat64(overlap.duration,1/rate)];
+    }
+    if (dest.segments.count == 0) { [composition removeTrack:dest]; continue; }
+    AVMutableAudioMixInputParameters *level = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:dest];
+    [level setVolume:volume atTime:kCMTimeZero];
+    [inputs addObject:level];
+  }
+  if (!inputs.count) return nil;
+  AVMutableAudioMix *mix = [AVMutableAudioMix audioMix];
+  mix.inputParameters = inputs;
+  *reader = [AVAssetReader assetReaderWithAsset:composition error:error];
+  if (!*reader) return nil;
+  NSDictionary *pcm = @{AVFormatIDKey:@(kAudioFormatLinearPCM),AVSampleRateKey:@48000,AVNumberOfChannelsKey:@2,
+      AVLinearPCMBitDepthKey:@16,AVLinearPCMIsFloatKey:@NO,AVLinearPCMIsNonInterleaved:@NO};
+  AVAssetReaderAudioMixOutput *audio = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:composition.tracks audioSettings:pcm];
+  audio.audioMix = mix;
+  audio.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmVarispeed;
+  if (![*reader canAddOutput:audio]) return ShatterFail(error, @"refused", @"Cannot mix this audio. Choose no sound.");
+  [*reader addOutput:audio];
+  if (![*reader startReading]) { *error = (*reader).error; return nil; }
+  return audio;
+}
+
+static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, NSError **error) {
+  ShatterFilm *film = [ShatterFilm new];
+  if (![film prepare:plan track:track error:error]) return nil;
+  NSArray *spans = plan[@"spans"];
+  double duration = [plan[@"duration"] doubleValue];
+  if (!spans.count || duration <= 0 || !ShatterPath(plan[@"out"])) return ShatterFail(error, @"usage", @"Choose a time range and output.");
+  NSURL *out = [NSURL fileURLWithPath:plan[@"out"]];
+  AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:error];
+  if (!writer) return nil;
+  CGSize size = film.canvas.size;
+  int fps = MIN(120,MAX(1,lround(track.nominalFrameRate)));
+  NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
+      AVVideoMaxKeyFrameIntervalKey:@(fps*2)} mutableCopy];
+  if ([plan[@"bitrate"] doubleValue] > 0) compression[AVVideoAverageBitRateKey] = plan[@"bitrate"];
+  NSDictionary *settings = @{AVVideoCodecKey:AVVideoCodecTypeH264,AVVideoWidthKey:@(size.width),AVVideoHeightKey:@(size.height),
+      AVVideoCompressionPropertiesKey:compression, AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
+      AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2}};
+  AVAssetWriterInput *video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
+  NSDictionary *attrs = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
+      (id)kCVPixelBufferWidthKey:@(size.width),(id)kCVPixelBufferHeightKey:@(size.height),(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
+  AVAssetWriterInputPixelBufferAdaptor *pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:video sourcePixelBufferAttributes:attrs];
+  if (![writer canAddInput:video]) return ShatterFail(error, @"refused", @"Choose a smaller output width.");
+  [writer addInput:video];
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
+  if (!reader) return nil;
+  reader.timeRange = CMTimeRangeFromTimeToTime(Stamp([spans.firstObject[@"from"] doubleValue]),Stamp([spans.lastObject[@"to"] doubleValue]));
+  AVAssetReaderTrackOutput *frames = Frames(reader,track,kCVPixelFormatType_32BGRA,error);
+  if (!frames) return nil;
+  AVAssetReader *audioReader = nil;
+  AVAssetReaderAudioMixOutput *sound = nil;
+  AVAssetWriterInput *audio = nil;
+  float volume = [plan[@"volume"] floatValue];
+  if (volume > 0 && Tracks(movie,AVMediaTypeAudio).count) {
+    sound = Audio(movie,spans,volume,&audioReader,error);
+    if (*error) return nil;
+    if (sound) {
+      audio = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:
+          @{AVFormatIDKey:@(kAudioFormatMPEG4AAC),AVSampleRateKey:@48000,AVNumberOfChannelsKey:@2,AVEncoderBitRateKey:@96000}];
+      if (![writer canAddInput:audio]) return ShatterFail(error, @"refused", @"Cannot encode audio. Choose no sound.");
+      [writer addInput:audio];
+    }
+  }
+  if (![writer startWriting]) { *error = writer.error; return nil; }
+  [writer startSessionAtSourceTime:kCMTimeZero];
+  BOOL ended = NO, silent = !sound;
+  NSUInteger index = 0, count = 0;
+  double last = -1;
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
+  @try {
+    while (!ended || !silent) @autoreleasepool {
+      if (until.timeIntervalSinceNow < 0) return ShatterFail(error, @"timeout", @"Try a shorter movie.");
+      if (writer.status != AVAssetWriterStatusWriting) { *error = writer.error; return nil; }
+      BOOL advanced = NO;
+      if (!silent && audio.readyForMoreMediaData) {
+        advanced = YES;
+        CMSampleBufferRef sample = [sound copyNextSampleBuffer];
+        if (sample) {
+          BOOL ok = [audio appendSampleBuffer:sample];
+          CFRelease(sample);
+          if (!ok) { *error = writer.error; return nil; }
+        } else {
+          if (audioReader.status != AVAssetReaderStatusCompleted) { *error = audioReader.error; return nil; }
+          [audio markAsFinished];
+          silent = YES;
+        }
+      }
+      if (!ended && video.readyForMoreMediaData) {
+        advanced = YES;
+        CMSampleBufferRef sample = [frames copyNextSampleBuffer];
+        if (!sample) {
+          if (reader.status != AVAssetReaderStatusCompleted) { *error = reader.error; return nil; }
+          [video markAsFinished];
+          ended = YES;
+          continue;
+        }
+        @try {
+          double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+          while (index < spans.count && t >= [spans[index][@"to"] doubleValue]) index++;
+          if (index == spans.count || t < [spans[index][@"from"] doubleValue]) continue;
+          NSDictionary *span = spans[index];
+          double at = [span[@"at"] doubleValue] + (t-[span[@"from"] doubleValue])/[span[@"rate"] doubleValue];
+          if (at >= duration || at-last < .95/fps) continue;
+          CVPixelBufferRef pixel = NULL;
+          CIImage *image = [film frame:CMSampleBufferGetImageBuffer(sample) time:t];
+          if (!image || CVPixelBufferPoolCreatePixelBuffer(NULL,pixels.pixelBufferPool,&pixel) != kCVReturnSuccess)
+            return ShatterFail(error, @"failed", @"Cannot draw this frame. Try a smaller movie.");
+          BOOL ok;
+          @try {
+            [film.context render:image toCVPixelBuffer:pixel bounds:film.canvas colorSpace:NULL];
+            ok = [pixels appendPixelBuffer:pixel withPresentationTime:Stamp(count ? at : 0)];
+          } @finally { CVPixelBufferRelease(pixel); }
+          if (!ok) { *error = writer.error; return nil; }
+          last = at;
+          count++;
+        } @finally { CFRelease(sample); }
+      }
+      if (!advanced) [NSThread sleepForTimeInterval:.001];
+    }
+    if (!count) return ShatterFail(error, @"refused", @"Keep at least one frame.");
+    [writer endSessionAtSourceTime:Stamp(duration)];
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(finished); }];
+    if (dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC)))
+      return ShatterFail(error, @"timeout", @"The movie took too long to finish.");
+    if (writer.status != AVAssetWriterStatusCompleted) { *error = writer.error; return nil; }
+  } @finally {
+    if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
+    if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
+    if (audioReader.status == AVAssetReaderStatusReading) [audioReader cancelReading];
+  }
+  NSNumber *bytes = nil;
+  if (![out getResourceValue:&bytes forKey:NSURLFileSizeKey error:error]) return nil;
+  AVAsset *render = [AVURLAsset URLAssetWithURL:out options:nil];
+  return @{@"w":@(size.width),@"h":@(size.height),@"bytes":bytes,@"duration":@(CMTimeGetSeconds(render.duration)),
+           @"audio_tracks":@(Tracks(render,AVMediaTypeAudio).count),@"frames":@(count)};
+}
+
+void ShatterOpenFilm(void) {
+  for (NSString *op in @[@"film.still", @"film.render"]) {
+    ShatterRegister(op, ^NSDictionary *(NSDictionary *input, NSError **error) {
+      AVURLAsset *movie = ShatterReadMovie(input,error);
+      if (!movie) return nil;
+      AVAssetTrack *video = Tracks(movie,AVMediaTypeVideo).firstObject;
+      if (!video) return ShatterFail(error, @"refused", @"Choose a readable movie.");
+      return [op isEqual:@"film.still"] ? Still(movie,video,error) : Compose(movie,video,input,error);
+    });
+  }
+}

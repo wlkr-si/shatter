@@ -46,7 +46,7 @@ static NSURL *VideoURL(NSDictionary *input, NSString *key, NSError **error) {
   return url;
 }
 
-static AVURLAsset *Movie(NSDictionary *input, NSError **error) {
+AVURLAsset *ShatterReadMovie(NSDictionary *input, NSError **error) {
   NSURL *url = VideoURL(input, @"path", error);
   if (!url) return nil;
   AVURLAsset *movie = [AVURLAsset URLAssetWithURL:url options:@{
@@ -81,7 +81,7 @@ static NSDictionary *Info(AVURLAsset *movie) {
 }
 
 static NSDictionary *Written(NSURL *out, NSError **error) {
-  AVURLAsset *movie = Movie(@{@"path":out.path}, error);
+  AVURLAsset *movie = ShatterReadMovie(@{@"path":out.path}, error);
   if (!movie) return nil;
   NSMutableDictionary *result = [Info(movie) mutableCopy];
   result[@"changed"] = @YES;
@@ -91,7 +91,7 @@ static NSDictionary *Written(NSURL *out, NSError **error) {
 static CMTime Seconds(double value) { return CMTimeMakeWithSeconds(value, 60000); }
 
 static NSDictionary *Trim(NSDictionary *input, NSError **error) {
-  AVURLAsset *movie = Movie(input, error);
+  AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
@@ -167,7 +167,7 @@ static void Label(CGContextRef ctx, NSString *value, CGFloat x, CGFloat y, CGFlo
 }
 
 static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) {
-  AVURLAsset *movie = Movie(input, error);
+  AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
@@ -477,7 +477,7 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSU
 }
 
 static NSDictionary *GIF(NSDictionary *input, NSError **error) {
-  AVURLAsset *movie = Movie(input, error);
+  AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
@@ -993,7 +993,7 @@ static ShatterRecording *current;
       if (current != self) return;
       if (result && self->_events) {
         recordTrace = @{@"events":self->_events, @"truncated":@(self->_truncated),
-                        @"burned":@(self.stream != nil && [self.options[@"pointer"] ?: @YES boolValue])};
+                        @"burned":@((BOOL)(self.stream != nil && [self.options[@"pointer"] ?: @YES boolValue]))};
       }
       self.stream = nil;
       current = nil;
@@ -1278,7 +1278,7 @@ void ShatterOpenRecord(void) {
   OpenRecorder();
   ShatterRegister(@"video.gif", ^NSDictionary *(NSDictionary *input, NSError **error) { return GIF(input, error); });
   ShatterRegister(@"video.info", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    AVURLAsset *movie = Movie(input, error);
+    AVURLAsset *movie = ShatterReadMovie(input, error);
     return movie ? Info(movie) : nil;
   });
   ShatterRegister(@"video.frame", ^NSDictionary *(NSDictionary *input, NSError **error) { return Pictures(input, NO, error); });

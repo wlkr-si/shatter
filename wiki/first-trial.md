@@ -103,3 +103,27 @@ I used a private development home with no global shortcuts and drew both appeara
 Live checks remain for the first grant, refusal, revocation and return from System Settings, real shortcut registration and collisions, the corner preview, sharing through macOS, recording the screen and reopening the Library from the menu bar. No system dialog or live screen was used.
 
 A clean rebuild repeated the settings check with no simulated replies. I set Capture area to ⇧⌘8, tried the same keys for Capture screen and used Change shortcut to record ⇧⌘9 instead. `keys list` confirmed both and zero global registrations. Switching Theme from dark to light in the window changed the saved setting. I restored both shortcuts and System appearance. At 720 × 500 the empty Uploaders page fit, and pressing Add folder focused Name.
+
+## Independent twelve-job review
+
+I used the quick help, skill, catalog and replies before opening the implementation. Both runs used the checkout pictures, a private development library and a named pasteboard. Calls include the same wrong guesses and their corrections. Discovery, fixture setup and verification outside each job are excluded.
+
+| Job | Before | After | Result |
+| --- | ---: | ---: | --- |
+| Create and read a 256-pixel QR | 3 | 3 | I tried `code make`. The refusal now gives the full `codes make` command. The decoded text matched. |
+| Split into a 2 × 3 grid | 2 | 2 | I tried `split --out` after using single-picture output. The refusal now gives `--folder`. Six tiles were written. |
+| Make a sprite sheet and recover the pictures | 2 | 2 | The sheet and map paths from the first reply fed the next call. Two frames came back. |
+| Save a receipt in dated folders | 2 | 2 | Import provided the ID. Save returned the full path under the year and month. |
+| Inspect and read private clipboard text | 3 | 3 | The board listed a plain-text format and read back the supplied words. |
+| Convert a QR to a small palette PNG | 2 | 2 | The converted PNG decoded to the same URL. |
+| Correct one receipt line and copy it | 4 | 4 | The catalog and skill now say to count the JSON lines array from one. The correction returned the new token and the board returned the corrected text. |
+| Render a sound cue to a file | 1 | 1 | Wrote a WAV without playback. |
+| Picture the Tools submenu | 1 | 1 | The reply named the controls and supplied the PNG path. |
+| Rehearse recording setup and cancel | 3 | 3 | The generated setup stayed offscreen. Cancel returned idle. |
+| Render a border with PNG compression | 2 | 1 | I tried Convert's `--png-level` on Effects Preview and had to repeat without it. Preview now takes the same encoding flag. The PNG went from 22,490 to 6,783 bytes with identical pixels. |
+| Read and strip receipt metadata | 2 | 2 | Metadata found no title tag and strip wrote a fresh PNG. |
+| **Total** | **27** | **26** | One retry went away without depending on indexing. |
+
+Separate dry-run refusals suggested workflow approval, upload deletion, capture removal and uninstall before the fix. An unknown option also appeared verbatim in its error. The replay suppressed all of those, rejected an option from a neighboring subcommand, and kept useful corrections for `--otu`, `--men` and `--workflo`. Twenty-three paired successes kept their top-level JSON keys. The refusal shape and exit mapping match 89688d9.
+
+The offscreen Library rendered its empty file-only state and a single receipt in both themes. Settings changed from dark to light and the saved value read back as light. The System Settings request refused without explicit foreground permission and reported no change on a dry run. The live Library now checks access while visible. Grant, refusal, revocation and the installed window's response still need a live check.

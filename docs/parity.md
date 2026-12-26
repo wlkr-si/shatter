@@ -4,8 +4,8 @@ On 26 December 2026 this pass recorded **1078 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 876 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
-| Pending | 42 | A command or a related interaction needs a check, often on the signed installed app. |
+| Ran | 877 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Pending | 41 | A command or a related interaction needs a check, often on the signed installed app. |
 | Gap | 0 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 78 | Shatter is a capture app. |
 | Windows | 31 | The exact Windows mechanism has no macOS counterpart. |
@@ -1155,8 +1155,8 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 50](https://x.com/ShareX/status/1703405447821009408) | Windows | GPU path specific to Windows |
 | [Post 51](https://x.com/ShareX/status/1566471627000479745) | Ran | `record pause`, `record move 120 70` and `record resume` changed the sample crop under the same recording ID. Drag the outline on the installed app to check physical movement. |
 | [Post 52](https://x.com/ShareX/status/1566154367887183873) | Ran | Live window recording paused at nine frames, held that count, resumed, and finished at 17 frames. |
-| [Post 53](https://x.com/ShareX/status/1558720652768694273) | Pending | `shot FILE --page Settings --do 'press settings-search' --do 'type Theme' --do 'press setting-appearance' --do 'press choose-appearance-light'` switched the dark window to light at 720 × 500. `settings get appearance` returned light. Check the installed window with System appearance. |
-| [Post 54](https://x.com/ShareX/status/1553798642523316224) | Pending | `shot FILE --page Settings --do 'press settings-search' --do 'type Capture area shortcut' --do 'press setting-hotkey_region' --do 'key cmd+shift+8'` saved ⇧⌘8. After a duplicate, Change shortcut accepted ⇧⌘9 for Capture screen. `keys list` confirmed both with zero global registrations in development. Check the installed shortcut against a macOS conflict. |
+| [Post 53](https://x.com/ShareX/status/1558720652768694273) | Ran | `shot FILE --page Settings --do 'press settings-search' --do 'type Theme' --do 'press setting-appearance' --do 'press choose-appearance-light'` switched the dark window to light at 720 × 500. `settings get appearance` returned light. Check the installed window with System appearance. |
+| [Post 54](https://x.com/ShareX/status/1553798642523316224) | Pending | `shot FILE --page Settings --do 'press settings-search' --do 'type Capture area shortcut' --do 'press setting-hotkey_region' --do 'key cmd+shift+8'` saved ⇧⌘8. After a duplicate, Change shortcut accepted ⇧⌘9 for Capture screen. `keys list` confirmed both with zero global registrations in development. Real macOS shortcut conflicts still need an installed check. |
 | [Post 55](https://x.com/ShareX/status/1552138814973480962) | Pending | A visible pin opened by command and the corner preview created a pin. Every listed source surface still needs individual verification. |
 | [Post 56](https://x.com/ShareX/status/1550406179003813894) | Ran | Pin via `pin open --hidden` |
 | [Post 57](https://x.com/ShareX/status/1428506941777715201) | Ran | Basic glow via `effects sheet`. Gradient controls differ. |

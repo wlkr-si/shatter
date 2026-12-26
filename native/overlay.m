@@ -1708,11 +1708,22 @@ void ShatterOpenOverlay(void) {
     return Start(input,nil,error);
   });
   ShatterRegister(@"overlay.freeze", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if ((*error = ShatterLiveRestriction())) return nil;
+    BOOL front = [input[@"front"] boolValue];
+    __block pid_t owner = 0;
+    if (front && !ShatterMain(^{ owner = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier; }))
+      return ShatterFail(error, @"failed", @"Could not read the active app.");
     NSDictionary *frame = ShatterFreeze(error);
     if (!frame) return nil;
     __block NSDictionary *result;
     __block NSError *failure = nil;
-    if (!ShatterMain(^{ result = Start(input,frame,&failure); }))
+    if (!ShatterMain(^{
+      if (front && owner != NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) {
+        failure = ShatterRefusal(@"conflict", @"The active app changed. Start a new selection.");
+        return;
+      }
+      result = Start(input,frame,&failure);
+    }))
       failure = ShatterRefusal(@"failed", @"Could not open the frozen selection.");
     if (!result) *error = failure;
     return result;

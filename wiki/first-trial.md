@@ -26,3 +26,14 @@ Counts exclude discovery, verification and cleanup. The separate import, read, e
 - The command catalog lists every public request name and CLI syntax. Common capture and read requests include targeted JSON examples. Other requests may still need help translating CLI switches into JSON.
 - The trial proved an existing Desktop grant on this Mac. It did not exercise a fresh permission grant or public uploads.
 - The recorded Shatter walkthrough is still to come.
+
+## Twenty-chore replay
+
+The help-only replay used the command catalog, effect settings and generated examples in an isolated development library. It finished 19 chores in 30 calls without retries. The one window capture call returned the development restriction before ScreenCaptureKit. The file-area capture and the static-file wait qualify those paths on files. A live Shatter window and a changing live source still need proof.
+
+- One redaction call found two emails and one phone number. `prepare --redact private` also found one URL and returned zero for cards, keys and IP addresses. A fresh read showed the visible text with `redacted:true`.
+- `text --on-text courier` retried with accurate recognition and returned one box. A miss returned three suggestions. The arrow note appeared below the picture and the image pixels above it matched the same arrow rendered without the note.
+- The generated three-second GIF fit under 300 KB. Shatter read its timing, decoded a frame and trimmed a 1.5-second MP4. The QR example decoded to the example URL.
+- An edit in a blank corner preserved the workflow reading. A workflow that covered an email superseded the earlier reading. The hidden pin produced an offscreen PNG and closed.
+- A folder share saved a receipt. Deleting the receipt’s copy moved it to Trash. A second deletion reported no change, and a replaced file was refused.
+- The offscreen capture animation decoded at 768 × 512. A live walkthrough remains open.

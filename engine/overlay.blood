@@ -26,7 +26,9 @@ priv fn start_pick(request: str) -> str needs { World } {
         if !(std.sys.Fs.exists(file.as_str() ?? "") ?? false) { return shatter.refuse("not-found", "The frozen picture was not found.") }
         return shatter.native.call("overlay.open", input)
     }
-    if shatter.flag(shatter.native.call("overlay.state", "{}"), "open") {
+    let state = shatter.native.call("overlay.state", "{}")
+    if !shatter.text(state, "error").is_empty() { return state }
+    if shatter.flag(state, "open") {
         return shatter.refuse("busy", "Finish the current selection or close the overlay first.")
     }
     let frame = "${home()}/run/frozen-${std.sys.Clock.now()}.png"
@@ -42,6 +44,7 @@ priv fn start_pick(request: str) -> str needs { World } {
     let args = shatter.put(pointer, "windows", if targets.is_array() { std.json.encode(targets) } else { "[]" })
     args = shatter.put(args, "front", std.json.encode(shatter.flag(request, "front")))
     args = shatter.put(args, "path", shatter.quote(frame))
+    args = shatter.put(args, "display_generation", std.json.encode(shatter.field(state, "display_generation")))
     args = shatter.put(args, "last", last)
     args = shatter.put(args, "purpose", shatter.quote(purpose))
     args = shatter.put(args, "scale", std.json.encode(shatter.field(capture, "scale")))

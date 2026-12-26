@@ -49,6 +49,8 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 
 `secret.import` reads an SXCU file and returns a profile with origin-bound Keychain references for detected credentials. `net.send` resolves the references in Objective-C and filters the resolved credentials from the reply before Blood sees it. The protected copy is stored in `uploaders/ID.sxcu`. Receipts keep public links, HTTP status and the capture ID. Deletion links are protected separately in Keychain. A private journal tracks keys until a profile or receipt adopts them. Trash empty calls `purge_uploader(path)` before removing a trashed uploader.
 
+The live overlay freezes a desktop at the highest attached scale. Each panel uses its own display coordinates, and a confirmed selection uses the highest scale touched by its rectangle. A display change cancels the live selection and closes its panels. A failed freeze opens no panels.
+
 ## Files
 
 `~/.shatter`, or `SHATTER_HOME`:

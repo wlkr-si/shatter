@@ -2,9 +2,15 @@
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 
+static BOOL Coordinate(id value) {
+  if (![value isKindOfClass:NSNumber.class]) return NO;
+  double number = [value doubleValue];
+  return isfinite(number) && fabs(number) <= 134217728;
+}
+
 static NSRect Box(NSDictionary *v) {
   if (![v isKindOfClass:NSDictionary.class]) return NSZeroRect;
-  for (NSString *key in @[@"x",@"y",@"w",@"h"]) if (![v[key] isKindOfClass:NSNumber.class]) return NSZeroRect;
+  for (NSString *key in @[@"x",@"y",@"w",@"h"]) if (!Coordinate(v[key])) return NSZeroRect;
   return NSMakeRect([v[@"x"] doubleValue], [v[@"y"] doubleValue], [v[@"w"] doubleValue], [v[@"h"] doubleValue]);
 }
 
@@ -27,18 +33,29 @@ static NSRect DesktopRect(NSRect r) {
 @property NSArray *targets;
 @property NSDictionary *selection;
 @property NSArray<NSPanel *> *panels;
+@property NSArray<NSScreen *> *screens;
 @property NSString *token;
 @property NSString *purpose;
 @property NSUInteger revision;
 @end
 
 static SHFrozen *frozen;
+static NSUInteger displayGeneration;
 
 @implementation SHFrozen
 
 - (NSRect)pixelsFor:(NSRect)r {
   return NSMakeRect(round((r.origin.x - _bounds.origin.x) * _scale), round((r.origin.y - _bounds.origin.y) * _scale),
                     round(r.size.width * _scale), round(r.size.height * _scale));
+}
+
+- (CGFloat)scaleFor:(NSRect)r {
+  if (!_screens) return _scale;
+  CGFloat scale = 0;
+  for (NSScreen *screen in _screens) {
+    if (NSIntersectsRect(r,DesktopRect(screen.frame))) scale = MAX(scale,screen.backingScaleFactor);
+  }
+  return MIN(_scale,scale);
 }
 
 - (const uint8_t *)sampleX:(NSInteger)x y:(NSInteger)y {
@@ -95,7 +112,7 @@ static SHFrozen *frozen;
   NSMutableDictionary *reply = [@{@"open":@YES, @"front":(_panels.count ? @YES : @NO), @"selection":_selection,
     @"rect":_selection[@"rect"] ?: @{}, @"color":[self colorAt:pixel], @"scale":@(_scale),
     @"session":_token, @"revision":@(_revision), @"purpose":_purpose} mutableCopy];
-  if (input[@"x"] && input[@"y"] && ![_selection[@"dragging"] boolValue]) {
+  if (Coordinate(input[@"x"]) && Coordinate(input[@"y"]) && ![_selection[@"dragging"] boolValue]) {
     p = NSMakePoint([input[@"x"] doubleValue], [input[@"y"] doubleValue]);
     reply[@"snap"] = Coordinates([self targetAt:p control:[input[@"option"] boolValue]]);
   }
@@ -160,8 +177,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
         NSRectFill(handle);
       }
     }
-    NSRect pixels = [f pixelsFor:r];
-    NSString *size = [NSString stringWithFormat:@"%.0f × %.0f", pixels.size.width, pixels.size.height];
+    CGFloat scale = [f scaleFor:r];
+    NSString *size = [NSString stringWithFormat:@"%.0f × %.0f", r.size.width*scale, r.size.height*scale];
     CGFloat w = ceil([size sizeWithAttributes:Type(13)].width) + 20;
     CGFloat x = Fit(floor(NSMidX(r)-w/2), w, NSMinX(screen)+4, NSMaxX(screen)-4);
     CGFloat y = NSMinY(r) - 36;
@@ -270,12 +287,14 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
 static void Present(SHFrozen *f) {
   NSMutableArray *panels = [NSMutableArray array];
   NSPanel *key = nil;
-  for (NSScreen *display in NSScreen.screens) {
-    NSRect desktop = DesktopRect(display.frame);
-    if (!NSIntersectsRect(desktop,f.bounds)) continue;
-    NSPanel *panel = [[SHPickPanel alloc] initWithContentRect:display.frame
+  for (NSScreen *display in f.screens ?: NSScreen.screens) {
+    NSRect desktop = NSIntersectionRect(DesktopRect(display.frame),f.bounds);
+    if (NSIsEmptyRect(desktop)) continue;
+    NSRect screen = DesktopRect(desktop);
+    NSPanel *panel = [[SHPickPanel alloc] initWithContentRect:NSMakeRect(0,0,screen.size.width,screen.size.height)
       styleMask:NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskBorderless
       backing:NSBackingStoreBuffered defer:NO screen:nil];
+    [panel setFrame:screen display:NO];
     panel.level = NSScreenSaverWindowLevel;
     panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
                                NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
@@ -287,11 +306,13 @@ static void Present(SHFrozen *f) {
     panel.sharingType = NSWindowSharingNone;
     NSView *base = panel.contentView;
     base.wantsLayer = YES;
-    NSRect local = NSOffsetRect(DesktopRect(f.bounds), -display.frame.origin.x, -display.frame.origin.y);
+    NSRect local = NSOffsetRect(DesktopRect(f.bounds),-NSMinX(screen),-NSMinY(screen));
     CALayer *back = [CALayer layer];
     back.frame = local;
     back.contents = f.image;
     back.contentsGravity = kCAGravityResize;
+    back.magnificationFilter = kCAFilterNearest;
+    back.minificationFilter = kCAFilterNearest;
     [base.layer addSublayer:back];
     SHPickView *view = [[SHPickView alloc] initWithFrame:base.bounds];
     view.desktop = desktop;
@@ -302,7 +323,7 @@ static void Present(SHFrozen *f) {
     [base addSubview:view];
     [panel makeFirstResponder:view];
     [panel orderFrontRegardless];
-    if (NSPointInRect(NSEvent.mouseLocation, display.frame)) key = panel;
+    if (NSPointInRect(NSEvent.mouseLocation,screen)) key = panel;
     [panels addObject:panel];
   }
   f.panels = panels;
@@ -312,6 +333,11 @@ static void Present(SHFrozen *f) {
 static NSDictionary *Start(NSDictionary *input, NSError **error) {
   if (frozen) {
     *error = ShatterRefusal(@"busy", @"Finish the current selection or close the overlay first.");
+    return nil;
+  }
+  if (input[@"display_generation"] && (![input[@"display_generation"] isKindOfClass:NSNumber.class] ||
+      [input[@"display_generation"] unsignedIntegerValue] != displayGeneration)) {
+    *error = ShatterRefusal(@"conflict",@"The displays changed. Start a new selection.");
     return nil;
   }
   NSString *path = input[@"path"];
@@ -346,7 +372,7 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
   h = CGImageGetHeight(raw);
   SHFrozen *f = [SHFrozen new];
   for (NSString *key in @[@"scale",@"origin_x",@"origin_y",@"x",@"y",@"front"]) {
-    if (input[key] && (![input[key] isKindOfClass:NSNumber.class] || fabs([input[key] doubleValue]) > 100000000)) {
+    if (input[key] && !Coordinate(input[key])) {
       CGImageRelease(raw);
       *error = ShatterRefusal(@"usage", @"Give valid display coordinates and scale.");
       return nil;
@@ -358,7 +384,13 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
     *error = ShatterRefusal(@"usage", @"Use a display scale from 1 to 8.");
     return nil;
   }
-  f.bounds = NSMakeRect([input[@"origin_x"] integerValue], [input[@"origin_y"] integerValue], round(w/f.scale), round(h/f.scale));
+  f.bounds = NSMakeRect([input[@"origin_x"] integerValue], [input[@"origin_y"] integerValue], floor(w/f.scale), floor(h/f.scale));
+  if (NSIsEmptyRect(f.bounds)) {
+    CGImageRelease(raw);
+    *error = ShatterRefusal(@"usage",@"The picture is smaller than one point at that scale.");
+    return nil;
+  }
+  if (input[@"display_generation"]) f.screens = NSScreen.screens;
   f.targets = [input[@"windows"] isKindOfClass:NSArray.class] ? input[@"windows"] : @[];
   f.source = path;
   f.token = NSUUID.UUID.UUIDString;
@@ -384,7 +416,13 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
   NSRect last = NSIntersectionRect(f.bounds, Box(input[@"last"]));
   f.selection = @{@"bounds":Coordinates(f.bounds),@"rect":Coordinates([f targetAt:p control:NO]),
                   @"x":@(p.x),@"y":@(p.y),@"last":Coordinates(last)};
-  if ([input[@"front"] boolValue]) Present(f);
+  if ([input[@"front"] boolValue]) {
+    Present(f);
+    if (!f.panels.count) {
+      *error = ShatterRefusal(@"not-found",@"No display matches the frozen picture.");
+      return nil;
+    }
+  }
   frozen = f;
   NSMutableDictionary *reply = [[f state:@{}] mutableCopy];
   reply[@"changed"] = @YES;
@@ -393,16 +431,23 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
 
 static NSDictionary *End(BOOL confirmed) {
   if (!frozen) return @{@"open":@NO,@"changed":@NO};
-  NSDictionary *receipt = @{@"session":frozen.token,@"rect":frozen.selection[@"rect"] ?: @{},@"confirmed":@(confirmed),
-    @"open":@NO,@"changed":@YES,@"front":(frozen.panels.count ? @YES : @NO),@"scale":@(frozen.scale)};
-  for (NSPanel *panel in frozen.panels) [panel orderOut:nil];
+  SHFrozen *ending = frozen;
   frozen = nil;
+  NSRect rect = Box(ending.selection[@"rect"]);
+  NSDictionary *receipt = @{@"session":ending.token,@"rect":ending.selection[@"rect"] ?: @{},@"confirmed":@(confirmed),
+    @"open":@NO,@"changed":@YES,@"front":(ending.panels.count ? @YES : @NO),@"scale":@(confirmed ? [ending scaleFor:rect] : ending.scale)};
+  NSPanel *key = nil;
+  for (NSPanel *panel in ending.panels) {
+    if (panel.isKeyWindow) key = panel;
+    else [panel orderOut:nil];
+  }
+  [key orderOut:nil];
   ShatterEmit(@"overlay.done",receipt);
   return receipt;
 }
 
 static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
-  if (!out.length) {
+  if (![out isKindOfClass:NSString.class] || !out.length) {
     *error = ShatterRefusal(@"usage", @"Give a PNG output path.");
     return nil;
   }
@@ -412,8 +457,10 @@ static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
   }
   NSBitmapImageRep *bitmap;
   if (confirm) {
-    NSRect r = [frozen pixelsFor:Box(frozen.selection[@"rect"])];
-    if (NSIsEmptyRect(r)) {
+    NSRect points = Box(frozen.selection[@"rect"]);
+    NSRect r = [frozen pixelsFor:points];
+    CGFloat scale = [frozen scaleFor:points];
+    if (NSIsEmptyRect(r) || !scale) {
       *error = ShatterRefusal(@"usage", @"Select an area before pressing Return.");
       return nil;
     }
@@ -422,8 +469,27 @@ static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
       *error = ShatterRefusal(@"failed", @"Could not crop the frozen picture.");
       return nil;
     }
-    bitmap = [[NSBitmapImageRep alloc] initWithCGImage:crop];
+    if (scale == frozen.scale) bitmap = [[NSBitmapImageRep alloc] initWithCGImage:crop];
+    else {
+      size_t w = lround(points.size.width*scale), h = lround(points.size.height*scale);
+      CGColorSpaceRef color = CGImageGetColorSpace(crop);
+      CGContextRef c = CGBitmapContextCreate(NULL,w,h,8,0,color,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+      if (c) {
+        CGContextSetInterpolationQuality(c,kCGInterpolationNone);
+        CGContextDrawImage(c,CGRectMake(0,0,w,h),crop);
+        CGImageRef smaller = CGBitmapContextCreateImage(c);
+        if (smaller) {
+          bitmap = [[NSBitmapImageRep alloc] initWithCGImage:smaller];
+          CGImageRelease(smaller);
+        }
+        CGContextRelease(c);
+      }
+    }
     CGImageRelease(crop);
+    if (!bitmap) {
+      *error = ShatterRefusal(@"failed",@"Could not prepare the selected picture.");
+      return nil;
+    }
   } else {
     bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:frozen.pixels.pixelsWide
       pixelsHigh:frozen.pixels.pixelsHigh bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
@@ -461,7 +527,8 @@ static BOOL Current(NSDictionary *input, NSError **error) {
     return NO;
   }
   if ((input[@"session"] && ![input[@"session"] isEqual:frozen.token]) ||
-      (input[@"revision"] && [input[@"revision"] unsignedIntegerValue] != frozen.revision)) {
+      (input[@"revision"] && (![input[@"revision"] isKindOfClass:NSNumber.class] ||
+       [input[@"revision"] unsignedIntegerValue] != frozen.revision))) {
     *error = ShatterRefusal(@"conflict", @"The selection changed. Read the current overlay state.");
     return NO;
   }
@@ -469,18 +536,23 @@ static BOOL Current(NSDictionary *input, NSError **error) {
 }
 
 void ShatterOpenOverlay(void) {
+  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil
+    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+      displayGeneration++;
+      if (frozen.screens) End(NO);
+    }];
   ShatterRegisterMain(@"overlay.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return Start(input,error);
   });
   ShatterRegisterMain(@"overlay.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    return frozen ? [frozen state:input] : @{@"open":@NO};
+    return frozen ? [frozen state:input] : @{@"open":@NO,@"display_generation":@(displayGeneration)};
   });
   ShatterRegisterMain(@"overlay.act", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!Current(input,error)) return nil;
     if (input[@"confirm"]) return PickPicture(input[@"confirm"],YES,error);
-    NSDictionary *model = input[@"selection"];
+    NSDictionary *model = [input[@"selection"] isKindOfClass:NSDictionary.class] ? input[@"selection"] : nil;
     NSRect r = Box(model[@"rect"]);
-    if (!model || !NSEqualRects(frozen.bounds,Box(model[@"bounds"])) ||
+    if (!Coordinate(model[@"x"]) || !Coordinate(model[@"y"]) || !NSEqualRects(frozen.bounds,Box(model[@"bounds"])) ||
         (!NSIsEmptyRect(r) && !NSContainsRect(frozen.bounds,r))) {
       *error = ShatterRefusal(@"usage", @"Supply a selection within the frozen picture.");
       return nil;

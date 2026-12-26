@@ -176,7 +176,7 @@ pub fn commands() -> Vec<Command> {
         entry("toast show FILE|ID [--failed-save|--failed-copy] [--out PNG] [--hover] [--layout] [--front]", "toast.show", "Prepare an offscreen preview. With --out write a PNG without keeping an active preview. A failed save or copy needs a capture ID.", true),
         entry("toast state", "toast.state", "Read the capture preview and its buttons", false),
         entry("toast shot PNG [--hover] [--layout]", "toast.shot", "Picture the current capture preview", true),
-        entry("toast press (edit|copy|pin|play|open-capture|close | --button left|right|middle|back|forward) [--front] [--pasteboard NAME]", "toast.press", "Press a capture preview button", true),
+        entry("toast press (edit|copy|drag|pin|play|open-capture|close | --button left|right|middle|back|forward) [--front] [--pasteboard NAME]", "toast.press", "Press a preview button or rehearse a drag on a named pasteboard", true),
         entry("toast open FILE --front", "toast.open", "Open the picture with its default app", true),
         entry("sound play [shutter|confirm|refuse | --action capture|copy|share|error]", "sound.play", "Play a cue when enabled. Dry run shows the cue and any mute setting for an action", true),
         entry("sound import capture|copy|share|error FILE", "sound.import", "Copy up to five seconds of WAV, AIFF, MP3 or M4A into Shatter", true),

@@ -143,7 +143,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `film.m` | `film.still` `film.render` `film.poster` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` `scroll.top` `scroll.expire` `scroll.preview.*`, events `scroll.tick` `scroll.expire` `scroll.control` |
 | `motion.m` | `motion.film` `sound.play` `sound.render` `sound.import` |
-| `desk.m` | `keys.check` `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `desk.press` `toast.show` `toast.state` `toast.shot` `toast.press` `toast.copied` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `desk.ready` `key` `tray` `toast` |
+| `desk.m` | `keys.check` `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `desk.press` `toast.show` `toast.state` `toast.shot` `toast.press` `toast.claim` `toast.drop` `toast.waiting` `toast.copied` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `desk.ready` `key` `tray` `toast` `toast.drag` |
 | `system.m` | `system.pick` `system.release` `system.share` `system.space` `system.sizes` `system.size-update` `system.workflow-uses` `system.trash` `system.stop` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |
 | `store.m` | `file.download` `secret.store-http` `secret.store-ftp` `secret.store-remote` `store.picture` `secret.store-trash` |
 | `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.snapshot` `net.xml` `net.status` `net.cancel` `net.regex` `net.link-rewrite` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many`, event `share.progress` |

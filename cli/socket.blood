@@ -267,10 +267,25 @@ priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>
     }
 }
 
-priv fn events(processing: std.sync.Atomic<bool>, quit: std.sync.Mutex<QuitGate>) needs { shatter.engine.World } {
+priv fn preview_drags(drops: std.sync.Channel<str>) needs { shatter.engine.World } {
+    while (try drops.recv()) is .Ok(event) {
+        let job = shatter.native.call("toast.claim", event)
+        let .Ok(client) = try std.json.decode<i32>(shatter.field(job, "client").encode()) else { continue }
+        let request = shatter.copy_fields(r#"{"ask":"clipboard.drag"}"#, job, ["path"])
+        let result = shatter.engine.answer_client(request, client, { => false })
+        let _ = shatter.native.call("toast.drop", shatter.copy_fields(event, result, ["files"]))
+    }
+}
+
+priv fn events(processing: std.sync.Atomic<bool>, quit: std.sync.Mutex<QuitGate>, drops: std.sync.Channel<str>) needs { shatter.engine.World } {
     while true {
         let next = shatter.native.event(0.0)
         if !next.is_empty() {
+            if shatter.text(next, "event") == "toast.drag" {
+                let _ = drops.try_recv()
+                let _ = drops.try_send(next)
+                continue
+            }
             processing.store(true, .Release)
             if shatter.text(next, "event") == "saved.shutdown" && !shatter.flag(next, "signal") {
                 let closing = quit.with { mut gate =>
@@ -316,15 +331,18 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     defer { status.close_drain { move job => close_request(move job) } }
     shatter.engine.note("start", "ok")
     let active = std.sync.Atomic.new<u64>(0)
+    let drops = std.sync.Channel.new<str>(1)
+    defer { std.sync.Channel.release(move drops) }
     let processing = std.sync.Atomic.new<bool>(false)
     let quit = std.sync.Mutex.new(QuitGate {})
     defer { let _ = std.sync.Mutex.into_inner(move quit) }
     provide { std.sys.Env.Fixed(move env) } {
         scope {
-            let queue = fork { events(processing, quit) }
+            let queue = fork { events(processing, quit, drops) }
             let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             workers.push_linear(fork { shatter.engine.workflow_worker() })
             workers.push_linear(fork { shatter.engine.workflow_worker() })
+            workers.push_linear(fork { preview_drags(drops) })
             workers.push_linear(fork { shatter.engine.workflow_prompts() })
             workers.push_linear(fork { shatter.engine.watch_loop() })
             workers.push_linear(fork { shatter.engine.network_loop() })

@@ -125,6 +125,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
 }
 
 pub fn quit_reason() -> str needs { World } {
+    if shatter.flag(shatter.native.call("toast.waiting", "{}"), "waiting") { return "Finish dragging the capture before quitting." }
     let recording = shatter.native.call("record.state", "{}")
     let state = shatter.text(recording, "state")
     if shatter.flag(recording, "active") || (state != "idle" && state != "failed") {

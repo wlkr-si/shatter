@@ -129,6 +129,11 @@ priv fn toast_action(action: str, source: str, request: str) -> str needs { Worl
         if !id.is_empty() { return pin(shatter.put_text(args, "id", id)) }
         return pin(shatter.put_text(args, "path", file))
     }
+    if name == "drag" {
+        if shatter.text(request, "pasteboard").trim().is_empty() { return shatter.refuse("usage", "Give a private pasteboard for the drop.") }
+        let args = shatter.put_text(r#"{"ask":"clipboard.drag"}"#, "path", if id.is_empty() { file } else { id })
+        return answer(shatter.copy_fields(args, request, ["pasteboard"]))
+    }
     if name != "copy" { return shatter.refuse("not-found", "Choose a preview action.") }
     let path = if id.is_empty() { file.clone() } else { id.clone() }
     let args = "{\"ask\":\"clipboard.write\",\"path\":${shatter.quote(path)}}"
@@ -237,7 +242,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
         if !shatter.text(request, "out").starts_with("/") { return shatter.refuse("usage", "Give an absolute PNG output path.") }
     }
     let action = shatter.text(request, "name")
-    let actions: Vec<str> = ["edit", "copy", "pin", "close", "play", "open-capture"]
+    let actions: Vec<str> = ["edit", "copy", "drag", "pin", "close", "play", "open-capture"]
     let button = shatter.text(request, "button")
     let pointer: Vec<str> = ["left", "right", "middle", "back", "forward"]
     if name == "toast.press" && ((!button.is_empty() && (!action.is_empty() || !pointer.contains(button))) || (button.is_empty() && !actions.contains(action))) {

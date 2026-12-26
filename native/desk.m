@@ -1,4 +1,6 @@
 #import <Carbon/Carbon.h>
+#import <stdatomic.h>
+#import <sys/socket.h>
 #import "motion.h"
 #import "support.h"
 
@@ -536,6 +538,11 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 @property NSURL *file;
 @property NSString *captureID;
 @property BOOL dragging;
+@property BOOL draggedPress;
+@property NSString *dropToken;
+@property NSEvent *dropEvent;
+@property NSFileHandle *dropCancel;
+- (void)cancelDrop;
 @property BOOL failure;
 @property BOOL failedCopy;
 @property(nonatomic) BOOL retrying;
@@ -557,6 +564,8 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 - (NSDictionary *)details:(BOOL)hover;
 @end
 
+static atomic_bool dropWaiting;
+static NSFileHandle *dropReader;
 static SHToastView *preview;
 static NSTimer *expiry;
 static BOOL menuTracking;
@@ -567,6 +576,7 @@ static void CancelExpiry(void) {
 }
 
 static void InterruptToast(void) {
+  [preview cancelDrop];
   CancelExpiry();
   SHInterrupt();
   incoming = nil;
@@ -577,6 +587,7 @@ static void InterruptToast(void) {
 
 static BOOL CloseToast(void) {
   if (!preview && !toast) return NO;
+  [preview cancelDrop];
   CancelExpiry();
   SHInterrupt();
   incoming = nil;
@@ -809,17 +820,50 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   }
 }
 - (void)mouseDown:(NSEvent *)e {
+  [self cancelDrop];
   _dragging = NO;
+  _draggedPress = NO;
   SHAnimate(self,SHRest,SHPressed);
 }
+- (void)cancelDrop {
+  if (!_dropToken) return;
+  _dropToken = nil;
+  [_dropCancel closeAndReturnError:nil];
+  _dropCancel = nil;
+  _dropEvent = nil;
+  atomic_store(&dropWaiting, false);
+}
 - (void)mouseDragged:(NSEvent *)e {
-  if (_dragging || !_file) return;
+  if (!_file || self != preview || (_draggedPress && !_dragging)) return;
+  if (_dragging) {
+    if (_dropToken) _dropEvent = e;
+    return;
+  }
+  _draggedPress = YES;
   _dragging = YES;
-  if (self == preview) CancelExpiry();
+  CancelExpiry();
   SHAnimate(self,SHPressed,SHDragged);
-  NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:_file];
+  _dropEvent = e;
+  _dropToken = NSUUID.UUID.UUIDString;
+  atomic_store(&dropWaiting, true);
+  ShatterEmit(@"toast.drag", @{@"token":_dropToken});
+}
+- (void)finishDrop:(NSString *)path {
+  NSEvent *event = _dropEvent;
+  [self cancelDrop];
+  if (!path.length || !event || !(NSEvent.pressedMouseButtons & 1)) {
+    _dragging = NO;
+    SHAnimate(self,SHDragged,SHRest);
+    [self expireLater];
+    return;
+  }
+  NSString *url = [NSURL fileURLWithPath:path isDirectory:NO].absoluteString;
+  NSPasteboardItem *item = [NSPasteboardItem new];
+  [item setString:url forType:NSPasteboardTypeFileURL];
+  [item setString:url forType:NSPasteboardTypeURL];
+  NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:item];
   [drag setDraggingFrame:SHFit(_image.size,[self pictureFrame]) contents:_image];
-  [self beginDraggingSessionWithItems:@[drag] event:e source:self];
+  [self beginDraggingSessionWithItems:@[drag] event:event source:self];
 }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
   return NSDragOperationCopy;
@@ -832,7 +876,8 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   });
 }
 - (void)mouseUp:(NSEvent *)e {
-  if (_dragging) return;
+  if (_dropToken) [self finishDrop:nil];
+  if (_draggedPress) return;
   SHAnimate(self,SHPressed,SHRest);
   [self performAction:[self click:@"left"]];
 }
@@ -1101,6 +1146,25 @@ void ShatterOpenDesk(void) {
     } else ShatterEmit(event,input);
     return @{@"queued":@YES,@"changed":@YES,@"event":event,@"name":input[@"name"] ?: @""};
   });
+  ShatterRegister(@"toast.waiting", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return @{@"waiting":@(atomic_load(&dropWaiting))};
+  });
+  ShatterRegisterMain(@"toast.claim", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (![preview.dropToken isEqual:input[@"token"]]) return @{};
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets)) {
+      [preview finishDrop:nil];
+      return @{};
+    }
+    dropReader = [[NSFileHandle alloc] initWithFileDescriptor:sockets[0] closeOnDealloc:YES];
+    preview.dropCancel = [[NSFileHandle alloc] initWithFileDescriptor:sockets[1] closeOnDealloc:YES];
+    return @{@"client":@(sockets[0]), @"path":preview.captureID.length ? preview.captureID : preview.file.path};
+  });
+  ShatterRegisterMain(@"toast.drop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    dropReader = nil;
+    if ([preview.dropToken isEqual:input[@"token"]]) [preview finishDrop:[input[@"files"] firstObject]];
+    return @{};
+  });
   ShatterRegisterMain(@"toast.show", ShowToast);
   ShatterRegisterMain(@"toast.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return ToastState();
@@ -1170,6 +1234,7 @@ void ShatterOpenDesk(void) {
       state[@"action"] = action;
       return state;
     }
+    if ([input[@"name"] isEqual:@"drag"] && preview.file) return ToastState();
     for (NSDictionary *control in [preview controls]) {
       if ([control[@"key"] isEqual:input[@"name"]]) {
         if (preview.failedCopy && [input[@"name"] isEqual:@"copy"]) {

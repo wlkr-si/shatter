@@ -1131,7 +1131,33 @@ static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL 
   return right < left ? CGRectZero : CGRectMake(left, top, right - left + 1, bottom - top + 1);
 }
 
-static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, double from, double duration,
+static NSArray *GIFFrames(AVAssetImageGenerator *frames, int first, int stop, int count,
+                          double from, double duration, ShatterError error) {
+  NSMutableArray<NSValue *> *times = [NSMutableArray array];
+  NSMutableArray *batch = [NSMutableArray array];
+  for (int i = first; i < stop; i++) {
+    CMTime at = CMTimeMake(llround((from + i * duration / count) * 600000), 600000);
+    [times addObject:[NSValue valueWithCMTime:at]];
+    [batch addObject:NSNull.null];
+  }
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  __block NSUInteger remaining = times.count;
+  [frames generateCGImagesAsynchronouslyForTimes:times completionHandler:
+      ^(CMTime requested, CGImageRef image, CMTime actual, AVAssetImageGeneratorResult result, NSError *problem) {
+    @synchronized (batch) {
+      NSUInteger index = [times indexOfObject:[NSValue valueWithCMTime:requested]];
+      if (image && index != NSNotFound) batch[index] = (__bridge id)image;
+      if (!--remaining) dispatch_semaphore_signal(done);
+    }
+  }];
+  if (!Wait(done, 10, error)) {
+    [frames cancelAllCGImageGeneration];
+    return nil;
+  }
+  return batch;
+}
+
+static NSData *Animation(AVAsset *movie, double sourceFPS, int w, int h, int count, int ticks, double from, double duration,
                          NSUInteger limit, NSDictionary *input, NSData *table, int *written, NSDate *until, ShatterError error) {
   uint8_t header[] = {'G','I','F','8','9','a', w, w >> 8, h, h >> 8, 0x70, 0, 0,
       0x21, 0xff, 11, 'N','E','T','S','C','A','P','E','2','.','0', 3, 1, 0, 0, 0};
@@ -1146,22 +1172,29 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, dou
   NSUInteger delayAt = 0;
   int last = 0;
   *written = 0;
-  for (int i = 0; i < count; i++) {
+  int batchSize = MAX(1, MIN(16, 4194304 / (w * h)));
+  if (count > duration * sourceFPS + .5) batchSize = 1;
+  NSArray *batch = nil;
+  for (int i = 0; i < count; i++) @autoreleasepool {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
     if (until.timeIntervalSinceNow <= 0) return ShatterFail(error, @"timeout", @"Try a shorter video or smaller GIF.");
     int start = (int)llround((double)i * ticks / count);
     int end = (int)llround((double)(i + 1) * ticks / count);
-    CMTime at = CMTimeMake(llround((from + i * duration / count) * 600000), 600000);
-    CGImageRef frame = CopyFrame(frames, at, error);
-    if (!frame) return nil;
-    CGContextRef ctx = Bitmap(pixels.mutableBytes, w, h, w * 4);
-    if (!ctx) {
-      CGImageRelease(frame);
-      return ShatterFail(error, @"failed", @"Could not allocate a GIF frame.");
+    if (batchSize > 1 && i % batchSize == 0) {
+      batch = nil;
+      batch = GIFFrames(frames, i, MIN(i + batchSize, count), count, from, duration, error);
+      if (!batch) return nil;
     }
-    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), frame);
+    id frame = batch[i % batchSize];
+    if (!frame || frame == NSNull.null) {
+      CMTime at = CMTimeMake(llround((from + i * duration / count) * 600000), 600000);
+      frame = CFBridgingRelease(CopyFrame(frames, at, error));
+      if (!frame) return nil;
+    }
+    CGContextRef ctx = Bitmap(pixels.mutableBytes, w, h, w * 4);
+    if (!ctx) return ShatterFail(error, @"failed", @"Could not allocate a GIF frame.");
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), (__bridge CGImageRef)frame);
     CGContextRelease(ctx);
-    CGImageRelease(frame);
     CGRect rect = Difference(pixels.mutableBytes, previous.mutableBytes, w, h, i == 0, table.bytes, gray ? MIN(255,colors) : 0, ordered);
     if (CGRectIsEmpty(rect) && end - last <= 65535) {
       uint8_t *delay = (uint8_t *)gif.mutableBytes + delayAt;
@@ -1178,8 +1211,7 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, dou
     CGContextRelease(ctx);
     CGImageRef delta = CGImageCreateWithImageInRect(full, rect);
     CGImageRelease(full);
-    BOOL ok;
-    @autoreleasepool { ok = delta && AppendDelta(gif, delta, rect.origin.x, rect.origin.y, end - start, &delayAt); }
+    BOOL ok = delta && AppendDelta(gif, delta, rect.origin.x, rect.origin.y, end - start, &delayAt);
     if (delta) CGImageRelease(delta);
     if (!ok) return ShatterFail(error, @"failed", @"ImageIO could not encode a GIF frame.");
     (*written)++;
@@ -1228,7 +1260,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
     int written;
     NSData *data;
     NSError *failure = nil;
-    @autoreleasepool { data = Animation(movie, w, h, count, ticks, from, duration, limit, input, table, &written, until, &failure); }
+    @autoreleasepool { data = Animation(movie, [info[@"fps"] doubleValue], w, h, count, ticks, from, duration, limit, input, table, &written, until, &failure); }
     if (data) {
       if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The GIF export was canceled.");
       if (!ShatterWriteImage(data, out.path, NSDataWritingWithoutOverwriting, error)) return nil;

@@ -15,19 +15,15 @@ Get approval before connecting Shatter to an agent, live capture, audio recordin
 
 Use `tools/dev rough --files-only --seconds 300 --seed 22 --scratch DIR --json` for a private reliability run. Pass `--mock-port N` only for the loopback port printed by `tools/mock-host`.
 
-Use `shatter window shared` for the Library’s shared badges without reading or signing any links.
-
 Check access without prompting with `shatter screen permission`. With approval, `shatter window permission --front` opens Screen Recording in System Settings.
-
-Use `shatter describe bench` for performance measurements in a disposable library. By default the command uses the bundled example. Only add `--live` with approval for screen captures and, with `--load`, silent screen recordings. `--window` opens the library behind other windows.
 
 ## Capture, read and share
 
 ```sh
-shatter prepare --file FILE --redact email --arrow 'some words' --step 'other words' --out finished.png
+shatter prepare --file FILE --redact private --arrow 'some words' --step 'other words' --out finished.png
 ```
 
-Use `--app APP` or `--area X Y W H` for approved live capture. The result gives the flattened PNG path, its size, text read from the output and mark counts. If a requested match is missing, Shatter keeps the library capture and stops before export.
+Use `--app APP` or `--area X Y W H` for approved live capture. The reply includes visible text and counts by pattern. A missing required match keeps the capture and stops export.
 
 Or run the steps separately.
 
@@ -36,9 +32,8 @@ shatter capture window --app APP --no-save --no-copy
 shatter capture region X Y W H --no-save --no-copy
 shatter import FILE
 shatter text ID --accurate
-shatter text ID --on-pattern email
-shatter edit ID add redact --on-pattern email
-shatter edit ID add arrow --on-text 'some words'
+shatter edit ID add redact --on-pattern email,phone
+shatter edit ID add arrow --on-text 'some words' --note 'Review this'
 shatter edit ID add step --on-text 'other words'
 shatter edit ID add emoji --x 40 --y 30 --text "👋" --size 64
 shatter edit ID add cut --y 150 --h 70 --edge waved
@@ -46,9 +41,11 @@ shatter edit ID undo
 shatter export ID --out finished.png
 shatter compare original.png finished.png --out diff.png
 shatter history search 'some words'
+shatter share ID --to FOLDER
+shatter share delete RECEIPT --yes
 ```
 
-Use the returned capture ID so another capture cannot change the target. `latest` picks the newest one. `displays` and `windows` list live targets. Regions use screen points. Add `--from FILE` for a region in image pixels. Capture normally runs after-capture actions. Both negative flags keep only the library original.
+Use the returned capture ID so another capture cannot change the target. `latest` picks the newest one. `displays` and `windows` list live targets. Regions use screen points. Add `--from FILE` for a region in image pixels. Capture normally runs after-capture actions. Both negative flags keep the library original. Use `--app Shatter` for its own window. Development residents require `SHATTER_LIVE=1 tools/dev up` for live capture.
 
 Export writes fresh pixels. Check the result visually before sharing because OCR can miss words. Use `clipboard write finished.png --pasteboard NAME` for a private copy. Omit the named board only with clipboard approval.
 

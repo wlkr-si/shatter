@@ -508,8 +508,11 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let receipt = shatter.put(reply, "deletion", shatter.quote(""))
     let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
     let receipt = shatter.put(shatter.put(receipt, "transfer", shatter.quote(transfer)), "changed", "true")
-    if !folder.is_empty() { receipt = shatter.put(receipt, "folder_store", raw) }
-    if deletion.is_empty() { return share_receipt(store_link(keep_receipt(receipt_path, receipt))) }
+    if !folder.is_empty() {
+        let local_receipt = shatter.put(receipt, "folder_store", raw)
+        return share_receipt(keep_receipt(receipt_path, local_receipt))
+    }
+    if deletion.is_empty() { return store_link(keep_receipt(receipt_path, receipt)) }
     let initial = receipt_warning(receipt, "The deletion link has not been saved.")
     let _ = keep_receipt(receipt_path, initial)
     let lock = receipt_lock() catch {

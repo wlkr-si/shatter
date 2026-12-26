@@ -801,12 +801,12 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
         pane = pane.child(button(k, "compare-cutout", "Compare cutout", false, compare::cutout));
     }
     for (title, item) in [
-        ("File name", field(v, "name").to_owned()),
         ("Size", format!("{} × {}", v["w"], v["h"])),
         ("App", field(v, "app").to_owned()),
+        ("Captured", captured(field(v, "at"))),
+        ("File name", field(v, "name").to_owned()),
         ("Title", field(v, "title").to_owned()),
         ("Notes", field(v, "notes").to_owned()),
-        ("Captured", captured(field(v, "at"))),
         ("Source", source(field(v, "source"))),
         ("Saved", place(field(v, "saved"))),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
@@ -1254,6 +1254,7 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
         }
         return col()
             .key("large-preview")
+            .min_h(0.)
             .w_full()
             .grow(1.)
             .px(24.)

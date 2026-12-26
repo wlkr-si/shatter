@@ -71,7 +71,7 @@ static NSData *Cue(NSString *name, double gain, NSMutableDictionary *levels) {
 
 static NSData *ReadCue(NSString *path, double gain, NSMutableDictionary *levels, ShatterError error) {
   struct stat info;
-  if (!ShatterPath(path) || stat(path.fileSystemRepresentation,&info) || !S_ISREG(info.st_mode))
+  if (!ShatterPath(path) || lstat(path.fileSystemRepresentation,&info) || !S_ISREG(info.st_mode))
     return ShatterFail(error,@"not-found",@"Choose a readable audio file.");
   if (info.st_size > 10*1024*1024)
     return ShatterFail(error,@"usage",@"Choose a sound file under 10 MB.");
@@ -143,7 +143,12 @@ void ShatterOpenMotion(void) {
     NSMutableDictionary *reply = [@{@"dry":@(dry),@"changed":@NO} mutableCopy];
     NSData *wave = ReadCue(input[@"path"],1.,reply,error);
     if (!wave) return nil;
-    if (dry || [[NSData dataWithContentsOfFile:target] isEqualToData:wave]) return reply;
+    if (dry) return reply;
+    struct stat info;
+    if (!lstat(target.fileSystemRepresentation,&info)) {
+      if (!S_ISREG(info.st_mode)) return ShatterFail(error,@"refused",@"Choose a regular sound file.");
+      if (info.st_size == (off_t)wave.length && [[NSData dataWithContentsOfFile:target] isEqualToData:wave]) return reply;
+    }
     if (!ShatterWriteImage(wave,target,NSDataWritingAtomic,error)) return nil;
     reply[@"changed"] = @YES;
     return reply;

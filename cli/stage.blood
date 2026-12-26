@@ -70,6 +70,10 @@ priv fn exchange(request: str, patience: u64, cancelled: || -> bool, stage_outpu
     let inbound = "$root/inbox/$tag"
     let outbound = "$root/outbox/$tag"
     let op = shatter.text(request, "ask")
+    if op == "sound.import" {
+        let source = std.sys.Fs.lstat(absolute(shatter.text(request, "path")))?
+        if !(source.kind is .File) || source.len > 10_485_760 { return usage("Choose a regular sound file up to 10 MB.") }
+    }
     let replace = (op == "shot" || op == "window.shot") && shatter.flag(request, "replace")
     let transfer = Transfer { inbox: inbound.clone(), outbox: outbound.clone(), replace, stage_output }
     defer {

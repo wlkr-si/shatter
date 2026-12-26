@@ -8,7 +8,7 @@ priv fn import_sound(request: str, action: str) -> str needs { World } fails { s
     if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute audio file path.") }
     let dry = shatter.flag(request, "dry")
     let target = sound_asset(action)
-    if !dry { std.sys.Fs.make_dir_all("${home()}/sounds")? }
+    if !dry { library_dir("${home()}/sounds")? }
     let reply = shatter.native.call("sound.import", "{\"path\":${shatter.quote(path)},\"target\":${shatter.quote(target)},\"dry\":$dry}")
     if !shatter.text(reply, "error").is_empty() || dry { return reply }
     let settings = settings("{\"ask\":\"settings.set\",\"key\":\"sound_$action\",\"value\":\"custom\"}")

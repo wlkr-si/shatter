@@ -1,0 +1,67 @@
+namespace shatter.engine
+
+priv fn stored_settings() -> std.json.Value needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let path = "${home()}/settings.json"
+    if !std.sys.Fs.exists(path)? { return std.json.object().finish() }
+    std.json.decode<std.json.Value>(read_json(path)?) ?? .Null
+}
+
+pub fn setting_value(key: str) -> std.json.Value needs { std.sys.Fs, std.sys.Env } {
+    let stored = stored_settings() ?? .Null
+    for def in shatter.schema() {
+        if def.key != key { continue }
+        let value = stored.get(key) ?? def.initial.clone()
+        if shatter.check_setting(def, value).is_empty() { return value }
+        return def.initial.clone()
+    }
+    .Null
+}
+
+priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let name = shatter.text(request, "ask")
+    let key = shatter.text(request, "key")
+    let dry = shatter.flag(request, "dry")
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let stored = stored_settings()?
+    if !stored.is_object() { return shatter.refuse("failed", "Repair settings.json before making changes. It must contain a JSON object.") }
+    let rows: Vec<std.json.Value> = []
+    let next = std.json.encode(stored)
+    let changed = false
+    let edits = if name == "settings.apply" { shatter.field(request, "values") } else { std.json.object().finish() }
+    if name == "settings.set" {
+        let batch = std.json.object()
+        batch.push(key, shatter.field(request, "value"))
+        edits = batch.finish()
+    }
+    let .Object { keys, values } = edits else { return shatter.refuse("usage", "Give settings apply an object of keys and values.") }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        if !seen.insert(keys[i].clone()) { return shatter.refuse("usage", "Give each setting once.") }
+        let .Some(def) = shatter.find_setting(keys[i]) else { return shatter.refuse("usage", "Unknown setting. Run shatter settings list.") }
+        let issue = shatter.check_setting(def, values[i])
+        if !issue.is_empty() { return shatter.refuse("usage", issue) }
+        let previous = stored.get(keys[i]) ?? def.initial.clone()
+        if std.json.encode(previous) != std.json.encode(values[i]) {
+            changed = true
+            next = shatter.put(next, keys[i], std.json.encode(values[i]))
+        }
+    }
+    if changed && !dry { std.sys.Fs.write_atomic("${home()}/settings.json", "$next\n")? }
+    for def in shatter.schema() {
+        if name == "settings.get" || name == "settings.set" {
+            if key != def.key { continue }
+        }
+        let value = if dry { stored.get(def.key) ?? def.initial.clone() } else { (std.json.decode<std.json.Value>(next) ?? .Null).get(def.key) ?? def.initial.clone() }
+        let row = shatter.put(std.json.encode(def), "value", std.json.encode(value))
+        if name == "settings.get" { return row }
+        if name == "settings.set" { return shatter.put(shatter.put(row, "changed", "${changed && !dry}"), "dry", "$dry") }
+        rows.push(std.json.decode<std.json.Value>(row) ?? .Null)
+    }
+    if name == "settings.get" { return shatter.refuse("usage", "Unknown setting. Run shatter settings list.") }
+    "{\"settings\":${std.json.encode(rows)},\"changed\":${changed && !dry},\"dry\":$dry}"
+}
+
+pub fn settings(request: str) -> str needs { World } {
+    try { settings_result(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

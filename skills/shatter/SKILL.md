@@ -9,6 +9,8 @@ Start with `shatter status --json` and `shatter describe --json`. Send one reque
 
 Ask before capturing someone's screen, recording audio, replacing a clipboard, opening a window in front, or sharing outside the Mac. Use a sample file to try a feature. Leave privacy settings alone.
 
+Use `shatter settings list --json` for keys, kinds and defaults. Read the old value with `settings get KEY`. Check `settings apply '{"history_limit":50}' --dry-run --json` before applying several settings together. Use `settings set KEY VALUE` to restore one.
+
 Keep a file in the library with `shatter import FILE --name NAME --tag TAG --json`. The result includes id, original and thumb.
 
 Use `video sample --out /path/sample.mp4` for ten seconds of motion without screen access. Inspect with `video info PATH`, extract a PNG with `video frame PATH --at 1.5 --out PNG`, or make a contact sheet with `video sheet PATH --out PNG`. Save a clip with `video trim PATH --from 1 --to 4 --out MP4`. Use `video gif PATH --fps 15 --width 640 --max-bytes 2000000 --out GIF` for a looping GIF. Fitting may reduce width or frame rate. Always give a new output path.

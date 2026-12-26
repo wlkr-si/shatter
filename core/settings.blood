@@ -10,5 +10,33 @@ pub fn setting(key: str, kind: str, initial: std.json.Value, meaning: str) -> Se
 pub fn schema() -> Vec<Setting> {
     [
         setting("save_folder", "string", .Str { value: "~/Pictures/Shatter" }, "Where to save copies"),
+        setting("history_limit", "integer", std.json.Value.from_u64(100), "How many captures to return when no limit is given"),
     ]
+}
+
+pub fn find_setting(key: str) -> Option<Setting> {
+    for def in schema() { if def.key == key { return .Some(def.clone()) } }
+    .None
+}
+
+pub fn check_setting(def: Setting, value: std.json.Value) -> str {
+    let valid = match def.kind {
+        "string" => value.is_str(),
+        "integer" => value.as_i64().is_some(),
+        "number" => value.as_f64().is_some(),
+        "boolean" => value.is_bool(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        _ => false,
+    }
+    if !valid { return "Give ${def.key} a ${def.kind} value." }
+    if def.key == "history_limit" {
+        let n = value.as_u64() ?? 0
+        if n == 0 || n > 1000 { return "Choose a history limit from 1 to 1000." }
+    }
+    if def.key == "save_folder" {
+        let path = value.as_str() ?? ""
+        if !path.starts_with("/") && !path.starts_with("~/") { return "Use an absolute save folder or one starting with ~/." }
+    }
+    ""
 }

@@ -46,6 +46,8 @@ Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and 
 
 Use `overlay mode ruler` then drag for size, distance and angle in points and pixels. Use `overlay mode picker`, `overlay format oklch` and `overlay pick 40 40 --pasteboard NAME` to copy a frozen pixel. Move without copying with `overlay move X Y`. Read `overlay state` or `overlay shot FILE` and switch back with `overlay mode capture`.
 
+Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down, moves and up. Use `overlay area add` before selecting another area. Choose `overlay combine separate` for individual captures or `joined` for one with transparent gaps. Use `overlay size 320 200` to fix a size, `overlay size save` to remember it and `overlay size saved` to restore it.
+
 ## Other common tasks
 
 - `record start --area X Y W H --duration 5 --no-controls --gif --width 320 --out clip.gif` records a short silent GIF. Use `--sample` instead of the area to try it without taking a screen recording.

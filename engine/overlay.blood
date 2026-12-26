@@ -42,8 +42,50 @@ priv fn start_pick(request: str) -> str needs { World } {
     shatter.native.call("overlay.freeze", args)
 }
 
+@derive(std.Json)
+priv struct PickGroup {
+    rect: shatter.PickBox
+    areas: Vec<shatter.PickArea>
+    out: str
+}
+
+priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> str needs { World } {
+    let s = state.selection
+    let bounds = s.extent()
+    let areas = s.areas.clone()
+    if s.fixed || areas.is_empty() { areas.push(s.area()) }
+    let groups: Vec<PickGroup> = []
+    let root = "${home()}/run/pick-${state.session}"
+    if s.combine == "separate" && areas.len() > 1 {
+        for i in 0..areas.len() {
+            groups.push(PickGroup { rect: areas[i].rect, areas: [areas[i].clone()], out: "$root-$i.png" })
+        }
+    } else {
+        groups.push(PickGroup { rect: bounds, areas, out: "$root.png" })
+    }
+    let result = shatter.native.call("overlay.act", shatter.put(token, "groups", std.json.encode(groups)))
+    if !shatter.flag(result, "confirmed") { return result }
+    std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", std.json.encode(bounds)) ?? ()
+    let parts = shatter.field(result, "pictures")
+    let captures: Vec<str> = []
+    let problem = ""
+    for i in 0..groups.len() {
+        let group = groups[i]
+        let part = parts.at(i) ?? std.json.Value.Null
+        let scale = (part.get("scale") ?? .Null).as_i64() ?? 1
+        let marks = if groups.len() == 1 { s.marks(bounds, scale) } else { group.areas[0].marks(scale) }
+        let kept = keep_pick(group.out, group.rect, scale, marks, state.front, exit, request)
+        if !shatter.text(kept, "error").is_empty() { problem = kept.clone() }
+        captures.push(kept)
+    }
+    if groups.len() == 1 { return captures[0].clone() }
+    let reply = if problem.is_empty() { "{\"changed\":true,\"combine\":\"separate\"}" } else { problem.clone() }
+    shatter.put(reply, "captures", "[${std.text.join(captures, ",")}]")
+}
+
 priv fn finish_pick(state: PickState, token: str, exit: str, request: str) -> str needs { World } {
-    if !state.selection.rect.valid() { return shatter.refuse("usage", "Select an area before pressing Return.") }
+    if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
+    if !state.selection.extent().valid() { return shatter.refuse("usage", "Select an area before pressing Return.") }
     let rect = std.json.encode(state.selection.rect)
     if state.purpose == "record" || state.purpose == "scroll" {
         let closed = shatter.native.call("overlay.close", token)
@@ -53,22 +95,18 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str) -> st
         }
         return answer(shatter.put(rect, "ask", "\"scroll.start\""))
     }
+    if state.purpose != "text" { return finish_areas(state, token, exit, request) }
     let file = "${home()}/run/pick-${state.session}.png"
     let result = shatter.native.call("overlay.act", shatter.put(token, "confirm", shatter.quote(file)))
     if !shatter.flag(result, "confirmed") { return result }
-    if state.purpose == "text" {
-        defer { std.sys.Fs.remove(file) ?? () }
-        let page = read_text("{\"path\":${shatter.quote(file)}}")
-        let text = shatter.text(page, "text")
-        if state.front && !text.is_empty() {
-            let copied = picture("{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(text)}}")
-            if !shatter.text(copied, "error").is_empty() { return copied }
-        }
-        return shatter.put(shatter.put(page, "rect", rect), "changed", "true")
+    defer { std.sys.Fs.remove(file) ?? () }
+    let page = read_text("{\"path\":${shatter.quote(file)}}")
+    let text = shatter.text(page, "text")
+    if state.front && !text.is_empty() {
+        let copied = picture("{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(text)}}")
+        if !shatter.text(copied, "error").is_empty() { return copied }
     }
-    std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", rect) ?? ()
-    let scale = shatter.field(result, "scale").as_i64() ?? 1
-    return keep_pick(file, state.selection.rect, scale, state.selection.marks(state.selection.rect, scale), state.front, exit, request)
+    return shatter.put(shatter.put(page, "rect", rect), "changed", "true")
 }
 
 priv fn pick_failure(reply: str, id: str) -> str {
@@ -115,8 +153,10 @@ priv fn pick_measure(line: shatter.PickStroke, scale: i64) -> str {
 }
 
 priv fn pick_update(mut state: PickState, current: str, request: str, token: str, copy: bool, close: bool) -> str needs { World } {
-    let marks = state.selection.marks(state.selection.rect, state.selection_scale)
+    let extent = state.selection.extent()
+    let marks = state.selection.marks(extent, state.selection_scale)
     let update = shatter.put(shatter.put(token, "marks", marks), "pending", "${state.selection.draft.visible()}")
+    update = shatter.put(update, "extent", std.json.encode(extent))
     let value = ""
     if state.selection.mode == "ruler" && !state.selection.ruler.kind.is_empty() {
         let scale = shatter.field(current, "measure_scale").as_i64() ?? 1
@@ -147,6 +187,37 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     shatter.put(shatter.put(reply, "copied", shatter.quote(value)), "changed", "true")
 }
 
+priv fn change_size(mut s: shatter.Selection, key: str, request: str, mut saved: bool) -> str needs { World } {
+    let path = "${home()}/overlay-size.json"
+    if s.dragging { return shatter.refuse("busy", "Finish dragging first.") }
+    if key == "off" {
+        s.size = shatter.PickBox {}
+        return ""
+    }
+    let size = shatter.PickBox {}
+    if key == "saved" {
+        size = std.json.decode<shatter.PickBox>(read_json(path) ?? "{}") ?? shatter.PickBox {}
+        if !size.valid() { return shatter.refuse("not-found", "Save a size first with overlay size save.") }
+    } else if key == "lock" || key == "save-size" || key == "save" {
+        if !s.fixed || !s.rect.valid() { return shatter.refuse("usage", "Select an area first.") }
+        size = shatter.PickBox { w: s.rect.w, h: s.rect.h }
+        if key != "lock" {
+            let data = std.json.encode(size)
+            if (read_json(path) ?? "") != data {
+                std.sys.Fs.write_atomic(path, data) catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+                saved = true
+            }
+            s.more = false
+            return ""
+        }
+    } else if key.is_empty() {
+        size.w = shatter.field(request, "w").as_i64() ?? 0
+        size.h = shatter.field(request, "h").as_i64() ?? 0
+    } else { return shatter.refuse("usage", "Choose a width and height, lock, save, saved or off.") }
+    let issue = s.use_size(size)
+    if issue.is_empty() { "" } else { shatter.refuse("usage", issue) }
+}
+
 priv fn act_pick(request: str) -> str needs { World } {
     let action = shatter.text(request, "action")
     let mods = try { std.json.decode<shatter.PickModifiers>(request)? } catch {
@@ -168,9 +239,12 @@ priv fn act_pick(request: str) -> str needs { World } {
     let marking = state.purpose == "" || state.purpose == "region"
     let key = shatter.pick_key(std.text.ascii_lower_str(shatter.text(request, action)))
     let formats: Vec<str> = ["hex", "rgb", "hsl", "oklch"]
+    let area_actions: Vec<str> = ["rectangle", "ellipse", "freehand", "joined", "separate", "add", "remove-area", "more"]
+    let sizes: Vec<str> = ["lock", "save-size", "saved", "off"]
     let modes: Vec<str> = ["capture", "ruler", "picker"]
     let copy = false
     let close = false
+    let saved = false
     if action == "key" && (key == "escape" || key == "esc") { return shatter.native.call("overlay.close", token) }
     if marking && (action == "mode" || action == "key" && (modes.contains(key) || key == "select" && state.selection.mode != "capture")) {
         let mode = if key == "select" { "capture" } else { key.clone() }
@@ -198,6 +272,16 @@ priv fn act_pick(request: str) -> str needs { World } {
         close = key != "copy"
     } else if state.selection.mode != "capture" {
         return shatter.refuse("usage", "Switch back to capture mode to edit the area.")
+    } else if marking && (action == "size" || action == "key" && sizes.contains(key)) {
+        let result = change_size(mut state.selection, key, request, mut saved)
+        if !result.is_empty() { return result }
+    } else if marking && (action == "area" || action == "combine" || action == "shape" || action == "key" && area_actions.contains(key)) {
+        let op = if action == "area" && key == "undo" { "remove-area" } else { key.clone() }
+        if action == "shape" && op != "rectangle" && op != "ellipse" && op != "freehand" { return shatter.refuse("usage", "Choose rectangle, ellipse or freehand.") }
+        if action == "combine" && op != "joined" && op != "separate" { return shatter.refuse("usage", "Choose joined or separate.") }
+        if action == "area" && op != "add" && op != "remove-area" { return shatter.refuse("usage", "Choose area add or undo.") }
+        let problem = state.selection.change_area(op)
+        if !problem.is_empty() { return shatter.refuse("usage", problem) }
     } else if action == "type" {
         if !marking || !state.selection.type_text(shatter.text(request, "text"), false) {
             return shatter.refuse("usage", "Click with the text tool first and type up to 4096 bytes.")
@@ -217,7 +301,8 @@ priv fn act_pick(request: str) -> str needs { World } {
             if !problem.is_empty() { return shatter.refuse(if key == "undo" { "conflict" } else { "usage" }, problem) }
         }
     } else { return shatter.refuse("usage", "Choose an action from shatter describe overlay.") }
-    pick_update(mut state, current, request, token, copy, close)
+    let updated = pick_update(mut state, current, request, token, copy, close)
+    if saved { shatter.put(updated, "changed", "true") } else { updated }
 }
 
 pub fn overlay(name: str, request: str) -> str needs { World } {

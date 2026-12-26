@@ -29,6 +29,7 @@ static NSRect DesktopRect(NSRect r) {
 @property id image;
 @property NSBitmapImageRep *pixels;
 @property NSRect bounds;
+@property NSRect extent;
 @property CGFloat scale;
 @property NSArray *targets;
 @property NSDictionary *selection;
@@ -127,8 +128,12 @@ static NSUInteger displayGeneration;
     @"rect":_selection[@"rect"] ?: @{}, @"color":[self colorAt:pixel], @"scale":@(_scale),
     @"session":_token, @"revision":@(_revision), @"purpose":_purpose} mutableCopy];
   if (_drawMS > 0) reply[@"draw_ms"] = @(_drawMS);
-  reply[@"selection_scale"] = @((NSInteger)MAX(1,[self scaleFor:Box(_selection[@"rect"])]));
+  reply[@"selection_scale"] = @((NSInteger)MAX(1,[self scaleFor:_extent]));
   reply[@"marks"] = _marks ?: @[];
+  reply[@"extent"] = Coordinates(_extent);
+  reply[@"shape"] = _selection[@"shape"] ?: @"rectangle";
+  reply[@"combine"] = _selection[@"combine"] ?: @"joined";
+  reply[@"area_count"] = @([_selection[@"areas"] count] + ([_selection[@"fixed"] boolValue] ? 1 : 0));
   reply[@"tool"] = _selection[@"tool"] ?: @"select";
   reply[@"buttons"] = Buttons(self,_bounds);
   reply[@"mode"] = _selection[@"mode"] ?: @"capture";
@@ -204,10 +209,21 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     @[@"copy",@"Copy",@"doc.on.doc",@"⌘C"], @[@"save",@"Save",@"arrow.down.to.line",@"⌘S"],
     @[@"pin",@"Pin",@"pin",@"N"], @[@"share",@"Share",@"square.and.arrow.up",@"U"],
     @[@"edit",@"Open in editor",@"pencil.and.outline",@"E"],
-    @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Colour picker",@"eyedropper",@"I"]
+    @[@"more",@"Selection options",@"ellipsis",@"."]
   ];
   if (dock) tools = @[@[@"capture",@"Capture",@"viewfinder",@"V"],
     @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Colour picker",@"eyedropper",@"I"]];
+  BOOL more = [s[@"more"] boolValue] && !measuring && !picking;
+  if (more || (dock && !measuring && !picking)) {
+    tools = @[@[@"rectangle",@"Rectangle",@"rectangle",@"D"], @[@"ellipse",@"Ellipse",@"oval",@"O"],
+      @[@"freehand",@"Freehand",@"lasso",@"F"], @[@"add",@"Add area",@"plus.square",@"+"],
+      @[@"remove-area",@"Previous area",@"minus.square",@"-"], @[@"joined",@"Join areas",@"square.on.square",@"J"],
+      @[@"separate",@"Separate captures",@"rectangle.split.2x1",@"K"],
+      @[@"lock",@"Lock size",@"lock",@"["], @[@"off",@"Unlock size",@"lock.open",@"]"],
+      @[@"save-size",@"Save size",@"bookmark",@"G"], @[@"saved",@"Use saved size",@"bookmark.fill",@"Y"],
+      @[@"ruler",@"Ruler",@"ruler",@"M"], @[@"picker",@"Colour picker",@"eyedropper",@"I"]];
+    if (more) tools = [tools arrayByAddingObject:@[@"more",@"Drawing tools",@"chevron.left",@"."]];
+  }
   if (picking) tools = [tools arrayByAddingObjectsFromArray:@[
     @[@"hex",@"Hex",@"number",@"1"], @[@"rgb",@"RGB",@"paintpalette",@"2"],
     @[@"hsl",@"HSL",@"circle.lefthalf.filled",@"3"], @[@"oklch",@"OKLCH",@"circle.hexagongrid",@"4"],
@@ -226,9 +242,16 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   for (NSInteger i=0; i<tools.count; i++) {
     NSArray *tool = tools[i];
     NSRect rect = NSMakeRect(x+(i%cols)*cell,y+(i/cols)*cell,cell,cell);
+    NSString *key = tool[0];
+    BOOL enabled = YES;
+    if ([key isEqual:@"undo"]) enabled = [s[@"strokes"] count] || f.pending;
+    if ([key isEqual:@"add"] || [key isEqual:@"save-size"] || [key isEqual:@"lock"]) enabled = [s[@"fixed"] boolValue];
+    if ([key isEqual:@"remove-area"]) enabled = [s[@"areas"] count] > 0;
+    BOOL locked = !NSIsEmptyRect(Box(s[@"size"]));
+    BOOL selected = [active isEqual:key] || [key isEqual:s[@"shape"] ?: @"rectangle"] ||
+      [key isEqual:s[@"combine"] ?: @"joined"] || ([key isEqual:@"lock"] && locked);
     [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":tool[3],
-      @"bounds":Coordinates(rect),@"active":@([active isEqual:tool[0]]),
-      @"enabled":@(![tool[0] isEqual:@"undo"] || f.marks.count > 0)}];
+      @"bounds":Coordinates(rect),@"active":@(selected),@"enabled":@(enabled)}];
   }
   return buttons;
 }
@@ -285,6 +308,69 @@ static void DrawMarks(SHFrozen *f, NSRect r) {
     ShatterDrawDraft((__bridge CGImageRef)f.preview,f.marks.lastObject);
   }
   [NSGraphicsContext restoreGraphicsState];
+}
+
+static NSBezierPath *Outline(NSDictionary *area) {
+  NSRect rect = Box(area[@"rect"]);
+  if ([area[@"shape"] isEqual:@"ellipse"]) return [NSBezierPath bezierPathWithOvalInRect:rect];
+  if (![area[@"shape"] isEqual:@"freehand"]) return [NSBezierPath bezierPathWithRect:rect];
+  NSBezierPath *path = NSBezierPath.bezierPath;
+  for (NSDictionary *pt in area[@"points"]) {
+    NSPoint p = NSMakePoint([pt[@"x"] doubleValue],[pt[@"y"] doubleValue]);
+    if (path.empty) [path moveToPoint:p];
+    else [path lineToPoint:p];
+  }
+  if (!path.empty) [path closePath];
+  path.windingRule = NSWindingRuleEvenOdd;
+  return path;
+}
+
+static NSBezierPath *Mask(NSArray *areas) {
+  NSBezierPath *mask = nil;
+  for (NSDictionary *area in areas) {
+    NSBezierPath *path = Outline(area);
+    if (!mask) { mask = path; continue; }
+    CGPathRef joined = CGPathCreateCopyByUnioningPath(mask.CGPath,path.CGPath,true);
+    if (!joined) return nil;
+    mask = [NSBezierPath bezierPathWithCGPath:joined];
+    CGPathRelease(joined);
+  }
+  mask.windingRule = NSWindingRuleEvenOdd;
+  return mask;
+}
+
+static void DrawAreas(SHFrozen *f, NSRect screen, NSColor *accent) {
+  NSDictionary *s = f.selection;
+  NSMutableArray *areas = [s[@"areas"] mutableCopy] ?: [NSMutableArray array];
+  if (!NSIsEmptyRect(Box(s[@"rect"])) || [s[@"points"] count]) [areas addObject:s];
+  NSBezierPath *mask = Mask(areas);
+  if (f.marks.count && mask) {
+    [NSGraphicsContext saveGraphicsState];
+    [mask addClip];
+    DrawMarks(f,f.extent);
+    [NSGraphicsContext restoreGraphicsState];
+  }
+  NSBezierPath *shade = [NSBezierPath bezierPathWithRect:screen];
+  if (mask) [shade appendBezierPath:mask];
+  shade.windingRule = NSWindingRuleEvenOdd;
+  [[NSColor colorWithWhite:0 alpha:0.40] setFill];
+  [shade fill];
+  for (NSDictionary *area in areas) {
+    NSRect rect = Box(area[@"rect"]);
+    if ([area[@"shape"] isEqual:@"ellipse"] || [area[@"shape"] isEqual:@"freehand"]) {
+      NSBezierPath *path = Outline(area);
+      path.lineJoinStyle = NSLineJoinStyleRound;
+      [[NSColor colorWithWhite:0 alpha:0.6] setStroke];
+      path.lineWidth = 3;
+      [path stroke];
+      [accent setStroke];
+      path.lineWidth = 1;
+      [path stroke];
+    } else {
+      Frame(NSInsetRect(rect,-1,-1),1,[NSColor colorWithWhite:0 alpha:0.60]);
+      Frame(rect,1,accent);
+    }
+  }
 }
 
 static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
@@ -357,16 +443,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
   if (measuring) DrawRuler(f,screen,accent);
   if (picking) DrawSample(f,screen,bar);
   if (!measuring && !picking) {
-    DrawMarks(f,r);
-    NSBezierPath *shade = [NSBezierPath bezierPathWithRect:screen];
-    if (!NSIsEmptyRect(r)) [shade appendBezierPathWithRect:NSIntersectionRect(r, screen)];
-    shade.windingRule = NSWindingRuleEvenOdd;
-    [[NSColor colorWithWhite:0 alpha:0.40] setFill];
-    [shade fill];
+    DrawAreas(f,screen,accent);
     if (!NSIsEmptyRect(r)) {
-      Frame(NSInsetRect(r,-1,-1),1,[NSColor colorWithWhite:0 alpha:0.60]);
-      Frame(r,1,accent);
-      if ([s[@"fixed"] boolValue]) {
+      if ([s[@"fixed"] boolValue] && NSIsEmptyRect(Box(s[@"size"])) && ![s[@"shape"] isEqual:@"freehand"]) {
         for (int i=0; i<3; i++) for (int j=0; j<3; j++) {
           if (i == 1 && j == 1) continue;
           NSRect handle = NSMakeRect(round(r.origin.x + r.size.width*i/2)-3, round(r.origin.y + r.size.height*j/2)-3,6,6);
@@ -732,6 +811,7 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, NSError **e
   NSRect last = NSIntersectionRect(f.bounds, Box(input[@"last"]));
   f.selection = @{@"bounds":Coordinates(f.bounds),@"rect":Coordinates([f targetAt:p control:NO]),
                   @"x":@(p.x),@"y":@(p.y),@"last":Coordinates(last)};
+  f.extent = Box(f.selection[@"rect"]);
   if (![input[@"front"] boolValue] && [input[@"event_time"] isKindOfClass:NSNumber.class]) {
     f.eventTime = [input[@"event_time"] doubleValue];
     if (f.eventTime) Present(f);
@@ -753,8 +833,8 @@ static NSDictionary *End(BOOL confirmed) {
   if (!frozen) return @{@"open":@NO,@"changed":@NO};
   SHFrozen *ending = frozen;
   frozen = nil;
-  NSRect rect = Box(ending.selection[@"rect"]);
-  NSDictionary *receipt = @{@"session":ending.token,@"rect":ending.selection[@"rect"] ?: @{},@"confirmed":@(confirmed),
+  NSRect rect = ending.extent;
+  NSDictionary *receipt = @{@"session":ending.token,@"rect":Coordinates(rect),@"confirmed":@(confirmed),
     @"open":@NO,@"changed":@YES,@"front":(ending.panels.count ? @YES : @NO),@"scale":@(confirmed ? [ending scaleFor:rect] : ending.scale)};
   NSPanel *key = nil;
   for (NSPanel *panel in ending.panels) {
@@ -769,7 +849,7 @@ static NSDictionary *End(BOOL confirmed) {
   return receipt;
 }
 
-static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
+static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSError **error) {
   if (![out isKindOfClass:NSString.class] || !out.length) {
     *error = ShatterRefusal(@"usage", @"Give a PNG output path.");
     return nil;
@@ -779,11 +859,13 @@ static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
     return nil;
   }
   NSBitmapImageRep *bitmap;
-  if (confirm) {
-    NSRect points = Box(frozen.selection[@"rect"]);
+  if (group) {
+    NSRect points = Box(group[@"rect"]);
+    NSArray *areas = group[@"areas"];
+    BOOL masked = areas.count > 1 || [areas.firstObject[@"shape"] isEqual:@"ellipse"] || [areas.firstObject[@"shape"] isEqual:@"freehand"];
     NSRect r = [frozen pixelsFor:points];
     CGFloat scale = [frozen scaleFor:points];
-    if (NSIsEmptyRect(r) || !scale) {
+    if (NSIsEmptyRect(r) || !scale || !NSContainsRect(frozen.bounds,points)) {
       *error = ShatterRefusal(@"usage", @"Select an area before pressing Return.");
       return nil;
     }
@@ -792,12 +874,29 @@ static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
       *error = ShatterRefusal(@"failed", @"Could not crop the frozen picture.");
       return nil;
     }
-    if (scale == frozen.scale) bitmap = [[NSBitmapImageRep alloc] initWithCGImage:crop];
+    if (!masked && scale == frozen.scale) bitmap = [[NSBitmapImageRep alloc] initWithCGImage:crop];
     else {
       size_t w = lround(points.size.width*scale), h = lround(points.size.height*scale);
-      CGColorSpaceRef color = CGImageGetColorSpace(crop);
+      CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
       CGContextRef c = CGBitmapContextCreate(NULL,w,h,8,0,color,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+      CGColorSpaceRelease(color);
       if (c) {
+        if (masked) {
+          NSBezierPath *mask = Mask(areas);
+          if (!mask || mask.empty) {
+            CGContextRelease(c);
+            CGImageRelease(crop);
+            *error = ShatterRefusal(@"usage",@"Draw a closed area.");
+            return nil;
+          }
+          CGContextSaveGState(c);
+          CGContextTranslateCTM(c,0,h);
+          CGContextScaleCTM(c,scale,-scale);
+          CGContextTranslateCTM(c,-points.origin.x,-points.origin.y);
+          CGContextAddPath(c,mask.CGPath);
+          CGContextRestoreGState(c);
+          CGContextEOClip(c);
+        }
         CGContextSetInterpolationQuality(c,kCGInterpolationNone);
         CGContextDrawImage(c,CGRectMake(0,0,w,h),crop);
         CGImageRef smaller = CGBitmapContextCreateImage(c);
@@ -836,11 +935,36 @@ static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
     if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
     return nil;
   }
-  NSMutableDictionary *reply = [(confirm ? End(YES) : [frozen state:@{}]) mutableCopy];
+  NSMutableDictionary *reply = group ? [NSMutableDictionary dictionary] : [[frozen state:@{}] mutableCopy];
+  if (group) reply[@"scale"] = @((NSInteger)[frozen scaleFor:Box(group[@"rect"])]);
   reply[@"path"] = out;
   reply[@"w"] = @(bitmap.pixelsWide);
   reply[@"h"] = @(bitmap.pixelsHigh);
   reply[@"changed"] = @YES;
+  return reply;
+}
+
+static NSDictionary *Confirm(NSArray *groups, NSError **error) {
+  if (![groups isKindOfClass:NSArray.class] || !groups.count || groups.count > 16) {
+    *error = ShatterRefusal(@"usage",@"Choose one to sixteen areas.");
+    return nil;
+  }
+  NSMutableArray *pictures = [NSMutableArray array];
+  for (NSDictionary *group in groups) {
+    @autoreleasepool {
+      NSError *failure = nil;
+      NSDictionary *picture = PickPicture(group[@"out"],group,&failure);
+      if (!picture) {
+        for (NSDictionary *written in pictures) [NSFileManager.defaultManager removeItemAtPath:written[@"path"] error:nil];
+        *error = failure;
+        return nil;
+      }
+      [pictures addObject:picture];
+    }
+  }
+  NSMutableDictionary *reply = [End(YES) mutableCopy];
+  if (pictures.count == 1) [reply addEntriesFromDictionary:pictures.firstObject];
+  reply[@"pictures"] = pictures;
   return reply;
 }
 
@@ -886,7 +1010,8 @@ void ShatterOpenOverlay(void) {
   });
   ShatterRegisterMain(@"overlay.act", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!Current(input,error)) return nil;
-    if (input[@"confirm"]) return PickPicture(input[@"confirm"],YES,error);
+    if (input[@"groups"]) return Confirm(input[@"groups"],error);
+    if (input[@"confirm"]) return Confirm(@[@{@"out":input[@"confirm"],@"rect":frozen.selection[@"rect"]}],error);
     NSDictionary *model = [input[@"selection"] isKindOfClass:NSDictionary.class] ? input[@"selection"] : nil;
     NSRect r = Box(model[@"rect"]);
     if (!Coordinate(model[@"x"]) || !Coordinate(model[@"y"]) || !NSEqualRects(frozen.bounds,Box(model[@"bounds"])) ||
@@ -897,6 +1022,7 @@ void ShatterOpenOverlay(void) {
     BOOL changed = ![model isEqual:frozen.selection];
     if (changed) {
       frozen.selection = model;
+      frozen.extent = input[@"extent"] ? Box(input[@"extent"]) : r;
       frozen.marks = input[@"marks"] ?: @[];
       frozen.picker = input[@"picker"];
       frozen.ruler = input[@"ruler"];
@@ -911,7 +1037,7 @@ void ShatterOpenOverlay(void) {
   });
   ShatterRegisterMain(@"overlay.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!Current(input,error)) return nil;
-    return PickPicture(input[@"out"] ?: input[@"path"],NO,error);
+    return PickPicture(input[@"out"] ?: input[@"path"],nil,error);
   });
   ShatterRegisterMain(@"overlay.close", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (frozen && !Current(input,error)) return nil;

@@ -686,6 +686,7 @@ pub struct WorkflowRun {
 pub shareable service WorkflowRuns {
     fn update(change: |mut Vec<WorkflowRun>| -> str) -> str
     fn enqueue(job: str) -> bool
+    fn close()
     fn next() -> str
     fn prompt(ticket: str)
     fn next_prompt() -> str
@@ -703,9 +704,29 @@ pub layer ResidentWorkflows(): WorkflowRuns {
         std.sync.Shared.with_mutex<Vec<WorkflowRun>, str>(runs, change)
     }
     fn enqueue(job: str) -> bool { queue.try_send(job.clone()).is_ok() }
+    fn close() { queue.close() }
     fn next() -> str { queue.recv() ?? "" }
     fn prompt(ticket: str) { let _ = prompts.try_send(ticket.clone()) }
     fn next_prompt() -> str { prompts.recv() ?? "" }
+}
+
+priv fn stop_workflows() needs { World } {
+    WorkflowRuns.close()
+    let until = std.sys.Clock.now() + 300_000_000
+    while std.sys.Clock.now() < until {
+        let busy = WorkflowRuns.update { mut runs =>
+            let active = false
+            for item in mut runs {
+                if workflow_active(item) {
+                    item.state = "stopping"
+                    active = true
+                }
+            }
+            if active { "busy" } else { "" }
+        }
+        if busy.is_empty() { break }
+        std.time.sleep(std.time.millis(25))
+    }
 }
 
 priv fn workflow_active(run: WorkflowRun) -> bool {

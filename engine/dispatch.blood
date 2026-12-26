@@ -128,7 +128,8 @@ pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
         "native.failed" => note("native.callback", "failed"),
         "saved.shutdown" => {
-            finish_copies()
+            stop_workflows()
+            finish_copies(std.sys.Clock.now() + 2_000_000_000)
             let _ = shatter.native.call("saved.terminate", json)
         }
         "saved.ready" => { let _ = finish_copy(shatter.text(json, "id"), shatter.text(json, "token"), false) }

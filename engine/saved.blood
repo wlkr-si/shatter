@@ -157,8 +157,9 @@ priv fn finish_copy(id: str, token: str, command: bool) -> bool needs { World } 
     false
 }
 
-pub fn finish_copies() needs { World } {
+pub fn finish_copies(deadline: u64 = std.u64.MAX) needs { World } {
     for entry in std.sys.Fs.list(saved_queue()) ?? [] {
+        if std.sys.Clock.now() >= deadline { break }
         let _ = finish_copy(entry.name, "", false)
     }
 }

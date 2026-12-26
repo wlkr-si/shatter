@@ -104,6 +104,20 @@ void ShatterSystemTray(NSView *view) {
   [view addSubview:drop];
 }
 
+static void ExitOnSignal(void) {
+  signal(SIGTERM, SIG_DFL);
+  raise(SIGTERM);
+}
+
+static BOOL RequestShutdown(BOOL fromSignal) {
+  if (!ShatterCallback(^{ ShatterEmit(@"saved.shutdown", @{@"signal":@(fromSignal)}); })) return NO;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    if (fromSignal) ExitOnSignal();
+    _exit(0);
+  });
+  return YES;
+}
+
 @interface ShatterSystemDelegate : NSObject <NSApplicationDelegate>
 @end
 
@@ -113,7 +127,7 @@ void ShatterSystemTray(NSView *view) {
   return YES;
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
-  return ShatterCallback(^{ ShatterEmit(@"saved.shutdown", @{}); }) ? NSTerminateLater : NSTerminateCancel;
+  return RequestShutdown(NO) ? NSTerminateLater : NSTerminateCancel;
 }
 - (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
   ShatterCallback(^{
@@ -149,9 +163,9 @@ void ShatterSystemStart(NSApplication *app) {
   app.servicesProvider = delegate;
   static dispatch_source_t termination;
   signal(SIGTERM, SIG_IGN);
-  termination = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+  termination = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
   dispatch_source_set_event_handler(termination, ^{
-    ShatterCallback(^{ ShatterEmit(@"saved.shutdown", @{@"signal":@YES}); });
+    if (!RequestShutdown(YES)) ExitOnSignal();
   });
   dispatch_resume(termination);
 }
@@ -275,11 +289,13 @@ void ShatterOpenSystem(void) {
     if (kill(pid, SIGTERM) != 0) return ShatterFail(error, @"failed", @"Shatter could not stop its running app.");
     return @{@"changed":@YES};
   });
-  ShatterRegisterMain(@"saved.terminate", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    if ([input[@"signal"] boolValue]) {
-      signal(SIGTERM, SIG_DFL);
-      raise(SIGTERM);
-    } else [NSApp replyToApplicationShouldTerminate:YES];
+  ShatterRegister(@"saved.terminate", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if ([input[@"signal"] boolValue]) ExitOnSignal();
+    CFRunLoopRef loop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(loop, (__bridge CFArrayRef)@[NSModalPanelRunLoopMode, NSDefaultRunLoopMode], ^{
+      ShatterCallback(^{ [NSApp replyToApplicationShouldTerminate:YES]; });
+    });
+    CFRunLoopWakeUp(loop);
     return @{};
   });
   ShatterRegister(@"system.pick", CopiedPick);

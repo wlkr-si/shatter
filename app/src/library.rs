@@ -927,9 +927,15 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
         }
         let active = !value.is_empty();
         bar = bar.child(
-            ui::control(k, &format!("filter-{}", title.to_lowercase()), title, move |s, _| {
-                s.library.menu = if s.library.menu == Some(i) { None } else { Some(i) };
+            ui::control(k, &format!("filter-{}", title.to_lowercase()), title, move |s, tx| {
+                let l = &mut s.library;
+                l.menu = if l.menu == Some(i) { None } else { Some(i) };
+                if l.menu.is_some() {
+                    let at = l.choices[i].iter().position(|value| value == &l.filters[i]).map_or(0, |j| j + 1);
+                    tx.focus_when_shown(format!("choice-{at}"), true);
+                }
             })
+            .expanded(l.menu == Some(i))
             .px(8.)
             .gap(4.)
             .max_w((width / 7.).min(160.))
@@ -1083,7 +1089,15 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             .fill(k.page)
             .border(1., k.line)
             .radius(8.)
-            .anchored(target, rune::Side::Bottom, rune::Align::Center, 6.)
+            .anchored(target.clone(), rune::Side::Bottom, rune::Align::Center, 6.)
+            .role("listbox")
+            .focus_group()
+            .focus_return(target.clone())
+            .on_focus_within_change(move |s: &mut Window, on, tx| {
+                if !on && s.library.menu == Some(i) && tx.focused() != Some(target.as_str()) {
+                    s.library.menu = None;
+                }
+            })
             .panel(k, 0.5, 0.)
             .on_any_press(|s: &mut Window, _, p, _| {
                 if (p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h) && p.window_y > 102. {
@@ -1103,6 +1117,9 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .w_full()
                 .justify_start()
                 .px(9.)
+                .role("option")
+                .focus_fill(k.focus.alpha(0.14))
+                .press_on_return()
                 .a11y_selected(active)
                 .child(k.label(text, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate().a11y_hidden()),
             );

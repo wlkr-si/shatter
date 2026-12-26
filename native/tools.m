@@ -175,6 +175,17 @@ static void DrawComparisonStrip(CGContextRef strip, CGImageRef image, size_t row
   CGContextDrawImage(strip, CGRectMake(0, (CGFloat)height + row - h, w, h), image);
 }
 
+typedef struct { size_t x, y, right, bottom; } Extent;
+
+static Extent ClipArea(NSDictionary *box, size_t w, size_t h) {
+  size_t x = MIN(w, [box[@"x"] unsignedIntegerValue]), y = MIN(h, [box[@"y"] unsignedIntegerValue]);
+  return (Extent){x, y, x + MIN(w-x, [box[@"w"] unsignedIntegerValue]), y + MIN(h-y, [box[@"h"] unsignedIntegerValue])};
+}
+
+static void MaskArea(uint8_t *mask, size_t w, Extent r, uint8_t value) {
+  for (size_t y = r.y; y < r.bottom; y++) memset(mask + y*w+r.x, value, r.right-r.x);
+}
+
 static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSDictionary *areas = input[@"areas"];
   if (areas && (![areas isKindOfClass:NSDictionary.class] || areas.count > 32))
@@ -189,14 +200,14 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
   size_t w = MAX(aw,bw), h = MAX(ah,bh);
   BOOL check = [input[@"check"] boolValue];
   BOOL onlyAreas = areaCount && [input[@"only_areas"] boolValue];
-  if (check || onlyAreas) {
-    for (NSString *name in names) {
-      NSDictionary *box = areas[name];
-      if ([box[@"x"] unsignedIntegerValue] >= w || [box[@"y"] unsignedIntegerValue] >= h) {
-        CGImageRelease(a);
-        CGImageRelease(b);
-        return ShatterFail(error, @"usage", @"Each named area needs to intersect the picture.");
-      }
+  Extent regions[32];
+  size_t differences[32] = {0};
+  for (size_t i = 0; i < areaCount; i++) {
+    regions[i] = ClipArea(areas[names[i]], w, h);
+    if ((check || onlyAreas) && (regions[i].x == w || regions[i].y == h)) {
+      CGImageRelease(a);
+      CGImageRelease(b);
+      return ShatterFail(error, @"usage", @"Each named area needs to intersect the picture.");
     }
   }
   BOOL extended = check && ExtendedComparison(a, b);
@@ -225,89 +236,76 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
   BOOL reveal = [input[@"view"] isEqual:@"reveal"];
   BOOL monochrome = [input[@"view"] isEqual:@"mask"];
   size_t divider = w * [input[@"divider"] unsignedIntegerValue] / 100;
-  typedef struct { size_t x, y, right, bottom; } Extent;
-  Extent regions[32];
-  size_t differences[32] = {0};
-  for (size_t i = 0; i < areaCount; i++) {
-    NSDictionary *box = areas[names[i]];
-    size_t x = MIN(w, [box[@"x"] unsignedIntegerValue]), y = MIN(h, [box[@"y"] unsignedIntegerValue]);
-    regions[i] = (Extent){x, y, x + MIN(w-x, [box[@"w"] unsignedIntegerValue]), y + MIN(h-y, [box[@"h"] unsignedIntegerValue])};
-  }
   NSMutableData *mask = (onlyAreas || [input[@"skip"] count]) ? [NSMutableData dataWithLength:w*h] : nil;
   uint8_t *excluded = mask.mutableBytes;
   if (onlyAreas) {
     memset(excluded, 1, w*h);
-    for (size_t i = 0; i < areaCount; i++) {
-      Extent r = regions[i];
-      for (size_t y = r.y; y < r.bottom; y++) memset(excluded + y*w+r.x, 0, r.right-r.x);
-    }
+    for (size_t i = 0; i < areaCount; i++) MaskArea(excluded, w, regions[i], 0);
   }
-  for (NSDictionary *box in input[@"skip"]) {
-    size_t x = MIN(w, [box[@"x"] unsignedIntegerValue]), y = MIN(h, [box[@"y"] unsignedIntegerValue]);
-    size_t width = MIN(w-x, [box[@"w"] unsignedIntegerValue]), height = MIN(h-y, [box[@"h"] unsignedIntegerValue]);
-    for (size_t row = y; row < y+height; row++) memset(excluded + row*w+x, 1, width);
-  }
+  for (NSDictionary *box in input[@"skip"]) MaskArea(excluded, w, ClipArea(box,w,h), 1);
   size_t step = MAX(12, (MAX(w,h)+95)/96);
   size_t cols = (w+step-1)/step;
   NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
   Extent *bounds = cells.mutableBytes;
   BOOL draw = input[@"out"] != nil;
   BOOL wholeRows = !draw && !excluded && !extended && aw == bw && ah == bh && tolerance >= 0;
-  for (size_t y = 0; y < h; y++) for (size_t x = 0; x < w; x++, p += 4, q += 4) {
-    if (extended && !x && !(y % stripRows)) {
+  float limit = tolerance / 255.0f + 0.000001f;
+  for (size_t y = 0; y < h; y++) {
+    if (extended && !(y % stripRows)) {
       DrawComparisonStrip(stripA, a, y);
       DrawComparisonStrip(stripB, b, y);
     }
-    if (!x && wholeRows && !memcmp(p, q, w * 4)) {
+    if (wholeRows && !memcmp(p, q, w * 4)) {
       count += w;
       p += w * 4;
       q += w * 4;
-      break;
+      continue;
     }
-    BOOL inA = x < aw && y < ah, inB = x < bw && y < bh;
-    BOOL diff = NO;
-    if ((inA || inB) && (!excluded || !excluded[y*w+x])) {
-      count++;
-      if (extended && inA && inB) {
-        size_t offset = ((y % stripRows) * w + x) * 4;
-        float limit = tolerance / 255.0f + 0.000001f;
-        for (size_t k = offset; k < offset + 4; k++) {
-          float delta = fabsf(wideA[k] - wideB[k]);
-          if (!isfinite(delta) || delta > limit) { diff = YES; break; }
+    for (size_t x = 0; x < w; x++, p += 4, q += 4) {
+      BOOL inA = x < aw && y < ah, inB = x < bw && y < bh;
+      BOOL diff = NO;
+      if ((inA || inB) && (!excluded || !excluded[y*w+x])) {
+        count++;
+        if (extended && inA && inB) {
+          size_t offset = ((y % stripRows) * w + x) * 4;
+          for (size_t k = offset; k < offset + 4; k++) {
+            float delta = fabsf(wideA[k] - wideB[k]);
+            if (!isfinite(delta) || delta > limit) { diff = YES; break; }
+          }
+        } else if (!tolerance) diff = inA != inB || memcmp(p, q, 4) != 0;
+        else {
+          diff = inA != inB;
+          for (int k = 0; k < 4; k++) if (abs(p[k]-q[k]) > tolerance) diff = YES;
         }
-      } else if (!tolerance) diff = inA != inB || memcmp(p, q, 4) != 0;
-      else {
-        diff = inA != inB;
-        for (int k = 0; k < 4; k++) if (abs(p[k]-q[k]) > tolerance) diff = YES;
       }
-    }
-    if (diff) {
-      changed++;
-      for (size_t i = 0; i < areaCount; i++) {
-        Extent r = regions[i];
-        if (x >= r.x && x < r.right && y >= r.y && y < r.bottom) differences[i]++;
+      if (diff) {
+        changed++;
+        for (size_t i = 0; i < areaCount; i++) {
+          Extent r = regions[i];
+          if (x >= r.x && x < r.right && y >= r.y && y < r.bottom) differences[i]++;
+        }
+        Extent *cell = &bounds[(y/step)*cols+x/step];
+        if (!cell->right) *cell = (Extent){x,y,x+1,y+1};
+        else {
+          cell->x = MIN(cell->x,x);
+          cell->right = MAX(cell->right,x+1);
+          cell->bottom = y+1;
+        }
       }
-      Extent *cell = &bounds[(y/step)*cols+x/step];
-      if (!cell->right) *cell = (Extent){x,y,x+1,y+1};
-      else {
-        cell->x = MIN(cell->x,x);
-        cell->right = MAX(cell->right,x+1);
-        cell->bottom = y+1;
+      if (!draw) continue;
+      if (reveal) {
+        if (x >= divider) memcpy(p, q, 4);
+      } else if (monochrome) {
+        p[0] = p[1] = p[2] = diff ? 255 : 0;
+        p[3] = 255;
+      } else if (overlay) {
+        for (int k = 0; k < 4; k++) p[k] = (p[k]+q[k]+1)/2;
+      } else {
+        p[0] = diff ? 255 : 0;
+        p[1] = diff ? 46 : 0;
+        p[2] = diff ? 90 : 0;
+        p[3] = diff ? 255 : 0;
       }
-    }
-    if (!draw) continue;
-    if (reveal) {
-      if (x >= divider) memcpy(p, q, 4);
-    } else if (monochrome) {
-      p[0] = p[1] = p[2] = diff ? 255 : 0;
-      p[3] = 255;
-    } else if (overlay) {
-      for (int k = 0; k < 4; k++) p[k] = (p[k]+q[k]+1)/2;
-    } else {
-      p[0] = diff ? 255 : 0;
-      p[1] = diff ? 46 : 0;
-      p[2] = diff ? 90 : 0;
-      p[3] = diff ? 255 : 0;
     }
   }
   if (extended) {

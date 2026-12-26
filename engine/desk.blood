@@ -1,0 +1,128 @@
+namespace shatter.engine
+
+priv fn configured_keys(stored: std.json.Value) -> str {
+    let table = std.json.object()
+    for def in shatter.schema() {
+        if def.key.starts_with("hotkey_") {
+            table.push(def.key[7..def.key.len()].clone(), stored.get(def.key) ?? def.initial.clone())
+        }
+    }
+    std.json.encode(table.finish())
+}
+
+priv fn menu_for(table: str) -> str needs { World } {
+    let rows: Vec<std.json.Value> = []
+    for name in ["region", "screen", "last", "library", "settings"] {
+        if name == "library" { rows.push(std.json.object().finish()) }
+        let title = match name {
+            "region" => "Select Area",
+            "screen" => "Capture Screen",
+            "last" => "Capture Last Area",
+            "library" => "Library",
+            _ => "Settings…",
+        }
+        let item = std.json.object()
+        item.push("name", .Str { value: name.clone() })
+        item.push("title", .Str { value: title })
+        item.push("key", .Str { value: shatter.text(table, name) })
+        rows.push(item.finish())
+    }
+    shatter.native.call("tray.set", "{\"items\":${std.json.encode(rows)},\"visible\":${!dev()}}")
+}
+
+priv fn apply_keys(table: str, dry: bool) -> str needs { World } {
+    let operation = if dry || dev() { "keys.check" } else { "keys.set" }
+    shatter.native.call(operation, "{\"keys\":$table}")
+}
+
+priv fn replace_keys(request: str) -> str needs { World } {
+    let .Object { keys, values } = shatter.field(request, "keys") else { return shatter.refuse("usage", "Give keys as an object of shortcut names and values.") }
+    let edits = std.json.object()
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        let key = "hotkey_${keys[i]}"
+        if !seen.insert(key.clone()) || shatter.find_setting(key).is_none() { return shatter.refuse("usage", "Give each shortcut from keys list once.") }
+        edits.push(key, values[i])
+    }
+    for def in shatter.schema() {
+        if def.key.starts_with("hotkey_") && !seen.contains(def.key) { edits.push(def.key, .Str { value: "" }) }
+    }
+    let dry = shatter.flag(request, "dry")
+    let result = settings("{\"ask\":\"settings.apply\",\"values\":${std.json.encode(edits.finish())},\"dry\":$dry}")
+    if !shatter.text(result, "error").is_empty() { return result }
+    shatter.put(shatter.put(key_status(), "changed", std.json.encode(shatter.flag(result, "changed"))), "dry", "$dry")
+}
+
+priv fn key_status() -> str needs { World } {
+    let live = shatter.native.call("keys.list", "{}")
+    let keys = configured_keys(stored_settings() ?? .Null)
+    shatter.put(shatter.put(live, "keys", keys), "development", "${dev()}")
+}
+
+pub fn desk(name: str, request: str) -> str needs { World } {
+    if name == "keys.list" { return key_status() }
+    if name == "keys.set" { return replace_keys(request) }
+    if name == "tray.state" { return shatter.native.call(name, "{}") }
+    if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
+    match name {
+        "keys.press" | "tray.press" => {
+            let action = shatter.text(request, "name")
+            let page = name == "tray.press" && (action == "library" || action == "settings")
+            if !page && shatter.find_setting("hotkey_$action").is_none() { return shatter.refuse("not-found", "Choose an action from keys list.") }
+            let kind = if name == "tray.press" { "tray" } else { "key" }
+            shatter.native.call("desk.press", shatter.put(request, "kind", shatter.quote(kind)))
+        }
+        "tray.shot" | "toast.show" | "sound.play" => shatter.native.call(name, request),
+        "toast.open" => {
+            if !shatter.flag(request, "front") { return shatter.refuse("refused", "Use --front to open the capture.") }
+            shatter.native.call("open.path", request)
+        }
+        _ => shatter.refuse("usage", "Choose a command from describe."),
+    }
+}
+
+pub fn announce_capture(receipt: str, rect: str) needs { World } {
+    if shatter.text(receipt, "id").is_empty() { return }
+    if setting_value("sound").as_bool() ?? false { let _ = shatter.native.call("sound.play", "{}") }
+    if setting_value("toast").as_bool() ?? true {
+        let file = shatter.quote(shatter.text(receipt, "original"))
+        let id = shatter.quote(shatter.text(receipt, "id"))
+        let _ = shatter.native.call("toast.show", "{\"path\":$file,\"id\":$id,\"front\":true,\"from\":$rect}")
+    }
+}
+
+priv fn desk_action(input: str) -> str needs { World } {
+    let event = shatter.text(input, "event")
+    if event == "desk.ready" {
+        let table = configured_keys(stored_settings() ?? .Null)
+        let result = apply_keys(table, false)
+        let _ = menu_for(table)
+        return result
+    }
+    if event == "toast" { return desk("toast.open", input) }
+    let name = shatter.text(input, "name")
+    if name == "region" { return overlay("overlay.open", input) }
+    let front = shatter.flag(input, "front")
+    if event == "tray" && (name == "library" || name == "settings") {
+        return window_request("{\"ask\":\"window.show\",\"page\":\"$name\",\"front\":$front}")
+    }
+    if name == "last" || name == "screen" {
+        let request = "{\"ask\":\"capture\",\"kind\":\"$name\"}"
+        if !front { request = shatter.put(shatter.put(request, "copy", "false"), "save", "false") }
+        let path = shatter.text(input, "path")
+        if name == "last" && !path.is_empty() { request = shatter.put(request, "from", shatter.quote(path)) }
+        let receipt = capture_still(request)
+        if front {
+            let rect = if name == "last" { std.json.encode(shatter.field(receipt, "rect")) } else { "{}" }
+            announce_capture(receipt, rect)
+        }
+        return receipt
+    }
+    shatter.refuse("not-found", "This shortcut has no action.")
+}
+
+pub fn desk_event(input: str) needs { World } {
+    let outcome = desk_action(input)
+    let code = shatter.text(outcome, "code")
+    if !code.is_empty() { note("desk", code) }
+}

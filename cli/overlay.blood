@@ -64,3 +64,36 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
         _ => usage("Use overlay open [FILE], move|down|up X Y, drag X Y X2 Y2, key KEY, shot FILE, state or close."),
     }
 }
+
+pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let group = args[0]
+    let verb = args.get(1) ?? (if group == "keys" { "list" } else { "state" })
+    let op = "$group.$verb"
+    let front = args.contains("--front")
+    let request = "{\"ask\":${shatter.quote(op)},\"dry\":$dry,\"front\":$front}"
+    let values: Vec<str> = []
+    for i in 2..args.len() {
+        if args[i] != "--front" { values.push(args[i].clone()) }
+    }
+    match op {
+        "keys.list" | "tray.state" | "sound.play" if values.is_empty() => ask(request),
+        "keys.set" if values.len() == 1 => {
+            let table = std.json.decode<std.json.Value>(values[0]) ?? .Null
+            if !table.is_object() { return usage("Give keys set an object of names and shortcuts.") }
+            ask(shatter.put(request, "keys", std.json.encode(table)))
+        }
+        "keys.press" | "tray.press" if values.len() == 1 || values.len() == 2 => {
+            if values.len() == 2 {
+                if values[0] != "region" && values[0] != "last" { return usage("Only region and last accept a sample file.") }
+                request = shatter.put(request, "path", shatter.quote(absolute(values[1])))
+            }
+            ask(shatter.put(request, "name", shatter.quote(values[0])))
+        }
+        "tray.shot" if values.len() == 1 => ask(shatter.put(request, "out", shatter.quote(absolute(values[0])))),
+        "toast.show" | "toast.open" if values.len() == 1 || (op == "toast.show" && values.len() == 3 && values[1] == "--out") => {
+            if values.len() == 3 { request = shatter.put(request, "out", shatter.quote(absolute(values[2]))) }
+            ask(shatter.put(request, "path", shatter.quote(absolute(values[0]))))
+        }
+        _ => usage("Use keys list|set|press, tray state|shot|press, toast show|open or sound play."),
+    }
+}

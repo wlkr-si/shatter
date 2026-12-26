@@ -47,7 +47,23 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
             next = shatter.put(next, keys[i], std.json.encode(values[i]))
         }
     }
-    if changed && !dry { std.sys.Fs.write_atomic("${home()}/settings.json", "$next\n")? }
+    if changed {
+        let before = configured_keys(stored)
+        let after = configured_keys(std.json.decode<std.json.Value>(next) ?? .Null)
+        if before != after {
+            let result = apply_keys(after, dry)
+            if !shatter.text(result, "error").is_empty() { return result }
+        }
+        if !dry {
+            try { std.sys.Fs.write_atomic("${home()}/settings.json", "$next\n")? } catch {
+                std.sys.IoError { kind, path } => {
+                    if before != after { let _ = apply_keys(before, false) }
+                    fail std.sys.IoError { kind, path }
+                }
+            }
+            if before != after { let _ = menu_for(after) }
+        }
+    }
     for def in shatter.schema() {
         if name == "settings.get" || name == "settings.set" {
             if key != def.key { continue }

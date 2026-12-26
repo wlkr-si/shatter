@@ -16,6 +16,7 @@ pub fn answer(request: str) -> str needs { World } {
         "capture" => capture_still(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),
+        "keys.list" | "keys.set" | "keys.press" | "tray.state" | "tray.shot" | "tray.press" | "toast.show" | "toast.open" | "sound.play" => desk(name, request),
         _ if name.starts_with("overlay.") => overlay(name, request),
         "share" => uploader_request(request),
         _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request),
@@ -45,6 +46,7 @@ pub fn answer(request: str) -> str needs { World } {
 pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
         "record.ended" => recorded(json),
+        "desk.ready" | "key" | "tray" | "toast" => desk_event(json),
         "overlay.input" => { let _ = overlay("overlay.act", json) }
         _ => {}
     }

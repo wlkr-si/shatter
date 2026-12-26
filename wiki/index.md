@@ -3,3 +3,4 @@
 - [log.md](log.md): one dated line for each decision, change or finding
 - [approach.md](approach.md): the choices everything else rests on, and why
 - [night-run.md](night-run.md): limits and approvals for the build of 2026-12-25
+- [first-trial.md](first-trial.md): the first agent trial, command counts and remaining gaps

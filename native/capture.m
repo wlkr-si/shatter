@@ -133,7 +133,7 @@ static NSDictionary *Windows(NSError **error) {
   if (!content) return nil;
   NSMutableDictionary *remaining = [NSMutableDictionary dictionary];
   for (SCWindow *window in content.windows) {
-    if (Selectable(window)) remaining[@(window.windowID)] = window;
+    if (Selectable(window) && (window.isOnScreen || window.title.length)) remaining[@(window.windowID)] = window;
   }
   NSMutableArray *windows = [NSMutableArray array];
   for (NSDictionary *entry in WindowOrder()) {
@@ -365,6 +365,38 @@ static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect 
   return tiles;
 }
 
+static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL shadow) {
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  size_t width = lround(bounds->size.width * scale), height = lround(bounds->size.height * scale);
+  CGContextRef mask = CGBitmapContextCreate(NULL, w, h, 8, 0, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+  if (!mask) return NO;
+  CGContextDrawImage(mask, CGRectMake(0, 0, w, h), image);
+  const uint8_t *alpha = CGBitmapContextGetData(mask);
+  size_t stride = CGBitmapContextGetBytesPerRow(mask);
+  size_t top = h, bottom = 0;
+  BOOL visible = NO;
+  for (size_t y = 0; y < h; ++y) {
+    const uint8_t *row = alpha + y * stride;
+    if (row[w / 2] >= 242) {
+      top = MIN(top, y);
+      bottom = y + 1;
+    }
+    if (!visible) {
+      for (size_t x = 0; x < w; ++x) {
+        if (row[x] > 8) { visible = YES; break; }
+      }
+    }
+  }
+  CGContextRelease(mask);
+  if (shadow) {
+    CGFloat y = (h - (CGFloat)height) / 2;
+    if (bottom > top && fabs((CGFloat)(bottom - top) - height) <= 2) y = ((CGFloat)top + bottom - height) / 2;
+    bounds->origin.x -= (w - (CGFloat)width) / (2 * scale);
+    bounds->origin.y -= y / scale;
+  }
+  return visible;
+}
+
 static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
   NSString *out = input[@"out"] ?: input[@"path"];
   if (!color && !out.length) {
@@ -445,9 +477,10 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
     return result;
   }
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-  if (window && shadow) {
-    bounds.origin.x -= (w / scale - bounds.size.width) / 2;
-    bounds.origin.y -= (h / scale - bounds.size.height) / 2;
+  if (window && (shadow || ![meta[@"onscreen"] boolValue]) && !WindowBounds(image, &bounds, scale, shadow)) {
+    CGImageRelease(image);
+    *error = ShatterRefusal(@"refused", @"Restore the window before capturing it. macOS returned an empty picture.");
+    return nil;
   }
   BOOL saved = WritePNG(image, out, error);
   CGImageRelease(image);

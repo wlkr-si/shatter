@@ -296,9 +296,21 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
 static CVPixelBufferRef SampleFrame(ShatterWriter *writer, double t) {
   CVPixelBufferRef frame = NULL;
   if (CVPixelBufferPoolCreatePixelBuffer(NULL, writer.pixels.pixelBufferPool, &frame) != kCVReturnSuccess) return NULL;
-  CVPixelBufferLockBaseAddress(frame, 0);
+  if (CVPixelBufferLockBaseAddress(frame, 0) != kCVReturnSuccess) {
+    CVPixelBufferRelease(frame);
+    return NULL;
+  }
   size_t w = CVPixelBufferGetWidth(frame), h = CVPixelBufferGetHeight(frame);
-  CGContextRef ctx = Bitmap(CVPixelBufferGetBaseAddress(frame), w, h, CVPixelBufferGetBytesPerRow(frame));
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceITUR_709);
+  CGContextRef ctx = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(frame), w, h, 8, CVPixelBufferGetBytesPerRow(frame),
+      space, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+  CVBufferSetAttachment(frame, kCVImageBufferCGColorSpaceKey, space, kCVAttachmentMode_ShouldPropagate);
+  CGColorSpaceRelease(space);
+  if (!ctx) {
+    CVPixelBufferUnlockBaseAddress(frame, 0);
+    CVPixelBufferRelease(frame);
+    return NULL;
+  }
   CGContextScaleCTM(ctx, w / 640., h / 360.);
   CGContextSetRGBFillColor(ctx, .055, .102, .188, 1);
   CGContextFillRect(ctx, CGRectMake(0, 0, 640, 360));
@@ -1022,14 +1034,22 @@ static ShatterRecording *current;
     w = (int)config.width;
     h = (int)config.height;
   }
+  __block BOOL cancelled;
+  dispatch_sync(recorderQueue, ^{ cancelled = self->_stopRequested; });
+  if (cancelled) return NO;
   _writer = [ShatterWriter new];
   if (![_writer open:_url width:w height:h fps:_fps options:options live:YES error:error]) return NO;
   if (_stream) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block NSError *failure;
-    [_stream startCaptureWithCompletionHandler:^(NSError *problem) {
+    SCStream *stream = _stream;
+    __weak ShatterRecording *recording = self;
+    [stream startCaptureWithCompletionHandler:^(NSError *problem) {
       failure = problem;
       dispatch_semaphore_signal(done);
+      if (!problem) dispatch_async(recorderQueue, ^{
+        if (!current || current != recording) [stream stopCaptureWithCompletionHandler:nil];
+      });
     }];
     if (!Wait(done, 8, error)) return NO;
     if (failure) {

@@ -118,13 +118,15 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
     loop {
         if std.sys.Clock.now() >= until { return shatter.refuse("timeout", "Check record status. The wait ended after 24 hours.") }
         let status = ask(r#"{"ask":"record.status"}"#)
-        if shatter.text(status, "state") == "failed" && shatter.text(status, "recording") == session { return status }
+        let reported = shatter.text(status, "recording")
+        if !reported.is_empty() && reported != session { return shatter.refuse("conflict", "Another recording started. Find the finished capture in history.") }
+        if shatter.text(status, "state") == "failed" && reported == session { return status }
         if !shatter.text(status, "code").is_empty() && shatter.text(status, "code") != "busy" { return status }
         if shatter.text(status, "code") == "busy" {
             std.time.sleep(std.time.millis(250))
             continue
         }
-        if shatter.text(status, "recording") != session { return shatter.refuse("conflict", "Another recording started. Find the finished capture in history.") }
+        if reported != session { return shatter.refuse("conflict", "The recording is no longer active. Find the finished capture in history.") }
         if shatter.text(status, "state") == "idle" {
             let reply = shatter.put(status, "changed", "true")
             if out.is_empty() { return reply }

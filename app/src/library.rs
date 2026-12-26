@@ -18,6 +18,7 @@ use std::{
 use ui::{glyph, scroll};
 
 struct Item {
+    id: Arc<str>,
     meta: Value,
     path: PathBuf,
     modified: Option<(u64, std::time::SystemTime)>,
@@ -28,7 +29,7 @@ struct Item {
 }
 impl Item {
     fn id(&self) -> &str {
-        field(&self.meta, "id")
+        &self.id
     }
     fn current(&self) -> bool {
         let identity = field(&self.meta, "match_directory");
@@ -101,7 +102,7 @@ pub struct Library {
     choices: [Vec<String>; 4],
     menu: Option<usize>,
     visible: Vec<usize>,
-    positions: HashMap<String, usize>,
+    positions: HashMap<Arc<str>, usize>,
     columns: Cell<usize>,
     layout: RefCell<Grid>,
     layout_version: u64,
@@ -180,8 +181,8 @@ impl Library {
             .map(|(i, _)| i)
             .collect();
         self.positions.clear();
-        self.positions.extend(self.visible.iter().enumerate().map(|(pos, &i)| (self.items[i].id().to_owned(), pos)));
-        self.picks.retain(|id| self.positions.contains_key(id));
+        self.positions.extend(self.visible.iter().enumerate().map(|(pos, &i)| (self.items[i].id.clone(), pos)));
+        self.picks.retain(|id| self.positions.contains_key(id.as_str()));
         if let Some(pos) = self.position() {
             self.selected = Some(self.items[self.visible[pos]].meta.clone());
         } else {
@@ -327,7 +328,7 @@ impl Library {
         if !toggle {
             self.picks.clear()
         }
-        if extend && let (Some(&start), Some(&end)) = (self.positions.get(&self.anchor), self.positions.get(&id)) {
+        if extend && let (Some(&start), Some(&end)) = (self.positions.get(self.anchor.as_str()), self.positions.get(id.as_str())) {
             for &j in &self.visible[start.min(end)..=start.max(end)] {
                 self.picks.insert(self.items[j].id().into());
             }
@@ -487,7 +488,8 @@ impl Window {
                         if generation != current.load(Ordering::Relaxed) {
                             return None;
                         }
-                        let dir = root.join(field(&meta, "id"));
+                        let id: Arc<str> = field(&meta, "id").into();
+                        let dir = root.join(id.as_ref());
                         let render = dir.join("render.png");
                         let edited = meta["edited"] == true || dir.join("edit.json").is_file();
                         if edited && !render.is_file() && meta["kind"] != "video" {
@@ -517,7 +519,7 @@ impl Window {
                             String::new()
                         };
                         let modified = if edited { stamp(&path) } else { None };
-                        Some(Item { meta, edited, modified, path, day: String::new(), time: String::new(), duration })
+                        Some(Item { id, meta, edited, modified, path, day: String::new(), time: String::new(), duration })
                     })
                     .collect())
             },
@@ -712,8 +714,8 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let selected = s.library.picks.contains(id);
     let current = item.current();
     let title = if current { name(v) } else { id };
-    let drag_id = id.to_owned();
-    let open_id: Rc<str> = id.into();
+    let drag_id = item.id.clone();
+    let open_id = item.id.clone();
     let (key_id, toggle_id, range_id, menu_id, select_id, details_id) =
         (open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone(), open_id.clone());
     let video = v["kind"] == "video";
@@ -756,17 +758,21 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .drag_out(move |_: &Window| {
             let capture = drag_id.clone();
             Some(DragItem::new().promise(&filename, move |destination| {
-                let reply = ask(json!({"ask":"render","id":capture})).map_err(std::io::Error::other)?;
+                let reply = ask(json!({"ask":"render","id":capture.as_ref()})).map_err(std::io::Error::other)?;
                 std::fs::copy(field(&reply, "path"), destination).map(|_| ())
             }))
         });
     let mut face = el()
         .key("tile-picture")
+        .absolute(0., 0.)
         .matched(id)
         .matched_motion(motion::FLIGHT)
         .size(w, height)
         .clip_rounded(6.)
         .fill(k.mat)
+        .group_fill(k.mat.mix(k.ink, 0.07))
+        .group_motion(motion::EXIT, motion::EXIT)
+        .press(k.ink.alpha(0.12))
         .border(if selected { 2. } else { 1. }, if selected { k.focus } else { k.line })
         .group_press_scale(if k.reduced { 1. } else { 0.97 })
         .press_motion(motion::PRESS, motion::PRESS)
@@ -775,18 +781,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     if let Some(cache) = &s.cache {
         face = face.pixels_fit(s.library.thumbnail(cache, item).pixels(), SurfaceFit::Fit);
     }
-    let tile = tile.child(
-        face.child(
-            el().absolute(0., 0.)
-                .size(w, height)
-                .radius(6.)
-                .group_fill(k.ink.alpha(0.07))
-                .group_motion(motion::EXIT, motion::EXIT)
-                .group_press()
-                .press(k.ink.alpha(0.12))
-                .press_motion(motion::PRESS, motion::PRESS),
-        ),
-    );
+    let tile = tile.child(face);
     let mut caption = row().w_full().px(3.).min_h(28.).center_y().gap(5.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.).grow(1.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))
@@ -875,7 +870,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
         .virtual_rows_version((l.layout_version, cols))
         .virtual_row_heights(move |_: &Window, i| h + if heights[i].2 { 34. } else { 0. })
         .virtual_row_heights_version((l.layout_version, cols, h.to_bits()))
-        .virtual_overscan(0.40, 0.10);
+        .virtual_overscan(0.25, 0.10);
     let y = l.scroll_y.clone();
     scroll("captures")
         .max_w(free + 48.)

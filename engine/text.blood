@@ -76,7 +76,7 @@ priv fn recognize_text(request: str) -> str needs { World } {
     let query = text_preferences(shatter.put(input, "list", "false"))
     let on = shatter.field(request, "on")
     let pattern = !((on.get("pattern") ?? .Null).as_str() ?? "").is_empty()
-    let accurate = shatter.flag(request, "accurate") || pattern
+    let accurate = shatter.flag(request, "accurate") || pattern || shape != "original"
     let saved = if stamp.is_empty() { "" } else {
         try { words_corrected(id, stamp)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
     }

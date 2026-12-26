@@ -18,6 +18,10 @@ struct Correction {
     input: TextEdit,
 }
 
+fn source_index(piece: &Value) -> usize {
+    piece["line"].as_u64().unwrap_or_default().saturating_sub(1) as usize
+}
+
 struct Address {
     action: &'static str,
     value: String,
@@ -70,22 +74,26 @@ impl Words {
 
     fn selection(&self) -> String {
         let Some(page) = self.read() else { return String::new() };
+        let copy = &page["copy"];
         if self.picked.is_empty() {
-            return field(page, "text").into();
+            return field(copy, "text").into();
         }
         let mut text = String::new();
         let mut previous = None;
         for &i in &self.picked {
-            let Some(line) = page["lines"].get(i) else { continue };
+            let Some(line) = copy["lines"].get(i) else { continue };
             let prefix = field(line, "prefix");
             if previous == Some(i) {
+                if line["join_hyphen"] == true {
+                    text.pop();
+                }
                 text.push_str(prefix);
             } else {
-                if previous.is_some() {
+                if !text.is_empty() {
                     text.push('\n');
                 }
-                if i == 0 || prefix.contains(['\n', '\t']) {
-                    text.push_str(prefix.rsplit(['\n', '\t']).next().unwrap_or_default());
+                if copy["shape"] == "code" {
+                    text.push_str(prefix.trim_start_matches('\n'));
                 }
             }
             text.push_str(field(line, "text"));
@@ -110,7 +118,7 @@ pub fn open(s: &mut Window, tx: &mut Tx, name: String, source: Source) {
         qr: None,
         pending: false,
     });
-    read(s);
+    read(s, "auto");
 }
 
 pub(super) fn driven() -> bool {
@@ -138,7 +146,7 @@ pub fn invalidate(s: &mut Window) {
     }
 }
 
-fn read(s: &mut Window) {
+fn read(s: &mut Window, shape: &'static str) {
     let Some(w) = &mut s.words else { return };
     let query = match &w.source {
         Source::Capture(id) => Ok(id.clone()),
@@ -146,9 +154,10 @@ fn read(s: &mut Window) {
     };
     w.ticket = NEXT.fetch_add(1, Ordering::Relaxed);
     let ticket = w.ticket;
-    let auto_allowed = rune::is_headless() || (s.focused && !driven());
+    let auto_allowed = shape == "auto" && (rune::is_headless() || (s.focused && !driven()));
+    let selected = w.read().map(|page| w.picked.iter().map(|&i| source_index(&page["copy"]["lines"][i])).collect::<std::collections::BTreeSet<_>>());
+    let previous = w.page.take();
     w.pending = true;
-    w.page = None;
     w.expired = false;
     w.cache = s.waker.clone().zip(s.cache.as_ref()).map(|(waker, cache)| ImageCache::new(waker).with_default_limits(cache.default_limits()));
     w.correction = None;
@@ -158,8 +167,8 @@ fn read(s: &mut Window) {
     s.run(
         move || {
             Ok(match query {
-                Ok(id) => ask(json!({"ask":"text.view","id":id})),
-                Err(path) => line::file_command(&["text", "view", &path]),
+                Ok(id) => ask(json!({"ask":"text.view","id":id,"shape":shape})),
+                Err(path) => line::file_command(&["text", "view", &path, "--shape", shape]),
             })
         },
         move |s, answer| {
@@ -170,6 +179,18 @@ fn read(s: &mut Window) {
             w.pending = false;
             match answer {
                 Ok(page) => {
+                    if let Some(selected) = &selected
+                        && !selected.is_empty()
+                        && let Some(prior) = &previous
+                        && prior["reading"] == page["reading"]
+                        && prior["lines"] == page["lines"]
+                    {
+                        w.picked = items(&page["copy"], "lines")
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, piece)| selected.contains(&source_index(piece)).then_some(i))
+                            .collect();
+                    }
                     let auto = auto_allowed && page["auto_copy"] == true && !field(&page, "text").is_empty();
                     w.page = Some(page);
                     if auto {
@@ -235,9 +256,11 @@ fn copy(s: &mut Window) {
     let mut ask_copy = if id.is_empty() {
         json!({"ask":"clipboard.write","text":selection})
     } else {
-        let mut req = json!({"ask":"text.copy","id":id,"reading":page["reading"]});
+        let mut req = json!({"ask":"text.copy","id":id,"reading":page["reading"],"shape":page["copy"]["shape"]});
         if !w.picked.is_empty() {
-            req["lines"] = json!(w.picked.iter().map(|i| i + 1).collect::<Vec<_>>());
+            let mut lines = w.picked.iter().map(|&i| source_index(&page["copy"]["lines"][i]) + 1).collect::<Vec<_>>();
+            lines.sort_unstable();
+            req["lines"] = json!(lines);
         }
         req
     };
@@ -283,11 +306,12 @@ fn drag(s: &mut Window, d: &Drag, tx: &mut Tx) {
     let span = geometry(page, d.w, d.h);
     let [left, right] = [d.start_x.min(d.x), d.start_x.max(d.x)];
     let [top, bottom] = [d.start_y.min(d.y), d.start_y.max(d.y)];
-    let Some(lines) = page["lines"].as_array() else { return };
+    let Some(lines) = page["copy"]["lines"].as_array() else { return };
     w.picked = lines
         .iter()
         .enumerate()
-        .filter_map(|(i, line)| {
+        .filter_map(|(i, piece)| {
+            let line = page["lines"].get(source_index(piece))?;
             let [x, y, w, h] = bounds(line, span);
             (left <= x + w + 3. && right >= x - 3. && top <= y + h + 3. && bottom >= y - 3.).then_some(i)
         })
@@ -299,14 +323,14 @@ fn drag(s: &mut Window, d: &Drag, tx: &mut Tx) {
     }
 }
 
-fn edit(s: &mut Window, tx: &mut Tx, index: usize) {
+fn edit(s: &mut Window, tx: &mut Tx, index: usize, position: usize) {
     let Some(w) = &mut s.words else { return };
     let Some(page) = w.read().filter(|page| w.current() && !w.pending && !field(page, "id").is_empty()) else { return };
     let Some(line) = page["lines"].get(index) else { return };
     let mut input = TextEdit::new(field(line, "text"));
     input.set_selection(0, input.text.len());
     w.correction = Some(Correction { line: index, input });
-    w.picked = vec![index];
+    w.picked = vec![position];
     w.address = None;
     tx.focus_when_shown("words-correction", true);
 }
@@ -322,7 +346,7 @@ fn change_line(s: &mut Window, tx: &mut Tx, line: usize, text: Option<String>) {
     let Some(page) = w.read().filter(|_| w.current() && !w.pending) else { return };
     let restoring = text.is_none();
     let request = json!({
-        "ask":"text.correct","id":page["id"],"reading":page["reading"],"line":line + 1,"text":text,"restore":restoring
+        "ask":"text.correct","id":page["id"],"reading":page["reading"],"line":line + 1,"text":text,"restore":restoring,"shape":page["copy"]["shape"]
     });
     w.ticket = NEXT.fetch_add(1, Ordering::Relaxed);
     let ticket = w.ticket;
@@ -337,9 +361,10 @@ fn change_line(s: &mut Window, tx: &mut Tx, line: usize, text: Option<String>) {
                 if reply["changed"] == true
                     && let Some(page) = &mut w.page
                 {
-                    for key in ["reading", "lines", "text"] {
+                    for key in ["reading", "lines", "text", "copy"] {
                         page[key] = reply[key].clone();
                     }
+                    w.picked = items(&page["copy"], "lines").iter().position(|p| source_index(p) == line).into_iter().collect();
                 }
                 w.correction = None;
                 if reply["changed"] == true {
@@ -558,9 +583,17 @@ fn picture(w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
         let image = cache.file_scaled(field(page, "path"), width.max(height), 2.);
         canvas = canvas.child(face.pixels_fit(image.pixels(), SurfaceFit::Fit));
     }
-    let readings = items(page, "lines");
+    let readings = items(&page["copy"], "lines");
     let mut boxes = rune::Shape::new();
-    for (i, line) in readings.iter().enumerate() {
+    let mut warnings = rune::Shape::new();
+    for (i, piece) in readings.iter().enumerate() {
+        let index = source_index(piece);
+        let line = &page["lines"][index];
+        for number in items(piece, "doubtful") {
+            let word = &line["words"][number.as_u64().unwrap_or(1).saturating_sub(1) as usize];
+            let [x, y, w, h] = bounds(word, fit);
+            warnings = warnings.stroke([[x, y + h], [x + w, y + h]], 2., k.danger);
+        }
         let [x, y, width, height] = bounds(line, fit);
         let picked = w.picked.binary_search(&i).is_ok();
         if readings.len() > 128 {
@@ -576,7 +609,7 @@ fn picture(w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
             continue;
         }
         canvas = canvas.child(
-            el().key(format!("words-box-{}", i + 1))
+            el().key(format!("words-box-{}", index + 1))
                 .absolute(x - 1., y - 1.)
                 .size(width + 2., height + 2.)
                 .radius(3.)
@@ -589,6 +622,7 @@ fn picture(w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
     if readings.len() > 128 {
         canvas = canvas.child(rune::canvas(boxes).absolute(0., 0.).size(width, height).inert().a11y_hidden());
     }
+    canvas = canvas.child(rune::canvas(warnings).absolute(0., 0.).size(width, height).inert().a11y_hidden());
     if let Some(address) = &w.address {
         let panel_height = height.min(if address.url.len() as f32 * (8. * k.scale) < width - 40. { k.field_height() + 48. * k.scale } else { 119. });
         canvas = canvas.child(
@@ -638,28 +672,45 @@ fn lines(w: &Words, page: &Value, k: Look) -> El {
 
 fn transcript_row(w: &Words, page: &Value, k: Look, i: usize) -> El {
     let readings = items(page, "lines");
-    if let Some(line) = readings.get(i) {
-        if let Some(change) = w.correction.as_ref().filter(|change| change.line == i) {
+    if let Some(piece) = page["copy"]["lines"].get(i) {
+        let index = source_index(piece);
+        let line = &readings[index];
+        if let Some(change) = w.correction.as_ref().filter(|change| change.line == index) {
             return correction_view(change, w.pending, k);
         }
-        let text = field(line, "text");
-        let display = if text.is_empty() { "Empty line".to_owned() } else { editor::caption(text) };
+        let text = field(piece, "text").trim_end_matches('\t');
+        let code = page["copy"]["shape"] == "code";
+        let indent = if code { field(piece, "prefix").trim_start_matches('\n') } else { "" };
+        let display = if text.is_empty() { "Empty line".to_owned() } else { format!("{indent}{}", editor::caption(text)) };
+        let check = !items(piece, "doubtful").is_empty();
+        let label = if check { format!("Check reading, {display}") } else { display.clone() };
         let selected = w.picked.binary_search(&i).is_ok();
-        let button = control(k, &format!("words-line-{}", i + 1), &display, move |s, _| pick(s, i))
+        let title = k.label(&display, if text.is_empty() { k.soft } else { k.ink }, 13., 400.).truncate().min_w(0.);
+        let button = control(k, &format!("words-line-{}", index + 1), &label, move |s, _| pick(s, i))
             .help(format!("{display} · Shift and Up or Down extend selection"))
             .on_key(move |s: &mut Window, event, tx| {
                 let Some(w) = &mut s.words else { return false };
-                if !matches!(event.key, Key::Up | Key::Down) { return false; }
+                if !matches!(event.key, Key::Up | Key::Down) {
+                    return false;
+                }
                 let count = w.read().map_or(0, |page| items(page, "lines").len());
                 let to = if event.key == Key::Up { i.saturating_sub(1) } else { (i + 1).min(count.saturating_sub(1)) };
                 if event.mods.shift {
                     let first = w.picked.first().copied().unwrap_or(i);
                     let last = w.picked.last().copied().unwrap_or(i);
-                    let anchor = if first == i { last } else if last == i { first } else { i };
+                    let anchor = if first == i {
+                        last
+                    } else if last == i {
+                        first
+                    } else {
+                        i
+                    };
                     w.picked = (anchor.min(to)..=anchor.max(to)).collect();
                     w.address = None;
                 }
-                tx.focus_when_shown(format!("words-line-{}", to + 1), true);
+                if let Some(page) = w.read() {
+                    tx.focus_when_shown(format!("words-line-{}", source_index(&page["copy"]["lines"][to]) + 1), true);
+                }
                 true
             })
             .grow(1.)
@@ -669,19 +720,24 @@ fn transcript_row(w: &Words, page: &Value, k: Look, i: usize) -> El {
             .fill(k.focus.alpha(if selected { 0.12 } else { 0. }))
             .a11y_selected(selected)
             .border(if selected { 1.5 } else { 0. }, k.focus)
-            .child(k.label(&display, if text.is_empty() { k.soft } else { k.ink }, 13., 400.).truncate().min_w(0.));
+            .child(if code { title.font(k.text(13., 400.).mono()) } else { title });
         let mut entry = row().gap(2.).w_full().center_y().child(button);
+        if check {
+            entry = entry.child(k.label("Check", k.danger, 11., 500.).key(format!("words-check-{}", index + 1)).px(4.));
+        }
         if line["corrected"] == true {
             entry = entry.child(k.label("Corrected", k.soft, 11., 500.)).child(
-                glyph(k, &format!("words-restore-{}", i + 1), &format!("Restore recognized line {}", i + 1), &icons::UNDO2, move |s, tx| {
-                    change_line(s, tx, i, None)
+                glyph(k, &format!("words-restore-{}", index + 1), &format!("Restore recognized line {}", index + 1), &icons::UNDO2, move |s, tx| {
+                    change_line(s, tx, index, None)
                 })
                 .disabled(w.pending),
             );
         }
         if !field(page, "id").is_empty() {
-            entry = entry
-                .child(glyph(k, &format!("words-edit-{}", i + 1), &format!("Correct line {}", i + 1), &icons::PENLINE, move |s, tx| edit(s, tx, i)));
+            entry =
+                entry.child(glyph(k, &format!("words-edit-{}", index + 1), &format!("Correct line {}", index + 1), &icons::PENLINE, move |s, tx| {
+                    edit(s, tx, index, i)
+                }));
         }
         return entry;
     }
@@ -831,7 +887,7 @@ pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
         };
         let mut waiting = col().grow(1.).w_full().center().gap(12.).child(k.status(status, 14.));
         if !w.pending {
-            waiting = waiting.child(button(k, "words-reload", "Read again", false, |s, _| read(s)));
+            waiting = waiting.child(button(k, "words-reload", "Read again", false, |s, _| read(s, "auto")));
         }
         return panel.child(waiting);
     };
@@ -841,7 +897,29 @@ pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
     let height = (height - 87. - k.field_height()).max(150.);
     let mut list = col().key("words-transcript").fill(k.page).border(1., k.line).radius(6.).min_h(0.);
     if !items(page, "lines").is_empty() {
-        list = list.child(k.label("Recognized text", k.soft, 12., 600.).role("heading").px(16.).pt(10.).pb(4.));
+        let mut choices =
+            row().w_full().center_y().px(10.).py(8.).gap(4.).child(k.label("Copy as", k.soft, 12., 500.).role("heading").grow(1.).pl(6.));
+        for (shape, name) in [("text", "Text"), ("code", "Code"), ("table", "Table")] {
+            let active = page["copy"]["shape"] == shape;
+            let suggested = page["copy"]["suggested"] == shape;
+            let label = if suggested { format!("{name}, suggested") } else { name.to_owned() };
+            let key = format!("words-shape-{shape}");
+            choices = choices.child(
+                control(k, &key, &label, move |s, tx| {
+                    if !active && s.words.as_ref().is_some_and(|w| w.current() && !w.pending && w.correction.is_none()) {
+                        tx.focus_when_shown(format!("words-shape-{shape}"), true);
+                        read(s, shape);
+                    }
+                })
+                .help(label)
+                .a11y_selected(active)
+                .disabled(w.pending || w.correction.is_some())
+                .px(9.)
+                .fill(if active { k.ink } else { k.mat })
+                .child(k.label(name, if active { k.page } else { k.ink }, 12., 500.).a11y_hidden()),
+            );
+        }
+        list = list.child(choices);
     }
     list = list.child(lines(w, page, k));
     if stacked {

@@ -607,12 +607,14 @@ priv fn copy_number(s: str) -> str {
     let numeric = s.replace("O", "0").replace("l", "1")
     let clean = numeric.replace("$", "").replace(",", "")
     if number_run(clean).len() < 3 { return s.clone() }
+    let digits: u64 = 0
     for i in 0..s.len() {
+        if copy_digit(s.byte(i)) { digits += 1 }
         if s.byte(i) != 'O' && s.byte(i) != 'l' { continue }
         let inner = i > 0 && i + 1 < s.len() && copy_digit(s.byte(i - 1)) && copy_digit(s.byte(i + 1))
         if !inner && !(s.starts_with("$") && s.contains(".")) { return s.clone() }
     }
-    numeric
+    if digits >= 2 { numeric } else { s.clone() }
 }
 
 priv fn copy_symbols(s: str) -> str {
@@ -663,9 +665,12 @@ priv fn copy_stop(s: str) -> bool {
 }
 
 priv fn copy_address(a: str, b: str) -> bool {
-    let url = a.contains("://") || a.contains("@") || a.starts_with("www.")
-    if b.starts_with("@") || (a.ends_with("@") && !b.contains(" ") && b.contains(".")) { return true }
+    let words = a.split(" ")
+    let tail = words.get(words.len() - 1) ?? ""
+    let url = tail.contains("://") || tail.contains("@") || tail.starts_with("www.")
+    if (b.starts_with("@") || a.ends_with("@")) && b.contains(".") { return true }
     if !url || b.contains(" ") { return false }
+    if tail.ends_with(".") && tail.split(".").len() > 2 { return false }
     for delimiter in ["/", "?", "&", "=", "-", "_", ".", "#"] {
         if a.ends_with(delimiter) || b.starts_with(delimiter) { return true }
     }
@@ -691,12 +696,19 @@ priv fn copy_prose(lines: Vec<ReadLine>, indices: Vec<u64>, rtl: bool, mut piece
                 let tall = std.num.max(first.h, prev.h)
                 let label = (s.find(": ") ?? 100) < 24
                 let separated = distance * 10 > tall * 17
-                let hyphen = prior.ends_with("-") || prior.ends_with("‐") || prior.ends_with("­")
+                let hyphen = prior.ends_with("-") || prior.ends_with("‐") || prior.ends_with("\u{ad}")
                 if separated { piece.prefix = "\n\n" }
                 else if copy_list(s) || label || standalone || prev.turn != 0 || first.turn != 0 { piece.prefix = "\n" }
                 else if copy_address(prior, s) { piece.prefix = "" }
                 else if hyphen && !s.is_empty() && s.byte(0) >= 'a' && s.byte(0) <= 'z' {
-                    piece.join_hyphen = !prev.corrected && !line.corrected && !prior.contains("://")
+                    let end = pieces.len() - 1
+                    let before = lines[pieces[end].line - 1]
+                    let last = before.words.len()
+                    if !before.corrected && !line.corrected && !prior.contains("://") && last > 0 {
+                        let token = before.words[last - 1].text
+                        piece.join_hyphen = token.len() >= 4 && !token.starts_with("-") && token != "well-" && token != "self-"
+                        if !pieces[end].doubtful.contains(last) { pieces[end].doubtful.push(last) }
+                    }
                 } else { piece.prefix = " " }
             }
             prior = s.clone()
@@ -742,6 +754,7 @@ priv fn copy_code(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, mut pieces: Vec<Cop
     steps.sort()
     let cell = std.num.max<i64>(100, widths.get(widths.len() / 2) ?? lines[rows[0][0]].h * 55)
     let step = steps.get(steps.len() / 2) ?? 0
+    let braces: Vec<u64> = []
     for r in 0..rows.len() {
         let prefix = if r == 0 { "" } else { "\n" }
         if r > 0 {
@@ -757,9 +770,16 @@ priv fn copy_code(lines: Vec<ReadLine>, rows: Vec<Vec<u64>>, mut pieces: Vec<Cop
             let spaces = std.num.clamp(((line.x - right) * 100 + cell / 2) / cell, if c > 0 { 1 } else { 0 }, 128)
             for _ in 0..spaces.to_u64() { prefix.push(" ") }
             pieces.push(copy_piece(line, i, prefix, "code"))
+            if line.text.ends_with("{") { braces.push(pieces.len() - 1) }
+            if line.text.starts_with("}") { let _ = braces.pop() ?? 0 }
             right = line.x + line.w
             prefix = ""
         }
+    }
+    for pos in braces {
+        let line = lines[pieces[pos].line - 1]
+        let last = line.words.len()
+        if !line.corrected && last > 0 && !pieces[pos].doubtful.contains(last) { pieces[pos].doubtful.push(last) }
     }
 }
 
@@ -789,17 +809,20 @@ pub fn word_copy(raw: str, shape: str, selected: Vec<u64> = []) -> WordCopy fail
     for row in selected { let _ = picks.insert(row) }
     let out = ""
     let adjacent = false
-    for piece in pieces {
+    for i in 0..pieces.len() {
+        let piece = pieces[i]
         if !selected.is_empty() && !picks.contains(piece.line) { adjacent = false; continue }
         if adjacent {
-            if piece.join_hyphen && !out.is_empty() { out = out[..out.floor_char_boundary(out.len() - 1)].clone() }
             out.push(piece.prefix)
         } else {
             if !out.is_empty() { out.push("\n") }
             if chosen == "code" { out.push(piece.prefix.replace("\n", "")) }
             if selected.is_empty() && chosen == "table" { out.push(piece.prefix) }
         }
-        out.push(piece.text)
+        if i + 1 < pieces.len() && pieces[i + 1].join_hyphen && !piece.text.is_empty() &&
+            (selected.is_empty() || picks.contains(pieces[i + 1].line)) {
+            out.push(piece.text[..piece.text.floor_char_boundary(piece.text.len() - 1)])
+        } else { out.push(piece.text) }
         adjacent = true
     }
     WordCopy { shape: chosen, suggested, lines: pieces, text: out }

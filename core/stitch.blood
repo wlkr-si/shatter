@@ -4,6 +4,7 @@ namespace shatter
 priv struct Shift {
     dy: i64
     error: f64
+    between: bool = false
 }
 
 @derive(std.Json)
@@ -47,7 +48,7 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
         let tied = pair.len() > 1 && pair[1].error <= pair[0].error * 1.15
         let dy: i64 = 0
         if !failed && !tied {
-            states.push("joined")
+            states.push(if pair[0].between { "skipped" } else { "joined" })
             dy = pair[0].dy
         } else if hint == 0 || (failed && numbers.is_empty()) {
             if failures.is_empty() { repeating = !failed }

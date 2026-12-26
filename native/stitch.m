@@ -265,6 +265,39 @@ static NSArray *Matches(NSData *one, NSData *two, int rows) {
   return matches;
 }
 
+static NSDictionary *BetweenFrames(NSData *before, NSData *middle, NSData *after, int rows, int step) {
+  int span = abs(step), size = rows * Columns;
+  if (!span) return nil;
+  const float *start = step > 0 ? before.bytes : after.bytes;
+  const float *end = step > 0 ? after.bytes : before.bytes;
+  const float *sample = middle.bytes;
+  float energy;
+  vDSP_svesq(sample, 1, &energy, size);
+  if (energy < 100) return nil;
+  NSMutableData *page = [NSMutableData dataWithLength:(size + span*Columns) * sizeof(float)];
+  float *p = page.mutableBytes;
+  memcpy(p, start, span*Columns * sizeof(float));
+  memcpy(p + span*Columns, end, size * sizeof(float));
+  NSMutableData *buffers = [NSMutableData dataWithLength:2 * size * sizeof(float)];
+  float *slope = buffers.mutableBytes, *diff = slope + size;
+  NSDictionary *match = nil;
+  for (int y = 0; y < span; y++, p += Columns) {
+    float square, dot, residual;
+    vDSP_vsub(p, 1, p+Columns, 1, slope, 1, size);
+    vDSP_vsub(p, 1, sample, 1, diff, 1, size);
+    vDSP_svesq(slope, 1, &square, size);
+    vDSP_dotpr(slope, 1, diff, 1, &dot, size);
+    if (square < 100 || dot <= square*.05 || dot >= square*.95) continue;
+    float scale = -dot/square;
+    vDSP_vsma(slope, 1, &scale, diff, 1, diff, 1, size);
+    vDSP_svesq(diff, 1, &residual, size);
+    if (residual > energy*.001) continue;
+    if (match) return nil;
+    match = @{@"dy": @(y+MIN(step,0)), @"error": @(residual/energy), @"between": @YES};
+  }
+  return match;
+}
+
 static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
   NSMutableArray<NSData *> *strips = [NSMutableArray array];
   int w = 0, h = 0, top = 0, bottom = 0, right = 0, leading = 0, trailing = 0;
@@ -309,17 +342,29 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
   int inset = h >= 96 ? 3 : 0;
   int rows = h - top - bottom - 1 - inset*2;
   NSMutableArray *pairs = [NSMutableArray array];
-  NSData *previous = nil;
+  NSData *earlier = nil, *previous = nil;
   for (NSData *strip in strips) {
     @autoreleasepool {
       NSData *current = Gradients(strip, top + inset, rows, w, leading, trailing);
       if (previous) {
         NSArray *matches = Matches(previous, current, rows);
+        if (earlier && !matches.count && ![pairs.lastObject count]) {
+          NSArray *outer = Matches(earlier, current, rows);
+          if (outer.count && [outer[0][@"error"] doubleValue] == 0 && (outer.count == 1 || [outer[1][@"error"] doubleValue] > 0)) {
+            int step = [outer[0][@"dy"] intValue];
+            NSDictionary *middle = BetweenFrames(earlier, previous, current, rows, step);
+            if (middle) {
+              pairs[pairs.count-1] = @[middle];
+              matches = @[@{@"dy": @(step - [middle[@"dy"] intValue]), @"error": @0}];
+            }
+          }
+        }
         int dy = [matches.firstObject[@"dy"] intValue];
         int bar = ScrollBar(margins[pairs.count], margins[pairs.count+1], h, top, bottom, dy);
         right = MAX(right, bar);
         [pairs addObject:matches];
       }
+      earlier = previous;
       previous = current;
     }
   }
@@ -342,9 +387,13 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   }
   NSInteger height = h - top - bottom, width = w - right;
   if ([offsets.firstObject integerValue] != 0) return ShatterFail(error, @"usage", @"Start the offsets at zero.");
+  NSArray *states = input[@"frame_states"];
+  if (states && (![states isKindOfClass:NSArray.class] || states.count != files.count))
+    return ShatterFail(error, @"usage", @"Give one state per scroll frame.");
   NSInteger low = 0, high = 0;
-  for (NSNumber *offset in offsets) {
-    NSInteger y = offset.integerValue;
+  for (NSUInteger i = 0; i < offsets.count; i++) {
+    if (i && i+1 < offsets.count && [states[i] isEqual:@"skipped"]) continue;
+    NSInteger y = [offsets[i] integerValue];
     if (y < -131072 || y > 131072 || y > high + height || y < low - height) {
       return ShatterFail(error, @"refused", @"Choose a shorter series of overlapping pictures.");
     }
@@ -357,6 +406,7 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the scroll picture.");
   uint32_t *output = CGBitmapContextGetData(canvas);
   for (NSUInteger i = 0; i < files.count; i++) @autoreleasepool {
+    if (i && i+1 < files.count && [states[i] isEqual:@"skipped"]) continue;
     NSInteger y = [offsets[i] integerValue];
     CGContextRef context = ReadFrame(files[i], (int)w, (int)h, error);
     if (!context) {

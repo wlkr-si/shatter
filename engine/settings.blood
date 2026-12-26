@@ -1,12 +1,19 @@
 namespace shatter.engine
 
+priv fn careful_settings() -> Vec<str> { ["save_after_capture", "copy_after_capture", "index_text"] }
+
 priv fn stored_settings() -> std.json.Value needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let path = "${home()}/settings.json"
-    if !std.sys.Fs.exists(path)? { return std.json.object().finish() }
+    if !std.sys.Fs.exists(path)? {
+        let empty = std.json.object()
+        if !withheld_settings().is_empty() { for key in careful_settings() { empty.push(key, .Bool { value: false }) } }
+        return empty.finish()
+    }
     std.json.decode<std.json.Value>(read_json(path)?) ?? .Null
 }
 
 priv fn effective_setting(def: shatter.Setting, stored: std.json.Value) -> std.json.Value {
+    if !stored.is_object() && careful_settings().contains(def.key) { return .Bool { value: false } }
     let value = stored.get(def.key) ?? def.initial.clone()
     if shatter.check_setting(def, value).is_empty() { value } else { def.initial.clone() }
 }

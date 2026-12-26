@@ -85,10 +85,13 @@ pub fn resident_status() -> str needs { World } {
     let unreadable = kept.names.clone()
     if pending_restore() { unreadable.push("run/restore/restore.json") }
     let stored = stored_settings() ?? .Null
-    if !stored.is_object() { unreadable.push("settings.json") }
+    if !stored.is_object() && !unreadable.contains("settings.json") { unreadable.push("settings.json") }
     let options = std.json.object()
     let shortcuts = base_keys(stored)
     for def in shatter.schema() {
+        if (try stored.get(def.key)) is .Ok(saved) {
+            if !shatter.check_setting(def, saved).is_empty() { unreadable.push("settings.json: ${def.key}") }
+        }
         let value = if def.key.starts_with("hotkey_") { shatter.field(shortcuts, def.key[7..def.key.len()]) }
             else { effective_setting(def, stored) }
         options.push(def.key, value)

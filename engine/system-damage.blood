@@ -60,7 +60,7 @@ priv fn check_folder(name: str, mut kept: StartupFiles) needs { World } fails { 
 
 priv fn usable_startup_file(name: str, raw: str) -> bool {
     if name == "run/shatter.log" {
-        if !raw.ends_with("\n") { return false }
+        if raw.is_empty() { return true }
         let first = raw.find(" ") ?? { return false }
         return (try std.time.parse_rfc3339(raw[0..first])) is .Ok
     }
@@ -69,28 +69,22 @@ priv fn usable_startup_file(name: str, raw: str) -> bool {
     if name == "watch.json" { return (try std.json.decode<Vec<WatchFolder>>(raw)) is .Ok }
     if name == "run/scroll.json" { return (try std.json.decode<ScrollRun>(raw)) is .Ok && !shatter.text(raw, "state").is_empty() }
     if name == "uploaders/active.json" { return share_id_valid(raw.trim()) }
-    if name.starts_with("workflows/") { return shatter.workflow_issue(raw).is_empty() }
-    if name.starts_with("uploaders/") {
-        return !shatter.text(raw, "Storage").is_empty() || (try shatter.sxcu_read(raw)) is .Ok
-    }
-    if name.starts_with("effects/") { return shatter.field(raw, "effects").is_array() }
     if name.starts_with("run/saved/") {
         return shatter.text(raw, "id") == name[10..] && shatter.text(raw, "digest").len() == 64 &&
             !shatter.text(raw, "token").is_empty() && shatter.field(raw, "revision").as_u64().is_some()
     }
-    let .Object { keys, values } = shatter.parse_json(raw) else { return false }
-    if name == "settings.json" {
-        for i in 0..keys.len() {
-            if shatter.find_setting(keys[i]) is .Some(def) && !shatter.check_setting(def, values[i]).is_empty() { return false }
-        }
-    }
-    true
+    shatter.parse_json(raw).is_object()
 }
 
 priv fn check_startup_file(name: str, mut kept: StartupFiles) needs { World } fails { std.sys.IoError } {
     let path = "${home()}/$name"
     let .Some(info) = startup_stat(path)? else { return }
     if name == "run/shatter.sock" && info.kind is .Other && info.mode & 61440 == 49152 { return }
+    if info.kind is .Symlink && !name.starts_with("run/") {
+        if (try std.sys.Fs.read_regular_bounded(path, 8_388_608)) is .Ok(data) {
+            if usable_startup_file(name, data.to_str() ?? "") { return }
+        }
+    }
     if info.kind is .File {
         if name.ends_with(".lock") || name == "run/no-keys" {
             if info.mode & 384 == 384 && info.len == 0 { return }
@@ -101,7 +95,7 @@ priv fn check_startup_file(name: str, mut kept: StartupFiles) needs { World } fa
                 set_aside(name, mut kept)?
                 return
             }
-        } else if name != "run/shatter.sock" && info.len > 0 && info.len <= 8_388_608 {
+        } else if name != "run/shatter.sock" && (info.len > 0 || name == "run/shatter.log") && info.len <= 8_388_608 {
             if (try std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608)) is .Ok(data) {
                 if usable_startup_file(name, data.to_str() ?? "") { return }
             }
@@ -141,7 +135,20 @@ priv fn startup_report(move env: std.sys.EnvMap, kept: StartupFiles) -> std.sys.
     env.set("SHATTER_STARTUP_FILES", std.json.encode(kept)) ?? { fail std.sys.IoError { kind: .Invalid, path: kept.folder.clone() } }
 }
 
-priv fn startup_files() -> StartupFiles needs { std.sys.Env } {
-    let .Some(raw) = std.sys.Env.var("SHATTER_STARTUP_FILES") else { return StartupFiles {} }
+priv fn withheld_settings() -> str needs { std.sys.Fs, std.sys.Env } {
+    if std.sys.Fs.exists("${home()}/settings.json") ?? true { return "" }
+    let root = "${home()}/recovery"
+    for entry in std.sys.Fs.list(root) ?? [] {
+        if (startup_stat("$root/${entry.name}/settings.json") ?? .None).is_some() { return "$root/${entry.name}" }
+    }
+    ""
+}
+
+priv fn startup_files() -> StartupFiles needs { std.sys.Fs, std.sys.Env } {
+    let .Some(raw) = std.sys.Env.var("SHATTER_STARTUP_FILES") else {
+        let folder = withheld_settings()
+        if folder.is_empty() { return StartupFiles {} }
+        return StartupFiles { folder, names: ["settings.json"] }
+    }
     std.json.decode<StartupFiles>(raw) ?? StartupFiles {}
 }

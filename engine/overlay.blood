@@ -56,7 +56,7 @@ priv fn start_pick(request: str) -> str needs { World } {
     let state = shatter.native.call("overlay.state", "{}")
     if !shatter.text(state, "error").is_empty() { return state }
     if shatter.flag(state, "open") && repeat_pick(request, state) {
-        let closed = shatter.native.call("overlay.close", state)
+        let closed = close_pick(state)
         if !shatter.text(closed, "error").is_empty() { return closed }
         state = shatter.native.call("overlay.state", "{}")
         if !shatter.text(state, "error").is_empty() { return state }
@@ -79,6 +79,56 @@ priv struct PickGroup {
     rect: shatter.PickBox
     areas: Vec<shatter.PickArea>
     out: str
+}
+
+priv fn pick_assets(session: str) -> str needs { std.sys.Env } {
+    "${home()}/run/outbox/transfer-stamps-$session"
+}
+
+priv fn clear_pick_assets(session: str) needs { std.sys.Fs, std.sys.Env } {
+    if session.len() == 36 && !session.contains("/") {
+        let folder = pick_assets(session)
+        if std.sys.Fs.exists(folder) ?? false { std.sys.Fs.remove_tree(folder) ?? () }
+    }
+}
+
+priv fn close_pick(request: str) -> str needs { World } {
+    let reply = shatter.native.call("overlay.close", request)
+    if shatter.flag(reply, "changed") { clear_pick_assets(shatter.text(reply, "session")) }
+    reply
+}
+
+priv fn pick_stamp(mut state: PickState, current: str, request: str, token: str) -> str needs { World } {
+    let area = state.selection.rect
+    if !state.selection.fixed || state.selection.dragging || !area.valid() {
+        return shatter.refuse("usage", "Finish selecting an area before placing an image.")
+    }
+    let x = shatter.field(request, "x").as_i64() ?? std.i64.MAX
+    let y = shatter.field(request, "y").as_i64() ?? std.i64.MAX
+    let w = shatter.field(request, "w").as_i64() ?? 0
+    let h = shatter.field(request, "h").as_i64() ?? 0
+    if !area.contains(x, y) || w < 1 || h < 1 || w > area.x + area.w - x || h > area.y + area.h - y {
+        return shatter.refuse("usage", "Place the whole image inside the selection in points.")
+    }
+    let input = picture_request(request)
+    if !shatter.text(input, "error").is_empty() { return input }
+    let source = shatter.text(input, "path")
+    let path = shatter.put_text("{}", "path", source)
+    if shatter.flag(request, "dry") {
+        let info = shatter.native.call("image.info", path)
+        if !shatter.text(info, "error").is_empty() { return info }
+        return "{\"changed\":false,\"dry\":true,\"w\":$w,\"h\":$h}"
+    }
+    let folder = pick_assets(state.session)
+    try { library_dir(folder)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+    let stamp = "$folder/${std.sys.Clock.now()}.png"
+    let saved = shatter.native.call("image.convert", shatter.put(shatter.put_text(path, "out", stamp), "exclusive", "true"))
+    if !shatter.text(saved, "error").is_empty() { return saved }
+    state.selection.commit_stroke()
+    state.selection.strokes.push(shatter.PickStroke { kind: "image", x, y, x2: x+w, y2: y+h, path: stamp.clone() })
+    let result = pick_update(mut state, current, request, token, false, false)
+    if !shatter.text(result, "error").is_empty() { std.sys.Fs.remove(stamp) ?? () }
+    result
 }
 
 priv fn clear_pick_files(groups: Vec<PickGroup>) needs { std.sys.Fs } {
@@ -110,6 +160,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
         shatter.native.call("overlay.act", shatter.put(token, "groups", std.json.encode(groups)))
     }
     if !shatter.flag(result, "confirmed") { return result }
+    defer { clear_pick_assets(state.session) }
     std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", std.json.encode(bounds)) ?? ()
     let parts = shatter.field(result, "pictures")
     let captures: Vec<str> = []
@@ -133,7 +184,7 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str) -> st
     if !state.selection.extent().valid() { return shatter.refuse("usage", "Select an area before pressing Return.") }
     let rect = std.json.encode(state.selection.rect)
     if state.purpose == "record" || state.purpose == "scroll" {
-        let closed = shatter.native.call("overlay.close", token)
+        let closed = close_pick(token)
         if !shatter.flag(closed, "changed") { return closed }
         if state.purpose == "record" {
             let input = shatter.put(shatter.put(rect, "ask", "\"record.start\""), "controls", "${state.front}")
@@ -246,7 +297,7 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     if !shatter.text(result, "error").is_empty() { return result }
     std.sys.Fs.write_atomic("${home()}/run/overlay-colors.json", std.json.encode(state.selection.colors)) ?? ()
     if close {
-        let ended = shatter.native.call("overlay.close", shatter.put(token, "revision", std.json.encode(shatter.field(reply, "revision"))))
+        let ended = close_pick(shatter.put(token, "revision", std.json.encode(shatter.field(reply, "revision"))))
         if !shatter.text(ended, "error").is_empty() { return ended }
         reply = shatter.put(reply, "open", "false")
     }
@@ -313,7 +364,7 @@ priv fn act_pick(request: str) -> str needs { World } {
     let copy = false
     let close = false
     let saved = false
-    if action == "key" && (key == "escape" || key == "esc") { return shatter.native.call("overlay.close", token) }
+    if action == "key" && (key == "escape" || key == "esc") { return close_pick(token) }
     if action == "key" && state.selection.draft.label() && !state.selection.dragging {
         if key == "return" || key == "enter" {
             if mods.shift { let _ = state.selection.type_text("\n", .Append) }
@@ -352,7 +403,7 @@ priv fn act_pick(request: str) -> str needs { World } {
         if state.selection.pointer(action, x, y, state.snap, mods, state.after_select) {
             let reply = finish_pick(state, token, "return", request)
             if !shatter.text(reply, "error").is_empty() {
-                let _ = shatter.native.call("overlay.close", token)
+                let _ = close_pick(token)
             }
             return reply
         }
@@ -364,6 +415,8 @@ priv fn act_pick(request: str) -> str needs { World } {
         close = key != "copy"
     } else if state.selection.mode != "capture" {
         return shatter.refuse("usage", "Switch back to capture mode to edit the area.")
+    } else if marking && action == "stamp" {
+        return pick_stamp(mut state, current, request, token)
     } else if marking && (action == "size" || action == "key" && sizes.contains(key)) {
         let result = change_size(mut state.selection, key, request, mut saved)
         if !result.is_empty() { return result }
@@ -396,7 +449,7 @@ priv fn act_pick(request: str) -> str needs { World } {
 }
 
 pub fn overlay(name: str, request: str) -> str needs { World } {
-    if shatter.flag(request, "dry") && name != "overlay.state" { return r#"{"changed":false,"dry":true}"# }
+    if shatter.flag(request, "dry") && name != "overlay.state" && !(name == "overlay.act" && shatter.text(request, "action") == "stamp") { return r#"{"changed":false,"dry":true}"# }
     match name {
         "overlay.open" => start_pick(request),
         "overlay.act" => act_pick(request),
@@ -406,7 +459,7 @@ pub fn overlay(name: str, request: str) -> str needs { World } {
             if !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute PNG output path.") }
             shatter.native.call(name, request)
         }
-        "overlay.close" => shatter.native.call(name, request),
+        "overlay.close" => close_pick(request),
         _ => shatter.refuse("usage", "Choose overlay open, act, state, shot or close."),
     }
 }

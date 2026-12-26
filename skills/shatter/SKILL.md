@@ -62,6 +62,8 @@ Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and 
 
 Inside a selected area, use `overlay tool ellipse`, `line` or `blur` and drag. Click with `step` or `cursor`. For `pen` use `overlay down X Y`, successive `overlay move X Y` and `overlay up X Y`. The drawing keys are Shift+O, Shift+L, Shift+B, Shift+S, Shift+C and Shift+F respectively. For `overlay tool magnify` (Shift+G) or `clone` (Shift+D), drag the center of a 72 × 48 point patch to its destination at 2× or 1×. Drag a box with `erase` (Shift+E) or `spotlight` (Shift+P). Multiple spotlights share one dimming. Use Redact to hide private details.
 
+Use `overlay stamp FILE 100 120 64 64` to fit a copy inside the selection, measured from the top left of the frozen image in points. A capture ID uses the visible edit. Undo removes the last stamp. Accepting the area keeps it as an editable image mark.
+
 Add `--after-select capture` to `overlay open` to capture a rectangle or highlighted target on release. Use `adjust` to leave the selection open or `setting` to use the saved preference. During a drag, `overlay key tab` switches the release action. Add `--command` to `overlay up`, `drag` or `click` to invert it at release.
 
 The selection and editor share V for Select, A for Arrow, R for Rectangle, T for Text, M for Highlighter, I for Pixelate and X for Redact. In the selection, ⇧A locks the aspect ratio, ⇧M opens Ruler and ⇧I opens Color Picker.

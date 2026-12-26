@@ -26,6 +26,7 @@ pub struct PickStroke {
     pub text: str = ""
     pub points: Vec<PickPoint> = []
     pub n: u64 = 0
+    pub path: str = ""
 }
 
 @derive(Copy, std.Json)
@@ -591,6 +592,7 @@ priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str
         _ => {
             let extra = match m.kind {
                 "rect" | "ellipse" => ",\"width\":$width",
+                "image" => ",\"path\":${quote(m.path)}",
                 "blur" => ",\"size\":${std.num.max(unit * 4,8 * scale)}",
                 _ => "",
             }

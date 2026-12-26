@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **963 option and action rows** across **4
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 428 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 429 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 356 | A useful behavior or option is missing or incomplete. |
+| Gap | 355 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -77,7 +77,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pre-capture spotlight | Ran | `overlay tool erase` or `spotlight` and drag a box. Two spotlights shared one dimming. With the pointer outside, a 1050 × 450 interior matched the exported pixels. |
 | Pre-capture callout | Ran | `overlay tool callout`, drag from label to tip, then `overlay type TEXT` and `overlay key return`. Use `overlay tool emoji` with a click instead of a drag. Tested through JSON on a file. The tip and star were retained as editable marks. |
 | Pre-capture emoji | Ran | `overlay tool callout`, drag from label to tip, then `overlay type TEXT` and `overlay key return`. Use `overlay tool emoji` with a click instead of a drag. Tested through JSON on a file. The tip and star were retained as editable marks. |
-| Picture stamp | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Pre-capture picture stamp | Ran | `overlay stamp FILE 730 270 260 260` and `overlay stamp ID 65 195 600 400` placed a QR image and a covered receipt. Removing the source edit did not change the stamped copy. Both stayed editable on acceptance. |
 | Remap mouse buttons | Gap | No corresponding user setting in the checked schema. |
 | Reorder selection toolbar | Gap | No corresponding user setting in the checked schema. |
 | Compact toolbar | Gap | No corresponding user setting in the checked schema. |

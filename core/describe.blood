@@ -130,6 +130,7 @@ pub fn commands() -> Vec<Command> {
         entry("overlay drag X Y X2 Y2 [--command]", "overlay.act", "Select an area", true),
         entry("overlay tool select|arrow|box|ellipse|line|pen|step|cursor|text|callout|emoji|highlight|blur|pixelate|cover|erase|spotlight|magnify|clone", "overlay.act", "Choose what to draw on the selected area. Click for a step or cursor. Drag for lines, ellipses and blur. Use down, move and up for pen. Drag from source to destination for magnify or clone.", true),
         entry("overlay click X Y [--command]", "overlay.act", "Select a target or place text at a point", true),
+        entry("overlay stamp FILE|ID X Y W H", "overlay.act", "Place a copy of the visible picture inside the selected area in overlay points", true),
         entry("overlay type TEXT [--replace]", "overlay.act", "Append to or replace the active text, callout or emoji. For a callout, drag from the label to the tip before adding text.", true),
         entry("overlay undo", "overlay.act", "Remove the last overlay mark", true),
         entry("overlay press copy|save|pin|share|edit [--pasteboard NAME]", "overlay.act", "Keep an editable capture and perform one action", true),

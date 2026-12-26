@@ -74,6 +74,17 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if file.is_empty() { return usage("Give a picture path or omit it for live capture.") }
             ask("{\"ask\":\"overlay.open\",\"path\":${shatter.quote(file)},\"windows\":$windows,$flags}")
         }
+        "stamp" if values.len() == 5 => {
+            let request = "{\"ask\":\"overlay.act\",\"action\":\"stamp\",$flags}"
+            let at: u64 = 1
+            for key in ["x", "y", "w", "h"] {
+                let parsed: Option<i64> = try std.num.parse_i64(values[at])
+                let .Some(n) = parsed else { return usage("Give X Y W H in whole points.") }
+                request = shatter.put(request, key, "$n")
+                at += 1
+            }
+            ask(shatter.put_text(request, "path", picture_source(values[0])))
+        }
         "shot" if values.len() == 1 => ask("{\"ask\":\"overlay.shot\",\"out\":${shatter.quote(absolute(values[0]))},$flags}"),
         "state" | "close" if values.is_empty() => ask("{\"ask\":\"overlay.$action\",$flags}"),
         "move" | "up" | "down" | "pick" if values.len() == 2 => point_pick(action, values, 0, flags),

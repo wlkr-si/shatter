@@ -337,20 +337,23 @@ static CGImageRef Normalize(CGImageRef image, size_t w, size_t h, BOOL opaque, B
   return pixels;
 }
 
-BOOL ShatterRGBA(CGImageRef image, CGColorSpaceRef space, void *pixels, size_t stride) {
+static BOOL CopyPixels(CGImageRef image, CGColorSpaceRef space, void *pixels, size_t stride, CGBitmapInfo layout) {
   vImage_CGImageFormat format = {.bitsPerComponent = 8, .bitsPerPixel = 32, .colorSpace = space,
-    .bitmapInfo = kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaLast};
+    .bitmapInfo = layout};
   vImage_Buffer buffer = {pixels, CGImageGetHeight(image), CGImageGetWidth(image), stride};
   return vImageBuffer_InitWithCGImage(&buffer, &format, NULL, image, kvImageNoAllocate) == kvImageNoError;
 }
 
+BOOL ShatterRGBA(CGImageRef image, CGColorSpaceRef space, void *pixels, size_t stride) {
+  return CopyPixels(image, space, pixels, stride, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaLast);
+}
+
 static BOOL ImportWebP(CGImageRef image, WebPPicture *picture) {
-  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-  NSMutableData *data = [NSMutableData dataWithLength:w * h * 4];
-  if (!ShatterRGBA(image, CGImageGetColorSpace(image), data.mutableBytes, w * 4)) return NO;
-  picture->width = (int)w;
-  picture->height = (int)h;
-  return WebPPictureImportRGBA(picture, data.bytes, (int)(w * 4));
+  picture->width = (int)CGImageGetWidth(image);
+  picture->height = (int)CGImageGetHeight(image);
+  if (!WebPPictureAlloc(picture)) return NO;
+  return CopyPixels(image, CGImageGetColorSpace(image), picture->argb, picture->argb_stride * sizeof(uint32_t),
+                    kCGBitmapByteOrder32Host | (CGBitmapInfo)kCGImageAlphaFirst);
 }
 
 static NSData *WebPStill(CGImageRef image, double quality, BOOL lossless, BOOL keep, ShatterError error) {

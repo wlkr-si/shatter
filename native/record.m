@@ -659,6 +659,13 @@ static NSDictionary *BarShot(NSDictionary *input, NSError **error) {
 
 static dispatch_queue_t recorderQueue;
 static NSDictionary *lastRecording;
+static NSDictionary *recordTrace;
+
+static uint32_t MouseDowns(void) {
+  return CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, kCGEventLeftMouseDown)
+       + CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, kCGEventRightMouseDown)
+       + CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, kCGEventOtherMouseDown);
+}
 
 static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock()); }
 
@@ -680,6 +687,14 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   BOOL _canShow;
   int _shownSecond;
   NSError *_startupFailure;
+  NSMutableArray *_events;
+  CGRect _bounds;
+  CGSize _pixels;
+  uint32_t _downs;
+  CGWindowID _front;
+  double _nextWindow;
+  double _nextPoint;
+  BOOL _truncated;
 }
 @property NSDictionary *options;
 @property ShatterWriter *writer;
@@ -771,6 +786,7 @@ static ShatterRecording *current;
   config.height = 2 * floor(frame.size.height * scale / 2);
   if (config.width < 2 || config.height < 2 || config.width * config.height > 36000000)
     return ShatterFail(error, @"usage", @"Choose a recording area between 2 pixels and 36 megapixels.");
+  _bounds = frame;
   _location = @{@"x":@(frame.origin.x), @"y":@(frame.origin.y), @"scale":@(scale), @"display":@(display)};
   config.minimumFrameInterval = CMTimeMake(1, _fps);
   config.pixelFormat = kCVPixelFormatType_32BGRA;
@@ -789,6 +805,52 @@ static ShatterRecording *current;
   if (config.capturesAudio && ![_stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:recorderQueue error:error]) return nil;
   if (microphone && ![_stream addStreamOutput:self type:SCStreamOutputTypeMicrophone sampleHandlerQueue:recorderQueue error:error]) return nil;
   return config;
+}
+
+- (void)samplePointer:(double)elapsed {
+  if (!_events || _truncated) return;
+  uint32_t count = _stream ? MouseDowns() : ([_options[@"clicks"] boolValue] ? (uint32_t)((elapsed + 2) / 4) : 0);
+  BOOL click = _downs != count;
+  if (!click && elapsed < _nextPoint) return;
+  _downs = count;
+  _nextPoint = elapsed + .05;
+  int x = -1, y = -1;
+  if (!_stream) {
+    _front = elapsed < 10 ? 1 : 2;
+    x = lround(_pixels.width * (.5 + 75. / 640 * sin(elapsed * M_PI / 2)));
+    y = lround(_pixels.height * (.5 - 75. / 360 * cos(elapsed * M_PI / 2)));
+  } else {
+    if (click || elapsed >= _nextWindow) {
+      _nextWindow = elapsed + .25;
+      CGWindowID target = [_options[@"window"] unsignedIntValue];
+      NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+      _front = 0;
+      for (NSDictionary *item in windows) {
+        if ([item[(id)kCGWindowLayer] intValue] || [item[(id)kCGWindowOwnerPID] intValue] == getpid()) continue;
+        CGWindowID wid = [item[(id)kCGWindowNumber] unsignedIntValue];
+        if (!_front) _front = wid;
+        if (!target) break;
+        if (wid == target) {
+          CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)item[(id)kCGWindowBounds], &_bounds);
+          break;
+        }
+      }
+    }
+    CGEventRef event = CGEventCreate(NULL);
+    if (event) {
+      CGPoint pos = CGEventGetLocation(event);
+      CFRelease(event);
+      if (CGRectContainsPoint(_bounds, pos)) {
+        x = floor((pos.x - _bounds.origin.x) * _pixels.width / _bounds.size.width);
+        y = floor((pos.y - _bounds.origin.y) * _pixels.height / _bounds.size.height);
+      }
+    }
+  }
+  NSArray *last = _events.lastObject;
+  click = click && x >= 0;
+  if (!click && last && [last[1] intValue] == x && [last[2] intValue] == y && [last[4] unsignedIntValue] == _front) return;
+  if (_events.count >= 150000) { _truncated = YES; return; }
+  [_events addObject:@[@(llround(elapsed * 1000)), @(x), @(y), @(click ? 1 : 0), @(_front)]];
 }
 
 - (double)elapsed {
@@ -825,6 +887,7 @@ static ShatterRecording *current;
     _resumeTime = HostTime();
     if (CMTIME_IS_VALID(_origin)) _origin = CMTimeAdd(_origin, CMTimeSubtract(_resumeTime, _pauseTime));
     _started = NSProcessInfo.processInfo.systemUptime;
+    if (_stream) _downs = MouseDowns();
   }
   _paused = pause;
   _shownSecond = -1;
@@ -906,6 +969,10 @@ static ShatterRecording *current;
     }
     dispatch_async(recorderQueue, ^{
       if (current != self) return;
+      if (result && self->_events) {
+        recordTrace = @{@"events":self->_events, @"truncated":@(self->_truncated),
+                        @"burned":@(self.stream != nil && [self.options[@"pointer"] ?: @YES boolValue])};
+      }
       self.stream = nil;
       current = nil;
       lastRecording = report;
@@ -943,6 +1010,7 @@ static ShatterRecording *current;
     [self end:nil];
     return;
   }
+  [self samplePointer:elapsed];
   [self refreshBar];
   int64_t tick = floor(elapsed * _fps);
   if (!_writer.video.readyForMoreMediaData) {
@@ -1066,7 +1134,7 @@ static ShatterRecording *current;
 
 - (BOOL)prepare:(NSDictionary *)options error:(NSError **)error {
   BOOL sample = [options[@"source"] isEqual:@"sample"];
-  int w = 640, h = 360;
+  int w = [options[@"sample_width"] ?: @640 intValue], h = w * 9 / 16;
   if (!sample) {
     SCStreamConfiguration *config = [self configure:error];
     if (!config) return NO;
@@ -1076,6 +1144,8 @@ static ShatterRecording *current;
   __block BOOL cancelled;
   dispatch_sync(recorderQueue, ^{ cancelled = self->_stopRequested; });
   if (cancelled) return NO;
+  _pixels = CGSizeMake(w, h);
+  if (!options[@"gif_out"]) _events = [NSMutableArray array];
   _writer = [ShatterWriter new];
   if (![_writer open:_url width:w height:h fps:_fps options:options live:YES error:error]) return NO;
   if (_stream) {
@@ -1101,6 +1171,7 @@ static ShatterRecording *current;
 
 - (NSDictionary *)activate {
   if (!_stream) _origin = HostTime();
+  else _downs = MouseDowns();
   _started = NSProcessInfo.processInfo.systemUptime;
   BOOL controls = [_options[@"controls"] ?: @YES boolValue];
   _canShow = _canShow && controls;
@@ -1164,8 +1235,12 @@ static void OpenRecorder(void) {
     if (!current) return @{@"changed":@NO, @"state":lastRecording[@"state"] ?: @"idle"};
     return [current stop];
   });
+  RecordOp(@"record.trace", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return [lastRecording[@"recording"] isEqual:input[@"recording"]] ? recordTrace ?: @{} : @{};
+  });
   RecordOp(@"record.saved", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (![lastRecording[@"recording"] isEqual:input[@"recording"]]) return @{@"changed":@NO};
+    recordTrace = nil;
     NSMutableDictionary *completed = [input mutableCopy];
     [completed removeObjectForKey:@"event"];
     [completed removeObjectForKey:@"temporary"];

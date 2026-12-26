@@ -58,6 +58,7 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 
 ## Other common tasks
 
+- `record start --sample --width 1920 --clicks --duration 20 --wait --no-controls` makes a silent 1080p recording with synthetic pointer events. The private events stay beside the original.
 - `record start --area X Y W H --duration 5 --no-controls --gif --width 320 --out clip.gif` records a short silent GIF. Use `--sample` instead of the area to try it without taking a screen recording. Over MCP, use `{"ask":"record.start","window":123,"duration":5,"controls":false,"pointer":false}` and read the finished path with `{"ask":"record.status"}`.
 - `pin open finished.png` returns an ID. Use `pin close ID` to take it down.
 - `workflow set Demo '{"steps":[{"ask":"text.read","id":"%id"},{"ask":"edit.add","mark":{"kind":"redact","on":{"pattern":"email"}}},{"ask":"export","out":"/absolute/finished.png"}]}'` stores a three-step workflow. Run it with `workflow run Demo FILE`. Use `workflow remove Demo` to move it to the trash.

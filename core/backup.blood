@@ -12,7 +12,7 @@ pub fn backup_original(name: str) -> bool {
 }
 
 pub fn backup_capture_file(name: str) -> bool {
-    let valid: Vec<str> = ["meta.json", "thumb.jpg", "edit.json", "edit-history.json", "text.json"]
+    let valid: Vec<str> = ["meta.json", "thumb.jpg", "edit.json", "edit-history.json", "events.json", "text.json"]
     valid.contains(name) || backup_original(name) || backup_asset(name)
 }
 

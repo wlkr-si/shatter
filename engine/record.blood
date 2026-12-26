@@ -74,12 +74,14 @@ priv fn begin_recording(request: str) -> str needs { World } {
     }
     let gif = shatter.text(request, "format") == "gif"
     if gif && sound { return shatter.refuse("usage", "Record an MP4 for audio.") }
-    if !gif && (!shatter.field(request, "max_bytes").is_null() || !shatter.field(request, "gif_fps").is_null() || !shatter.field(request, "width").is_null()) {
+    if !gif && (!shatter.field(request, "max_bytes").is_null() || !shatter.field(request, "gif_fps").is_null() || !sample && !shatter.field(request, "width").is_null()) {
         return shatter.refuse("usage", "Use --gif with --width, --gif-fps or --max-bytes.")
     }
     if (shatter.field(request, "fps").as_u64() ?? 30) > 120 || (shatter.field(request, "gif_fps").as_u64() ?? 15) > 50 || (shatter.field(request, "width").as_u64() ?? 960) > 4096 {
         return shatter.refuse("usage", "Use up to 120 fps, 50 GIF fps and a GIF width up to 4096.")
     }
+    let sample_width = shatter.field(request, "width").as_u64() ?? 640
+    if sample && !gif && (sample_width < 32 || sample_width % 32 != 0) { return shatter.refuse("usage", "Give a sample width divisible by 32, up to 4096.") }
     let ext = if gif { "gif" } else { "mp4" }
     let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S-%N")
     let stage = "${home()}/run/record-$stamp"
@@ -92,6 +94,7 @@ priv fn begin_recording(request: str) -> str needs { World } {
     }
     if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target}" }
     let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
+    if sample && !gif { options = shatter.put(options, "sample_width", "$sample_width") }
     if gif { options = shatter.put(options, "gif_out", shatter.quote(path)) }
     options = shatter.put(options, "out", shatter.quote("$stage.mp4"))
     shatter.native.call("record.start", options)

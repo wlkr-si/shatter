@@ -170,7 +170,7 @@ pub fn commands() -> Vec<Command> {
         entry("share cancel ID", "share.cancel", "Cancel a running transfer", true),
         entry("share delete ID --yes [--method GET|DELETE]", "share.delete", "Request deletion at the host", true),
         entry("status", "status", "See the resident and its home", false),
-        entry("record start [--display ID | --window ID | --area X Y W H | --sample] [--wait] [--duration SEC] [--out FILE] [--fps N] [--codec h264|hevc] [--no-pointer] [--clicks] [--system-audio] [--microphone] [--no-controls] [--gif] [--gif-fps N] [--width PX] [--max-bytes N]", "record.start", "Record an MP4 or GIF and keep it in history", true),
+        entry("record start [--display ID | --window ID | --area X Y W H | --sample] [--wait] [--duration SEC] [--out FILE] [--fps N] [--codec h264|hevc] [--no-pointer] [--clicks] [--system-audio] [--microphone] [--no-controls] [--gif] [--gif-fps N] [--width PX] [--max-bytes N]", "record.start", "Record an MP4 or GIF. With --sample, --width sets the size and --clicks makes synthetic clicks", true),
         entry("record pause", "record.pause", "Pause the recording and its timer", true),
         entry("record resume", "record.resume", "Continue the paused recording", true),
         entry("record stop [--out FILE] [--wait]", "record.stop", "Finish the recording and optionally save an extra copy", true),

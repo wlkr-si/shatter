@@ -44,7 +44,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `effects.m` | `effects.apply` `effects.list` `effects.sheet` |
 | `text.m` | `text.read` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, event `pin.closed` |
-| `record.m` | `record.start` `record.pause` `record.stop` `record.state` `video.info` `video.gif` `video.trim` `video.frame`, event `record.ended` |
+| `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.trace` `video.info` `video.gif` `video.trim` `video.frame`, event `record.ended` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` |
 | `motion.m` | `sound.play` `sound.render` |
 | `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `key` `tray` `toast` |
@@ -69,6 +69,7 @@ captures/20261225-213012-4f2a/
   meta.json      id, at, kind, w, h, scale, x, y, display, app, bundle, title, source, name, tags, saved, shared
   edit.json      the edit document, absent until edited
   render.png     made from original and edit, safe to delete
+  events.json    private movie pointer samples [ms, x, y, click, front window ID], burned and truncated flags
   text.json      words with boxes, absent until read
   thumb.jpg
 workflows/  uploaders/  effects/  trash/

@@ -59,6 +59,10 @@ priv fn store_capture(path: str, request: str, target: str) -> str needs { World
     let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(picture)},\"out\":${shatter.quote("$stage/thumb.jpg")},\"max\":400}")
     if !shatter.text(thumb, "error").is_empty() { return thumb }
     if video { std.sys.Fs.remove(picture)? }
+    if video && shatter.text(request, "event") == "record.ended" {
+        let trace = shatter.native.call("record.trace", request)
+        if !shatter.field(trace, "events").is_null() { std.sys.Fs.write_atomic("$stage/events.json", trace)? }
+    }
     std.sys.Fs.write_atomic("$stage/meta.json", meta)?
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }

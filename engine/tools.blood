@@ -15,6 +15,12 @@ priv fn check_tool_path(path: str, file: bool) -> str needs { std.sys.Fs } fails
     ""
 }
 
+priv fn picture_unchanged(path: str, before: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    let .Ok(after) = try std.sys.Fs.lstat(path) else { return false }
+    after.kind is .File && watch_key(after) == watch_key(before) && before.len == after.len &&
+        before.modified.ns == after.modified.ns && before.changed.ns == after.changed.ns
+}
+
 priv fn batch_name(request: str, fallback: str, i: u64, label: str, format: str, mut names: Set<str>) -> str {
     let value = shatter.field(request, "pattern")
     if !value.is_null() && value.as_str().is_none() { return shatter.refuse("usage", "Give pattern as text.") }

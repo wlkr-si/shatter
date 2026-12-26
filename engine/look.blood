@@ -223,13 +223,21 @@ priv fn compare_pictures(request: str) -> str needs { World } {
     let skip = std.json.decode<Vec<shatter.PickBox>>(shatter.field(request, "skip").encode()) ?? []
     let out = shatter.text(request, "out")
     let mode = shatter.field(request, "view").as_str() ?? "changes"
+    let check = shatter.flag(request, "check")
     let temp = "${home()}/run/outbox/transfer-diff-${std.sys.Clock.now()}.png"
     defer { std.sys.Fs.remove(temp) ?? () }
-    let path = if out.is_empty() { temp.clone() } else { out.clone() }
+    let path = if check || out.is_empty() { temp.clone() } else { out.clone() }
     let tolerance = option_count(request, "tolerance", 0)
     let job = "{\"left\":${shatter.quote(left)},\"right\":${shatter.quote(right)},\"skip\":${std.json.encode(skip)},\"tolerance\":$tolerance,\"view\":${shatter.quote(mode)}}"
     if mode == "reveal" { job = shatter.put(job, "divider", std.text.show(option_count(request, "divider", 50))) }
-    let check = shatter.flag(request, "check")
+    let compared: Vec<std.sys.Stat> = []
+    if check {
+        for input in [left.clone(), right.clone()] {
+            let before = try { std.sys.Fs.lstat(input)? } catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+            compared.push(before)
+        }
+        job = shatter.put(job, "check", "true")
+    }
     let named = shatter.field(request, "areas")
     if !named.is_null() { job = shatter.put(job, "areas", named.encode()) }
     let draw = !check || !out.is_empty()
@@ -242,12 +250,25 @@ priv fn compare_pictures(request: str) -> str needs { World } {
         if !shatter.text(side, "error").is_empty() { return side }
     }
     if check {
+        if !picture_unchanged(left, compared[0]) || !picture_unchanged(right, compared[1]) {
+            return shatter.refuse("conflict", "A picture changed during comparison. Try again.")
+        }
         let pixels = option_count(result, "pixels", 0)
         let different = option_count(result, "different", 0)
-        let pass = pixels > 0 && different == 0
+        let sizes_differ = !shatter.field(result, "left_size").is_null()
+        let pass = !sizes_differ && pixels > 0 && different == 0
         let summary = "{\"pass\":$pass,\"different\":$different,\"pixels\":$pixels,\"changed\":${!out.is_empty()}}"
+        if sizes_differ {
+            summary = shatter.put(summary, "left_size", shatter.field(result, "left_size").encode())
+            summary = shatter.put(summary, "right_size", shatter.field(result, "right_size").encode())
+        }
+        if pixels == 0 { summary = shatter.put_text(summary, "reason", "No pixels were compared.") }
         if !named.is_null() { summary = shatter.put(summary, "areas", shatter.field(result, "areas").encode()) }
-        if !out.is_empty() { summary = shatter.put_text(summary, "out", out) }
+        if !out.is_empty() {
+            try { let _ = std.sys.Fs.copy_file_with(path, out, std.sys.CopyOptions { overwrite: .FailIfExists })? }
+            catch { std.sys.IoError { kind, .. } => return file_error(kind) }
+            summary = shatter.put_text(summary, "out", out)
+        }
         return summary
     }
     let reply = std.json.object()

@@ -169,6 +169,31 @@ static NSDictionary *Split(NSDictionary *input, ShatterError error) {
   return @{@"changed": @YES, @"items": input[@"tiles"]};
 }
 
+static BOOL ExtendedComparison(CGImageRef a, CGImageRef b) {
+  CGColorSpaceRef left = CGImageGetColorSpace(a), right = CGImageGetColorSpace(b);
+  if (left && CGColorSpaceGetModel(left) == kCGColorSpaceModelIndexed) left = CGColorSpaceGetBaseColorSpace(left);
+  if (right && CGColorSpaceGetModel(right) == kCGColorSpaceModelIndexed) right = CGColorSpaceGetBaseColorSpace(right);
+  return CGImageGetBitsPerComponent(a) > 8 || CGImageGetBitsPerComponent(b) > 8 ||
+    (left && (CGColorSpaceIsWideGamutRGB(left) || CGColorSpaceUsesExtendedRange(left))) ||
+    (right && (CGColorSpaceIsWideGamutRGB(right) || CGColorSpaceUsesExtendedRange(right))) ||
+    (left && right && !CFEqual(left, right));
+}
+
+static CGContextRef ComparisonStrip(size_t w, size_t rows) {
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
+  CGContextRef strip = CGBitmapContextCreate(NULL, w, rows, 32, w * 4 * sizeof(float), space,
+    kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents | kCGBitmapByteOrder32Host);
+  CGColorSpaceRelease(space);
+  return strip;
+}
+
+static void DrawComparisonStrip(CGContextRef strip, CGImageRef image, size_t row) {
+  size_t height = CGBitmapContextGetHeight(strip);
+  CGContextClearRect(strip, CGRectMake(0, 0, CGBitmapContextGetWidth(strip), height));
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  CGContextDrawImage(strip, CGRectMake(0, (CGFloat)height + row - h, w, h), image);
+}
+
 static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   NSDictionary *areas = input[@"areas"];
   if (areas && (![areas isKindOfClass:NSDictionary.class] || areas.count > 32))
@@ -181,12 +206,37 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   if (!b) { CGImageRelease(a); return nil; }
   size_t aw = CGImageGetWidth(a), ah = CGImageGetHeight(a), bw = CGImageGetWidth(b), bh = CGImageGetHeight(b);
   size_t w = MAX(aw,bw), h = MAX(ah,bh);
+  BOOL check = [input[@"check"] boolValue];
+  BOOL onlyAreas = areaCount && [input[@"only_areas"] boolValue];
+  if (check || onlyAreas) {
+    for (NSString *name in names) {
+      NSDictionary *box = areas[name];
+      if ([box[@"x"] unsignedIntegerValue] >= w || [box[@"y"] unsignedIntegerValue] >= h) {
+        CGImageRelease(a);
+        CGImageRelease(b);
+        return ShatterFail(error, @"usage", @"Each named area needs to intersect the picture.");
+      }
+    }
+  }
+  BOOL extended = check && ExtendedComparison(a, b);
   CGContextRef left = Canvas(w,h,error), right = left ? Canvas(w,h,error) : NULL;
   if (right) CGContextDrawImage(left, CGRectMake(0,h-ah,aw,ah), a);
-  CGImageRelease(a);
   if (right) CGContextDrawImage(right, CGRectMake(0,h-bh,bw,bh), b);
-  CGImageRelease(b);
+  if (!right || !extended) { CGImageRelease(a); CGImageRelease(b); }
   if (!right) { if (left) CGContextRelease(left); return nil; }
+  size_t stripRows = MIN(h, MAX(1, 262144 / w));
+  CGContextRef stripA = extended ? ComparisonStrip(w, stripRows) : NULL;
+  CGContextRef stripB = stripA ? ComparisonStrip(w, stripRows) : NULL;
+  if (extended && !stripB) {
+    if (stripA) CGContextRelease(stripA);
+    CGImageRelease(a);
+    CGImageRelease(b);
+    CGContextRelease(left);
+    CGContextRelease(right);
+    return ShatterFail(error, @"failed", @"Could not allocate the color comparison.");
+  }
+  const float *wideA = stripA ? CGBitmapContextGetData(stripA) : NULL;
+  const float *wideB = stripB ? CGBitmapContextGetData(stripB) : NULL;
   uint8_t *p = CGBitmapContextGetData(left), *q = CGBitmapContextGetData(right);
   size_t changed = 0, count = 0;
   int tolerance = [input[@"tolerance"] intValue];
@@ -202,7 +252,6 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
     size_t x = MIN(w, [box[@"x"] unsignedIntegerValue]), y = MIN(h, [box[@"y"] unsignedIntegerValue]);
     regions[i] = (Extent){x, y, x + MIN(w-x, [box[@"w"] unsignedIntegerValue]), y + MIN(h-y, [box[@"h"] unsignedIntegerValue])};
   }
-  BOOL onlyAreas = areaCount && [input[@"only_areas"] boolValue];
   NSMutableData *mask = (onlyAreas || [input[@"skip"] count]) ? [NSMutableData dataWithLength:w*h] : nil;
   uint8_t *excluded = mask.mutableBytes;
   if (onlyAreas) {
@@ -222,8 +271,12 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
   Extent *bounds = cells.mutableBytes;
   BOOL draw = input[@"out"] != nil;
-  BOOL wholeRows = !draw && !excluded && aw == bw && ah == bh && tolerance >= 0;
+  BOOL wholeRows = !draw && !excluded && !extended && aw == bw && ah == bh && tolerance >= 0;
   for (size_t y = 0; y < h; y++) for (size_t x = 0; x < w; x++, p += 4, q += 4) {
+    if (extended && !x && !(y % stripRows)) {
+      DrawComparisonStrip(stripA, a, y);
+      DrawComparisonStrip(stripB, b, y);
+    }
     if (!x && wholeRows && !memcmp(p, q, w * 4)) {
       count += w;
       p += w * 4;
@@ -234,7 +287,14 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
     BOOL diff = NO;
     if ((inA || inB) && (!excluded || !excluded[y*w+x])) {
       count++;
-      if (!tolerance) diff = inA != inB || memcmp(p, q, 4) != 0;
+      if (extended && inA && inB) {
+        size_t offset = ((y % stripRows) * w + x) * 4;
+        float limit = tolerance / 255.0f + 0.000001f;
+        for (size_t k = offset; k < offset + 4; k++) {
+          float delta = fabsf(wideA[k] - wideB[k]);
+          if (!isfinite(delta) || delta > limit) { diff = YES; break; }
+        }
+      } else if (!tolerance) diff = inA != inB || memcmp(p, q, 4) != 0;
       else {
         diff = inA != inB;
         for (int k = 0; k < 4; k++) if (abs(p[k]-q[k]) > tolerance) diff = YES;
@@ -269,6 +329,12 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
       p[3] = diff ? 255 : 0;
     }
   }
+  if (extended) {
+    CGContextRelease(stripA);
+    CGContextRelease(stripB);
+    CGImageRelease(a);
+    CGImageRelease(b);
+  }
   CGContextRelease(right);
   NSMutableArray *tiles = [NSMutableArray array];
   for (size_t i = 0; i < cells.length/sizeof(Extent); i++) {
@@ -278,6 +344,10 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"matching": @(count - changed), @"pixels": @(count), @"tiles": tiles,
                                     @"equal": @((BOOL)(changed == 0)), @"similarity": @(count ? 1.0 - (double)changed/count : 1.0),
                                     @"w": @(w), @"h": @(h)} mutableCopy];
+  if (check && (aw != bw || ah != bh)) {
+    result[@"left_size"] = @[@(aw), @(ah)];
+    result[@"right_size"] = @[@(bw), @(bh)];
+  }
   if (areaCount) {
     NSMutableDictionary *hits = [NSMutableDictionary dictionary];
     for (size_t i = 0; i < areaCount; i++) if (differences[i]) hits[names[i]] = @(differences[i]);

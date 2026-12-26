@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use rune::{TextStyle, el, text_input};
+use rune::{el, text_input};
 use ui::{control, glyph, scroll};
 
 #[derive(Default)]
@@ -37,8 +37,8 @@ fn title(key: &str) -> String {
         "keep_days" => return "Keep captures for".into(),
         "keep_bytes" => return "Keep up to".into(),
         "toast" => return "Preview after capture".into(),
-        "sound" => return "Shutter sound".into(),
-        "sound_volume" => return "Shutter volume (%)".into(),
+        "sound" => return "Sound effects".into(),
+        "sound_volume" => return "Sound volume (%)".into(),
         "update_saved_copy" => return "Update saved copies after editing".into(),
         _ => {}
     }
@@ -121,11 +121,11 @@ impl Window {
 
 pub fn page(width: f32, k: Look, title: &str, extra: El, body: El) -> El {
     let w = (width - 72.).min(740.);
-    let header = row().w_full().h(56.).center_y().justify_between().child(label(title, k.ink, 22., 600.).role("heading")).child(extra);
+    let header = row().w_full().h(56.).center_y().justify_between().child(k.label(title, k.ink, 22., 600.).role("heading")).child(extra);
     scroll(&format!("scroll-{}", title.to_lowercase())).w_full().items_center().pb(32.).child(col().w(w).gap(12.).child(header).child(body))
 }
 pub fn field_box(k: Look, w: f32, field: El) -> El {
-    row().w(w).h(32.).px(10.).center_y().radius(6.).fill(k.mat).border(1., k.line).child(field)
+    row().w(w).h(k.field_height()).px(10.).center_y().radius(6.).fill(k.mat).border(1., k.line).child(field)
 }
 
 pub fn symbols(chord: &str) -> String {
@@ -233,7 +233,7 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
             .gap(6.)
             .fill(k.mat)
             .justify_between()
-            .child(label(shown, k.ink, 13., 500.).truncate().min_w(0.))
+            .child(k.label(shown, k.ink, 13., 500.).truncate().min_w(0.))
             .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
     );
     if !open {
@@ -264,7 +264,7 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
             .w_full()
             .justify_start()
             .px(9.)
-            .child(label(title, if name == active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate()),
+            .child(k.label(title, if name == active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate()),
         )
     }
     choices
@@ -304,7 +304,7 @@ fn retention(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         .fill(k.mat)
         .justify_between()
         .help(item.meaning.clone())
-        .child(label(&shown, k.ink, 13., 500.).min_w(0.).truncate())
+        .child(k.label(&shown, k.ink, 13., 500.).min_w(0.).truncate())
         .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
     );
     if open {
@@ -344,7 +344,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         let armed = s.settings.recording == Some(i);
         let text = if armed { "Press keys…".into() } else { symbols(&display(&item.value)) };
         if let Some((_, why)) = s.settings.clash.as_ref().filter(|(j, _)| *j == i) {
-            tail = tail.child(label(why, k.danger, 12., 500.).key(format!("clash-{}", item.key)).max_w(240.).truncate().help(why.clone()))
+            tail = tail.child(k.label(why, k.danger, 12., 500.).key(format!("clash-{}", item.key)).max_w(240.).truncate().help(why.clone()))
         }
         tail = tail.child(
             control(k, &key, &format!("{}, {text}", item.title), move |s, tx| {
@@ -352,9 +352,9 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 s.settings.clash = None;
                 s.settings.recording = if armed { None } else { Some(i) }
             })
-            .w(116.)
+            .w(116. * k.scale.min(1.4))
             .fill(if armed { k.focus.alpha(0.13) } else { k.mat })
-            .child(label(&text, if armed { k.focus } else { k.ink }, 14., 500.)),
+            .child(k.label(&text, if armed { k.focus } else { k.ink }, 14., 500.)),
         );
         if item.value.as_str().is_some_and(|v| !v.is_empty()) {
             tail = tail.child(glyph(k, &format!("clear-{}", item.key), "Clear shortcut", &icons::X, move |s, tx| {
@@ -389,15 +389,15 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                 .px(10.)
                 .fill(k.mat)
                 .help(path.clone())
-                .child(label(short, k.ink, 13., 500.).truncate().min_w(0.))
-                .child(label("Choose…", k.soft, 12., 400.)),
+                .child(k.label(short, k.ink, 13., 500.).truncate().min_w(0.))
+                .child(k.label("Choose…", k.soft, 12., 400.)),
             )
             .child(glyph(k, "edit-folder", "Enter path", &icons::PENLINE, move |s, tx| {
                 s.settings.folder = Some(i);
                 tx.focus_when_shown("folder-path", true)
             }))
     } else {
-        let field = text_input(&item.edit, TextStyle::new(13., 400.))
+        let field = text_input(&item.edit, k.text(13., 400.))
             .key(if item.key.contains("folder") { "folder-path".into() } else { key })
             .label(item.title.clone())
             .help(item.meaning.clone())
@@ -421,24 +421,24 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         .center_y()
         .justify_between()
         .gap(8.)
-        .child(label(&item.title, k.ink, 14., 400.).truncate().min_w(0.).help(item.meaning.clone()))
+        .child(k.label(&item.title, k.ink, 14., 400.).wrap().min_w(0.).help(item.meaning.clone()))
         .child(tail)
 }
 pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
     let mut list = col().w_full().gap(12.);
-    let w = (width * 0.35).min(300.);
+    let w = (width * (0.35 + (k.scale - 1.) * 0.08)).min(330.);
     for title in ["After capture", "Shortcuts", "Files", "Sharing", "Recording"] {
         if title != "Sharing" && !s.settings.fields.iter().any(|field| group(&field.key) == title) {
             continue;
         }
-        let mut body = col().w_full().gap(3.).child(label(title, k.soft, 13., 600.).role("heading").mb(3.));
+        let mut body = col().w_full().gap(3.).child(k.label(title, k.soft, 13., 600.).role("heading").mb(3.));
         for (i, item) in s.settings.fields.iter().enumerate() {
             if group(&item.key) == title {
                 body = body.child(setting_row(s, k, i, item, w))
             }
         }
         if title == "Sharing" {
-            body = body.child(row().w_full().center_y().justify_between().child(label("Default uploader", k.ink, 14., 400.)).child(menu(
+            body = body.child(row().w_full().center_y().justify_between().child(k.label("Default uploader", k.ink, 14., 400.)).child(menu(
                 s,
                 k,
                 s.settings.fields.len(),

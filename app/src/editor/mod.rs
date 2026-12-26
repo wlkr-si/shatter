@@ -429,7 +429,10 @@ impl Window {
                             s.editor.earlier_copy = field(&reply, "earlier_copy").into();
                             then(s)
                         }
-                        Err(why) => s.fail(why),
+                        Err(why) => {
+                            then(s);
+                            s.fail(why)
+                        }
                     }
                 }
             },
@@ -583,17 +586,25 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     if e.image.is_none() {
         return col().grow(1.).w_full().center().child(button(k, "back", "Library", false, |s, _| s.go("Library")));
     }
-    let pane = if width >= 950. { 222. } else { 194. };
+    let pane = if k.scale > 1.5 {
+        268.
+    } else if width >= 950. {
+        222.
+    } else {
+        194.
+    };
     let w = width - 82. - pane;
-    let warning_height = if e.earlier_copy.is_empty() { 0. } else { 36. };
-    let h = (height - 52. - 46. - 16. - warning_height - if s.notice.is_empty() { 0. } else { 30. }).max(160.);
+    let warning_height = if e.earlier_copy.is_empty() { 0. } else { 36. * k.scale };
+    let stacked = k.scale > 1.35 && width < 1050.;
+    let toolbar_height = if stacked { k.field_height() * 2. } else { 46. };
+    let h = (height - 52. - toolbar_height - 16. - warning_height - if s.notice.is_empty() { 0. } else { k.field_height() }).max(100.);
     let mut actions = row()
         .center_y()
         .gap(4.)
         .child(glyph(k, "undo", "Undo", &UNDO2, |s, _| s.edit(json!({"ask":"edit.undo"}))).opacity(if e.undo { 1. } else { 0.32 }))
         .child(glyph(k, "redo", "Redo", &REDO2, |s, _| s.edit(json!({"ask":"edit.redo"}))).opacity(if e.redo { 1. } else { 0.32 }))
         .child(glyph(k, "zoom-out", "Zoom out", &MINUS, |s, _| s.editor.zoom(0.8)).ml(12.))
-        .child(control(k, "fit", "Fit", |s, _| s.editor.zoom(0.)).w(50.).child(label(
+        .child(control(k, "fit", "Fit", |s, _| s.editor.zoom(0.)).w(50.).child(k.label(
             &if e.zoom == 1. { "Fit".to_owned() } else { format!("{:.0}%", e.zoom * 100.) },
             k.ink,
             13.,
@@ -614,14 +625,18 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         .gap(12.)
         .min_w(0.)
         .child(
-            label(&e.name, k.ink, 16., 600.)
+            k.label(&e.name, k.ink, 16., 600.)
                 .help(e.name.clone())
                 .truncate()
                 .min_w(0.)
                 .max_w(width - if e.before_effects.is_some() { 540. } else { 430. }),
         )
-        .child(label(&format!("{} × {}", e.size()[0], e.size()[1]), k.soft, 12., 400.));
-    let toolbar = row().px(20.).center_y().justify_between().w_full().h(46.).child(title).child(actions);
+        .child(k.label(&format!("{} × {}", e.size()[0], e.size()[1]), k.soft, 12., 400.));
+    let toolbar = if stacked {
+        col().px(20.).w_full().h(toolbar_height).justify_between().child(title).child(actions)
+    } else {
+        row().px(20.).center_y().justify_between().w_full().h(toolbar_height).child(title).child(actions)
+    };
     let mut page = col().w_full().grow(1.).child(toolbar);
     if !e.earlier_copy.is_empty() {
         page = page.child(
@@ -633,7 +648,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .gap(8.)
                 .center_y()
                 .justify_between()
-                .child(label("The saved copy may still show what you covered.", k.ink, 13., 500.).min_w(0.).wrap().role("status"))
+                .child(k.label("The saved copy may still show what you covered.", k.ink, 13., 500.).min_w(0.).wrap().role("status"))
                 .child(button(k, "reveal-saved-copy", "Reveal", false, |s, _| s.reveal_earlier_copy())),
         );
     }

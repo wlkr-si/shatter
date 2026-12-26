@@ -2,7 +2,7 @@ mod actions;
 use super::*;
 use chrono::{DateTime, Local};
 use line::{ask, field, rows};
-use rune::{DragItem, Image, Mods, SurfaceFit, TextStyle, Transition, el, icon, text_input};
+use rune::{DragItem, Image, Mods, SurfaceFit, Transition, el, icon, text_input};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, VecDeque},
@@ -383,14 +383,14 @@ fn details(k: Look, v: &Value) -> El {
         .gap(16.)
         .px(16.)
         .pt(12.)
-        .child(row().w_full().center_y().justify_between().child(label("Details", k.ink, 14., 600.)).child(glyph(
+        .child(row().w_full().center_y().justify_between().child(k.label("Details", k.ink, 14., 600.)).child(glyph(
             k,
             "close-details",
             "Close details",
             &icons::X,
             |s, _| s.library.details = false,
         )))
-        .child(label(name(v), k.ink, 16., 500.).wrap());
+        .child(k.label(name(v), k.ink, 16., 500.).wrap());
     for (title, item) in [
         ("File name", field(v, "name").to_owned()),
         ("Size", format!("{} × {}", v["w"], v["h"])),
@@ -402,7 +402,7 @@ fn details(k: Look, v: &Value) -> El {
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
     ] {
         if !item.is_empty() {
-            pane = pane.child(col().gap(2.).w_full().child(label(title, k.soft, 12., 400.)).child(label(&item, k.ink, 13., 400.).wrap()))
+            pane = pane.child(col().gap(2.).w_full().child(k.label(title, k.soft, 12., 400.)).child(k.label(&item, k.ink, 13., 400.).wrap()))
         }
     }
     if v["kind"] == "video" {
@@ -482,15 +482,16 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     if id == s.library.latest {
         tile = tile.transition(Transition::offset(0., -9.).combined(Transition::opacity()))
     }
-    let mut caption = row().center_y().gap(5.).grow(1.).min_w(0.).child(label(title, k.ink, 13., 500.).truncate().min_w(0.));
+    let mut caption = row().center_y().gap(5.).grow(1.).min_w(0.).child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.));
     if item.edited {
         caption = caption.child(icon(&icons::PENLINE, 12.).color(k.soft).label("Edited"))
     }
     if s.library.shared.contains(id) || !field(v, "shared").is_empty() {
         caption = caption.child(icon(&icons::ARROWUPRIGHT, 13.).color(k.soft).label("Shared"))
     }
-    if video {
-        caption = caption.child(label(&item.duration, k.soft, 12., 500.))
+    let split_caption = k.scale > 1.5;
+    if video && !split_caption {
+        caption = caption.child(k.label(&item.duration, k.soft, 12., 500.))
     }
     let opacity = if s.library.picks.is_empty() { 0. } else { 1. };
     let select = ui::control(k, &format!("select-{id}"), &format!("Select {title}"), move |s, _| s.library.pick(i, false, true))
@@ -504,18 +505,22 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     })
     .w(24.)
     .group_opacity(opacity, 1.);
-    col()
-        .w(w)
-        .hover_group()
-        .child(tile)
-        .child(row().w_full().center_y().gap(4.).child(select).child(caption).child(label(&item.time, k.soft, 12., 400.)).child(details))
+    let time = k.label(&item.time, k.soft, 12., 400.);
+    let mut line = row().w_full().center_y().gap(4.).child(select).child(caption);
+    if !split_caption {
+        line = line.child(time);
+        return col().w(w).hover_group().child(tile).child(line.child(details));
+    }
+    let description = row().w_full().pl(28.).pr(28.).gap(8.).center_y().child(time);
+    let description = if video { description.child(k.label(&item.duration, k.soft, 12., 500.)) } else { description };
+    col().w(w).hover_group().child(tile).child(line.child(details)).child(description)
 }
 fn grid(s: &Window, k: Look, free: f32) -> El {
     let l = &s.library;
-    let cols = ((free + 14.) / 218.).floor().max(1.) as usize;
+    let cols = ((free + 14.) / (218. * k.scale.min(1.4))).floor().max(1.) as usize;
 
     let w = ((free + 14.) / cols as f32 - 14.).floor();
-    let h = (w - 6.) * 0.59 + 48.;
+    let h = (w - 6.) * 0.59 + if k.scale > 1.5 { k.field_height() + 17. * k.scale + 12. } else { 48. };
     let plan = l.layout(cols);
     let (key, heights) = (plan.clone(), plan.clone());
     let strips = col()
@@ -537,7 +542,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
                 }
                 let mut strip = col();
                 if first {
-                    strip = strip.child(row().h(34.).center_y().child(label(&s.library.items[ids[0]].day, k.ink, 14., 600.).role("heading")))
+                    strip = strip.child(row().h(34.).center_y().child(k.label(&s.library.items[ids[0]].day, k.ink, 14., 600.).role("heading")))
                 }
                 strip.child(r)
             },
@@ -563,14 +568,14 @@ fn filters(l: &Library, k: Look, width: f32) -> El {
             .gap(4.)
             .max_w((width / 7.).min(160.))
             .fill(if active { k.focus.alpha(0.1) } else { k.mat })
-            .child(label(if active { value } else { title }, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate())
+            .child(k.label(if active { value } else { title }, if active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate())
             .child(icon(&icons::CHEVRONDOWN, 12.).color(k.soft)),
         );
     }
     bar
 }
 fn permission(k: Look) -> El {
-    row().center().gap(14.).h(48.).w_full().child(label("Shatter needs Screen Recording access to capture.", k.ink, 14., 500.)).child(button(
+    row().center().gap(14.).h(48.).w_full().child(k.label("Shatter needs Screen Recording access to capture.", k.ink, 14., 500.)).child(button(
         k,
         "screen-settings",
         "Open System Settings",
@@ -593,7 +598,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             .grow(1.)
             .px(24.)
             .pb(20.)
-            .child(row().w_full().justify_between().center_y().child(label(name(&it.meta), k.ink, 14., 500.).min_w(0.).truncate()).child(glyph(
+            .child(row().w_full().justify_between().center_y().child(k.label(name(&it.meta), k.ink, 14., 500.).min_w(0.).truncate()).child(glyph(
                 k,
                 "close-preview",
                 "Close preview",
@@ -607,12 +612,12 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         return if l.denied {
             body.child(permission(k))
         } else if !l.shortcut.is_empty() && s.pending == 0 {
-            body.child(label(&settings::symbols(&l.shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"))
+            body.child(k.label(&settings::symbols(&l.shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"))
         } else {
             body
         };
     }
-    let input = text_input(&l.query, TextStyle::new(13., 400.))
+    let input = text_input(&l.query, k.text(13., 400.))
         .key("search")
         .label("Search captures")
         .single_line()
@@ -639,7 +644,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .gap(8.)
         .pl(10.)
         .pr(6.)
-        .h(32.)
+        .h(k.field_height())
         .w(if width < 870. { 158. } else { 224. })
         .fill(k.mat)
         .radius(6.)
@@ -651,20 +656,31 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             s.search()
         }))
     }
-    let bar = row()
-        .w_full()
-        .px(24.)
-        .h(50.)
-        .center_y()
-        .justify_between()
-        .child(row().gap(10.).center_y().child(label("Captures", k.ink, 21., 600.).role("heading")).child(label(
-            &l.visible.len().to_string(),
-            k.soft,
-            14.,
-            400.,
-        )))
-        .child(row().gap(12.).center_y().child(filters(l, k, width)).child(search));
-    let mut page = col().grow(1.).min_h(0.).w_full().child(bar);
+    let heading = row().gap(10.).center_y().child(k.label("Captures", k.ink, 21., 600.).role("heading")).child(k.label(
+        &l.visible.len().to_string(),
+        k.soft,
+        14.,
+        400.,
+    ));
+    let mut page = col().grow(1.).min_h(0.).w_full();
+    if k.scale > 1.35 && width < 1000. {
+        page = page.child(row().w_full().px(24.).h(56.).center_y().justify_between().child(heading).child(search));
+        let filter = filters(l, k, width);
+        if l.choices.iter().any(|choices| choices.len() > 1) || !l.choices[2].is_empty() {
+            page = page.child(row().px(24.).pb(8.).child(filter))
+        }
+    } else {
+        page = page.child(
+            row()
+                .w_full()
+                .px(24.)
+                .h(50.)
+                .center_y()
+                .justify_between()
+                .child(heading)
+                .child(row().gap(12.).center_y().child(filters(l, k, width)).child(search)),
+        );
+    }
     if l.denied {
         page = page.child(permission(k))
     }
@@ -688,7 +704,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let mut body = row().grow(1.).min_h(0.).w_full();
     if l.visible.is_empty() {
         if s.pending == 0 && (!l.query.text.is_empty() || !l.items.is_empty()) {
-            body = body.center().child(label("No matches", k.soft, 16., 500.))
+            body = body.center().child(k.label("No matches", k.soft, 16., 500.))
         }
     } else {
         body = body.child(grid(s, k, free))

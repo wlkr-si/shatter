@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use rune::{Image, SecretInput, SurfaceFit, TextStyle, secret_input, text_input};
+use rune::{Image, SecretInput, SurfaceFit, secret_input, text_input};
 use settings::{field_box, page};
 use ui::glyph;
 
@@ -129,7 +129,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if let Some(profile) = &u.profile {
         return storage(profile, k, width, w);
     }
-    let input = text_input(&u.path, TextStyle::new(13., 400.))
+    let input = text_input(&u.path, k.text(13., 400.))
         .key("uploader-path")
         .label("Uploader path")
         .color(k.ink)
@@ -154,26 +154,26 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             })
         }))
         .child(button(k, "import-uploader", "Import", true, Window::import_profile));
-    let mut kinds = row().center_y().gap(6.).child(label("Storage", k.soft, 13., 500.).mr(8.));
+    let mut kinds = row().center_y().gap(6.).child(k.label("Storage", k.soft, 13., 500.).mr(8.));
     for (kind, title) in [("folder", "Folder"), ("sftp", "SFTP"), ("s3", "S3"), ("webdav", "WebDAV")] {
         kinds = kinds.child(button(k, &format!("storage-{kind}"), title, false, move |s, tx| {
             s.uploaders.profile = Some(Profile::new(kind, title));
             tx.focus_when_shown("storage-name", true)
         }))
     }
-    let mut list = col().w_full().gap(12.).child(import).child(kinds).child(label("Destinations", k.ink, 16., 600.).role("heading").mt(14.));
+    let mut list = col().w_full().gap(12.).child(import).child(kinds).child(k.label("Destinations", k.ink, 16., 600.).role("heading").mt(14.));
     for id in &u.profiles {
         let name = id.clone();
         let test = id.clone();
         let active = u.active == *id;
         let action = if active {
-            label("Default", k.focus, 13., 500.).mr(12.).key(format!("active-{id}")).role("status")
+            k.label("Default", k.focus, 13., 500.).mr(12.).key(format!("active-{id}")).role("status")
         } else {
             button(k, &format!("use-{id}"), "Set as default", false, move |s, _| s.use_profile(name.clone()))
         };
         list =
             list.child(
-                row().h(36.).w_full().gap(8.).center_y().child(label(id, k.ink, 14., 500.).min_w(0.).grow(1.).truncate()).child(action).child(
+                row().h(36.).w_full().gap(8.).center_y().child(k.label(id, k.ink, 14., 500.).min_w(0.).grow(1.).truncate()).child(action).child(
                     button(k, &format!("test-{id}"), "Test…", false, move |s, tx| {
                         s.uploaders.test = Some((test.clone(), TextEdit::new("")));
                         tx.focus_when_shown("test-file", true)
@@ -183,7 +183,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         if let Some((target, edit)) = &u.test
             && target == id
         {
-            let file = text_input(edit, TextStyle::new(13., 400.))
+            let file = text_input(edit, k.text(13., 400.))
                 .key("test-file")
                 .label("Test file path")
                 .w_full()
@@ -228,7 +228,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         }
     }
     if u.profiles.is_empty() {
-        list = list.child(label("No uploaders", k.soft, 14., 400.).mt(16.))
+        list = list.child(k.label("No uploaders", k.soft, 14., 400.).mt(16.))
     }
     if !u.active.is_empty()
         && let Some(entry) = &s.library.selected
@@ -246,11 +246,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             button(k, "share", "Share…", false, |s, _| s.uploaders.confirm = true)
         };
         list = list.child(
-            row().mt(12.).gap(12.).w_full().center_y().justify_between().child(label(&title, k.ink, 14., 400.).min_w(0.).truncate()).child(actions),
+            row().mt(12.).gap(12.).w_full().center_y().justify_between().child(k.label(&title, k.ink, 14., 400.).min_w(0.).truncate()).child(actions),
         );
     }
     if !u.recent.is_empty() {
-        list = list.child(label("Recent uploads", k.ink, 16., 600.).mt(20.).role("heading"));
+        list = list.child(k.label("Recent uploads", k.ink, 16., 600.).mt(20.).role("heading"));
         for entry in &u.recent {
             let item = &entry.receipt;
             let id = field(item, "id").to_owned();
@@ -264,11 +264,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                     .min_w(0.)
                     .grow(1.)
                     .gap(2.)
-                    .child(label(&entry.title, k.ink, 13., 500.).truncate().min_w(0.))
-                    .child(label(&entry.host, k.soft, 12., 400.).truncate().min_w(0.)),
+                    .child(k.label(&entry.title, k.ink, 13., 500.).truncate().min_w(0.))
+                    .child(k.label(&entry.host, k.soft, 12., 400.).truncate().min_w(0.)),
             );
             if item["deleted"] == true {
-                record = record.child(label("Deleted", k.soft, 13., 400.))
+                record = record.child(k.label("Deleted", k.soft, 13., 400.))
             } else if u.deleting.as_ref() == Some(&id) {
                 record = record.child(button(k, "cancel-delete", "Cancel", false, |s, _| s.uploaders.deleting = None)).child(button(
                     k,
@@ -369,7 +369,7 @@ impl Profile {
 fn storage(p: &Profile, k: Look, width: f32, w: f32) -> El {
     let mut form = col().gap(10.).w_full();
     for (i, (key, title, edit)) in p.fields.iter().enumerate() {
-        let input = text_input(edit, TextStyle::new(13., 400.))
+        let input = text_input(edit, k.text(13., 400.))
             .single_line()
             .min_h(24.)
             .spellcheck(false)
@@ -379,7 +379,7 @@ fn storage(p: &Profile, k: Look, width: f32, w: f32) -> El {
             .label(*title)
             .on_edit_opt(move |s: &mut Window| s.uploaders.profile.as_mut()?.fields.get_mut(i).map(|f| &mut f.2));
         let picker = *key == "Endpoint" && p.kind == "folder";
-        let mut item = row().gap(10.).w_full().center_y().child(label(title, k.ink, 14., 400.).w(160.)).child(field_box(
+        let mut item = row().gap(10.).w_full().center_y().child(k.label(title, k.ink, 14., 400.).w(160.)).child(field_box(
             k,
             w - 170. - if picker { 100. } else { 0. },
             input,
@@ -398,13 +398,13 @@ fn storage(p: &Profile, k: Look, width: f32, w: f32) -> El {
         form = form.child(item)
     }
     for (i, (key, title, secret)) in p.secrets.iter().enumerate() {
-        let input = secret_input(secret, TextStyle::new(13., 400.))
+        let input = secret_input(secret, k.text(13., 400.))
             .color(k.ink)
             .w_full()
             .key(format!("storage-{key}"))
             .label(*title)
             .on_secret_edit_opt(move |s: &mut Window| s.uploaders.profile.as_mut()?.secrets.get_mut(i).map(|f| &mut f.2));
-        form = form.child(row().gap(10.).center_y().w_full().child(label(title, k.ink, 14., 400.).w(160.)).child(field_box(k, w - 170., input)))
+        form = form.child(row().gap(10.).center_y().w_full().child(k.label(title, k.ink, 14., 400.).w(160.)).child(field_box(k, w - 170., input)))
     }
     let actions = row().gap(8.).child(button(k, "cancel-storage", "Cancel", false, |s, _| s.uploaders.profile = None)).child(button(
         k,

@@ -1,5 +1,5 @@
 use super::*;
-use rune::{TextStyle, text_input};
+use rune::text_input;
 
 pub(super) struct Finish {
     pub catalog: Vec<Value>,
@@ -118,17 +118,17 @@ fn backdrop(e: &Editor, k: Look) -> El {
         };
         let text = if key == "shadow" { format!("{:.0}%", value * 100.) } else { format!("{value:.0}") };
         panel = panel.child(
-            row().center_y().w_full().justify_between().child(label(name, k.soft, 13., 400.)).child(
+            row().center_y().w_full().justify_between().child(k.label(name, k.soft, 13., 400.)).child(
                 row()
                     .center_y()
                     .child(glyph(k, &format!("{key}-less"), &format!("Decrease {name}"), &MINUS, adjust(-1.)).w(24.))
-                    .child(label(&text, k.ink, 13., 500.))
+                    .child(k.label(&text, k.ink, 13., 500.))
                     .child(glyph(k, &format!("{key}-more"), &format!("Increase {name}"), &PLUS, adjust(1.)).w(24.)),
             ),
         )
     }
     if let Some(path) = &e.finish.picture {
-        let input = text_input(path, TextStyle::new(13., 400.))
+        let input = text_input(path, k.text(13., 400.))
             .single_line()
             .min_h(24.)
             .w_full()
@@ -193,9 +193,9 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
         if let Some((active, input)) = &e.finish.field
             && active == key
         {
-            body = body.child(label(&title, k.soft, 12., 400.)).child(field_box(
+            body = body.child(k.label(&title, k.soft, 12., 400.)).child(field_box(
                 k,
-                text_input(input, TextStyle::new(13., 400.))
+                text_input(input, k.text(13., 400.))
                     .key("effect-value")
                     .label(title)
                     .w_full()
@@ -222,8 +222,8 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
                 .w_full()
                 .justify_between()
                 .gap(6.)
-                .child(label(&title, k.soft, 12., 400.))
-                .child(label(&shown, k.ink, 12., 500.).truncate().min_w(0.)),
+                .child(k.label(&title, k.soft, 12., 400.))
+                .child(k.label(&shown, k.ink, 12., 500.).truncate().min_w(0.)),
             )
         }
     }
@@ -244,7 +244,7 @@ fn effects(e: &Editor, k: Look) -> El {
             .grow(1.)
             .min_w(0.)
             .justify_start()
-            .child(label(&title, if on { k.focus } else { k.ink }, 13., 500.).truncate().min_w(0.)),
+            .child(k.label(&title, if on { k.focus } else { k.ink }, 13., 500.).truncate().min_w(0.)),
         );
         for (id, name, icon, at) in [
             ("up", "Move up", &CHEVRONUP, i.checked_sub(1)),
@@ -273,7 +273,7 @@ fn effects(e: &Editor, k: Look) -> El {
             body = body.child(properties(e, k, i, effect))
         }
     }
-    let input = text_input(&f.query, TextStyle::new(13., 400.))
+    let input = text_input(&f.query, k.text(13., 400.))
         .key("effect-search")
         .label("Search effects")
         .placeholder("Find an effect", k.soft)
@@ -295,7 +295,7 @@ fn effects(e: &Editor, k: Look) -> El {
                 })
                 .w_full()
                 .justify_between()
-                .child(label(&capitalize(group), k.ink, 13., 600.))
+                .child(k.label(&capitalize(group), k.ink, 13., 600.))
                 .child(rune::icon(if show { &CHEVRONUP } else { &CHEVRONDOWN }, 13.).color(k.soft)),
             );
             if !show {
@@ -330,7 +330,7 @@ fn effects(e: &Editor, k: Look) -> El {
                 .justify_start()
                 .gap(6.)
                 .child(rune::icon(&PLUS, 13.).color(k.soft))
-                .child(label(&capitalize(&title), k.ink, 13., 400.)),
+                .child(k.label(&capitalize(&title), k.ink, 13., 400.)),
             )
         }
     }
@@ -339,7 +339,7 @@ fn effects(e: &Editor, k: Look) -> El {
     {
         body = body.child(field_box(
             k,
-            text_input(path, TextStyle::new(13., 400.))
+            text_input(path, k.text(13., 400.))
                 .single_line()
                 .min_h(24.)
                 .w_full()
@@ -394,10 +394,10 @@ fn presets(e: &Editor, k: Look) -> El {
             control(k, &format!("preset-{name}"), name, move |s, _| s.edit(json!({"ask":"effect.add","preset":preset})))
                 .w_full()
                 .justify_start()
-                .child(label(name, k.ink, 13., 500.).truncate().min_w(0.)),
+                .child(k.label(name, k.ink, 13., 500.).truncate().min_w(0.)),
         )
     }
-    let input = text_input(&e.finish.name, TextStyle::new(13., 400.))
+    let input = text_input(&e.finish.name, k.text(13., 400.))
         .key("preset-name")
         .label("Preset name")
         .single_line()
@@ -410,20 +410,22 @@ fn presets(e: &Editor, k: Look) -> El {
     body.child(field_box(k, input)).child(button(k, "save-preset", "Save effects", false, save_preset))
 }
 pub(super) fn view(e: &Editor, k: Look) -> El {
+    let large_text = k.scale > 1.5;
     let mut tabs = row().w_full().justify_between();
+    if large_text {
+        tabs = tabs.flex_wrap().justify_start().gap(12.);
+    }
     for title in ["Backdrop", "Effects", "Presets"] {
         let active = e.finish.page == title;
-        tabs = tabs.child(
-            control(k, &title.to_lowercase(), title, move |s, tx| {
-                s.editor.finish.page = title;
-                s.editor.finish.picture = None;
-                s.editor.finish.field = None;
-                tx.blur();
-                tx.scroll_to_y("inspector", 0.)
-            })
-            .a11y_selected(active)
-            .child(label(title, if active { k.ink } else { k.soft }, 12., if active { 600. } else { 400. })),
-        )
+        let tab = control(k, &title.to_lowercase(), title, move |s, tx| {
+            s.editor.finish.page = title;
+            s.editor.finish.picture = None;
+            s.editor.finish.field = None;
+            tx.scroll_to_y("inspector", 0.)
+        })
+        .a11y_selected(active)
+        .child(k.label(title, if active { k.ink } else { k.soft }, 12., if active { 600. } else { 400. }).a11y_hidden());
+        tabs = tabs.child(if large_text { tab.shrink_by(0.) } else { tab })
     }
     col().w_full().gap(8.).child(tabs).child(match e.finish.page {
         "Effects" => effects(e, k),

@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, rows};
-use rune::{TextStyle, text_input};
+use rune::text_input;
 use settings::{display, field_box, page, symbols};
 use std::collections::{BTreeMap, BTreeSet};
 use ui::{control, glyph};
@@ -305,7 +305,7 @@ impl Window {
     }
 }
 fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
-    text_input(edit, TextStyle::new(13., 400.))
+    text_input(edit, k.text(13., 400.))
         .key(key.to_owned())
         .label(title.to_owned())
         .single_line()
@@ -348,8 +348,8 @@ fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
             .gap(12.)
             .w_full()
             .justify_start()
-            .child(label(&title, k.ink, 13., 500.).w(175.).truncate())
-            .child(label(purpose, k.soft, 13., 400.).min_w(0.).truncate()),
+            .child(k.label(&title, k.ink, 13., 500.).w(175.).truncate())
+            .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate()),
         )
     }
     col().w_full().gap(6.).child(field_box(k, w, search)).child(list)
@@ -414,7 +414,7 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                         }
                     }
                 };
-                body = body.child(row().w_full().gap(12.).center_y().child(label(&title, k.soft, 13., 400.).w(128.)).child(button(
+                body = body.child(row().w_full().gap(12.).center_y().child(k.label(&title, k.soft, 13., 400.).w(128.)).child(button(
                     k,
                     &control_key,
                     state,
@@ -444,8 +444,11 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                 let item = s.workflows.draft.as_mut()?.steps.get_mut(i)?;
                 if is_condition { item.conditions.get_mut(&field) } else { item.fields.get_mut(&field) }
             });
-            body =
-                body.child(row().center_y().gap(12.).child(label(&title, k.soft, 13., 400.).w(128.).truncate()).child(field_box(k, w - 168., text)));
+            body = body.child(row().center_y().gap(12.).child(k.label(&title, k.soft, 13., 400.).w(128.).truncate()).child(field_box(
+                k,
+                w - 168.,
+                text,
+            )));
         }
     }
     body
@@ -456,7 +459,7 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
     let shortcut =
         input(&d.shortcut, k, "workflow-hotkey", "Shortcut").on_edit_opt(|s: &mut Window| s.workflows.draft.as_mut().map(|d| &mut d.shortcut));
     let mut body = col().w_full().gap(12.).child(row().gap(12.).child(field_box(k, w - 232., title)).child(field_box(k, 220., shortcut)));
-    body = body.child(row().w_full().center_y().justify_between().child(label("Steps", k.ink, 16., 600.)).child(button(
+    body = body.child(row().w_full().center_y().justify_between().child(k.label("Steps", k.ink, 16., 600.)).child(button(
         k,
         "add-step",
         if d.choosing { "Done" } else { "Add step" },
@@ -486,12 +489,12 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
             .min_w(0.)
             .gap(12.)
             .justify_start()
-            .child(label(&(i + 1).to_string(), k.soft, 13., 500.))
-            .child(label(&title, k.ink, 14., 500.))
+            .child(k.label(&(i + 1).to_string(), k.soft, 13., 500.))
+            .child(k.label(&title, k.ink, 14., 500.))
             .child(rune::icon(if step.expanded { &icons::CHEVRONUP } else { &icons::CHEVRONDOWN }, 12.).color(k.soft)),
         );
         if step.conditional {
-            header = header.child(label("Conditional", k.soft, 12., 500.))
+            header = header.child(k.label("Conditional", k.soft, 12., 500.))
         }
         for (key, label, art, target) in [
             ("up", "Move up", &icons::CHEVRONUP, i.checked_sub(1)),
@@ -540,7 +543,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     });
     let mut list = col().gap(10.).w_full();
     if w.list.is_empty() {
-        list = list.child(label("No workflows", k.soft, 14., 400.))
+        list = list.child(k.label("No workflows", k.soft, 14., 400.))
     }
     for entry in &w.list {
         let title = field(entry, "name");
@@ -555,14 +558,14 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .min_w(0.)
                 .grow(1.)
                 .gap(4.)
-                .child(label(title, k.ink, 14., 600.).truncate().min_w(0.).help(title.to_string()))
-                .child(label(&summary, k.soft, 13., 400.).truncate().min_w(0.).help(summary.clone())),
+                .child(k.label(title, k.ink, 14., 600.).truncate().min_w(0.).help(title.to_string()))
+                .child(k.label(&summary, k.soft, 13., 400.).truncate().min_w(0.).help(summary.clone())),
         );
         if !field(doc, "hotkey").is_empty() {
-            item = item.child(label(&symbols(field(doc, "hotkey")), k.soft, 13., 500.))
+            item = item.child(k.label(&symbols(field(doc, "hotkey")), k.soft, 13., 500.))
         }
         if program {
-            item = item.child(label(if allowed { "Program allowed" } else { "Needs your OK" }, k.soft, 12., 500.))
+            item = item.child(k.label(if allowed { "Program allowed" } else { "Needs your OK" }, k.soft, 12., 500.))
         }
         if w.confirm.as_deref() == Some(title) {
             let target = s.library.selected.as_ref().map_or("latest", library::name);
@@ -578,7 +581,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             } else if doc.is_object() {
                 item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, _| s.workflows.allow = Some(allow.clone())))
             } else {
-                item = item.child(label("Unreadable", k.danger, 13., 500.))
+                item = item.child(k.label("Unreadable", k.danger, 13., 500.))
             }
         }
         list = list.child(item);
@@ -586,10 +589,10 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             let grant = entry.clone();
             let mut review = col().w_full().gap(8.).padding(12.).fill(k.mat).radius(6.);
             if program {
-                review = review.child(label("Programs can use Shatter’s screen recording permission.", k.danger, 13., 500.))
+                review = review.child(k.label("Programs can use Shatter’s screen recording permission.", k.danger, 13., 500.))
             }
             for step in &steps {
-                review = review.child(label(&step.to_string(), k.ink, 13., 400.).wrap())
+                review = review.child(k.label(&step.to_string(), k.ink, 13., 400.).wrap())
             }
             list = list.child(review.child(
                 row().gap(6.).child(button(k, "cancel-allow", "Cancel", false, |s, _| s.workflows.allow = None)).child(button(

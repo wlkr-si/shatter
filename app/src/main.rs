@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
-use ui::{Look, button, label};
+use ui::{Look, button};
 
 const PAGES: [&str; 5] = ["Library", "Editor", "Settings", "Workflows", "Uploaders"];
 type Job = Box<dyn FnOnce() + Send>;
@@ -142,9 +142,6 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.page == "Settings" && settings::record(s, e, tx) {
         return true;
     }
-    if s.capture_menu && capture::key(e, tx) {
-        return true;
-    }
     match e.key {
         Key::Command(n @ '1'..='5') => s.go(PAGES[n as usize - '1' as usize]),
         Key::Command('w') => tx.request_user_close(),
@@ -165,9 +162,11 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
-    let k = Look::new(cx.system_dark());
+    let k = Look::new(cx.system_dark(), cx.system_text_scale());
     cx.focus_ring(2., 2., k.focus);
-    let mut tabs = row().gap(if cx.window_width() < 850. { 12. } else { 20. }).role("tablist").label("Shatter");
+    let width = cx.window_width();
+    let stacked = k.scale > 1.35 && width < 450. * k.scale + 100.;
+    let mut tabs = row().gap(if width < 850. || stacked { 12. } else { 20. }).center_y().role("tablist").label("Shatter");
     for page in PAGES {
         let on = s.page == page;
         tabs = tabs.child(
@@ -178,27 +177,24 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .a11y_selected(on)
                 .focusable(true)
                 .press_on_return()
-                .h(30.)
+                .h(30_f32.max(18. * k.scale + 4.))
                 .center()
                 .radius(4.)
                 .on_press(move |s: &mut Window, tx: &mut Tx| {
                     tx.instant();
                     s.go(page)
                 })
-                .child(label(page, if on { k.ink } else { k.soft }, 14., if on { 600. } else { 400. }).a11y_hidden()),
+                .child(k.label(page, if on { k.ink } else { k.soft }, 14., if on { 600. } else { 400. }).a11y_hidden()),
         );
     }
-    let bar = row()
-        .key("bar")
-        .h(52.)
-        .w_full()
-        .center_y()
-        .window_drag()
-        .pl(cx.chrome_insets().leading.max(12.) + 12.)
-        .pr(24.)
-        .justify_between()
-        .child(tabs)
-        .child(capture::button_bar(s, k));
+    let capture = capture::button_bar(s, k);
+    let base = row().key("bar").h(52.).w_full().center_y().window_drag().pl(cx.chrome_insets().leading.max(12.) + 12.).pr(24.);
+    let bar = if stacked {
+        col().w_full().child(base.justify_end().child(capture)).child(tabs.w_full().h(k.field_height()).px(24.))
+    } else {
+        base.justify_between().child(tabs).child(capture)
+    };
+    let editor_height = cx.window_height() - if stacked { k.field_height() } else { 0. };
     let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(bar).on_window_focus(|s: &mut Window, on, _| {
         s.focused = on;
         if !on {
@@ -218,7 +214,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .center_y()
                 .justify_between()
                 .child(
-                    label(&s.notice, if s.error { k.danger } else { k.ink }, 13., 500.)
+                    k.label(&s.notice, if s.error { k.danger } else { k.ink }, 13., 500.)
                         .truncate()
                         .min_w(0.)
                         .role("status")
@@ -231,13 +227,13 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     root = root.child(match s.page {
         "Library" => library::view(s, k, cx.window_width()),
         "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
-        "Editor" => editor::view(s, k, cx.window_width(), cx.window_height()),
+        "Editor" => editor::view(s, k, width, editor_height),
         "Settings" => settings::view(s, k, cx.window_width(), cx.window_height()),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
         _ => workflows::view(s, k, cx.window_width()),
     });
     if s.capture_menu {
-        root = root.child(capture::choices(k, &s.capture_keys, cx.system_text_scale()));
+        root = root.child(capture::choices(k, &s.capture_keys));
     }
     root
 }

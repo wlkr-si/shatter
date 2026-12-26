@@ -10,11 +10,13 @@ pub struct Look {
     pub line: Color,
     pub focus: Color,
     pub danger: Color,
+    pub scale: f32,
 }
 impl Look {
-    pub fn new(dark: bool) -> Self {
+    pub fn new(dark: bool, scale: f32) -> Self {
         let shade = |day: &str, night: &str| rune::hex(if dark { night } else { day }).unwrap();
         Self {
+            scale: scale.max(1.),
             page: shade("#ffffff", "#010101"),
             mat: shade("#f7f7f7", "#0a0a0a"),
             ink: shade("#010101", "#f7f7f7"),
@@ -24,9 +26,17 @@ impl Look {
             focus: shade("#087d3d", "#33f282"),
         }
     }
-}
-pub fn label(name: &str, c: Color, size: f32, weight: f32) -> El {
-    text(name.to_owned()).font(TextStyle::new(size, weight)).color(c)
+    pub fn text(self, size: f32, weight: f32) -> TextStyle {
+        TextStyle::new(size * self.scale, weight)
+    }
+
+    pub fn label(self, name: &str, c: Color, size: f32, weight: f32) -> El {
+        text(name.to_owned()).font(self.text(size, weight)).color(c)
+    }
+
+    pub fn field_height(self) -> f32 {
+        32_f32.max(17. * self.scale + 8.)
+    }
 }
 pub fn control(k: Look, key: &str, name: &str, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
     row()
@@ -35,7 +45,7 @@ pub fn control(k: Look, key: &str, name: &str, act: impl Fn(&mut Window, &mut Tx
         .role("button")
         .focusable(true)
         .press_on_return()
-        .h(30.)
+        .h(30_f32.max(17. * k.scale + 6.))
         .center()
         .radius(6.)
         .hover(k.ink.alpha(0.07))
@@ -46,12 +56,12 @@ pub fn button(k: Look, key: &str, name: &str, primary: bool, act: impl Fn(&mut W
     control(k, key, name, act)
         .px(12.)
         .fill(if primary { k.ink } else { k.ink.alpha(0.055) })
-        .child(label(name, if primary { k.page } else { k.ink }, 13., 500.).a11y_hidden())
+        .child(k.label(name, if primary { k.page } else { k.ink }, 13., 500.).a11y_hidden())
 }
 pub fn scroll(key: &str) -> El {
     col().key(key.to_owned()).grow(1.).min_h(0.).min_w(0.).scroll(ScrollSpec::default()).scroll_edge_fade(12.)
 }
 
 pub fn glyph(k: Look, key: &str, name: &str, art: &'static rune::Icon, act: impl Fn(&mut Window, &mut Tx) + 'static) -> El {
-    control(k, key, name, act).w(30.).help(name.to_owned()).child(rune::icon(art, 16.).color(k.ink).a11y_hidden())
+    control(k, key, name, act).size(30., 30.).help(name.to_owned()).child(rune::icon(art, 16.).color(k.ink).a11y_hidden())
 }

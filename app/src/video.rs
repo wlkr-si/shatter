@@ -1,6 +1,6 @@
 use super::*;
 use line::{ask, field, file_command};
-use rune::{Drag, MediaSource, Phase, Player, SurfaceFit, TextStyle, Thumbnails, el, text_input};
+use rune::{Drag, MediaSource, Phase, Player, SurfaceFit, Thumbnails, el, text_input};
 use std::time::Duration;
 
 pub struct Movie {
@@ -281,7 +281,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 v.toggle()
             }
         }))
-        .child(label(&format!("{:.2} s", v.at), k.ink, 13., 500.).w(72.));
+        .child(k.label(&format!("{:.2} s", v.at), k.ink, 13., 500.).w(72.));
     for (key, title) in [("trim", "Trim…"), ("frame", "Save frame…"), ("gif", "Save GIF…")] {
         actions = actions.child(button(k, key, title, false, move |s, tx| s.video_output(key, tx)))
     }
@@ -292,12 +292,14 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .px(32.)
         .pb(20.)
         .gap(10.)
-        .child(row().w_full().h(36.).center_y().justify_between().gap(12.).child(label(name, k.ink, 16., 600.).truncate().min_w(0.)).child(label(
-            &format!("{:.2} s", v.length),
-            k.soft,
-            13.,
-            400.,
-        )))
+        .child(
+            row().w_full().h(36.).center_y().justify_between().gap(12.).child(k.label(name, k.ink, 16., 600.).truncate().min_w(0.)).child(k.label(
+                &format!("{:.2} s", v.length),
+                k.soft,
+                13.,
+                400.,
+            )),
+        )
         .child(stage)
         .child(track(v, k, width - 64.))
         .child(
@@ -306,7 +308,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .center_y()
                 .justify_between()
                 .child(actions)
-                .child(label(&format!("{:.2} – {:.2} s", v.from, v.to), k.soft, 13., 500.).key("trim-range")),
+                .child(k.label(&format!("{:.2} – {:.2} s", v.from, v.to), k.soft, 13., 500.).key("trim-range")),
         );
     if let Some((op, input)) = &v.export {
         let hint = match *op {
@@ -317,11 +319,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         let mut form = row().gap(8.).center_y().w_full();
         if *op == "gif" {
             let size = v.bytes.map_or_else(|| "Measuring…".into(), |n| format!("GIF  {:.1} KB", n as f64 / 1000.));
-            form = form.child(label(&size, k.soft, 13., 500.).key("gif-size"))
+            form = form.child(k.label(&size, k.soft, 13., 500.).key("gif-size"))
         }
         form = form.child(
             row().grow(1.).min_w(0.).h(32.).center_y().px(10.).fill(k.mat).radius(6.).child(
-                text_input(input, TextStyle::new(13., 400.))
+                text_input(input, k.text(13., 400.))
                     .key("video-out")
                     .label(hint)
                     .color(k.ink)

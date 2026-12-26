@@ -1,5 +1,5 @@
 use super::*;
-use rune::{TextStyle, el, text_input};
+use rune::{el, text_input};
 
 fn form(k: Look, input: &Field, emoji: bool) -> El {
     let (title, hint, verb) = match input.key {
@@ -8,7 +8,7 @@ fn form(k: Look, input: &Field, emoji: bool) -> El {
         "out" => ("Export", "Output path", "Save"),
         _ => ("Text", "Text", "Apply"),
     };
-    let field = text_input(&input.edit, TextStyle::new(13., 400.))
+    let field = text_input(&input.edit, k.text(13., 400.))
         .key(format!("edit-{}", input.key))
         .label(hint)
         .w_full()
@@ -19,7 +19,7 @@ fn form(k: Look, input: &Field, emoji: bool) -> El {
         .placeholder(hint, k.soft)
         .on_edit_opt(|s: &mut Window| s.editor.input.as_mut().map(|f| &mut f.edit))
         .on_submit(|s: &mut Window, tx| s.submit(tx));
-    let mut body = col().w_full().gap(10.).child(label(title, k.ink, 14., 600.));
+    let mut body = col().w_full().gap(10.).child(k.label(title, k.ink, 14., 600.));
     if emoji {
         let mut choices = row().gap(2.);
         for (i, text) in ["👍", "👀", "✅", "🔥", "⚠️"].into_iter().enumerate() {
@@ -31,7 +31,7 @@ fn form(k: Look, input: &Field, emoji: bool) -> El {
                     }
                 })
                 .w(30.)
-                .child(label(text, k.ink, 18., 400.)),
+                .child(k.label(text, k.ink, 18., 400.)),
             )
         }
         body = body.child(choices)
@@ -94,11 +94,11 @@ fn control_size(e: &Editor, k: Look, key: &'static str) -> El {
             if s.editor.current().is_some() { s.patch_mark(json!({(key):next})) } else { s.editor.width = next }
         }
     };
-    row().w_full().center_y().justify_between().child(label(title, k.soft, 13., 400.)).child(
+    row().w_full().center_y().justify_between().child(k.label(title, k.soft, 13., 400.)).child(
         row()
             .center_y()
             .child(glyph(k, "thinner", "Decrease", &MINUS, adjust(false)))
-            .child(label(&format!("{value:.0}"), k.ink, 13., 500.))
+            .child(k.label(&format!("{value:.0}"), k.ink, 13., 500.))
             .child(glyph(k, "thicker", "Increase", &PLUS, adjust(true))),
     )
 }
@@ -117,7 +117,7 @@ fn toggle(k: Look, key: &'static str, title: &str, on: bool) -> El {
         .checked(on)
         .grow(1.)
         .fill(k.ink.alpha(if on { 0.11 } else { 0.035 }))
-        .child(label(title, if on { k.ink } else { k.soft }, 12., if on { 600. } else { 400. }).a11y_hidden())
+        .child(k.label(title, if on { k.ink } else { k.soft }, 12., if on { 600. } else { 400. }).a11y_hidden())
 }
 
 fn finish(m: &Value, k: Look) -> El {
@@ -147,11 +147,11 @@ fn options(e: &Editor, k: Look) -> El {
     let mark = e.current();
     let tool = mark.map(kind).unwrap_or(e.tool);
     let title = TOOLS.iter().find(|t| t.0 == tool).map_or(tool, |t| t.1);
-    let mut box_ = col().w_full().gap(12.).child(label(title, k.ink, 15., 600.).role("heading"));
+    let mut box_ = col().w_full().gap(12.).child(k.label(title, k.ink, 15., 600.).role("heading"));
     if tool == "words" {
         let words = e.selection();
         if !words.is_empty() {
-            box_ = box_.child(label(&words, k.ink, 13., 400.).wrap().w_full()).child(button(k, "copy-words", "Copy", false, |s, _| s.copy_words()));
+            box_ = box_.child(k.label(&words, k.ink, 13., 400.).wrap().w_full()).child(button(k, "copy-words", "Copy", false, |s, _| s.copy_words()));
         }
         return box_;
     }
@@ -226,7 +226,7 @@ pub fn view(e: &Editor, k: Look, pane: f32) -> El {
         body = body.child(finish::view(e, k))
     }
     let mut stack = col().gap(4.).w_full().child(
-        row().w_full().center_y().justify_between().child(label("Layers", k.ink, 14., 600.).role("heading")).child(label(
+        row().w_full().center_y().justify_between().child(k.label("Layers", k.ink, 14., 600.).role("heading")).child(k.label(
             &e.marks().len().to_string(),
             k.soft,
             12.,
@@ -253,7 +253,7 @@ pub fn view(e: &Editor, k: Look, pane: f32) -> El {
         .gap(6.)
         .justify_start()
         .child(rune::icon(*art, 14.).color(if on { k.focus } else { k.soft }).a11y_hidden())
-        .child(label(title, k.ink, 13., 400.).truncate().min_w(0.).a11y_hidden());
+        .child(k.label(title, k.ink, 13., 400.).truncate().min_w(0.).a11y_hidden());
         let eye =
             glyph(k, &format!("visible-{id}"), if hidden { "Show layer" } else { "Hide layer" }, if hidden { &EYEOFF } else { &EYE }, move |s, _| {
                 s.edit(json!({"ask":"edit.set","mark_id":show,"mark":{"hidden":!hidden}}))
@@ -269,7 +269,7 @@ pub fn view(e: &Editor, k: Look, pane: f32) -> El {
                 .gap(6.)
                 .pl(6.)
                 .child(rune::icon(&IMAGE, 14.).color(k.soft))
-                .child(label("Original", k.soft, 13., 400.)),
+                .child(k.label("Original", k.soft, 13., 400.)),
         ),
     )
 }

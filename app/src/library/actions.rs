@@ -141,7 +141,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
     if let Some(tag) = &l.tag {
         return bar
             .child(
-                text_input(tag, TextStyle::new(14., 400.))
+                text_input(tag, k.text(14., 400.))
                     .color(k.ink)
                     .w(200.)
                     .key("tag-name")
@@ -156,7 +156,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
             .child(button(k, "cancel-tag", "Cancel", false, |s, _| s.library.tag = None));
     }
     if !l.picks.is_empty() {
-        bar = bar.child(label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.));
+        bar = bar.child(k.label(&format!("{} selected", l.picks.len()), k.soft, 13., 500.));
         for (id, title) in ACTIONS {
             if applicable(l, id) && id != "open" {
                 bar = bar.child(button(k, id, title, false, move |s, tx| s.library_action(id, tx)).px(8.))

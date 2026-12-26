@@ -348,7 +348,7 @@ fn main() {
     .args(args)
     .on_key_capture(workflows::key)
     .titlebar(Titlebar::new(52.))
-    .settle_ready(std::time::Duration::from_secs(2), |s| s.pending == 0 && s.library.ready())
+    .settle_ready(std::time::Duration::from_secs(2), |s| s.pending == 0 && s.library.ready() && (s.page != "Workflows" || s.workflows.ready()))
     .on_window(library::attach)
     .open_inactive()
     .on_close_request(|s, _| {

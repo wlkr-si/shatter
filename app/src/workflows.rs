@@ -16,11 +16,29 @@ pub struct Workflows {
     reading: Option<String>,
     refresh_at: f64,
     last_control: Option<(String, std::time::Instant)>,
+    thumbnail: Option<(String, u64, rune::Image)>,
 }
 
 impl Workflows {
-    fn show_runs(&mut self, runs: Vec<Value>) {
+    pub fn ready(&self) -> bool {
+        self.thumbnail.as_ref().is_none_or(|(_, _, image)| image.is_ready() || image.error().is_some())
+    }
+
+    fn show_runs(&mut self, runs: Vec<Value>, cache: Option<&ImageCache>) {
         self.runs = runs;
+        let preview = waiting(self).and_then(|run| Some((run["thumb"].as_str()?.to_owned(), run["inode"].as_u64()?)));
+        if let Some(cache) = cache {
+            if self.thumbnail.as_ref().map(|(path, inode, _)| (path, inode)) != preview.as_ref().map(|(path, inode)| (path, inode)) {
+                if let Some((_, _, old)) = self.thumbnail.take() {
+                    cache.evict(old.id());
+                }
+                self.thumbnail = preview.map(|(path, inode)| {
+                    let image = cache.file_scaled(&path, 108., 2.);
+                    image.warm();
+                    (path, inode, image)
+                });
+            }
+        }
         if !self.runs.iter().any(|run| run["run"].as_str() == self.tracking.as_deref()) {
             self.tracking = waiting(self).map(|run| field(run, "run").to_owned());
         }
@@ -280,7 +298,7 @@ impl Window {
             |s, (list, commands, runs)| {
                 s.workflows.list = list;
                 s.workflows.catalog = commands;
-                s.workflows.show_runs(runs)
+                s.workflows.show_runs(runs, s.cache.as_ref())
             },
         )
     }
@@ -355,7 +373,7 @@ impl Window {
                 Ok((runs, detail))
             },
             |s, (runs, detail)| {
-                s.workflows.show_runs(runs);
+                s.workflows.show_runs(runs, s.cache.as_ref());
                 let Some((run, capture)) = detail else { return };
                 if s.workflows.tracking.as_deref() != run["run"].as_str() { return }
                 s.workflows.tracking = None;
@@ -404,7 +422,22 @@ impl Window {
 
 }
 fn recent() -> Reply<Vec<Value>> {
-    Ok(rows(&ask(json!({"ask":"workflow.runs"}))?, "items"))
+    use std::os::unix::fs::MetadataExt;
+    let mut runs = rows(&ask(json!({"ask":"workflow.runs"}))?, "items");
+    if let Some(run) = runs.iter_mut().find(|run| run["state"] == "waiting")
+        && run["goals"].is_array()
+        && let Ok(meta) = ask(json!({"ask":"history.show","id":run["capture"]}))
+    {
+        let path = field(&meta, "thumb");
+        if meta["edited"] == true && !std::path::Path::new(path).is_file() {
+            let _ = ask(json!({"ask":"render","id":run["capture"]}));
+        }
+        if let Ok(file) = std::fs::symlink_metadata(path) && file.is_file() {
+            run["thumb"] = json!(path);
+            run["inode"] = json!(file.ino());
+        }
+    }
+    Ok(runs)
 }
 
 fn active(run: &Value) -> bool {
@@ -447,7 +480,7 @@ pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn run_prompt(k: Look, run: &Value) -> El {
+fn run_prompt(k: Look, run: &Value, thumbnail: Option<&rune::Image>) -> El {
     let cancel = step_action(run, "stop");
     let goal = run["goals"].is_array();
     let stop = button(k, "workflow-stop", if goal { "Cancel" } else { "Stop" }, false, move |s, _| s.control_workflow(cancel.clone()));
@@ -458,7 +491,16 @@ fn run_prompt(k: Look, run: &Value) -> El {
             let request = json!({"ask":"workflow.choose","run":run["run"],"goal":goal});
             choices = choices.child(button(k, &format!("goal-{goal}"), title, false, move |s, _| s.control_workflow(request.clone())));
         }
-        return uploaders::choice_panel(k, "workflow-prompt", "What is this capture for?", choices, stop);
+        let panel = uploaders::choice_panel(k, "workflow-prompt", "What is this capture for?", choices, stop);
+        let Some(image) = thumbnail else { return panel };
+        let preview = rune::el()
+            .key("workflow-thumbnail")
+            .label("Capture preview")
+            .size(108., 76.)
+            .min_w(108.)
+            .clip_rounded(4.)
+            .pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
+        return row().w_full().center_y().gap(12.).child(preview).child(col().grow(1.).min_w(0.).child(panel));
     }
     let next = step_action(run, "next");
     let skip = step_action(run, "skip");
@@ -752,7 +794,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     });
     let mut list = col().gap(10.).w_full();
     if let Some(prompt) = waiting(w) {
-        list = list.child(run_prompt(k, prompt).padding(12.).radius(6.).fill(k.mat));
+        list = list.child(run_prompt(k, prompt, w.thumbnail.as_ref().map(|(_, _, image)| image)).padding(12.).radius(6.).fill(k.mat));
     }
     if let Some(text) = &w.reading {
         let done = button(k, "workflow-read-done", "Done", false, |s, _| s.workflows.reading = None);

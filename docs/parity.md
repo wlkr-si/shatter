@@ -6,7 +6,8 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 | --- | ---: | --- |
 | Ran | 488 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 110 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 354 | A useful behavior or option is missing or incomplete. |
+| Gap | 298 | A useful behavior or option is missing or incomplete. |
+| Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -304,65 +305,65 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 
 | ShareX option or action | Status | Shatter command or limit |
 | --- | --- | --- |
-| Blank layered document | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| Document tabs | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| Recent list | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| Artboards | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| Frames | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| Guides | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| Two-column tool palette | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| Custom tool placement | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| SXPE projects | Gap | A capture has an original and an edit document. No full photo project workspace. |
-| Row or column marquee | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Lasso | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Polygonal lasso | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Magnetic lasso | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Quick selection | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Magic wand | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Selection brush | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Select by color | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Edge refinement | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Selection transforms | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Grow and similar | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Feathering | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Quick mask | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
-| Saved selection paths | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Blank layered document | Out of scope | Shatter is a capture app. |
+| Document tabs | Out of scope | Shatter is a capture app. |
+| Recent list | Out of scope | Shatter is a capture app. |
+| Artboards | Out of scope | Shatter is a capture app. |
+| Frames | Out of scope | Shatter is a capture app. |
+| Guides | Out of scope | Shatter is a capture app. |
+| Two-column tool palette | Out of scope | Shatter is a capture app. |
+| Custom tool placement | Out of scope | Shatter is a capture app. |
+| SXPE projects | Out of scope | Shatter is a capture app. |
+| Row or column marquee | Out of scope | Shatter is a capture app. |
+| Lasso | Out of scope | Shatter is a capture app. |
+| Polygonal lasso | Out of scope | Shatter is a capture app. |
+| Magnetic lasso | Out of scope | Shatter is a capture app. |
+| Quick selection | Out of scope | Shatter is a capture app. |
+| Magic wand | Out of scope | Shatter is a capture app. |
+| Selection brush | Out of scope | Shatter is a capture app. |
+| Select by color | Out of scope | Shatter is a capture app. |
+| Edge refinement | Out of scope | Shatter is a capture app. |
+| Selection transforms | Out of scope | Shatter is a capture app. |
+| Grow and similar | Out of scope | Shatter is a capture app. |
+| Feathering | Out of scope | Shatter is a capture app. |
+| Quick mask | Out of scope | Shatter is a capture app. |
+| Saved selection paths | Out of scope | Shatter is a capture app. |
 | Perspective crop | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
 | Slices | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
 | Slice export | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Layers to files | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Editable layer groups | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Fill layers | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Adjustment layers | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Layer masks | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Clipping masks | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Smart objects | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Smart filters | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Layer styles | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Link and merge | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Align layers | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
-| Spot healing | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Healing brush | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Patch | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Content-aware move and fill | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Red-eye repair | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Pattern stamp | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| History brushes | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Paint bucket | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Pencil | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Mixer brush | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Adjustment brush | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Background eraser | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Magic eraser | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Smudge | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Dodge | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Burn | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Sponge | Gap | Local rectangular erasing and cloning cover smaller repairs. |
-| Bézier handles | Gap | No equivalent editable paths or type masks. |
-| Curvature pen | Gap | No equivalent editable paths or type masks. |
-| Path selection | Gap | No equivalent editable paths or type masks. |
+| Layers to files | Out of scope | Shatter is a capture app. |
+| Editable layer groups | Out of scope | Shatter is a capture app. |
+| Fill layers | Out of scope | Shatter is a capture app. |
+| Adjustment layers | Out of scope | Shatter is a capture app. |
+| Layer masks | Out of scope | Shatter is a capture app. |
+| Clipping masks | Out of scope | Shatter is a capture app. |
+| Smart objects | Out of scope | Shatter is a capture app. |
+| Smart filters | Out of scope | Shatter is a capture app. |
+| Layer styles | Out of scope | Shatter is a capture app. |
+| Link and merge | Out of scope | Shatter is a capture app. |
+| Align layers | Out of scope | Shatter is a capture app. |
+| Spot healing | Out of scope | Shatter is a capture app. |
+| Healing brush | Out of scope | Shatter is a capture app. |
+| Patch | Out of scope | Shatter is a capture app. |
+| Content-aware move and fill | Out of scope | Shatter is a capture app. |
+| Red-eye repair | Out of scope | Shatter is a capture app. |
+| Pattern stamp | Out of scope | Shatter is a capture app. |
+| History brushes | Out of scope | Shatter is a capture app. |
+| Paint bucket | Out of scope | Shatter is a capture app. |
+| Pencil | Out of scope | Shatter is a capture app. |
+| Mixer brush | Out of scope | Shatter is a capture app. |
+| Adjustment brush | Out of scope | Shatter is a capture app. |
+| Background eraser | Out of scope | Shatter is a capture app. |
+| Magic eraser | Out of scope | Shatter is a capture app. |
+| Smudge | Out of scope | Shatter is a capture app. |
+| Dodge | Out of scope | Shatter is a capture app. |
+| Burn | Out of scope | Shatter is a capture app. |
+| Sponge | Out of scope | Shatter is a capture app. |
+| Bézier handles | Out of scope | Shatter is a capture app. |
+| Curvature pen | Out of scope | Shatter is a capture app. |
+| Path selection | Out of scope | Shatter is a capture app. |
 | Vertical text | Gap | No equivalent editable paths or type masks. |
-| Type masks | Gap | No equivalent editable paths or type masks. |
+| Type masks | Out of scope | Shatter is a capture app. |
 | Triangle | Gap | No equivalent editable paths or type masks. |
 | Custom shapes | Gap | No equivalent editable paths or type masks. |
 | Rotate view | Gap | No equivalent editable paths or type masks. |
@@ -387,7 +388,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Sprite timeline | Gap | Grid split and image combination work on flattened files only. |
 | Tilemaps | Gap | Grid split and image combination work on flattened files only. |
 | Sprite slices | Gap | Grid split and image combination work on flattened files only. |
-| Layered pixel painting | Gap | Grid split and image combination work on flattened files only. |
+| Layered pixel painting | Out of scope | Shatter is a capture app. |
 | Sprite sheet import and export | Gap | Grid split and image combination work on flattened files only. |
 
 ## Prepare, convert and compare pictures
@@ -1101,7 +1102,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 1](https://x.com/ShareX/status/2124036420159369578) | Note | Classic release notice |
 | [Post 2](https://x.com/ShareX/status/2120342150281937144) | Ran | Local OCR via `text`. The Mac language list differs. |
 | [Post 3](https://x.com/ShareX/status/2118463384874279315) | Ran | WebP via `image convert` |
-| [Post 4](https://x.com/ShareX/status/2116491626273280239) | Gap | Layered photo editor |
+| [Post 4](https://x.com/ShareX/status/2116491626273280239) | Out of scope | Layered photo editor. Shatter is a capture app. |
 | [Post 5](https://x.com/ShareX/status/2115021425107202191) | Ran | Local statistics and PNG via `history stats today --out counts.png` |
 | [Post 6](https://x.com/ShareX/status/2108596557125910733) | Gap | Full recorder setup on a floating bar |
 | [Post 7](https://x.com/ShareX/status/2107940507393613826) | Access | Camera overlay needs consent |
@@ -1299,7 +1300,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 | [ShareX 22.5.0](https://getsharex.com/changelog#v22.5.0) | 52 | OCR paragraph grouping and history search ran. GIF crops re-encode frames. Pixel art, toolbar preferences, animated previews and diagnostics need work. |
 | [ShareX 22.4.0](https://getsharex.com/changelog#v22.4.0) | 20 | Ruler and one-shot delay have command routes. Task layout, compact icons, expanding canvas and HDR options are gaps. |
 | [ShareX 22.3.0](https://getsharex.com/changelog#v22.3.0) | 8 | Multiple regions ran on files. Live transparent capture and toolbar placement remain unchecked. |
-| [ShareX 22.2.0](https://getsharex.com/changelog#v22.2.0) | 11 | Lossless WebP ran. Separate photo project editing, translations and remembered export choices are gaps. |
+| [ShareX 22.2.0](https://getsharex.com/changelog#v22.2.0) | 11 | Lossless WebP ran. Separate photo projects are out of scope. Translations and remembered export choices are gaps. |
 | [ShareX 22.1.0](https://getsharex.com/changelog#v22.1.0) | 10 | Editable rectangular clones and local statistics ran. Customizable toolbars remain open. |
 | [ShareX 22.0.0](https://getsharex.com/changelog#v22.0.0) | 101 | See the tool tables. Recorder restart, camera overlay, per-codec controls and selectable notification actions need separate work. |
 | [ShareX 21.0.0](https://getsharex.com/changelog#v21.0.0) | 54 | Cutout and comparison ran. Shape styles, marker numbering and toolbar customization have finer settings here. |
@@ -1422,7 +1423,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The tool tables above give examples, fixtures and remaining options. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **313** · Pending **588** · Gap **561** · Access **204** · Windows **80** · Note **389**
+Ran **313** · Pending **588** · Gap **554** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -1437,7 +1438,7 @@ Ran **313** · Pending **588** · Gap **561** · Access **204** · Windows **80*
 | 4 | Ran | Paragraph grouping, `text FILE --paragraphs` |
 | 5 | Ran | Searchable text, `settings set index_text true` and `history search Total` |
 | 6 | Note | Retired language and scale preferences |
-| 7 | Gap | Layered sprite editor |
+| 7 | Out of scope | Layered sprite editor. Shatter is a capture app. |
 | 8 | Note | Editor group |
 | 9 | Gap | Reposition and reset toolbar |
 | 10 | Gap | Compact layout |
@@ -1469,9 +1470,9 @@ Ran **313** · Pending **588** · Gap **561** · Access **204** · Windows **80*
 | 36 | Gap | Scrollbar thickness |
 | 37 | Gap | Display choice for notifications |
 | 38 | Note | Photo workspace group |
-| 39 | Gap | Promote background to layer |
-| 40 | Gap | Drop a layer into trash |
-| 41 | Gap | Paste editable type layers |
+| 39 | Out of scope | Promote background to layer. Shatter is a capture app. |
+| 40 | Out of scope | Drop a layer into trash. Shatter is a capture app. |
+| 41 | Out of scope | Paste editable type layers. Shatter is a capture app. |
 | 42 | Ran | Animated crop and resize via `video trim FILE --crop X Y W H --width 80` |
 | 43 | Pending | Export dialog format coverage |
 | 44 | Gap | Open QR links by modifier click |
@@ -1545,8 +1546,8 @@ Ran **313** · Pending **588** · Gap **561** · Access **204** · Windows **80*
 | 2 | Ran | `image convert FILE --out OUT.webp --lossless` for WebP. Separate compression effort remains open. |
 | 3 | Note | Photo workspace group |
 | 4 | Gap | Full translation coverage |
-| 5 | Gap | Open layered workspace automatically |
-| 6 | Gap | Open layered workspace from library |
+| 5 | Out of scope | Open layered workspace automatically. Shatter is a capture app. |
+| 6 | Out of scope | Open layered workspace from library. Shatter is a capture app. |
 | 7 | Windows | Explorer extension is Windows-specific |
 | 8 | Gap | Custom title bar for photo documents |
 | 9 | Ran | WebP via `image convert FILE --out OUT.webp --lossless` |
@@ -1562,7 +1563,7 @@ Ran **313** · Pending **588** · Gap **561** · Access **204** · Windows **80*
 
 | # | Status | Mac action or difference |
 | ---: | --- | --- |
-| 1 | Gap | Layered photo workspace |
+| 1 | Out of scope | Layered photo workspace. Shatter is a capture app. |
 | 2 | Pending | Native GIF recording |
 | 3 | Gap | Custom selection toolbar |
 | 4 | Ran | Clone via `overlay tool clone` |

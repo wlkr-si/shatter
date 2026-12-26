@@ -28,6 +28,16 @@ static SCShareableContent *snapshot;
 static dispatch_group_t loading;
 static NSTimeInterval updated;
 static NSError *loadError;
+static _Atomic(NSUInteger) inventoryGeneration;
+
+static void InvalidateInventory(void) {
+  @synchronized (SCShareableContent.class) {
+    snapshot = nil;
+    loading = nil;
+    loadError = nil;
+    inventoryGeneration++;
+  }
+}
 
 static dispatch_group_t Refresh(void) {
   @synchronized (SCShareableContent.class) {
@@ -40,7 +50,7 @@ static dispatch_group_t Refresh(void) {
       @synchronized (SCShareableContent.class) {
         if (loading == group) {
           if (!ShatterCallback(^{
-            snapshot = content;
+            snapshot = error ? nil : content;
             updated = NSProcessInfo.processInfo.systemUptime;
             loadError = error;
           })) {
@@ -80,6 +90,11 @@ static SCShareableContent *Content(BOOL fresh, ShatterError error) {
     }
     return ShatterFail(error, @"timeout", @"ScreenCaptureKit took too long to list the screens.");
   }
+  if (!Allowed()) {
+    InvalidateInventory();
+    *error = ShatterLiveRestriction() ?: ScreenError(nil);
+    return nil;
+  }
   @synchronized (SCShareableContent.class) {
     if (!snapshot) *error = ScreenError(loadError);
     return snapshot;
@@ -106,7 +121,8 @@ static CGDirectDisplayID At(CGPoint point) {
   CGDirectDisplayID display = 0;
   uint32_t count = 0;
   CGGetDisplaysWithPoint(point, 1, &display, &count);
-  return count ? display : 0;
+  if (!count) return 0;
+  return CGDisplayMirrorsDisplay(display) ?: display;
 }
 
 static NSDictionary *Displays(void) {
@@ -181,11 +197,20 @@ static void RegisterInventory(void) {
     [center addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
       ShatterCallback(^{
         Warm();
-        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil usingBlock:^(NSNotification *event) {
+        NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+        for (NSNotificationName name in @[NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification,
+                                         NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
+                                         NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceSessionDidBecomeActiveNotification,
+                                         NSWorkspaceActiveSpaceDidChangeNotification]) {
+          [workspace addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *event) {
+            ShatterCallback(^{ InvalidateInventory(); });
+          }];
+        }
+        [workspace addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:nil usingBlock:^(NSNotification *event) {
           ShatterCallback(^{
             NSRunningApplication *app = event.userInfo[NSWorkspaceApplicationKey];
             if (ShatterBundle(app.bundleIdentifier) || [app.bundleIdentifier isEqual:@"com.apple.finder"]) {
-              @synchronized (SCShareableContent.class) { snapshot = nil; loading = nil; }
+              InvalidateInventory();
               Warm();
             }
           });
@@ -194,7 +219,7 @@ static void RegisterInventory(void) {
     }];
     [center addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
       ShatterCallback(^{
-        @synchronized (SCShareableContent.class) { snapshot = nil; loading = nil; }
+        InvalidateInventory();
         Warm();
       });
     }];
@@ -488,6 +513,12 @@ static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect 
   CGRect unionRect = CGRectNull;
   for (SCDisplay *screen in content.displays) {
     if (display && display != screen.displayID) continue;
+    CGDirectDisplayID source = display ? 0 : CGDisplayMirrorsDisplay(screen.displayID);
+    if (source) {
+      BOOL present = NO;
+      for (SCDisplay *other in content.displays) if (other.displayID == source) present = YES;
+      if (present) continue;
+    }
     CGRect frame = screen.frame;
     CGRect part = CGRectIsNull(*bounds) ? frame : CGRectIntersection(*bounds, frame);
     if (CGRectIsEmpty(part)) continue;
@@ -539,7 +570,7 @@ static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL s
 }
 
 static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, NSMutableDictionary *meta,
-                      CGRect bounds, NSTimeInterval deadline, ShatterError error) {
+                      CGRect bounds, NSTimeInterval deadline, NSUInteger generation, ShatterError error) {
   static NSUInteger preferred;
   static NSTimeInterval expires;
   BOOL window = tiles.firstObject.window;
@@ -551,6 +582,7 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
   }
   NSArray<ShatterTile *> *pending = tiles;
   for (NSUInteger tried = 0; tried < 3 - first; ++tried) {
+    if (generation != inventoryGeneration) break;
     NSTimeInterval left = deadline - NSProcessInfo.processInfo.systemUptime;
     if (left <= 0) {
       *error = ShatterRefusal(@"timeout", @"ScreenCaptureKit took too long to take the picture.");
@@ -576,6 +608,7 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
       *error = ShatterLiveRestriction() ?: ScreenError(nil);
       return NO;
     }
+    if (generation != inventoryGeneration) break;
     NSMutableArray *retry = [NSMutableArray array];
     for (NSUInteger i = 0; i < pending.count; ++i) {
       ShatterTile *tile = pending[i];
@@ -619,6 +652,10 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
     pending = retry;
     way = way == 2 ? first : way + 1;
   }
+  if (generation != inventoryGeneration) {
+    *error = ShatterRefusal(@"conflict", @"The desktop changed during capture. Try again.");
+    return NO;
+  }
   for (ShatterTile *tile in pending) {
     if (tile.failure) {
       *error = ScreenError(tile.failure);
@@ -632,6 +669,7 @@ static BOOL TakeTiles(NSArray<ShatterTile *> *tiles, BOOL cursor, BOOL shadow, N
 
 static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, ShatterError error) {
   if ((*error = ShatterLiveRestriction())) return nil;
+  NSUInteger generation = inventoryGeneration;
   NSString *out = input[@"out"] ?: input[@"path"];
   if (!color && !freeze && !out.length) return ShatterFail(error, @"usage", @"Give an output path for the capture.");
   NSString *kind = color ? @"color" : (input[@"kind"] ?: @"screen");
@@ -699,9 +737,9 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, Shatt
   }
   BOOL cursor = !color && [(input[@"pointer"] ?: input[@"cursor"]) boolValue];
   BOOL shadow = window && [input[@"shadow"] boolValue];
-  BOOL taken = TakeTiles(tiles, cursor, shadow, color || window || freeze ? nil : meta, bounds, deadline, error);
+  BOOL taken = TakeTiles(tiles, cursor, shadow, color || window || freeze ? nil : meta, bounds, deadline, generation, error);
   if (window) {
-    if (!taken && ([(*error).domain isEqual:@"permission"] || [(*error).domain isEqual:@"refused"])) return nil;
+    if (!taken && ([(*error).domain isEqual:@"permission"] || [(*error).domain isEqual:@"refused"] || [(*error).domain isEqual:@"conflict"])) return nil;
     if (!WindowExists([meta[@"window"] unsignedIntValue], [meta[@"pid"] intValue])) {
       return ShatterFail(error, @"not-found", @"The window closed during capture. Choose another ID from windows.");
     }

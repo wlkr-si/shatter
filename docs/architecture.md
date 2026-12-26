@@ -127,6 +127,8 @@ The bridge opens each area once. `ShatterOpenNet` also opens the storage operati
 
 Rectangles for the screen are global points with the origin at the top left of the main display. Rectangles inside an image are pixels with the origin at the top left. Screen and region frames keep the display IDs, intersecting bounds and scales that produced their pixels. Wait and since refuse to cross a change in that layout. Window waits follow the same window ID and process when it moves.
 
+All Displays and regions use the source of a mirrored display once when both are available. A specific display ID still selects that display. Screen changes, sleep, wake, user and Space switches discard the cached list. If the desktop changes while Shatter waits for tiles, it returns `conflict` and saves nothing.
+
 | File | Operations |
 | --- | --- |
 | `bench.m` | `bench.sample` |

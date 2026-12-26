@@ -1035,13 +1035,31 @@ priv fn code_spelling(s: str) -> str {
         .replace("→", "->").replace("›", ">").replace("‹", "<").replace("≥", ">=").replace("≤", "<=").replace("≠", "!=")
 }
 
+priv fn copy_identifier_byte(c: u8) -> bool { c == '_' || std.text.is_ascii_alnum(c) }
+
+priv fn keeps_code_tokens(old: str, next: str) -> bool {
+    let j: u64 = 0
+    for i in 0..old.len() {
+        if old.byte(i) != ' ' {
+            while j < next.len() && next.byte(j) == ' ' { j += 1 }
+            j += 1
+        } else if i > 0 && i + 1 < old.len() && copy_identifier_byte(old.byte(i - 1)) &&
+            copy_identifier_byte(old.byte(i + 1)) && (j >= next.len() || next.byte(j) != ' ') {
+            return false
+        }
+    }
+    true
+}
+
 priv fn better_copy(old: str, next: str, band: InkBand, shape: str) -> bool {
     if next.is_empty() || next == old || old.len() > 256 || next.len() > 256 { return false }
     if shape != "code" { return false }
     let a = code_spelling(old)
     let b = code_spelling(next)
     if a == b {
-        if old.replace(" ", "") == next.replace(" ", "") { return ink_errors(band, next) < ink_errors(band, old) }
+        if old.replace(" ", "") == next.replace(" ", "") {
+            return keeps_code_tokens(old, next) && ink_errors(band, next) < ink_errors(band, old)
+        }
         return next.replace(" ", "") == b && copy_sensitive_word(next)
     }
     if old.ends_with(" f") && next.ends_with(" {") && code_line(old) && a[..a.len()-1] == b[..b.len()-1] { return true }

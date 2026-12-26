@@ -219,7 +219,7 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
       previous = current;
     }
   }
-  return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"pairs": pairs};
+  return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"ignored": @(ignored), @"pairs": pairs};
 }
 
 static NSDictionary *Join(NSDictionary *input, ShatterError error) {
@@ -227,9 +227,10 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
   NSInteger w = [input[@"w"] integerValue], h = [input[@"h"] integerValue];
   NSInteger top = [input[@"top"] integerValue], bottom = [input[@"bottom"] integerValue], right = [input[@"right"] integerValue];
+  NSInteger ignored = [input[@"ignored"] integerValue];
   if (![offsets isKindOfClass:NSArray.class] || offsets.count != files.count || !out.isAbsolutePath ||
       w < 32 || w > 16384 || h < 32 || h > 8192 || top < 0 || bottom < 0 || top >= h || bottom >= h ||
-      top + bottom >= h || right < 0 || right >= w) {
+      top + bottom >= h || ignored < 0 || ignored > bottom || right < 0 || right >= w) {
     return ShatterFail(error, @"usage", @"Give the measured dimensions, offsets and a PNG destination.");
   }
   NSInteger height = h - top - bottom, width = w - right;
@@ -243,7 +244,7 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
     low = MIN(low, y);
     high = MAX(high, y);
   }
-  NSInteger total = high - low + height;
+  NSInteger total = high - low + h - ignored;
   if (total > 131072 || width * total > 134217728 || (uint64_t)files.count * w * h > 536870912) return ShatterFail(error, @"refused", @"Choose a smaller area or a shorter page.");
   CGContextRef canvas = Bitmap((int)width, (int)total);
   if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the scroll picture.");
@@ -258,10 +259,18 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
       return nil;
     }
     const uint32_t *pixels = CGBitmapContextGetData(context);
+    if (y == low) {
+      for (NSInteger r = 0; r < top; r++)
+        memcpy(output + r * width, pixels + r * w, width * sizeof(uint32_t));
+    }
+    if (y == high) {
+      for (NSInteger r = h - bottom; r < h - ignored; r++)
+        memcpy(output + (r+high-low) * width, pixels + r * w, width * sizeof(uint32_t));
+    }
     NSInteger from = y < start ? y : (end + y) / 2;
     NSInteger to = y < start ? (start + y + height) / 2 : y + height;
     for (NSInteger r = from; r < to; r++)
-      memcpy(output + (r-low) * width, pixels + (top+r-y) * w, width * sizeof(uint32_t));
+      memcpy(output + (top+r-low) * width, pixels + (top+r-y) * w, width * sizeof(uint32_t));
     start = MIN(start, y);
     end = MAX(end, y + height);
     CGContextRelease(context);

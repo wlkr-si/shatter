@@ -1,6 +1,7 @@
 #import <Carbon/Carbon.h>
 #import <stdatomic.h>
 #import <sys/socket.h>
+#import <sys/stat.h>
 #import "motion.h"
 #import "support.h"
 
@@ -540,6 +541,7 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 @property BOOL dragging;
 @property BOOL draggedPress;
 @property NSString *dropToken;
+@property NSArray *dropRevision;
 @property NSEvent *dropEvent;
 @property NSFileHandle *dropCancel;
 - (void)cancelDrop;
@@ -563,6 +565,20 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 - (NSArray<NSDictionary *> *)controls;
 - (NSDictionary *)details:(BOOL)hover;
 @end
+
+static NSArray *DropRevision(SHToastView *view) {
+  if (!view.captureID.length) return @[];
+  NSString *dir = view.file.path.stringByDeletingLastPathComponent;
+  struct stat info;
+  if (lstat(dir.fileSystemRepresentation, &info) || !S_ISDIR(info.st_mode)) return nil;
+  NSNumber *directory = @(info.st_ino);
+  if (lstat([dir stringByAppendingPathComponent:@"edit.json"].fileSystemRepresentation, &info)) {
+    if (errno != ENOENT || !lstat([dir stringByAppendingPathComponent:@"edit-history.json"].fileSystemRepresentation, &info) || errno != ENOENT) return nil;
+    return @[directory];
+  }
+  if (!S_ISREG(info.st_mode)) return nil;
+  return @[directory, @(info.st_ino), @(info.st_ctimespec.tv_sec), @(info.st_ctimespec.tv_nsec)];
+}
 
 static atomic_bool dropWaiting;
 static NSFileHandle *dropReader;
@@ -828,6 +844,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
 - (void)cancelDrop {
   if (!_dropToken) return;
   _dropToken = nil;
+  _dropRevision = nil;
   [_dropCancel closeAndReturnError:nil];
   _dropCancel = nil;
   _dropEvent = nil;
@@ -844,12 +861,13 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   CancelExpiry();
   SHAnimate(self,SHPressed,SHDragged);
   _dropEvent = e;
+  _dropRevision = DropRevision(self);
   _dropToken = NSUUID.UUID.UUIDString;
   atomic_store(&dropWaiting, true);
   ShatterEmit(@"toast.drag", @{@"token":_dropToken});
 }
 - (void)finishDrop:(NSString *)path {
-  NSEvent *event = _dropEvent;
+  NSEvent *event = [_dropRevision isEqual:DropRevision(self)] ? _dropEvent : nil;
   [self cancelDrop];
   if (!path.length || !event || !(NSEvent.pressedMouseButtons & 1)) {
     _dragging = NO;

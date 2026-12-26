@@ -31,6 +31,8 @@ Arrows show nesting. File locks release on close, including error returns. Limit
 
 One board slot alternates waiting readers and writers. A read gets 750 ms including admission. A stalled provider can retain the slot after timeout. One writer (3 s to enter) switches to a write-only child after 150 ms behind a read, immediately for a known slow owner. The child checks parent, 1.5 s expiry and change number. Its parent waits 2 s. AppKit cannot compare and clear atomically. Keep the staged files after an uncertain result until the next confirmed copy. A drop or Services callback waits 40 ms to enter on main. The sender can still block AppKit while supplying data.
 
+Copies render all files, flush pending saves and prepare the pasteboard representations before taking state. The order is state → writer → board. Check every source under state through publication and receipt, then check again. A changed source retracts only a matching copy from this resident at the same change number. File drops recheck the selection at handoff.
+
 Preview drags use one worker and one waiting place. Only one preview exists. A newer drag replaces the waiting one. Main checks the gesture token before work and again before starting the drop. Releasing the button, replacing the preview or closing it cancels the job through a socket so rendering stops at its next client check. Quit waits only while the gesture still needs a file. The worker holds no state lock when calling main. The Library asks for finished files on a background thread, waits at most 100 ms in the drag callback and offers a second drag for slower exports. Copy shows progress after 500 ms. The window allows 150 s for either request.
 
 ## What failed in isolation

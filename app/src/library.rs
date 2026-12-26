@@ -1031,8 +1031,20 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
 #[derive(PartialEq)]
 struct DropSource {
     id: String,
+    dir: PathBuf,
     directory: u64,
     edit: Option<(u64, i64, i64)>,
+}
+
+impl DropSource {
+    fn read(id: &str, dir: &Path) -> Option<Self> {
+        let directory = dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?.ino();
+        let edit = preview_stamp(&dir.join("edit.json"));
+        if has_edit(dir) != edit.is_some() {
+            return None;
+        }
+        Some(Self { id: id.to_owned(), dir: dir.to_owned(), directory, edit })
+    }
 }
 
 struct DropFiles {
@@ -1048,13 +1060,7 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
         if !(if picked { l.picks.contains(item.id()) } else { item.id() == id }) {
             continue;
         }
-        let dir = item.path.parent()?;
-        let directory = dir.symlink_metadata().ok().filter(std::fs::Metadata::is_dir)?.ino();
-        let edit = preview_stamp(&dir.join("edit.json"));
-        if has_edit(dir) != edit.is_some() {
-            return None;
-        }
-        sources.push(DropSource { id: item.id().to_owned(), directory, edit });
+        sources.push(DropSource::read(item.id(), item.path.parent()?)?);
     }
     let sources = Arc::new(sources);
     let (handle, _) = s.worker.as_ref()?;
@@ -1104,7 +1110,11 @@ fn library_drag(s: &Window, id: &str) -> Option<DragItem> {
             }
         }
     };
-    if paths.is_empty() || paths.iter().any(|p| !Path::new(p).is_file()) {
+    if paths.len() != sources.len() || paths.is_empty() || paths.iter().any(|p| !Path::new(p).is_file()) {
+        return None;
+    }
+    if sources.iter().any(|v| DropSource::read(&v.id, &v.dir).as_ref() != Some(v)) {
+        s.worker.as_ref()?.0.update(|s, _| s.fail("The selection changed. Drag again.".into()));
         return None;
     }
     Some(paths.into_iter().fold(DragItem::new().text(""), |item, path| item.file(path)))

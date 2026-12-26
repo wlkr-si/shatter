@@ -380,7 +380,7 @@ static NSDictionary *CommitClipboard(NSMutableDictionary *plan, NSDictionary *in
       ReleaseBoard(YES);
     }
   }
-  NSURL *folder = input[@"folder"] ? [NSURL fileURLWithPath:input[@"folder"] isDirectory:YES] : nil;
+  NSURL *folder = plan[@"items"] && input[@"folder"] ? [NSURL fileURLWithPath:input[@"folder"] isDirectory:YES] : nil;
   if (folder && ([reply[@"changed"] boolValue] || [reply[@"unconfirmed"] boolValue]))
     [NSData.data writeToURL:[folder URLByAppendingPathComponent:@".published"] options:NSDataWritingWithoutOverwriting error:nil];
   if ([reply[@"changed"] boolValue]) {
@@ -391,6 +391,33 @@ static NSDictionary *CommitClipboard(NSMutableDictionary *plan, NSDictionary *in
     SweepTransfers(TransferRoot(input, NO), folder, NO);
   }
   return reply;
+}
+
+static NSMutableDictionary *prepared;
+
+static NSDictionary *PrepareFiles(NSDictionary *input, ShatterError error) {
+  NSUInteger remaining = [input[@"drag"] boolValue] ? 0 : BoardLimit - 256 * 1024;
+  NSMutableArray *items = [NSMutableArray array];
+  for (NSString *path in input[@"files"]) {
+    NSDictionary *file = FileRepresentation(path, &remaining, error);
+    if (!file) return ShatterFail(error, @"failed", [NSString stringWithFormat:@"Could not prepare item %lu.", items.count + 1]);
+    if ([input[@"drag"] boolValue]) file = @{@"url":file[@"url"], @"drag":@YES};
+    [items addObject:file];
+  }
+  if (!items.count) return ShatterFail(error, @"usage", @"Give a picture, video or text.");
+  @synchronized (BoardGate()) {
+    if (!prepared) prepared = [NSMutableDictionary dictionary];
+    prepared[input[@"folder"]] = items;
+  }
+  return @{};
+}
+
+static NSArray *TakeFiles(NSString *folder) {
+  @synchronized (BoardGate()) {
+    NSArray *items = prepared[folder];
+    [prepared removeObjectForKey:folder];
+    return items;
+  }
 }
 
 static NSDictionary *WriteBoard(NSDictionary *input, BOOL clear, ShatterError error) {
@@ -407,15 +434,8 @@ static NSDictionary *WriteBoard(NSDictionary *input, BOOL clear, ShatterError er
       plan[@"kind"] = @"text";
       if ([input[@"prediction_marker"] isKindOfClass:NSString.class]) plan[@"prediction_marker"] = input[@"prediction_marker"];
     } else {
-      NSUInteger remaining = [input[@"drag"] boolValue] ? 0 : BoardLimit - 256 * 1024;
-      NSMutableArray *items = [NSMutableArray array];
-      for (NSString *path in input[@"files"]) {
-        NSDictionary *file = FileRepresentation(path, &remaining, error);
-        if (!file) return ShatterFail(error, @"failed", [NSString stringWithFormat:@"Could not prepare item %lu.", items.count + 1]);
-        if ([input[@"drag"] boolValue]) file = @{@"url":file[@"url"], @"drag":@YES};
-        [items addObject:file];
-      }
-      if (!items.count) return ShatterFail(error, @"usage", @"Give a picture, video or text.");
+      NSArray *items = TakeFiles(input[@"folder"]);
+      if (!items) return ShatterFail(error, @"failed", @"The prepared files are missing.");
       plan[@"items"] = items;
       plan[@"kind"] = items.count > 1 ? @"files" : [[input[@"files"] firstObject] hasSuffix:@".mp4"] ? @"video" : @"image";
     }
@@ -503,6 +523,8 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
 }
 
 void ShatterOpenClipboard(void) {
+  ShatterRegister(@"clipboard.prepare", ^NSDictionary *(NSDictionary *input, ShatterError error) { return PrepareFiles(input, error); });
+  ShatterRegister(@"clipboard.discard", ^NSDictionary *(NSDictionary *input, ShatterError error) { TakeFiles(input[@"folder"]); return @{}; });
   ShatterRegister(@"clipboard.reuse", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ReuseFile(input, error); });
   ShatterRegister(@"clipboard.folder", ^NSDictionary *(NSDictionary *input, ShatterError error) { return TransferFolder(input, error); });
   ShatterRegister(@"clipboard.write", ^NSDictionary *(NSDictionary *input, ShatterError error) { return WriteBoard(input, NO, error); });
@@ -510,6 +532,12 @@ void ShatterOpenClipboard(void) {
     return @{@"pasteboard": BoardName(input), @"marker": NSUUID.UUID.UUIDString};
   });
   ShatterRegister(@"clipboard.retract", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (!input[@"marker"] && input[@"change"]) {
+      @synchronized (BoardGate()) {
+        if (![copies[BoardName(input)][@"change"] isEqual:input[@"change"]]) return @{@"changed":@NO};
+      }
+      return WriteBoard(input, YES, error);
+    }
     return ShatterBoardAccess(NO, error, ^NSDictionary *(ShatterError failure) {
       return RetractPrediction(input, failure);
     });

@@ -2,23 +2,24 @@ namespace shatter
 
 pub struct SxcuError { pub field: str }
 
+@derive(std.Json)
 pub struct Sxcu {
-    pub version: str = ""
-    pub name: str = ""
-    pub destination: str = ""
-    pub method: str = "POST"
-    pub request_url: str = ""
-    pub parameters: Map<str, str> = Map.new()
-    pub headers: Map<str, str> = Map.new()
-    pub body: str = "None"
-    pub arguments: Map<str, str> = Map.new()
-    pub data: str = ""
-    pub file_field: str = ""
-    pub url: str = ""
-    pub thumbnail: str = ""
-    pub deletion: str = ""
-    pub error: str = ""
-    pub regex_list: Vec<str> = []
+    @std.Json(rename: "Version") pub version: str = ""
+    @std.Json(rename: "Name") pub name: str = ""
+    @std.Json(rename: "DestinationType") pub destination: str = ""
+    @std.Json(rename: "RequestMethod") pub method: str = "POST"
+    @std.Json(rename: "RequestURL") pub request_url: str = ""
+    @std.Json(rename: "Parameters") pub parameters: Map<str, str> = Map.new()
+    @std.Json(rename: "Headers") pub headers: Map<str, str> = Map.new()
+    @std.Json(rename: "Body") pub body: str = "None"
+    @std.Json(rename: "Arguments") pub arguments: Map<str, str> = Map.new()
+    @std.Json(rename: "Data") pub data: str = ""
+    @std.Json(rename: "FileFormName") pub file_field: str = ""
+    @std.Json(rename: "URL") pub url: str = ""
+    @std.Json(rename: "ThumbnailURL") pub thumbnail: str = ""
+    @std.Json(rename: "DeletionURL") pub deletion: str = ""
+    @std.Json(rename: "ErrorMessage") pub error: str = ""
+    @std.Json(rename: "RegexList") pub regex_list: Vec<str> = []
 }
 
 priv fn sxcu_one_of(choices: [str], text: str) -> bool {
@@ -102,24 +103,7 @@ pub fn sxcu_read(text: str) -> Sxcu fails { SxcuError } {
 }
 
 pub fn sxcu_write(spec: Sxcu) -> str {
-    let object = std.json.object()
-    object.push("Version", std.json.decode<std.json.Value>(std.json.encode(spec.version)) ?? .Null)
-    object.push("Name", std.json.decode<std.json.Value>(std.json.encode(spec.name)) ?? .Null)
-    object.push("DestinationType", std.json.decode<std.json.Value>(std.json.encode(spec.destination)) ?? .Null)
-    object.push("RequestMethod", std.json.decode<std.json.Value>(std.json.encode(spec.method)) ?? .Null)
-    object.push("RequestURL", std.json.decode<std.json.Value>(std.json.encode(spec.request_url)) ?? .Null)
-    object.push("Parameters", std.json.decode<std.json.Value>(std.json.encode(spec.parameters)) ?? .Null)
-    object.push("Headers", std.json.decode<std.json.Value>(std.json.encode(spec.headers)) ?? .Null)
-    object.push("Body", std.json.decode<std.json.Value>(std.json.encode(spec.body)) ?? .Null)
-    object.push("Arguments", std.json.decode<std.json.Value>(std.json.encode(spec.arguments)) ?? .Null)
-    object.push("Data", std.json.decode<std.json.Value>(std.json.encode(spec.data)) ?? .Null)
-    object.push("FileFormName", std.json.decode<std.json.Value>(std.json.encode(spec.file_field)) ?? .Null)
-    object.push("URL", std.json.decode<std.json.Value>(std.json.encode(spec.url)) ?? .Null)
-    object.push("ThumbnailURL", std.json.decode<std.json.Value>(std.json.encode(spec.thumbnail)) ?? .Null)
-    object.push("DeletionURL", std.json.decode<std.json.Value>(std.json.encode(spec.deletion)) ?? .Null)
-    object.push("ErrorMessage", std.json.decode<std.json.Value>(std.json.encode(spec.error)) ?? .Null)
-    object.push("RegexList", std.json.decode<std.json.Value>(std.json.encode(spec.regex_list)) ?? .Null)
-    std.json.encode(object.finish())
+    std.json.encode(spec)
 }
 
 pub struct SxcuPart {

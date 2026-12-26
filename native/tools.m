@@ -269,24 +269,25 @@ static Offset PictureOffset(const uint32_t *a, const uint32_t *b, size_t stride,
   if (best.count < 8 || (best.box.size.width < 16 && best.box.size.height < 16)) return (Offset){0};
   CGRect canvas = CGRectMake(0, 0, w, h);
   CGRect overlap = CGRectIntersection(canvas, CGRectOffset(canvas, -best.dx, -best.dy));
-  BOOL whole = stationary < best.count/8 && (best.box.size.width > w*0.4 || best.box.size.height > h*0.4);
-  if (!whole && best.box.size.width < best.box.size.height * 0.8 && !best.dy) return (Offset){0};
-  int margin = best.box.size.width > w*0.4 ? 20 : 6;
-  best.box = whole ? overlap : CGRectIntersection(CGRectInset(best.box, -margin, -6), overlap);
-  if (!whole && (!best.dx || !best.dy)) best.box = ExtendMotion(best,a,b,(int)stride,w,h,excluded);
-  if (!whole) {
-    size_t fixed = 0, shifted = 0;
-    int offset = best.dy*(int)stride+best.dx;
-    for (int y = CGRectGetMinY(best.box); y < CGRectGetMaxY(best.box); y++) {
-      for (int x = CGRectGetMinX(best.box); x < CGRectGetMaxX(best.box); x++) {
-        int p = y*(int)stride+x;
-        if (excluded && (excluded[p] || excluded[p+offset])) continue;
-        fixed += a[p] != b[p];
-        shifted += a[p] != b[p+offset];
-      }
-    }
-    if (shifted*2 >= fixed) return (Offset){0};
+  BOOL wide = best.box.size.width > w*0.4;
+  if (stationary < best.count/8 && (wide || best.box.size.height > h*0.4)) {
+    best.box = overlap;
+    return best;
   }
+  if (!best.dy && best.box.size.width < best.box.size.height * 0.8) return (Offset){0};
+  best.box = CGRectIntersection(CGRectInset(best.box, wide ? -20 : -6, -6), overlap);
+  if (!best.dx || !best.dy) best.box = ExtendMotion(best,a,b,(int)stride,w,h,excluded);
+  size_t fixed = 0, shifted = 0;
+  int offset = best.dy*(int)stride+best.dx;
+  for (int y = CGRectGetMinY(best.box); y < CGRectGetMaxY(best.box); y++) {
+    for (int x = CGRectGetMinX(best.box); x < CGRectGetMaxX(best.box); x++) {
+      int p = y*(int)stride+x;
+      if (excluded && (excluded[p] || excluded[p+offset])) continue;
+      fixed += a[p] != b[p];
+      shifted += a[p] != b[p+offset];
+    }
+  }
+  if (shifted*2 >= fixed) return (Offset){0};
   return best;
 }
 
@@ -327,6 +328,16 @@ static void IncludePixel(Extent *box, size_t x, size_t y) {
   }
 }
 
+static NSArray *ChangedTiles(NSData *cells) {
+  const Extent *bounds = cells.bytes;
+  NSMutableArray *tiles = [NSMutableArray array];
+  for (size_t i = 0; i < cells.length/sizeof(Extent); i++) {
+    Extent r = bounds[i];
+    if (r.right) [tiles addObject:PixelBox(CGRectMake(r.x,r.y,r.right-r.x,r.bottom-r.y))];
+  }
+  return tiles;
+}
+
 static CGContextRef FitComparison(CGContextRef source, int width, int height, int w, int h, ShatterError error) {
   CGContextRef thumbnail = Canvas(w,h,error);
   if (!thumbnail) return NULL;
@@ -352,9 +363,9 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
   const uint32_t *a = CGBitmapContextGetData(left), *b = CGBitmapContextGetData(right);
   int sa = stride, sb = stride;
   if (scaled) {
-    int same = 0;
-    for (int y = 0; y < h; y++) if (!memcmp(a+y*stride,b+y*stride,w*4)) same++;
-    if (same == h) scaled = NO;
+    int y = 0;
+    while (y < h && !memcmp(a+y*stride,b+y*stride,w*4)) y++;
+    scaled = y < h;
   }
   if (scaled) {
     small = aw > bw ? FitComparison(left,aw,ah,w,h,error) : FitComparison(right,bw,bh,w,h,error);
@@ -376,7 +387,7 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
     for (int x = 0; x < w; x++) {
       BOOL moved = delta.count && CGRectContainsPoint(from, CGPointMake(x,y));
       BOOL arrived = delta.count && CGRectContainsPoint(to, CGPointMake(x,y));
-      if ((entire && !moved) || (cropped && arrived && y+delta.dy >= h && !moved)) continue;
+      if (!moved && (entire || (cropped && arrived && y+delta.dy >= h))) continue;
       int u = moved ? x+delta.dx : x, v = moved ? y+delta.dy : y;
       if (excluded && (excluded[y*stride+x] || excluded[v*stride+u])) continue;
       const uint32_t *p = a+y*sa+x, *q = b+v*sb+u;
@@ -398,16 +409,11 @@ static NSDictionary *AlignedPixels(CGContextRef left, CGContextRef right, int aw
       residual++;
     }
   }
-  NSMutableArray *tiles = [NSMutableArray array];
-  for (size_t i = 0; i < cells.length/sizeof(Extent); i++) {
-    Extent r = bounds[i];
-    if (r.right) [tiles addObject:PixelBox(CGRectMake(r.x,r.y,r.right-r.x,r.bottom-r.y))];
-  }
   int brightness = 0;
   for (int i = 0; i < 3; i++) brightness += ((const uint8_t *)b)[i] - ((const uint8_t *)a)[i];
   if (small) CGContextRelease(small);
   return @{@"brightness":@(brightness), @"motion":PixelBox(from), @"dx":@(delta.dx), @"dy":@(delta.dy), @"scaled":@(scaled),
-           @"smoothed":@(soft), @"residual":@(residual), @"largest":@(largest), @"tiles":tiles};
+           @"smoothed":@(soft), @"residual":@(residual), @"largest":@(largest), @"tiles":ChangedTiles(cells)};
 }
 
 static void ComparisonTitle(CGContextRef c, NSString *title, CGFloat x, CGFloat y, CGFloat size, BOOL bright) {
@@ -515,6 +521,7 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
   size_t w = MAX(aw,bw), h = MAX(ah,bh);
   BOOL check = [input[@"check"] boolValue];
   BOOL onlyAreas = areaCount && [input[@"only_areas"] boolValue];
+  BOOL explain = [input[@"explain"] boolValue];
   Extent regions[32];
   size_t differences[32] = {0};
   for (size_t i = 0; i < areaCount; i++) {
@@ -527,8 +534,10 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
   }
   BOOL extended = check && ExtendedComparison(a, b);
   CGContextRef left = Canvas(w,h,error), right = left ? Canvas(w,h,error) : NULL;
-  if (right) CGContextDrawImage(left, CGRectMake(0,h-ah,aw,ah), a);
-  if (right) CGContextDrawImage(right, CGRectMake(0,h-bh,bw,bh), b);
+  if (right) {
+    CGContextDrawImage(left, CGRectMake(0,h-ah,aw,ah), a);
+    CGContextDrawImage(right, CGRectMake(0,h-bh,bw,bh), b);
+  }
   if (!right || !extended) { CGImageRelease(a); CGImageRelease(b); }
   if (!right) { if (left) CGContextRelease(left); return nil; }
   size_t stripRows = MIN(h, MAX(1, 262144 / w));
@@ -560,7 +569,7 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
   for (NSDictionary *box in input[@"skip"]) MaskArea(excluded, w, ClipArea(box,w,h), 1);
   size_t step = MAX(12, (MAX(w,h)+95)/96);
   size_t cols = (w+step-1)/step;
-  NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
+  NSMutableData *cells = explain ? nil : [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
   Extent *bounds = cells.mutableBytes;
   BOOL draw = input[@"out"] != nil;
   BOOL wholeRows = !draw && !excluded && !extended && aw == bw && ah == bh && tolerance >= 0;
@@ -599,7 +608,7 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
           Extent r = regions[i];
           if (x >= r.x && x < r.right && y >= r.y && y < r.bottom) differences[i]++;
         }
-        IncludePixel(&bounds[(y/step)*cols+x/step], x, y);
+        if (bounds) IncludePixel(&bounds[(y/step)*cols+x/step], x, y);
       }
       if (!draw) continue;
       if (reveal) {
@@ -624,21 +633,17 @@ static ShatterOp const Compare = ^NSDictionary *(NSDictionary *input, ShatterErr
     CGImageRelease(b);
   }
   NSDictionary *alignment = nil;
-  if ([input[@"explain"] boolValue] && changed) {
+  if (explain && changed) {
     alignment = AlignedPixels(left,right,(int)aw,(int)ah,(int)bw,(int)bh,excluded,tolerance,error);
     if (!alignment) { CGContextRelease(left); CGContextRelease(right); return nil; }
   }
   CGContextRelease(right);
-  NSMutableArray *tiles = [NSMutableArray array];
-  for (size_t i = 0; i < cells.length/sizeof(Extent); i++) {
-    Extent cell = bounds[i];
-    if (cell.right) [tiles addObject:@{@"x": @(cell.x), @"y": @(cell.y), @"w": @(cell.right-cell.x), @"h": @(cell.bottom-cell.y)}];
-  }
-  NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"matching": @(count - changed), @"pixels": @(count), @"tiles": tiles,
+  NSMutableDictionary *result = [@{@"changed": @NO, @"different": @(changed), @"matching": @(count - changed), @"pixels": @(count),
                                     @"equal": @((BOOL)(changed == 0)), @"similarity": @(count ? 1.0 - (double)changed/count : 1.0),
                                     @"w": @(w), @"h": @(h)} mutableCopy];
   if (alignment) [result addEntriesFromDictionary:alignment];
-  if ([input[@"explain"] boolValue] || (check && (aw != bw || ah != bh))) {
+  else result[@"tiles"] = ChangedTiles(cells);
+  if (explain || (check && (aw != bw || ah != bh))) {
     result[@"left_size"] = @[@(aw), @(ah)];
     result[@"right_size"] = @[@(bw), @(bh)];
   }

@@ -97,9 +97,8 @@ priv fn look_answer(path: str, frame: str, reading: str, size: u64, text_only: b
     let .Ok(page) = try std.json.decode<shatter.Reading>(reading) else { return shatter.refuse("failed", "Could not read the picture.") }
     let app = shatter.quote(shatter.text(frame, "app"))
     let title = shatter.quote(shatter.text(frame, "title"))
-    let rows = shatter.look_rows(page)
-    let answer = "{\"app\":$app,\"title\":$title,\"w\":${page.w},\"h\":${page.h},\"rows\":${shatter.field(rows, "rows").encode()},\"ocr\":\"estimate\"}"
-    if shatter.flag(rows, "truncated") { answer = shatter.put(answer, "truncated", "true") }
+    let header = "{\"app\":$app,\"title\":$title,\"w\":${page.w},\"h\":${page.h},\"ocr\":\"estimate\"}"
+    let answer = shatter.copy_fields(header, shatter.look_rows(page), ["rows", "truncated"])
     if text_only { return answer }
     let values: Vec<str> = []
     let bytes: u64 = 0
@@ -179,10 +178,10 @@ pub fn look(request: str) -> str needs { World } {
 }
 
 priv fn compare_issue(request: str) -> str {
-    let check = shatter.field(request, "check")
-    if !check.is_null() && !check.is_bool() { return "Set check to true or false." }
-    let explain = shatter.field(request, "explain")
-    if !explain.is_null() && !explain.is_bool() { return "Set explain to true or false." }
+    for key in ["check", "explain"] {
+        let value = shatter.field(request, key)
+        if !value.is_null() && !value.is_bool() { return "Set $key to true or false." }
+    }
     let mode = shatter.field(request, "view")
     if shatter.flag(request, "explain") && !mode.is_null() { return "Choose --explain or a comparison view." }
     if !mode.is_null() {
@@ -391,19 +390,13 @@ priv fn describe_text(mut changes: Vec<PictureChange>, left: str, right: str, th
         }
     }
     if !text_pairs.is_empty() {
-        let i = changes.len()
-        while i > 0 {
-            i -= 1
-            let item = changes[i]
-            if item.kind != "moved" { continue }
-            let .Some(one) = changed_line(a, item.left) else { continue }
-            let .Some(two) = changed_line(b, item.right) else { continue }
-            if one.text == two.text || !inside_reading(item.left, one) || !inside_reading(item.right, two) { continue }
-            if text_pairs.any({ pair => change_intersects(pair.left, reading_box(one)) && change_intersects(pair.right, reading_box(two)) }) {
-                let fallback = item.clone()
-                let _ = changes.remove(i) ?? fallback
-            }
-        }
+        changes.retain({ item =>
+            if item.kind != "moved" { return true }
+            let .Some(one) = changed_line(a, item.left) else { return true }
+            let .Some(two) = changed_line(b, item.right) else { return true }
+            one.text == two.text || !inside_reading(item.left, one) || !inside_reading(item.right, two) ||
+                !text_pairs.any({ pair => change_intersects(pair.left, reading_box(one)) && change_intersects(pair.right, reading_box(two)) })
+        })
     }
     if theme {
         for one in a.lines {
@@ -446,10 +439,7 @@ priv fn explain_changes(result: str, left: str, right: str, read: bool) -> str n
     let top = std.num.min(moved.y, moved.y + dy)
     for tile in tiles {
         if vertical && tile.y >= top - 16 && tile.y < top + dy.abs() + 6 && tile.x + tile.w >= moved.x && tile.x <= moved.x + moved.w {
-            if !band.valid() { band = tile; continue }
-            let x = std.num.min(tile.x, band.x)
-            let y = std.num.min(tile.y, band.y)
-            band = shatter.PickBox { x, y, w: std.num.max(tile.x + tile.w, band.x + band.w) - x, h: std.num.max(tile.y + tile.h, band.y + band.h) - y }
+            band = band.union(tile)
         } else { remainder.push(tile) }
     }
     if band.valid() {
@@ -539,6 +529,10 @@ priv fn compare_pictures(request: str, sources: Vec<SourceRevision>) -> str need
     reply.clone()
 }
 
+priv fn comparison_areas(result: str) -> Vec<shatter.PickBox> {
+    shatter.changed_areas(std.json.decode<Vec<shatter.PickBox>>(shatter.field(result, "tiles").encode()) ?? [])
+}
+
 priv fn comparison_reply(request: str, path: str) -> str needs { World } {
     let left = shatter.text(request, "left")
     let right = shatter.text(request, "right")
@@ -577,29 +571,17 @@ priv fn comparison_reply(request: str, path: str) -> str needs { World } {
         }
         let pixels = option_count(result, "pixels", 0)
         let different = option_count(result, "different", 0)
-        let sizes_differ = if explain { shatter.field(result, "left_size").encode() != shatter.field(result, "right_size").encode() }
-            else { !shatter.field(result, "left_size").is_null() }
-        let pass = !sizes_differ && pixels > 0 && different == 0
+        let same_size = shatter.field(result, "left_size").encode() == shatter.field(result, "right_size").encode()
+        let pass = same_size && pixels > 0 && different == 0
         let summary = "{\"pass\":$pass,\"different\":$different,\"pixels\":$pixels,\"changed\":${!out.is_empty()}}"
         if explain { summary = shatter.copy_fields(summary, details, ["changes", "alignment", "smoothed", "residual", "ocr", "truncated", "note"]) }
-        if sizes_differ || explain {
-            summary = shatter.put(summary, "left_size", shatter.field(result, "left_size").encode())
-            summary = shatter.put(summary, "right_size", shatter.field(result, "right_size").encode())
-        }
+        summary = shatter.copy_fields(summary, result, ["left_size", "right_size", "areas"])
         if pixels == 0 { summary = shatter.put_text(summary, "reason", "No pixels were compared.") }
-        if !named.is_null() { summary = shatter.put(summary, "areas", shatter.field(result, "areas").encode()) }
         if !out.is_empty() { summary = shatter.put_text(summary, "out", out) }
         return summary
     }
-    let reply = std.json.object()
-    let areas: Vec<shatter.PickBox> = []
-    if (std.json.Value.parse(result) ?? .Null) is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let key = keys[i]
-            if key == "tiles" { areas = shatter.changed_areas(std.json.decode<Vec<shatter.PickBox>>(values[i].encode()) ?? []) }
-            else if key != "out" && key != "changed" { reply.push(key, values[i]) }
-        }
-    }
+    let reply = shatter.object_except(result, { key => key == "tiles" || key == "out" || key == "changed" })
+    let areas = comparison_areas(result)
     let words = word_delta(left, right, areas, skip)
     reply.push("boxes", std.json.Value.parse(std.json.encode(areas.slice(0, std.num.min(64, areas.len())))) ?? .Null)
     if areas.len() > 64 { reply.push("truncated", .Bool { value: true }) }
@@ -684,8 +666,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
                     quiet = timer.elapsed_ns()
                     if mode == "change" {
                         if !named.is_null() { matches = shatter.put(matches, "areas", shatter.field(delta, "areas").encode()) }
-                        let tiles = std.json.decode<Vec<shatter.PickBox>>(shatter.field(delta, "tiles").encode()) ?? []
-                        let boxes = shatter.changed_areas(tiles)
+                        let boxes = comparison_areas(delta)
                         matches = shatter.put(matches, "boxes", std.json.encode(boxes.slice(0, std.num.min(64, boxes.len()))))
                         if boxes.len() > 64 { matches = shatter.put(matches, "truncated", "true") }
                         matched = true
@@ -788,8 +769,6 @@ pub fn since_picture(request: str) -> str needs { World } {
     } else if file != !from.is_empty() {
         return shatter.refuse("usage", if file { "Repeat a file area with --from FILE." } else { "Use compare ID FILE for a live capture and a file." })
     }
-    let issue = compare_issue(request)
-    if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let job = shatter.put_text(shatter.put_text(request, "ask", "image.compare"), "left", old)
     let check = tool_request(shatter.put(shatter.put_text(job, "right", if from.is_empty() { old.clone() } else { from.clone() }), "dry", "true"))
     if !shatter.text(check, "error").is_empty() || shatter.flag(request, "dry") { return check }

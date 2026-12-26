@@ -55,30 +55,31 @@ priv fn history_page(cache: Catalog, folder: str, limit: u64, before: str) -> st
     let start = if before.is_empty() { 0 } else { history_position(cache.order, before) }
     if start < cache.order.len() && cache.order[start] == before { start += 1 }
     let unreadable: Vec<str> = []
-    let items = "["
-    let count: u64 = 0
+    let rows: Vec<str> = []
     let next = ""
     for i in start..cache.order.len() {
         let id = cache.order[i]
         if cache.root.is_empty() {
             let meta = capture_record(folder, id) ?? ""
             if !(try std.json.decode<shatter.Capture>(meta)).is_ok() { unreadable.push(id.clone()); continue }
-            if count > 0 { items.push(",") }
-            items.push(shatter.parse_json(visible_record(folder, meta)).encode())
+            rows.push(shatter.parse_json(visible_record(folder, meta)).encode())
         } else {
             let .Some(entry) = cache.entries.get_view(id) else { unreadable.push(id.clone()); continue }
             check_entry(folder, entry, false)
-            if count > 0 { items.push(",") }
-            items.push(entry.item.meta)
+            rows.push(entry.item.meta.clone())
         }
-        count += 1
-        if count == limit {
-            if i + 1 < cache.order.len() { next = ",\"next_before\":${shatter.quote(id)}" }
+        if rows.len() == limit {
+            if i + 1 < cache.order.len() { next = id.clone() }
             break
         }
     }
-    items.push("]")
-    "{\"items\":$items,\"captures\":$items,\"count\":$count,\"unreadable\":${std.json.encode(unreadable)}$next}"
+    history_rows(rows, unreadable, next)
+}
+
+priv fn history_rows(rows: Vec<str>, unreadable: Vec<str>, before: str = "") -> str {
+    let items = "[${std.text.join(rows, ",")}]"
+    let next = if before.is_empty() { "" } else { ",\"next_before\":${shatter.quote(before)}" }
+    "{\"items\":$items,\"captures\":$items,\"count\":${rows.len()},\"unreadable\":${std.json.encode(unreadable)}$next}"
 }
 
 priv fn move_capture(folder: str, target: str, id: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {

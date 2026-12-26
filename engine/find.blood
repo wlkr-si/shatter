@@ -266,20 +266,20 @@ priv fn ranked(cache: Catalog, query: shatter.FindQuery, limit: u64, prefix: str
         return shatter.mark_outside("history.search", "{\"items\":${std.json.encode(suggestions)}}")
     }
     let rows: Vec<str> = []
+    let show_date = filters && query.names.is_empty() && query.titles.is_empty() && query.tags.is_empty() && query.apps.is_empty() && query.kinds.is_empty()
     for hit in hits {
         check_entry(folder, entries[hit.index], true)
         let entry = entries[hit.index].item
-        let date = if query.terms.is_empty() && query.names.is_empty() && query.titles.is_empty() && query.tags.is_empty() && query.apps.is_empty() && query.kinds.is_empty() {
+        let date = if show_date {
             std.time.format_civil(std.time.local(entry.at) ?? std.time.utc(entry.at), "%Y-%m-%d")
         } else { "" }
         rows.push(shatter.find_result(entry, query, hit.hit, date))
         if rows.len() == limit { break }
     }
-    let json = "[${std.text.join(rows, ",")}]"
     let unreadable = cache.unreadable.items()
     unreadable.sort()
     unreadable.reverse()
-    "{\"items\":$json,\"captures\":$json,\"count\":${rows.len()},\"unreadable\":${std.json.encode(unreadable)}}"
+    history_rows(rows, unreadable)
 }
 
 priv enum HistoryView {

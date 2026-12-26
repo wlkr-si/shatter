@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **963 option and action rows** across **4
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 425 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
-| Pending | 113 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 358 | A useful behavior or option is missing or incomplete. |
+| Ran | 428 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 356 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -64,7 +64,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Highlighter | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
 | Pixelation | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
 | Solid cover | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
-| Pre-capture text | Pending | `overlay tool text` then place the label. |
+| Pre-capture text | Ran | `overlay tool text`, `overlay click 85 382`, then set the label through the JSON equivalent of `overlay type TEXT` and commit. Only offscreen data was used. |
 | Pre-capture ellipse mark | Ran | `overlay open FILE --after-select adjust`, select, then `overlay key o --shift`, `l` or `b` with Shift and drag. Commit with `overlay key return`. All three stayed editable on export. |
 | Line | Ran | `overlay open FILE --after-select adjust`, select, then `overlay key o --shift`, `l` or `b` with Shift and drag. Commit with `overlay key return`. All three stayed editable on export. |
 | Blur | Ran | `overlay open FILE --after-select adjust`, select, then `overlay key o --shift`, `l` or `b` with Shift and drag. Commit with `overlay key return`. All three stayed editable on export. |
@@ -75,9 +75,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pre-capture magnify | Ran | `overlay tool clone` or `magnify`, then `overlay drag 470 306 580 306`. The 72 × 48 copied patch had zero pixel error. The saved edit used zoom 1 for clone and 2 for magnify. |
 | Pre-capture smart eraser | Ran | `overlay tool erase` or `spotlight` and drag a box. Two spotlights shared one dimming. With the pointer outside, a 1050 × 450 interior matched the exported pixels. |
 | Pre-capture spotlight | Ran | `overlay tool erase` or `spotlight` and drag a box. Two spotlights shared one dimming. With the pointer outside, a 1050 × 450 interior matched the exported pixels. |
-| Callout | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Pre-capture callout | Ran | `overlay tool callout`, drag from label to tip, then `overlay type TEXT` and `overlay key return`. Use `overlay tool emoji` with a click instead of a drag. Tested through JSON on a file. The tip and star were retained as editable marks. |
+| Pre-capture emoji | Ran | `overlay tool callout`, drag from label to tip, then `overlay type TEXT` and `overlay key return`. Use `overlay tool emoji` with a click instead of a drag. Tested through JSON on a file. The tip and star were retained as editable marks. |
 | Picture stamp | Gap | Finish with the image editor. The selection tools cover a smaller set. |
-| Emoji | Gap | Finish with the image editor. The selection tools cover a smaller set. |
 | Remap mouse buttons | Gap | No corresponding user setting in the checked schema. |
 | Reorder selection toolbar | Gap | No corresponding user setting in the checked schema. |
 | Compact toolbar | Gap | No corresponding user setting in the checked schema. |

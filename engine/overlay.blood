@@ -314,7 +314,7 @@ priv fn act_pick(request: str) -> str needs { World } {
     let close = false
     let saved = false
     if action == "key" && (key == "escape" || key == "esc") { return shatter.native.call("overlay.close", token) }
-    if action == "key" && state.selection.draft.kind == "text" && !state.selection.dragging {
+    if action == "key" && state.selection.draft.label() && !state.selection.dragging {
         if key == "return" || key == "enter" {
             if mods.shift { let _ = state.selection.type_text("\n", .Append) }
             else { state.selection.commit_stroke() }
@@ -376,7 +376,7 @@ priv fn act_pick(request: str) -> str needs { World } {
         if !problem.is_empty() { return shatter.refuse("usage", problem) }
     } else if action == "type" {
         if !marking || !state.selection.type_text(shatter.text(request, "text"), if shatter.flag(request, "replace") { .Replace } else { .Append }) {
-            return shatter.refuse("usage", "Click with the text tool first and type up to 4096 bytes.")
+            return shatter.refuse("usage", "Place text, a callout or an emoji first. Use up to 4096 bytes.")
         }
     } else if action == "key" || action == "tool" {
         if action == "key" {

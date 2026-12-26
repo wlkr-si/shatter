@@ -349,7 +349,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
             }
             if action == "up" {
                 s.dragging = false
-                if s.tool != "text" { s.commit_stroke() }
+                if !s.draft.label() { s.commit_stroke() }
             }
         }
         return false
@@ -460,6 +460,8 @@ pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
                 "d" => return "clone",
                 "e" => return "erase",
                 "p" => return "spotlight",
+                "t" => return "callout",
+                "j" => return "emoji",
                 _ => {},
             }
         }
@@ -500,10 +502,12 @@ pub fn pick_key(key: str, mods: PickModifiers, shape: bool) -> str {
     }
 }
 
+pub fn PickStroke.label(m: PickStroke) -> bool { m.kind == "text" || m.kind == "callout" || m.kind == "emoji" }
+
 pub fn PickStroke.visible(m: PickStroke) -> bool {
+    if m.label() { return !m.text.trim().is_empty() }
     match m.kind {
         "" => false,
-        "text" => !m.text.trim().is_empty(),
         "arrow" | "line" | "magnify" | "clone" => m.x != m.x2 || m.y != m.y2,
         "step" | "cursor" => true,
         "pen" => m.points.len() >= 2,
@@ -520,7 +524,7 @@ pub fn Selection.commit_stroke(mut s: Selection) {
 pub enum PickText { Append, Replace, Backspace }
 
 pub fn Selection.type_text(mut s: Selection, content: str, change: PickText) -> bool {
-    if s.draft.kind != "text" { return false }
+    if !s.draft.label() { return false }
     if change is .Replace {
         if content.len() > 4096 { return false }
         s.draft.text = content.clone()
@@ -545,7 +549,7 @@ pub fn Selection.choose(mut s: Selection, tool: str) -> str {
         else { let _ = s.strokes.pop() ?? PickStroke {} }
         return ""
     }
-    let tools: Vec<str> = ["select", "arrow", "rect", "text", "marker", "pixelate", "redact", "line", "ellipse", "oval", "pen", "step", "cursor", "blur", "magnify", "clone", "erase", "spotlight"]
+    let tools: Vec<str> = ["select", "arrow", "rect", "text", "marker", "pixelate", "redact", "line", "ellipse", "oval", "pen", "step", "cursor", "blur", "magnify", "clone", "erase", "spotlight", "callout", "emoji"]
     if !tools.contains(tool) { return "Choose a drawing tool from describe overlay." }
     if tool != "select" && (!s.fixed || !s.rect.valid()) { return "Select an area before drawing." }
     s.commit_stroke()
@@ -579,7 +583,11 @@ priv fn stroke_json(m: PickStroke, r: PickBox, area: PickBox, scale: i64) -> str
             "\"points\":[${std.text.join(points, ",")}],\"width\":$width"
         }
         "arrow" => "\"x\":$x,\"y\":$y,\"x2\":$x2,\"y2\":$y2,\"width\":${std.num.max(unit, 6 * scale)}",
-        "text" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 7, 18 * scale)}",
+        "emoji" => "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 14, 36 * scale)}",
+        "text" | "callout" => {
+            let tip = if m.kind == "callout" { ",\"tip\":{\"x\":$x2,\"y\":$y2}" } else { "" }
+            "\"x\":$x,\"y\":$y,\"text\":${quote(m.text)},\"size\":${std.num.max(unit * 7, 18 * scale)}$tip"
+        }
         _ => {
             let extra = match m.kind {
                 "rect" | "ellipse" => ",\"width\":$width",

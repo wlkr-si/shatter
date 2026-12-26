@@ -508,6 +508,11 @@ static void DrawSample(SHFrozen *f, NSRect screen, NSRect bar) {
   }
 }
 
+static BOOL IsLabelDraft(NSDictionary *draft) {
+  NSString *kind = draft[@"kind"];
+  return [kind isEqual:@"text"] || [kind isEqual:@"callout"] || [kind isEqual:@"emoji"];
+}
+
 static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSDictionary *s = f.selection;
   NSRect r = Box(s[@"rect"]);
@@ -521,7 +526,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (!measuring && !picking) {
     DrawAreas(f,screen,accent,editingText);
     NSDictionary *draft = s[@"draft"];
-    if (!editingText && [draft[@"kind"] isEqual:@"text"] && ![draft[@"text"] length]) {
+    if (!editingText && IsLabelDraft(draft) && ![draft[@"text"] length]) {
       NSRect caret = NSMakeRect([draft[@"x"] doubleValue],[draft[@"y"] doubleValue],2,20);
       [NSColor.blackColor setFill];
       NSRectFill(NSInsetRect(caret,-1,-1));
@@ -735,7 +740,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 - (void)updateTextEditor:(BOOL)syncText {
   NSDictionary *draft = _frameSource.selection[@"draft"];
   NSPoint at = NSMakePoint([draft[@"x"] doubleValue],[draft[@"y"] doubleValue]);
-  if (![draft[@"kind"] isEqual:@"text"] || !NSPointInRect(at,_desktop)) {
+  if (!IsLabelDraft(draft) || [_frameSource.selection[@"dragging"] boolValue] || !NSPointInRect(at,_desktop)) {
     [self removeTextEditor];
     return;
   }
@@ -759,7 +764,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     _textEditor.textContainer.widthTracksTextView = NO;
     _textEditor.textContainer.heightTracksTextView = NO;
     _textEditor.textContainer.containerSize = NSMakeSize(100000,100000);
-    _textEditor.font = [NSFont systemFontOfSize:MAX(unit*7/scale,18) weight:NSFontWeightMedium];
+    CGFloat size = [draft[@"kind"] isEqual:@"emoji"] ? MAX(unit*14/scale,36) : MAX(unit*7/scale,18);
+    _textEditor.font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
     _textEditor.textColor = [NSColor colorWithSRGBRed:1 green:0.231 blue:0.188 alpha:1];
     _textEditor.insertionPointColor = [NSColor colorWithSRGBRed:0.2 green:0.95 blue:0.51 alpha:1];
     _textEditor.string = text;

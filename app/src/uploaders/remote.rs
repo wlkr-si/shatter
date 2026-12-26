@@ -15,6 +15,7 @@ pub(super) struct Browser {
     preview: Option<(String, Image)>,
     edit: Option<Edit>,
     busy: bool,
+    session: Arc<()>,
     failure: String,
 }
 
@@ -34,7 +35,8 @@ pub(super) fn browse(k: Look, id: &str, stores: &Value) -> El {
     let Some(kind) = stores[id].as_str() else { return rune::el() };
     let id = id.to_owned();
     let kind = kind.to_owned();
-    button(k, &format!("browse-{id}"), "Browse", false, move |s, _| {
+    button(k, &format!("browse-{id}"), "Browse", false, move |s, tx| {
+        tx.instant();
         s.uploaders.more = None;
         s.uploaders.browser = Some(Browser { id: id.clone(), kind: kind.clone(), sort: "kind", ..Browser::default() });
         load(s, 0)
@@ -48,12 +50,12 @@ fn send(s: &mut Window, request: Value, done: impl FnOnce(&mut Window, Value) + 
     }
     b.busy = true;
     b.failure.clear();
-    let id = b.id.clone();
+    let session = b.session.clone();
     s.run(
         move || Ok(line::file_command(&["ask", &request.to_string()])),
         move |s, result| {
             let Some(b) = &mut s.uploaders.browser else { return };
-            if id != b.id {
+            if !Arc::ptr_eq(&session, &b.session) {
                 return;
             }
             b.busy = false;
@@ -163,7 +165,7 @@ fn form(k: Look, edit: &Edit) -> El {
         .on_submit(apply);
     let mut panel = col().w_full().gap(8.);
     if !edit.file.is_empty() {
-        panel = panel.child(k.label(&edit.file, k.ink, 14., 500.).truncate())
+        panel = panel.child(k.label(&library_text(&edit.file), k.ink, 14., 500.).truncate_middle().help_when_truncated(library_text(&edit.file)))
     }
     panel.child(
         row()
@@ -342,8 +344,8 @@ fn header(b: &Browser, k: Look) -> El {
     if b.kind == "ftp" {
         head = head.child(rune::icon(&WARNING, 15.).color(k.soft)).child(k.label("FTP is not private", k.soft, 13., 500.).role("status"))
     }
-    if b.edit.is_none() && b.preview.is_none() && !b.busy && !b.listing.is_null() {
-        head = head.child(button(k, "remote-new", "New folder", false, |s, tx| edit(s, tx, "mkdir", "")))
+    if b.edit.is_none() && b.preview.is_none() {
+        head = head.child(button(k, "remote-new", "New folder", false, |s, tx| edit(s, tx, "mkdir", "")).disabled(b.busy || b.listing.is_null()))
     }
     page_header(k, &b.id, head)
 }
@@ -365,7 +367,7 @@ fn crumbs(b: &Browser, k: Look) -> El {
             ui::control(k, &format!("remote-path-{i}"), name, move |s, _| enter(s, next.clone()))
                 .px(5.)
                 .max_w(260.)
-                .child(k.label(name, color, 13., 500.).truncate().min_w(0.)),
+                .child(k.label(&library_text(name), color, 13., 500.).truncate_middle().min_w(0.).help_when_truncated(library_text(name))),
         )
     }
     path
@@ -375,6 +377,8 @@ fn search(b: &Browser, k: Look) -> El {
     let input = k
         .input(&b.search, 13.)
         .key("remote-search")
+        .hover(k.mat)
+        .press(k.mat)
         .label("Search folder")
         .spellcheck(false)
         .placeholder("Search folder", k.soft)
@@ -449,7 +453,14 @@ fn table(b: &Browser, k: Look) -> El {
             format!("{} KB", bytes.div_ceil(1024))
         };
         main = main
-            .child(k.label(&name, k.ink, 14., if dir { 500. } else { 400. }).truncate().min_w(0.).grow(1.).mr(8.))
+            .child(
+                k.label(&library_text(&name), k.ink, 14., if dir { 500. } else { 400. })
+                    .truncate_middle()
+                    .help_when_truncated(library_text(&name))
+                    .min_w(0.)
+                    .grow(1.)
+                    .mr(8.),
+            )
             .child(k.label(kind, k.soft, 13., 400.).w(110.))
             .child(k.label(&size, k.soft, 13., 400.).w(92.));
         line = line.child(main);
@@ -492,34 +503,47 @@ pub(super) fn view(b: &Browser, k: Look, width: f32) -> El {
     }
     if !b.failure.is_empty() {
         let offset = b.offset;
-        let mut line = row().center_y().w_full().gap(10.).child(k.label(&b.failure, k.danger, 13., 500.).wrap().min_w(0.).grow(1.).role("status"));
+        let mut line = row()
+            .center_y()
+            .w_full()
+            .gap(10.)
+            .child(k.label(&library_text(&b.failure), k.danger, 13., 500.).wrap_anywhere().min_w(0.).grow(1.).role("status"));
         if b.edit.is_none() {
             line = line.child(button(k, "remote-reload", "Try again", false, move |s, _| load(s, offset)))
         }
         body = body.child(line)
     }
-    if !b.busy {
-        if let Some(edit) = &b.edit {
-            body = body.child(form(k, edit))
-        } else if let Some((name, image)) = &b.preview {
-            let file = name.clone();
-            let bar = row()
-                .w_full()
-                .gap(8.)
-                .center_y()
-                .child(k.label(name, k.ink, 14., 500.).min_w(0.).grow(1.).truncate())
-                .child(button(k, "remote-close", "Close preview", false, |s, _| {
-                    if let Some(b) = &mut s.uploaders.browser {
-                        b.preview = None
-                    }
-                }))
-                .child(button(k, "remote-save", "Download", true, move |s, tx| edit(s, tx, "download", &file)));
-            body = body
-                .child(bar)
-                .child(rune::el().w_full().h((width * 0.45).min(440.)).radius(6.).fill(k.mat).pixels_fit(image.pixels(), SurfaceFit::Fit));
-        } else if !b.listing.is_null() {
-            body = body.child(search(b, k)).child(table(b, k))
+    if let Some(edit) = &b.edit {
+        body = body.child(form(k, edit))
+    } else if let Some((name, image)) = &b.preview {
+        let file = name.clone();
+        let bar = row()
+            .w_full()
+            .gap(8.)
+            .center_y()
+            .child(k.label(&library_text(name), k.ink, 14., 500.).min_w(0.).grow(1.).truncate_middle().help_when_truncated(library_text(name)))
+            .child(button(k, "remote-close", "Close preview", false, |s, _| {
+                if let Some(b) = &mut s.uploaders.browser {
+                    b.preview = None
+                }
+            }))
+            .child(button(k, "remote-save", "Download", true, move |s, tx| edit(s, tx, "download", &file)));
+        let mut preview = rune::el().w_full().h((width * 0.45).min(440.)).clip_rounded(6.).fill(k.mat).border(1., k.soft);
+        if image.error().is_some() {
+            preview = preview.center().child(k.label("Preview unavailable", k.danger, 14., 500.).role("status"));
+        } else {
+            preview = preview.pixels_fit(image.pixels(), SurfaceFit::Fit);
         }
+        body = body.child(bar).child(preview);
+    } else {
+        body = body.child(search(b, k));
+        if !b.listing.is_null() {
+            body = body.child(table(b, k))
+        }
+    }
+    if b.busy {
+        body =
+            col().w_full().gap(12.).child(body.inert()).child(k.label("Waiting for server…", k.soft, 14., 400.).role("status").key("remote-loading"));
     }
     page_body("remote-scroll", header(b, k), body)
 }

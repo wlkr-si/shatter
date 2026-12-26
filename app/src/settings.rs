@@ -7,7 +7,8 @@ use ui::{control, glyph};
 pub struct Settings {
     fields: Vec<Setting>,
     recording: Option<usize>,
-    clash: Option<(usize, String)>,
+    errors: BTreeMap<usize, String>,
+    options: Directory,
     undo: Option<(usize, Value)>,
     choices: Option<usize>,
     workflows: Vec<Value>,
@@ -205,7 +206,7 @@ impl Window {
             _ => match special_value(&key, &item.edit.text).or_else(|| serde_json::from_str(&item.edit.text).ok()) {
                 Some(value) => value,
                 None => {
-                    self.settings.clash = Some((index, "Enter a number.".into()));
+                    self.settings.errors.insert(index, "Enter a number.".into());
                     return;
                 }
             },
@@ -215,8 +216,40 @@ impl Window {
 
     pub(super) fn undo_setting(&mut self, tx: &mut Tx) {
         if let Some((index, previous)) = self.settings.undo.clone() {
-            self.write_setting(index, previous, tx);
+            if index == self.settings.fields.len() {
+                if let Some(id) = previous.as_str() {
+                    self.choose_uploader(id.to_owned());
+                }
+            } else {
+                self.write_setting(index, previous, tx);
+            }
         }
+    }
+
+    fn choose_uploader(&mut self, id: String) {
+        self.run(
+            move || Ok(ask(json!({"ask":"uploader.set","id":id}))),
+            |s, result| {
+                let i = s.settings.fields.len();
+                match result {
+                    Ok(reply) => {
+                        s.settings.errors.remove(&i);
+                        let id = field(&reply, "id");
+                        if id != s.settings.active {
+                            let previous = std::mem::replace(&mut s.settings.active, id.to_owned());
+                            s.settings.undo = if previous.is_empty() || s.settings.undo.as_ref().is_some_and(|(j, v)| *j == i && *v == id) {
+                                None
+                            } else {
+                                Some((i, json!(previous)))
+                            };
+                        }
+                    }
+                    Err(why) => {
+                        s.settings.errors.insert(i, why);
+                    }
+                }
+            },
+        )
     }
 
     fn write_setting(&mut self, index: usize, value: Value, tx: &mut Tx) {
@@ -233,11 +266,11 @@ impl Window {
                 let reply = match result {
                     Ok(v) => v,
                     Err(why) => {
-                        s.settings.clash = Some((index, why));
+                        s.settings.errors.insert(index, why);
                         return;
                     }
                 };
-                s.settings.clash = None;
+                s.settings.errors.remove(&index);
                 if let Some(actions) = reply["sound_actions"].as_array() {
                     s.settings.sound_actions = actions.clone();
                 }
@@ -351,7 +384,7 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         _ => match chord(e) {
             Some(v) => v,
             None => {
-                s.settings.clash = Some((i, "Include ⌘, ⌃ or ⌥".into()));
+                s.settings.errors.insert(i, "Include ⌘, ⌃ or ⌥".into());
                 return true;
             }
         },
@@ -366,7 +399,7 @@ pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             .map(|(_, x)| x.title.as_str())
             .or_else(|| s.settings.workflows.iter().find(|w| symbols(field(w, "hotkey")) == symbols(&shortcut)).map(|w| field(w, "name")));
         if let Some(name) = taken {
-            s.settings.clash = Some((i, format!("{} in use by {name}", symbols(&shortcut))));
+            s.settings.errors.insert(i, format!("{} in use by {name}", symbols(&shortcut)));
             return true;
         }
     }
@@ -442,15 +475,19 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     );
     let label = format!("{}, {shown}", if profile { "Default uploader" } else { &s.settings.fields[i].title });
     let open = s.settings.choices == Some(i);
-    let choices = col().gap(4.).w(w).child(
-        control(k, &format!("setting-{key}"), &label, move |s, _| s.settings.choices = if open { None } else { Some(i) })
-            .w_full()
-            .px(9.)
-            .gap(6.)
-            .fill(k.mat)
-            .justify_between()
-            .child(k.label(&library_text(shown), k.ink, 13., 500.).truncate_middle().min_w(0.).help_when_truncated(library_text(shown)))
-            .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
+    let mut choices = col().gap(4.).w(w).child(
+        control(k, &format!("setting-{key}"), &label, move |s, _| {
+            s.settings.choices = if open { None } else { Some(i) };
+            s.settings.options = Directory::default();
+        })
+        .expanded(open)
+        .w_full()
+        .px(9.)
+        .gap(6.)
+        .fill(k.mat)
+        .justify_between()
+        .child(k.label(&library_text(shown), k.ink, 13., 500.).truncate_middle().min_w(0.).help_when_truncated(library_text(shown)))
+        .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
     );
     if !open {
         return choices;
@@ -458,18 +495,23 @@ fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
     if names.is_empty() {
         return choices.child(button(k, "manage-uploaders", "Add uploader…", false, |s, _| s.go("Uploaders")));
     }
+    let options = &s.settings.options;
+    let indices = options.matches(names.iter().map(|(_, title)| *title));
+    if names.len() > PAGE_SIZE {
+        choices = choices.child(options.toolbar(k, "options", indices.len(), |s| &mut s.settings.options, |_| {}));
+    }
     let mut menu = col().w_full().gap(4.).key(format!("options-{key}")).panel(k, 0.5, 0.);
-    if names.len() > 6 {
+    if indices.len() > 6 {
         menu = menu.h(204.).scroll(rune::ScrollSpec::default()).scroll_edge_fade(8.);
     }
-    for (name, title) in names {
+    for index in indices.into_iter().skip(options.start).take(PAGE_SIZE) {
+        let (name, title) = names[index];
         let value = name.to_owned();
         menu = menu.child(
             control(k, &format!("choose-{key}-{name}"), title, move |s, tx| {
                 s.settings.choices = None;
                 if profile {
-                    let id = value.clone();
-                    s.run(move || ask(json!({"ask":"uploader.set","id":id})), |s, _| s.settings())
+                    s.choose_uploader(value.clone())
                 } else {
                     s.settings.fields[i].edit = TextEdit::new(value.clone());
                     s.save_setting(i, tx)
@@ -1108,12 +1150,12 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         tail = tail.child(
             control(k, &key, &format!("{}, {text}", item.title), move |s, tx| {
                 tx.blur();
-                s.settings.clash = None;
+                s.settings.errors.remove(&i);
                 s.settings.recording = if armed { None } else { Some(i) }
             })
             .w(w - 36.)
             .fill(if armed { k.focus.alpha(0.13) } else { k.mat })
-            .child(k.label(&text, if armed { k.focus } else { k.ink }, 14., 500.)),
+            .child(k.label(&text, k.ink, 14., 500.)),
         );
         if item.value.as_str().is_some_and(|v| !v.is_empty()) {
             tail = tail.child(glyph(k, &format!("clear-{}", item.key), "Clear shortcut", &icons::X, move |s, tx| {
@@ -1192,11 +1234,12 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         .child(setting_label(k, &item.title).help(item.meaning.clone()))
         .child(tail.shrink_by(0.));
     let mut body = col().key(format!("row-{}", item.key)).w_full().child(line);
-    if let Some((_, why)) = s.settings.clash.as_ref().filter(|(j, _)| *j == i) {
+    if let Some(why) = s.settings.errors.get(&i) {
         let message = library_text(why);
         body = body.child(
             row()
                 .w_full()
+                .py(4.)
                 .gap(8.)
                 .center_y()
                 .child(k.label(&message, k.danger, 13., 500.).role("status").key(format!("clash-{}", item.key)).min_w(0.).grow(1.).wrap_anywhere())
@@ -1204,7 +1247,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                     if let Some(item) = s.settings.fields.get_mut(i) {
                         item.edit = TextEdit::new(setting_text(&item.key, &item.value));
                     }
-                    s.settings.clash = None;
+                    s.settings.errors.remove(&i);
                 })),
         );
     }
@@ -1219,10 +1262,9 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let w = column(width);
     let query = s.settings.search.text.trim().to_lowercase();
     let mut header = row().gap(10.).center_y();
-    if let Some((index, _)) = s.settings.undo.as_ref()
-        && let Some(item) = s.settings.fields.get(*index)
-    {
-        header = header.child(button(k, "undo-setting", "Undo", false, Window::undo_setting).help(format!("Undo change to {}  ⌘Z", item.title)));
+    if let Some((index, _)) = s.settings.undo.as_ref() {
+        let title = s.settings.fields.get(*index).map_or("Default uploader", |item| &item.title);
+        header = header.child(button(k, "undo-setting", "Undo", false, Window::undo_setting).help(format!("Undo change to {title}  ⌘Z")));
     }
     let mut matches = false;
     let search = field_box(
@@ -1270,7 +1312,10 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 s.settings.fields.len(),
                 &s.settings.active,
                 w,
-            )))
+            )));
+            if let Some(why) = s.settings.errors.get(&s.settings.fields.len()) {
+                body = body.child(k.label(&library_text(why), k.danger, 13., 500.).role("status").wrap_anywhere());
+            }
         }
         list = list.child(body)
     }

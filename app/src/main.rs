@@ -213,6 +213,63 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+const PAGE_SIZE: usize = 25;
+
+#[derive(Default)]
+struct Directory {
+    query: TextEdit,
+    start: usize,
+}
+
+impl Directory {
+    fn matches<'a>(&self, names: impl Iterator<Item = &'a str>) -> Vec<usize> {
+        let needle = self.query.text.trim().to_lowercase();
+        names.enumerate().filter_map(|(i, name)| (needle.is_empty() || name.to_lowercase().contains(&needle)).then_some(i)).collect()
+    }
+
+    fn toolbar(&self, k: Look, key: &'static str, count: usize, edit: fn(&mut Window) -> &mut Directory, change: fn(&mut Window)) -> El {
+        let input = k
+            .input(&self.query, 13.)
+            .key(format!("search-{key}"))
+            .label(format!("Search {key}"))
+            .spellcheck(false)
+            .placeholder(format!("Search {key}"), k.soft)
+            .on_edit(move |s: &mut Window| &mut edit(s).query)
+            .on_input_change(move |s: &mut Window, _| {
+                edit(s).start = 0;
+                change(s);
+            });
+        let start = self.start;
+        let count_label = if count == 0 {
+            "No matches".into()
+        } else if count == 1 {
+            "1 match".into()
+        } else {
+            format!("{}–{} of {count}", start + 1, (start + PAGE_SIZE).min(count))
+        };
+        let mut bar = row()
+            .w_full()
+            .gap(8.)
+            .center_y()
+            .child(settings::field_box(k, 0., input).grow(1.))
+            .child(k.label(&count_label, k.soft, 13., 500.).role("status"));
+        for (dir, title, icon, target, disabled) in [
+            ("previous", "Previous", &icons::CHEVRONLEFT, start.saturating_sub(PAGE_SIZE), start == 0),
+            ("next", "Next", &icons::CHEVRONRIGHT, start + PAGE_SIZE, start + PAGE_SIZE >= count),
+        ] {
+            bar = bar.child(
+                ui::glyph(k, &format!("{key}-{dir}"), title, icon, move |s, _| {
+                    edit(s).start = target;
+                    change(s);
+                })
+                .disabled(disabled)
+                .opacity(if disabled { 0.4 } else { 1. }),
+            );
+        }
+        bar
+    }
+}
+
 fn page_header(k: Look, title: &str, extra: El) -> El {
     let title = library_text(title);
     row()
@@ -226,7 +283,7 @@ fn page_header(k: Look, title: &str, extra: El) -> El {
 }
 
 fn page_body(key: &str, header: El, body: El) -> El {
-    col().w_full().grow(1.).min_h(0.).child(header).child(ui::scroll(key).mx(-6.).px(6.).pt(10.).pb(32.).child(body))
+    col().key(format!("page-{key}")).w_full().grow(1.).min_h(0.).child(header).child(ui::scroll(key).mx(-6.).px(6.).pt(10.).pb(32.).child(body))
 }
 
 fn page(k: Look, title: &str, extra: El, body: El) -> El {
@@ -307,7 +364,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 "Uploaders" => uploaders::view(s, k, span),
                 _ => workflows::view(s, k, span),
             };
-            col().w_full().min_h(0.).grow(1.).pl(leading).child(col().w(span).grow(1.).min_h(0.).child(content))
+            col().key("page-frame").w_full().min_h(0.).grow(1.).pl(leading).child(col().w(span).grow(1.).min_h(0.).child(content))
         }
     };
     root = root.child(page.transition_motion(motion::EXIT, motion::EXIT));

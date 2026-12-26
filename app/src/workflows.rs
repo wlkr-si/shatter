@@ -7,6 +7,8 @@ use ui::{control, glyph};
 #[derive(Default)]
 pub struct Workflows {
     list: Vec<Value>,
+    directory: Directory,
+    failure: Option<(String, String)>,
     catalog: Vec<Value>,
     draft: Option<Draft>,
     confirm: Option<String>,
@@ -20,6 +22,10 @@ pub struct Workflows {
 }
 
 impl Workflows {
+    fn matches(&self) -> Vec<usize> {
+        self.directory.matches(self.list.iter().map(|v| field(v, "name")))
+    }
+
     pub fn ready(&self) -> bool {
         self.thumbnail.as_ref().is_none_or(|(_, _, image)| image.is_ready() || image.error().is_some())
     }
@@ -281,24 +287,64 @@ impl Draft {
     }
 }
 impl Window {
+    fn workflow_page(&mut self) {
+        self.workflows.confirm = None;
+        self.workflows.allow = None;
+        let w = &self.workflows;
+        let pending: Vec<_> = w
+            .matches()
+            .into_iter()
+            .skip(w.directory.start)
+            .take(PAGE_SIZE)
+            .filter(|&i| w.list[i]["workflow"].is_null() && w.list[i]["valid"] != false)
+            .map(|i| (i, field(&w.list[i], "name").to_owned()))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        self.run_quietly(
+            move || {
+                Ok(pending
+                    .into_iter()
+                    .map(|(i, name)| {
+                        let doc = ask(json!({"ask":"workflow.show","name":name}));
+                        (i, name, doc)
+                    })
+                    .collect::<Vec<_>>())
+            },
+            |s, docs| {
+                for (i, name, doc) in docs {
+                    if let Some(entry) = s.workflows.list.get_mut(i).filter(|entry| entry["name"] == name) {
+                        match doc {
+                            Ok(data) => *entry = data,
+                            Err(error) => {
+                                entry["valid"] = json!(false);
+                                entry["failure"] = json!(error);
+                            }
+                        }
+                    }
+                }
+            },
+        );
+    }
+
     pub fn workflows(&mut self) {
         self.workflows.confirm = None;
         self.workflows.allow = None;
         self.workflows.refresh_at = 0.;
         self.run(
             || {
-                let mut list = rows(&ask(json!({"ask":"workflow.list"}))?, "items");
-                for row in &mut list {
-                    if let Ok(doc) = ask(json!({"ask":"workflow.show","name":row["name"]})) {
-                        *row = doc
-                    }
-                }
+                let list = rows(&ask(json!({"ask":"workflow.list"}))?, "items");
                 Ok((list, catalog()?, recent()?))
             },
             |s, (list, commands, runs)| {
                 s.workflows.list = list;
                 s.workflows.catalog = commands;
-                s.workflows.show_runs(runs, s.cache.as_ref())
+                s.workflows.show_runs(runs, s.cache.as_ref());
+                if s.workflows.list.len() <= PAGE_SIZE || s.workflows.directory.start >= s.workflows.matches().len() {
+                    s.workflows.directory = Directory::default();
+                }
+                s.workflow_page()
             },
         )
     }
@@ -339,9 +385,18 @@ impl Window {
     fn run_workflow(&mut self, name: String) {
         self.workflows.confirm = None;
         let id = self.library.selected.as_ref().map_or("latest", |v| field(v, "id")).to_owned();
+        self.workflows.failure = None;
+        let title = name.clone();
         self.run(
-            move || ask(json!({"ask":"workflow.run","name":name,"id":id})),
-            |s, v| {
+            move || Ok(ask(json!({"ask":"workflow.run","name":name,"id":id}))),
+            move |s, result| {
+                let v = match result {
+                    Ok(v) => v,
+                    Err(why) => {
+                        s.workflows.failure = Some((title, why));
+                        return;
+                    }
+                };
                 if let Some(run) = v["run"].as_str() {
                     s.workflows.tracking = Some(run.to_owned());
                     s.refresh_workflow_runs();
@@ -405,7 +460,11 @@ impl Window {
                         let saved = field(result, if result["goal"] == "keep" { "path" } else { "saved" });
                         s.notice = if saved.is_empty() { "Workflow complete".into() } else { format!("Saved {saved}") };
                     }
-                    _ => s.fail(field(result, "error").into()),
+                    _ => {
+                        let message = field(result, "error");
+                        let name = field(&run, "name");
+                        if name.is_empty() { s.fail(message.into()) } else { s.workflows.failure = Some((name.to_owned(), message.to_owned())) }
+                    }
                 }
             },
         )
@@ -571,8 +630,8 @@ fn picker(d: &Draft, commands: &[Value], k: Look, w: f32) -> El {
                 .gap(12.)
                 .w_full()
                 .justify_start()
-                .child(k.label(&title, k.ink, 13., 500.).w(175.).min_w(175.).truncate())
-                .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate()),
+                .child(k.label(&title, k.ink, 13., 500.).w(175.).min_w(175.).truncate().help_when_truncated(title.clone()))
+                .child(k.label(purpose, k.soft, 13., 400.).min_w(0.).truncate().help_when_truncated(purpose.to_owned())),
         )
     }
     let search = search.on_submit(move |s, tx| {
@@ -687,15 +746,16 @@ fn step_form(step: &Step, k: Look, i: usize, w: f32) -> El {
                 "output_extension" => "For example, png",
                 _ => "",
             };
-            let text = input(value, k, &control_key, hint).label(title.clone()).on_edit_opt(move |s: &mut Window| {
+            let text = input(value, k, &control_key, hint).help(library_text(&value.text)).label(title.clone()).on_edit_opt(move |s: &mut Window| {
                 let item = s.workflows.draft.as_mut()?.steps.get_mut(i)?;
                 if is_condition { item.conditions.get_mut(&field) } else { item.fields.get_mut(&field) }
             });
-            body = body.child(row().center_y().gap(12.).child(k.label(&title, k.soft, 13., 400.).w(w - column(w) - 40.).truncate()).child(field_box(
-                k,
-                column(w),
-                text,
-            )));
+            body =
+                body.child(row().center_y().gap(12.).child(k.label(&title, k.soft, 13., 400.).w(w - column(w) - 40.).truncate()).child(field_box(
+                    k,
+                    column(w),
+                    text,
+                )));
         }
     }
     body
@@ -806,34 +866,49 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     }
     if let Some(text) = &w.reading {
         let done = button(k, "workflow-read-done", "Done", false, |s, _| s.workflows.reading = None);
-        let words = k.label(text, k.ink, 14., 400.).wrap();
+        let words = k.label(text, k.ink, 14., 400.).wrap_anywhere();
         list = list.child(uploaders::choice_panel(k, "workflow-read", "Text in capture", words, done));
     }
     for run in w.runs.iter().filter(|run| matches!(field(run, "state"), "running" | "queued")) {
         let stop = step_action(run, "stop");
         let title = field(run, "name");
         let label = if title.is_empty() { "Running choice".to_owned() } else { format!("Running {title}") };
-        list = list.child(row().w_full().center_y().justify_between()
-            .child(k.label(&label, k.ink, 14., 500.).truncate())
-            .child(button(k, &format!("stop-{}", field(run, "run")), "Stop", false, move |s, _| s.control_workflow(stop.clone()))));
+        list = list.child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(k.label(&library_text(&label), k.ink, 14., 500.).min_w(0.).truncate_middle().help_when_truncated(library_text(&label)))
+                .child(button(k, &format!("stop-{}", field(run, "run")), "Stop", false, move |s, _| s.control_workflow(stop.clone()))),
+        );
     }
+    let matches = w.matches();
     if w.list.is_empty() {
-        list = list.child(k.label("No workflows", k.soft, 14., 400.))
+        list = list.child(k.label(if s.pending > 0 { "Loading workflows…" } else { "No workflows" }, k.soft, 14., 400.).role("status"))
+    } else if w.list.len() > PAGE_SIZE {
+        list = list.child(w.directory.toolbar(k, "workflows", matches.len(), |s| &mut s.workflows.directory, Window::workflow_page));
     }
-    for entry in &w.list {
+    for index in matches.into_iter().skip(w.directory.start).take(PAGE_SIZE) {
+        let entry = &w.list[index];
         let title = field(entry, "name");
-        let (edit, run, allow) = (entry.clone(), title.to_owned(), title.to_owned());
+        let (run, allow) = (title.to_owned(), title.to_owned());
         let doc = &entry["workflow"];
-        let steps = rows(doc, "steps");
-        let summary = steps.iter().map(|v| name(field(v, "ask"))).collect::<Vec<_>>().join("  →  ");
+        let steps = doc["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let summary = if doc.is_object() {
+            steps.iter().map(|v| name(field(v, "ask"))).collect::<Vec<_>>().join("  →  ")
+        } else if entry["valid"] == false {
+            library_text(field(entry, "failure"))
+        } else {
+            "Loading steps…".to_owned()
+        };
         let program = steps.iter().any(|v| v["ask"] == "program");
         let allowed = entry["allowed"] == true;
-        let mut item = row().w_full().center_y().min_h(52.).gap(12.).child(
+        let mut item = row().key(format!("workflow-row-{title}")).w_full().center_y().min_h(52.).gap(12.).child(
             col()
                 .min_w(0.)
                 .grow(1.)
                 .gap(4.)
-                .child(k.label(title, k.ink, 14., 600.).truncate().min_w(0.).help(title.to_string()))
+                .child(k.label(&library_text(title), k.ink, 14., 600.).truncate_middle().min_w(0.).help_when_truncated(library_text(title)))
                 .child(k.label(&summary, k.soft, 13., 400.).truncate().min_w(0.).help(summary.clone())),
         );
         if !field(doc, "hotkey").is_empty() {
@@ -842,31 +917,59 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         if program {
             item = item.child(k.label(if allowed { "Program allowed" } else { "Needs your OK" }, k.soft, 12., 500.))
         }
-        if w.confirm.as_deref() == Some(title) {
+        if !doc.is_object() {
+            if entry["valid"] == false {
+                item = item.child(k.label("Unreadable", k.danger, 13., 500.))
+            }
+        } else if w.confirm.as_deref() == Some(title) {
             let target = s.library.selected.as_ref().map_or("latest", library::name);
             item = item.child(button(k, "cancel-run", "Cancel", false, |s, _| s.workflows.confirm = None)).child(
-                button(k, "confirm-run", &format!("Run on {target}"), true, move |s, _| s.run_workflow(run.clone())).max_w(210.).clip_rounded(6.),
+                control(k, "confirm-run", &format!("Run on {}", library_text(target)), move |s, _| s.run_workflow(run.clone()))
+                    .max_w(200.)
+                    .px(12.)
+                    .fill(k.ink)
+                    .child(
+                        k.label(&format!("Run on {}", library_text(target)), k.page, 13., 500.)
+                            .min_w(0.)
+                            .truncate_middle()
+                            .help_when_truncated(library_text(target)),
+                    ),
             );
         } else {
             item = item.child(button(k, &format!("edit-{title}"), "Edit", false, move |s, _| {
-                s.workflows.draft = Some(Draft::new(edit.clone(), &s.workflows.catalog))
+                if let Some(entry) = s.workflows.list.get(index).filter(|v| v["workflow"].is_object()) {
+                    s.workflows.draft = Some(Draft::new(entry.clone(), &s.workflows.catalog));
+                }
             }));
             if allowed {
                 item = item.child(button(k, &format!("run-{title}"), "Run…", false, move |s, _| s.workflows.confirm = Some(run.clone())))
-            } else if doc.is_object() {
-                item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, _| s.workflows.allow = Some(allow.clone())))
             } else {
-                item = item.child(k.label("Unreadable", k.danger, 13., 500.))
+                item = item.child(button(k, &format!("allow-{title}"), "Allow…", false, move |s, _| s.workflows.allow = Some(allow.clone())))
             }
         }
         list = list.child(item);
+        if let Some((_, error)) = w.failure.as_ref().filter(|(name, _)| name == title) {
+            list = list.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.)
+                    .child(k.label(&library_text(error), k.danger, 13., 500.).role("status").grow(1.).min_w(0.).wrap_anywhere())
+                    .child(button(k, "dismiss-run-error", "Dismiss", false, |s, _| s.workflows.failure = None)),
+            );
+        } else if let Some(run) = w.runs.iter().rev().find(|r| r["name"] == title)
+            && matches!(field(run, "state"), "failed" | "timeout")
+        {
+            let failure = if run["state"] == "timeout" { "timed out" } else { "failed" };
+            list = list.child(k.label(&format!("Last run {failure} at step {}", run["step"]), k.danger, 13., 500.).role("status"));
+        }
         if w.allow.as_deref() == Some(title) {
             let grant = entry.clone();
             let mut review = col().w_full().gap(8.).padding(12.).fill(k.mat).radius(6.);
             if program {
                 review = review.child(k.label("Programs can use Shatter’s screen recording permission.", k.danger, 13., 500.))
             }
-            for step in &steps {
+            for step in steps {
                 review = review.child(k.label(&step.to_string(), k.ink, 13., 400.).wrap_anywhere())
             }
             list = list.child(review.child(

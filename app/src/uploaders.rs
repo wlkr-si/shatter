@@ -8,6 +8,7 @@ use ui::glyph;
 pub struct Uploaders {
     path: TextEdit,
     profiles: Vec<String>,
+    directory: Directory,
     stores: Value,
     browser: Option<remote::Browser>,
     more: Option<String>,
@@ -74,6 +75,7 @@ impl Uploaders {
         Self {
             path: TextEdit::new(""),
             profiles: Vec::new(),
+            directory: Directory::default(),
             stores: Value::Null,
             browser: None,
             more: None,
@@ -120,6 +122,11 @@ impl Window {
             },
             |s, (profiles, recent, records)| {
                 s.uploaders.profiles = rows(&profiles, "items").into_iter().filter_map(|p| p.as_str().map(str::to_owned)).collect();
+                if s.uploaders.profiles.len() <= PAGE_SIZE
+                    || s.uploaders.directory.start >= s.uploaders.directory.matches(s.uploaders.profiles.iter().map(String::as_str)).len()
+                {
+                    s.uploaders.directory = Directory::default();
+                }
                 s.uploaders.stores = profiles["remote"].clone();
                 s.uploaders.active = field(&profiles, "active").into();
                 s.uploaders.picture = field(&profiles, "picture").into();
@@ -257,7 +264,21 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             ));
         }),
     ));
-    for id in &u.profiles {
+    let matches = u.directory.matches(u.profiles.iter().map(String::as_str));
+    if u.profiles.len() > PAGE_SIZE {
+        list = list.child(u.directory.toolbar(
+            k,
+            "uploaders",
+            matches.len(),
+            |s| &mut s.uploaders.directory,
+            |s| {
+                s.uploaders.more = None;
+                s.uploaders.test = None;
+            },
+        ));
+    }
+    for index in matches.into_iter().skip(u.directory.start).take(PAGE_SIZE) {
+        let id = &u.profiles[index];
         let name = id.clone();
 
         let active = u.active == *id;
@@ -268,11 +289,12 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         };
         list = list.child(
             row()
-                .h(36.)
+                .key(format!("uploader-row-{id}"))
+                .min_h(36.)
                 .w_full()
                 .gap(8.)
                 .center_y()
-                .child(k.label(id, k.ink, 14., 500.).min_w(0.).grow(1.).truncate())
+                .child(k.label(&library_text(id), k.ink, 14., 500.).min_w(0.).grow(1.).truncate_middle().help_when_truncated(library_text(id)))
                 .child(action)
                 .child(remote::browse(k, id, &u.stores))
                 .child(remote::more(k, id, u)),
@@ -319,7 +341,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         }
     }
     if u.profiles.is_empty() {
-        list = list.child(k.label("No uploaders", k.soft, 14., 400.).mt(16.))
+        list = list.child(k.label(if s.pending > 0 { "Loading uploaders…" } else { "No uploaders" }, k.soft, 14., 400.).role("status"))
     }
     if let Some(entry) = &s.library.selected
         && !u.destination(entry).is_empty()
@@ -341,7 +363,14 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             button(k, "share", "Share…", false, move |s, _| s.prepare_upload(target.clone(), false))
         };
         list = list.child(
-            row().mt(12.).gap(12.).w_full().center_y().justify_between().child(k.label(&title, k.ink, 14., 400.).min_w(0.).truncate()).child(actions),
+            row()
+                .mt(12.)
+                .gap(12.)
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(k.label(&library_text(&title), k.ink, 14., 400.).min_w(0.).truncate_middle().help_when_truncated(library_text(&title)))
+                .child(actions),
         );
     }
     if !u.recent.is_empty() {
@@ -359,8 +388,18 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                     .min_w(0.)
                     .grow(1.)
                     .gap(2.)
-                    .child(k.label(&entry.title, k.ink, 13., 500.).truncate().min_w(0.))
-                    .child(k.label(&entry.host, k.soft, 12., 400.).truncate().min_w(0.)),
+                    .child(
+                        k.label(&library_text(&entry.title), k.ink, 13., 500.)
+                            .truncate_middle()
+                            .min_w(0.)
+                            .help_when_truncated(library_text(&entry.title)),
+                    )
+                    .child(
+                        k.label(&library_text(&entry.host), k.soft, 12., 400.)
+                            .truncate_middle()
+                            .min_w(0.)
+                            .help_when_truncated(library_text(&entry.host)),
+                    ),
             );
             if item["deleted"] == true {
                 record = record.child(k.label("Deleted", k.soft, 13., 400.))
@@ -646,7 +685,7 @@ fn prompt_view(k: Look, u: &Uploaders) -> El {
                     .w_full()
                     .px(10.)
                     .fill(if prompt.choice == j { k.focus.alpha(0.12) } else { k.mat })
-                    .child(k.label(name, if prompt.choice == j { k.focus } else { k.ink }, 13., 500.).truncate().min_w(0.)),
+                    .child(k.label(&library_text(name), k.ink, 13., 500.).truncate().min_w(0.).help_when_truncated(library_text(name))),
                 );
             }
             line = line.child(options);

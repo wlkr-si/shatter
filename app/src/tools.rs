@@ -99,6 +99,7 @@ pub struct Tools {
     menu: bool,
     section: usize,
     revision: u64,
+    failure: String,
     refresh_at: f64,
     network: Net,
     clipboard: Clipboard,
@@ -119,6 +120,7 @@ impl Window {
     }
 
     fn tool_job<T: Send + 'static>(&mut self, work: impl FnOnce() -> Reply<T> + Send + 'static, receive: impl FnOnce(&mut Self, T) + Send + 'static) {
+        self.tools.failure.clear();
         let page = self.editor_generation();
         let revision = self.tools.revision;
         self.run_quietly(
@@ -129,7 +131,7 @@ impl Window {
                 }
                 match result {
                     Ok(value) => receive(s, value),
-                    Err(error) => s.fail(error),
+                    Err(error) => s.tools.failure = error,
                 }
             },
         );
@@ -140,7 +142,9 @@ fn select(s: &mut Window, section: usize, tx: &mut Tx) {
     if section == s.tools.section {
         return;
     }
+    tx.instant();
     s.tools.section = section;
+    s.tools.failure.clear();
     s.tools.revision += 1;
     s.tools.refresh_at = 0.;
     s.tools.clipboard.reply = Value::Null;
@@ -162,8 +166,8 @@ pub fn poll(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
     if s.page != "Tools" {
         return false;
     }
-    let network = s.tools.section == 0 && s.tools.network.reply["active"] == true;
-    let clipboard = clipboard_visible(s);
+    let network = s.tools.section == 0 && s.tools.network.reply["active"] == true && s.tools.failure.is_empty();
+    let clipboard = clipboard_visible(s) && s.tools.failure.is_empty();
     if network || clipboard {
         if now >= s.tools.refresh_at && s.pending == 0 {
             s.tools.refresh_at = now + 0.75;
@@ -277,7 +281,8 @@ fn clipboard_read(s: &mut Window) {
                 Ok(reply) => reply,
                 Err(error) => {
                     s.tools.clipboard = Clipboard::default();
-                    return s.fail(error);
+                    s.tools.failure = error;
+                    return;
                 }
             };
             if reply["unchanged"] != true {
@@ -559,7 +564,7 @@ fn selected(k: Look, id: &str, label: &str, on: bool, act: impl Fn(&mut Window, 
         .a11y_selected(on)
         .fill(if on { k.focus.alpha(0.12) } else { k.page })
         .px(8.)
-        .child(k.label(label, if on { k.focus } else { k.ink }, 13., if on { 600. } else { 400. }).a11y_hidden())
+        .child(k.label(label, k.ink, 13., if on { 600. } else { 400. }).a11y_hidden())
 }
 
 fn field_box(k: Look, id: &str, label: &str, value: &TextEdit, placeholder: &str, edit: fn(&mut Window) -> &mut TextEdit) -> El {
@@ -667,6 +672,8 @@ fn network_panel(s: &Window, k: Look, width: f32) -> El {
         if n.advanced {
             form = form.child(
                 row()
+                    .w_full()
+                    .flex_wrap()
                     .center_y()
                     .gap(8.)
                     .child(field_box(k, "network-port", "TCP port", &n.port, "Ping", |s| &mut s.tools.network.port).w(88.))
@@ -728,7 +735,13 @@ fn network_panel(s: &Window, k: Look, width: f32) -> El {
                     .center_y()
                     .gap(8.)
                     .justify_between()
-                    .child(k.label(&target_name, k.ink, 13., 500.).min_w(0.).grow(1.).truncate())
+                    .child(
+                        k.label(&library_text(&target_name), k.ink, 13., 500.)
+                            .min_w(0.)
+                            .grow(1.)
+                            .truncate_middle()
+                            .help_when_truncated(library_text(&target_name)),
+                    )
                     .child(k.label(&latency, k.soft, 12., 400.))
                     .child(k.label(&availability, k.ink, 12., 500.)),
             )
@@ -803,8 +816,14 @@ fn clipboard_panel(s: &Window, k: Look) -> El {
                     .px(9.)
                     .justify_between()
                     .fill(if on { k.focus.alpha(0.12) } else { k.mat })
-                    .child(k.label(title, if on { k.focus } else { k.ink }, 13., 500.).a11y_hidden())
-                    .child(k.label(&typ, k.soft, 11., 400.).min_w(0.).truncate().a11y_hidden()),
+                    .child(k.label(title, k.ink, 13., 500.).a11y_hidden())
+                    .child(
+                        k.label(&library_text(&typ), if on { k.ink } else { k.soft }, 11., 400.)
+                            .min_w(0.)
+                            .truncate()
+                            .help_when_truncated(library_text(&typ))
+                            .a11y_hidden(),
+                    ),
             );
         }
     }
@@ -857,7 +876,7 @@ fn clipboard_panel(s: &Window, k: Look) -> El {
 fn pattern_panel(s: &Window, k: Look, width: f32) -> El {
     let p = &s.tools.pattern;
     let motion = PATTERNS[p.at].0 == "motion";
-    let mut controls = row().gap(5.).center_y();
+    let mut controls = row().gap(5.).center_y().flex_wrap();
     if p.controls {
         controls = controls
             .child(glyph(k, "pattern-prev", "Previous pattern", &icons::CHEVRONLEFT, |s, _| pattern_step(s, -1)))
@@ -881,7 +900,7 @@ fn pattern_panel(s: &Window, k: Look, width: f32) -> El {
         .key("pattern-picture")
         .role("image")
         .label(PATTERNS[p.at].1)
-        .size(width, (width * 0.5625).min(420.))
+        .size(width - 2., (width - 2.) * 0.5625)
         .fill(k.mat)
         .clip_rounded(6.)
         .on_wheel(|s: &mut Window, wheel, _| {
@@ -898,7 +917,11 @@ fn pattern_panel(s: &Window, k: Look, width: f32) -> El {
     if p.controls {
         actions = actions.child(button(k, "pattern-show", "Show on display", false, |s, _| pattern_show(s)));
     }
-    col().w_full().gap(10.).child(row().w_full().center_y().justify_between().child(controls).child(actions)).child(picture)
+    col()
+        .w_full()
+        .gap(10.)
+        .child(row().w_full().center_y().justify_between().flex_wrap().gap(6.).child(controls).child(actions))
+        .child(col().w(width).padding(1.).fill(k.soft).radius(6.).child(picture))
 }
 
 fn path_box(k: Look, id: &str, label: &str, value: &TextEdit, placeholder: &str, edit: fn(&mut Window) -> &mut TextEdit, target: ToolPath) -> El {
@@ -999,7 +1022,7 @@ fn metadata_panel(s: &Window, k: Look) -> El {
 
 pub fn panel(s: &Window, k: Look, width: f32) -> El {
     let rail = 142. * k.scale.min(1.35);
-    let panel_width = width - rail - 30.;
+    let panel_width = width - rail - 18.;
     let mut nav = col().w(rail).gap(3.).shrink_by(0.);
     for (i, (id, label)) in SECTIONS.into_iter().enumerate() {
         nav = nav.child(selected(k, &format!("tool-{id}"), label, s.tools.section == i, move |s, tx| select(s, i, tx)).w_full().justify_start());
@@ -1012,6 +1035,31 @@ pub fn panel(s: &Window, k: Look, width: f32) -> El {
         3 => folder_panel(s, k),
         _ => metadata_panel(s, k),
     };
+    let mut heading = row().w_full().center_y().gap(8.).child(k.label(title, k.ink, 18., 600.).role("heading"));
+    let loading = match s.tools.section {
+        0 => s.tools.network.reply.is_null(),
+        1 => s.tools.clipboard.reply.is_null(),
+        2 => s.tools.pattern.pixels.is_none(),
+        _ => false,
+    };
+    if loading && s.pending > 0 {
+        heading = heading.child(k.label("Loading…", k.soft, 13., 400.).role("status").key("tool-loading"));
+    }
+    let mut panel = col().w(panel_width).gap(14.).child(heading);
+    if !s.tools.failure.is_empty() {
+        let mut error =
+            row().w_full().gap(8.).center_y().child(
+                k.label(&library_text(&s.tools.failure), k.danger, 13., 500.).role("status").key("tool-error").wrap_anywhere().min_w(0.).grow(1.),
+            );
+        if loading || s.tools.section <= 1 {
+            error = error.child(button(k, "tool-retry", "Try again", false, |s, _| match s.tools.section {
+                0 => network_read(s),
+                1 => clipboard_read(s),
+                _ => pattern_preview(s),
+            }));
+        }
+        panel = panel.child(error);
+    }
     col()
         .key("tools")
         .w_full()
@@ -1026,14 +1074,7 @@ pub fn panel(s: &Window, k: Look, width: f32) -> El {
                 tx.focus_when_shown("library-more", true);
             }),
         ))
-        .child(
-            row().w_full().grow(1.).min_h(0.).gap(18.).child(nav).child(
-                scroll("tool-content")
-                    .pr(12.)
-                    .pb(20.)
-                    .child(col().w(panel_width).gap(14.).child(k.label(title, k.ink, 18., 600.).role("heading")).child(content)),
-            ),
-        )
+        .child(row().w_full().grow(1.).min_h(0.).gap(18.).child(nav).child(scroll("tool-content").mx(-6.).px(6.).pb(20.).child(panel.child(content))))
 }
 
 pub fn library_button(s: &Window, k: Look) -> El {
@@ -1071,6 +1112,7 @@ pub fn library_menu(s: &Window, k: Look) -> Option<El> {
             .child(
                 ui::control(k, "open-tools", "Tools", |s, tx| {
                     s.go("Tools");
+                    tx.instant();
                     tx.focus_when_shown("tool-network", true);
                 })
                 .role("menuitem")

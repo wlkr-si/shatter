@@ -987,6 +987,12 @@ priv struct NetworkEvent {
 }
 
 @derive(std.Json)
+priv struct NetworkOutage {
+    from_ms: u64
+    through_ms: Option<u64>
+}
+
+@derive(std.Json)
 priv struct NetworkSeries {
     name: str
     host: str
@@ -995,6 +1001,7 @@ priv struct NetworkSeries {
     availability: Option<f64>
     latest: Option<f64>
     events: Vec<NetworkEvent>
+    outages: Vec<NetworkOutage>
 }
 
 priv fn network_view(s: NetworkSession, range: u64, changed: bool) -> str needs { World } {
@@ -1006,12 +1013,22 @@ priv fn network_view(s: NetworkSession, range: u64, changed: bool) -> str needs 
         let target = s.targets[i]
         let samples: Vec<NetworkSample> = []
         let events: Vec<NetworkEvent> = []
+        let outages: Vec<NetworkOutage> = []
+        let outage: Option<u64> = .None
         let up: u64 = 0
         let before: Option<bool> = .None
         let latest: Option<f64> = .None
         for sample in s.samples {
             if sample.target != i { continue }
             let online = sample.latency_ms.is_some()
+            if online {
+                if outage is .Some(from_ms) && sample.at_ms >= begin {
+                    outages.push(NetworkOutage { from_ms, through_ms: .Some(sample.at_ms) })
+                }
+                outage = .None
+            } else if outage.is_none() {
+                outage = .Some(sample.at_ms)
+            }
             if sample.at_ms >= begin {
                 if before != .Some(online) && (before.is_some() || !online) {
                     events.push(NetworkEvent { kind: if online { "reconnected" } else { "outage" }, at_ms: sample.at_ms })
@@ -1022,8 +1039,11 @@ priv fn network_view(s: NetworkSession, range: u64, changed: bool) -> str needs 
             }
             before = .Some(online)
         }
+        if outage is .Some(from_ms) {
+            outages.push(NetworkOutage { from_ms, through_ms: .None })
+        }
         let availability: Option<f64> = if samples.is_empty() { .None } else { .Some(up.to_f64() * 100.0 / samples.len().to_f64()) }
-        rows.push(NetworkSeries { name: target.name, host: target.host, port: target.port, samples, availability, latest, events })
+        rows.push(NetworkSeries { name: target.name, host: target.host, port: target.port, samples, availability, latest, events, outages })
     }
     "{\"active\":${s.active},\"session\":${shatter.quote(s.id)},\"started\":${shatter.quote(s.wall)},\"interval_ms\":${s.interval_ms},\"seconds\":${s.seconds},\"from_ms\":$begin,\"through_ms\":$elapsed,\"changed\":$changed,\"targets\":${std.json.encode(rows)}}"
 }

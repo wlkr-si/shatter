@@ -313,6 +313,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
 fn main() {
     rune::set_app_id("si.wlkr.shatter.window");
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    tools::take_shot_args(&mut args);
     if !rune::is_headless() {
         let path = line::home().join("run/window.sock");
         if UnixStream::connect(&path).is_ok() {

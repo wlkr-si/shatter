@@ -20,7 +20,7 @@ priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { Wor
             "--tree" if !live => { request = shatter.put(request, "tree", "true") }
             "--front" if name == "window.show" || name == "window.permission" => { request = shatter.put(request, "front", "true") }
             "--replace" if verb == "shot" => { request = shatter.put(request, "replace", "true") }
-            "--do" | "--page" | "--theme" | "--size" | "--scale" | "--out" if !live || (verb == "shot" && a == "--out") => {
+            "--do" | "--page" | "--theme" | "--size" | "--scale" | "--pasteboard" | "--out" if !live || (verb == "shot" && a == "--out") => {
                 i += 1
                 if i == args.len() { return usage("Give a value for $a.") }
                 if a == "--do" { steps.push(args[i].clone()) }
@@ -41,11 +41,11 @@ priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { Wor
             request = shatter.put(request, "out", shatter.quote(absolute(value)))
             request = shatter.put(request, "steps", std.json.encode(steps))
         }
-        "press" | "type" | "key" | "scroll" | "wait" | "click" | "double-click" | "drag" if !words.is_empty() => {
+        "press" | "type" | "key" | "scroll" | "wait" | "click" | "double-click" | "drag" | "drop" if !words.is_empty() => {
             request = shatter.put(request, "value", shatter.quote(value))
         }
         _ => return usage("Use window show, shared, permission, status, tree, press, type, key, scroll, click, double-click, drag, wait, shot or hide."),
     }
     if verb == "shot" && !value.is_empty() { return ask(request) }
-    shatter.engine.window_request(request)
+    shatter.mark_outside(name, shatter.engine.window_request(request))
 }

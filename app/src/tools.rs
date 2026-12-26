@@ -1,6 +1,7 @@
 use super::*;
 use line::{ask, field};
 use rune::{Align, Pixels, Shape, Side, SurfaceFit};
+use std::path::Path;
 use std::time::Duration;
 use ui::{control, glyph, scroll};
 
@@ -28,6 +29,7 @@ struct Net {
     interval: TextEdit,
     seconds: TextEdit,
     router: bool,
+    advanced: bool,
     range: u64,
     reply: Value,
 }
@@ -37,21 +39,44 @@ impl Default for Net {
         Self {
             host: TextEdit::new(""),
             port: TextEdit::new(""),
-            interval: TextEdit::new("1000"),
-            seconds: TextEdit::new("60"),
+            interval: TextEdit::new("1 s"),
+            seconds: TextEdit::new("1 min"),
             router: false,
+            advanced: false,
             range: 300,
             reply: Value::Null,
         }
     }
 }
 
-#[derive(Default)]
 struct Clipboard {
-    name: TextEdit,
     board: String,
     reply: Value,
     format: Value,
+    confirming: bool,
+}
+
+const SHOT_PASTEBOARD: &str = "--tool-pasteboard";
+
+pub fn take_shot_args(args: &mut Vec<String>) {
+    if let Some(i) = args.iter().position(|arg| arg == SHOT_PASTEBOARD) {
+        args.drain(i..(i + 2).min(args.len()));
+    }
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        let board = if rune::is_headless() {
+            let mut args = std::env::args().skip_while(|arg| arg != SHOT_PASTEBOARD);
+            args.next();
+            args.next()
+                .filter(|name| !name.is_empty() && !matches!(name.as_str(), "NSGeneralPboard" | "NSPasteboardNameGeneral"))
+                .unwrap_or_else(|| format!("si.wlkr.shatter.offscreen.{}", std::process::id()))
+        } else {
+            String::new()
+        };
+        Self { board, reply: Value::Null, format: Value::Null, confirming: false }
+    }
 }
 
 struct Pattern {
@@ -118,6 +143,7 @@ fn select(s: &mut Window, section: usize, tx: &mut Tx) {
     s.tools.refresh_at = 0.;
     s.tools.clipboard.reply = Value::Null;
     s.tools.clipboard.format = Value::Null;
+    s.tools.clipboard.confirming = false;
     s.tools.address.clear();
     s.notice.clear();
     s.error = false;
@@ -162,13 +188,30 @@ fn network_read(s: &mut Window) {
     );
 }
 
+fn duration_seconds(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if let Some(minutes) = text.strip_suffix("min") {
+        return minutes.trim().parse::<u64>().ok()?.checked_mul(60);
+    }
+    text.strip_suffix('s').unwrap_or(text).trim().parse().ok()
+}
+
+fn pace(interval_ms: u64) -> String {
+    if interval_ms == 60_000 {
+        "1 min".to_owned()
+    } else if interval_ms.is_multiple_of(1000) {
+        format!("{} s", interval_ms / 1000)
+    } else {
+        format!("{:.1} s", interval_ms as f64 / 1000.)
+    }
+}
+
 fn network_change(s: &mut Window, start: bool) {
     let n = &s.tools.network;
     let mut req = if start {
-        let interval = n.interval.text.trim().parse::<u64>();
-        let seconds = n.seconds.text.trim().parse::<u64>();
-        let (Ok(interval_ms), Ok(seconds)) = (interval, seconds) else {
-            return s.fail("Enter an interval in milliseconds and a limit in seconds.".to_owned());
+        let interval = duration_seconds(&n.interval.text).and_then(|seconds| seconds.checked_mul(1000));
+        let (Some(interval_ms), Some(seconds)) = (interval, duration_seconds(&n.seconds.text)) else {
+            return s.fail("Enter a time such as 5 s or 1 min.".to_owned());
         };
         let host = n.host.text.trim();
         let mut req = json!({"ask":"network.watch","router":n.router,"interval_ms":interval_ms,"seconds":seconds});
@@ -213,18 +256,10 @@ fn clipboard_read(s: &mut Window) {
             if reply["unchanged"] != true {
                 s.tools.clipboard.reply = reply;
                 s.tools.clipboard.format = Value::Null;
+                s.tools.clipboard.confirming = false;
             }
         },
     );
-}
-
-fn clipboard_board(s: &mut Window) {
-    let c = &mut s.tools.clipboard;
-    c.board = c.name.text.trim().to_owned();
-    c.reply = Value::Null;
-    c.format = Value::Null;
-    s.tools.revision += 1;
-    clipboard_read(s);
 }
 
 fn clipboard_format(s: &mut Window, item: u64, typ: &str) {
@@ -243,6 +278,10 @@ fn clipboard_format(s: &mut Window, item: u64, typ: &str) {
 }
 
 fn clipboard_clear(s: &mut Window) {
+    if !s.tools.clipboard.confirming {
+        return;
+    }
+    s.tools.clipboard.confirming = false;
     let req = clipboard_request(&s.tools.clipboard, "clipboard.clear");
     s.tool_job(move || ask(req), |s, _| clipboard_read(s));
 }
@@ -324,6 +363,10 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if e.key == Key::Escape && s.tools.clipboard.confirming {
+        s.tools.clipboard.confirming = false;
+        return true;
+    }
     if e.key == Key::Escape && !s.tools.address.is_empty() {
         s.tools.address.clear();
         return true;
@@ -331,9 +374,107 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+fn report_suggestion(folder: &str) -> String {
+    let folder = Path::new(folder);
+    if !folder.is_absolute() {
+        return String::new();
+    }
+    let name = folder.file_name().map_or("folder".into(), |name| name.to_string_lossy());
+    folder.parent().unwrap_or(folder).join(format!("{name}-report.html")).to_string_lossy().into_owned()
+}
+
+#[derive(Clone, Copy)]
+enum ToolPath {
+    Folder,
+    Css,
+    Report,
+    Picture,
+}
+
+impl ToolPath {
+    fn field(self, t: &mut Tools) -> &mut TextEdit {
+        match self {
+            Self::Folder => &mut t.folder,
+            Self::Css => &mut t.css,
+            Self::Report => &mut t.report_out,
+            Self::Picture => &mut t.metadata_path,
+        }
+    }
+
+    fn assign(self, s: &mut Window, path: &Path) {
+        if s.page != "Tools" || s.tools.section != if matches!(self, Self::Picture) { 4 } else { 3 } {
+            return;
+        }
+        *self.field(&mut s.tools) = TextEdit::new(path.to_string_lossy());
+        if matches!(self, Self::Picture) {
+            metadata_read(s);
+        }
+    }
+
+    fn choose(self, s: &mut Window, tx: &mut Tx) {
+        if rune::is_headless() {
+            return;
+        }
+        let done = move |s: &mut Window, result: rune::FileDialogResult, _: &mut Tx| {
+            if let Ok(Some(path)) = result {
+                self.assign(s, &path);
+            }
+        };
+        let options = rune::FileDialogOptions::new();
+        match self {
+            Self::Folder => tx.open_folder(options, done),
+            Self::Css => tx.open_file(options.filter("Stylesheet", &["css"]), done),
+            Self::Picture => tx.open_file(options.filter("Picture", &["jpg", "jpeg", "png", "tif", "tiff", "webp", "heic", "gif", "avif"]), done),
+            Self::Report => {
+                let proposed = report_suggestion(s.tools.folder.text.trim());
+                let path = Path::new(if s.tools.report_out.text.trim().is_empty() { &proposed } else { &s.tools.report_out.text });
+                tx.save_file(
+                    rune::FileDialogOptions {
+                        directory: path.parent().filter(|p| p.is_absolute()).map(Path::to_path_buf),
+                        file_name: path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                        ..options.filter("HTML report", &["html"])
+                    },
+                    done,
+                );
+            }
+        }
+    }
+
+    fn drop(self, s: &mut Window, path: &Path) {
+        let accepted = match self {
+            Self::Folder => path.is_dir(),
+            Self::Css => path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("css")) && path.is_file(),
+            Self::Picture => path.is_file(),
+            Self::Report => false,
+        };
+        if accepted {
+            self.assign(s, path);
+        } else {
+            s.fail(
+                match self {
+                    Self::Folder => "Drop a folder.",
+                    Self::Css => "Drop a CSS file.",
+                    Self::Picture => "Drop a picture.",
+                    Self::Report => "Choose an HTML path for the report.",
+                }
+                .to_owned(),
+            );
+        }
+    }
+}
+
+fn report_reveal(s: &mut Window) {
+    if rune::is_headless() {
+        return;
+    }
+    let path = field(&s.tools.report, "out").to_owned();
+    s.tool_job(move || ask(json!({"ask":"reveal","path":path,"front":true})), |_, _| {});
+}
+
 fn report_save(s: &mut Window) {
     let directory = s.tools.folder.text.trim().to_owned();
-    let destination = s.tools.report_out.text.trim().to_owned();
+    let destination = s.tools.report_out.text.trim();
+    let destination = if destination.is_empty() { report_suggestion(&directory) } else { destination.to_owned() };
     let css = s.tools.css.text.trim().to_owned();
     s.notice.clear();
     s.tools.report = Value::Null;
@@ -401,10 +542,16 @@ fn graph(k: Look, width: f32, s: &Value, start: f64, end: f64) -> El {
         plot = plot.stroke([[0., y], [width, y]], 1., k.line);
     }
     let span = (end - start).max(1.);
+    let at_x = |ms: f64| ((ms - start) / span * f64::from(width)).clamp(0., f64::from(width)) as f32;
+    for outage in line::rows(s, "outages") {
+        let left = at_x(outage["from_ms"].as_f64().unwrap_or(start));
+        let right = at_x(outage["through_ms"].as_f64().unwrap_or(end));
+        plot = plot.rect([left, 0., (right - left).max(1.).min(width - left), h], k.danger.alpha(0.16));
+    }
     let mut prev = None;
     for sample in &samples {
         let ms = sample["at_ms"].as_f64().unwrap_or(start);
-        let x = (((ms - start) / span) as f32 * width).clamp(2., width - 2.);
+        let x = at_x(ms).clamp(2., width - 2.);
         if let Some(latency) = sample["latency_ms"].as_f64() {
             let y = ((1. - latency / top) as f32 * h).clamp(2., h - 2.);
             if let Some(point) = prev {
@@ -413,7 +560,6 @@ fn graph(k: Look, width: f32, s: &Value, start: f64, end: f64) -> El {
             plot = plot.rect([x - 2., y - 2., 4., 4.], k.focus);
             prev = Some([x, y]);
         } else {
-            plot = plot.stroke([[x, h - 10.], [x, h]], 2., k.danger);
             prev = None;
         }
     }
@@ -456,30 +602,42 @@ fn network_panel(s: &Window, k: Look, width: f32) -> El {
     let active = n.reply["active"] == true;
     let mut form = col().w_full().gap(10.);
     if !active {
+        let more = control(k, "network-more", "More", |s, _| s.tools.network.advanced = !s.tools.network.advanced)
+            .expanded(n.advanced)
+            .gap(5.)
+            .px(5.)
+            .justify_start()
+            .child(rune::icon(if n.advanced { &icons::CHEVRONUP } else { &icons::CHEVRONDOWN }, 12.).color(k.soft))
+            .child(k.label("More", k.soft, 13., 500.).a11y_hidden());
         form = form
             .child(
                 row()
                     .gap(8.)
                     .child(field_box(k, "network-host", "Host", &n.host, "Default router", |s| &mut s.tools.network.host).grow(1.))
-                    .child(field_box(k, "network-port", "TCP port", &n.port, "ICMP", |s| &mut s.tools.network.port).w(88.)),
-            )
-            .child(
-                row()
-                    .gap(8.)
-                    .center_y()
-                    .child(field_box(k, "network-interval", "Interval (ms)", &n.interval, "1000", |s| &mut s.tools.network.interval).w(92.))
-                    .child(field_box(k, "network-seconds", "Limit (s)", &n.seconds, "60", |s| &mut s.tools.network.seconds).w(78.))
-                    .child(router_toggle(k, n))
-                    .child(rune::el().grow(1.))
                     .child(button(k, "network-start", "Start", true, |s, _| network_change(s, true)).self_end().disabled(s.pending > 0)),
+            )
+            .child(more);
+        if n.advanced {
+            form = form.child(
+                row()
+                    .center_y()
+                    .gap(8.)
+                    .child(field_box(k, "network-port", "TCP port", &n.port, "Ping", |s| &mut s.tools.network.port).w(88.))
+                    .child(field_box(k, "network-interval", "Every", &n.interval, "1 s", |s| &mut s.tools.network.interval).w(88.))
+                    .child(field_box(k, "network-seconds", "Stop after", &n.seconds, "1 min", |s| &mut s.tools.network.seconds).w(88.))
+                    .child(router_toggle(k, n)),
             );
+        }
     } else {
         form = form.child(
             row()
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(k.label(&format!("Running   ·   {} ms interval", n.reply["interval_ms"]), k.focus, 13., 500.).role("status"))
+                .child(
+                    k.label(&format!("Running  ·  Every {}", pace(n.reply["interval_ms"].as_u64().unwrap_or(1000))), k.focus, 13., 500.)
+                        .role("status"),
+                )
                 .child(button(k, "network-stop", "Stop", false, |s, _| network_change(s, false)).disabled(s.pending > 0)),
         );
     }
@@ -488,23 +646,30 @@ fn network_panel(s: &Window, k: Look, width: f32) -> El {
     if targets.is_empty() {
         return body;
     }
-    let mut ranges = row().gap(4.).center_y();
-    for (value, label) in [(10, "10 s"), (30, "30 s"), (60, "60 s"), (300, "All")] {
-        ranges = ranges.child(selected(k, &format!("network-range-{value}"), label, n.range == value, move |s, _| {
-            s.tools.network.range = value;
-            network_read(s);
-        }));
-    }
     let begin = n.reply["from_ms"].as_f64().unwrap_or_default();
     let end = n.reply["through_ms"].as_f64().unwrap_or_default();
-    body = body.child(row().center_y().justify_between().child(k.label("Latency", k.ink, 15., 600.).role("heading")).child(ranges));
+    let mut header = row().center_y().justify_between().child(k.label("Latency", k.ink, 15., 600.).role("heading"));
+    if end > 10_000. {
+        let mut ranges = row().gap(4.).center_y();
+        for (value, label) in [(10, "10 s"), (30, "30 s"), (60, "1 min"), (300, "All")] {
+            if value != 300 && end <= value as f64 * 1000. {
+                continue;
+            }
+            ranges = ranges.child(selected(k, &format!("network-range-{value}"), label, n.range == value, move |s, _| {
+                s.tools.network.range = value;
+                network_read(s);
+            }));
+        }
+        header = header.child(ranges);
+    }
+    body = body.child(header);
     for target in targets {
         let host = field(&target, "host");
         let port = target["port"].as_u64().unwrap_or(0);
         let address = if port == 0 { host.to_owned() } else { format!("{host}:{port}") };
         let target_name = format!("{}  ·  {address}", field(&target, "name"));
         let availability = target["availability"].as_f64().map_or("—".to_owned(), |pct| format!("{pct:.1}% available"));
-        let latency = target["latest"].as_f64().map_or("—".to_owned(), |ms| format!("{ms:.2} ms"));
+        let latency = target["latest"].as_f64().map_or("—".to_owned(), |ms| if ms < 1. { "<1 ms".to_owned() } else { format!("{ms:.0} ms") });
         let mut card = col()
             .w_full()
             .gap(7.)
@@ -521,50 +686,90 @@ fn network_panel(s: &Window, k: Look, width: f32) -> El {
                     .child(k.label(&availability, k.ink, 12., 500.)),
             )
             .child(graph(k, (width - 62.).max(40.), &target, begin, end));
-        for event in line::rows(&target, "events").into_iter().rev() {
-            let outage = field(&event, "kind") == "outage";
-            let time = event["at_ms"].as_f64().unwrap_or_default() / 1000.;
-            card = card.child(
-                row()
-                    .center_y()
-                    .justify_between()
-                    .child(k.label(if outage { "Outage" } else { "Reconnected" }, if outage { k.danger } else { k.focus }, 12., 500.))
-                    .child(k.label(&format!("{time:.1} s"), k.soft, 12., 400.)),
-            );
+        for outage in line::rows(&target, "outages").into_iter().rev() {
+            let began = outage["from_ms"].as_f64().unwrap_or(begin) / 1000.;
+            let ended = outage["through_ms"].as_f64().unwrap_or(end) / 1000.;
+            card = card.child(row().center_y().justify_between().child(k.label("Outage", k.danger, 12., 500.)).child(k.label(
+                &format!("{began:.1} to {ended:.1} s"),
+                k.soft,
+                12.,
+                400.,
+            )));
         }
         body = body.child(card);
     }
     body
 }
 
+fn format_title(typ: &str) -> &'static str {
+    match typ {
+        "public.plain-text"
+        | "public.text"
+        | "public.utf8-plain-text"
+        | "public.utf16-plain-text"
+        | "public.utf16-external-plain-text"
+        | "NSStringPboardType" => "Text",
+        "public.rtf" | "com.apple.flat-rtfd" | "com.apple.rtfd" | "NSRTFPboardType" => "Rich text",
+        "public.html" | "Apple HTML pasteboard type" => "HTML",
+        "public.png"
+        | "public.jpeg"
+        | "public.tiff"
+        | "public.heic"
+        | "public.image"
+        | "org.webmproject.webp"
+        | "com.compuserve.gif"
+        | "com.microsoft.bmp" => "Picture",
+        "public.file-url" | "NSFilenamesPboardType" => "File",
+        "public.url" => "Link",
+        _ => "Data",
+    }
+}
+
 fn clipboard_panel(s: &Window, k: Look) -> El {
     let c = &s.tools.clipboard;
     let items = line::rows(&c.reply, "items");
-    let mut pane = col().w_full().gap(10.).child(
-        row()
-            .gap(8.)
-            .center_y()
-            .child(field_box(k, "clipboard-board", "Pasteboard", &c.name, "General", |s| &mut s.tools.clipboard.name).grow(1.))
-            .child(button(k, "clipboard-use-board", "View", false, |s, _| clipboard_board(s)).self_end())
-            .child(button(k, "clipboard-clear", "Clear", false, |s, _| clipboard_clear(s)).self_end().disabled(items.is_empty() || s.pending > 0)),
-    );
+    let mut pane = col().w_full().gap(10.);
     if items.is_empty() && !c.reply.is_null() {
         pane = pane.child(k.label("Clipboard is empty", k.soft, 14., 400.).role("status"));
     }
-    for v in items {
+    for v in &items {
         let i = v["item"].as_u64().unwrap_or_default();
-        let types = line::rows(&v, "types");
+        if items.len() > 1 {
+            pane = pane.child(k.label(&format!("Item {}", i + 1), k.soft, 12., 500.));
+        }
+        let types = line::rows(v, "types");
         for (j, typ) in types.iter().filter_map(Value::as_str).enumerate() {
             let on = c.format["item"] == i && c.format["type"] == typ;
+            let title = format_title(typ);
             let typ = typ.to_owned();
-            let title = format!("{}  ·  {}", i + 1, typ);
+            let selected = typ.clone();
             pane = pane.child(
-                selected(k, &format!("clipboard-format-{i}-{j}"), &title, on, move |s, _| clipboard_format(s, i, &typ))
+                control(k, &format!("clipboard-format-{i}-{j}"), &format!("{title}, {typ}"), move |s, _| clipboard_format(s, i, &selected))
+                    .a11y_selected(on)
                     .w_full()
-                    .justify_start()
-                    .border(1., k.line),
+                    .px(9.)
+                    .justify_between()
+                    .fill(if on { k.focus.alpha(0.12) } else { k.mat })
+                    .child(k.label(title, if on { k.focus } else { k.ink }, 13., 500.).a11y_hidden())
+                    .child(k.label(&typ, k.soft, 11., 400.).min_w(0.).truncate().a11y_hidden()),
             );
         }
+    }
+    if c.confirming {
+        pane = pane.child(
+            row()
+                .w_full()
+                .gap(6.)
+                .center_y()
+                .child(k.label("Clear all formats?", k.ink, 13., 500.).grow(1.))
+                .child(button(k, "clipboard-clear-cancel", "Cancel", false, |s, _| s.tools.clipboard.confirming = false))
+                .child(button(k, "clipboard-clear-confirm", "Clear", true, |s, _| clipboard_clear(s)).disabled(s.pending > 0)),
+        );
+    } else if !items.is_empty() {
+        pane = pane.child(row().justify_end().child(button(k, "clipboard-clear", "Clear clipboard", false, |s, tx| {
+            s.tools.clipboard.confirming = true;
+            tx.focus_when_shown("clipboard-clear-cancel", true);
+        })));
     }
     if c.reply["truncated"] == true {
         pane = pane.child(k.label("Some formats are omitted", k.soft, 12., 400.).role("status"));
@@ -636,32 +841,51 @@ fn pattern_panel(s: &Window, k: Look, width: f32) -> El {
     if let Some(pixels) = &p.pixels {
         picture = picture.pixels_fit(pixels, SurfaceFit::Fit);
     }
-    let mut pane = col().w_full().gap(10.).child(row().w_full().center_y().justify_between().child(controls).child(hide)).child(picture);
+    let mut actions = row().gap(6.).center_y().child(hide);
     if p.controls {
-        pane = pane.child(row().justify_end().child(button(k, "pattern-show", "Show on display", false, |s, _| pattern_show(s))));
+        actions = actions.child(button(k, "pattern-show", "Show on display", false, |s, _| pattern_show(s)));
     }
-    pane
+    col().w_full().gap(10.).child(row().w_full().center_y().justify_between().child(controls).child(actions)).child(picture)
+}
+
+fn path_box(k: Look, id: &str, label: &str, value: &TextEdit, placeholder: &str, edit: fn(&mut Window) -> &mut TextEdit, target: ToolPath) -> El {
+    let mut field = row()
+        .w_full()
+        .gap(8.)
+        .key(format!("{id}-drop"))
+        .child(field_box(k, id, label, value, placeholder, edit).grow(1.))
+        .child(button(k, &format!("{id}-choose"), "Choose…", false, move |s, tx| target.choose(s, tx)).self_end());
+    if !matches!(target, ToolPath::Report) {
+        field = field.on_drop_files(move |s: &mut Window, paths, _| {
+            if paths.len() == 1 {
+                target.drop(s, &paths[0]);
+            }
+        });
+    }
+    field
 }
 
 fn folder_panel(s: &Window, k: Look) -> El {
     let t = &s.tools;
-    let can = !t.folder.text.trim().is_empty() && !t.report_out.text.trim().is_empty() && s.pending == 0;
+    let suggested = report_suggestion(t.folder.text.trim());
+    let placeholder = Path::new(&suggested).file_name().map_or("HTML report".into(), |name| name.to_string_lossy());
+    let can = !t.folder.text.trim().is_empty() && (!suggested.is_empty() || !t.report_out.text.trim().is_empty()) && s.pending == 0;
     let mut body = col()
         .w_full()
         .gap(10.)
-        .child(field_box(k, "report-folder", "Folder", &t.folder, "/path/to/folder", |s| &mut s.tools.folder))
-        .child(field_box(k, "report-style", "Stylesheet", &t.css, "Optional CSS file", |s| &mut s.tools.css))
-        .child(field_box(k, "report-output", "Save as", &t.report_out, "/path/to/report.html", |s| &mut s.tools.report_out))
+        .child(path_box(k, "report-folder", "Folder", &t.folder, "Folder path", |s| &mut s.tools.folder, ToolPath::Folder))
+        .child(path_box(k, "report-style", "Stylesheet", &t.css, "Optional CSS file", |s| &mut s.tools.css, ToolPath::Css))
+        .child(path_box(k, "report-output", "Save as", &t.report_out, &placeholder, |s| &mut s.tools.report_out, ToolPath::Report))
         .child(row().justify_end().child(button(k, "report-save", "Save report", true, |s, _| report_save(s)).disabled(!can)));
     if !t.report.is_null() {
         let count = t.report["count"].as_u64().unwrap_or_default();
         body = body.child(
-            col()
+            row()
                 .w_full()
-                .gap(4.)
-                .role("status")
-                .child(k.label(&format!("Saved  ·  {count} {}", if count == 1 { "entry" } else { "entries" }), k.focus, 13., 500.))
-                .child(k.label(field(&t.report, "out"), k.soft, 12., 400.).wrap()),
+                .center_y()
+                .justify_between()
+                .child(k.label(&format!("Saved  ·  {count} {}", if count == 1 { "entry" } else { "entries" }), k.focus, 13., 500.).role("status"))
+                .child(button(k, "report-reveal", "Reveal", false, |s, _| report_reveal(s))),
         );
     }
     body
@@ -673,7 +897,9 @@ fn metadata_panel(s: &Window, k: Look) -> El {
         row()
             .gap(8.)
             .center_y()
-            .child(field_box(k, "metadata-file", "Picture", &t.metadata_path, "/path/to/picture", |s| &mut s.tools.metadata_path).grow(1.))
+            .child(
+                path_box(k, "metadata-file", "Picture", &t.metadata_path, "Picture path", |s| &mut s.tools.metadata_path, ToolPath::Picture).grow(1.),
+            )
             .child(
                 button(k, "metadata-read", "Read links", true, |s, _| metadata_read(s))
                     .self_end()
@@ -733,14 +959,32 @@ pub fn panel(s: &Window, k: Look, width: f32) -> El {
         3 => folder_panel(s, k),
         _ => metadata_panel(s, k),
     };
-    col().key("tools").w_full().grow(1.).min_h(0.).pt(12.).px(24.).gap(14.).child(k.label("Tools", k.ink, 21., 600.).role("heading")).child(
-        row().w_full().grow(1.).min_h(0.).gap(18.).child(nav).child(
-            scroll("tool-content")
-                .pr(12.)
-                .pb(20.)
-                .child(col().w(panel_width).gap(14.).child(k.label(title, k.ink, 18., 600.).role("heading")).child(content)),
-        ),
-    )
+    col()
+        .key("tools")
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .pt(12.)
+        .px(24.)
+        .gap(14.)
+        .child(
+            row()
+                .center_y()
+                .gap(6.)
+                .child(glyph(k, "tools-back", "Back to Library", &icons::CHEVRONLEFT, |s, tx| {
+                    s.go("Library");
+                    tx.focus_when_shown("library-more", true);
+                }))
+                .child(k.label("Tools", k.ink, 21., 600.).role("heading")),
+        )
+        .child(
+            row().w_full().grow(1.).min_h(0.).gap(18.).child(nav).child(
+                scroll("tool-content")
+                    .pr(12.)
+                    .pb(20.)
+                    .child(col().w(panel_width).gap(14.).child(k.label(title, k.ink, 18., 600.).role("heading")).child(content)),
+            ),
+        )
 }
 
 pub fn library_button(s: &Window, k: Look) -> El {

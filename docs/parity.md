@@ -722,7 +722,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Clipboard formats | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read text | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
 | Read image | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
-| Clipboard auto-refresh | Ran | `shot --page tools` opened Clipboard on a named pasteboard. A CLI write replaced text with a PNG. The open viewer picked up the new formats and dropped the old preview. |
+| Clipboard auto-refresh | Ran | `shot --page tools --pasteboard NAME` opened Clipboard on a named pasteboard. A CLI write replaced text with a PNG. The open viewer picked up the new formats and dropped the old preview. |
 | Format-by-format viewer | Ran | `clipboard view --pasteboard NAME --item 0 --type public.utf8-plain-text` read the selected format on a named board. |
 | Clear all clipboard formats | Ran | `clipboard clear --pasteboard NAME --dry-run` preserved the named board. Clearing it emptied the items and formats and advanced the change number. |
 | DIB and DIBV5 | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
@@ -761,7 +761,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Per-target ping | Ran | `network watch --host 127.0.0.1 --seconds 2` returned two ICMP round trips and stopped at the limit. |
 | Poll interval | Ran | `network watch --host 127.0.0.1 --port PORT --interval-ms 1000` sampled the loopback host once per second. |
 | Time range | Ran | `network status --range 2` returned the last two seconds and recalculated availability. |
-| Latency chart | Ran | `shot --page tools --do 'press network-range-10'` drew seven loopback samples, a gap at two failed probes and listed the outage and reconnection times. |
+| Latency chart | Ran | `shot --page tools` drew seven loopback samples and shaded the interval from the first failed probe until reconnection. A short watch hid longer range choices. |
 | Availability | Ran | `network status` reported 71.4% across seven TCP samples with the loopback port closed for two attempts. |
 | Outage log | Ran | `network status` reported an outage when the loopback port closed at 3.006 seconds. |
 | Reconnection events | Ran | `network status` reported a reconnection at 5.008 seconds after the loopback port reopened. |

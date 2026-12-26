@@ -7,6 +7,7 @@ priv fn outside_ask(name: str) -> bool {
         "sprite.make" | "sprite.split" | "file.archive" => true,
         "look" | "wait" | "since" | "image.compare" | "image.view" | "text.read" | "text.view" | "text.correct" | "text.link" | "codes.read" | "prepare" | "capture" | "import" => true,
         "windows" | "window.inspect" | "clipboard.read" | "clipboard.view" | "file.metadata" | "file.metadata.links" | "stickers.list" | "effects.batch" | "effects.preset.unpack" | "index" | "workflow.run" | "workflow.runs" | "workflow.goal" | "workflow.choose" => true,
+        "shot" | "window.tree" => true,
         "record.inputs" | "video.edit" | "video.render" | "history" | "history.list" | "history.stats" | "history.search" | "history.show" | "trash" => true,
         "remote.list" | "remote.download" | "remote.preview" | "remote.mkdir" | "remote.rename" => true,
         "share" | "uploader.test" | "uploader.show" | "share.history" | "share.browse" | "share.fetch" | "share.folder" | "share.link" => true,

@@ -268,7 +268,7 @@ priv fn chord(text: str) -> str fails { WindowError } {
 }
 
 priv fn leave_to_person(door: str, step: Step) needs { World } fails { WindowError } {
-    let held: Vec<str> = ["confirm-allow", "after-open", "words-open-link", "reveal-sxcu", "save-storage", "save-sxcu", "import-uploader", "metadata-open-confirm"]
+    let held: Vec<str> = ["confirm-allow", "after-open", "words-open-link", "reveal-sxcu", "save-storage", "save-sxcu", "import-uploader", "metadata-open-confirm", "clipboard-clear-confirm", "report-reveal"]
     held.append_move(["workflow-next", "workflow-skip", "workflow-stop", "goal-send", "goal-markup", "goal-keep", "goal-read", "goal-pin"])
     let s = screen(door)?
     for part in s.parts {
@@ -325,6 +325,13 @@ priv fn Step.read(line: str) -> Step fails { WindowError } {
     if rest.is_empty() { fail WindowError { why: "Give a window action and its value.", code: "usage" } }
     match words[0..cut] {
         "click" | "double-click" | "drag" => pointer_step(words[0..cut], rest)?,
+        "drop" => {
+            let split = rest.find(" ") ?? rest.len()
+            let key = rest[0..split].clone()
+            let path = rest[split..rest.len()].trim()
+            if !path.starts_with("/") || path.contains("\0") { fail WindowError { code: "usage", why: "Use drop TARGET /absolute/path." } }
+            .Pointer { event: "{\"drop_files\":{\"key\":${shatter.quote(key)},\"paths\":[${shatter.quote(path)}]}}" }
+        }
         "show" => .Show { page: page_named(rest)? },
         "press" => .Press { target: rest },
         "type" => .Type { text: rest },
@@ -334,7 +341,7 @@ priv fn Step.read(line: str) -> Step fails { WindowError } {
         }
         "scroll" => .Scroll { by: std.num.parse_f64(rest) ?? { fail WindowError { code: "usage", why: "Scroll by a number of points." } } },
         "wait" => .Wait { text: rest },
-        other => fail WindowError { why: "A step starts with show, press, click, double-click, drag, type, key, scroll or wait, not '$other'.", code: "usage" },
+        other => fail WindowError { why: "A step starts with show, press, click, double-click, drag, drop, type, key, scroll or wait, not '$other'.", code: "usage" },
     }
 }
 
@@ -519,6 +526,7 @@ priv struct Shoot {
     theme: str
     size: str
     scale: str
+    pasteboard: str
     steps: Vec<str>
     tree: bool
     replace: bool
@@ -541,6 +549,7 @@ priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World
     let door = "$root/run/s$stamp"
     let args: Vec<str> = ["--inspect-socket", door.clone(), "--realtime", "--size", shot.size.clone(), "--scale", shot.scale.clone()]
     if !shot.theme.is_empty() { args.append_move(["--theme", shot.theme.clone()]) }
+    if !shot.pasteboard.is_empty() { args.append_move(["--tool-pasteboard", shot.pasteboard.clone()]) }
     scope {
         let work = fork { try launch_window(app_program(app), args.clone()) }
         let done = try pose(door, shot, steps)
@@ -652,7 +661,13 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
                 return shatter.refuse("usage", "Give a size like 1120x760 (minimum 720x500) and a scale from 0.5 to 4, up to 32 megapixels.")
             }
             let steps = std.json.decode<Vec<str>>(std.json.encode(shatter.field(request, "steps"))) ?? []
-            let shot = Shoot { path, page, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace, agent: shatter.flag(request, "agent") }
+            let pasteboard = shatter.text(request, "pasteboard")
+            if !shatter.field(request, "pasteboard").is_null() &&
+               (pasteboard.trim().is_empty() || pasteboard.len() > 255 || shatter.visible(pasteboard) != pasteboard || pasteboard.contains("\0") ||
+                pasteboard == "NSGeneralPboard" || pasteboard == "NSPasteboardNameGeneral") {
+                return shatter.refuse("usage", "Choose a private named pasteboard for an offscreen picture.")
+            }
+            let shot = Shoot { path, page, pasteboard, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace, agent: shatter.flag(request, "agent") }
             let actions = actions(shot)?
             if dry { return unchanged }
             let (pic, outline) = offscreen(shot, actions)?

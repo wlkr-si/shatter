@@ -79,6 +79,14 @@ pub fn main() -> u8 {
         if input.is_empty() || (args.len() == 1 && args[0] == "serve") {
             return try { serve()? } catch { std.sys.IoError { kind, .. } => print_reply(shatter.refuse("failed", "Cannot start Shatter: ${std.text.show(kind)}."), json) }
         }
+        if !args.is_empty() && (args[0] == "window" || args[0] == "shot") {
+            let reply = window_command(args, dry, json)
+            if !json && !shatter.text(reply, "outline").is_empty() {
+                std.sys.Stdio.write_out(shatter.text(reply, "outline")) ?? ()
+                return 0
+            }
+            return print_reply(reply, json)
+        }
         print_reply(command(args, dry), json)
     }
 }

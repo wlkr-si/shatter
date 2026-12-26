@@ -18,6 +18,7 @@ pub fn answer(request: str) -> str needs { World } {
         _ if name.starts_with("overlay.") => overlay(name, request),
         "share" => uploader_request(request),
         _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request),
+        _ if name == "shot" || name.starts_with("window.") => window_request(request),
         "describe" => shatter.describe(),
         "import" => ingest(shatter.text(request, "path"), request),
         "history" | "history.list" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),

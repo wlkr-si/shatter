@@ -1,0 +1,44 @@
+namespace shatter.cli
+
+priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { World } {
+    let live = args[0] == "window"
+    let verb = if live { args.get(1) ?? "status" } else { "shot" }
+    let name = if live { "window.$verb" } else { "shot" }
+    let request = "{\"ask\":${shatter.quote(name)},\"dry\":$dry}"
+    let words: Vec<str> = []
+    let steps: Vec<str> = []
+    let i = if live { 2u64 } else { 1u64 }
+    while i < args.len() {
+        let a = args[i].clone()
+        match a {
+            "--tree" if !live => { request = shatter.put(request, "tree", "true") }
+            "--front" if name == "window.show" => { request = shatter.put(request, "front", "true") }
+            "--replace" if verb == "shot" => { request = shatter.put(request, "replace", "true") }
+            "--do" | "--page" | "--theme" | "--size" | "--scale" | "--out" if !live || (verb == "shot" && a == "--out") => {
+                i += 1
+                if i == args.len() { return usage("Give a value for $a.") }
+                if a == "--do" { steps.push(args[i].clone()) }
+                else if a == "--out" { words.push(args[i].clone()) }
+                else { request = shatter.put(request, a[2..a.len()], shatter.quote(args[i])) }
+            }
+            _ if a.starts_with("--") => return usage("Unknown window option $a."),
+            _ => words.push(a),
+        }
+        i += 1
+    }
+    let value = std.text.join(words, " ")
+    match verb {
+        "show" if words.len() <= 1 => { request = shatter.put(request, "page", shatter.quote(value)) }
+        "tree" if words.is_empty() => { request = shatter.put(request, "tree", std.json.encode(json)) }
+        "status" | "close" | "hide" if words.is_empty() => {}
+        "shot" if words.len() <= 1 => {
+            request = shatter.put(request, "out", shatter.quote(absolute(value)))
+            request = shatter.put(request, "steps", std.json.encode(steps))
+        }
+        "press" | "type" | "key" | "scroll" | "wait" | "click" | "double-click" | "drag" if !words.is_empty() => {
+            request = shatter.put(request, "value", shatter.quote(value))
+        }
+        _ => return usage("Use window show, status, tree, press, type, key, scroll, click, double-click, drag, wait, shot or hide."),
+    }
+    shatter.engine.window_request(request)
+}

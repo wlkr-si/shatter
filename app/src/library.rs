@@ -20,10 +20,10 @@ impl Window {
     pub fn search(&mut self) {
         let query = self.library.query.text.clone();
         let limit = self.library.limit;
-        let request = if query.is_empty() {
-            json!({"ask":"history.list","limit":limit+1})
+        let request = if query.trim().is_empty() {
+            json!({"ask":"history.list","limit":(limit+1).min(1000)})
         } else {
-            json!({"ask":"history.search","query":query,"limit":limit+1})
+            json!({"ask":"history.search","query":query,"limit":(limit+1).min(1000)})
         };
         self.run(
             move || ask(request),
@@ -67,6 +67,7 @@ fn name(v: &Value) -> &str {
 fn details(k: Look, v: &Value) -> El {
     let mut pane = scroll("details")
         .w(212.)
+        .min_w(212.)
         .grow(0.)
         .gap(16.)
         .px(16.)
@@ -83,7 +84,7 @@ fn details(k: Look, v: &Value) -> El {
         ("Size", format!("{} × {}", v["w"], v["h"])),
         ("App", field(v, "app").to_owned()),
         ("Window", field(v, "title").to_owned()),
-        ("Captured", field(v, "at").to_owned()),
+        ("Captured", field(v, "at").split('.').next().unwrap_or_default().replace('T', " ")),
         ("Source", field(v, "source").to_owned()),
         ("Saved", field(v, "saved").to_owned()),
         ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
@@ -186,7 +187,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     let free = width - 48. - if lib.selected.is_some() { 212. } else { 0. };
     let cols = ((free + 14.) / 228.).floor().max(1.) as usize;
     let w = ((free + 14.) / cols as f32 - 14.).floor();
-    let mut list = scroll("captures").px(24.).pt(12.).pb(24.).gap(14.);
+    let mut list = scroll("captures").min_w(free + 48.).max_w(free + 48.).px(24.).pt(12.).pb(24.).gap(14.);
     for chunk in lib.entries[..count].chunks(cols) {
         let mut strip = row().gap(14.);
         for (v, img) in chunk {
@@ -196,7 +197,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     }
     if more {
         list = list.child(button(k, "more", "Show more", false, |s, _| {
-            s.library.limit += 60;
+            s.library.limit = (s.library.limit + 60).min(1000);
             s.search()
         }))
     }

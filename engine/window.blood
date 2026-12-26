@@ -1,0 +1,540 @@
+namespace shatter.engine
+
+priv enum Step {
+    Pointer { event: str },
+    Show { page: str },
+    Press { target: str },
+    Type { text: str },
+    Key { chord: str },
+    Scroll { by: f64 },
+    Wait { text: str },
+}
+
+priv struct Part {
+    path: str
+    key: str
+    role: str
+    name: str
+    words: str
+    focused: bool
+    can: bool
+}
+
+priv struct Screen { page: str, width: u64, height: u64, revision: u64, parts: Vec<Part> }
+
+@derive(std.Json)
+priv struct Window {
+    open: bool
+    page: str = ""
+    width: u64 = 0
+    height: u64 = 0
+    door: str
+    app: str
+    running: bool = false
+    changed: bool = false
+}
+
+@derive(std.Json)
+priv struct Picture { path: str, width: u64, height: u64 }
+
+priv const PAGES: [str; 5] = ["library", "editor", "settings", "workflows", "uploaders"]
+priv const PRESSABLE: [str; 10] = ["button", "tab", "option", "textbox", "slider", "link", "checkbox", "radio", "switch", "menuitem"]
+
+priv fn window_door() -> str needs { std.sys.Env } { "${home()}/run/window.sock" }
+
+priv struct WindowError { why: str, code: str = "refused" }
+
+priv fn bundle_of() -> str needs { std.sys.Fs, std.sys.Process } {
+    let executable = std.sys.Fs.resolve(std.sys.Process.self_path() ?? "") ?? ""
+    let dir = std.path.parent(executable) ?? ""
+    let base = std.path.parent(dir) ?? ""
+    if dir.ends_with("/Contents/MacOS") { return "$base/Helpers/Shatter Window.app" }
+    "$dir/Shatter.app/Contents/Helpers/Shatter Window.app"
+}
+
+priv fn app_program(app: str) -> str { "$app/Contents/MacOS/ShatterWindow" }
+
+priv fn window_bundle() -> str needs { World } fails { WindowError } {
+    let found = bundle_of()
+    if !(std.sys.Fs.exists(app_program(found)) ?? false) { fail WindowError { why: "The Shatter window helper is missing. Rebuild the application.", code: "not-found" } }
+    found
+}
+
+priv fn launch_window(program: str, move args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.run_status(std.sys.Command { program: program.clone(), args, cwd: "/", stdout: .Capture, stderr: .MergeStdout, timeout_ns: 45_000_000_000 })?
+}
+
+priv fn open_behind(app: str) needs { World } fails { WindowError, std.sys.IoError } {
+    let result = launch_window("/usr/bin/open", ["-g", "-n", "--env", "RUNE_OPEN_INACTIVE=1", "--env", "SHATTER_HOME=${home()}", app.clone()])?
+    if !(result.status is .Code { code: 0 }) { fail WindowError { why: "macOS could not open the Shatter window.", code: "failed" } }
+}
+
+priv fn bring_forward(door: str) needs { World } fails { WindowError } { let _ = rune(door, "window.foreground", "{\"confirm\":true}")? }
+
+priv const INSPECT_LIMIT: u64 = 8_388_608
+
+priv fn send_window(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    b.push_str(text)
+    b.push_byte('\n')
+    let until = std.sys.Clock.now() + 3_000_000_000
+    let at: u64 = 0
+    while at < b.len() {
+        if std.sys.Clock.now() > until { return false }
+        let n = try { std.sys.Net.send_from(fd, b, at)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path } }
+                std.time.sleep(std.time.millis(1))
+                continue
+            }
+        }
+        at += n
+    }
+    true
+}
+
+priv fn receive_window(fd: std.os.Fd, patience: u64) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.with_capacity(4096)
+    let until = std.sys.Clock.now() + patience
+    loop {
+        if std.sys.Clock.now() > until { return shatter.refuse("timeout", "The socket timed out. Check status before retrying.") }
+        let n = try { std.sys.Net.recv(fd, mut b)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path } }
+                std.time.sleep(std.time.millis(2))
+                continue
+            }
+        }
+        if b.len() > INSPECT_LIMIT { return shatter.refuse("usage", "Keep JSON below 8 MiB.") }
+        if n == 0 || b.view_of()[b.len() - 1] == '\n' { break }
+    }
+    b.to_str() ?? ""
+}
+
+priv fn exchange(path: str, request: str, patience: u64) -> str needs { std.sys.Net, std.sys.Clock } {
+    try {
+        let fd = provide { std.sys.Unix.Live } { std.sys.Unix.connect(path)? }
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.set_nonblocking(fd, true)?
+        if !send_window(fd, request)? { return shatter.refuse("timeout", "Shatter did not read the request.") }
+        let reply = receive_window(fd, patience)?.trim()
+        if reply.is_empty() { return shatter.refuse("failed", "The resident closed the connection.") }
+        reply
+    } catch {
+        std.sys.IoError { .. } => shatter.refuse("not-running", "Open the window with shatter window show."),
+    }
+}
+
+priv fn read(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+priv fn window_flag(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+
+priv fn count(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { (x.as_f64() ?? 0.0).to_u64() } else { 0 } }
+
+priv fn rune(door: str, method: str, params: str) -> std.json.Value needs { std.sys.Net, std.sys.Clock } fails { WindowError } {
+    let reply = exchange(door, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":${std.json.encode(method)},\"params\":$params}", 25_000_000_000)
+    if !shatter.text(reply, "code").is_empty() { fail WindowError { why: shatter.text(reply, "error"), code: shatter.text(reply, "code") } }
+    let v = std.json.Value.parse(reply) ?? std.json.Value.Null
+    if v.get_view("error") is .Some(bad) {
+        let code = if bad.get_view("code") is .Some(n) { n.as_i64() ?? 0 } else { 0 }
+        fail WindowError { why: read(bad.to_owned(), "message"), code: match code { -32601 | -32602 => "usage", -32001 => "not-running", -32008 | -32009 | -32010 => "refused", _ => "failed" } }
+    }
+    let .Some(result) = v.get_view("result") else { fail WindowError { why: "The window gave an answer that could not be read.", code: "failed" } }
+    result.to_owned()
+}
+
+priv fn screen(door: str) -> Screen needs { World } fails { WindowError } {
+    let v = rune(door, "tree", "{}")?
+    let out = Screen { page: "", width: 0, height: 0, revision: count(v, "revision"), parts: [] }
+    let .Some(tree) = v.get_view("tree") else { return out }
+    if tree.get_view("viewport") is .Some(size) {
+        if size.at_view(0) is .Some(w) { out.width = (w.as_f64() ?? 0.0).to_u64() }
+        if size.at_view(1) is .Some(h) { out.height = (h.as_f64() ?? 0.0).to_u64() }
+    }
+    let .Some(all) = tree.get_view("elements") else { return out }
+    for i in 0..all.len() {
+        let .Some(e) = all.at_view(i) else { continue }
+        let one = e.to_owned()
+        let role = read(one, "role")
+        let part = Part { path: read(one, "path"), key: read(one, "key"), name: read(one, "label"), words: read(one, "text"), focused: window_flag(one, "focused"), can: PRESSABLE.any({ p => p == role }), role }
+        if part.path == "window" { out.page = std.text.ascii_lower_str(part.name) }
+        out.parts.push(part)
+    }
+    out
+}
+
+priv fn Part.line(p: Part) -> str {
+    let out = p.role.clone()
+    if !p.name.is_empty() { out.push(" ${std.json.encode(p.name)}") }
+    if p.can && !p.key.is_empty() { out.push(" [${p.key}]") }
+    if !p.words.is_empty() { out.push(if p.name.is_empty() { " ${std.json.encode(p.words)}" } else { " = ${std.json.encode(p.words)}" }) }
+    if p.focused { out.push(" focused") }
+    out
+}
+
+priv fn Screen.outline(s: Screen) -> str {
+    let out = "${s.page}, ${s.width}x${s.height}\n"
+    let named: str = ""
+    for p in s.parts {
+        if p.path == "window" || (p.name.is_empty() && p.words.is_empty()) { continue }
+        if !named.is_empty() && p.path.starts_with(named) { continue }
+        out.push("${p.line()}\n")
+        named = if p.can && !p.name.is_empty() { "${p.path}/" } else { "" }
+    }
+    out
+}
+
+priv fn Screen.seek(s: Screen, target: str) -> Part fails { WindowError } {
+    let want = std.text.ascii_lower_str(target.trim())
+    if want.is_empty() { fail WindowError { why: "Name what to press.", code: "usage" } }
+    let near: Vec<Part> = []
+    for level in 0..3u64 {
+        for p in s.parts {
+            if !p.can { continue }
+            let name = std.text.ascii_lower_str(p.name)
+            let hit = match level { 0 => p.key == target, 1 => name == want, _ => name.starts_with(want) && !std.text.is_ascii_alnum(name.byte(std.num.min(want.len(), name.len() - 1))) }
+            if hit { near.push(p.clone()) }
+        }
+        if near.len() == 1 { return near[0].clone() }
+        if near.len() > 1 { break }
+    }
+    let names = [p.line() for p in (if near.is_empty() { s.parts.clone() } else { near.clone() }) if p.can && !p.key.is_empty()]
+    let list = std.text.join(names.slice(0, std.num.min(names.len(), 14)), "\n  ")
+    if near.is_empty() { fail WindowError { why: "Nothing on this page is called '$target'. It has:\n  $list", code: "not-found" } }
+    fail WindowError { why: "'$target' could be several things. Use the name in brackets:\n  $list", code: "usage" }
+}
+
+priv fn settle(door: str) needs { World } {
+    std.time.sleep(std.time.millis(60))
+    for _try in 0..150u64 {
+        let _ = rune(door, "wait", "{\"idle\":true,\"timeout\":0.3}") ?? std.json.Value.Null
+        let tree = screen(door) ?? { return }
+        if !tree.parts.any({ p => p.key == "working" }) { return }
+        std.time.sleep(std.time.millis(40))
+    }
+}
+
+priv fn input(door: str, event: str) needs { World } fails { WindowError } {
+    let _ = rune(door, "input", "{\"events\":[$event]}")?
+    settle(door)
+}
+
+priv fn press(door: str, target: str) needs { World } fails { WindowError } {
+    for round in 0..30u64 {
+        let s = screen(door)?
+        let p = s.seek(target)?
+        let act = if p.role == "textbox" || p.role == "slider" { "focus" } else { "click" }
+        try {
+            let _ = rune(door, "action", "{\"revision\":${s.revision},\"key\":${std.json.encode(p.path)},\"action\":\"$act\"}")?
+            break
+        } catch {
+            WindowError { why, code } => {
+                if round == 29 || code != "failed" { fail WindowError { why, code } }
+                let _ = rune(door, "input", "{\"events\":[{\"type\":\"pointer-leave\"}],\"timeout\":1}") ?? std.json.Value.Null
+                std.time.sleep(std.time.millis(20))
+            }
+        }
+    }
+    settle(door)
+}
+
+priv fn key_named(word: str) -> str fails { WindowError } {
+    match word {
+        "up" => "ArrowUp",
+        "down" => "ArrowDown",
+        "left" => "ArrowLeft",
+        "right" => "ArrowRight",
+        "enter" | "return" => "Enter",
+        "escape" | "esc" => "Escape",
+        "tab" => "Tab",
+        "space" => " ",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "PageUp",
+        "pagedown" => "PageDown",
+        _ => {
+            if word.len() != 1 { fail WindowError { why: "'$word' is not a key. Use a letter or number, or up, down, left, right, enter, escape, tab, space, backspace, delete, home, end, pageup or pagedown.", code: "usage" } }
+            word.clone()
+        }
+    }
+}
+
+priv fn chord(text: str) -> str fails { WindowError } {
+    let out = "{\"type\":\"key\""
+    let words = text.split("+")
+    for i in 0..words.len() {
+        let word = std.text.ascii_lower_str(words[i].trim())
+        if i + 1 < words.len() {
+            let held = match word { "cmd" | "command" => "cmd", "shift" => "shift", "alt" | "option" => "alt", "ctrl" | "control" => "ctrl", _ => fail WindowError { why: "'${words[i]}' is not a key to hold. Use cmd, shift, alt or ctrl.", code: "usage" } }
+            out.push(",\"$held\":true")
+        } else {
+            out.push(",\"name\":${std.json.encode(key_named(word)?)}")
+        }
+    }
+    out.push("}")
+    out
+}
+
+priv fn act(door: str, step: Step) needs { World } fails { WindowError } {
+    match step {
+        .Pointer { event } => input(door, event)?,
+        .Show { page } => press(door, "tab-${page_named(page)?}")?,
+        .Press { target } => press(door, target)?,
+        .Type { text } => {
+            if !screen(door)?.parts.any({ p => p.focused && p.role == "textbox" }) { fail WindowError { why: "Nothing is ready to type into. Press a text field first." } }
+            input(door, "{\"type\":\"type\",\"every\":0,\"text\":${std.json.encode(text)}}")?
+        }
+        .Key { chord: keys } => input(door, chord(keys)?)?,
+        .Scroll { by } => {
+            let s = screen(door)?
+            let half = std.json.encode(s.width / 2)
+            input(door, "{\"type\":\"wheel\",\"x\":$half,\"y\":${s.height / 2},\"dy\":${std.json.encode(0.0 - by)}}")?
+        }
+        .Wait { text } => {
+            try { let _ = rune(door, "wait", "{\"text\":${std.json.encode(text)},\"timeout\":20}")? } catch {
+                WindowError { why, code } => {
+                    if code == "failed" { fail WindowError { why: "'$text' did not appear within 20 seconds.", code: "not-found" } }
+                    fail WindowError { why, code }
+                }
+            }
+        }
+    }
+}
+
+priv fn Step.read(line: str) -> Step fails { WindowError } {
+    let words = line.trim()
+    let cut = words.find(" ") ?? words.len()
+    let rest = words[cut..words.len()].trim()
+    match words[0..cut] {
+        "click" | "double-click" | "drag" => pointer_step(words[0..cut], rest)?,
+        "show" => .Show { page: rest },
+        "press" => .Press { target: rest },
+        "type" => .Type { text: rest },
+        "key" => .Key { chord: rest },
+        "scroll" => .Scroll { by: std.num.parse_f64(rest) ?? { fail WindowError { code: "usage", why: "Scroll by a number of points." } } },
+        "wait" => .Wait { text: rest },
+        other => fail WindowError { why: "A step starts with show, press, click, double-click, drag, type, key, scroll or wait, not '$other'.", code: "usage" },
+    }
+}
+
+priv fn pointer_step(kind: str, rest: str) -> Step fails { WindowError } {
+    let xy: Vec<f64> = []
+    for word in rest.split(" ") {
+        if word.is_empty() { continue }
+        let n = std.num.parse_f64(word) ?? { fail WindowError { code: "usage", why: "Give coordinates in window points." } }
+        if !(n >= 0.0 && n <= 32768.0) { fail WindowError { code: "usage", why: "Use points inside the window." } }
+        xy.push(n)
+    }
+    if kind == "drag" && xy.len() == 4 {
+        return .Pointer { event: "{\"type\":\"drag\",\"at\":[${xy[0]},${xy[1]}],\"dx\":${xy[2] - xy[0]},\"dy\":${xy[3] - xy[1]},\"dur\":0.15}" }
+    }
+    if kind != "drag" && xy.len() == 2 { return .Pointer { event: "{\"type\":\"$kind\",\"at\":${std.json.encode(xy)} }" } }
+    fail WindowError { code: "usage", why: "Use drag X Y X2 Y2, click X Y or double-click X Y." }
+}
+
+priv fn clear_way(path: str, replace: bool) needs { World } fails { WindowError } {
+    if !path.starts_with("/") || !path.ends_with(".png") { fail WindowError { why: "Give an absolute path ending in .png.", code: "usage" } }
+    let kind = try { std.sys.Fs.lstat(path)?.kind } catch { std.sys.IoError { .. } => return }
+    if !replace || !(kind is .File) { fail WindowError { why: "Choose another name or add --replace.", code: "conflict" } }
+}
+
+priv fn snap(door: str, path: str) -> Picture needs { std.sys.Net, std.sys.Clock } fails { WindowError } {
+    let v = rune(door, "snap", "{\"path\":${std.json.encode(path)}}")?
+    Picture { path: read(v, "path"), width: count(v, "width"), height: count(v, "height") }
+}
+
+priv fn snap_open(door: str, path: str) -> Picture needs { World } fails { WindowError } {
+    scope {
+        let work = fork { try snap(door, path) }
+        for _try in 0..60u64 {
+            if (try std.tasks.sleep(std.time.millis(40))).is_err() { break }
+            if std.sys.Fs.exists(path) ?? false { break }
+            if (try rune(door, "wait", "{\"idle\":true,\"timeout\":0.2}")) is .Err(r) && r.code == "not-running" { break }
+        }
+        let taken = work.join_ok()
+        taken?
+    }
+}
+
+priv fn seen(door: str) -> str needs { World } fails { WindowError } { screen(door)?.outline() }
+
+priv fn look_at_window() -> Window needs { World } {
+    let door = window_door()
+    let app = bundle_of()
+    let shut = Window { open: false, door: door.clone(), app: app.clone() }
+    let v = rune(door, "windows", "{}") ?? { return shut }
+    shut.running = true
+    let up = if v.get_view("windows") is .Some(all) && all.at_view(0) is .Some(w) { window_flag(w.to_owned(), "shown") } else { false }
+    if !up { return shut }
+    let s = screen(door) ?? { return shut }
+    Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true }
+}
+
+priv fn page_named(page: str) -> str fails { WindowError } {
+    let name = std.text.ascii_lower_str(page.trim())
+    if !PAGES.any({ p => p == name }) { fail WindowError { why: "There is no page called '$page'. Pages are ${std.text.join([p.clone() for p in PAGES], ", ")}.", code: "usage" } }
+    name
+}
+
+priv fn gone_from(door: str) needs { World } {
+    for _try in 0..100u64 {
+        if (try rune(door, "hello", "{}")).is_err() { break }
+        std.time.sleep(std.time.millis(50))
+    }
+    std.time.sleep(std.time.millis(200))
+}
+
+priv fn open_window(page: str, front: bool) -> Window needs { World } fails { WindowError, std.sys.IoError } {
+    let wanted = if page.is_empty() { "" } else { page_named(page)? }
+    let app = window_bundle()?
+    if !look_at_window().open {
+        if (try rune(window_door(), "quit", "{\"confirm\":true}")).is_ok() { gone_from(window_door()) }
+        for round in 0..200u64 {
+            if round == 0 && (try rune(window_door(), "hello", "{}")).is_err() { open_behind(app)? }
+            if look_at_window().open { break }
+            std.time.sleep(std.time.millis(50))
+        }
+    }
+    let door = window_door()
+    if !wanted.is_empty() { act(door, .Show { page: wanted })? }
+    if front { bring_forward(door)? }
+    let now = look_at_window()
+    if !now.open { fail WindowError { why: "Shatter’s window did not open within ten seconds.", code: "failed" } }
+    now
+}
+
+priv struct Shoot {
+    path: str
+    page: str
+    theme: str
+    size: str
+    scale: str
+    steps: Vec<str>
+    tree: bool
+    replace: bool
+}
+
+priv fn offscreen(shot: Shoot) -> (Picture, str) needs { World } fails { WindowError } {
+    let steps: Vec<Step> = []
+    if !shot.page.is_empty() { steps.push(.Show { page: page_named(shot.page)? }) }
+    for line in shot.steps { steps.push(Step.read(line)?) }
+    if !shot.theme.is_empty() && shot.theme != "light" && shot.theme != "dark" { fail WindowError { why: "theme is light or dark, not '${shot.theme}'.", code: "usage" } }
+    let app = window_bundle()?
+    if !shot.path.is_empty() { clear_way(shot.path, shot.replace)? }
+    let root = home()
+    let door = "$root/run/s-${std.sys.Clock.now()}.sock"
+    let args: Vec<str> = ["--inspect-socket", door.clone(), "--realtime", "--size", shot.size.clone(), "--scale", shot.scale.clone()]
+    if !shot.theme.is_empty() { args.append_move(["--theme", shot.theme.clone()]) }
+    scope {
+        let work = fork { try launch_window(app_program(app), args.clone()) }
+        let done = try pose(door, shot, steps)
+        let _ = rune(door, "quit", "{\"confirm\":true}") ?? std.json.Value.Null
+        let ended = work.join_ok()
+        std.sys.Fs.remove(door) ?? ()
+        if ended is .Ok(o) && o.status is .Code { code } && code != 0 { fail WindowError { why: "The app could not draw: ${o.stdout.trim()}", code: "failed" } }
+        done?
+    }
+}
+
+priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World } fails { WindowError } {
+    for _try in 0..400u64 {
+        if std.sys.Fs.exists(door) ?? false { break }
+        std.time.sleep(std.time.millis(10))
+    }
+    settle(door)
+    for step in steps { act(door, step)? }
+    let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { snap(door, shot.path)? }
+    (picture, if shot.tree { seen(door)? } else { "" })
+}
+
+priv fn window_action(request: str) -> str needs { World } fails { WindowError, std.sys.IoError } {
+    let name = shatter.text(request, "ask")
+    let dry = shatter.flag(request, "dry")
+    let value = shatter.text(request, "value")
+    let page = shatter.text(request, "page")
+    let target = shatter.text(request, "out")
+    let front = shatter.flag(request, "front")
+    let replace = shatter.flag(request, "replace")
+    let tree = shatter.flag(request, "tree")
+    let door = window_door()
+    let unchanged = "{\"dry\":true,\"changed\":false}"
+    if front && name != "window.show" { return shatter.refuse("usage", "Only window show accepts --front.") }
+    if !target.is_empty() { clear_way(target, replace)? }
+    let path = if replace && !target.is_empty() { "$target.${std.sys.Clock.now()}.png" } else { target.clone() }
+    match name {
+        "window.status" => std.json.encode(look_at_window()),
+        "window.show" => {
+            if !page.is_empty() { let _ = page_named(page)? }
+            if dry { return unchanged }
+            let old = look_at_window()
+            let now = open_window(page, front)?
+            now.changed = !old.open || old.page != now.page || front
+            std.json.encode(now)
+        }
+        "window.hide" | "window.close" => {
+            if dry { return unchanged }
+            let before = look_at_window()
+            if before.running {
+                let _ = rune(door, "quit", "{\"confirm\":true}")?
+                gone_from(door)
+            }
+            let after = look_at_window()
+            if after.running { return shatter.refuse("timeout", "Shatter’s window did not close.") }
+            after.changed = before.running
+            std.json.encode(after)
+        }
+        "window.tree" => {
+            if tree { return std.json.encode(rune(door, "tree", "{}")?) }
+            "{\"outline\":${shatter.quote(seen(door)?)} }"
+        }
+        "window.shot" => {
+            if path.is_empty() { return shatter.refuse("usage", "Give window shot a PNG path.") }
+            if dry { return unchanged }
+            let pic = snap_open(door, path)?
+            if replace { std.sys.Fs.rename(path, target)? }
+            pic.path = target
+            shatter.put(std.json.encode(pic), "changed", "true")
+        }
+        "shot" => {
+            if path.is_empty() && !tree { return shatter.refuse("usage", "Give shot a PNG path or --tree.") }
+            let size = shatter.text(request, "size")
+            let scale = shatter.text(request, "scale")
+            let dim = if size.is_empty() { "1120x760" } else { size }
+            let ratio = if scale.is_empty() { "2" } else { scale }
+            let sides = dim.split("x")
+            let w = std.num.parse_u64(sides.get(0) ?? "") ?? 0
+            let h = std.num.parse_u64(sides.get(1) ?? "") ?? 0
+            let zoom = std.num.parse_f64(ratio) ?? 0.0
+            if sides.len() != 2 || w < 720 || h < 500 || w > 8192 || h > 8192 || !(zoom >= 0.5 && zoom <= 4.0) || w.to_f64() * h.to_f64() * zoom * zoom > 33554432.0 {
+                return shatter.refuse("usage", "Give a size like 1120x760 (minimum 720x500) and a scale from 0.5 to 4, up to 32 megapixels.")
+            }
+            let steps = std.json.decode<Vec<str>>(std.json.encode(shatter.field(request, "steps"))) ?? []
+            let shot = Shoot { path, page, theme: shatter.text(request, "theme"), size: dim, scale: ratio, steps, tree, replace }
+            if dry { return unchanged }
+            let (pic, outline) = offscreen(shot)?
+            if replace && !target.is_empty() { std.sys.Fs.rename(shot.path, target)? }
+            pic.path = target
+            let result = shatter.put(std.json.encode(pic), "changed", std.json.encode(!pic.path.is_empty() || !shot.steps.is_empty()))
+            if tree { shatter.put(result, "outline", shatter.quote(outline)) } else { result }
+        }
+        _ => {
+            if !name.starts_with("window.") || value.is_empty() { return shatter.refuse("usage", "Give a window action and its value.") }
+            let action = name[7..name.len()]
+            let step = Step.read("$action $value")?
+            if dry { return unchanged }
+            act(door, step)?
+            let now = look_at_window()
+            now.changed = action != "wait"
+            std.json.encode(now)
+        }
+    }
+}
+
+pub fn window_request(request: str) -> str needs { World } {
+    try { window_action(request)? } catch {
+        WindowError { why, code } => shatter.refuse(code, why),
+        std.sys.IoError { kind, .. } => file_error(kind),
+    }
+}

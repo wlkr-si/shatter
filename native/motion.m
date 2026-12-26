@@ -71,3 +71,101 @@ void ShatterOpenMotion(void) {
     return @{@"changed":@YES, @"name":input[@"name"]};
   });
 }
+
+BOOL SHReduceMotion(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+BOOL SHSolid(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency; }
+BOOL SHContrast(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast; }
+
+typedef struct { CGFloat scale, opacity, y; } Pose;
+
+static Pose PoseFor(SHPose pose, BOOL reduced) {
+  Pose p;
+  switch (pose) {
+    case SHEnter: p = (Pose){.95,0,5}; break;
+    case SHExit: p = (Pose){.96,0,4}; break;
+    case SHPressed: p = (Pose){.97,.88,0}; break;
+    case SHLift: p = (Pose){.985,.9,0}; break;
+    case SHDragged: p = (Pose){.96,.42,0}; break;
+    case SHHidden: p = (Pose){1,0,0}; break;
+    case SHFreeze: p = (Pose){1,.76,0}; break;
+    default: p = (Pose){1,1,0};
+  }
+  if (reduced) { p.scale = 1; p.y = 0; }
+  return p;
+}
+
+static double PoseTime(SHPose from, SHPose to) {
+  if (to == SHExit || from == SHFreeze) return .1;
+  if (from == SHEnter) return .16;
+  return .125;
+}
+
+static double Rate(double duration) { return 9.25/duration; }
+
+static void Spring(CALayer *layer, NSString *key, id from, id to, double duration) {
+  CASpringAnimation *spring = [CASpringAnimation animationWithKeyPath:key];
+  double omega = Rate(duration);
+  spring.mass = 1;
+  spring.stiffness = omega*omega;
+  spring.damping = 2*omega;
+  spring.duration = duration;
+  spring.fromValue = from;
+  spring.toValue = to;
+  spring.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+  [layer addAnimation:spring forKey:key];
+}
+
+static CATransform3D Centered(CALayer *layer, Pose p) {
+  CGFloat x = (.5-layer.anchorPoint.x)*layer.bounds.size.width*(1-p.scale);
+  CGFloat y = (.5-layer.anchorPoint.y)*layer.bounds.size.height*(1-p.scale);
+  CATransform3D transform = CATransform3DMakeScale(p.scale,p.scale,1);
+  transform.m41 = x;
+  transform.m42 = y + (layer.geometryFlipped ? p.y : -p.y);
+  return transform;
+}
+
+static void Change(NSView *view, Pose from, Pose to, double duration, BOOL fadeOnly) {
+  CALayer *layer = view.layer;
+  if (!layer) return;
+  CALayer *shown = layer.presentationLayer;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  CGFloat alpha = shown ? shown.opacity : from.opacity;
+  layer.opacity = to.opacity;
+  Spring(layer,@"opacity",@(alpha),@(to.opacity),duration);
+  if (!fadeOnly) {
+    CATransform3D start = shown ? shown.transform : Centered(layer,from);
+    CATransform3D end = Centered(layer,to);
+    layer.transform = end;
+    if (!CATransform3DEqualToTransform(start,end))
+      Spring(layer,@"transform",[NSValue valueWithCATransform3D:start],[NSValue valueWithCATransform3D:end],duration);
+    else [layer removeAnimationForKey:@"transform"];
+  }
+  [CATransaction commit];
+}
+
+void SHAnimate(NSView *view, SHPose from, SHPose to) {
+  BOOL reduced = SHReduceMotion();
+  Change(view,PoseFor(from,reduced),PoseFor(to,reduced),PoseTime(from,to),NO);
+}
+
+void SHFade(NSView *view, CGFloat from, CGFloat to) {
+  Change(view,(Pose){1,from,0},(Pose){1,to,0},PoseTime(SHRest,SHHidden),YES);
+}
+
+void SHDismiss(NSPanel *panel) {
+  if (!panel.visible) { [panel orderOut:nil]; return; }
+  panel.ignoresMouseEvents = YES;
+  SHAnimate(panel.contentView,SHRest,SHExit);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,PoseTime(SHRest,SHExit)*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+    [panel orderOut:nil];
+  });
+}
+
+static const double StopHold = .125;
+
+void SHStopBar(NSPanel *panel) {
+  panel.ignoresMouseEvents = YES;
+  if (!panel.visible) return;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,StopHold*NSEC_PER_SEC),dispatch_get_main_queue(),^{ SHDismiss(panel); });
+}

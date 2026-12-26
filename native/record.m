@@ -511,6 +511,8 @@ static NSDictionary *GIF(NSDictionary *input, NSError **error) {
 @property NSTextField *time;
 @property NSButton *pauseButton;
 @property BOOL paused;
+@property BOOL starting;
+@property BOOL stopped;
 @end
 
 @implementation ShatterRecordBar
@@ -532,26 +534,57 @@ static NSDictionary *GIF(NSDictionary *input, NSError **error) {
   self = [super initWithFrame:NSMakeRect(0, 0, 200, 44)];
   if (!self) return nil;
   _session = session;
-  _time = [NSTextField labelWithString:@"00:00:00"];
+  _starting = YES;
+  _time = [NSTextField labelWithString:@"Starting"];
   _time.font = [NSFont fontWithName:@"GeistMono-Medium" size:14] ?: [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightMedium];
   _time.frame = NSMakeRect(31, 12, 86, 20);
   _time.accessibilityIdentifier = @"record.elapsed";
   [self addSubview:_time];
   _pauseButton = [self button:@"record.pause" label:@"Pause" symbol:@"pause.fill" x:122];
+  _pauseButton.enabled = NO;
   [self button:@"record.stop" label:@"Stop" symbol:@"stop.fill" x:160];
   return self;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-  [NSColor.windowBackgroundColor setFill];
+  [[NSColor.windowBackgroundColor colorWithAlphaComponent:1] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
-  [[NSColor.labelColor colorWithAlphaComponent:.15] setFill];
-  NSRectFill(NSMakeRect(113, 11, 1, 22));
-  [(_paused ? NSColor.secondaryLabelColor : NSColor.systemRedColor) setFill];
-  [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(13, 17, 10, 10)] fill];
+  if (SHContrast()) {
+    [NSColor.labelColor setStroke];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:6 yRadius:6] stroke];
+  }
+  [[NSColor.labelColor colorWithAlphaComponent:SHContrast() ? .8 : .15] setFill];
+  NSRectFillUsingOperation(NSMakeRect(113, 11, 1, 22), NSCompositingOperationSourceOver);
+  NSRect light = NSMakeRect(13,17,10,10);
+  [NSColor.labelColor setFill];
+  if (_stopped) NSRectFill(light);
+  else if (_starting) {
+    [NSColor.labelColor setStroke];
+    NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:light];
+    ring.lineWidth = 2;
+    [ring stroke];
+  } else if (_paused) {
+    NSRectFill(NSMakeRect(13,17,3,10));
+    NSRectFill(NSMakeRect(20,17,3,10));
+  } else {
+    [NSColor.systemRedColor setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:light] fill];
+  }
+}
+
+- (void)finish {
+  _stopped = YES;
+  _time.stringValue = @"Stopped";
+  self.needsDisplay = YES;
 }
 
 - (void)showTime:(int)elapsed paused:(BOOL)paused {
+  if (_stopped) return;
+  if (_starting) {
+    _starting = NO;
+    self.needsDisplay = YES;
+    _pauseButton.enabled = YES;
+  }
   _time.stringValue = [NSString stringWithFormat:@"%02d:%02d:%02d", elapsed / 3600, elapsed / 60 % 60, elapsed % 60];
   if (_paused == paused) return;
   _paused = paused;
@@ -592,7 +625,11 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible) {
     recordPanel.backgroundColor = NSColor.clearColor;
     recordPanel.hasShadow = YES;
     recordPanel.contentView = bar;
-    if (visible) [recordPanel orderFrontRegardless];
+    bar.wantsLayer = YES;
+    if (visible) {
+      SHAnimate(bar,SHEnter,SHRest);
+      [recordPanel orderFrontRegardless];
+    }
     number = (CGWindowID)recordPanel.windowNumber;
   });
   return number;
@@ -600,7 +637,8 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible) {
 
 static void CloseBar(void) {
   dispatch_async(dispatch_get_main_queue(), ^{
-    [recordPanel orderOut:nil];
+    [bar finish];
+    SHStopBar(recordPanel);
     recordPanel = nil;
     bar = nil;
   });
@@ -1067,6 +1105,9 @@ static ShatterRecording *current;
   BOOL controls = [_options[@"controls"] ?: @YES boolValue];
   _canShow = _canShow && controls;
   if (!_canShow && NSApp && controls) StartBar(_identifier, NO);
+  if (controls) dispatch_async(dispatch_get_main_queue(), ^{
+    if ([bar.session isEqual:self.identifier]) [bar showTime:0 paused:NO];
+  });
   _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, recorderQueue);
   dispatch_source_set_timer(_timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / (_fps * 2), NSEC_PER_MSEC);
   dispatch_source_set_event_handler(_timer, ^{ @autoreleasepool { [self tick]; } });

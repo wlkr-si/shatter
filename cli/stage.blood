@@ -5,6 +5,9 @@ priv struct Transfer {
     outbox: str
     inputs: Vec<str> = []
     originals: Vec<str> = []
+    links: Vec<str> = []
+    named: Vec<str> = []
+    follow: bool
     target: str = ""
     output: str = ""
     replace: bool
@@ -15,6 +18,11 @@ priv fn stage_path(mut transfer: Transfer, value: str, output: bool) -> str need
     if value.is_empty() || capture_reference(value) { return value.clone() }
     let path = absolute(value)
     let resolved = std.sys.Fs.resolve(path)?
+    if !output && transfer.follow && !shatter.guarded_path(resolved) && std.sys.Fs.exists(path)? && std.sys.Fs.lstat(path)?.kind is .Symlink {
+        transfer.links.push(resolved.clone())
+        transfer.named.push(path)
+        return resolved
+    }
     if !(output && transfer.stage_output) && !shatter.guarded_path(path) && !shatter.guarded_path(resolved) { return value.clone() }
     if !output && !shatter.guarded_path(resolved) { return resolved }
     let parts = path.split("/")
@@ -51,7 +59,7 @@ priv fn exchange(request: str, patience: u64, cancelled: || -> bool, stage_outpu
         if !(source.kind is .File) || source.len > 10_485_760 { return usage("Choose a regular sound file up to 10 MB.") }
     }
     let replace = (op == "shot" || op == "window.shot") && shatter.flag(request, "replace")
-    let transfer = Transfer { inbox: inbound.clone(), outbox: outbound.clone(), replace, stage_output }
+    let transfer = Transfer { inbox: inbound.clone(), outbox: outbound.clone(), replace, stage_output, follow: op.starts_with("image.") || op.starts_with("video.") || op.starts_with("text.") || op == "codes.read" || op == "look" || op == "stitch" }
     defer {
         if std.sys.Fs.exists(inbound) ?? false { std.sys.Fs.remove_tree(inbound) ?? () }
         if std.sys.Fs.exists(outbound) ?? false { std.sys.Fs.remove_tree(outbound) ?? () }
@@ -68,11 +76,12 @@ priv fn exchange(request: str, patience: u64, cancelled: || -> bool, stage_outpu
     if !transfer.target.is_empty() {
         if cancelled() { return shatter.refuse("refused", "The request was canceled.") }
         if !shatter.flag(request, "dry") && shatter.text(reply, "error").is_empty() {
-            let overwrite: std.sys.CopyOverwrite = if replace { .Replace } else { .FailIfExists }
-            let _ = std.sys.Fs.copy_file_with(transfer.output, transfer.target, std.sys.CopyOptions { overwrite })?
+            if replace { let _ = std.sys.Fs.copy_file_with(transfer.output, transfer.target, std.sys.CopyOptions { overwrite: .Replace })? }
+            else { shatter.engine.publish_copy(transfer.output, transfer.target)? }
         }
         reply = reply.replace(shatter.quote(transfer.output), shatter.quote(transfer.target))
     }
+    for i in 0..transfer.links.len() { reply = reply.replace(shatter.quote(transfer.links[i]), shatter.quote(transfer.named[i])) }
     for i in 0..transfer.inputs.len() {
         reply = reply.replace(shatter.quote(transfer.inputs[i]), shatter.quote(transfer.originals[i]))
     }

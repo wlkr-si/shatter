@@ -289,7 +289,7 @@ priv fn archive_receipt(request: str, disconnected: || -> bool) -> str needs { W
     let result = process_file(program, move args, 40, files)
     if !shatter.text(result, "error").is_empty() { return result }
     if disconnected() { return shatter.refuse("refused", "The archive request was canceled.") }
-    let _ = std.sys.Fs.copy_file_with(packed, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    publish_copy(packed, out)?
     shatter.put(reply, "changed", "true")
 }
 

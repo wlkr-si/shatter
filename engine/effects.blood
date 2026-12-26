@@ -432,7 +432,7 @@ priv fn preset_package(request: str, import: bool) -> str needs { World } fails 
             std.sys.Fs.remove_os(scratch) ?? ()
         }
         std.sys.Fs.write_all(fd, data)?
-        std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out))?
+        publish_copy(scratch.to_str() ?? "", out)?
     }
     "{\"path\":${shatter.quote(out)},\"assets\":${refs.len()},\"changed\":${!dry},\"dry\":$dry}"
 }

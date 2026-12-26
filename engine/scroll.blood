@@ -118,7 +118,7 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str) 
     if !shatter.text(record, "code").is_empty() { return record }
     let out = shatter.text(request, "out")
     if !out.is_empty() {
-        try { let _ = std.sys.Fs.copy_file_with(path, out, std.sys.CopyOptions { overwrite: .FailIfExists })? } catch {
+        try { publish_copy(path, out)? } catch {
             std.sys.IoError { kind, .. } => return shatter.put(shatter.put_text(file_error(kind), "id", shatter.text(record, "id")), "changed", "true")
         }
         record = shatter.put_text(record, "out", out)

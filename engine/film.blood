@@ -26,7 +26,7 @@ priv fn film_commit(stage: str, out: str, cached: bool, client: i32) -> str need
         if !shatter.text(waiting,"code").is_empty() { return waiting }
     }
     if cached { std.sys.Fs.rename(stage,out)? }
-    else { let _ = std.sys.Fs.copy_file_with(stage,out,std.sys.CopyOptions { overwrite:.FailIfExists })? }
+    else { publish_copy(stage, out)? }
     ""
 }
 

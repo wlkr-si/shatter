@@ -109,7 +109,7 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
         if nested {
             let published = check_subfolder(plan, output)?
             if !shatter.text(published, "error").is_empty() { return published }
-        } else if staged { let _ = std.sys.Fs.copy_file_with(output, path, std.sys.CopyOptions { overwrite: .FailIfExists })? }
+        } else if staged { publish_copy(output, path)? }
         let issue = record_saved(id, path, quality, result)
         if !issue.is_empty() { return issue }
     }

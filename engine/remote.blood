@@ -289,7 +289,7 @@ priv fn remote_run(request: str, client: i32) -> str needs { World } fails { std
         let written = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(file)},\"out\":${shatter.quote(out)},\"format\":\"png\",\"max\":960,\"exclusive\":true}")
         if share_problem(written) { return written }
     } else {
-        let _ = std.sys.Fs.copy_file_with(file,out,std.sys.CopyOptions { overwrite:.FailIfExists })?
+        publish_copy(file, out)?
     }
     shatter.put_text(reply,"out",out)
 }

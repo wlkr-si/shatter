@@ -166,12 +166,12 @@ BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error) {
       ShatterFail(error, @"refused", @"Choose a readable picture up to 128 megapixels and 131072 pixels per side.");
       return NO;
     }
-    if (w * h > remaining || (animation && w * h > 32000000)) {
+    if (animation ? w * h > 32000000 : w * h > remaining) {
       ShatterFail(error, @"refused", @"Use fewer or smaller frames. An animation frame can have up to 32 million pixels.");
       return NO;
     }
-    remaining -= w * h;
-    if (animation) {
+    if (!animation) remaining -= w * h;
+    else {
       NSDictionary *timing = info[animation];
       double delay = [timing[@"UnclampedDelayTime"] doubleValue];
       if (!(delay > 0)) delay = [timing[@"DelayTime"] doubleValue];
@@ -183,6 +183,24 @@ BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error) {
     }
   }
   return YES;
+}
+
+static BOOL CompleteGIF(const uint8_t *p, NSUInteger n) {
+  if (n < 14) return NO;
+  if (p[n-1] == 0x3b) return YES;
+  NSUInteger pos = 13 + ((p[10] & 128) ? 6 << (p[10] & 7) : 0);
+  while (pos < n) {
+    uint8_t tag = p[pos++];
+    if (tag == 0x3b) return YES;
+    if (tag == 0x2c) {
+      if (n - pos < 10) return NO;
+      pos += 10 + ((p[pos+8] & 128) ? 6 << (p[pos+8] & 7) : 0);
+    } else if (tag == 0x21) pos++;
+    else return NO;
+    while (pos < n && p[pos]) pos += p[pos] + 1;
+    pos++;
+  }
+  return NO;
 }
 
 static BOOL CompletePicture(NSData *data, NSString *type) {
@@ -201,7 +219,7 @@ static BOOL CompletePicture(NSData *data, NSString *type) {
     for (NSUInteger i = n; i > 1; i--) if (p[i-1] == 0xd9 && p[i-2] == 0xff) return YES;
     return NO;
   }
-  if ([type isEqual:UTTypeGIF.identifier]) return n && p[n-1] == 0x3b;
+  if ([type isEqual:UTTypeGIF.identifier]) return CompleteGIF(p, n);
   if ([type isEqual:UTTypeWebP.identifier]) return n >= 12 && OSReadLittleInt32(p, 4) <= n - 8;
   return YES;
 }
@@ -239,6 +257,28 @@ CIImage *ShatterReadImage(NSString *path, NSString *code, NSString *message, Sha
 CIImage *ShatterOrientedImage(CGImageRef image, int orientation) {
   CIImage *pixels = [CIImage imageWithCGImage:image];
   return orientation >= 2 && orientation <= 8 ? [pixels imageByApplyingOrientation:orientation] : pixels;
+}
+
+BOOL ShatterPublish(int from, const char *source, int to, const char *name) {
+  if (!renameatx_np(from, source, to, name, RENAME_EXCL)) return YES;
+  if (errno != ENOTSUP && errno != EINVAL) return NO;
+  struct stat info;
+  if (fstatat(from, source, &info, AT_SYMLINK_NOFOLLOW)) return NO;
+  if (S_ISDIR(info.st_mode)) {
+    if (!fstatat(to, name, &info, AT_SYMLINK_NOFOLLOW)) { errno = EEXIST; return NO; }
+    return !renameat(from, source, to, name);
+  }
+  int in = openat(from, source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (in < 0) return NO;
+  int out = openat(to, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  BOOL copied = out >= 0 && !fcopyfile(in, out, NULL, COPYFILE_DATA);
+  int cause = errno;
+  close(in);
+  if (out >= 0 && close(out)) copied = NO;
+  if (copied) unlinkat(from, source, 0);
+  else if (out >= 0) unlinkat(to, name, 0);
+  errno = cause;
+  return copied;
 }
 
 BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWritingOptions mode, ShatterError error) {
@@ -279,7 +319,8 @@ BOOL ShatterWriteImageForRequest(NSData *data, NSString *path, NSDataWritingOpti
       ShatterFail(error, @"refused", @"The picture request was canceled.");
       return NO;
     }
-    published = renamex_np(stage.fileSystemRepresentation, path.fileSystemRepresentation, exclusive ? RENAME_EXCL : 0) == 0;
+    published = exclusive ? ShatterPublish(AT_FDCWD, stage.fileSystemRepresentation, AT_FDCWD, path.fileSystemRepresentation)
+                          : rename(stage.fileSystemRepresentation, path.fileSystemRepresentation) == 0;
     if (published) return YES;
     if (errno == EEXIST) ShatterFail(error, @"conflict", @"Choose a new output path.");
     else ShatterFail(error, @"failed", @"Could not save the file. Check the output folder.");
@@ -1784,7 +1825,7 @@ static NSDictionary *NameFolder(NSDictionary *input, ShatterError error) {
   BOOL copied = output >= 0 && fcopyfile(original, output, NULL, COPYFILE_DATA) == 0;
   if (original >= 0) close(original);
   if (output >= 0 && close(output) != 0) copied = NO;
-  BOOL published = copied && renameatx_np(dir, temporary.fileSystemRepresentation, dir, name.fileSystemRepresentation, RENAME_EXCL) == 0;
+  BOOL published = copied && ShatterPublish(dir, temporary.fileSystemRepresentation, dir, name.fileSystemRepresentation);
   int cause = errno;
   if (!published && output >= 0) unlinkat(dir, temporary.fileSystemRepresentation, 0);
   close(dir);

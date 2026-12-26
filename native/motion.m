@@ -765,7 +765,7 @@ static NSDictionary *Film(NSDictionary *input, ShatterError error) {
     BOOL published = NO;
     @try {
       if (!SHMovie(@{@"out":stage, @"fps":@(fps), @"duration":@(nextafter(seconds,0))},size,draw,error)) return nil;
-      published = renamex_np(stage.fileSystemRepresentation, out.fileSystemRepresentation, RENAME_EXCL) == 0;
+      published = ShatterPublish(AT_FDCWD, stage.fileSystemRepresentation, AT_FDCWD, out.fileSystemRepresentation);
       if (!published) return ShatterFail(error, errno == EEXIST ? @"conflict" : @"failed", @"Choose a new writable video path.");
     } @finally {
       if (!published) unlink(stage.fileSystemRepresentation);

@@ -1755,7 +1755,7 @@ void ShatterOpenTools(void) {
       *error = ShatterRefusal(@"usage", @"Give absolute paths for the staged and final folders.");
       return nil;
     }
-    if (renamex_np(from.fileSystemRepresentation, out.fileSystemRepresentation, RENAME_EXCL) == 0) return @{@"changed": @YES};
+    if (ShatterPublish(AT_FDCWD, from.fileSystemRepresentation, AT_FDCWD, out.fileSystemRepresentation)) return @{@"changed": @YES};
     if (errno == EEXIST) *error = ShatterRefusal(@"conflict", @"Choose a new folder.");
     else *error = ShatterRefusal(@"failed", @"Could not publish the output folder.");
     return nil;

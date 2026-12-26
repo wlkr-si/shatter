@@ -186,7 +186,7 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
                 let path = shatter.text(status, "path")
                 if !path.ends_with(".m4a") { return shatter.refuse("not-running", "No audio was saved.") }
                 try {
-                    let _ = std.sys.Fs.copy_file_with(path, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+                    shatter.engine.publish_copy(path, out)?
                 } catch { std.sys.IoError { kind, .. } => return shatter.put_text(shatter.engine.file_error(kind), "saved", path) }
                 return shatter.put_text(shatter.put_text(reply, "saved", path), "path", out)
             }

@@ -160,7 +160,7 @@ pub fn publish_sheet(source: str, out: str, reply: str) -> str needs { World } f
     if !shatter.flag(reply, "dry") {
         let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(tiles)},\"out\":${shatter.quote(folder)}}")
         if !shatter.text(moved, "code").is_empty() { return moved }
-        let copy = try std.sys.Fs.copy_file_with(source, out, std.sys.CopyOptions { overwrite: .FailIfExists })
+        let copy = try publish_copy(source, out)
         if copy is .Err(std.sys.IoError { kind, .. }) {
             let rollback = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(folder)},\"out\":${shatter.quote(tiles)}}")
             let error = file_error(kind)

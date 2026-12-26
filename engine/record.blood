@@ -151,7 +151,7 @@ priv fn video_file(op: str, request: str, client: i32) -> str needs { World } {
         let waiting = shatter.native.call("film.check-client", "{\"client\":$client}")
         if !shatter.text(waiting, "code").is_empty() { return waiting }
         let out = shatter.text(request, "out")
-        let _ = std.sys.Fs.copy_file_with(stage, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        publish_copy(stage, out)?
         shatter.put_text(output, "path", out)
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
@@ -539,7 +539,7 @@ priv fn save_audio(path: str) -> str needs { World } {
         std.sys.Fs.make_dir_all(folder)?
         let name = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S-%N")
         let out = std.path.join(folder, "Shatter-$name.m4a")
-        let _ = std.sys.Fs.copy_file_with(path, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        publish_copy(path, out)?
         clear_stage(path)
         shatter.put_text("{}", "path", out)
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
@@ -644,7 +644,7 @@ priv fn export_recording(request: str, client: i32) -> str needs { World } {
         if has_edit("${home()}/captures/$id") { return shatter.refuse("refused", "Export the edited picture as PNG.") }
         if !(std.sys.Fs.lstat(original)?.kind is .File) { return shatter.refuse("refused", "The original is not a regular file.") }
         if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
-        if !dry { let _ = std.sys.Fs.copy_file_with(original, out, std.sys.CopyOptions { overwrite: .FailIfExists })? }
+        if !dry { publish_copy(original, out)? }
         "{\"id\":\"$id\",\"path\":${shatter.quote(out)},\"dry\":$dry,\"changed\":${!dry}}"
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }

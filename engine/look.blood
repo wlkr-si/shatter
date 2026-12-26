@@ -267,7 +267,7 @@ priv fn compare_pictures(request: str) -> str needs { World } {
         if pixels == 0 { summary = shatter.put_text(summary, "reason", "No pixels were compared.") }
         if !named.is_null() { summary = shatter.put(summary, "areas", shatter.field(result, "areas").encode()) }
         if !out.is_empty() {
-            try { let _ = std.sys.Fs.copy_file_with(path, out, std.sys.CopyOptions { overwrite: .FailIfExists })? }
+            try { publish_copy(path, out)? }
             catch { std.sys.IoError { kind, .. } => return file_error(kind) }
             summary = shatter.put_text(summary, "out", out)
         }

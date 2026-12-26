@@ -20,7 +20,7 @@ priv fn publish_report(out: str, source: str) needs { std.sys.Fs } fails { std.s
         std.sys.Fs.remove_os(scratch) ?? ()
     }
     std.sys.Fs.write_all(fd, std.bytes.of_str(source))?
-    std.sys.Fs.link_os(scratch, std.path.OsPath.from_str(out))?
+    publish_copy(scratch.to_str() ?? "", out)?
 }
 
 pub fn report_result(reply: str, out: str, source: str, dry: bool) -> str needs { std.sys.Fs } {

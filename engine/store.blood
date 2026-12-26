@@ -71,7 +71,7 @@ priv fn local_store(job: StoreJob) -> str needs { World } fails { std.sys.IoErro
     }
     let path = "$root/$key"
     if previous.is_empty() {
-        let _ = std.sys.Fs.copy_file_with(file, path, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        publish_copy(file, path)?
     }
     let info = std.sys.Fs.lstat(path) catch {
         std.sys.IoError { kind, .. } => {

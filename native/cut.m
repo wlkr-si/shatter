@@ -14,17 +14,23 @@ extern BOOL ShatterFilmClientGone(NSDictionary *input);
 
 static BOOL CompleteMovie(int fd, uint64_t size) {
   uint64_t at = 0;
+  BOOL movie = NO, media = NO;
   for (NSUInteger count = 0; at < size; count++) {
     uint8_t bytes[16];
-    if (count == 1000000 || size - at < 8 || pread(fd, bytes, 8, at) != 8) return NO;
+    if (size - at < 8) return movie && media;
+    if (count == 1000000 || pread(fd, bytes, 8, at) != 8) return NO;
+    BOOL header = !memcmp(bytes + 4, "moov", 4), data = !memcmp(bytes + 4, "mdat", 4);
+    BOOL ended = movie && media && !header && !data;
     uint64_t length = OSReadBigInt32(bytes, 0);
     if (!length) return YES;
     if (length == 1) {
-      if (size - at < 16 || pread(fd, bytes + 8, 8, at + 8) != 8) return NO;
+      if (size - at < 16 || pread(fd, bytes + 8, 8, at + 8) != 8) return ended;
       length = OSReadBigInt64(bytes, 8);
-      if (length < 16) return NO;
+      if (length < 16) return ended;
     }
-    if (length < 8 || length > size - at) return NO;
+    if (length < 8 || length > size - at) return ended;
+    movie |= header;
+    media |= data;
     at += length;
   }
   return YES;

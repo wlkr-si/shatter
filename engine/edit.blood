@@ -4,6 +4,12 @@ priv fn optional_document(path: str) -> str needs { std.sys.Fs } fails { std.sys
     if std.sys.Fs.exists(path)? { read_json(path)? } else { "" }
 }
 
+priv fn edit_snapshot(path: str, stack: str, history: bool) -> (str, str) needs { World } fails { std.sys.IoError } {
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    (optional_document(path)?, if history { optional_document(stack)? } else { "" })
+}
+
 priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool) -> str needs { World } {
     let options = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"frame\":${!exclusive && format == "bgra"}"
     if doc.effects.is_empty() {
@@ -65,7 +71,7 @@ priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, keep: bool) -> str 
     ""
 }
 
-priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.EditDocument) -> str needs { World } fails { std.sys.IoError } {
+priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.EditDocument, saved: str) -> str needs { World } fails { std.sys.IoError } {
     let out = shatter.text(request, "out")
     let external = !out.is_empty()
     if external && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
@@ -91,8 +97,20 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
         out = "$dir/$name.$format"
     } else if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output path.") }
     if shatter.flag(request, "dry") { return "{\"dry\":true,\"changed\":false,\"path\":${shatter.quote(out)}}" }
-    let result = edit_render(item.original, doc, out, format, quality, external)
+    let committed = !external && format == "png" && shatter.field(request, "edit").is_null()
+    let stage = if committed { "${home()}/run/render-${std.sys.Clock.now()}.png" } else { out.clone() }
+    defer { if committed { std.sys.Fs.remove(stage) ?? () } }
+    let result = edit_render(item.original, doc, stage, format, quality, external)
     if !shatter.text(result, "error").is_empty() { return result }
+    if committed {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document("$dir/edit.json")? != saved {
+            return shatter.refuse("conflict", "The edit changed while rendering. Read it again.")
+        }
+        std.sys.Fs.rename(stage, out)?
+        result = shatter.put(shatter.put(result, "path", shatter.quote(out)), "out", shatter.quote(out))
+    }
     shatter.put(shatter.put(result, "id", shatter.quote(item.id)), "changed", "true")
 }
 
@@ -111,19 +129,28 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     let action = if ask.starts_with("edit.") { ask[5..ask.len()].clone() } else { shatter.text(request, "action") }
     if action.is_empty() { action = "show" }
     let dry = shatter.flag(request, "dry")
-    let saved = optional_document(path)?
+    let expected = shatter.field(request, "if_revision")
+    let (saved, old_stack) = edit_snapshot(path, stack, !render || !expected.is_null())?
     let history = shatter.EditHistory {}
+    if !old_stack.is_empty() {
+        history = std.json.decode<shatter.EditHistory>(old_stack) catch { std.json.Bad { .. } => return shatter.refuse("failed", "The undo history could not be read.") }
+    }
+    if !expected.is_null() {
+        let .Some(revision) = expected.as_u64() else { return shatter.refuse("usage", "Give a whole edit revision.") }
+        if !render && action == "show" && revision == history.revision {
+            return "{\"id\":${shatter.quote(item.id)},\"revision\":$revision,\"unchanged\":true,\"changed\":false}"
+        }
+        if (render || action != "show") && revision != history.revision {
+            return shatter.refuse("conflict", "The edit changed. Read it again before writing.")
+        }
+    }
     let doc = if saved.is_empty() { shatter.EditDocument {} } else { shatter.edit_decode(saved)? }
     if render {
         if preview { doc = shatter.edit_decode(std.json.encode(shatter.field(request, "edit")))? }
         prepare_edit(mut doc, mut history, item)?
         let problem = edit_assets(mut doc, dir, false)?
         if !problem.is_empty() { return problem }
-        return edit_output(item, dir, request, doc)?
-    }
-    let old_stack = optional_document(stack)?
-    if !old_stack.is_empty() {
-        history = std.json.decode<shatter.EditHistory>(old_stack) catch { std.json.Bad { .. } => return shatter.refuse("failed", "The undo history could not be read.") }
+        return edit_output(item, dir, request, doc, saved)?
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
     let before = std.json.encode(doc)
@@ -139,6 +166,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     let target = if empty { item.original.clone() } else { "$dir/render.png" }
     if changed {
         shatter.edit_remember(mut history, action, before)
+        history.revision += 1
         let records = std.json.encode(history)
         if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused", "Use a smaller edit document.") }
         let stage = "${home()}/run/render-${std.sys.Clock.now()}.png"
@@ -159,7 +187,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         if !empty { std.sys.Fs.rename(stage, target)? }
         else { std.sys.Fs.remove("$dir/render.png") ?? () }
     }
-    "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edit\":$after,\"next\":${history.next},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
+    "{\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(target)},\"edit\":$after,\"next\":${history.next},\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"changed\":$changed,\"dry\":$dry}"
 }
 
 pub fn edit(request: str) -> str needs { World } {

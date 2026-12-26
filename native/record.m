@@ -1416,10 +1416,13 @@ static ShatterRecording *current;
   int64_t index = _sample || _firstMovedFrame || !_frames ? _next : tick;
   CVPixelBufferRef image = [self copyFrame:(double)index / _fps];
   NSError *failure = nil;
-  BOOL ok = image && [_writer append:image time:CMTimeMake(index, _fps) error:&failure];
+  CMTime at = CMTimeMake(index, _fps);
+  BOOL lastAfterGap = index > _next && _limit > 0 && index + 1 == frameLimit && CMTimeCompare(ShatterVideoTime(_limit),at) > 0;
+  BOOL ok = image && (lastAfterGap ? ShatterWriteFrame(_writer.video,image,at,ShatterVideoTime(_limit),&failure) :
+      [_writer append:image time:at error:&failure]);
   if (image) CVPixelBufferRelease(image);
   if (!ok) {
-    [self end:failure ?: ShatterRefusal(@"failed", @"Could not make a video frame.")];
+    [self end:failure ?: _writer.file.error ?: ShatterRefusal(@"failed", @"Could not make a video frame.")];
     return;
   }
   _frames++;

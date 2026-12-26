@@ -1,0 +1,18 @@
+namespace shatter.cli
+
+pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() == 2 && args[1] == "languages" { return ask("{\"ask\":\"text.languages\"}") }
+    let start: u64 = if (args.get(1) ?? "") == "read" { 2 } else { 1 }
+    if args.len() <= start { return usage("Give a picture path or capture ID.") }
+    let req = "{\"ask\":\"text.read\",\"path\":${shatter.quote(args[start])},\"dry\":$dry}"
+    let i = start + 1
+    while i < args.len() {
+        if i + 1 >= args.len() { return usage("Give a value for the text option.") }
+        match args[i] {
+            "--languages" | "--language" => { req = shatter.put(req, "languages", std.json.encode(args[i + 1].split(","))) }
+            _ => { return usage("Use --languages followed by comma-separated languages.") }
+        }
+        i += 2
+    }
+    ask(req)
+}

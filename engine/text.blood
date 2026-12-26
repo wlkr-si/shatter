@@ -1,0 +1,6 @@
+namespace shatter.engine
+
+pub fn read_text(request: str) -> str needs { World } {
+    if shatter.text(request, "ask") == "text.languages" { return shatter.native.call("text.read", "{\"list\":true}") }
+    shatter.native.call("text.read", request)
+}

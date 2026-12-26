@@ -12,3 +12,5 @@ Ask before capturing someone's screen, recording audio, replacing a clipboard, o
 Keep a file in the library with `shatter import FILE --name NAME --tag TAG --json`. The result includes id, original and thumb.
 
 Use `video sample --out /path/sample.mp4` for ten seconds of motion without screen access. Inspect with `video info PATH`, extract a PNG with `video frame PATH --at 1.5 --out PNG`, or make a contact sheet with `video sheet PATH --out PNG`. Save a clip with `video trim PATH --from 1 --to 4 --out MP4`. Use `video gif PATH --fps 15 --width 640 --max-bytes 2000000 --out GIF` for a looping GIF. Fitting may reduce width or frame rate. Always give a new output path.
+
+Read a picture with `shatter text /absolute/path.png --json`. Each line and each of its words has text, confidence and x, y, w, h in pixels from the top left. Use `text languages` to choose a list for `--languages en-US,fr-FR`.

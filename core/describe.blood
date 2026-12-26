@@ -17,6 +17,8 @@ pub fn commands() -> Vec<Command> {
         entry("video sheet PATH --out PNG [--columns N] [--rows N] [--width PX]", "video.sheet", "Make a contact sheet with times", true),
         entry("video trim PATH --out MP4 [--from SEC] [--to SEC]", "video.trim", "Save a segment of a video", true),
         entry("video gif PATH --out GIF [--fps N] [--width PX] [--max-bytes N]", "video.gif", "Make a looping GIF within a byte limit", true),
+        entry("text PATH [--languages en-US,fr-FR]", "text.read", "Read lines and words with pixel boxes and confidence", false),
+        entry("text languages", "text.languages", "List supported recognition languages", false),
         entry("ask JSON", "", "Send a single request to the resident", true),
         entry("describe", "describe", "List commands and refusal codes", false),
     ]

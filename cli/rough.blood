@@ -368,7 +368,8 @@ priv fn Rough.probe(mut r: Rough, name: str, reply: str) fails { BenchError } {
     let message = shatter.reply_text(reply, "error")
     require_rough((std.json.decode<std.json.Value>(reply) ?? .Null).is_object(), "Invalid JSON from $name.")?
     if !message.is_empty() {
-        require_rough(code != "failed" && code != "timeout" && (code != "not-running" || name == "window.tree") && !message.contains("closed the connection"), "$name lost its resident: $code.")?
+        let idle_recording = (name == "record.restart" || name == "record.discard") && message == "Start a recording first."
+        require_rough(code != "failed" && code != "timeout" && (code != "not-running" || name == "window.tree" || idle_recording) && !message.contains("closed the connection"), "$name lost its resident: $code.")?
         require_rough(!code.is_empty(), "Unnamed refusal from $name.")?
         r.refused += 1
     }

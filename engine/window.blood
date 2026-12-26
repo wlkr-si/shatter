@@ -20,7 +20,7 @@ priv struct Part {
     can: bool
 }
 
-priv struct Screen { page: str, width: u64, height: u64, revision: u64, parts: Vec<Part> }
+priv struct Screen { page: str, width: u64, height: u64, parts: Vec<Part> }
 
 @derive(std.Json)
 priv struct Window {
@@ -146,7 +146,7 @@ priv fn rune(door: str, method: str, params: str) -> std.json.Value needs { std.
 
 priv fn screen(door: str) -> Screen needs { World } fails { WindowError } {
     let v = rune(door, "tree", "{}")?
-    let out = Screen { page: "", width: 0, height: 0, revision: count(v, "revision"), parts: [] }
+    let out = Screen { page: "", width: 0, height: 0, parts: [] }
     let .Some(tree) = v.get_view("tree") else { return out }
     if tree.get_view("viewport") is .Some(size) {
         if size.at_view(0) is .Some(w) { out.width = (w.as_f64() ?? 0.0).to_u64() }
@@ -221,22 +221,11 @@ priv fn input(door: str, event: str) needs { World } fails { WindowError } {
 }
 
 priv fn press(door: str, target: str) needs { World } fails { WindowError } {
-    for round in 0..30u64 {
-        let s = screen(door)?
-        let p = s.seek(target)?
-        let act = if p.role == "textbox" || p.role == "slider" { "focus" } else { "click" }
-        try {
-            let _ = rune(door, "action", "{\"revision\":${s.revision},\"key\":${std.json.encode(p.path)},\"action\":\"$act\"}")?
-            break
-        } catch {
-            WindowError { why, code } => {
-                if round == 29 || code != "failed" { fail WindowError { why, code } }
-                let _ = rune(door, "input", "{\"events\":[{\"type\":\"pointer-leave\"}],\"timeout\":1}") ?? std.json.Value.Null
-                std.time.sleep(std.time.millis(20))
-            }
-        }
-    }
-    settle(door)
+    let s = screen(door)?
+    let p = s.seek(target)?
+    let duplicate = s.parts.any({ other => other.key == p.key && other.path != p.path })
+    let key = if p.key.is_empty() || duplicate { p.path } else { p.key }
+    input(door, "{\"type\":\"click\",\"key\":${std.json.encode(key)},\"hold\":0.01}")?
 }
 
 priv fn key_named(word: str) -> str fails { WindowError } {

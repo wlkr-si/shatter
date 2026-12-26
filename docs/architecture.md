@@ -145,4 +145,4 @@ Every source (hotkey, command, overlay, import, watch folder, recording, scroll)
 
 ## The window
 
-The window is a separate Rune program that talks to `shatter.sock` like any other client and listens on `run/window.sock` for Rune's inspector. `shatter window` and `shatter shot` drive it, as in Body's `cli/window.blood`. The editor shows pictures made by `render`, so the screen, the file and the upload are always the same pixels.
+The window is a separate Rune program that talks to `shatter.sock` like any other client and listens on `run/window.sock` for Rune's inspector. `shatter window` and `shatter shot` drive it, as in Body's `cli/window.blood`. Press resolves a label or key in the current tree. Rune locates the visible center of that key or its full path when it handles the click. Playback and other animations can advance between those steps. The editor shows pictures made by `render`, so the screen, the file and the upload are always the same pixels.

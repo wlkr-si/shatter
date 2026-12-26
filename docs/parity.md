@@ -650,7 +650,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Keyframe seek | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
 | Twelve-frame scrub preview | Ran | `shot FILE --page Editor --do "wait Playhead"` showed twelve samples across the timeline of a generated video. |
 | Play | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play"` changed Play to Pause on a silent sample. |
-| Pause | Ran | After `--do "press play"` add `--do "wait Pause" --do "key space"`. The offscreen control returned to Play. |
+| Pause | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play" --do "wait Pause" --do "press Pause"` returned to Play. Three play and pause cycles worked in one shot, as did Space. |
 | Seek | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "click 560 680"` moved to 0.29 of 0.57 seconds at the default size. |
 | Playback volume | Gap | The editor is a muted preview. |
 | Full-screen player | Gap | The editor is a muted preview. |

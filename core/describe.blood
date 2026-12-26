@@ -243,7 +243,7 @@ pub fn commands() -> Vec<Command> {
         entry("window tree", "window.tree", "Read visible text, control keys and bounds", false),
         entry("window film ID --duration SEC", "window.film", "Record Shatter’s own window into history for 1 to 30 seconds, even when covered. Silent, without a pointer, at up to 10 snapshots per second", true),
         entry("window shot PNG [--replace]", "window.shot", "Picture the live window", true),
-        entry("window press TARGET", "window.press", "Press a key or label, or focus a field", true),
+        entry("window press TARGET", "window.press", "Click the visible center of a control by key or label, including during animation", true),
         entry("window type TEXT", "window.type", "Insert text in a focused field", true),
         entry("window key CHORD", "window.key", "Send a shortcut inside Shatter", true),
         entry("window click X Y", "window.click", "Select in window points", true),

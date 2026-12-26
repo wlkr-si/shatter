@@ -1,8 +1,14 @@
 # Private words
 
-Shatter covered **67 to 87 in 100 private values** by itself on pictures it had not seen. On the latest set, it outlined every exposed pixel for 64 of the 67 misses and partial covers. Check every outline and the whole picture before sharing.
+On the builder’s unseen pictures, Shatter covered **67 to 87 in 100 private values** by itself. On the builder’s final set, 3 of 200 values had exposed ink outside every warning box and 24 of 150 clean pictures warned. On an independent set, 8 of 120 values had exposed ink with no warning at that spot and 10 of 80 clean pictures warned. Check every outline and the whole picture before sharing.
 
 The earlier set had 15 groups centered on the automatic patterns and 398 of 420 pictures at 2×. The final set had 20 groups and 70 of 350 pictures at 1×. It gave one-time codes, record IDs, unlabeled random strings and multiword passwords ten pictures each. Only four of those 40 were covered in full. The other 160 had 129 full covers. The two rates describe different mixes of values and layouts. The finder stayed the same for this work.
+
+## Independent check, 2026-12-26
+
+A separate review froze 120 distinct invented values in 12 groups and 80 clean pictures before running Shatter. It used ten layouts with same-line and separate fields, 18–29 pixel type, light and dark panels, wrapping and a quarter turn. On `c23e299`, 68 values were fully covered, 9 partly covered and 43 missed. Four partials and four misses had exposed ink with no overlap from a local warning. The other 44 had warnings over all their exposed ink. Ten clean pictures warned and five received a cover. Neither warning target held on this set.
+
+The silent failures were three partially covered phone extensions, one partially covered reply address, two missed record identifiers, one missed member identifier and one missed verification code. The review kept the warning rules frozen. Compared with `e90f2cf` before #91, the 200 one-picture batch calls returned identical cover counts, refusals and decoded export pixels.
 
 ## Warnings at the exposed words, 2026-12-26
 

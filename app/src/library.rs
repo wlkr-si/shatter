@@ -405,7 +405,7 @@ impl Library {
             && self.query.text.is_empty()
             && let Some(offset) = entries.iter().position(|it| it.id() == self.items[0].id())
             && offset > 0
-            && entries.len() >= self.items.len()
+            && entries.len() - offset == self.items.len()
             && entries[offset..].iter().zip(&self.items).all(|(a, b)| a.meta == b.meta && a.modified == b.modified && a.directory == b.directory)
         {
             self.deferred = true;

@@ -752,15 +752,20 @@ priv fn separated_field_value(label: str, text: str) -> bool {
     }
 }
 
-priv fn private_gutter(lines: Vec<ReadLine>) -> i64 {
+priv fn private_gutter(lines: Vec<ReadLine>, mut paired: Set<u64>) -> i64 {
     let split = gutter(lines, true)
     if split == 0 { return 0 }
     for i in 0..lines.len() {
         let left = lines[i]
         if left.x >= split { continue }
-        if std.text.lower(left.text.trim()) == "ssn" &&
-            lines.any({ right => right.x >= split && same_row(line_box(left), line_box(right)) && ssn_shape(stripped(right.text.trim())) }) {
-            return 0
+        if std.text.lower(left.text.trim()) == "ssn" {
+            for j in 0..lines.len() {
+                let right = lines[j]
+                if right.x >= split && same_row(line_box(left), line_box(right)) && ssn_shape(stripped(right.text.trim())) {
+                    let _ = paired.insert(j)
+                    break
+                }
+            }
         }
         if i > 0 && lines[i - 1].x < split {
             let prior = lines[i - 1]
@@ -770,10 +775,17 @@ priv fn private_gutter(lines: Vec<ReadLine>) -> i64 {
                 let first = number_run(stripped(left.text.replace(" ", "")))
                 let gap = left.y - prior.y - prior.h
                 if first.len() >= 8 && first.len() < 13 && gap >= 0 && gap <= left.h &&
-                    (left.x - prior.x).abs() <= left.h && lines.any({ right =>
+                    (left.x - prior.x).abs() <= left.h {
+                    for j in 0..lines.len() {
+                        let right = lines[j]
+                        if right.x < split || !same_row(line_box(left), line_box(right)) { continue }
                         let tail = number_run(stripped(right.text.replace(" ", "")))
-                        right.x >= split && same_row(line_box(left), line_box(right)) && !tail.is_empty() && card_sum("$first$tail")
-                    }) { return 0 }
+                        if !tail.is_empty() && card_sum("$first$tail") {
+                            let _ = paired.insert(j)
+                            break
+                        }
+                    }
+                }
             }
         }
         if !left.text.ends_with(":") && !left.text.ends_with("=") { continue }
@@ -813,14 +825,23 @@ priv fn private_scan(page: Reading, kinds: Vec<str>) -> PrivateScan {
         }
         let height = if turn % 2 == 0 { page.h } else { page.w }
         let width = if turn % 2 == 0 { page.w } else { page.h }
-        let split = private_gutter(lines)
+        let paired = Set.new<u64>()
+        let split = private_gutter(lines, mut paired)
         let hits: Vec<PrivateHit> = []
         let review: Vec<PickBox> = []
         for second in [false, true] {
             if second && split <= 0 { break }
             let rows: Vec<ReadLine> = []
             let text = ""
-            read_column(lines, split, second, false, mut rows, mut text)
+            if split > 0 && !paired.is_empty() {
+                let column: Vec<ReadLine> = []
+                for i in 0..lines.len() {
+                    if (lines[i].x >= split && !paired.contains(i)) == second { column.push(lines[i].clone()) }
+                }
+                read_column(column, 0, false, false, mut rows, mut text)
+            } else {
+                read_column(lines, split, second, false, mut rows, mut text)
+            }
             private_scan_column(Reading { w: width, h: height, lines: rows, text }, kinds, mut hits, mut review)
         }
         let back = (4 - turn) % 4

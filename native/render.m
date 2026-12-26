@@ -504,6 +504,47 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error
   return YES;
 }
 
+CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks) {
+  CGContextRef c = Canvas(w,h);
+  if (!c) return NULL;
+  CGContextSetInterpolationQuality(c,kCGInterpolationNone);
+  Draw(c,source,CGRectMake(0,0,w,h));
+  CGFloat unit = MAX(2, round(MIN(w,h)/200.0));
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
+  NSError *error = nil;
+  for (NSDictionary *mark in marks) {
+    CGContextSaveGState(c);
+    BOOL painted = Paint(c,mark,unit,&error);
+    CGContextRestoreGState(c);
+    if (!painted) break;
+  }
+  [NSGraphicsContext restoreGraphicsState];
+  CGImageRef result = error ? NULL : CGBitmapContextCreateImage(c);
+  CGContextRelease(c);
+  return result;
+}
+
+void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
+  CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+  if ([mark[@"kind"] isEqual:@"pixelate"]) {
+    CGRect r = Box(mark);
+    CGImageRef patch = CGImageCreateWithImageInRect(base,r);
+    if (!patch) return;
+    NSMutableDictionary *local = [mark mutableCopy];
+    local[@"x"] = local[@"y"] = @0;
+    CGImageRef result = ShatterMarkedImage(patch,CGImageGetWidth(patch),CGImageGetHeight(patch),@[local]);
+    CGImageRelease(patch);
+    if (result) {
+      Draw(c,result,r);
+      CGImageRelease(result);
+    }
+  } else {
+    NSError *error = nil;
+    Paint(c,mark,MAX(2,round(MIN(CGImageGetWidth(base),CGImageGetHeight(base))/200.0)),&error);
+  }
+}
+
 static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, NSError **error) {
   CGFloat pad = round(Number(back, @"pad", 64));
   CGFloat radius = Number(back, @"radius", 12);

@@ -39,8 +39,16 @@ static NSRect DesktopRect(NSRect r) {
 @property NSUInteger revision;
 @property NSTimeInterval eventTime;
 @property double drawMS;
+@property NSArray *marks;
+@property BOOL pending;
+@property id preview;
+@property NSRect previewRect;
+@property NSArray *drawn;
 @end
 
+extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks);
+extern void ShatterDrawDraft(CGImageRef base, NSDictionary *mark);
+static NSArray *Buttons(SHFrozen *f, NSRect screen);
 static SHFrozen *frozen;
 static NSUInteger displayGeneration;
 
@@ -115,6 +123,10 @@ static NSUInteger displayGeneration;
     @"rect":_selection[@"rect"] ?: @{}, @"color":[self colorAt:pixel], @"scale":@(_scale),
     @"session":_token, @"revision":@(_revision), @"purpose":_purpose} mutableCopy];
   if (_drawMS > 0) reply[@"draw_ms"] = @(_drawMS);
+  reply[@"selection_scale"] = @((NSInteger)MAX(1,[self scaleFor:Box(_selection[@"rect"])]));
+  reply[@"marks"] = _marks ?: @[];
+  reply[@"tool"] = _selection[@"tool"] ?: @"select";
+  reply[@"buttons"] = Buttons(self,_bounds);
   if (Coordinate(input[@"x"]) && Coordinate(input[@"y"]) && ![_selection[@"dragging"] boolValue]) {
     p = NSMakePoint([input[@"x"] doubleValue], [input[@"y"] doubleValue]);
     reply[@"snap"] = Coordinates([self targetAt:p control:[input[@"option"] boolValue]]);
@@ -157,10 +169,101 @@ static void Frame(NSRect r, CGFloat width, NSColor *color) {
   CGContextEOFillPath(c);
 }
 
+static NSArray *Buttons(SHFrozen *f, NSRect screen) {
+  NSDictionary *s = f.selection;
+  if ((f.purpose.length && ![f.purpose isEqual:@"region"]) || ![s[@"fixed"] boolValue] || [s[@"dragging"] boolValue]) return @[];
+  NSRect r = NSIntersectionRect(Box(s[@"rect"]),screen);
+  if (NSIsEmptyRect(r)) return @[];
+  NSArray *tools = @[
+    @[@"select",@"Select",@"cursorarrow",@"V"], @[@"arrow",@"Arrow",@"arrow.up.right",@"R"],
+    @[@"box",@"Box",@"rectangle",@"B"], @[@"text",@"Text",@"textformat",@"T"],
+    @[@"highlight",@"Highlight",@"highlighter",@"H"], @[@"pixelate",@"Pixelate",@"square.grid.3x3.fill",@"P"],
+    @[@"cover",@"Cover",@"rectangle.fill",@"X"], @[@"undo",@"Undo",@"arrow.uturn.backward",@"⌘Z"],
+    @[@"copy",@"Copy",@"doc.on.doc",@"⌘C"], @[@"save",@"Save",@"arrow.down.to.line",@"⌘S"],
+    @[@"pin",@"Pin",@"pin",@"N"], @[@"share",@"Share",@"square.and.arrow.up",@"U"],
+    @[@"edit",@"Open in editor",@"pencil.and.outline",@"E"]
+  ];
+  CGFloat cell = 29;
+  NSInteger cols = MAX(1,MIN((NSInteger)tools.count,(NSInteger)floor((screen.size.width-16)/cell)));
+  NSInteger rows = (tools.count + cols-1)/cols;
+  CGFloat w = cols*cell, h = rows*cell;
+  CGFloat x = Fit(floor(NSMidX(r)-w/2),w,NSMinX(screen)+8,NSMaxX(screen)-8);
+  CGFloat y = NSMaxY(r)+13;
+  if (y+h+8 > NSMaxY(screen)) y = NSMinY(r)-h-13;
+  if (y < NSMinY(screen)+8) y = Fit(NSMaxY(r)-h-12,h,NSMinY(screen)+8,NSMaxY(screen)-8);
+  NSString *active = @{@"rect":@"box",@"marker":@"highlight",@"redact":@"cover"}[s[@"tool"] ?: @""] ?: s[@"tool"] ?: @"select";
+  NSMutableArray *buttons = [NSMutableArray array];
+  for (NSInteger i=0; i<tools.count; i++) {
+    NSArray *tool = tools[i];
+    NSRect rect = NSMakeRect(x+(i%cols)*cell,y+(i/cols)*cell,cell,cell);
+    [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":tool[3],
+      @"bounds":Coordinates(rect),@"active":@([active isEqual:tool[0]]),
+      @"enabled":@(![tool[0] isEqual:@"undo"] || f.marks.count > 0)}];
+  }
+  return buttons;
+}
+
+static NSRect BarBounds(NSArray *buttons) {
+  NSRect bounds = NSZeroRect;
+  for (NSDictionary *b in buttons) bounds = NSUnionRect(bounds,Box(b[@"bounds"]));
+  return NSIsEmptyRect(bounds) ? bounds : NSInsetRect(bounds,-4,-4);
+}
+
+static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent) {
+  if (!buttons.count) return;
+  NSRect bar = BarBounds(buttons);
+  Plate(bar);
+  [[NSColor colorWithWhite:1 alpha:0.15] setStroke];
+  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar,0.5,0.5) xRadius:6 yRadius:6] stroke];
+  for (NSDictionary *b in buttons) {
+    NSRect r = Box(b[@"bounds"]);
+    BOOL active = [b[@"active"] boolValue], enabled = [b[@"enabled"] boolValue];
+    if (active || (enabled && NSPointInRect(p,r))) {
+      [(active ? [accent colorWithAlphaComponent:0.15] : [NSColor colorWithWhite:1 alpha:0.12]) setFill];
+      [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,1,1) xRadius:4 yRadius:4] fill];
+    }
+    NSColor *color = active ? accent : [NSColor colorWithWhite:1 alpha:enabled ? 0.96 : 0.35];
+    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightMedium];
+    config = [config configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[color]]];
+    NSImage *icon = [[NSImage imageWithSystemSymbolName:b[@"symbol"] accessibilityDescription:b[@"label"]] imageWithSymbolConfiguration:config];
+    NSRect dest = NSMakeRect(round(NSMidX(r)-icon.size.width/2),round(NSMidY(r)-icon.size.height/2),icon.size.width,icon.size.height);
+    [icon drawInRect:dest fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+  }
+}
+
+static void DrawMarks(SHFrozen *f, NSRect r) {
+  if (NSIsEmptyRect(r) || !f.marks.count) return;
+  CGFloat scale = [f scaleFor:r];
+  if (scale < 1) return;
+  NSArray *done = f.pending ? [f.marks subarrayWithRange:NSMakeRange(0,f.marks.count-1)] : f.marks;
+  if (!NSEqualRects(f.previewRect,r) || ![done isEqual:f.drawn]) {
+    CGImageRef crop = CGImageCreateWithImageInRect((__bridge CGImageRef)f.image,[f pixelsFor:r]);
+    if (!crop) return;
+    f.preview = CFBridgingRelease(ShatterMarkedImage(crop,lround(r.size.width*scale),lround(r.size.height*scale),done));
+    CGImageRelease(crop);
+    f.previewRect = r;
+    f.drawn = done;
+  }
+  if (!f.preview) return;
+  [NSGraphicsContext saveGraphicsState];
+  CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+  CGContextClipToRect(c,r);
+  Paint((__bridge CGImageRef)f.preview,r);
+  if (f.pending) {
+    CGContextTranslateCTM(c,r.origin.x,r.origin.y);
+    CGContextScaleCTM(c,1/scale,1/scale);
+    ShatterDrawDraft((__bridge CGImageRef)f.preview,f.marks.lastObject);
+  }
+  [NSGraphicsContext restoreGraphicsState];
+}
+
 static void DrawSelection(SHFrozen *f, NSRect screen) {
   NSDictionary *s = f.selection;
   NSRect r = Box(s[@"rect"]);
   NSColor *accent = [NSColor colorWithSRGBRed:0.2 green:0.95 blue:0.51 alpha:1];
+  NSArray *buttons = Buttons(f,screen);
+  NSRect bar = BarBounds(buttons);
+  DrawMarks(f,r);
   NSBezierPath *shade = [NSBezierPath bezierPathWithRect:screen];
   if (!NSIsEmptyRect(r)) [shade appendBezierPathWithRect:NSIntersectionRect(r, screen)];
   shade.windingRule = NSWindingRuleEvenOdd;
@@ -187,12 +290,19 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
     CGFloat y = NSMinY(r) - 36;
     if (y < NSMinY(screen)+4) y = NSMaxY(r)+10;
     if (y > NSMaxY(screen)-30) y = NSMinY(screen)+10;
-    if (NSPointInRect(p, screen)) {
+    if (NSPointInRect(p, screen) && !NSIntersectsRect(bar,NSMakeRect(x,y,w,26))) {
       Plate(NSMakeRect(x,y,w,26));
       [size drawAtPoint:NSMakePoint(x+10,y+5) withAttributes:Type(13)];
     }
   }
+  DrawBar(buttons,p,accent);
   if (!NSPointInRect(p, screen)) return;
+  if (NSPointInRect(p,bar)) {
+    NSImage *arrow = NSCursor.arrowCursor.image;
+    NSPoint hot = NSCursor.arrowCursor.hotSpot;
+    [arrow drawInRect:(NSRect){{p.x-hot.x,p.y-hot.y},arrow.size} fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    return;
+  }
   for (int i=0; i<2; i++) {
     [(i ? NSColor.whiteColor : [NSColor colorWithWhite:0 alpha:0.58]) setFill];
     CGFloat d = 1-i;
@@ -202,6 +312,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
       NSRectFill(NSMakeRect(p.x-d, p.y + start, 1+2*d, 13));
     }
   }
+  if ([s[@"fixed"] boolValue] && ![s[@"dragging"] boolValue]) return;
+  if ([s[@"tool"] length] && ![s[@"tool"] isEqual:@"select"]) return;
   if (screen.size.width < 165 || screen.size.height < 180) return;
   CGFloat lx = p.x+24+138 <= NSMaxX(screen) ? p.x+24 : p.x-162;
   CGFloat ly = p.y+24+158 <= NSMaxY(screen) ? p.y+24 : p.y-182;
@@ -241,7 +353,21 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
+@interface SHPickButton : NSAccessibilityElement
+@property NSString *session;
+@end
+@implementation SHPickButton
+- (BOOL)accessibilityPerformPress {
+  if (!self.accessibilityEnabled || ![_session isEqual:frozen.token]) return NO;
+  ShatterEmit(@"overlay.input",@{@"session":_session,@"action":@"key",@"key":self.accessibilityIdentifier});
+  return YES;
+}
+@end
+
 @interface SHPickView : NSView
+@property CADisplayLink *pacer;
+@property NSDictionary *pendingMove;
+@property BOOL barClick;
 @property NSRect desktop;
 @property (weak) SHFrozen *frameSource;
 @end
@@ -262,14 +388,72 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
   if (_frameSource.eventTime && !_frameSource.drawMS)
     _frameSource.drawMS = (NSProcessInfo.processInfo.systemUptime - _frameSource.eventTime) * 1000;
 }
+- (NSArray *)accessibilityChildren {
+  NSMutableArray *children = [NSMutableArray array];
+  for (NSDictionary *b in Buttons(_frameSource,_desktop)) {
+    NSRect frame = DesktopRect(Box(b[@"bounds"]));
+    SHPickButton *item = [SHPickButton new];
+    item.accessibilityParent = self;
+    item.accessibilityRole = NSAccessibilityButtonRole;
+    item.accessibilityFrame = frame;
+    item.accessibilityLabel = b[@"label"];
+    item.accessibilityIdentifier = b[@"key"];
+    item.accessibilityHelp = b[@"shortcut"];
+    item.accessibilityEnabled = [b[@"enabled"] boolValue];
+    item.session = _frameSource.token;
+    [children addObject:item];
+  }
+  return children;
+}
+- (void)flushPointer {
+  _pacer.paused = YES;
+  if (_pendingMove && _frameSource) ShatterEmit(@"overlay.input",_pendingMove);
+  _pendingMove = nil;
+}
+- (void)frame:(CADisplayLink *)link { [self flushPointer]; }
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+  if (!window) { [_pacer invalidate]; _pacer = nil; }
+  [super viewWillMoveToWindow:window];
+}
+- (void)sendKey:(NSString *)key shift:(BOOL)shift {
+  if (!key || !_frameSource) return;
+  [self flushPointer];
+  ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"key",@"key":key,@"shift":@(shift)});
+}
 - (void)pointer:(NSEvent *)e action:(NSString *)action {
   if (!_frameSource) return;
   NSPoint p = [self.window convertPointToScreen:e.locationInWindow];
-  ShatterEmit(@"overlay.input", @{@"session":_frameSource.token, @"action":action,
-    @"x":@(floor(p.x)), @"y":@(floor(NSMaxY(NSScreen.screens.firstObject.frame)-p.y)),
-    @"shift":((e.modifierFlags & NSEventModifierFlagShift) ? @YES : @NO),
-    @"option":((e.modifierFlags & NSEventModifierFlagOption) ? @YES : @NO),
-    @"control":((e.modifierFlags & NSEventModifierFlagControl) ? @YES : @NO)});
+  p = NSMakePoint(floor(p.x),floor(NSMaxY(NSScreen.screens.firstObject.frame)-p.y));
+  if ([action isEqual:@"down"]) {
+    _barClick = NO;
+    NSArray *buttons = Buttons(_frameSource,_desktop);
+    if (NSPointInRect(p,BarBounds(buttons))) {
+      _barClick = YES;
+      for (NSDictionary *b in buttons) {
+        if (NSPointInRect(p,Box(b[@"bounds"])) && [b[@"enabled"] boolValue]) [self sendKey:b[@"key"] shift:NO];
+      }
+      return;
+    }
+  }
+  if (_barClick) {
+    if ([action isEqual:@"up"]) _barClick = NO;
+    return;
+  }
+  NSDictionary *input = @{@"session":_frameSource.token, @"action":action, @"x":@(p.x), @"y":@(p.y),
+    @"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0),
+    @"option":@((e.modifierFlags & NSEventModifierFlagOption) != 0),
+    @"control":@((e.modifierFlags & NSEventModifierFlagControl) != 0)};
+  if ([action isEqual:@"move"]) {
+    _pendingMove = input;
+    if (!_pacer) {
+      _pacer = [self displayLinkWithTarget:self selector:@selector(frame:)];
+      [_pacer addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    _pacer.paused = NO;
+  } else {
+    [self flushPointer];
+    ShatterEmit(@"overlay.input",input);
+  }
 }
 - (void)mouseMoved:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (void)mouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }
@@ -277,15 +461,23 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
 - (void)mouseUp:(NSEvent *)e { [self pointer:e action:@"up"]; }
 - (void)flagsChanged:(NSEvent *)e { [self pointer:e action:@"move"]; }
 - (void)keyDown:(NSEvent *)e {
-  NSString *key = @{@53:@"escape",@36:@"return",@76:@"return",@49:@"space",@123:@"left",@124:@"right",
-                    @125:@"down",@126:@"up",@0:@"aspect",@1:@"square",@37:@"last"}[@(e.keyCode)];
-  if (e.isARepeat && e.keyCode < 123) return;
-  if (key && _frameSource) ShatterEmit(@"overlay.input", @{@"session":_frameSource.token, @"action":@"key",
-    @"key":key, @"shift":((e.modifierFlags & NSEventModifierFlagShift) ? @YES : @NO)});
+  if (!_frameSource) return;
+  NSString *key = @{@53:@"escape",@36:@"return",@76:@"return",@123:@"left",@124:@"right",
+                    @125:@"down",@126:@"up",@51:@"backspace"}[@(e.keyCode)];
+  BOOL command = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
+  if (!key && !command && [_frameSource.selection[@"draft"][@"kind"] isEqual:@"text"] && e.characters.length) {
+    ShatterEmit(@"overlay.input",@{@"session":_frameSource.token,@"action":@"type",@"text":e.characters});
+    return;
+  }
+  if (e.isARepeat && !key) return;
+  if (!key) {
+    key = e.keyCode == 49 ? @"space" : e.charactersIgnoringModifiers.lowercaseString;
+    if (command) key = [@"cmd+" stringByAppendingString:key ?: @""];
+  }
+  [self sendKey:key shift:(e.modifierFlags & NSEventModifierFlagShift) != 0];
 }
 - (void)keyUp:(NSEvent *)e {
-  if (e.keyCode == 49 && _frameSource) ShatterEmit(@"overlay.input", @{@"session":_frameSource.token,
-    @"action":@"key", @"key":@"space-up"});
+  if (e.keyCode == 49) [self sendKey:@"space-up" shift:NO];
 }
 @end
 
@@ -321,6 +513,9 @@ static void Present(SHFrozen *f) {
     [base.layer addSublayer:back];
     SHPickView *view = [[SHPickView alloc] initWithFrame:base.bounds];
     view.desktop = desktop;
+    view.accessibilityElement = YES;
+    view.accessibilityRole = NSAccessibilityGroupRole;
+    view.accessibilityLabel = @"Frozen picture";
     view.frameSource = f;
     view.wantsLayer = YES;
     [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingActiveAlways |
@@ -460,6 +655,9 @@ static NSDictionary *End(BOOL confirmed) {
     @"open":@NO,@"changed":@YES,@"front":(ending.panels.count ? @YES : @NO),@"scale":@(confirmed ? [ending scaleFor:rect] : ending.scale)};
   NSPanel *key = nil;
   for (NSPanel *panel in ending.panels) {
+    SHPickView *view = (SHPickView *)panel.contentView.subviews.lastObject;
+    [view.pacer invalidate];
+    view.pacer = nil;
     if (panel.isKeyWindow) key = panel;
     else [panel orderOut:nil];
   }
@@ -596,6 +794,9 @@ void ShatterOpenOverlay(void) {
     BOOL changed = ![model isEqual:frozen.selection];
     if (changed) {
       frozen.selection = model;
+      frozen.marks = input[@"marks"] ?: @[];
+      frozen.pending = [input[@"pending"] boolValue];
+      if (!frozen.marks.count) { frozen.preview = nil; frozen.drawn = nil; }
       frozen.revision++;
       for (NSPanel *panel in frozen.panels) panel.contentView.subviews.lastObject.needsDisplay = YES;
     }

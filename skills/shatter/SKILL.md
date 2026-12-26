@@ -40,6 +40,8 @@ Use the returned capture ID so another capture cannot change the target. `latest
 
 Export writes fresh pixels. Check the result visually before sharing because OCR can miss words. Use `clipboard write finished.png --pasteboard NAME` for a private copy. Omit the named board only with clipboard approval.
 
+Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and `overlay drag 40 60 220 150`. Use `overlay undo` or `overlay shot FILE` before `overlay key return` keeps the original and editable marks. Use `overlay press copy --pasteboard NAME` for a private copy instead.
+
 ## Other common tasks
 
 - `record start --area X Y W H --duration 5 --no-controls --gif --width 320 --out clip.gif` records a short silent GIF. Use `--sample` instead of the area to try it without taking a screen recording.

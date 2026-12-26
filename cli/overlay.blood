@@ -17,6 +17,12 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let i = start
     while i < args.len() {
         match args[i] {
+            "--pasteboard" if action == "press" || action == "key" => {
+                i += 1
+                let board = args.get(i) ?? ""
+                if board.trim().is_empty() { return usage("Give the pasteboard name.") }
+                flags.push(",\"pasteboard\":${shatter.quote(board)}")
+            }
             "--shift" => flags.push(",\"shift\":true"),
             "--control" => flags.push(",\"control\":true"),
             "--option" => flags.push(",\"option\":true"),
@@ -57,6 +63,9 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "shot" if values.len() == 1 => ask("{\"ask\":\"overlay.shot\",\"out\":${shatter.quote(absolute(values[0]))},$flags}"),
         "state" | "close" if values.is_empty() => ask("{\"ask\":\"overlay.$action\",$flags}"),
         "move" | "up" | "down" if values.len() == 2 => point_pick(action, values, 0, flags),
+        "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"tool\",\"tool\":${shatter.quote(values[0])},$flags}"),
+        "type" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"type\",\"text\":${shatter.quote(values[0])},$flags}"),
+        "undo" if values.is_empty() => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":\"undo\",$flags}"),
         "key" | "press" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":${shatter.quote(values[0])},$flags}"),
         "drag" if values.len() == 4 => {
             for value in values {
@@ -66,7 +75,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if !shatter.text(down, "error").is_empty() { return down }
             point_pick("up", values, 2, flags)
         }
-        _ => usage("Use overlay open [FILE], move|down|up X Y, drag X Y X2 Y2, key KEY, shot FILE, state or close."),
+        _ => usage("Use overlay open [FILE], move|down|up X Y, drag X Y X2 Y2, tool TOOL, type TEXT, press KEY, shot FILE, state or close."),
     }
 }
 

@@ -15,12 +15,13 @@ pub struct Workflows {
     tracking: Option<String>,
     reading: Option<String>,
     refresh_at: f64,
+    last_control: Option<(String, std::time::Instant)>,
 }
 
 impl Workflows {
     fn show_runs(&mut self, runs: Vec<Value>) {
         self.runs = runs;
-        if self.tracking.is_none() {
+        if !self.runs.iter().any(|run| run["run"].as_str() == self.tracking.as_deref()) {
             self.tracking = waiting(self).map(|run| field(run, "run").to_owned());
         }
     }
@@ -386,6 +387,11 @@ impl Window {
     }
 
     fn control_workflow(&mut self, request: Value) {
+        let verb = field(&request, "ask");
+        if self.workflows.last_control.as_ref().is_some_and(|(last, time)| last == verb && time.elapsed().as_millis() < 500) {
+            return;
+        }
+        self.workflows.last_control = Some((verb.to_owned(), std::time::Instant::now()));
         let id = field(&request, "run").to_owned();
         self.run(
             move || ask(request),
@@ -410,7 +416,7 @@ fn waiting(w: &Workflows) -> Option<&Value> {
 }
 
 fn step_action(run: &Value, verb: &str) -> Value {
-    json!({"ask":format!("workflow.{verb}"),"run":run["run"],"step":run["step"]})
+    json!({"ask":format!("workflow.{verb}"),"run":run["run"],"step":run["step"],"state":run["state"]})
 }
 
 pub(super) fn poll(s: &mut Window, now: f64, tx: &mut Tx) -> bool {

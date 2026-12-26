@@ -470,13 +470,15 @@ priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World
     now
 }
 
-priv fn show_workflow_prompt() needs { World } {
+priv fn show_workflow_prompt(ticket: str) needs { World } {
     try {
         let lock = window_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
+        if !current_prompt(ticket) { return }
         let now = open_window("", false, look_at_window())?
+        if !current_prompt(ticket) { return }
         act(now.door, .Show { page: "workflows" })?
-        bring_forward(now.door)?
+        if current_prompt(ticket) { bring_forward(now.door)? }
     } catch {
         WindowError { code, .. } => note("workflow.prompt", code),
         std.sys.IoError { .. } => note("workflow.prompt", "failed"),

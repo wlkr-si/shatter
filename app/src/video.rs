@@ -147,6 +147,7 @@ fn encode(path: &str, from: f64, to: f64, out: &str, gif: Gif) -> Reply<Value> {
 impl Window {
     pub fn load_movie(&mut self, meta: Value) {
         self.library.selected = Some(meta);
+        self.movie_error = None;
         self.reload_movie()
     }
     pub(crate) fn reload_movie(&mut self) {
@@ -330,8 +331,8 @@ pub fn unavailable(s: &Window, k: Look, width: f32) -> El {
     let reason = editor::caption(s.movie_error.as_deref().unwrap_or_default());
     col().grow(1.).min_h(0.).w_full().center().child(
         col().key("video-unavailable").w((width - 48.).min(420. * k.scale)).center().gap(10.)
-            .child(k.label(&name, k.ink, 16., 600.).w_full().truncate_middle().help_when_truncated(name))
-            .child(k.label(&reason, k.danger, 13., 500.).key("error").role("status").wrap_anywhere().help(reason))
+            .child(k.label(&name, k.ink, 16., 600.).w_full().align(rune::Align::Center).truncate_middle().help_when_truncated(name))
+            .child(k.label(&reason, k.danger, 13., 500.).key("error").role("status").align(rune::Align::Center).wrap_anywhere().help(reason))
             .child(button(k, "back", "Library", false, |s, tx| {
                 tx.unclipped_flights();
                 s.library.restore_scroll(tx);

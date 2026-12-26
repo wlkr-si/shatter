@@ -22,3 +22,39 @@ pub fn import_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     ask(shatter.put(request, "tags", std.json.encode(tags)))
 }
+
+pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let name = args[0]
+    let act = if name == "history" { args.get(1) ?? "list" } else { name.clone() }
+    if name == "history" && (act == "restore" || act == "trash") { return usage("Use shatter trash or shatter restore ID.") }
+    let verb = if name == "history" { "history.$act" } else { name.clone() }
+    let request = "{\"ask\":${shatter.quote(verb)},\"dry\":$dry}"
+    let at: u64 = if name == "history" { 2 } else { 1 }
+    match act {
+        "list" | "search" | "trash" => {
+            if act == "search" {
+                if args.len() <= at { return usage("Give a search word.") }
+                request = shatter.put(request, "query", shatter.quote(args[at]))
+                at += 1
+            }
+            if args.len() > at {
+                if args.len() != at + 2 || args[at] != "--limit" { return usage("Use --limit COUNT.") }
+                let count = std.num.parse_u64(args[at + 1]) ?? 0
+                request = shatter.put(request, "limit", "$count")
+            }
+        }
+        "show" | "remove" | "restore" => {
+            if args.len() != at + 1 { return usage("Give $act a capture ID or latest.") }
+            request = shatter.put(request, "id", shatter.quote(args[at]))
+        }
+        "tag" => {
+            let remove = args.len() == 5 && args[4] == "--remove"
+            if args.len() != 4 && !remove { return usage("Use history tag ID TAG [--remove].") }
+            request = shatter.put(request, "id", shatter.quote(args[2]))
+            request = shatter.put(request, "tag", shatter.quote(args[3]))
+            request = shatter.put(request, "remove", "$remove")
+        }
+        _ => return usage("Use history list, search, show, tag or remove."),
+    }
+    ask(request)
+}

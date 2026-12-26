@@ -14,3 +14,5 @@ Keep a file in the library with `shatter import FILE --name NAME --tag TAG --jso
 Use `video sample --out /path/sample.mp4` for ten seconds of motion without screen access. Inspect with `video info PATH`, extract a PNG with `video frame PATH --at 1.5 --out PNG`, or make a contact sheet with `video sheet PATH --out PNG`. Save a clip with `video trim PATH --from 1 --to 4 --out MP4`. Use `video gif PATH --fps 15 --width 640 --max-bytes 2000000 --out GIF` for a looping GIF. Fitting may reduce width or frame rate. Always give a new output path.
 
 Read a picture with `shatter text /absolute/path.png --json`. Each line and each of its words has text, confidence and x, y, w, h in pixels from the top left. Use `text languages` to choose a list for `--languages en-US,fr-FR`.
+
+Use `history list`, `history search QUERY` and `history show ID` to find a capture. `history tag ID TAG` accepts --remove. `history remove ID` moves the whole capture into `trash`. Use `restore ID` to bring it back. Use latest for the newest ID in either collection.

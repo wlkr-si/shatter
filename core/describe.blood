@@ -10,6 +10,13 @@ pub fn entry(command: str, ask: str, purpose: str, changes: bool) -> Command {
 pub fn commands() -> Vec<Command> {
     [
         entry("import FILE [--name NAME] [--tag TAG]", "import", "Keep an original and thumbnail in the library", true),
+        entry("history list [--limit N]", "history.list", "List captures newest first", false),
+        entry("history search QUERY [--limit N]", "history.search", "Find captures by name, source, tag, ID or title", false),
+        entry("history show ID", "history.show", "Read one capture record", false),
+        entry("history tag ID TAG [--remove]", "history.tag", "Add or remove a tag", true),
+        entry("history remove ID", "history.remove", "Move a capture to the trash", true),
+        entry("trash [--limit N]", "trash", "List recoverable captures", false),
+        entry("restore ID", "restore", "Move a trashed capture back to the library", true),
         entry("status", "status", "See the resident and its home", false),
         entry("video info PATH", "video.info", "Read duration, dimensions, frame rate, codec and audio tracks", false),
         entry("video sample --out MP4 [--duration SEC] [--fps N] [--codec h264|hevc]", "video.sample", "Make a moving sample without capturing the screen", true),

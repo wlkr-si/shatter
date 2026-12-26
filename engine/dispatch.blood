@@ -14,6 +14,7 @@ pub fn answer(request: str) -> str needs { World } {
         "text.read" | "text.languages" => read_text(request),
         "describe" => shatter.describe(),
         "import" => ingest(shatter.text(request, "path"), request),
+        "history" | "history.list" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),
         "status" => "{\"running\":true,\"version\":\"${shatter.VERSION}\",\"home\":${shatter.quote(home())},\"dev\":${dev()}}",
         _ if name.starts_with("video.") => video(request),
         "native" => {

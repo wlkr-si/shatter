@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+caller=$PWD
 cd "$(dirname "$0")/.."
 key=$(pwd -P | shasum | cut -c1-12)
 export SHATTER_HOME="${SHATTER_DEV_HOME:-$HOME/.shatter-dev/$key}"
@@ -15,5 +16,5 @@ case "${1:-status}" in
     exec tools/job "$label" "$SHATTER_HOME" "$app" "$plist"
     ;;
   down) exec tools/job "$label" "$SHATTER_HOME" "$app" "$plist" down ;;
-  *) exec "$app/Contents/MacOS/Shatter" "${1:-status}" "${@:2}" ;;
+  *) cd "$caller"; exec "$app/Contents/MacOS/Shatter" "${1:-status}" "${@:2}" ;;
 esac

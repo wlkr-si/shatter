@@ -1,0 +1,111 @@
+namespace shatter.engine
+
+priv fn capture_ids(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ids: Vec<str> = []
+    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder.clone() } }
+    for item in std.sys.Fs.list(folder)? {
+        if shatter.capture_id(item.name) { ids.push(item.name.clone()) }
+    }
+    ids.sort()
+    ids.reverse()
+    ids
+}
+
+priv fn capture_record(folder: str, id: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !shatter.capture_id(id) { return shatter.refuse("usage", "Use a capture ID or latest.") }
+    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) || !(std.sys.Fs.lstat("$folder/$id")?.kind is .Dir) {
+        return shatter.refuse("refused", "The library entry must be a folder.")
+    }
+    let meta = read_json("$folder/$id/meta.json")?
+    if shatter.text(meta, "id") != id { return shatter.refuse("failed", "The capture and its record disagree.") }
+    meta
+}
+
+pub fn capture(id: str) -> str needs { World } {
+    let folder = "${home()}/captures"
+    try {
+        let key = if id == "latest" { capture_ids(folder)?.get(0) ?? "" } else { id.clone() }
+        if key.is_empty() { return shatter.refuse("not-found", "There are no captures yet.") }
+        capture_record(folder, key)?
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn records(folder: str, request: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let query = shatter.text(request, "query")
+    let limit = shatter.field(request, "limit").as_u64() ?? 100
+    if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a limit from 1 to 1000.") }
+    let items: Vec<std.json.Value> = []
+    let unreadable: Vec<str> = []
+    for id in capture_ids(folder)? {
+        let meta = capture_record(folder, id) ?? ""
+        let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else {
+            unreadable.push(id.clone())
+            continue
+        }
+        if !shatter.matches_capture(item, query) { continue }
+        items.push(std.json.decode<std.json.Value>(meta) ?? .Null)
+        if items.len() == limit { break }
+    }
+    "{\"items\":${std.json.encode(items)},\"count\":${items.len()},\"unreadable\":${std.json.encode(unreadable)}}"
+}
+
+priv fn move_capture(folder: str, target: str, id: str, dry: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let exists = std.sys.Fs.exists("$folder/$id")?
+    if !(std.sys.Fs.lstat(target)?.kind is .Dir) { return shatter.refuse("refused", "The destination must be a folder.") }
+    if std.sys.Fs.exists("$target/$id")? {
+        if exists { return shatter.refuse("conflict", "There is already a capture with that ID at the destination.") }
+        let previous = capture_record(target, id)?
+        if !shatter.text(previous, "error").is_empty() { return previous }
+        return "{\"id\":\"$id\",\"changed\":false}"
+    }
+    let meta = capture_record(folder, id)?
+    if !shatter.text(meta, "error").is_empty() { return meta }
+    if !dry { std.sys.Fs.rename("$folder/$id", "$target/$id")? }
+    "{\"id\":\"$id\",\"changed\":${!dry},\"dry\":$dry}"
+}
+
+priv fn tag_capture(folder: str, id: str, request: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let meta = capture_record(folder, id)?
+    if !shatter.text(meta, "error").is_empty() { return meta }
+    let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else { return shatter.refuse("failed", "The capture record could not be read.") }
+    let tag = shatter.text(request, "tag").trim()
+    if tag.is_empty() { return shatter.refuse("usage", "Give a tag to add or remove.") }
+    let tags = item.tags.clone()
+    let remove = shatter.flag(request, "remove")
+    let dry = shatter.flag(request, "dry")
+    let changed = tags.contains(tag) == remove
+    if changed && !dry {
+        if remove { tags.retain({ t => t != tag }) } else { tags.push(tag) }
+        std.sys.Fs.write_atomic("$folder/$id/meta.json", shatter.put(meta, "tags", std.json.encode(tags)))?
+    }
+    "{\"id\":\"$id\",\"tags\":${std.json.encode(tags)},\"changed\":${changed && !dry},\"dry\":$dry}"
+}
+
+priv fn history_result(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let name = shatter.text(request, "ask")
+    let captures = "${home()}/captures"
+    let trash = "${home()}/trash"
+    let folder = if name == "trash" || name == "restore" { trash.clone() } else { captures.clone() }
+    if name == "history.search" && shatter.text(request, "query").trim().is_empty() { return shatter.refuse("usage", "Give a word or tag to search for.") }
+    if name == "history.list" || name == "history.search" || name == "history" || name == "trash" { return records(folder, request)? }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let id = shatter.text(request, "id")
+    if id == "latest" {
+        id = capture_ids(folder)?.get(0) ?? ""
+        if id.is_empty() { return shatter.refuse("not-found", "There are no captures here yet.") }
+    }
+    if !shatter.capture_id(id) { return shatter.refuse("usage", "Use a capture ID or latest.") }
+    let dry = shatter.flag(request, "dry")
+    match name {
+        "history.show" => capture_record(folder, id)?,
+        "history.tag" => tag_capture(folder, id, request)?,
+        "history.remove" => move_capture(captures, trash, id, dry)?,
+        "restore" => move_capture(trash, captures, id, dry)?,
+        _ => shatter.refuse("usage", "Choose history list, search, show, tag or remove."),
+    }
+}
+
+pub fn history(request: str) -> str needs { World } {
+    try { history_result(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

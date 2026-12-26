@@ -142,11 +142,19 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
             index += 1
             if index == args.len() { return usage("Give --pasteboard a name.") }
             request = shatter.put(request, "pasteboard", shatter.quote(args[index]))
+        } else if value == "--action" && op == "sound.play" {
+            index += 1
+            if index == args.len() || !shatter.field(request, "action").is_null() { return usage("Give --action and one sound action.") }
+            request = shatter.put_text(request, "action", args[index])
         } else if value != "--front" { values.push(value.clone()) }
         index += 1
     }
     match op {
         "keys.list" | "tray.state" | "toast.state" if values.is_empty() => ask(request),
+        "sound.play" if !shatter.field(request, "action").is_null() => {
+            if !values.is_empty() { return usage("Choose a sound name or an action.") }
+            ask(request)
+        }
         "sound.play" if values.len() <= 1 => ask(shatter.put(request, "name", shatter.quote(values.get(0) ?? "shutter"))),
         "sound.render" if values.len() == 2 => {
             request = shatter.put(request, "name", shatter.quote(values[0]))

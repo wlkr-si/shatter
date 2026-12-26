@@ -7,6 +7,15 @@ pub fn setting(key: str, kind: str, initial: std.json.Value, meaning: str) -> Se
     Setting { key: key.clone(), kind: kind.clone(), initial: initial.clone(), meaning: meaning.clone() }
 }
 
+pub fn sound_cue(action: str) -> str {
+    match action {
+        "capture" => "shutter",
+        "copy" | "share" => "confirm",
+        "error" => "refuse",
+        _ => "",
+    }
+}
+
 pub fn schema() -> Vec<Setting> {
     [
         setting("default_workflow", "string", .Str { value: "" }, "Workflow for new captures, or leave empty to use save and copy"),
@@ -23,6 +32,7 @@ pub fn schema() -> Vec<Setting> {
         setting("after_select", "string", .Str { value: "capture" }, "Choose capture or adjust when a selection is released"),
         setting("toast", "boolean", .Bool { value: true }, "Show a draggable preview after capture"),
         setting("sound", "boolean", .Bool { value: false }, "Play capture, copy, share and refusal sounds"),
+        setting("sound_actions", "array", std.json.decode<std.json.Value>(r#"["capture","copy","share","error"]"#) ?? .Null, "Choose which actions play a sound"),
         setting("sound_volume", "integer", std.json.Value.from_u64(45), "Sound volume from 0 to 100"),
         setting("keep_days", "integer", std.json.Value.from_u64(0), "Move captures older than this many days to trash. Zero turns off the age limit"),
         setting("keep_bytes", "integer", std.json.Value.from_u64(0), "Move the oldest captures to trash above this many bytes. Zero turns off the size limit"),
@@ -50,6 +60,13 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
     if def.key == "after_select" {
         let mode = value.as_str() ?? ""
         if mode != "capture" && mode != "adjust" { return "Choose capture or adjust for after_select." }
+    }
+    if def.key == "sound_actions" {
+        let actions: Set<str> = Set.new()
+        for i in 0..value.len() {
+            let action = (value.at(i) ?? .Null).as_str() ?? ""
+            if sound_cue(action).is_empty() || !actions.insert(action) { return "Choose capture, copy, share or error once each." }
+        }
     }
     if def.key == "sound_volume" && (value.as_u64() ?? 101) > 100 { return "Choose sound_volume from 0 to 100." }
     if def.key == "keep_days" && (value.as_u64() ?? 36501) > 36500 { return "Choose keep_days from 0 to 36500." }

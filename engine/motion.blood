@@ -1,24 +1,48 @@
 namespace shatter.engine
 
 pub fn sound(op: str, request: str) -> str needs { World } {
-    let name = if shatter.field(request, "name").is_null() && op == "sound.play" { "shutter" } else { shatter.text(request, "name") }
+    let action = shatter.text(request, "action")
+    let by_action = !shatter.field(request, "action").is_null()
+    if by_action && (op != "sound.play" || shatter.sound_cue(action).is_empty() || !shatter.field(request, "name").is_null()) {
+        return shatter.refuse("usage", "Choose one action from capture, copy, share or error.")
+    }
+    let name = if by_action { shatter.sound_cue(action) } else if shatter.field(request, "name").is_null() && op == "sound.play" { "shutter" } else { shatter.text(request, "name") }
     if name != "shutter" && name != "confirm" && name != "refuse" { return shatter.refuse("usage", "Choose shutter, confirm or refuse.") }
     let out = shatter.text(request, "out")
     if op == "sound.render" && (!out.starts_with("/") || !out.ends_with(".wav")) { return shatter.refuse("usage", "Give a new WAV path ending in .wav.") }
-    if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
-    if op == "sound.play" && !(setting_value("sound").as_bool() ?? false) { return r#"{"changed":false,"muted":"disabled"}"# }
-    let input = shatter.put(request, "name", shatter.quote(name))
-    shatter.native.call(op, shatter.put(input, "volume", setting_value("sound_volume").encode()))
+    let dry = shatter.flag(request, "dry")
+    if dry && !by_action { return r#"{"changed":false,"dry":true}"# }
+    let muted = ""
+    let volume = setting_value("sound_volume")
+    if op == "sound.play" {
+        if !(setting_value("sound").as_bool() ?? false) { muted = "disabled" }
+        else if by_action {
+            let actions = std.json.decode<Vec<str>>(setting_value("sound_actions").encode()) ?? []
+            if !actions.contains(action) { muted = "action" }
+        }
+        if dry && muted.is_empty() && (volume.as_u64() ?? 0) == 0 { muted = "volume" }
+    }
+    if dry || !muted.is_empty() {
+        let reply = r#"{"changed":false}"#
+        if by_action { reply = shatter.put_text(shatter.put_text(reply, "action", action), "name", name) }
+        if dry { reply = shatter.put(reply, "dry", "true") }
+        if !muted.is_empty() { reply = shatter.put_text(reply, "muted", muted) }
+        return reply
+    }
+    let input = shatter.put_text(request, "name", name)
+    shatter.native.call(op, shatter.put(input, "volume", volume.encode()))
 }
 
-pub fn play_cue(name: str) needs { World } {
-    let _ = sound("sound.play", shatter.put("{}", "name", shatter.quote(name)))
+pub fn play_cue(action: str) needs { World } {
+    let _ = sound("sound.play", shatter.put_text("{}", "action", action))
 }
 
 pub fn cue_result(request: str, reply: str) -> str needs { World } {
     if !shatter.flag(request, "dry") && shatter.text(request, "pasteboard").is_empty() {
-        if !shatter.text(reply, "error").is_empty() { play_cue("refuse") }
-        else if shatter.flag(reply, "changed") || !shatter.text(reply, "url").is_empty() { play_cue("confirm") }
+        if !shatter.text(reply, "error").is_empty() { play_cue("error") }
+        else if shatter.flag(reply, "changed") || !shatter.text(reply, "url").is_empty() {
+            play_cue(if shatter.text(request, "ask") == "share" { "share" } else { "copy" })
+        }
     }
     reply.clone()
 }

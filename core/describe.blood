@@ -128,7 +128,7 @@ pub fn commands() -> Vec<Command> {
         entry("toast shot PNG [--hover]", "toast.shot", "Picture the current capture preview", true),
         entry("toast press edit|copy|pin|play|open-capture|close [--front] [--pasteboard NAME]", "toast.press", "Press a capture preview button", true),
         entry("toast open FILE --front", "toast.open", "Open the picture with its default app", true),
-        entry("sound play [shutter|confirm|refuse]", "sound.play", "Play a cue when sound is enabled and audio recording is off", true),
+        entry("sound play [shutter|confirm|refuse | --action capture|copy|share|error]", "sound.play", "Play a cue when enabled. Dry run shows the cue and any mute setting for an action", true),
         entry("sound render shutter|confirm|refuse WAV", "sound.render", "Write a quiet cue to a WAV file without playing it", true),
         entry("overlay open [FILE] [--scale N] [--windows JSON] [--after-select capture|adjust|setting] [--front]", "overlay.open", "Freeze the displays or open an image offscreen", true),
         entry("overlay [act] move|down|up X Y [--shift|--control|--option] [--command on up]", "overlay.act", "Point, snap, move or resize", true),

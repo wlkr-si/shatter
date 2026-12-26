@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 605 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 606 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 15 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 267 | A useful behavior or option is missing or incomplete. |
+| Gap | 266 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -1249,8 +1249,8 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Favorite by tag | Ran | `history tag latest favorite` then `history search tag:favorite` returned the marked capture. |
 | Time-zone override | Gap | Use `name preview PATTERN` to check actual supported tokens. |
 | Custom subfolder token pattern | Gap | Use `name preview PATTERN` to check actual supported tokens. |
-| Per-action sounds | Gap | No equivalent options in the app settings returned by the resident. |
-| Custom sound files | Gap | No equivalent options in the app settings returned by the resident. |
+| Per-action sounds | Ran | Settings exposes Capture, Copy, Share and Errors when sounds are on. `sound play --action copy --dry-run` reported the cue and action mute state. The offscreen toggle persisted and reversed. Playback stays unchecked. |
+| Custom sound files | Gap | Shatter ships its own three cues. |
 | Notification fade timing | Gap | No equivalent options in the app settings returned by the resident. |
 | Toast button sizing | Gap | No equivalent options in the app settings returned by the resident. |
 | Pointer-specific toast actions | Gap | No equivalent options in the app settings returned by the resident. |

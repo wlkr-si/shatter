@@ -251,7 +251,7 @@ pub fn announce_capture(receipt: str, rect: str, lift: str) needs { World } {
     if id.is_empty() { return }
     let failed_save = shatter.flag(receipt, "save_failed")
     if !failed_save && !shatter.text(receipt, "error").is_empty() { return }
-    if !failed_save && shatter.text(receipt, "kind") != "video" { play_cue("shutter") }
+    if !failed_save && shatter.text(receipt, "kind") != "video" { play_cue("capture") }
     if setting_value("toast").as_bool() ?? true {
         let transition = if failed_save { "" } else { lift.clone() }
         let input = "{\"id\":${shatter.quote(id)},\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(transition)},\"failed_save\":$failed_save}"
@@ -324,7 +324,7 @@ pub fn desk_event(input: str) needs { World } {
     let outcome = desk_action(input)
     let code = shatter.text(outcome, "code")
     if !code.is_empty() {
-        if shatter.flag(input, "front") && shatter.text(input, "name") != "copy" { play_cue("refuse") }
+        if shatter.flag(input, "front") && shatter.text(input, "name") != "copy" { play_cue("error") }
         note("desk", code)
     }
 }

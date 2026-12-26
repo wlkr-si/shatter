@@ -42,6 +42,7 @@ fn title(key: &str) -> String {
         "index_text" => return "Read words and codes for search".into(),
         "toast" => return "Preview after capture".into(),
         "sound" => return "Sound effects".into(),
+        "sound_actions" => return "Play sounds for".into(),
         "sound_volume" => return "Sound volume (%)".into(),
         "optimize_png" => return "Optimize PNG size".into(),
         "update_saved_copy" => return "Update saved copies after editing".into(),
@@ -377,6 +378,26 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                     .child(el().size(16., 16.).radius(8.).fill(if on { k.page } else { rune::Color::WHITE })),
             ),
         )
+    } else if item.key == "sound_actions" {
+        tail = tail.flex_wrap().justify_end();
+        for (action, title) in [("capture", "Capture"), ("copy", "Copy"), ("share", "Share"), ("error", "Errors")] {
+            let enabled = item.value.as_array().is_some_and(|v| v.iter().any(|value| value == action));
+            tail = tail.child(
+                button(k, &format!("sound-action-{action}"), title, enabled, move |s, tx| {
+                    let item = &mut s.settings.fields[i];
+                    let mut actions = item.value.as_array().cloned().unwrap_or_default();
+                    if actions.iter().any(|value| value == action) {
+                        actions.retain(|value| value != action);
+                    } else {
+                        actions.push(json!(action));
+                    }
+                    item.edit = TextEdit::new(json!(actions).to_string());
+                    s.save_setting(i, tx)
+                })
+                .role("switch")
+                .checked(enabled),
+            )
+        }
     } else if item.key.starts_with("hotkey_") {
         let armed = s.settings.recording == Some(i);
         let text = if armed { "Press keys…".into() } else { symbols(&display(&item.value)) };
@@ -471,6 +492,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
 }
 pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
     let mut list = col().w_full().gap(12.);
+    let sound = s.settings.fields.iter().any(|field| field.key == "sound" && field.value == true);
     let w = (width * (0.35 + (k.scale - 1.) * 0.08)).min(330.);
     for title in ["After capture", "Shortcuts", "Files", "Sharing", "Recording"] {
         if title != "Sharing" && !s.settings.fields.iter().any(|field| group(&field.key) == title) {
@@ -478,7 +500,7 @@ pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
         }
         let mut body = col().w_full().gap(3.).child(k.label(title, k.soft, 13., 600.).role("heading").mb(3.));
         for (i, item) in s.settings.fields.iter().enumerate() {
-            if group(&item.key) == title {
+            if group(&item.key) == title && (sound || !matches!(item.key.as_str(), "sound_actions" | "sound_volume")) {
                 body = body.child(setting_row(s, k, i, item, w))
             }
         }

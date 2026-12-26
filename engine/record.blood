@@ -129,6 +129,20 @@ priv fn video_picture(request: str, sheet: bool) -> str needs { World } {
     shatter.native.call(if sheet { "video.sheet" } else { "video.frame" }, plan)
 }
 
+priv fn video_file(op: str, request: str, client: i32) -> str needs { World } {
+    try {
+        let stage = "${home()}/run/outbox/transfer-video-${std.sys.Clock.now()}.mp4"
+        defer { std.sys.Fs.remove(stage) ?? () }
+        let output = shatter.native.call(op, shatter.put_text(request, "out", stage))
+        if !shatter.text(output, "code").is_empty() { return output }
+        let waiting = shatter.native.call("film.check-client", "{\"client\":$client}")
+        if !shatter.text(waiting, "code").is_empty() { return waiting }
+        let out = shatter.text(request, "out")
+        let _ = std.sys.Fs.copy_file_with(stage, out, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        shatter.put_text(output, "path", out)
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
 pub fn video(input: str, client: i32) -> str needs { World } {
     for field in ["path", "out"] {
         let path = shatter.text(input, field)
@@ -189,6 +203,7 @@ pub fn video(input: str, client: i32) -> str needs { World } {
             }
             return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(out)}}"
         }
+        if op == "video.sample" || op == "video.trim" { return video_file(op, request, client) }
     }
     shatter.native.call(op, request)
 }

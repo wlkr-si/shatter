@@ -738,9 +738,13 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
   if (![writer open:out width:size.width height:size.height fps:fps options:input live:NO error:error]) return nil;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
   for (int i = 0; i < ceil(duration * fps); i++) {
-    while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
+    while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0 && !ShatterFilmClientGone(input))
       [NSThread sleepForTimeInterval:.002];
-    if (!writer.video.readyForMoreMediaData) {
+    if (ShatterFilmClientGone(input)) {
+      [writer.file cancelWriting];
+      return ShatterFail(error, @"refused", @"The video export was canceled.");
+    }
+    if (!writer.video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) {
       *error = writer.file.error ?: ShatterRefusal(@"timeout", @"Timed out waiting for the video encoder.");
       [writer.file cancelWriting];
       return nil;
@@ -1173,8 +1177,8 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
     NSError *failure = nil;
     @autoreleasepool { data = Animation(movie, w, h, count, ticks, from, duration, limit, input, table, &written, until, &failure); }
     if (data) {
-      NSError *cause = nil;
-      if (![data writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
+      if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The GIF export was canceled.");
+      if (!ShatterWriteImage(data, out.path, NSDataWritingWithoutOverwriting, error)) return nil;
       return @{@"changed":@YES, @"path":out.path, @"bytes":@(data.length), @"w":@(w), @"h":@(h),
                @"colors":input[@"colors"] ?: @256, @"dither":input[@"dither"] ?: @"ordered",
                @"palette":input[@"palette"] ?: (input[@"colors"] || input[@"dither"] ? @"adaptive" : @"system"),

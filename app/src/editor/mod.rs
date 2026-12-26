@@ -106,6 +106,8 @@ pub struct Editor {
     undo: bool,
     redo: bool,
     earlier_copy: String,
+    weak_filters: Vec<String>,
+    short_side: f32,
 }
 impl Editor {
     pub fn new() -> Self {
@@ -412,6 +414,7 @@ impl Editor {
         self.undo = n(reply, "undo") > 0.;
         self.redo = n(reply, "redo") > 0.;
         self.earlier_copy = field(reply, "earlier_copy").into();
+        self.weak_filters = line::items(reply, "weak_filters").iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
         self.words.clear();
         self.picked.clear();
         self.input = None;
@@ -500,7 +503,8 @@ impl Window {
                 s.editor.finish.catalog = rows(&catalog, "items");
                 s.editor.finish.presets = rows(&presets, "items");
                 s.editor.name = caption(library::name(&meta));
-                s.editor.width = (n(&meta, "w").min(n(&meta, "h")) / 200.).round().max(2.);
+                s.editor.short_side = n(&meta, "w").min(n(&meta, "h"));
+                s.editor.width = (s.editor.short_side / 200.).round().max(2.);
                 s.library.selected = Some(meta);
                 s.edit(json!({"ask":"edit.show"}))
             },
@@ -697,11 +701,13 @@ impl Window {
         }
         e.color = match tool {
             "marker" => "#FFE600",
+            "text" => "#FFFFFF",
+            "step" | "callout" => "#D52C24",
             "redact" | "cursor" => "#000000",
             _ => "#FF3B30",
         }
         .into();
-        e.width = (e.size()[0].min(e.size()[1]) / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
+        e.width = (e.short_side / 200.).round().max(2.) * if tool == "marker" { 4. } else { 1. };
         if tool == "words" && e.words.is_empty() {
             let id = e.id.clone();
             let revision = e.revision;

@@ -111,7 +111,7 @@ fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
         }
         "callout" => {
             let mut v = Bounds(g.start, g.end).patch();
-            v["tip"] = json!({"x":x2,"y":y.max(y2)+32.});
+            v["tip"] = json!({"x":x2,"y":y.max(y2)+8.*e.width});
             v
         }
         "magnify" => {
@@ -342,9 +342,10 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, velocity
                 "crop" => json!({"ask":"edit.crop","crop":Bounds(g.start,p).patch()}),
                 "emoji" | "image" | "text" | "callout" => {
                     if !moved && e.tool == "callout" {
-                        g.mark["w"] = json!(220);
-                        g.mark["h"] = json!(80);
-                        g.mark["tip"] = json!({"x":p[0]+160.,"y":p[1]+120.})
+                        let size = (e.short_side / 30.).round().max(14.);
+                        g.mark["w"] = json!(8. * size);
+                        g.mark["h"] = json!(2.5 * size);
+                        g.mark["tip"] = json!({"x":p[0]+6.*size,"y":p[1]+4.*size})
                     }
                     let picture = e.tool == "image";
                     e.edit_field(if picture { "path" } else { "text" }, Some(g.mark), "", tx);

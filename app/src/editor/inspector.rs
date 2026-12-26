@@ -121,9 +121,10 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
 
 fn colors(e: &Editor, k: Look) -> El {
     let active = e.style().map(|m| field(m, "color")).unwrap_or(&e.color);
+    let red = if matches!(e.style().map(kind).unwrap_or(e.tool), "callout" | "step") { "#D52C24" } else { "#FF3B30" };
     let mut bar = row().key("mark-colors").w_full().justify_between();
     for (name, value) in [
-        ("Red", "#FF3B30"),
+        ("Red", red),
         ("Amber", "#FF9500"),
         ("Yellow", "#FFE600"),
         ("Green", "#12C464"),
@@ -397,6 +398,15 @@ fn options(e: &Editor, k: Look) -> El {
     let tool = mark.map(kind).unwrap_or(e.tool);
     let title = TOOLS.iter().find(|t| t.0 == tool).map_or(tool, |t| t.1);
     let mut box_ = col().w_full().gap(8.).child(k.label(title, k.ink, 15., 600.).role("heading"));
+    if matches!(tool, "blur" | "pixelate") && e.weak_filters.contains(&format!("{title} {}", e.selected)) {
+        box_ = box_.child(
+            k.label(&format!("{title} may leave text readable. Use Redact for private words."), k.danger, 13., 500.)
+                .key("weak-filter-warning")
+                .role("status")
+                .wrap()
+                .w_full(),
+        );
+    }
     if mark.is_some_and(|m| m["locked"] == true) {
         return box_.child(button(k, "lock", "Unlock layer", false, |s, _| s.patch_mark(json!({"locked":false}))));
     }

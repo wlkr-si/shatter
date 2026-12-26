@@ -68,9 +68,15 @@ The CLI accepts a JSON object for `edit ID apply` and `render ID --edit`, and a 
 
 Marks, backdrops and effects use the same `hex_color` check in `core/edit.blood`. Use `#RRGGBB` or `#RRGGBBAA` in either case. The last pair sets opacity from `00` (transparent) to `FF` (opaque).
 
-The picture determines default sizes using `unit = max(2, round(min(w, h) / 200))`, line width `unit`, text size `7 * unit`. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels. A single remaining row or column joins the preceding block. Redact and pixelate replace the covered pixels at full strength regardless of mark opacity. Pixelation retains block averages. Use redact for secrets.
+Leave out the ID for a new mark. Shatter records `drawing:2` on marks that use the new drawing rules. A saved mark with an ID and no drawing number keeps its earlier appearance, even when other marks are added. Keep that number when round-tripping a document.
 
-Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opacity` 0 to 1, `rotate` degrees, `shadow` true or false (default true for arrow, line, shapes, text and step), `locked` and `hidden`.
+The line width is `unit = max(2, round(min(w, h) / 200))`. Text and callouts use the shorter side divided by 30 with a 14 pixel minimum. Step diameters use 5.5% of the shorter side with a 24 pixel minimum. Both round to whole pixels. A new text mark uses white lettering on a dark plate. Set `color` to change the lettering and the plate will contrast with it. Give `fill` to choose the plate yourself or `outline:false` for bare lettering. Steps and callouts default to `#D52C24`. Consecutive highlighter strokes of the same color and opacity share one coat unless they have a shadow.
+
+New blur marks use at least four line widths and one third of the marked height, up to the filter limit of 1024 pixels. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels. A single remaining row or column joins the preceding block. Redact and pixelate replace the covered pixels at full strength regardless of mark opacity. Pixelation retains block averages. Use Redact for secrets.
+
+Edit replies name weak Blur or Pixelate marks in `warning` and `weak_filters`. The editor shows the warning when the mark is selected. The check uses the selected height as an upper estimate of letter height. It flags strengths below one third of that height rounded up, or below 8 pixels. It also flags reduced blur opacity and filter limits. Passing this check does not guarantee privacy.
+
+Every mark has `id` and `kind`, and may have `color` (default `#FF3B30` unless noted), `opacity` 0 to 1, `rotate` degrees, `shadow` true or false (default true for arrow, line, shapes, text and step), `locked` and `hidden`.
 
 | Kind | Fields | Draws |
 | --- | --- | --- |
@@ -82,7 +88,7 @@ Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opaci
 | `arrow` | as `line`, `heads`: `end`, `start`, `both`, `radius` to round the head | Choose `style` tapered (default) or classic for a uniform shaft. Choose `head` filled (default), open, circle or diamond. Move its midpoint with `edit ID set MARK --bend '{"x":150,"y":80}'` |
 | `pen` | `points` as `[[x, y], ...]`, `width`, `dash`, optional `heads` and `radius` as for arrow | A smoothed freehand stroke |
 | `marker` | `points` or `x y w h`, `width` | A highlighter that multiplies, default `#FFE600` |
-| `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `underline`, `align`, `fill`, `outline`, `vertical`, `colors` | Text, wrapped at `w` when given, on a plate when `fill` is given |
+| `text` | `x y`, `w`, `text`, `size`, `font`, `bold`, `italic`, `underline`, `align`, `fill`, `outline`, `vertical`, `colors` | Text on a contrasting plate, wrapped at `w` when given or at 24 times the font size |
 | `callout` | as `text` with optional `h`, `radius`, `tail` and a required `tip` as `{x, y}`. Set `tail:false` to hide the pointer | A speech bubble pointing at `tip` |
 | `step` | `x y`, `n`, `size`, `style`, `bold`, optional `tip` as `{x,y}` for a pointer (`tail:false` hides it) | A disc counting from the last step when `n` is omitted. Use `decimal` (default, zero allowed), `letters`, `lower-letters`, `roman` or `lower-roman`. Letters start at 1 and continue past Z. Roman numerals take 1–3999 |
 | `redact` | `x y w h`, `color` default `#000000` | A solid cover. The way to hide something for certain |

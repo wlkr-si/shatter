@@ -59,6 +59,7 @@ priv fn edit_field(key: str, v: std.json.Value) -> bool {
         "x" | "y" | "x2" | "y2" | "rotate" => coordinate(v),
         "w" | "h" => n > 0.0 && n <= 131072.0,
         "width" | "pad" | "radius" => n >= 0.0 && n <= 32768.0,
+        "drawing" => v.as_u64() == .Some(2),
         "size" => n > 0.0 && n <= 8192.0,
         "n" => v.as_u64().is_some() && n <= 999999.0,
         "shadow-x" | "shadow-y" => n >= -8192.0 && n <= 8192.0 && v.is_number(),
@@ -160,7 +161,7 @@ priv fn mark_schema() -> Vec<MarkRule> {
     ]
 }
 
-priv const COMMON_MARK_FIELDS: str = "id kind color opacity rotate shadow shadow-x shadow-y shadow-blur shadow-color locked hidden"
+priv const COMMON_MARK_FIELDS: str = "id kind drawing color opacity rotate shadow shadow-x shadow-y shadow-blur shadow-color locked hidden"
 
 pub fn edit_mark_catalog() -> str {
     let kinds: Vec<str> = []
@@ -245,6 +246,67 @@ pub fn draw_document(doc: EditDocument) -> str {
         drawing.crop = .Some(moved)
     }
     std.json.encode(drawing)
+}
+
+priv fn cover_strength(height: f64) -> f64 {
+    std.num.max(8.0, std.f64.ceil(height / 3.0))
+}
+
+pub fn filter_advice(reply: str) -> str {
+    if !reply.contains("\"blur\"") && !reply.contains("\"pixelate\"") { return reply.clone() }
+    let .List { items } = field(reply, "edit").get("marks") ?? .Null else { return reply.clone() }
+    let weak: Vec<str> = []
+    for i in 0..items.len() {
+        let m = items[i]
+        let kind = (m.get("kind") ?? .Null).as_str() ?? ""
+        if (kind != "blur" && kind != "pixelate") || ((m.get("hidden") ?? .Null).as_bool() ?? false) { continue }
+        let h = (m.get("h") ?? .Null).as_f64() ?? 0.0
+        let w = (m.get("w") ?? .Null).as_f64() ?? 0.0
+        let minimum = cover_strength(h)
+        let size = (m.get("size") ?? .Null).as_f64() ?? minimum
+        let faded = ((m.get("opacity") ?? .Null).as_f64() ?? 1.0) < 1.0
+        if size < minimum || (kind == "blur" && (faded || minimum > 1024.0 || std.num.min(w, h) < minimum)) {
+            let name = if kind == "blur" { "Blur" } else { "Pixelate" }
+            weak.push("$name ${(m.get("id") ?? .Null).as_str() ?? ""}")
+        }
+    }
+    if weak.is_empty() { return reply.clone() }
+    let names = if weak.len() > 3 { "${std.text.join(weak.slice(0,3), ", ")} and ${weak.len() - 3} more" } else { std.text.join(weak, ", ") }
+    let message = "$names may leave text readable. Use Redact for private words."
+    let prior = text(reply, "warning")
+    put_text(put(reply, "weak_filters", std.json.encode(weak)), "warning", if prior.is_empty() { message } else { "$prior $message" })
+}
+
+priv fn new_mark_defaults(mut m: Map<str, std.json.Value>, kind: str, short: u64, unit: u64) {
+    match kind {
+        "text" | "callout" | "step" => {
+            if !m.contains("size") {
+                let size = if kind == "step" { std.num.max<u64>(24, (short * 11 + 100) / 200) }
+                    else { std.num.max<u64>(14, (short + 15) / 30) }
+                m.insert("size", std.json.Value.from_u64(size))
+            }
+            if !m.contains("color") && !m.contains("fill") && !m.contains("outline") {
+                m.insert("color", .Str { value: if kind == "text" { "#FFFFFF" } else { "#D52C24" } })
+            }
+        }
+        "blur" => {
+            if !m.contains("size") {
+                let size = std.num.max(unit * 4, cover_strength(number(m, "h")).to_u64())
+                m.insert("size", std.json.Value.from_u64(std.num.min<u64>(1024, size)))
+            }
+            return
+        }
+        "spotlight" => {
+            if !m.contains("radius") { m.insert("radius", std.json.Value.from_u64(unit * 2)) }
+        }
+        "magnify" => {
+            if number(m, "zoom", 2.0) <= 1.0 { return }
+            if !m.contains("shadow") { m.insert("shadow", .Bool { value: true }) }
+        }
+        "line" | "rect" | "arrow" | "pen" | "marker" => (),
+        _ => return,
+    }
+    m.insert("drawing", std.json.Value.from_u64(2))
 }
 
 priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, step: u64) {
@@ -405,6 +467,7 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
         }
         if !m.contains("id") {
             if history.next >= 1_000_000_000 { fail EditError { code: "refused", message: "This edit has used all its mark IDs." } }
+            new_mark_defaults(mut m, kind, std.num.min(w, h), unit)
             m.insert("id", .Str { value: "m${history.next}" })
             history.next += 1
         }

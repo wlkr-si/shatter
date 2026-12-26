@@ -79,6 +79,6 @@ Use `look window --app APP --find 'Save changes'` for just the matching boxes. R
 
 Use `system open FILE [open|import|edit|text|pin|upload]` for Finder actions, `system link URL` for supported `shatter://` links and `system share ID [--front]` for the macOS sharing options.
 
-Use `backup make FILE [--captures [--originals]]`, `backup check FILE` and `backup restore FILE --dry-run` to move a library. Use `--captures` for flattened copies. Only add `--originals` when asked to include private original files, OCR and undo history. Restore reports the trash path and the uploader IDs that need credentials re-entered.
+Use `backup make FILE [--captures --originals|--flattened]`, `backup check FILE` and `backup restore FILE --dry-run` to move a library. `--captures` needs one of the two. When someone backs up their own library use `--originals`, which keeps edits, undo, private original files and OCR. Use `--flattened` for an archive that leaves the Mac or goes to someone else, and tell the person how many captures lost their edits from `flattened`. Restore reports the trash path and the uploader IDs that need credentials re-entered.
 
 Use `status --json` for library sizes and `keep --dry-run` for retention. Ask the person before turning on retention, restoring a backup, emptying trash or uninstalling. Preview uninstall with `uninstall --dry-run`. Add `--library` to move the library too.

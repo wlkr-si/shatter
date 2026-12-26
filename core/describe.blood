@@ -152,7 +152,7 @@ pub fn commands() -> Vec<Command> {
         entry("uploader restore ID", "uploader.restore", "Restore an uploader from trash", true),
         entry("uninstall [--library]", "", "Move Shatter and its login item to Trash, with the library by request", true),
         entry("keep", "keep.apply", "Apply capture retention or preview what would move to trash", true),
-        entry("backup make FILE [--captures [--originals]]", "backup.make", "Back up settings and optionally flattened captures. --originals includes private sources and edit history", true),
+        entry("backup make FILE [--captures --originals|--flattened]", "backup.make", "Back up settings and captures. --originals keeps edits and undo, --flattened keeps only the finished pictures", true),
         entry("backup check FILE", "backup.check", "Check a backup and list uploader credentials to enter again", false),
         entry("backup restore FILE", "backup.restore", "Restore a backup and keep replaced files in trash", true),
         entry("system open FILE [open|import|edit|text|pin|upload]", "system.open", "Open a file as Finder or Services would", true),

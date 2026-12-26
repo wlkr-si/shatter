@@ -96,7 +96,10 @@ static NSDictionary *Trim(NSDictionary *input, NSError **error) {
   session.outputURL = out;
   session.outputFileType = AVFileTypeMPEG4;
   session.timeRange = CMTimeRangeFromTimeToTime(Seconds(start), Seconds(end));
-  session.metadata = @[];
+  AVMutableMetadataItem *tool = [AVMutableMetadataItem metadataItem];
+  tool.identifier = AVMetadataCommonIdentifierSoftware;
+  tool.value = @"Shatter";
+  session.metadata = @[tool];
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   [session exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
   if (!Wait(done, 120, error)) {

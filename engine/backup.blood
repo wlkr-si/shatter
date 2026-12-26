@@ -346,7 +346,7 @@ priv fn backup_pack(root: str, fd: std.os.Fd, items: Vec<str>, captures: bool) n
     std.sys.Fs.write_all(fd, tail.view_of())?
 }
 
-priv fn backup_visible(snapshot: str, id: str, dry: bool, mut paths: Vec<str>) -> str needs { World } fails { std.sys.IoError } {
+priv fn backup_visible(snapshot: str, id: str, dry: bool, mut paths: Vec<str>, mut flattened: u64) -> str needs { World } fails { std.sys.IoError } {
     let meta = capture(id)
     if system_problem(meta) { return meta }
     let kind = shatter.text(meta, "kind")
@@ -376,6 +376,7 @@ priv fn backup_visible(snapshot: str, id: str, dry: bool, mut paths: Vec<str>) -
         }
         std.sys.Fs.write_atomic("$dir/meta.json", std.json.encode(clean))?
     }
+    if shatter.flag(exported, "edited") { flattened += 1 }
     for file in ["original.$ext", "thumb.jpg", "meta.json"] { paths.push("$prefix/$file") }
     ""
 }
@@ -389,20 +390,31 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new backup file.") }
     let copies = shatter.flag(request, "captures")
     let originals = shatter.flag(request, "originals")
-    if originals && !copies { return shatter.refuse("usage", "Use --captures --originals together for a private archive.") }
+    let flat = shatter.flag(request, "flattened")
+    if !copies && (originals || flat) { return shatter.refuse("usage", "Add --captures to choose how captures are kept.") }
+    if copies && originals == flat {
+        return shatter.refuse("usage", "Add one of --originals or --flattened. --originals is for your own library. It keeps edits, undo and the parts you covered. --flattened keeps the finished pictures, which cannot be edited back.")
+    }
     let dry = shatter.flag(request, "dry")
     let snapshot = "$source/run/inbox/transfer-backup-${std.sys.Clock.now()}"
     if !dry { std.sys.Fs.create_dir_mode(snapshot, 448)? }
     defer { if !dry { std.sys.Fs.remove_tree(snapshot) ?? () } }
     let paths = if dry { backup_files(source, originals)? } else { backup_snapshot(snapshot, originals)? }
+    let kept: u64 = 0
+    let flattened: u64 = 0
     if copies && !originals {
         for id in capture_ids("$source/captures")? {
-            let issue = backup_visible(snapshot, id, dry, mut paths)?
+            let issue = backup_visible(snapshot, id, dry, mut paths, mut flattened)?
             if !issue.is_empty() { return issue }
+            kept += 1
         }
         paths.sort()
     }
     let reply = "{\"path\":${shatter.quote(out)},\"captures\":$copies,\"originals\":$originals,\"files\":${paths.len()},\"dry\":$dry,\"changed\":${!dry}}"
+    if flat {
+        let note = "$flattened of $kept captures had edits. The archive holds their finished pictures. Their edits, undo and originals are left out."
+        reply = shatter.put(shatter.put(reply, "flattened", "$flattened"), "note", shatter.quote(note))
+    }
     if dry { return reply }
     let stage = std.sys.AtomicFile.create(out, 384)?
     let (scratch, fd) = std.sys.AtomicFile.into_parts(move stage)

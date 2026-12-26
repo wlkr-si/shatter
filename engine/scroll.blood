@@ -61,11 +61,28 @@ priv fn checked_step(request: str, repair: bool) -> str {
     ""
 }
 
-priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, client: i32) -> str needs { World } {
+priv fn scroll_sources(request: str) -> Vec<SourceRevision> needs { World } {
+    let paths = std.json.decode<Vec<str>>(shatter.field(request, "files").encode()) ?? []
+    let single = shatter.text(request, "path")
+    if paths.len() > 256 { return [] }
+    if !single.is_empty() { paths.push(single) }
+    let sources: Vec<SourceRevision> = []
+    for path in paths {
+        let revision = source_revision(path)
+        if !revision.id.is_empty() { sources.push(revision) }
+    }
+    sources
+}
+
+priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, client: i32, sources: Vec<SourceRevision>) -> str needs { World } {
+    let issue = check_sources(sources)
+    if !issue.is_empty() { return issue }
     let input = std.json.encode(files)
     let ignored = scroll_value(request, "ignore_bottom", 0)
     if ignored > 8160 { return shatter.refuse("usage", "Ignore 0 to 8160 rows at the bottom.") }
     let measured = shatter.native.call("stitch", "{\"files\":$input,\"ignore_bottom\":$ignored,\"client\":$client}")
+    issue = check_sources(sources)
+    if !issue.is_empty() { return issue }
     if !shatter.text(measured, "code").is_empty() { return measured }
     let step = shatter.field(request, "step").as_i64() ?? 0
     let steps = std.json.decode<Vec<i64>>(shatter.field(request, "steps").encode()) ?? []
@@ -88,7 +105,7 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, 
                 let part = parts[i]
                 let single = shatter.put(plan, "stretches", "[${std.json.encode(part)}]")
                 let name = "Part ${i+1} of ${parts.len()} - $first.png"
-                let record = save_stretch(single, input, client, shatter.put_text(details, "name", name), "")
+                let record = save_stretch(single, input, client, shatter.put_text(details, "name", name), "", sources)
                 if !shatter.text(record, "code").is_empty() {
                     return shatter.put(shatter.put(record, "ids", std.json.encode(ids)), "changed", "${!ids.is_empty()}")
                 }
@@ -101,21 +118,32 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, 
         details = shatter.put_text(details, "name", "Estimated - ${shatter.text(metadata, "name")}")
         details = shatter.put(details, "tags", r#"["estimated"]"#)
     }
-    let record = save_stretch(plan, input, client, details, shatter.text(request, "out"))
+    let record = save_stretch(plan, input, client, details, shatter.text(request, "out"), sources)
     shatter.put(record, "stitch", plan)
 }
 
-priv fn save_stretch(plan: str, input: str, client: i32, metadata: str, out: str) -> str needs { World } {
+priv fn save_stretch(plan: str, input: str, client: i32, metadata: str, out: str, sources: Vec<SourceRevision>) -> str needs { World } {
     let path = "${home()}/run/outbox/transfer-stitch-${std.sys.Clock.now()}.png"
     let render = shatter.put(shatter.put_text(shatter.put(plan, "files", input), "out", path), "client", "$client")
     let result = shatter.native.call("stitch", render)
     if !shatter.text(result, "code").is_empty() { return result }
     defer { std.sys.Fs.remove(path) ?? () }
     if scroll_client_gone(client) { return scroll_canceled() }
-    let record = ingest(path, metadata)
+    let record = ingest(path, metadata, sources)
     if !shatter.text(record, "code").is_empty() { return record }
     if !out.is_empty() {
-        try { publish_copy(path, out)? } catch {
+        try {
+            if sources.is_empty() { publish_copy(path, out)? }
+            else {
+                let stage = stage_folder(out)?
+                defer { std.sys.Fs.remove_tree(stage) ?? () }
+                publish_copy(path, "$stage/page.png")?
+                let issue = publish_pictures(sources, "$stage/page.png", out)?
+                if !shatter.text(issue, "code").is_empty() {
+                    return shatter.put(shatter.put_text(issue, "id", shatter.text(record, "id")), "changed", "true")
+                }
+            }
+        } catch {
             std.sys.IoError { kind, .. } => return shatter.put(shatter.put_text(file_error(kind), "id", shatter.text(record, "id")), "changed", "true")
         }
         record = shatter.put_text(record, "out", out)
@@ -146,11 +174,12 @@ pub fn stitch(request: str, client: i32) -> str needs { World } {
         let stage = "${home()}/run/inbox/transfer-stitch-${std.sys.Clock.now()}"
         std.sys.Fs.create_dir_mode(stage, 448)?
         defer { std.sys.Fs.remove_tree(stage) ?? () }
+        let sources = scroll_sources(request)
         let issue = stage_sequence(request, stage, 2_147_483_648, client)?
         if !issue.is_empty() { return issue }
         let frames: Vec<str> = []
         for i in 0..files.len() { frames.push("$stage/input-$i") }
-        joined(frames, [], request, r#"{"source":"stitch","name":"stitch.png"}"#, client)
+        joined(frames, [], request, r#"{"source":"stitch","name":"stitch.png"}"#, client, sources)
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
@@ -173,6 +202,8 @@ priv struct ScrollRun {
     frame_states: Vec<str> = []
     preview_deltas: Vec<i64> = []
     preview_sample: bool = false
+    sources: Vec<SourceRevision> = []
+    blocked: str = ""
     failed_pairs: Vec<Vec<u64>> = []
     suggestions: Vec<Vec<i64>> = []
     usable_height: i64 = 0
@@ -308,6 +339,10 @@ priv fn scroll_target(request: str, stage: str) -> str needs { World } fails { s
 }
 
 priv fn preview_scroll(run: ScrollRun, show: bool) needs { World } {
+    if !check_sources(run.sources).is_empty() {
+        let _ = shatter.native.call("scroll.preview.clear", "{\"session\":${run.session}}")
+        return
+    }
     let paths: Vec<str> = []
     if run.state != "done" {
         for i in 0..run.frames { paths.push("${frame_folder(run.session)}/$i.png") }
@@ -350,7 +385,7 @@ priv fn track_scroll(mut run: ScrollRun, path: str, h: u64) needs { World } {
     run.preview_deltas.push(if offsets.len() == 2 { offsets[1] } else { h.to_i64() / 2 })
 }
 
-priv fn scroll_preview_command(run: ScrollRun, request: str) -> str needs { World } {
+priv fn scroll_preview_command(run: ScrollRun, request: str) -> str needs { World } fails { std.sys.IoError } {
     if run.state == "idle" { return shatter.refuse("not-found", "Start a scroll capture first.") }
     let pan = shatter.text(request, "ask") == "scroll.pan"
     let options = scroll_options(request, if pan { ["points"] } else { ["out"] })
@@ -364,8 +399,9 @@ priv fn scroll_preview_command(run: ScrollRun, request: str) -> str needs { Worl
         let issue = png_destination(shatter.text(request, "out"))
         if !issue.is_empty() { return issue }
     }
-    let name = if pan { "scroll.preview.pan" } else { "scroll.preview.shot" }
-    shatter.native.call(name, shatter.put(request, "session", "${run.session}"))
+    let input = shatter.put(request, "session", "${run.session}")
+    if pan { return shatter.native.call("scroll.preview.pan", input) }
+    write_picture("scroll.preview.shot", input, run.sources)?
 }
 
 priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys.IoError } {
@@ -451,6 +487,15 @@ priv fn scroll_expire(run: ScrollRun) needs { World } {
     }
 }
 
+priv fn block_scroll(mut run: ScrollRun, issue: str) -> str needs { World } fails { std.sys.IoError } {
+    clear_scroll(run)?
+    run = ScrollRun { session: run.session, state: "failed", reason: shatter.text(issue, "error"), blocked: issue.clone(),
+                      expires: std.sys.Clock.wall().ns + 86_400_000_000_000 }
+    std.sys.Fs.write_atomic(scroll_file(), std.json.encode(run))?
+    scroll_expire(run)
+    issue.clone()
+}
+
 priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request, "dry")
     let repaired = run.expires > 0
@@ -470,7 +515,13 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>, client: 
         files.push("${frame_folder(run.session)}/$i.png")
         numbers.push(i+1)
     }
-    let result = joined(files, numbers, shatter.put(request, "ignore_bottom", "${run.ignore_bottom}"), run.metadata, client)
+    let result = joined(files, numbers, shatter.put(request, "ignore_bottom", "${run.ignore_bottom}"), run.metadata, client, run.sources)
+    let issue = check_sources(run.sources)
+    if !issue.is_empty() && shatter.text(result, "id").is_empty() {
+        if dry { return issue }
+        let _ = block_scroll(mut run, issue)?
+        return if shatter.field(result, "ids").is_null() { issue } else { result }
+    }
     if dry || (repaired && shatter.text(result, "code") == "usage") { return result }
     run.id = shatter.text(result, "id")
     run.state = if run.id.is_empty() { "failed" } else { "done" }
@@ -512,6 +563,7 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>, client: 
         if repaired { run.reason = "" }
         remove_scroll_frames()?
         run.metadata = ""
+        run.sources = []
         run.expires = 0
     }
     std.sys.Fs.write_atomic(scroll_file(), std.json.encode(run))?
@@ -564,6 +616,7 @@ priv fn start_scroll(mut run: ScrollRun, request: str, replacing: bool) -> str n
     let stage = if shatter.field(request, "path").is_null() { "" } else { "${home()}/run/inbox/transfer-scroll-${std.sys.Clock.now()}" }
     if !stage.is_empty() { std.sys.Fs.create_dir_mode(stage, 448)? }
     defer { if !stage.is_empty() { std.sys.Fs.remove_tree(stage) ?? () } }
+    let sources = scroll_sources(request)
     let target = scroll_target(request, stage)?
     if !shatter.text(target, "code").is_empty() { return target }
     let auto = shatter.flag(request, "auto")
@@ -590,7 +643,7 @@ priv fn start_scroll(mut run: ScrollRun, request: str, replacing: bool) -> str n
         }
         for key in ["front_pid", "input_count"] { target = shatter.put(target, key, shatter.field(state, key).encode()) }
     }
-    run = ScrollRun { sequence, preview_sample: file || sequence > 0, session: std.sys.Clock.now(), target, auto, delay_ms, interval_ms, ignore_bottom, amount, state: "watching" }
+    run = ScrollRun { sequence, sources, preview_sample: file || sequence > 0, session: std.sys.Clock.now(), target, auto, delay_ms, interval_ms, ignore_bottom, amount, state: "watching" }
     if !replacing { std.sys.Fs.create_dir_mode(frame_root(), 448)? }
     errdefer { clear_scroll(run, replacing) ?? () }
     std.sys.Fs.create_dir_mode(frame_folder(run.session), 448)?
@@ -628,10 +681,24 @@ priv fn scroll_change(request: str, client: i32 = -1) -> str needs { World } fai
         if !dry { clear_scroll(run)? }
         run = ScrollRun {}
     }
-    if op == "scroll.pan" || op == "scroll.shot" { return scroll_preview_command(run, request) }
-    if op == "scroll.retry" || op == "scroll.discard" || adjust {
+    if op == "scroll.tick" && (run.state != "watching" || session.as_u64() != .Some(run.session)) { return "" }
+    let repair = op == "scroll.retry" || op == "scroll.discard" || adjust
+    if (repair && requested != run.session) || ((repair || stop) && !session.is_null() && session.as_u64() != .Some(run.session)) {
+        return shatter.refuse("conflict", "That scroll capture ended.")
+    }
+    let issue = if run.blocked.is_empty() { check_sources(run.sources) } else { run.blocked.clone() }
+    if !issue.is_empty() {
+        if start || op == "scroll.discard" {
+            if run.state == "watching" {
+                if !dry { let _ = block_scroll(mut run, issue)? }
+                else { run.state = "failed" }
+            }
+        } else if dry || !run.blocked.is_empty() { return issue }
+        else { return block_scroll(mut run, issue)? }
+    }
+    if op == "scroll.pan" || op == "scroll.shot" { return scroll_preview_command(run, request)? }
+    if repair {
         if run.state == "watching" { return shatter.refuse("busy", "Finish the current scroll capture first.") }
-        if requested != run.session || (!session.is_null() && session.as_u64() != .Some(run.session)) { return shatter.refuse("conflict", "That scroll capture ended.") }
         if adjust {
             if run.state != "failed" { return shatter.refuse("not-found", "There is no scroll join to repair.") }
             let drag = op == "scroll.drag"
@@ -656,13 +723,13 @@ priv fn scroll_change(request: str, client: i32 = -1) -> str needs { World } fai
         if kept && !dry { clear_scroll(run)? }
         return "{\"changed\":${kept && !dry},\"dry\":$dry}"
     }
-    let replacing = start && run.state == "failed"
+    let replacing = start && run.state == "failed" && run.blocked.is_empty()
     let previous_session = run.session
     if start {
         let result = start_scroll(mut run, request, replacing)?
         if !result.is_empty() { return result }
     } else if stop {
-        if !session.is_null() && (run.state != "watching" || session.as_u64() != .Some(run.session)) {
+        if !session.is_null() && run.state != "watching" {
             return shatter.refuse("conflict", "That scroll capture ended.")
         }
         let issue = stitch_destination(request, ["out", "session"])
@@ -686,6 +753,10 @@ priv fn scroll_change(request: str, client: i32 = -1) -> str needs { World } fai
     if start && run.sequence > 0 {
         let problem = stage_sequence(request, frame_folder(run.session), 268435456, client)?
         if !problem.is_empty() { clear_scroll(run, replacing)?; return problem }
+    }
+    if start {
+        let issue = check_sources(run.sources)
+        if !issue.is_empty() { clear_scroll(run, replacing)?; return issue }
     }
     let previous_frames = run.frames
     let delayed = start && run.delay_ms > 0
@@ -730,7 +801,11 @@ pub fn scroll(request: str, client: i32 = -1) -> str needs { World } {
             let _ = scroll_change("{\"ask\":\"scroll.expire\",\"session\":${run.session}}") ?? ""
             return scroll_view(ScrollRun {})
         }
-        if run.state == "idle" { return scroll_view(run) }
+        if run.state == "idle" || !run.blocked.is_empty() { return scroll_view(run) }
+        let issue = check_sources(run.sources)
+        if !issue.is_empty() {
+            return scroll_view(ScrollRun { session: run.session, state: "failed", reason: shatter.text(issue, "error") })
+        }
         let preview = shatter.native.call("scroll.preview.state", "{\"session\":${run.session}}")
         return shatter.put(scroll_view(run), "preview", preview)
     }

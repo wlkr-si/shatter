@@ -1,4 +1,478 @@
 #import "bridge.h"
+#import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
+
+static NSRect Box(NSDictionary *v) {
+  return NSMakeRect([v[@"x"] doubleValue], [v[@"y"] doubleValue], [v[@"w"] doubleValue], [v[@"h"] doubleValue]);
+}
+
+static NSDictionary *Coordinates(NSRect r) {
+  if (NSIsEmptyRect(r)) return @{};
+  return @{@"x": @(r.origin.x), @"y": @(r.origin.y), @"w": @(r.size.width), @"h": @(r.size.height)};
+}
+
+static NSRect DesktopRect(NSRect r) {
+  r.origin.y = NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(r);
+  return r;
+}
+
+@interface SHFrozen : NSObject
+@property NSString *source;
+@property id image;
+@property NSBitmapImageRep *pixels;
+@property NSRect bounds;
+@property CGFloat scale;
+@property NSArray *targets;
+@property NSDictionary *selection;
+@property NSArray<NSPanel *> *panels;
+@property NSString *token;
+@property NSUInteger revision;
+@end
+
+static SHFrozen *frozen;
+
+@implementation SHFrozen
+
+- (NSRect)pixelsFor:(NSRect)r {
+  return NSMakeRect(round((r.origin.x - _bounds.origin.x) * _scale), round((r.origin.y - _bounds.origin.y) * _scale),
+                    round(r.size.width * _scale), round(r.size.height * _scale));
+}
+
+- (const uint8_t *)sampleX:(NSInteger)x y:(NSInteger)y {
+  x = MAX(0, MIN(x, _pixels.pixelsWide - 1));
+  y = MAX(0, MIN(y, _pixels.pixelsHigh - 1));
+  return _pixels.bitmapData + y * _pixels.bytesPerRow + x * 4;
+}
+
+- (NSString *)colorAt:(NSPoint)p {
+  const uint8_t *rgb = [self sampleX:p.x y:p.y];
+  return [NSString stringWithFormat:@"#%02X%02X%02X", rgb[0], rgb[1], rgb[2]];
+}
+
+- (NSInteger)boundary:(NSInteger)start across:(NSInteger)cross step:(NSInteger)step vertical:(BOOL)vertical {
+  NSInteger reach = (vertical ? 220 : 480) * _scale;
+  NSInteger end = vertical ? _pixels.pixelsHigh : _pixels.pixelsWide;
+  for (NSInteger i = start; i >= 0 && i < end && labs(i - start) < reach; i += step) {
+    int votes = 0;
+    for (int d = -12; d <= 12; d += 4) {
+      NSInteger j = cross + d * _scale;
+      const uint8_t *a = vertical ? [self sampleX:j y:i] : [self sampleX:i y:j];
+      const uint8_t *b = vertical ? [self sampleX:j y:i + step] : [self sampleX:i + step y:j];
+      if (abs(a[0]-b[0]) + abs(a[1]-b[1]) + abs(a[2]-b[2]) >= 18) votes++;
+    }
+    if (votes >= 4) return step < 0 ? i : i + 1;
+    if (i + step < 0 || i + step >= end) return step < 0 ? 0 : end;
+  }
+  return -1;
+}
+
+- (NSRect)controlAt:(NSPoint)p {
+  NSPoint q = [self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
+  NSInteger l = [self boundary:q.x across:q.y step:-1 vertical:NO];
+  NSInteger r = [self boundary:q.x across:q.y step:1 vertical:NO];
+  NSInteger t = [self boundary:q.y across:q.x step:-1 vertical:YES];
+  NSInteger b = [self boundary:q.y across:q.x step:1 vertical:YES];
+  if (l < 0 || t < 0 || r-l < 12*_scale || b-t < 10*_scale) return NSZeroRect;
+  return NSIntegralRect(NSMakeRect(_bounds.origin.x+l/_scale, _bounds.origin.y+t/_scale, (r-l)/_scale, (b-t)/_scale));
+}
+
+- (NSRect)targetAt:(NSPoint)p control:(BOOL)control {
+  for (NSDictionary *item in _targets) {
+    if ([item[@"kind"] isEqual:@"control"] != control) continue;
+    NSRect r = NSIntersectionRect(_bounds, NSIntegralRect(Box(item[@"bounds"] ?: item)));
+    if (NSPointInRect(p, r)) return r;
+  }
+  return control ? NSIntersectionRect(_bounds, [self controlAt:p]) : NSZeroRect;
+}
+
+- (NSDictionary *)state:(NSDictionary *)input {
+  NSPoint p = NSMakePoint([_selection[@"x"] doubleValue], [_selection[@"y"] doubleValue]);
+  NSPoint pixel = [self pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
+  NSMutableDictionary *reply = [@{@"open":@YES, @"front":(_panels.count ? @YES : @NO), @"selection":_selection,
+    @"rect":_selection[@"rect"] ?: @{}, @"color":[self colorAt:pixel], @"scale":@(_scale),
+    @"session":_token, @"revision":@(_revision)} mutableCopy];
+  if (input[@"x"] && input[@"y"] && ![_selection[@"dragging"] boolValue]) {
+    p = NSMakePoint([input[@"x"] doubleValue], [input[@"y"] doubleValue]);
+    reply[@"snap"] = Coordinates([self targetAt:p control:[input[@"option"] boolValue]]);
+  }
+  return reply;
+}
+@end
+
+static void Paint(CGImageRef image, NSRect r) {
+  CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+  CGContextSaveGState(c);
+  CGContextTranslateCTM(c, NSMinX(r), NSMaxY(r));
+  CGContextScaleCTM(c, 1, -1);
+  CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+  CGContextDrawImage(c, NSMakeRect(0, 0, r.size.width, r.size.height), image);
+  CGContextRestoreGState(c);
+}
+
+static void Plate(NSRect r) {
+  [[NSColor colorWithWhite:0.035 alpha:0.96] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6] fill];
+}
+
+static NSDictionary *Type(CGFloat size) {
+  return @{ NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName:NSColor.whiteColor };
+}
+
+static CGFloat Fit(CGFloat p, CGFloat size, CGFloat low, CGFloat high) {
+  return MAX(low, MIN(high-size, p));
+}
+
+static void DrawSelection(SHFrozen *f, NSRect screen) {
+  NSDictionary *s = f.selection;
+  NSRect r = Box(s[@"rect"]);
+  NSColor *accent = [NSColor colorWithSRGBRed:0.2 green:0.95 blue:0.51 alpha:1];
+  NSBezierPath *shade = [NSBezierPath bezierPathWithRect:screen];
+  if (!NSIsEmptyRect(r)) [shade appendBezierPathWithRect:NSIntersectionRect(r, screen)];
+  shade.windingRule = NSWindingRuleEvenOdd;
+  [[NSColor colorWithWhite:0 alpha:0.40] setFill];
+  [shade fill];
+  NSPoint p = NSMakePoint([s[@"x"] doubleValue], [s[@"y"] doubleValue]);
+  if (!NSIsEmptyRect(r)) {
+    [[NSColor colorWithWhite:0 alpha:0.48] setFill];
+    NSFrameRectWithWidth(NSInsetRect(r,-2,-2),2);
+    [accent setFill];
+    NSFrameRectWithWidth(NSInsetRect(r,-1,-1),1);
+    if ([s[@"fixed"] boolValue]) {
+      for (int i=0; i<3; i++) for (int j=0; j<3; j++) {
+        if (i == 1 && j == 1) continue;
+        NSRect handle = NSMakeRect(round(r.origin.x + r.size.width*i/2)-3, round(r.origin.y + r.size.height*j/2)-3,6,6);
+        [NSColor.blackColor setFill];
+        NSRectFill(NSInsetRect(handle,-1,-1));
+        [NSColor.whiteColor setFill];
+        NSRectFill(handle);
+      }
+    }
+    NSRect pixels = [f pixelsFor:r];
+    NSString *size = [NSString stringWithFormat:@"%.0f × %.0f", pixels.size.width, pixels.size.height];
+    CGFloat w = ceil([size sizeWithAttributes:Type(13)].width) + 20;
+    CGFloat x = Fit(floor(NSMidX(r)-w/2), w, NSMinX(screen)+4, NSMaxX(screen)-4);
+    CGFloat y = NSMinY(r) - 36;
+    if (y < NSMinY(screen)+4) y = NSMaxY(r)+10;
+    if (y > NSMaxY(screen)-30) y = NSMinY(screen)+10;
+    if (NSPointInRect(p, screen)) {
+      Plate(NSMakeRect(x,y,w,26));
+      [size drawAtPoint:NSMakePoint(x+10,y+5) withAttributes:Type(13)];
+    }
+  }
+  if (!NSPointInRect(p, screen)) return;
+  for (int i=0; i<2; i++) {
+    [(i ? NSColor.whiteColor : [NSColor colorWithWhite:0 alpha:0.58]) setFill];
+    CGFloat d = 1-i;
+    for (int side=0; side<2; side++) {
+      CGFloat start = side ? 4 : -16;
+      NSRectFill(NSMakeRect(p.x + start, p.y-d, 13, 1+2*d));
+      NSRectFill(NSMakeRect(p.x-d, p.y + start, 1+2*d, 13));
+    }
+  }
+  if (screen.size.width < 165 || screen.size.height < 180) return;
+  CGFloat lx = p.x+24+138 <= NSMaxX(screen) ? p.x+24 : p.x-162;
+  CGFloat ly = p.y+24+158 <= NSMaxY(screen) ? p.y+24 : p.y-182;
+  lx = Fit(lx,138,NSMinX(screen)+4,NSMaxX(screen)-4);
+  ly = Fit(ly,158,NSMinY(screen)+4,NSMaxY(screen)-4);
+  Plate(NSMakeRect(lx,ly,138,158));
+  NSPoint q = [f pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
+  NSRect lens = NSMakeRect(lx+4,ly+4,130,110);
+  [NSGraphicsContext saveGraphicsState];
+  [[NSBezierPath bezierPathWithRoundedRect:lens xRadius:3 yRadius:3] addClip];
+  NSRect patch = NSMakeRect(q.x-6,q.y-5,13,11);
+  NSRect part = NSIntersectionRect(patch,NSMakeRect(0,0,f.pixels.pixelsWide,f.pixels.pixelsHigh));
+  CGImageRef detail = CGImageCreateWithImageInRect((__bridge CGImageRef)f.image, part);
+  if (detail) {
+    Paint(detail,NSMakeRect(lens.origin.x+10*(part.origin.x-patch.origin.x),lens.origin.y+10*(part.origin.y-patch.origin.y),
+                           part.size.width*10,part.size.height*10));
+    CGImageRelease(detail);
+  }
+  [[NSColor colorWithWhite:0 alpha:0.14] setFill];
+  for (int i=1; i<13; i++) NSRectFill(NSMakeRect(lx+4+10*i,ly+4,1,110));
+  for (int i=1; i<11; i++) NSRectFill(NSMakeRect(lx+4,ly+4+10*i,130,1));
+  [NSColor.blackColor setFill];
+  NSFrameRectWithWidth(NSMakeRect(lx+62,ly+52,14,14),2);
+  [accent setFill];
+  NSFrameRectWithWidth(NSMakeRect(lx+63,ly+53,12,12),1);
+  [NSGraphicsContext restoreGraphicsState];
+  NSString *position = [NSString stringWithFormat:@"%.0f, %.0f",p.x,p.y];
+  [position drawAtPoint:NSMakePoint(lx+10,ly+118) withAttributes:Type(12)];
+  [[f colorAt:q] drawAtPoint:NSMakePoint(lx+10,ly+136) withAttributes:Type(12)];
+  const uint8_t *rgb = [f sampleX:q.x y:q.y];
+  [[NSColor colorWithSRGBRed:rgb[0]/255. green:rgb[1]/255. blue:rgb[2]/255. alpha:1] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(lx+110,ly+133,18,18) xRadius:3 yRadius:3] fill];
+}
+
+@interface SHPickPanel : NSPanel
+@end
+@implementation SHPickPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+@interface SHPickView : NSView
+@property NSRect desktop;
+@property (weak) SHFrozen *frameSource;
+@end
+
+@implementation SHPickView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
+- (BOOL)needsPanelToBecomeKey { return YES; }
+- (void)drawRect:(NSRect)dirty {
+  if (!_frameSource) return;
+  CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext, -_desktop.origin.x, -_desktop.origin.y);
+  DrawSelection(_frameSource, _desktop);
+}
+- (void)pointer:(NSEvent *)e action:(NSString *)action {
+  if (!_frameSource) return;
+  NSPoint p = [self.window convertPointToScreen:e.locationInWindow];
+  ShatterEmit(@"overlay.input", @{@"session":_frameSource.token, @"action":action,
+    @"x":@(floor(p.x)), @"y":@(floor(NSMaxY(NSScreen.screens.firstObject.frame)-p.y)),
+    @"shift":((e.modifierFlags & NSEventModifierFlagShift) ? @YES : @NO),
+    @"option":((e.modifierFlags & NSEventModifierFlagOption) ? @YES : @NO),
+    @"control":((e.modifierFlags & NSEventModifierFlagControl) ? @YES : @NO)});
+}
+- (void)mouseMoved:(NSEvent *)e { [self pointer:e action:@"move"]; }
+- (void)mouseDragged:(NSEvent *)e { [self pointer:e action:@"move"]; }
+- (void)mouseDown:(NSEvent *)e { [self pointer:e action:@"down"]; }
+- (void)mouseUp:(NSEvent *)e { [self pointer:e action:@"up"]; }
+- (void)flagsChanged:(NSEvent *)e { [self pointer:e action:@"move"]; }
+- (void)keyDown:(NSEvent *)e {
+  NSString *key = @{@53:@"escape",@36:@"return",@76:@"return",@49:@"space",@123:@"left",@124:@"right",
+                    @125:@"down",@126:@"up",@0:@"aspect",@1:@"square",@37:@"last"}[@(e.keyCode)];
+  if (key && _frameSource) ShatterEmit(@"overlay.input", @{@"session":_frameSource.token, @"action":@"key",
+    @"key":key, @"shift":((e.modifierFlags & NSEventModifierFlagShift) ? @YES : @NO)});
+}
+- (void)keyUp:(NSEvent *)e {
+  if (e.keyCode == 49 && _frameSource) ShatterEmit(@"overlay.input", @{@"session":_frameSource.token,
+    @"action":@"key", @"key":@"space-up"});
+}
+@end
+
+static void Present(SHFrozen *f) {
+  NSMutableArray *panels = [NSMutableArray array];
+  NSPanel *key = nil;
+  for (NSScreen *display in NSScreen.screens) {
+    NSRect desktop = DesktopRect(display.frame);
+    if (!NSIntersectsRect(desktop,f.bounds)) continue;
+    NSPanel *panel = [[SHPickPanel alloc] initWithContentRect:display.frame
+      styleMask:NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskBorderless
+      backing:NSBackingStoreBuffered defer:NO screen:nil];
+    panel.level = NSScreenSaverWindowLevel;
+    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
+                               NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
+    panel.hidesOnDeactivate = NO;
+    panel.acceptsMouseMovedEvents = YES;
+    panel.hasShadow = NO;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    panel.backgroundColor = NSColor.blackColor;
+    panel.sharingType = NSWindowSharingNone;
+    NSView *base = panel.contentView;
+    base.wantsLayer = YES;
+    NSRect local = NSOffsetRect(DesktopRect(f.bounds), -display.frame.origin.x, -display.frame.origin.y);
+    CALayer *back = [CALayer layer];
+    back.frame = local;
+    back.contents = f.image;
+    back.contentsGravity = kCAGravityResize;
+    [base.layer addSublayer:back];
+    SHPickView *view = [[SHPickView alloc] initWithFrame:base.bounds];
+    view.desktop = desktop;
+    view.frameSource = f;
+    view.wantsLayer = YES;
+    [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingActiveAlways |
+      NSTrackingMouseMoved | NSTrackingInVisibleRect owner:view userInfo:nil]];
+    [base addSubview:view];
+    [panel makeFirstResponder:view];
+    [panel orderFrontRegardless];
+    if (NSPointInRect(NSEvent.mouseLocation, display.frame)) key = panel;
+    [panels addObject:panel];
+  }
+  f.panels = panels;
+  [key ?: f.panels.firstObject makeKeyWindow];
+}
+
+static NSDictionary *Start(NSDictionary *input, NSError **error) {
+  if (frozen) {
+    *error = ShatterRefusal(@"busy", @"Finish the current selection or close the overlay first.");
+    return nil;
+  }
+  NSString *path = input[@"path"];
+  if (![path isKindOfClass:NSString.class] || !path.length) {
+    *error = ShatterRefusal(@"usage", @"Give the frozen picture path.");
+    return nil;
+  }
+  if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
+    *error = ShatterRefusal(@"not-found", @"The frozen picture was not found.");
+    return nil;
+  }
+  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+  NSDictionary *props = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,NULL)) : nil;
+  NSInteger w = [props[(__bridge NSString *)kCGImagePropertyPixelWidth] integerValue];
+  NSInteger h = [props[(__bridge NSString *)kCGImagePropertyPixelHeight] integerValue];
+  if (w <= 0 || h <= 0 || w > 134217728/h) {
+    if (source) CFRelease(source);
+    *error = ShatterRefusal(@"refused", @"Choose a readable image up to 128 megapixels.");
+    return nil;
+  }
+  NSDictionary *opts = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+    (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
+    (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(MAX(w,h))};
+  CGImageRef raw = [props[(__bridge NSString *)kCGImagePropertyOrientation] integerValue] > 1 ?
+    CGImageSourceCreateThumbnailAtIndex(source,0,(__bridge CFDictionaryRef)opts) : CGImageSourceCreateImageAtIndex(source,0,NULL);
+  CFRelease(source);
+  if (!raw) {
+    *error = ShatterRefusal(@"failed", @"ImageIO could not read the frozen picture.");
+    return nil;
+  }
+  w = CGImageGetWidth(raw);
+  h = CGImageGetHeight(raw);
+  SHFrozen *f = [SHFrozen new];
+  f.scale = [(input[@"scale"] ?: @1) doubleValue];
+  if (f.scale < 1 || f.scale > 8 || !isfinite(f.scale)) {
+    CGImageRelease(raw);
+    *error = ShatterRefusal(@"usage", @"Use a display scale from 1 to 8.");
+    return nil;
+  }
+  f.bounds = NSMakeRect([input[@"origin_x"] integerValue], [input[@"origin_y"] integerValue], round(w/f.scale), round(h/f.scale));
+  f.targets = input[@"windows"] ?: @[];
+  f.source = path;
+  f.token = NSUUID.UUID.UUIDString;
+  f.pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
+    samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:4*w bitsPerPixel:32];
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef c = CGBitmapContextCreate(f.pixels.bitmapData,w,h,8,w*4,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(space);
+  if (!c || !f.pixels) {
+    if (c) CGContextRelease(c);
+    CGImageRelease(raw);
+    *error = ShatterRefusal(@"failed", @"Could not allocate the frozen frame.");
+    return nil;
+  }
+  CGContextDrawImage(c,CGRectMake(0,0,w,h),raw);
+  CGContextRelease(c);
+  f.image = CFBridgingRelease(raw);
+  NSPoint p = NSMakePoint([input[@"x"] ?: @(floor(NSMidX(f.bounds))) doubleValue],
+                          [input[@"y"] ?: @(floor(NSMidY(f.bounds))) doubleValue]);
+  NSRect last = NSIntersectionRect(f.bounds, Box(input[@"last"]));
+  f.selection = @{@"bounds":Coordinates(f.bounds),@"rect":Coordinates([f targetAt:p control:NO]),
+                  @"x":@(p.x),@"y":@(p.y),@"last":Coordinates(last)};
+  if ([input[@"front"] boolValue]) Present(f);
+  frozen = f;
+  NSMutableDictionary *reply = [[f state:@{}] mutableCopy];
+  reply[@"changed"] = @YES;
+  return reply;
+}
+
+static NSDictionary *End(BOOL confirmed) {
+  if (!frozen) return @{@"open":@NO,@"changed":@NO};
+  NSDictionary *receipt = @{@"session":frozen.token,@"rect":frozen.selection[@"rect"] ?: @{},@"confirmed":@(confirmed),
+    @"open":@NO,@"changed":@YES,@"front":(frozen.panels.count ? @YES : @NO),@"scale":@(frozen.scale)};
+  for (NSPanel *panel in frozen.panels) [panel orderOut:nil];
+  frozen = nil;
+  ShatterEmit(@"overlay.done",receipt);
+  return receipt;
+}
+
+static NSDictionary *PickPicture(NSString *out, BOOL confirm, NSError **error) {
+  if (!out.length) {
+    *error = ShatterRefusal(@"usage", @"Give a PNG output path.");
+    return nil;
+  }
+  if ([out.stringByResolvingSymlinksInPath isEqual:frozen.source.stringByResolvingSymlinksInPath]) {
+    *error = ShatterRefusal(@"conflict", @"Choose a different output path from the frozen picture.");
+    return nil;
+  }
+  NSBitmapImageRep *bitmap;
+  if (confirm) {
+    NSRect r = [frozen pixelsFor:Box(frozen.selection[@"rect"])];
+    if (NSIsEmptyRect(r)) {
+      *error = ShatterRefusal(@"usage", @"Select an area before pressing Return.");
+      return nil;
+    }
+    CGImageRef crop = CGImageCreateWithImageInRect((__bridge CGImageRef)frozen.image, r);
+    if (!crop) {
+      *error = ShatterRefusal(@"failed", @"Could not crop the frozen picture.");
+      return nil;
+    }
+    bitmap = [[NSBitmapImageRep alloc] initWithCGImage:crop];
+    CGImageRelease(crop);
+  } else {
+    bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:frozen.pixels.pixelsWide
+      pixelsHigh:frozen.pixels.pixelsHigh bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+      colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    CGContextRef c = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap].CGContext;
+    if (!c) {
+      *error = ShatterRefusal(@"failed", @"Could not allocate the overlay picture.");
+      return nil;
+    }
+    [NSGraphicsContext saveGraphicsState];
+    CGContextTranslateCTM(c,0,bitmap.pixelsHigh);
+    CGContextScaleCTM(c,frozen.scale,-frozen.scale);
+    CGContextTranslateCTM(c,-frozen.bounds.origin.x,-frozen.bounds.origin.y);
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
+    Paint((__bridge CGImageRef)frozen.image, frozen.bounds);
+    DrawSelection(frozen,frozen.bounds);
+    [NSGraphicsContext restoreGraphicsState];
+  }
+  NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  if (![png writeToFile:out options:NSDataWritingAtomic error:error]) return nil;
+  NSMutableDictionary *reply = [(confirm ? End(YES) : [frozen state:@{}]) mutableCopy];
+  reply[@"path"] = out;
+  reply[@"w"] = @(bitmap.pixelsWide);
+  reply[@"h"] = @(bitmap.pixelsHigh);
+  reply[@"changed"] = @YES;
+  return reply;
+}
+
+static BOOL Current(NSDictionary *input, NSError **error) {
+  if (!frozen) {
+    *error = ShatterRefusal(@"not-running", @"Open the overlay first.");
+    return NO;
+  }
+  if ((input[@"session"] && ![input[@"session"] isEqual:frozen.token]) ||
+      (input[@"revision"] && [input[@"revision"] unsignedIntegerValue] != frozen.revision)) {
+    *error = ShatterRefusal(@"conflict", @"The selection changed. Read the current overlay state.");
+    return NO;
+  }
+  return YES;
+}
 
 void ShatterOpenOverlay(void) {
+  ShatterRegisterMain(@"overlay.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return Start(input,error);
+  });
+  ShatterRegisterMain(@"overlay.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return frozen ? [frozen state:input] : @{@"open":@NO};
+  });
+  ShatterRegisterMain(@"overlay.act", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (!Current(input,error)) return nil;
+    if (input[@"confirm"]) return PickPicture(input[@"confirm"],YES,error);
+    NSDictionary *model = input[@"selection"];
+    NSRect r = Box(model[@"rect"]);
+    if (!model || !NSEqualRects(frozen.bounds,Box(model[@"bounds"])) ||
+        (!NSIsEmptyRect(r) && !NSContainsRect(frozen.bounds,r))) {
+      *error = ShatterRefusal(@"usage", @"Supply a selection within the frozen picture.");
+      return nil;
+    }
+    BOOL changed = ![model isEqual:frozen.selection];
+    if (changed) {
+      frozen.selection = model;
+      frozen.revision++;
+      for (NSPanel *panel in frozen.panels) panel.contentView.subviews.lastObject.needsDisplay = YES;
+    }
+    NSMutableDictionary *reply = [[frozen state:@{}] mutableCopy];
+    reply[@"changed"] = @(changed);
+    return reply;
+  });
+  ShatterRegisterMain(@"overlay.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (!Current(input,error)) return nil;
+    return PickPicture(input[@"out"] ?: input[@"path"],NO,error);
+  });
+  ShatterRegisterMain(@"overlay.close", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (frozen && !Current(input,error)) return nil;
+    return End(NO);
+  });
 }

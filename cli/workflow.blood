@@ -18,3 +18,46 @@ pub fn file_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     ask(shatter.put(request, "dry", "$dry"))
 }
+
+pub fn workflow_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let op = args.get(1) ?? "list"
+    let name = args.get(2) ?? ""
+    let request = "{\"ask\":${shatter.quote("workflow.$op")},\"name\":${shatter.quote(name)},\"dry\":$dry}"
+    match op {
+        "list" if args.len() <= 2 => {}
+        "show" | "remove" | "check" if args.len() == 3 => {}
+        "allow" if args.len() == 4 && args[3] == "--yes" => { request = shatter.put(request, "yes", "true") }
+        "set" | "check" if args.len() == 4 => {
+            let data = edit_input(args[3])
+            if !(std.json.decode<std.json.Value>(data) ?? .Null).is_object() { return usage("Give a JSON workflow object, file or -.") }
+            request = shatter.put(request, "workflow", data)
+        }
+        "run" if args.len() == 3 => {}
+        "run" if args.len() == 4 => {
+            let target = args[3]
+            if shatter.capture_id(target) || target == "latest" { request = shatter.put(request, "id", shatter.quote(target)) }
+            else { request = shatter.put(request, "path", shatter.quote(absolute(target))) }
+        }
+        "run" if args.len() == 5 && args[3] == "--file" => { request = shatter.put(request, "path", shatter.quote(absolute(args[4]))) }
+        _ => return usage("Use workflow list, show NAME, set|check NAME JSON|FILE, run NAME [ID|FILE], allow NAME --yes or remove NAME."),
+    }
+    ask(request)
+}
+
+pub fn file_task_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let copy = args[0] == "copy"
+    let index: u64 = if copy { 2 } else { 1 }
+    if args.len() <= index || (copy && args[1] != "path" && args[1] != "folder") { return usage("Choose a capture ID or file.") }
+    let op = if copy { "copy.${args[1]}" } else { args[0].clone() }
+    let target = args[index]
+    let request = "{\"ask\":${shatter.quote(op)},\"dry\":$dry}"
+    if shatter.capture_id(target) || target == "latest" { request = shatter.put(request, "id", shatter.quote(target)) }
+    else { request = shatter.put(request, "path", shatter.quote(absolute(target))) }
+    if args.len() > index + 1 {
+        let flag = args[index + 1]
+        if copy && flag == "--pasteboard" && args.len() == index + 3 && !args[index+2].is_empty() { request = shatter.put(request, "pasteboard", shatter.quote(args[index+2])) }
+        else if !copy && args.len() == index + 2 && (flag == "--front" || flag == "--yes") { request = shatter.put(request, flag[2..flag.len()], "true") }
+        else { return usage("Use --pasteboard NAME for copy, --front to open or reveal, and --yes to print.") }
+    }
+    ask(request)
+}

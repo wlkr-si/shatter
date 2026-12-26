@@ -1,0 +1,97 @@
+namespace shatter
+
+pub fn workflow_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 80 || name.trim() != name || name.starts_with(".") || name.starts_with("-") { return false }
+    for c in name.chars() {
+        if c < 32 || c == 127 || c == '/' || c == ':' || c == '\\' { return false }
+    }
+    true
+}
+
+pub fn workflow_steps(doc: str) -> Vec<std.json.Value> {
+    std.json.decode<Vec<std.json.Value>>(std.json.encode(field(doc, "steps"))) ?? []
+}
+
+pub fn workflow_program(doc: str) -> bool {
+    for step in workflow_steps(doc) { if (step.get("ask") ?? .Null).as_str() == .Some("program") { return true } }
+    false
+}
+
+priv fn program_issue(step: str) -> str {
+    let program = text(step, "program")
+    let .Ok(args) = try std.json.decode<Vec<str>>(std.json.encode(field(step, "args"))) else { return "Give program an array of string arguments." }
+    if !program.starts_with("/") || program.contains("\0") || args.len() > 128 { return "Use an absolute executable and at most 128 arguments." }
+    for arg in args { if arg.contains("\0") { return "Arguments cannot contain NUL." } }
+    let timeout = field(step, "timeout")
+    if !timeout.is_null() && ((timeout.as_u64() ?? 0) < 1 || (timeout.as_u64() ?? 0) > 30) { return "Choose a timeout from 1 to 30 seconds." }
+    ""
+}
+
+pub fn workflow_issue(doc: str) -> str {
+    if doc.len() > 262144 { return "Keep workflows below 256 KiB." }
+    let .Object { keys, values } = std.json.decode<std.json.Value>(doc) ?? .Null else { return "Give a workflow object." }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if !seen.insert(key.clone()) { return "Give $key only once." }
+        match key {
+            "capture" if values[i].is_object() && !text(std.json.encode(values[i]), "kind").is_empty() => {}
+            "hotkey" if values[i].is_str() => {}
+            "steps" if values[i].is_array() => {}
+            _ => return "Check the workflow field $key.",
+        }
+    }
+    let config = std.json.encode(field(doc, "capture"))
+    if !field(config, "workflow").is_null() || !field(config, "every").is_null() || !field(config, "out").is_null() { return "Use one capture and save inside steps." }
+    let steps = workflow_steps(doc)
+    if steps.is_empty() || steps.len() > 64 { return "Give a list of 1 to 64 steps." }
+    let commands = commands()
+    for item in steps {
+        let step = std.json.encode(item)
+        let op = text(step, "ask")
+        let .Object { keys: fields, .. } = item else { return "Give each step as a request object." }
+        let unique: Set<str> = Set.new()
+        for j in 0..fields.len() {
+            let key = fields[j]
+            if !unique.insert(key.clone()) { return "Give each step field once." }
+            if key == "workflow" || key == "dry" { return "Leave $key out of steps." }
+        }
+        if op.is_empty() || op.starts_with("workflow.") || op.starts_with("watch.") || op == "keys.press" || op == "tray.press" || op == "native" {
+            return "Give each step a non-recursive engine request."
+        }
+        if op == "program" {
+            let issue = program_issue(step)
+            if !issue.is_empty() { return issue }
+        } else {
+            let known = for cmd in commands { if op == cmd.ask { break true } } else { false }
+            if !known { return "Unknown workflow step $op. Check describe." }
+        }
+        let condition = field(step, "when")
+        if condition.is_null() { continue }
+        let .Object { keys: tests, values: expected } = condition else { return "Give when an object of fields to match." }
+        for i in 0..tests.len() {
+            let valid = match tests[i] {
+                "source" | "kind" | "app" | "bundle" | "tag" => expected[i].is_str(),
+                "uploaded" => expected[i].is_bool(),
+                _ => false,
+            }
+            if !valid { return "Check the condition ${tests[i]}." }
+        }
+    }
+    ""
+}
+
+pub fn workflow_match(step: str, meta: str, url: str) -> bool {
+    if field(step, "when") is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            if key == "uploaded" {
+                if (values[i].as_bool() ?? false) != !url.is_empty() { return false }
+            } else if key == "tag" {
+                let tags = std.json.decode<Vec<str>>(std.json.encode(field(meta, "tags"))) ?? []
+                if !tags.contains(values[i].as_str() ?? "") { return false }
+            } else if text(meta, key) != (values[i].as_str() ?? "") { return false }
+        }
+    }
+    true
+}

@@ -1,6 +1,10 @@
 namespace shatter.engine
 
-priv fn configured_keys(stored: std.json.Value) -> str {
+priv fn configured_keys(stored: std.json.Value) -> str needs { World } {
+    workflow_keys(base_keys(stored), "", "")
+}
+
+priv fn base_keys(stored: std.json.Value) -> str {
     let table = std.json.object()
     for def in shatter.schema() {
         if def.key.starts_with("hotkey_") {
@@ -77,7 +81,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
         "keys.press" | "tray.press" => {
             let action = shatter.text(request, "name")
             let page = name == "tray.press" && (action == "library" || action == "settings")
-            if !page && shatter.find_setting("hotkey_$action").is_none() { return shatter.refuse("not-found", "Choose an action from keys list.") }
+            if !page && !shatter.field(configured_keys(stored_settings() ?? .Null), action).is_str() && shatter.find_setting("hotkey_$action").is_none() { return shatter.refuse("not-found", "Choose an action from keys list.") }
             if !shatter.field(request, "path").is_null() {
                 let path = shatter.text(request, "path")
                 if (action != "region" && action != "last") || !path.starts_with("/") { return shatter.refuse("usage", "Only region and last take an absolute picture path.") }
@@ -115,6 +119,10 @@ priv fn desk_action(input: str) -> str needs { World } {
     }
     if event == "toast" { return desk("toast.open", input) }
     let name = shatter.text(input, "name")
+    if name.starts_with("workflow.") {
+        let key = shatter.quote(name[9..name.len()])
+        return answer("{\"ask\":\"workflow.run\",\"name\":$key}")
+    }
     if name == "region" { return overlay("overlay.open", input) }
     let front = shatter.flag(input, "front")
     if event == "tray" && (name == "library" || name == "settings") {

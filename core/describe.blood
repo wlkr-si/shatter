@@ -9,6 +9,18 @@ pub fn entry(command: str, ask: str, purpose: str, changes: bool) -> Command {
 
 pub fn commands() -> Vec<Command> {
     [
+        entry("workflow list", "workflow.list", "List named workflows and shortcuts", false),
+        entry("workflow show NAME", "workflow.show", "Read the steps and program approval", false),
+        entry("workflow check NAME [JSON|FILE|-]", "workflow.check", "Validate steps and shortcut without running", false),
+        entry("workflow set NAME JSON|FILE|-", "workflow.set", "Save requests as workflow steps", true),
+        entry("workflow run NAME [ID|FILE] | -workflow NAME | FILE -task NAME", "workflow.run", "Use a capture, file or configured capture source", true),
+        entry("workflow allow NAME --yes", "workflow.allow", "Approve programs for this exact workflow version", true),
+        entry("workflow remove NAME", "workflow.remove", "Move a workflow to the trash", true),
+        entry("copy path ID|FILE [--pasteboard NAME]", "copy.path", "Copy a saved file path", true),
+        entry("copy folder ID|FILE [--pasteboard NAME]", "copy.folder", "Copy a saved file’s folder path", true),
+        entry("open ID|FILE --front", "open", "Open a saved file", true),
+        entry("reveal ID|FILE --front", "reveal", "Select a saved file in Finder", true),
+        entry("print ID|FILE --yes", "print", "Send a saved file to the default printer", true),
         entry("name preview PATTERN [--id ID] [--app NAME] [--title TITLE] [--format FORMAT] [--folder DIR]", "name.preview", "Preview a filename in local time", false),
         entry("save ID [--pattern PATTERN] [--folder DIR] [--format FORMAT] [--quality 0-100]", "save", "Save a flattened capture under a new name", true),
         entry("import FILE [--name NAME] [--tag TAG]", "import", "Keep an original and thumbnail in the library", true),

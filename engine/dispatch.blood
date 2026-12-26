@@ -26,6 +26,8 @@ pub fn answer(request: str) -> str needs { World } {
         "describe" => shatter.describe(),
         "edit" | "render" | "export" => edit(request),
         _ if name.starts_with("edit.") => edit(request),
+        _ if name.starts_with("workflow.") => workflow(request),
+        "copy.path" | "copy.folder" | "open" | "reveal" | "print" => file_task(request),
         "name.preview" | "save" => file_action(request),
         "import" => ingest(shatter.text(request, "path"), request),
         "trash.empty" => empty_trash(request),

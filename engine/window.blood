@@ -216,7 +216,19 @@ priv fn settle(door: str) needs { World } {
 }
 
 priv fn input(door: str, event: str) needs { World } fails { WindowError } {
-    let _ = rune(door, "input", "{\"events\":[$event]}")?
+    if door == window_door() {
+        try {
+            let lock = std.sys.Fs.open("${home()}/run/window-input.lock", .ReadWriteCreateNoFollow)?
+            defer { std.sys.Fs.close(move lock) ?? () }
+            std.sys.Fs.lock(lock, .SharedNonBlocking)?
+            let _ = rune(door, "input", "{\"events\":[$event]}")?
+        } catch {
+            std.sys.IoError { .. } => fail WindowError { why: "Try the window action again.", code: "busy" },
+            other => fail other,
+        }
+    } else {
+        let _ = rune(door, "input", "{\"events\":[$event]}")?
+    }
     settle(door)
 }
 

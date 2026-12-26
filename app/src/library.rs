@@ -497,6 +497,7 @@ pub fn watch(handle: AppHandle<Window>) {
                 let date_changed = (time.1, time.2) != (now.1, now.2);
                 time = now;
                 handle.update(move |s, _| {
+                    words::invalidate(s);
                     if let Some(data) = importing
                         && data["active"] == true
                         && let Some(v) = &mut s.library.viewer

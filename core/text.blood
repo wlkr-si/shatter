@@ -534,8 +534,8 @@ pub fn selected_words(raw: str, rows: Vec<u64>) -> str {
         if previous > 0 && row == previous + 1 { out.push(line.prefix) }
         else {
             if previous > 0 { out.push("\n") }
-            if line.prefix.contains("\n") || row == 1 {
-                let parts = line.prefix.split("\n")
+            if line.prefix.contains("\n") || line.prefix.contains("\t") || row == 1 {
+                let parts = line.prefix.replace("\t", "\n").split("\n")
                 out.push(parts[parts.len() - 1])
             }
         }

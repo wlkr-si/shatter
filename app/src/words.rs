@@ -38,6 +38,8 @@ pub struct Words {
     name: String,
     source: Source,
     page: Option<Value>,
+    cache: Option<ImageCache>,
+    expired: bool,
     picked: Vec<usize>,
     correction: Option<Correction>,
     address: Option<Address>,
@@ -66,17 +68,37 @@ impl Words {
         if self.picked.is_empty() {
             return field(page, "text").into();
         }
-        self.picked.iter().filter_map(|&i| page["lines"].get(i)).map(|line| field(line, "text")).collect::<Vec<_>>().join("\n")
+        let mut text = String::new();
+        let mut previous = None;
+        for &i in &self.picked {
+            let Some(line) = page["lines"].get(i) else { continue };
+            let prefix = field(line, "prefix");
+            if previous == Some(i) {
+                text.push_str(prefix);
+            } else {
+                if previous.is_some() {
+                    text.push('\n');
+                }
+                if i == 0 || prefix.contains(['\n', '\t']) {
+                    text.push_str(prefix.rsplit(['\n', '\t']).next().unwrap_or_default());
+                }
+            }
+            text.push_str(field(line, "text"));
+            previous = Some(i + 1);
+        }
+        text
     }
 }
 
 pub fn open(s: &mut Window, tx: &mut Tx, name: String, source: Source) {
     tx.blur();
     s.words = Some(Words {
-        ticket: NEXT.fetch_add(1, Ordering::Relaxed),
+        ticket: 0,
         name,
         source,
         page: None,
+        cache: None,
+        expired: false,
         picked: Vec::new(),
         correction: None,
         address: None,
@@ -86,15 +108,47 @@ pub fn open(s: &mut Window, tx: &mut Tx, name: String, source: Source) {
     read(s);
 }
 
+fn driven() -> bool {
+    match std::fs::File::open(line::home().join("run/window-input.lock")) {
+        Ok(file) => file.try_lock().is_err(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+pub fn invalidate(s: &mut Window) {
+    if let Some(w) = &mut s.words
+        && !w.pending
+        && w.page.is_some()
+        && !w.current()
+    {
+        w.page = None;
+        w.cache = None;
+        w.address = None;
+        w.qr = None;
+        w.correction = None;
+        w.picked.clear();
+        w.expired = true;
+        w.ticket = NEXT.fetch_add(1, Ordering::Relaxed);
+        s.notice.clear();
+    }
+}
+
 fn read(s: &mut Window) {
     let Some(w) = &mut s.words else { return };
     let query = match &w.source {
         Source::Capture(id) => Ok(id.clone()),
         Source::File(path, _) => Err(path.clone()),
     };
+    w.ticket = NEXT.fetch_add(1, Ordering::Relaxed);
     let ticket = w.ticket;
+    let auto_allowed = rune::is_headless() || (s.focused && !driven());
     w.pending = true;
     w.page = None;
+    w.expired = false;
+    w.cache = s.waker.clone().zip(s.cache.as_ref()).map(|(waker, cache)| ImageCache::new(waker).with_default_limits(cache.default_limits()));
+    w.correction = None;
+    w.address = None;
+    w.qr = None;
     w.picked.clear();
     s.run(
         move || {
@@ -111,7 +165,7 @@ fn read(s: &mut Window) {
             w.pending = false;
             match answer {
                 Ok(page) => {
-                    let auto = page["auto_copy"] == true && !field(&page, "text").is_empty();
+                    let auto = auto_allowed && page["auto_copy"] == true && !field(&page, "text").is_empty();
                     w.page = Some(page);
                     if auto {
                         copy(s);
@@ -132,9 +186,10 @@ fn close(s: &mut Window, tx: &mut Tx) {
 pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(w) = &mut s.words else { return false };
     match event.key {
+        Key::Escape | Key::Enter if tx.key_repeat() => {}
+        Key::Escape if w.qr.take().is_some() => tx.blur(),
         Key::Escape if w.address.take().is_some() => tx.blur(),
         Key::Escape if w.correction.take().is_some() => tx.blur(),
-        Key::Escape if w.qr.take().is_some() => tx.blur(),
         Key::Escape => close(s, tx),
         Key::Command('c') if !tx.text_focused() => copy(s),
         _ => return false,
@@ -250,7 +305,9 @@ fn change_line(s: &mut Window, tx: &mut Tx, line: usize, text: Option<String>) {
     let request = json!({
         "ask":"text.correct","id":page["id"],"reading":page["reading"],"line":line + 1,"text":text,"restore":restoring
     });
+    w.ticket = NEXT.fetch_add(1, Ordering::Relaxed);
     let ticket = w.ticket;
+    w.address = None;
     w.pending = true;
     tx.blur();
     s.run(
@@ -294,7 +351,7 @@ fn address(s: &mut Window, action: &'static str, code: Option<&str>) {
             Ok(Address { action, value, url: field(&reply, "url").into() })
         },
         move |s, data| {
-            if let Some(w) = s.words.as_mut().filter(|w| w.ticket == ticket) {
+            if let Some(w) = s.words.as_mut().filter(|w| w.ticket == ticket && w.current() && w.qr.is_none()) {
                 w.address = Some(data);
             }
         },
@@ -304,7 +361,7 @@ fn address(s: &mut Window, action: &'static str, code: Option<&str>) {
 fn open_address(s: &mut Window, _: &mut Tx) {
     let Some(w) = s.words.as_ref().filter(|w| w.current()) else { return };
     let (Some(address), Some(page)) = (&w.address, w.read()) else { return };
-    if rune::is_headless() || !s.focused {
+    if rune::is_headless() || !s.focused || driven() {
         return s.fail("Open the address from the Shatter window.".into());
     }
     let request = json!({
@@ -347,21 +404,25 @@ fn make_qr(value: &str, side: u32, copy: bool) -> Reply<Option<Pixels>> {
 
 fn qr_preview(s: &mut Window, side: u32) {
     let Some(w) = &mut s.words else { return };
+    if !w.current() {
+        return;
+    }
     let Some(q) = &mut w.qr else { return };
     if side > 0 {
         if side == q.side {
             return;
         }
         q.side = side;
+        q.pixels = None;
     } else {
         q.value = q.edit.text.clone();
         q.pixels = None;
     }
+    q.serial = NEXT.fetch_add(1, Ordering::Relaxed);
     if q.value.trim().is_empty() || q.side == 0 {
         return;
     }
     let (value, side, ticket) = (q.value.clone(), q.side, w.ticket);
-    q.serial = q.serial.wrapping_add(1);
     let serial = q.serial;
     s.run(
         move || Ok(make_qr(&value, side, false)),
@@ -380,7 +441,8 @@ fn qr_preview(s: &mut Window, side: u32) {
 }
 
 fn qr_copy(s: &mut Window) {
-    let Some(q) = s.words.as_ref().and_then(|w| w.qr.as_ref()).filter(|q| q.pixels.is_some()) else { return };
+    let Some(w) = s.words.as_ref().filter(|w| w.current()) else { return };
+    let Some(q) = w.qr.as_ref().filter(|q| q.pixels.is_some() && q.value == q.edit.text) else { return };
     let (value, side) = (q.value.clone(), q.side);
     s.run(move || make_qr(&value, side, true), |s, _| s.notice = "Copied".into());
 }
@@ -425,12 +487,12 @@ fn qr_view(q: &Qr, k: Look) -> El {
                 .center_y()
                 .child(row().grow(1.).min_w(0.).h(k.field_height()).px(8.).center_y().fill(k.mat).radius(6.).border(1., k.line).child(input))
                 .child(button(k, "words-qr-make", "Make code", true, |s, _| qr_preview(s, 0)).disabled(q.edit.text.trim().is_empty()))
-                .child(button(k, "words-qr-copy", "Copy QR", false, |s, _| qr_copy(s)).disabled(q.pixels.is_none())),
+                .child(button(k, "words-qr-copy", "Copy QR", false, |s, _| qr_copy(s)).disabled(q.pixels.is_none() || q.value != q.edit.text)),
         )
         .child(preview)
 }
 
-fn picture(s: &Window, w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
+fn picture(w: &Words, page: &Value, k: Look, width: f32, height: f32) -> El {
     let fit = geometry(page, width, height);
     let mut canvas = el()
         .key("words-picture")
@@ -450,13 +512,24 @@ fn picture(s: &Window, w: &Words, page: &Value, k: Look, width: f32, height: f32
         && field(page, "id").is_empty()
     {
         canvas = canvas.child(face.pixels_fit(pixels, SurfaceFit::Fit));
-    } else if let Some(cache) = &s.cache {
+    } else if let Some(cache) = &w.cache {
         let image = cache.file_scaled(field(page, "path"), width.max(height), 2.);
         canvas = canvas.child(face.pixels_fit(image.pixels(), SurfaceFit::Fit));
     }
-    for (i, line) in items(page, "lines").iter().enumerate() {
+    let readings = items(page, "lines");
+    let mut boxes = rune::Shape::new();
+    for (i, line) in readings.iter().enumerate() {
         let [x, y, width, height] = bounds(line, fit);
         let picked = w.picked.binary_search(&i).is_ok();
+        if readings.len() > 128 {
+            let (x, y, r, b) = (x - 1., y - 1., x + width + 1., y + height + 1.);
+            boxes = boxes.rounded_rect([x, y, r - x, b - y], 3., k.focus.alpha(if picked { 0.26 } else { 0.07 })).stroke(
+                [[x, y], [r, y], [r, b], [x, b], [x, y]],
+                if picked { 2. } else { 1. },
+                k.focus.alpha(if picked { 1. } else { 0.52 }),
+            );
+            continue;
+        }
         canvas = canvas.child(
             el().key(format!("words-box-{}", i + 1))
                 .absolute(x - 1., y - 1.)
@@ -467,6 +540,9 @@ fn picture(s: &Window, w: &Words, page: &Value, k: Look, width: f32, height: f32
                 .inert()
                 .a11y_hidden(),
         );
+    }
+    if readings.len() > 128 {
+        canvas = canvas.child(rune::canvas(boxes).absolute(0., 0.).size(width, height).inert().a11y_hidden());
     }
     if let Some(address) = &w.address {
         let panel_height = height.min(if address.url.len() as f32 * (8. * k.scale) < width - 40. { k.field_height() + 48. * k.scale } else { 119. });
@@ -491,10 +567,39 @@ fn lines(w: &Words, page: &Value, k: Look) -> El {
     if readings.is_empty() && codes.is_empty() {
         list = list.child(k.label("No words or codes found", k.soft, 13., 400.).py(10.).role("status"));
     }
-    for (i, line) in readings.iter().enumerate() {
+    let count = readings.len() + codes.len() + usize::from(!codes.is_empty());
+    if count > 128 {
+        let ticket = w.ticket;
+        let height = k.field_height() + 1.;
+        return list.child(
+            col()
+                .w_full()
+                .key("words-rows")
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    count,
+                    height,
+                    |_: &Window, i| format!("row-{i}").into(),
+                    move |s: &Window, i| {
+                        let Some(w) = s.words.as_ref().filter(|w| w.ticket == ticket) else { return el() };
+                        let Some(page) = w.read() else { return el() };
+                        col().h(height).w_full().child(transcript_row(w, page, k, i))
+                    },
+                )
+                .virtual_overscan(0.25, 0.1),
+        );
+    }
+    for i in 0..count {
+        list = list.child(transcript_row(w, page, k, i));
+    }
+    list
+}
+
+fn transcript_row(w: &Words, page: &Value, k: Look, i: usize) -> El {
+    let readings = items(page, "lines");
+    if let Some(line) = readings.get(i) {
         if let Some(change) = w.correction.as_ref().filter(|change| change.line == i) {
-            list = list.child(correction_view(change, w.pending, k));
-            continue;
+            return correction_view(change, w.pending, k);
         }
         let text = field(line, "text");
         let selected = w.picked.binary_search(&i).is_ok();
@@ -519,31 +624,32 @@ fn lines(w: &Words, page: &Value, k: Look) -> El {
             entry = entry
                 .child(glyph(k, &format!("words-edit-{}", i + 1), &format!("Correct line {}", i + 1), &icons::PENLINE, move |s, tx| edit(s, tx, i)));
         }
-        list = list.child(entry);
+        return entry;
     }
-    if !codes.is_empty() {
-        list = list.child(k.label("Codes", k.soft, 12., 600.).role("heading").px(8.).pt(6.));
+    if i == readings.len() {
+        return k.label("Codes", k.soft, 12., 600.).role("heading").px(8.).pt(6.);
     }
-    for (i, code) in codes.iter().enumerate() {
+    let i = i - readings.len() - 1;
+    if let Some(code) = items(page, "codes").get(i) {
         let url = field(code, "url").to_owned();
         let text = if url.is_empty() { field(code, "text") } else { &url };
         if url.is_empty() {
-            list = list.child(k.label(text, k.ink, 13., 400.).wrap().px(8.).py(4.));
+            let display = if text.len() > 8192 { text.get(..text.floor_char_boundary(8192)).unwrap_or_default() } else { text };
+            let label = k.label(display, k.ink, 13., 400.).px(8.).py(4.);
+            return if text.len() > 8192 || readings.len() + items(page, "codes").len() >= 128 { label.truncate() } else { label.wrap() };
         } else {
-            list = list.child(
-                control(k, &format!("words-code-{}", i + 1), text, {
-                    let url = url.clone();
-                    move |s, _| address(s, "code", Some(&url))
-                })
-                .w_full()
-                .min_h(k.field_height())
-                .justify_start()
-                .px(8.)
-                .child(k.label(text, k.focus, 13., 500.).truncate()),
-            );
+            return control(k, &format!("words-code-{}", i + 1), text, {
+                let url = url.clone();
+                move |s, _| address(s, "code", Some(&url))
+            })
+            .w_full()
+            .min_h(k.field_height())
+            .justify_start()
+            .px(8.)
+            .child(k.label(text, k.focus, 13., 500.).truncate());
         }
     }
-    list
+    el()
 }
 
 fn correction_view(change: &Correction, pending: bool, k: Look) -> El {
@@ -600,10 +706,11 @@ fn address_view(address: &Address, k: Look) -> El {
         )))
 }
 
-pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
+pub fn view(_s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
     let mut actions = row().center_y().gap(6.);
-    if w.qr.is_none() {
-        if let Some(page) = w.read().filter(|_| w.current()) {
+    let current = w.current();
+    if current && w.qr.is_none() {
+        if let Some(page) = w.read() {
             let empty = w.selection().trim().is_empty();
             actions = actions.child(
                 button(k, "words-copy", if !w.picked.is_empty() { "Copy selection" } else { "Copy all" }, false, |s, _| copy(s))
@@ -618,13 +725,15 @@ pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
             }
         }
         actions = actions.child(button(k, "words-qr", "Make QR code", false, |s, tx| {
-            if let Some(w) = &mut s.words {
+            if let Some(w) = s.words.as_mut().filter(|w| w.current() && !w.pending) {
+                w.address = None;
+                w.correction = None;
                 let value = w.selection();
                 w.qr = Some(Qr { edit: TextEdit::new(value), ..Qr::default() });
                 tx.focus_when_shown("words-qr-text", true);
             }
         }));
-    } else {
+    } else if current {
         actions = actions.child(button(k, "words-back", "Back to words", false, |s, tx| {
             tx.blur();
             if let Some(w) = &mut s.words {
@@ -632,7 +741,7 @@ pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
             }
         }));
     }
-    let heading = if w.qr.is_some() { "QR code" } else { "Words" };
+    let heading = if current && w.qr.is_some() { "QR code" } else { "Words" };
     let title = row()
         .grow(1.)
         .min_w(0.)
@@ -650,13 +759,13 @@ pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
         .pb(20.)
         .gap(10.)
         .child(row().key("words-toolbar").w_full().center_y().gap(8.).child(title).child(actions));
-    if let Some(q) = &w.qr {
+    if current && let Some(q) = &w.qr {
         return panel.child(qr_view(q, k));
     }
-    let Some(page) = w.read().filter(|_| w.current()) else {
+    let Some(page) = w.read().filter(|_| current) else {
         let status = if w.pending {
             "Reading picture…"
-        } else if w.page.is_some() {
+        } else if w.expired || w.page.is_some() {
             "The picture or reading changed"
         } else {
             "Could not read the picture"
@@ -678,11 +787,9 @@ pub fn view(s: &Window, w: &Words, k: Look, width: f32, height: f32) -> El {
     list = list.child(lines(w, page, k));
     if stacked {
         let picture_height = (height * 0.55).max(100.);
-        panel.child(
-            col().w_full().grow(1.).min_h(0.).gap(10.).child(picture(s, w, page, k, usable_width, picture_height)).child(list.w_full().grow(1.)),
-        )
+        panel.child(col().w_full().grow(1.).min_h(0.).gap(10.).child(picture(w, page, k, usable_width, picture_height)).child(list.w_full().grow(1.)))
     } else {
         list = list.w(side).h(height);
-        panel.child(row().w_full().min_h(0.).gap(12.).child(picture(s, w, page, k, usable_width - side - 12., height)).child(list))
+        panel.child(row().w_full().min_h(0.).gap(12.).child(picture(w, page, k, usable_width - side - 12., height)).child(list))
     }
 }

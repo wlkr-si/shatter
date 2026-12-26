@@ -8,7 +8,6 @@ static NSDictionary *shortcuts;
 static NSStatusItem *statusItem;
 static NSArray *menuItems;
 static NSPanel *toast;
-static NSSound *shutter;
 
 static NSNumber *Chord(NSString *text) {
   if (![text isKindOfClass:NSString.class]) return nil;
@@ -532,15 +531,6 @@ void ShatterOpenDesk(void) {
     }
     [preview expireLater];
     return ToastState();
-  });
-  ShatterRegisterMain(@"sound.play", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    NSString *file = @"/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Shutter.aif";
-    shutter = [[NSSound alloc] initWithContentsOfFile:file byReference:YES];
-    if (![shutter play]) {
-      *error = ShatterRefusal(@"failed",@"The system shutter sound is unavailable.");
-      return nil;
-    }
-    return @{@"changed":@YES};
   });
   ShatterRegisterMain(@"open.path", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSString *path = input[@"path"];

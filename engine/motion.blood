@@ -1,0 +1,24 @@
+namespace shatter.engine
+
+pub fn sound(op: str, request: str) -> str needs { World } {
+    let name = if shatter.field(request, "name").is_null() && op == "sound.play" { "shutter" } else { shatter.text(request, "name") }
+    if name != "shutter" && name != "confirm" && name != "refuse" { return shatter.refuse("usage", "Choose shutter, confirm or refuse.") }
+    let out = shatter.text(request, "out")
+    if op == "sound.render" && (!out.starts_with("/") || !out.ends_with(".wav")) { return shatter.refuse("usage", "Give a new WAV path ending in .wav.") }
+    if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
+    if op == "sound.play" && !(setting_value("sound").as_bool() ?? false) { return r#"{"changed":false,"muted":"disabled"}"# }
+    let input = shatter.put(request, "name", shatter.quote(name))
+    shatter.native.call(op, shatter.put(input, "volume", setting_value("sound_volume").encode()))
+}
+
+pub fn play_cue(name: str) needs { World } {
+    let _ = sound("sound.play", shatter.put("{}", "name", shatter.quote(name)))
+}
+
+pub fn cue_result(request: str, reply: str) -> str needs { World } {
+    if !shatter.flag(request, "dry") && shatter.text(request, "pasteboard").is_empty() {
+        if !shatter.text(reply, "error").is_empty() { play_cue("refuse") }
+        else if shatter.flag(reply, "changed") || !shatter.text(reply, "url").is_empty() { play_cue("confirm") }
+    }
+    reply.clone()
+}

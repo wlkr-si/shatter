@@ -54,6 +54,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
         "monitor" | "highlight" => r#"{"action":"status"}"#,
         "keys.set" => r#"{"keys":{}}"#,
         "keys.press" | "tray.press" => "{\"name\":\"region\",\"path\":$file}",
+        "sound.render" => "{\"name\":\"shutter\",\"out\":${quote("$dir/cue.wav")}}",
         "toast.press" => r#"{"name":"close"}"#,
         "settings.get" | "settings.set" => r#"{"key":"sound","value":false}"#,
         "settings.apply" => r#"{"values":{"sound":false,"toast":false}}"#,

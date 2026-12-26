@@ -93,7 +93,7 @@ priv fn toast_action(name: str, source: str, request: str) -> str needs { World 
     }
     let path = if id.is_empty() { file.clone() } else { id.clone() }
     let args = "{\"ask\":\"clipboard.write\",\"path\":${shatter.quote(path)}}"
-    picture(shatter.put(args, "pasteboard", std.json.encode(shatter.field(request, "pasteboard"))))
+    answer(shatter.put(args, "pasteboard", std.json.encode(shatter.field(request, "pasteboard"))))
 }
 
 priv fn show_toast(input: str) -> str needs { World } {
@@ -153,7 +153,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             shatter.native.call("desk.press", shatter.put(request, "kind", shatter.quote(kind)))
         }
         "toast.show" => show_toast(shatter.put(input, "ephemeral", "false")),
-        "tray.shot" | "toast.shot" | "sound.play" => shatter.native.call(name, input),
+        "tray.shot" | "toast.shot" => shatter.native.call(name, input),
         "toast.press" => {
             let source = shatter.native.call(name, request)
             if action == "close" || !shatter.text(source, "error").is_empty() { return source }
@@ -169,7 +169,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
 
 pub fn announce_capture(receipt: str, rect: str) needs { World } {
     if shatter.text(receipt, "id").is_empty() || !shatter.text(receipt, "error").is_empty() { return }
-    if setting_value("sound").as_bool() ?? false { let _ = shatter.native.call("sound.play", "{}") }
+    play_cue("shutter")
     if setting_value("toast").as_bool() ?? true {
         let path = shatter.text(workflow_file(receipt), "path")
         if path.is_empty() { return }
@@ -239,5 +239,8 @@ priv fn desk_action(input: str) -> str needs { World } {
 pub fn desk_event(input: str) needs { World } {
     let outcome = desk_action(input)
     let code = shatter.text(outcome, "code")
-    if !code.is_empty() { note("desk", code) }
+    if !code.is_empty() {
+        if shatter.flag(input, "front") && shatter.text(input, "name") != "copy" { play_cue("refuse") }
+        note("desk", code)
+    }
 }

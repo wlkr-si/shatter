@@ -27,6 +27,7 @@ static void Open(void) {
     ShatterOpenRecord();
     ShatterOpenStitch();
     ShatterOpenDesk();
+    ShatterOpenMotion();
     ShatterOpenSystem();
     ShatterOpenNet();
   });

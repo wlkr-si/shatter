@@ -23,6 +23,7 @@ void ShatterOpenPin(void);
 void ShatterOpenRecord(void);
 void ShatterOpenStitch(void);
 void ShatterOpenDesk(void);
+void ShatterOpenMotion(void);
 void ShatterOpenSystem(void);
 void ShatterSystemStart(NSApplication *app);
 void ShatterSystemTray(NSView *_Nullable view);

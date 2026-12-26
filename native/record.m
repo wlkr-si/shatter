@@ -1,4 +1,5 @@
 #import "image.h"
+#import "motion.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreText/CoreText.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -806,6 +807,18 @@ static ShatterRecording *current;
   return [self state:YES];
 }
 
+- (void)stopStream {
+  if (![_options[@"system_audio"] boolValue] && ![_options[@"microphone"] boolValue]) {
+    [_stream stopCaptureWithCompletionHandler:nil];
+    return;
+  }
+  void (^unmute)(NSError *) = ^(NSError *failure) {
+    dispatch_async(dispatch_get_main_queue(), ^{ ShatterMuteCues(NO); });
+  };
+  if (_stream) [_stream stopCaptureWithCompletionHandler:unmute];
+  else unmute(nil);
+}
+
 - (void)end:(NSError *)reason {
   if (_finishing) return;
   _finishing = YES;
@@ -818,7 +831,7 @@ static ShatterRecording *current;
     dispatch_source_cancel(_timer);
     _timer = nil;
   }
-  [_stream stopCaptureWithCompletionHandler:nil];
+  [self stopStream];
   NSDictionary *state = [self state:YES];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSError *issue = nil;
@@ -990,11 +1003,13 @@ static ShatterRecording *current;
   BOOL ready = NO;
   __block NSDictionary *reply;
   @try {
+    if ([options[@"system_audio"] boolValue] || [options[@"microphone"] boolValue])
+      dispatch_sync(dispatch_get_main_queue(), ^{ ShatterMuteCues(YES); });
     ready = [self prepare:options error:error];
   } @finally {
     dispatch_sync(recorderQueue, ^{
       if (!ready || self->_stopRequested || self->_startupFailure) {
-        [self.stream stopCaptureWithCompletionHandler:nil];
+        [self stopStream];
         self.stream = nil;
         if (self.writer.file.status == AVAssetWriterStatusWriting) [self.writer.file cancelWriting];
         CloseBar();

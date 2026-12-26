@@ -1,0 +1,192 @@
+namespace shatter.engine
+
+priv struct FilmSnapshot {
+    id: str
+    dir: str
+    path: str
+    saved: str
+    stack: str
+}
+
+priv fn film_current(item: FilmSnapshot) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    item.id.is_empty() || (std.sys.Fs.lstat(item.dir)?.kind is .Dir && optional_document("${item.dir}/edit.json")? == item.saved && optional_document("${item.dir}/edit-history.json")? == item.stack)
+}
+
+priv fn film_save(item: FilmSnapshot, after: str, history: shatter.EditHistory) -> str needs { World } fails { std.sys.IoError } {
+    let stack = "${item.dir}/edit-history.json"
+    let records = std.json.encode(history)
+    if after.len() > 3_900_000 || records.len() > 8_388_608 { return shatter.refuse("refused","Use a smaller movie edit.") }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if !film_current(item)? { return shatter.refuse("conflict","The movie edit changed. Read it again before writing.") }
+    let cached = "${item.dir}/render.mp4"
+    if std.sys.Fs.exists(cached)? { std.sys.Fs.remove(cached)? }
+    std.sys.Fs.write_atomic(stack, records)?
+    errdefer { if item.stack.is_empty() { std.sys.Fs.remove(stack) ?? () } else { std.sys.Fs.write_atomic(stack,item.stack) ?? () } }
+    std.sys.Fs.write_atomic("${item.dir}/edit.json",after)?
+    ""
+}
+
+priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, request: str, revision: u64, audio: bool) -> str needs { World } fails { std.sys.IoError } {
+    let dry = shatter.flag(request,"dry")
+    let out = shatter.text(request,"out")
+    let cached = out.is_empty()
+    if cached { out = "${item.dir}/render.mp4" }
+    if !out.starts_with("/") || out.contains("\0") { return shatter.refuse("usage","Give an absolute output path.") }
+    if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) { return shatter.refuse("refused","Use the Shatter command to save in this folder.") }
+    if !cached && std.sys.Fs.exists(out)? { return shatter.refuse("conflict","Choose a new output file.") }
+    let limit = shatter.field(request,"max_bytes")
+    let bytes = limit.as_u64() ?? 0
+    let bitrate: u64 = 0
+    if !limit.is_null() {
+        let sound: f64 = if audio && plan.volume > 0.0 { 104000.0 } else { 0.0 }
+        let rate = (bytes.to_f64()-8192.0)*7.2/plan.duration-sound
+        if rate < 32000.0 { return shatter.refuse("refused","Increase --max-bytes, mute audio or shorten the movie.") }
+        bitrate = if rate > 100000000.0 { 100000000 } else { rate.to_u64() }
+    }
+    let edited = !doc.marks.is_empty()
+    let details = "\"id\":${shatter.quote(item.id)},\"path\":${shatter.quote(out)},\"edited\":$edited,\"revision\":$revision"
+    if dry { return "{\"changed\":false,\"dry\":true,\"duration\":${plan.duration},$details,\"edit\":${std.json.encode(doc)}}" }
+    let stage = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}.mp4"
+    defer { std.sys.Fs.remove(stage) ?? () }
+    let paths = "\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)}"
+    let result = if !edited && shatter.text(request,"ask") != "video.render" {
+        shatter.native.call("video.trim","{$paths}")
+    } else {
+        let events = if plan.pointer { std.json.encode(source.events) } else { "[]" }
+        let input = shatter.put(std.json.encode(plan),"marks",std.json.encode(doc.marks))
+        shatter.native.call("film.render","{${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events}")
+    }
+    if !shatter.text(result,"error").is_empty() { return result }
+    if bytes > 0 && std.sys.Fs.lstat(stage)?.len > bytes {
+        return shatter.refuse("refused","The movie exceeds --max-bytes. Reduce --width or raise the limit.")
+    }
+    if !shatter.field(request,"max_duration").is_null() && (shatter.field(result,"duration").as_f64() ?? 0.0) > (shatter.field(request,"max_duration").as_f64() ?? 0.0) {
+        return shatter.refuse("refused","The encoded movie exceeds the duration limit. Try a shorter trim.")
+    }
+    if !item.id.is_empty() {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        if !film_current(item)? { return shatter.refuse("conflict","The movie edit changed during rendering. Try again.") }
+        if cached { std.sys.Fs.rename(stage,out)? }
+    }
+    if !cached { let _ = std.sys.Fs.copy_file_with(stage,out,std.sys.CopyOptions { overwrite:.FailIfExists })? }
+    let reply = shatter.put_text(result,"path",out)
+    reply = shatter.put_text(reply,"id",item.id)
+    reply = shatter.put(reply,"revision","$revision")
+    reply = shatter.put(reply,"edited","$edited")
+    shatter.put(reply,"changed","true")
+}
+
+priv fn film_work(meta: str, request: str) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
+    let id = shatter.text(meta,"id")
+    let dir = "${home()}/captures/$id"
+    let path = shatter.text(meta,"original")
+    if !id.is_empty() && (!shatter.capture_id(id) || !path.starts_with("$dir/original.") || !shatter.video_path(path) || (std.path.parent(path) ?? "") != dir) {
+        return shatter.refuse("refused","Choose a movie in the library.")
+    }
+    if !path.starts_with("/") || shatter.guarded_path(path) || shatter.guarded_path(std.sys.Fs.resolve(path)?) {
+        return shatter.refuse("refused","Use the Shatter command to read this movie.")
+    }
+    if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused","Choose a regular movie file.") }
+    let (saved,stack) = if id.is_empty() { ("","") } else { edit_snapshot("$dir/edit.json","$dir/edit-history.json",true)? }
+    let item = FilmSnapshot { id:id.clone(), dir:dir.clone(), path:path.clone(), saved:saved.clone(), stack:stack.clone() }
+    let history = shatter.EditHistory {}
+    if !stack.is_empty() {
+        history = std.json.decode<shatter.EditHistory>(stack) catch { std.json.Bad { .. } => return shatter.refuse("failed","The movie edit history is unreadable.") }
+    }
+    let expected = shatter.field(request,"if_revision")
+    if !expected.is_null() && expected.as_u64() != .Some(history.revision) { return shatter.refuse("conflict","The movie edit changed. Read it again.") }
+    if !saved.is_empty() && !shatter.field(saved,"marks").is_array() { return shatter.refuse("failed","The movie edit is unreadable.") }
+    let doc = if saved.is_empty() { shatter.EditDocument {} } else { shatter.edit_decode(saved)? }
+    let input = shatter.put_text("{}","path",path)
+    let info = shatter.native.call("video.info",input)
+    if !shatter.text(info,"error").is_empty() { return info }
+    let trace = if id.is_empty() { "" } else { optional_document("$dir/events.json")? }
+    let source = shatter.film_source(info,trace)?
+    let _ = shatter.film_plan(mut doc,mut history,source,"{}")?
+    let before = std.json.encode(doc)
+    let op = shatter.text(request,"ask")
+    let editing = op == "video.edit"
+    let action = shatter.text(request,"action")
+    if (editing && action == "add") || op == "video.render" {
+        let still = if shatter.film_idle(request).is_empty() { "{}" } else { shatter.native.call("film.still",input) }
+        if !shatter.text(still,"error").is_empty() { return still }
+        shatter.film_extend(mut doc,source,request,still)?
+    } else if editing && action != "show" {
+        shatter.edit_action(mut doc,mut history,action,request)?
+    }
+    let plan = shatter.film_plan(mut doc,mut history,source,request)?
+    if !editing { return film_output(item,doc,plan,source,request,history.revision,(shatter.field(info,"audio_tracks").as_u64() ?? 0)>0)? }
+    let after = std.json.encode(doc)
+    let dry = shatter.flag(request,"dry")
+    let changed = !dry && before != after
+    if changed {
+        shatter.edit_remember(mut history,action,before)
+        history.revision += 1
+        let refused = film_save(item,after,history)?
+        if !refused.is_empty() { return refused }
+        std.sys.Fs.write_atomic("${home()}/run/library-edits",id) ?? ()
+        size_change(["captures/$id"])
+        let _ = shatter.native.call("toast.invalidate","{\"id\":\"$id\"}")
+    }
+    let clicks: u64 = 0
+    for point in source.events { if point[3] == 1 { clicks += 1 } }
+    let summary = "\"points\":${source.events.len()},\"clicks\":$clicks,\"burned\":${source.burned},\"truncated\":${source.truncated}"
+    let state = "\"revision\":${history.revision},\"undo\":${history.undo.len()},\"redo\":${history.redo.len()},\"edited\":${!doc.marks.is_empty()}"
+    "{\"id\":\"$id\",\"w\":${source.w},\"h\":${source.h},\"duration\":${source.duration},\"plan\":${std.json.encode(plan)},\"edit\":$after,$summary,$state,\"changed\":$changed,\"dry\":$dry}"
+}
+
+priv fn film_result(meta: str, request: str) -> str needs { World } {
+    try { film_work(meta,request)? } catch {
+        std.sys.IoError { kind, .. } => file_error(kind),
+        shatter.EditError { code,message } => shatter.refuse(code,message),
+    }
+}
+
+pub fn video_edit(request: str) -> str needs { World } {
+    let id = shatter.text(request,"id")
+    let op = shatter.text(request,"ask")
+    let action = shatter.text(request,"action")
+    let allowed: Vec<str> = ["ask","dry","if_revision","id"]
+    if op == "video.render" {
+        let out = shatter.text(request,"out")
+        if !std.text.lower(out).ends_with(".mp4") { return shatter.refuse("usage","Give a new --out FILE.mp4.") }
+        for key in ["out","path","width","mute","max_duration","max_bytes"] { allowed.push(key.clone()) }
+    } else {
+        allowed.push("action")
+        match action {
+            "set" => { allowed.push("mark_id"); allowed.push("mark") }
+            "remove" => { allowed.push("mark_id") }
+            "add" | "show" | "undo" | "redo" | "reset" => {}
+            _ => return shatter.refuse("usage","Choose video edit ID add, set, remove, show, undo, redo or reset."),
+        }
+    }
+    if op == "video.render" || action == "add" {
+        for key in ["preset","mark","marks","zooms","idle"] { allowed.push(key.clone()) }
+    }
+    if shatter.parse_json(request) is .Object { keys,values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            if !allowed.contains(key) { return shatter.refuse("usage","Unknown movie option $key.") }
+            let valid = match key {
+                "zooms" | "mute" | "dry" => values[i].is_bool(),
+                "id" | "path" | "out" | "preset" | "idle" | "mark_id" => !(values[i].as_str() ?? "").is_empty(),
+                "width" | "max_bytes" | "if_revision" => values[i].as_u64().is_some(),
+                "max_duration" => values[i].as_f64().is_some(),
+                "mark" => values[i].is_object(),
+                "marks" => values[i].is_array(),
+                _ => true,
+            }
+            if !valid { return shatter.refuse("usage","Invalid movie option $key.") }
+        }
+    }
+    let input = shatter.text(request,"path")
+    if !input.is_empty() && id.is_empty() { return film_result(shatter.put_text("{}","original",input),request) }
+    if !input.is_empty() || id.is_empty() { return shatter.refuse("usage","Choose one movie ID or file.") }
+    let item = capture(id)
+    if !shatter.text(item,"error").is_empty() { return item }
+    if shatter.text(item,"kind") != "video" { return shatter.refuse("usage","Choose a movie in history.") }
+    if op == "video.render" { return render_outgoing(item,request) }
+    film_result(item,request)
+}

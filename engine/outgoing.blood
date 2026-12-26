@@ -1,24 +1,5 @@
 namespace shatter.engine
 
-priv fn outgoing_movie(meta: str, options: str) -> str needs { World } fails { std.sys.IoError } {
-    let id = shatter.text(meta, "id")
-    let dir = "${home()}/captures/$id"
-    if has_edit(dir) {
-        return shatter.refuse("refused", "Shatter cannot flatten a movie edit. Choose a movie without edits.")
-    }
-    let dry = shatter.flag(options, "dry")
-    let out = shatter.text(options, "out")
-    let cached = out.is_empty()
-    if cached { out = "$dir/render.mp4" }
-    let stage = if cached { "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.mp4" } else { out.clone() }
-    defer { if cached && !dry { std.sys.Fs.remove(stage) ?? () } }
-    let path = shatter.quote(shatter.text(meta, "original"))
-    let made = video("{\"ask\":\"video.trim\",\"path\":$path,\"out\":${shatter.quote(stage)},\"dry\":$dry}")
-    if !shatter.text(made, "error").is_empty() { return made }
-    if cached && !dry { std.sys.Fs.rename(stage, out)? }
-    shatter.put(shatter.put(made, "path", shatter.quote(out)), "id", shatter.quote(id))
-}
-
 pub fn outgoing(id: str, options: str) -> str needs { World } {
     let meta = capture(id)
     if !shatter.text(meta, "error").is_empty() { return meta }
@@ -37,7 +18,7 @@ priv fn render_outgoing(meta: str, options: str) -> str needs { World } {
         if !shatter.field(options, "edit").is_null() || !shatter.field(options, "append_effects").is_null() || shatter.flag(options, "picture") {
             return shatter.refuse("usage", "Choose a picture or extract a movie frame.")
         }
-        return try { outgoing_movie(meta, options)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        return film_result(meta, options)
     }
     let request = shatter.put(options, "id", shatter.quote(key))
     if op != "render" && !shatter.field(options, "edit").is_null() {

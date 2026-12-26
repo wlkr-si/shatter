@@ -81,7 +81,7 @@ For a guarded folder the command clones the selected input to a private director
 
 ## Sending a capture out
 
-Call `outgoing(id, options)` in the engine. Give it a JSON object such as `{}` for a current render or `{"out":"/absolute/new.png"}` for a file. Check the refusal before using `path`. The same call takes `dry`, `if_revision`, `format` and `quality` for pictures. Movies without edits export to MP4. Shatter refuses movies with edits until it can apply them to every frame.
+Call `outgoing(id, options)` in the engine. Give it a JSON object such as `{}` for a current render or `{"out":"/absolute/new.png"}` for a file. Check the refusal before using `path`. The same call takes `dry`, `if_revision`, `format` and `quality` for pictures. Movies export to MP4. The movie renderer applies saved edits to every frame and checks the revision again before publishing. See [movie edits](edit.md#movies).
 
 Use `picture_request(request)` for commands accepting a single picture ID, latest or a caller-selected file. Keep the ID through the last step, including in a drag promise. An absolute path means that exact file, except inside the library. `answer` sends every input path through `visible_request` in `engine/outgoing.blood`. A path or link to a file of an edited capture becomes its current render, and one in the trash is refused. New file fields need a line in `input_key`, and new objects that hold them need one in `input_group`, both in `core/paths.blood`. Never substitute an original, a saved copy, a cached thumbnail or the private search index for a failed render. Use a neutral filename and leave the source title and metadata out of outgoing files.
 

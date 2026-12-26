@@ -59,6 +59,7 @@ pub fn answer(input: str) -> str needs { World } {
         "bench" => shatter.native.call("bench.sample", "{}"),
         "status" => with_timed_status(resident_status()),
         _ if name.starts_with("record.") => record(request),
+        "video.edit" | "video.render" => video_edit(request),
         _ if name.starts_with("video.") => video(request),
         "native" => {
             if !dev() { return shatter.refuse("refused", "Use tools/dev for native operations.") }

@@ -1,0 +1,68 @@
+namespace shatter.cli
+
+pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let edit = args[1] == "edit"
+    if args.len() < 3 || args[2].starts_with("--") || edit && args.len() < 4 {
+        return usage("Use video edit ID ACTION or video render ID|PATH --out FILE.mp4.")
+    }
+    let request = action_request(args,dry)
+    let target = args[2]
+    if edit || capture_reference(target) { request = shatter.put_text(request,"id",target) }
+    else { request = shatter.put_text(request,"path",absolute(target)) }
+    let action = if edit { args[3].clone() } else { "render" }
+    if edit { request = shatter.put_text(request,"action",action) }
+    let i: u64 = if edit { 4 } else { 3 }
+    if action == "set" || action == "remove" {
+        if i == args.len() { return usage("Give the mark id from video edit ID show.") }
+        request = shatter.put_text(request,"mark_id",args[i])
+        i += 1
+    }
+    let marks: Vec<str> = []
+    let fields: Vec<str> = []
+    let initial = "{}"
+    if i < args.len() && !args[i].starts_with("--") && (action == "add" || action == "set") {
+        if args[i].starts_with("{") {
+            if !shatter.parse_json(args[i]).is_object() { return usage("Give a movie mark as JSON.") }
+            initial = args[i].clone()
+        } else if action == "add" {
+            initial = shatter.put_text(initial,"kind",args[i])
+        } else { return usage("Give a JSON change or --field VALUE.") }
+        i += 1
+    }
+    while i < args.len() {
+        let option = args[i]
+        i += 1
+        if !option.starts_with("--") { return usage("Give options as --field VALUE.") }
+        let key = option[2..].clone().replace("-","_")
+        if key == "mute" || key == "zooms" { request = shatter.put(request,key,"true"); continue }
+        if i >= args.len() { return usage("Give $option a value.") }
+        let value = args[i]
+        i += 1
+        match key {
+            "preset" | "idle" => { request = shatter.put_text(request,key,value) }
+            "out" => { request = shatter.put_text(request,"out",absolute(value)) }
+            "if_revision" | "max_bytes" | "max_duration" | "width" if !edit || key == "if_revision" => {
+                if !shatter.parse_json(value).is_number() { return usage("Give $option a number.") }
+                request = shatter.put(request,key,value)
+            }
+            "mark" => {
+                if !shatter.parse_json(value).is_object() { return usage("Give --mark a JSON object.") }
+                marks.push(value.clone())
+            }
+            _ if action == "add" || action == "set" => { fields.push(option.clone()); fields.push(value.clone()) }
+            _ => return usage("Unknown movie option $option."),
+        }
+    }
+    if initial != "{}" || !fields.is_empty() {
+        let mark = edit_options(fields,0,initial)
+        if !shatter.text(mark,"error").is_empty() { return mark }
+        marks.push(mark)
+    }
+    if action == "set" {
+        if marks.len() != 1 { return usage("Give one change to video edit ID set MARK_ID.") }
+        request = shatter.put(request,"mark",marks[0])
+    } else if !marks.is_empty() {
+        request = shatter.put(request,"marks","[${std.text.join(marks,",")}]")
+    }
+    ask(request)
+}

@@ -1,0 +1,281 @@
+namespace shatter
+
+pub struct FilmSource {
+    pub duration: f64
+    pub w: u64
+    pub h: u64
+    pub events: Vec<Vec<i64>> = []
+    pub burned: bool = true
+    pub truncated: bool = false
+}
+
+@derive(Copy, std.Json)
+pub struct FilmSpan { pub from: f64, pub to: f64, pub at: f64, pub rate: f64 }
+
+@derive(std.Json)
+pub struct FilmPlan {
+    pub spans: Vec<FilmSpan> = []
+    pub duration: f64 = 0.0
+    pub width: u64 = 4096
+    pub volume: f64 = 1.0
+    pub pointer: bool = false
+}
+
+pub fn film_source(info: str, trace: str) -> FilmSource fails { EditError } {
+    let source = FilmSource {
+        duration: field(info, "duration").as_f64() ?? 0.0,
+        w: field(info, "w").as_u64() ?? 0, h: field(info, "h").as_u64() ?? 0,
+    }
+    if source.duration <= 0.0 || source.w < 2 || source.h < 2 || source.w > 32768 || source.h > 32768 || source.w * source.h > 36_000_000 {
+        fail EditError { code: "refused", message: "Choose a readable movie up to 36 megapixels." }
+    }
+    if trace.is_empty() { return source }
+    let data = parse_json(trace)
+    let burned = data.get("burned") ?? std.json.Value.Null
+    source.burned = burned.as_bool() ?? (burned.as_u64() ?? 1) != 0
+    source.truncated = (data.get("truncated") ?? std.json.Value.Null).as_bool() ?? false
+    let bad = "The recorded pointer events are unreadable."
+    source.events = std.json.decode<Vec<Vec<i64>>>((data.get("events") ?? std.json.Value.Null).encode()) catch {
+        std.json.Bad { .. } => fail EditError { code: "failed", message: bad.clone() }
+    }
+    let last: i64 = -1
+    for point in source.events {
+        if point.len() != 5 || point[0] < 0 || point[0] < last || point[1] < -1 || point[2] < -1 || point[1] >= source.w.to_i64() || point[2] >= source.h.to_i64() {
+            fail EditError { code: "failed", message: bad.clone() }
+        }
+        last = point[0]
+    }
+    source
+}
+
+priv fn film_number(m: Map<str, std.json.Value>, key: str, fallback: f64) -> f64 {
+    if m.get_view(key) is .Some(v) { return v.as_f64() ?? -1.0 }
+    fallback
+}
+
+priv fn film_fields(m: Map<str, std.json.Value>, source: FilmSource) fails { EditError } {
+    let kind = mark_text(m, "kind")
+    let fields = match kind {
+        "trim" | "cut" => "from to",
+        "speed" => "from to rate",
+        "zoom" => "from to x y zoom",
+        "redact" => "from to x y w h color",
+        "pixelate" => "from to x y w h size",
+        "text" => "from to x y size color text fill bold italic font align w shadow",
+        "arrow" => "from to x y x2 y2 color width heads shadow",
+        "pointer" => "size smooth",
+        "crop" => "x y w h",
+        "backdrop" => "style color colors pad radius shadow",
+        "audio" => "volume",
+        "size" => "width",
+        _ => fail EditError { message: "Unknown movie edit '$kind'." },
+    }
+    let allowed = "id kind $fields".split(" ")
+    for key in m.keys_view() {
+        if !allowed.contains(key) { fail EditError { message: "Unknown $kind field $key." } }
+        let v = m.get(key) ?? std.json.Value.Null
+        let n = v.as_f64() ?? -1.0
+        let valid = match key {
+            "from" | "to" => n >= 0.0 && n <= source.duration,
+            "rate" => n >= 0.1 && n <= 32.0,
+            "zoom" => n > 1.0 && n <= 12.0,
+            "volume" => n >= 0.0 && n <= 1.0,
+            "smooth" => v.is_bool(),
+            "style" => mark_text(m, key) == "gradient" || mark_text(m, key) == "solid",
+            "shadow" if kind == "backdrop" => n >= 0.0 && n <= 1.0,
+            "width" if kind == "size" => n >= 16.0 && n <= 4096.0 && v.as_u64().is_some(),
+            "size" if kind == "pointer" => n >= 4.0 && n <= 512.0,
+            "size" if kind == "pixelate" => n >= 8.0 && n <= 8192.0,
+            _ => edit_field(key,v),
+        }
+        if !valid { fail EditError { message: "Invalid $kind field $key." } }
+    }
+    let required = match kind {
+        "speed" => "from to rate",
+        "trim" | "cut" => "from to",
+        "zoom" => "from to x y zoom",
+        "redact" | "pixelate" | "crop" => "x y w h",
+        "text" => "x y text",
+        "arrow" => "x y x2 y2",
+        "audio" => "volume",
+        "size" => "width",
+        "backdrop" => "style",
+        _ => "",
+    }
+    for key in required.split(" ") {
+        if !key.is_empty() && !m.contains(key) { fail EditError { message: "Give $kind the $key field." } }
+    }
+    if film_number(m,"from",0.0) >= film_number(m,"to",source.duration) {
+        fail EditError { message: "End $kind after it starts, in original seconds." }
+    }
+    if kind == "redact" || kind == "pixelate" || kind == "crop" || kind == "zoom" {
+        let x = film_number(m,"x",0.0)
+        let y = film_number(m,"y",0.0)
+        if x < 0.0 || y < 0.0 || x + film_number(m,"w",1.0) > source.w.to_f64() || y + film_number(m,"h",1.0) > source.h.to_f64() {
+            fail EditError { message: "Keep $kind inside the original movie." }
+        }
+        if kind == "crop" {
+            for key in ["x","y","w","h"] {
+                let n = film_number(m,key,0.0)
+                if n != std.f64.floor(n) { fail EditError { message: "Crop whole pixels." } }
+            }
+        }
+    }
+    if kind == "pointer" && (source.burned || source.events.is_empty()) {
+        fail EditError { code: "refused", message: "Use a recording made with --no-pointer and recorded pointer events." }
+    }
+}
+
+priv fn film_timeline(doc: EditDocument, duration: f64, limit: f64, mut plan: FilmPlan) fails { EditError } {
+    let edges: Vec<f64> = [0.0,duration]
+    let timing: Vec<FilmSpan> = []
+    let start: f64 = 0.0
+    let end = duration
+    for m in doc.marks {
+        let kind = mark_text(m,"kind")
+        let a = film_number(m,"from",0.0)
+        let b = film_number(m,"to",duration)
+        if kind == "trim" { start = a; end = b }
+        if kind == "cut" || kind == "speed" {
+            timing.push(FilmSpan { from:a, to:b, at:0.0, rate:film_number(m,"rate",0.0) })
+            edges.push(a)
+            edges.push(b)
+        }
+    }
+    edges.push(start)
+    edges.push(end)
+    edges.sort_by { a,b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    for i in 1..edges.len() {
+        let a = edges[i-1]
+        let b = edges[i]
+        if a < start || b > end || a == b { continue }
+        let rate: f64 = 1.0
+        for part in timing {
+            if part.from > a || part.to <= a { continue }
+            if part.rate == 0.0 { rate = 0.0; break }
+            rate = part.rate
+        }
+        if rate == 0.0 { continue }
+        plan.spans.push(FilmSpan { from:a, to:b, rate, at:plan.duration })
+        plan.duration += (b-a)/rate
+    }
+    if plan.duration < 0.001 { fail EditError { message: "Keep part of the movie." } }
+    if limit > 0.0 && plan.duration > limit {
+        let factor = plan.duration / limit
+        for part in mut plan.spans {
+            part.rate *= factor
+            part.at = part.at / factor
+        }
+        plan.duration = limit
+    }
+}
+
+pub fn film_plan(mut doc: EditDocument, mut history: EditHistory, source: FilmSource, options: str) -> FilmPlan fails { EditError } {
+    if doc.marks.len() > 2000 || doc.crop.is_some() || doc.backdrop.is_some() || !doc.effects.is_empty() || doc.preserve_alpha.is_some() {
+        fail EditError { message: "Use a movie edit with up to 2000 marks." }
+    }
+    let plan = FilmPlan {}
+    let seen: Set<str> = Set.new()
+    for m in mut doc.marks {
+        film_fields(m, source)?
+        if !m.contains("id") { m.insert("id", .Str { value:"m${history.next}" }) }
+        let id = mark_text(m,"id")
+        let n = mark_number(id)?
+        history.next = std.num.max(history.next,n+1)
+        if !seen.insert(id.clone()) { fail EditError { message: "Duplicate movie mark $id." } }
+        let kind = mark_text(m,"kind")
+        match kind {
+            "audio" => { plan.volume = film_number(m,"volume",1.0) }
+            "size" => { plan.width = (m.get("width") ?? std.json.Value.Null).as_u64() ?? 4096 }
+            "pointer" => { plan.pointer = true }
+            "crop" | "backdrop" | "trim" => {}
+            _ => continue,
+        }
+        if !seen.insert(kind.clone()) { fail EditError { message: "Change the existing $kind with video edit set." } }
+    }
+    if flag(options,"mute") { plan.volume = 0.0 }
+    if !field(options,"width").is_null() {
+        plan.width = field(options,"width").as_u64() ?? 0
+        if plan.width < 16 || plan.width > 4096 { fail EditError { message: "Choose an output width from 16 to 4096." } }
+    }
+    let limit = field(options,"max_duration")
+    let seconds = limit.as_f64() ?? 0.0
+    if !limit.is_null() && seconds < 0.1 { fail EditError { message: "Give a duration of at least 0.1 seconds." } }
+    film_timeline(doc, source.duration, seconds, mut plan)?
+    plan
+}
+
+priv fn film_add(mut doc: EditDocument, json: str) fails { EditError } {
+    let mark = fields_from(parse_json(json),"movie mark")?
+    if mark.contains("id") { fail EditError { message:"Leave out the mark id when adding a movie edit." } }
+    doc.marks.push(mark)
+}
+
+priv fn film_has(doc: EditDocument, kind: str) -> bool {
+    for m in doc.marks { if mark_text(m,"kind") == kind { return true } }
+    false
+}
+
+pub fn film_idle(request: str) -> str {
+    let idle = text(request,"idle")
+    if idle.is_empty() && text(request,"preset") == "pr" { "speed" } else { idle }
+}
+
+pub fn film_extend(mut doc: EditDocument, source: FilmSource, request: str, still: str) fails { EditError } {
+    let preset = text(request,"preset")
+    if preset == "demo" {
+        if !film_has(doc,"backdrop") {
+            film_add(mut doc,r##"{"kind":"backdrop","style":"gradient","colors":["#3A857C","#283659"],"pad":64,"radius":16,"shadow":0.5}"##)?
+        }
+        if !source.events.is_empty() && !source.burned && !film_has(doc,"pointer") {
+            let size = std.num.max<u64>(24,source.h/22)
+            film_add(mut doc,"{\"kind\":\"pointer\",\"size\":$size,\"smooth\":true}")?
+        }
+    } else if preset == "pr" {
+        for kind in ["size","audio"] {
+            let patch = if kind == "size" { r#"{"kind":"size","width":960}"# } else { r#"{"kind":"audio","volume":0}"# }
+            if !film_has(doc,kind) { film_add(mut doc,patch)? }
+            else {
+                for m in mut doc.marks {
+                    if mark_text(m,"kind") != kind { continue }
+                    if kind == "audio" { m.insert("volume",std.json.Value.from_u64(0)) }
+                    else if film_number(m,"width",960.0) > 960.0 { m.insert("width",std.json.Value.from_u64(960)) }
+                }
+            }
+        }
+    } else if !preset.is_empty() { fail EditError { message:"Choose the demo or pr preset." } }
+    if flag(request,"zooms") && source.events.is_empty() {
+        fail EditError { code:"refused", message:"Use a recording with click events." }
+    }
+    if flag(request,"zooms") || preset == "demo" && !film_has(doc,"zoom") {
+        let last: f64 = 0.0
+        for point in source.events {
+            if point[3] != 1 || point[1] < 0 { continue }
+            let t = point[0].to_f64() / 1000.0
+            if t < last || t >= source.duration { continue }
+            let a = if t-last < 0.42 { last } else { t-0.42 }
+            let b = if t+1.6 > source.duration { source.duration } else { t+1.6 }
+            film_add(mut doc,"{\"kind\":\"zoom\",\"x\":${point[1]},\"y\":${point[2]},\"zoom\":1.65,\"from\":$a,\"to\":$b}")?
+            last = b
+            if doc.marks.len() > 2000 { fail EditError { message:"Too many clicks. Add zooms individually." } }
+        }
+    }
+    let idle = film_idle(request)
+    if !idle.is_empty() {
+        if idle != "speed" && idle != "cut" { fail EditError { message:"Choose idle speed or cut." } }
+        let .Ok(ranges) = try std.json.decode<Vec<Vec<f64>>>(field(still,"ranges").encode()) else { fail EditError { code:"failed",message:"Could not read the still ranges." } }
+        for range in ranges {
+            let kind = if idle == "speed" { "\"speed\",\"rate\":2" } else { "\"cut\"" }
+            film_add(mut doc,"{\"kind\":$kind,\"from\":${range[0]},\"to\":${range[1]}}")?
+        }
+    }
+    let mark = field(request,"mark")
+    if !mark.is_null() { film_add(mut doc,mark.encode())? }
+    let marks = field(request,"marks")
+    if marks is .List { items } {
+        for i in 0..items.len() { film_add(mut doc,items[i].encode())? }
+    } else if !marks.is_null() { fail EditError { message:"Give an array of movie marks." } }
+    if text(request,"action") == "add" && mark.is_null() && marks.len() == 0 && preset.is_empty() && idle.is_empty() && !flag(request,"zooms") {
+        fail EditError { message:"Give a mark, --preset, --zooms or --idle." }
+    }
+}

@@ -114,6 +114,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
             ask("{\"ask\":\"native\",\"op\":${shatter.quote(args[1])},\"input\":${std.json.encode(input)},\"dry\":$dry}")
         }
         "record" => record_command(args, dry),
+        "video" if args.len() > 1 && (args[1] == "edit" || args[1] == "render") => video_edit_command(args, dry),
         "video" => video_command(args, dry),
         "--help" | "help" if args.len() == 1 => "{\"help\":${shatter.quote(QUICK_HELP)}}",
         "--help" | "help" | "describe" => shatter.describe_topic(std.text.join(args.slice(1, args.len()), " ")),

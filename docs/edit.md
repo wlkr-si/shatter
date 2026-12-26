@@ -76,3 +76,38 @@ If the clipboard still holds the picture Shatter copied from this capture, an ed
 The latest saved picture follows the edit by default. After about one second without another edit, Shatter replaces that file in one step, keeping its format, quality, creation and modification dates and Finder tags. Reset puts the original picture back. Export, copy, share, closing the editor and shutdown finish pending updates. Use `edit ID flush` to finish immediately. A pending edit reports `saved_pending:true`.
 
 Shatter only updates a file whose identity, size, modification time and SHA-256 match its last write. A moved, replaced or changed file stays untouched. An edit never creates a missing file. The command can update a protected destination when it makes the edit. Other callers get the path in `earlier_copy`, also returned when Shatter cannot verify or update the file or when `update_saved_copy` is off. Check for this field even on an unchanged `edit.show` reply. Copies already sent and separate exports stay independent.
+
+## Movies
+
+A movie uses the same version, marks, IDs, revision and undo history. Times are seconds in the original movie. The start is inclusive and the end exclusive. A visual mark without times lasts for the whole movie. Coordinates refer to the upright original pixels before crop and zoom. A solid redact replaces those pixels before any resampling. Pixelation keeps coarse colour information. Use redact for secrets.
+
+```sh
+shatter record start --sample --width 1920 --duration 20 --clicks --no-controls --wait
+shatter video render latest --preset demo --mark '{"kind":"redact","x":48,"y":40,"w":355,"h":115}' --out demo.mp4
+shatter video edit latest add --preset demo --mark '{"kind":"redact","x":48,"y":40,"w":355,"h":115}'
+shatter video edit latest show --json
+shatter video edit latest set m3 --x 720 --from 1.2
+shatter video edit latest remove m3
+shatter video edit latest undo
+shatter video render latest --max-duration 8 --width 960 --max-bytes 3000000 --out short.mp4
+```
+
+Use `video.edit` with `id`, `action` and an optional `if_revision`. The actions are `show`, `add` (a `mark`, `marks` array or preset), `set` (a `mark_id` and partial `mark`), `remove` (a `mark_id`), `undo`, `redo` and `reset`. The reply gives the document, events summary and playback plan. Each span gives its original `from` and `to`, playback `rate` and start in the output, `at`.
+
+| Kind | Fields |
+| --- | --- |
+| trim, cut | `from to`. Keep one interval with trim. Remove intervals with cut. |
+| speed | `from to rate`, from 0.1 to 32. Cuts win. Later speed marks take precedence where they overlap. |
+| zoom | `from to x y zoom`, up to 12×. Use `--zooms` to make editable zooms at recorded clicks. |
+| pointer | `size smooth`. Requires a recording made without a baked-in pointer. |
+| redact, pixelate | `x y w h`, optional `from to`. Redact accepts `color`, always opaque. Pixelate accepts `size` of at least 8. |
+| text | `x y text`, optional `from to w size color fill bold italic font align shadow`. |
+| arrow | `x y x2 y2`, optional `from to width heads color shadow`. |
+| crop | `x y w h` in whole pixels. |
+| backdrop | `style` is `gradient` or `solid`. Use picture backdrop `color colors pad radius shadow`. |
+| audio | `volume` 0 to 1. Zero removes sound. |
+| size | `width` caps the output at 16 to 4096 pixels. |
+
+`video.render` takes a movie `id` or absolute `path` and an `out` MP4. It adds the same optional marks and presets to the saved edit for this export only. `demo` adds a backdrop, click zooms and a pointer when available. `pr` mutes, limits width to 960 and plays still stretches at double speed. `idle` can be `speed` or `cut`. Shatter samples picture changes about four times a second, leaving a quarter second at either end of stretches of at least 1.5 seconds. Check the ranges before removing quiet scenes with speech. `max_duration` speeds up the timeline as needed. `max_bytes` budgets the encoder and refuses an oversized result before publication. `mute`, `width` and `if_revision` also apply to that render only.
+
+Screen recordings sample mouse positions and button-down counters, with a periodic front window ID. No keystrokes or window names go in the trace. Fast clicks may coalesce between samples. After 150,000 changes the recording continues and the trace reports `truncated`. The trace stays with the private original and is included only in original backups. Existing copies outside the library stay independent of movie edits.

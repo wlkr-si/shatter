@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 563 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 567 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 73 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 260 | A useful behavior or option is missing or incomplete. |
+| Gap | 256 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -1195,10 +1195,10 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Region dim strength | Ran | `overlay wheel 3 --shift` changed the surrounding shade from 40 to 55 percent. Increase Contrast sets a 54 percent minimum. |
 | Active monitor toolbar following | Gap | No equivalent keys in the settings schema. |
 | Scroll to top before start | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
-| Scrolling start delay | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
-| Scroll amount | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
-| Scroll interval | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
-| Ignored bottom edge setting | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Scrolling start delay | Ran | `scroll start --file examples/dashboard.png --height 500 --delay-ms 1100` began with zero frames. Stopping a second run during its delay cancelled it. |
+| Scroll amount | Ran | `--amount 180` took three 500-row samples of the 800-row picture. The joined page matched every pixel. Automatic wheel input still needs access. |
+| Scroll interval | Ran | `--interval-ms 400` sampled once, twice and then three times after the delay. The third frame finished the file run. |
+| Ignored bottom edge setting | Ran | `stitch A B --ignore-bottom 35` excluded different footers and produced a pixel-exact 600 × 685 page. The same flag on `scroll start --file` gave 1200 × 765. |
 | Live preview panning | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
 | Toolbar lock | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Insert picture below | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |

@@ -33,6 +33,8 @@ shatter prepare --file FILE --redact private --arrow 'some words' --step 'other 
 
 Use `--app APP` or `--area X Y W H` for approved live capture. The reply includes visible text and counts by pattern. A missing required match keeps the capture and stops export.
 
+Rehearse scrolling without screen access with `scroll start --file TALL.png --height 500 --amount 200 --delay-ms 500 --interval-ms 200`. Check `scroll status`, then `scroll stop --out page.png`. With approval, use `--area X Y W H` for manual scrolling or `--window ID --auto` to send scroll events to the front window. The amount sets pixels per sample or per wheel event. Both `stitch` and `scroll start` take `--ignore-bottom PX` to exclude a changing footer.
+
 Or run the steps separately.
 
 ```sh

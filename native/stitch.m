@@ -170,7 +170,7 @@ static NSArray *Matches(NSData *one, NSData *two, int rows) {
   return matches;
 }
 
-static NSDictionary *Measure(NSArray *files, ShatterError error) {
+static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
   NSMutableArray<NSData *> *strips = [NSMutableArray array];
   int w = 0, h = 0, top = 0, bottom = 0, right = 0;
   NSMutableArray<NSData *> *margins = [NSMutableArray array];
@@ -201,7 +201,8 @@ static NSDictionary *Measure(NSArray *files, ShatterError error) {
     CGContextRelease(context);
   }
   top = FixedEdge(strips.firstObject.bytes, h, top, NO);
-  bottom = FixedEdge(strips.firstObject.bytes, h, bottom, YES);
+  bottom = MAX(ignored, FixedEdge(strips.firstObject.bytes, h, bottom, YES));
+  if (ignored && h - top - bottom < 32) return ShatterFail(error, @"usage", @"Leave at least 32 rows after ignoring the bottom edge.");
   int inset = h >= 96 ? 3 : 0;
   int rows = h - top - bottom - 1 - inset*2;
   NSMutableArray *pairs = [NSMutableArray array];
@@ -297,7 +298,11 @@ static BOOL Advance(NSDictionary *frame, ShatterError error) {
           [window[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid) break;
       CGRect bounds;
       if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(__bridge NSString *)kCGWindowBounds], &bounds)) break;
-      int amount = (int)floor(bounds.size.height * 0.4);
+      int amount = frame[@"amount"] ? [frame[@"amount"] intValue] : (int)floor(bounds.size.height * 0.4);
+      if (amount >= bounds.size.height) {
+        *error = ShatterRefusal(@"usage", @"Choose a scroll amount smaller than the window.");
+        return NO;
+      }
       if (amount <= 0) break;
       CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -amount);
       if (!wheel) break;
@@ -332,7 +337,7 @@ static void RegisterScrolling(void) {
       if (!activeSession) ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterTrayScroll(session); });
       activeSession = session;
     }
-    int delay = input[@"advance"] ? 480 : 120;
+    int delay = input[@"delay_ms"] ? [input[@"delay_ms"] intValue] : (input[@"advance"] ? 480 : 120);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       @synchronized (gate) {
         if ([activeSession isEqual:session]) ShatterEmit(@"scroll.tick", @{@"session": session});
@@ -358,6 +363,6 @@ void ShatterOpenStitch(void) {
     if (![files isKindOfClass:NSArray.class] || !files.count || files.count > 256) {
       return ShatterFail(error, @"usage", @"Give up to 256 frames in scroll order.");
     }
-    return input[@"offsets"] ? Join(input, error) : Measure(files, error);
+    return input[@"offsets"] ? Join(input, error) : Measure(files, [input[@"ignore_bottom"] intValue], error);
   });
 }

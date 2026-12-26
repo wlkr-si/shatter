@@ -11,6 +11,7 @@ pub fn stitch_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if i >= args.len() || args[i].starts_with("--") { return usage("Give a value after $arg.") }
         match arg {
             "--out" => { request = shatter.put_text(request, "out", absolute(args[i])) }
+            "--ignore-bottom" => { request = shatter.put(request, "ignore_bottom", "${std.num.parse_u64(args[i]) ?? 8193}") }
             "--step" => { request = shatter.put(request, "step", "${std.num.parse_i64(args[i]) ?? 0}") }
             _ => return usage("Unknown stitch option $arg."),
         }
@@ -27,11 +28,25 @@ pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     if (verb == "status" || verb == "stop") && args.len() == 2 { return ask(request) }
     if verb != "start" { return usage("Use scroll start, status or stop.") }
+    let numeric: Vec<str> = ["--height", "--amount", "--delay-ms", "--interval-ms", "--ignore-bottom"]
     let i: u64 = 2
     while i < args.len() {
         if args[i] == "--auto" {
             request = shatter.put(request, "auto", "true")
             i += 1
+        } else if args[i] == "--file" && i + 1 < args.len() {
+            request = shatter.put_text(request, "path", absolute(args[i+1]))
+            i += 2
+        } else if numeric.contains(args[i]) && i + 1 < args.len() {
+            let key = match args[i] {
+                "--delay-ms" => "delay_ms",
+                "--interval-ms" => "interval_ms",
+                "--ignore-bottom" => "ignore_bottom",
+                "--height" => "height",
+                _ => "amount",
+            }
+            request = shatter.put(request, key, "${std.num.parse_u64(args[i+1]) ?? 30001}")
+            i += 2
         } else if args[i] == "--window" && i + 1 < args.len() {
             request = shatter.put(request, "window", "${std.num.parse_u64(args[i+1]) ?? 0}")
             i += 2

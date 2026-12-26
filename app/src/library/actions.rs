@@ -23,6 +23,7 @@ impl Window {
         match action {
             "open" => {
                 if let Some(&i) = l.visible.iter().find(|&&i| l.items[i].id() == ids[0]) {
+                    tx.blur();
                     self.open_capture(i)
                 }
             }
@@ -252,6 +253,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Enter => {
             let index = l.visible[pos.unwrap_or_default()];
+            tx.blur();
             s.show_match(index)
         }
         Key::Text(t) if t == " " => {

@@ -775,8 +775,9 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .press_group()
         .size(w, height)
         .radius(6.)
-        .on_press(move |s: &mut Window| {
+        .on_press(move |s: &mut Window, tx: &mut Tx| {
             if let Some(i) = s.library.index(&open_id) {
+                tx.blur();
                 s.open_capture(i)
             }
         })

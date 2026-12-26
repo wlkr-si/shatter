@@ -20,6 +20,28 @@ pub fn stitch_command(args: Vec<str>, dry: bool) -> str needs { World } {
     ask(shatter.put(request, "files", std.json.encode(files)))
 }
 
+priv fn scroll_repair(args: Vec<str>, request: str) -> str needs { World } {
+    let retry = args[1] == "retry"
+    let next = request.clone()
+    let skip: Vec<u64> = []
+    let i: u64 = 2
+    while i < args.len() {
+        if i + 1 >= args.len() { return usage("Give a value after ${args[i]}.") }
+        let value = args[i+1]
+        match args[i] {
+            "--session" => { next = shatter.put(next, "session", "${std.num.parse_u64(value) ?? 0}") }
+            "--out" if retry => { next = shatter.put_text(next, "out", absolute(value)) }
+            "--step" if retry => { next = shatter.put(next, "step", "${std.num.parse_i64(value) ?? 0}") }
+            "--overlap" if retry => { next = shatter.put(next, "overlap", "${std.num.parse_u64(value) ?? 0}") }
+            "--skip" if retry => { skip.push(std.num.parse_u64(value) ?? 0) }
+            _ => return usage("Unknown scroll option ${args[i]}."),
+        }
+        i += 2
+    }
+    if !skip.is_empty() { next = shatter.put(next, "skip", std.json.encode(skip)) }
+    ask(next)
+}
+
 pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(1) ?? ""
     let request = action_request(args, dry)
@@ -27,13 +49,18 @@ pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
         return ask(shatter.put_text(request, "out", absolute(args[3])))
     }
     if (verb == "status" || verb == "stop") && args.len() == 2 { return ask(request) }
-    if verb != "start" { return usage("Use scroll start, status or stop.") }
+    if verb == "retry" || verb == "discard" { return scroll_repair(args, request) }
+    if verb != "start" { return usage("Use scroll start, status, stop, retry or discard.") }
+    let files: Vec<str> = []
     let numeric: Vec<str> = ["--height", "--amount", "--delay-ms", "--interval-ms", "--ignore-bottom"]
     let i: u64 = 2
     while i < args.len() {
         if args[i] == "--auto" {
             request = shatter.put(request, "auto", "true")
             i += 1
+        } else if args[i] == "--frame" && i + 1 < args.len() {
+            files.push(absolute(args[i+1]))
+            i += 2
         } else if args[i] == "--file" && i + 1 < args.len() {
             request = shatter.put_text(request, "path", absolute(args[i+1]))
             i += 2
@@ -57,5 +84,6 @@ pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
             i += 4
         }
     }
+    if !files.is_empty() { request = shatter.put(request, "files", std.json.encode(files)) }
     ask(request)
 }

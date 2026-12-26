@@ -95,7 +95,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Automatic scrolling | Access | `scroll start --window ID --auto` needs approval for control of another app. |
 | Join overlapping sections | Ran | `stitch A B --step 220 --out long.png` joined two 600 × 500 crops into 600 × 720. |
 | Per-frame scrolling success colors | Gap | The file run reports dimensions. It does not demonstrate live indicators. |
-| Interactive scroll troubleshooting | Gap | The file run reports dimensions. It does not demonstrate live indicators. |
+| Interactive scroll troubleshooting | Ran | Four generated frames failed at pairs 1–2 and 2–3. `scroll retry --skip 2 --out repaired.png` produced a pixel-exact 256 × 400 page from the kept frames and cleared them. |
 
 ## After a capture and history
 

@@ -345,6 +345,17 @@ static void RegisterScrolling(void) {
     });
     return @{@"active": @YES};
   });
+  ShatterRegister(@"scroll.expire", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    NSNumber *session = input[@"session"];
+    int64_t delay = [input[@"delay_ms"] longLongValue];
+    if (![session isKindOfClass:NSNumber.class] || delay < 1 || delay > 86400001) {
+      return ShatterFail(error, @"usage", @"Give a scroll session and a delay of up to one day.");
+    }
+    dispatch_after(dispatch_walltime(NULL, delay * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      ShatterEmit(@"scroll.expire", @{@"session": session});
+    });
+    return @{};
+  });
   ShatterRegister(@"scroll.stop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @synchronized (gate) {
       if ([activeSession isEqual:input[@"session"]]) {

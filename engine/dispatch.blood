@@ -24,6 +24,9 @@ pub fn answer(input: str) -> str needs { World } {
 
 pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str needs { World } {
     if shatter.text(input,"ask") == "video.gif" && edited_gif(input,client) is .Some(reply) { return reply }
+    if scroll_private(std.json.Value.parse(input) ?? .Null) {
+        return shatter.refuse("refused", "Scroll frames are private. Use scroll retry to save the joined picture.")
+    }
     let request = visible_request(input, client) catch { HeldBack { reply } => return reply }
     let name = shatter.text(request, "ask")
     match name {
@@ -33,7 +36,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "text.view" => words_view(request),
         "text.copy" | "text.correct" => words_action(request),
         "text.link" => words_link(request),
-        "scroll.start" | "scroll.status" | "scroll.stop" => scroll(request),
+        "scroll.start" | "scroll.status" | "scroll.stop" | "scroll.retry" | "scroll.discard" => scroll(request),
         "stitch" => stitch(request),
         "look" => look(request),
         "wait" => wait_picture_client(request, disconnected),
@@ -123,10 +126,12 @@ pub fn event(json: str) needs { World } {
         "record.control" => { let _ = record(json) }
         "record.ended" => recorded(json),
         "scroll.tick" => { let _ = scroll(json) }
+        "scroll.expire" => { let _ = scroll(shatter.put_text(json, "ask", "scroll.expire")) }
         "capture.tick" => timed_tick(json),
         "system.reopen" => { let _ = window_request("{\"ask\":\"window.show\",\"page\":\"\",\"front\":true}") }
         "system.files" | "system.link" => system_event(json),
         "desk.ready" => {
+            let _ = scroll(r#"{"ask":"scroll.recover"}"#)
             apply_desktop_filter()
             if !dev() && (setting_value("highlight_on_login").as_bool() ?? false) {
                 let _ = shatter.native.call("display.tool", r#"{"ask":"highlight","action":"start","front":true,"seconds":86400}"#)

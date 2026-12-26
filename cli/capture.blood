@@ -8,12 +8,12 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
     match op {
         "image.info" | "image.convert" | "image.thumb" => {
             if args.len() <= i { return usage("Give a picture path after $op.") }
-            input = shatter.put(input, "path", shatter.quote(picture_source(args[i])))
+            input = shatter.put_text(input, "path", picture_source(args[i]))
             i += 1
         }
         "clipboard.write" => {
             if i < args.len() && !args[i].starts_with("--") {
-                input = shatter.put(input, "path", shatter.quote(picture_source(args[i])))
+                input = shatter.put_text(input, "path", picture_source(args[i]))
                 i += 1
             }
         }
@@ -27,16 +27,16 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let value = args[i]
         match option {
             "--out" if op == "image.thumb" || op == "image.convert" || op == "clipboard.read" => {
-                input = shatter.put(input, "out", shatter.quote(absolute(value)))
+                input = shatter.put_text(input, "out", absolute(value))
             }
             "--pasteboard" if args[0] == "clipboard" => {
                 if value.is_empty() { return usage("Give a private pasteboard name.") }
-                input = shatter.put(input, "pasteboard", shatter.quote(value))
+                input = shatter.put_text(input, "pasteboard", value)
             }
             "--text" if op == "clipboard.write" && shatter.text(input, "path").is_empty() => {
-                input = shatter.put(input, "text", shatter.quote(value))
+                input = shatter.put_text(input, "text", value)
             }
-            "--format" if op == "image.convert" => { input = shatter.put(input, "format", shatter.quote(value)) }
+            "--format" if op == "image.convert" => { input = shatter.put_text(input, "format", value) }
             "--max" | "--size" if op == "image.thumb" => {
                 let size = std.num.parse_u64(value) ?? 0
                 if size == 0 || size > 32768 { return usage("Give a maximum side of 1 to 32768 pixels.") }
@@ -70,7 +70,7 @@ pub fn screen_command(args: Vec<str>) -> str needs { World } {
 pub fn capture_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let kind = args.get(1) ?? ""
     if (kind == "status" || kind == "stop") && args.len() == 2 {
-        return ask("{\"ask\":\"capture.$kind\",\"dry\":$dry}")
+        return ask(action_request(args, dry))
     }
     let request = capture_input(args, dry)
     if !shatter.text(request, "error").is_empty() { return request }
@@ -115,8 +115,8 @@ priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
         let value = args[i]
         i += 1
         match key {
-            "out" | "from" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
-            "pasteboard" | "title" | "app" | "around" => { request = shatter.put(request, key, shatter.quote(value)) }
+            "out" | "from" => { request = shatter.put_text(request, key, absolute(value)) }
+            "pasteboard" | "title" | "app" | "around" => { request = shatter.put_text(request, key, value) }
             "limit" => { request = shatter.put(request, key, "${std.num.parse_u64(value) ?? 0}") }
             "delay" | "every" => { request = shatter.put(request, key, std.json.encode(std.num.parse_f64(value) ?? -1.0)) }
             "display" if value == "all" => { request = shatter.put(request, "all", "true") }
@@ -130,12 +130,7 @@ priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     if kind == "region" || !coordinates.is_empty() {
         if coordinates.len() != 4 { return usage("Give capture region X Y WIDTH HEIGHT in global points.") }
-        let keys: Vec<str> = ["x", "y", "w", "h"]
-        for j in 0..4 {
-            let n: Option<i64> = try std.num.parse_i64(coordinates[j])
-            let .Some(v) = n else { return usage("Use whole numbers for the region.") }
-            request = shatter.put(request, keys[j], "$v")
-        }
+        request = area_arguments(request, coordinates, 0, true) ?? { return usage("Use whole numbers for the region.") }
     }
     request
 }

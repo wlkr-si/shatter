@@ -21,6 +21,12 @@ priv fn area_arguments(base: str, args: Vec<str>, start: u64, whole: bool) -> Op
     .Some(result)
 }
 
+pub fn absolute(path: str) -> str needs { std.sys.Env } {
+    if path.is_empty() || path.starts_with("/") { return path.clone() }
+    if path.starts_with("~/") { return "${std.sys.Env.var("HOME") ?? ""}/${path[2..path.len()]}" }
+    std.path.join(std.sys.Env.var("PWD") ?? "", path)
+}
+
 priv fn capture_reference(value: str) -> bool { value == "latest" || shatter.capture_id(value) }
 
 priv fn picture_source(value: str) -> str needs { std.sys.Env } {

@@ -1,7 +1,5 @@
 #import "image.h"
-#import <AVFoundation/AVFoundation.h>
-
-extern AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error);
+#import "video.h"
 
 static NSDictionary *MovieAnimation(NSDictionary *input, NSString *format, ShatterError error) {
   NSMutableDictionary *output = [input mutableCopy];
@@ -17,10 +15,7 @@ static NSDictionary *MovieAnimation(NSDictionary *input, NSString *format, Shatt
     return ShatterFail(error, @"usage", @"Use a width up to 4096 and 1 to 50 fps.");
   AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
-  AVAssetTrack *video = nil;
-  for (AVAssetTrack *track in movie.tracks) {
-    if ([track.mediaType isEqual:AVMediaTypeVideo]) { video = track; break; }
-  }
+  AVAssetTrack *video = ShatterTracks(movie, AVMediaTypeVideo).firstObject;
   CGSize size = CGSizeApplyAffineTransform(video.naturalSize, video.preferredTransform);
   double duration = CMTimeGetSeconds(movie.duration);
   if (!isfinite(duration) || duration <= 0 || duration > 120 || duration * fps.doubleValue > 1800 ||
@@ -34,27 +29,18 @@ static NSDictionary *MovieAnimation(NSDictionary *input, NSString *format, Shatt
   int ms = MAX((int)count, (int)lround(duration * 1000));
   NSMutableArray *times = [NSMutableArray arrayWithCapacity:count + 1];
   for (NSUInteger i = 0; i <= count; i++) [times addObject:@(i * ms / count)];
-  AVAssetImageGenerator *frames = [[AVAssetImageGenerator alloc] initWithAsset:movie];
-  frames.appliesPreferredTrackTransform = YES;
-  frames.requestedTimeToleranceBefore = CMTimeMake(1, 1000);
-  frames.requestedTimeToleranceAfter = CMTimeMake(1, 1000);
+  AVAssetImageGenerator *frames = ShatterFrames(movie, CMTimeMake(1, 1000));
   return ShatterWriteAnimation(output, options, w, (size_t)h, times, 0,
       ^CGImageRef(NSUInteger i, NSUInteger samples, size_t width, size_t height, ShatterError failure) {
         frames.maximumSize = CGSizeMake(width, height);
         CMTime at = CMTimeMultiplyByRatio(movie.duration, (int)(i * count / samples), (int)count);
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        __block id result = nil;
-        [frames generateCGImageAsynchronouslyForTime:at completionHandler:^(CGImageRef image, CMTime actual, NSError *cause) {
-          if (image) result = (__bridge id)image;
-          dispatch_semaphore_signal(done);
-        }];
-        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC))) {
-          [frames cancelAllCGImageGeneration];
-          ShatterFail(failure, @"timeout", @"Could not read a video frame in time.");
-          return NULL;
+        NSError *cause = nil;
+        CGImageRef frame = ShatterCopyFrame(frames, at, &cause);
+        if (!frame) {
+          if ([cause.domain isEqual:@"timeout"]) ShatterFail(failure, @"timeout", @"Could not read a video frame in time.");
+          else ShatterFail(failure, @"failed", @"Could not read a video frame.");
         }
-        if (!result) ShatterFail(failure, @"failed", @"Could not read a video frame.");
-        return (__bridge_retained CGImageRef)result;
+        return frame;
       }, error);
 }
 

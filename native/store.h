@@ -10,4 +10,3 @@ NSString *ShatterOrigin(NSURL *url);
 NSXMLDocument *ShatterXML(NSString *text);
 BOOL ShatterCredentialValue(NSString *value);
 BOOL ShatterTransferCancelled(NSString *identifier);
-BOOL ShatterFilmClientGone(NSDictionary *input);

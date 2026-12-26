@@ -26,6 +26,7 @@ static void Open(void) {
     ShatterOpenText();
     ShatterOpenPin();
     ShatterOpenRecord();
+    ShatterOpenVideo();
     ShatterOpenCut();
     ShatterOpenFilm();
     ShatterOpenStitch();

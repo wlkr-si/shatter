@@ -1,4 +1,5 @@
 #import "convert.h"
+#import "image.h"
 #import <objc/runtime.h>
 #import <sys/clonefile.h>
 #import <libkern/OSByteOrder.h>
@@ -9,8 +10,6 @@
 #include <sys/wait.h>
 #include <signal.h>
 #include <unistd.h>
-
-extern BOOL ShatterFilmClientGone(NSDictionary *input);
 
 static BOOL CompleteMovie(int fd, uint64_t size) {
   uint64_t at = 0;
@@ -156,10 +155,10 @@ AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error) {
   return found ? movie : ShatterFail(error, @"refused", @"Choose a readable video.");
 }
 
-static NSUInteger AudioCount(AVAsset *asset) {
-  NSUInteger count = 0;
-  for (AVAssetTrack *track in asset.tracks) if ([track.mediaType isEqual:AVMediaTypeAudio]) count++;
-  return count;
+NSArray<AVAssetTrack *> *ShatterTracks(AVAsset *movie, AVMediaType type) {
+  NSMutableArray *tracks = [NSMutableArray array];
+  for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:type]) [tracks addObject:track];
+  return tracks;
 }
 
 static NSDictionary *SampleFlags(CMSampleBufferRef sample) {
@@ -209,15 +208,20 @@ static BOOL IndependentPacket(CMSampleBufferRef sample) {
 
 static double VideoClock(void) { return NSProcessInfo.processInfo.systemUptime; }
 
+static AVAssetReaderTrackOutput *PacketOutput(AVAssetReader *reader, AVAssetTrack *track) {
+  AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+  output.alwaysCopiesSampleData = NO;
+  if (![reader canAddOutput:output]) return nil;
+  [reader addOutput:output];
+  return output;
+}
+
 static NSArray<NSValue *> *SyncTimes(AVURLAsset *movie, NSDictionary *input, ShatterError error) {
-  AVAssetTrack *track = nil;
-  for (AVAssetTrack *item in movie.tracks) if ([item.mediaType isEqual:AVMediaTypeVideo]) { track = item; break; }
+  AVAssetTrack *track = ShatterTracks(movie, AVMediaTypeVideo).firstObject;
   NSError *cause = nil;
   AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
-  AVAssetReaderTrackOutput *packets = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
-  packets.alwaysCopiesSampleData = NO;
-  if (![reader canAddOutput:packets]) return ShatterFail(error, @"refused", @"Cannot read this video’s packets.");
-  [reader addOutput:packets];
+  AVAssetReaderTrackOutput *packets = PacketOutput(reader, track);
+  if (!packets) return ShatterFail(error, @"refused", @"Cannot read this video’s packets.");
   if (![reader startReading]) { *error = reader.error; return nil; }
   NSMutableArray *times = [NSMutableArray array];
   double until = VideoClock() + 30;
@@ -286,14 +290,6 @@ static NSDictionary *WriteMovie(AVAssetExportSession *session, NSDictionary *inp
     return input[@"paths"] ? ShatterFail(error, @"refused", @"Apple could not keep these samples together. Check disk space or omit --lossless.") :
         ShatterFail(error, @"failed", @"Apple could not export this video. Check the tracks and free disk space.");
   return @{};
-}
-
-static AVAssetReaderTrackOutput *PacketOutput(AVAssetReader *reader, AVAssetTrack *track) {
-  AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
-  output.alwaysCopiesSampleData = NO;
-  if (![reader canAddOutput:output]) return nil;
-  [reader addOutput:output];
-  return output;
 }
 
 static CMTime CutEnd(AVAsset *movie, AVAssetTrack *track, CMTime start, CMTime limit,
@@ -567,13 +563,12 @@ static NSDictionary *JoinPackets(NSDictionary *input, double until, ShatterError
     NSNumber *size = nil;
     if (![movie.URL getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || (bytes += size.unsignedLongLongValue) > ShatterMovieByteLimit)
       return ShatterFail(error, @"refused", @"Choose clips totaling at most 32 GiB.");
-    NSMutableArray<AVAssetTrack *> *tracks = [NSMutableArray array];
-    for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:AVMediaTypeVideo]) [tracks addObject:track];
+    NSArray<AVAssetTrack *> *tracks = ShatterTracks(movie, AVMediaTypeVideo);
     if (tracks.count != 1) return ShatterFail(error, @"refused", @"A lossless join needs one video track per clip.");
     if (CMTimeCompare(tracks.firstObject.timeRange.start, kCMTimeZero) != 0 ||
         CMTimeCompare(CMTimeRangeGetEnd(tracks.firstObject.timeRange), movie.duration) != 0)
       return ShatterFail(error, @"refused", @"The picture must cover each whole clip to keep its original samples. Trim any audio-only tail first.");
-    for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:AVMediaTypeAudio]) [tracks addObject:track];
+    tracks = [tracks arrayByAddingObjectsFromArray:ShatterTracks(movie, AVMediaTypeAudio)];
     if (!CopyContainer(tracks,type,error)) return nil;
     if (first && first.count != tracks.count)
       return ShatterFail(error, @"refused", @"A lossless join needs the same number of audio tracks in each clip.");
@@ -620,7 +615,7 @@ static NSDictionary *JoinPackets(NSDictionary *input, double until, ShatterError
   if (!dry) {
     AVURLAsset *result = ShatterReadMovie(@{@"path":input[@"out"]}, error);
     if (!result) return nil;
-    if (AudioCount(result) != first.count - 1 || fabs(CMTimeGetSeconds(CMTimeSubtract(result.duration,at))) > .002)
+    if (ShatterTracks(result, AVMediaTypeAudio).count != first.count - 1 || fabs(CMTimeGetSeconds(CMTimeSubtract(result.duration,at))) > .002)
       return ShatterFail(error, @"refused", @"This join would change the duration or lose an audio track.");
     at = result.duration;
   }
@@ -639,11 +634,8 @@ static NSDictionary *CutRange(AVURLAsset *movie, NSArray *times, NSDictionary *i
     if (CMTimeGetSeconds(stamp) <= from && (!CMTIME_IS_VALID(start) || CMTimeCompare(stamp, start) > 0)) start = stamp;
   }
   if (!CMTIME_IS_VALID(start)) return ShatterFail(error, @"refused", @"Choose a start at or after the first keyframe.");
-  NSMutableArray<AVAssetTrack *> *video = [NSMutableArray array], *audio = [NSMutableArray array];
-  for (AVAssetTrack *track in movie.tracks) {
-    if ([track.mediaType isEqual:AVMediaTypeVideo]) [video addObject:track];
-    if ([track.mediaType isEqual:AVMediaTypeAudio]) [audio addObject:track];
-  }
+  NSArray<AVAssetTrack *> *video = ShatterTracks(movie, AVMediaTypeVideo);
+  NSArray<AVAssetTrack *> *audio = ShatterTracks(movie, AVMediaTypeAudio);
   if (video.count != 1) return ShatterFail(error, @"refused", @"A lossless cut needs exactly one video track.");
   NSArray *tracks = [video arrayByAddingObjectsFromArray:audio];
   for (AVAssetTrack *track in tracks) {
@@ -672,7 +664,7 @@ static NSDictionary *CutRange(AVURLAsset *movie, NSArray *times, NSDictionary *i
     if (!CopyCut(movie, tracks, type, start, end, input, until, error)) return nil;
     AVURLAsset *output = ShatterReadMovie(@{@"path":input[@"out"]}, error);
     if (!output) return nil;
-    if (AudioCount(output) != audio.count)
+    if (ShatterTracks(output, AVMediaTypeAudio).count != audio.count)
       return ShatterFail(error, @"refused", @"The cut would lose an audio track. Try a different container.");
     end = CMTimeAdd(start, output.duration);
   }
@@ -714,7 +706,7 @@ static NSDictionary *Cut(NSDictionary *input, BOOL list, ShatterError error) {
   }
   if (spans.count == 1) return result;
   if ([input[@"dry"] boolValue]) return @{@"dry":@YES,@"changed":@NO,@"lossless":@YES,
-      @"clips":@(paths.count),@"duration":@(duration),@"audio_tracks":@(AudioCount(movie))};
+      @"clips":@(paths.count),@"duration":@(duration),@"audio_tracks":@(ShatterTracks(movie, AVMediaTypeAudio).count)};
   NSMutableDictionary *join = input.mutableCopy;
   join[@"paths"] = paths;
   return JoinPackets(join,until,error);
@@ -727,7 +719,7 @@ static NSDictionary *AppleExport(NSDictionary *input, NSMutableDictionary *job, 
   NSString *preset = @{@"copy":AVAssetExportPresetPassthrough, @"hevc":AVAssetExportPresetHEVCHighestQuality,
                        @"audio":AVAssetExportPresetAppleM4A, @"h264":AVAssetExportPresetHighestQuality}[codec];
   AVFileType type = @{@"mov":AVFileTypeQuickTimeMovie, @"mp4":AVFileTypeMPEG4, @"ipod":AVFileTypeAppleM4A}[input[@"mux"]];
-  if ([codec isEqual:@"audio"] && !AudioCount(movie)) return ShatterFail(error, @"refused", @"Choose a video with audio.");
+  if ([codec isEqual:@"audio"] && !ShatterTracks(movie, AVMediaTypeAudio).count) return ShatterFail(error, @"refused", @"Choose a video with audio.");
   AVAssetExportSession *session = [AVAssetExportSession exportSessionWithAsset:movie presetName:preset];
   if (![session.supportedFileTypes containsObject:type]) return ShatterFail(error, @"refused", @"Apple cannot export this combination of tracks.");
   session.outputURL = [NSURL fileURLWithPath:input[@"out"]];

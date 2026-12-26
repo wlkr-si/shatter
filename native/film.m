@@ -333,16 +333,10 @@ static CIColor *Color(NSString *hex) {
 }
 @end
 
-static NSArray *Tracks(AVAsset *movie, AVMediaType type) {
-  NSMutableArray *tracks = [NSMutableArray array];
-  for (AVAssetTrack *track in movie.tracks) if ([track.mediaType isEqual:type]) [tracks addObject:track];
-  return tracks;
-}
-
 static AVAssetReaderAudioMixOutput *Audio(AVAsset *movie, NSArray *spans, float volume, AVAssetReader *__strong *reader, ShatterError error) {
   AVMutableComposition *composition = [AVMutableComposition composition];
   NSMutableArray *inputs = [NSMutableArray array];
-  for (AVAssetTrack *track in Tracks(movie,AVMediaTypeAudio)) {
+  for (AVAssetTrack *track in ShatterTracks(movie,AVMediaTypeAudio)) {
     AVMutableCompositionTrack *dest = [composition addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
     for (NSDictionary *span in spans) {
       CMTimeRange range = CMTimeRangeFromTimeToTime(Stamp([span[@"from"] doubleValue]),Stamp([span[@"to"] doubleValue]));
@@ -553,7 +547,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   AVAssetReaderAudioMixOutput *sound = nil;
   AVAssetWriterInput *audio = nil;
   float volume = [plan[@"volume"] floatValue];
-  if (volume > 0 && Tracks(movie,AVMediaTypeAudio).count) {
+  if (volume > 0 && ShatterTracks(movie,AVMediaTypeAudio).count) {
     sound = Audio(movie,spans,volume,&audioReader,error);
     if (*error) return nil;
     if (sound) {
@@ -700,13 +694,13 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     return ShatterFail(error, @"refused", @"The ProRes export exceeds 32 GiB. Shorten the clip or reduce its width.");
   AVAsset *render = [AVURLAsset URLAssetWithURL:out options:@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES}];
   return @{@"w":@(size.width),@"h":@(size.height),@"bytes":bytes,@"duration":@(CMTimeGetSeconds(render.duration)),
-           @"audio_tracks":@(Tracks(render,AVMediaTypeAudio).count),@"frames":@(count)};
+           @"audio_tracks":@(ShatterTracks(render,AVMediaTypeAudio).count),@"frames":@(count)};
 }
 
 NSDictionary *ShatterConvertFilm(NSDictionary *plan, ShatterFilmProgress stopped, ShatterError error) {
   AVURLAsset *movie = ShatterReadMovie(plan,error);
   if (!movie) return nil;
-  return Compose(movie,Tracks(movie,AVMediaTypeVideo).firstObject,plan,stopped,error);
+  return Compose(movie,ShatterTracks(movie,AVMediaTypeVideo).firstObject,plan,stopped,error);
 }
 
 void ShatterOpenFilm(void) {
@@ -718,7 +712,7 @@ void ShatterOpenFilm(void) {
     ShatterRegister(op, ^NSDictionary *(NSDictionary *input, ShatterError error) {
       AVURLAsset *movie = ShatterReadMovie(input,error);
       if (!movie) return nil;
-      AVAssetTrack *video = Tracks(movie,AVMediaTypeVideo).firstObject;
+      AVAssetTrack *video = ShatterTracks(movie,AVMediaTypeVideo).firstObject;
       if (!video) return ShatterFail(error, @"refused", @"Choose a readable video.");
       if ([op isEqual:@"film.poster"]) return Poster(movie,video,input,error);
       if ([op isEqual:@"film.prores-budget"]) {

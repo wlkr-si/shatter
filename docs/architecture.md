@@ -117,7 +117,8 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |
 | `text.m` | `text.read` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
-| `record.m` | `record.inputs` `record.setup` `record.start` `record.move` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
+| `record.m` | `record.inputs` `record.setup` `record.start` `record.move` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace`, events `record.control` `record.ended` |
+| `video.m` | `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join` |
 | `animation.m` | `video.webp` `video.apng` |
 | `cut.m` | `video.keyframes` `video.cut` `cut.join` `cut.tags` `cut.convert` `cut.status` `cut.cancel` |
 | `film.m` | `film.still` `film.render` `film.poster` |

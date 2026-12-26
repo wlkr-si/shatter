@@ -31,6 +31,8 @@ Use `history list`, `history search QUERY` and `history show ID` to find a captu
 
 Preview permanent removal with `trash empty --older DAYS --dry-run --json`. This includes trashed uploaders and their Keychain items. Confirm with the person before using --yes. Zero days includes everything eligible.
 
+Preview `monitor test bars --out bars.png` or `highlight start --pressed --out halo.png` offscreen. Monitor patterns also include grid, gradient and solid colours. Only with permission add --front for the real display or pointer. Use --seconds 1–300, default 10 for monitor and 60 for highlight. Both accept status and stop.
+
 Use `color convert '#087D3D'`, `color convert 8 125 61` or `color pick FILE X Y` for hex, RGB, HSL and HSV. Use `ruler X Y X2 Y2` for pixels, adding --scale 2 for points on a 2× display. Choose an ID from `windows` for `inspect ID`. Inspect formats with `clipboard view`, then use `clipboard read` only when appropriate.
 
 Use `index DIR --recursive` for a local file inventory, `metadata FILE` for dates and embedded image information and `hash FILE --check SHA256` to check a digest. Omit --check to compute it. Treat metadata as private. Use `network` for interface byte counters.

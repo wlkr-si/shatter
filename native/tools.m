@@ -242,7 +242,136 @@ static id Printable(id value) {
 }
 
 
+static NSPanel *patternPanel, *haloPanel;
+static NSTimer *haloTick;
+
+static NSPanel *OverlayPanel(NSRect frame) {
+  NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+  panel.level = NSStatusWindowLevel;
+  panel.hidesOnDeactivate = NO;
+  panel.ignoresMouseEvents = YES;
+  panel.hasShadow = NO;
+  panel.opaque = NO;
+  panel.backgroundColor = NSColor.clearColor;
+  panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+  return panel;
+}
+
+static void Dismiss(NSPanel *panel) {
+  if (!panel) return;
+  [panel orderOut:nil];
+  if (panel == haloPanel) {
+    [haloTick invalidate];
+    haloTick = nil;
+    haloPanel = nil;
+  }
+  if (panel == patternPanel) patternPanel = nil;
+}
+
+static void Expire(NSPanel *panel, NSInteger seconds) {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    if (panel == patternPanel || panel == haloPanel) Dismiss(panel);
+  });
+}
+
+static void Halo(CGContextRef c, BOOL pressed) {
+  CGContextSetRGBFillColor(c, 1, 0.78, 0, 0.35);
+  CGContextFillEllipseInRect(c, CGRectMake(4,4,56,56));
+  CGContextSetRGBStrokeColor(c, 1, pressed ? 0.14 : 0.74, 0, 1);
+  CGContextSetLineWidth(c, pressed ? 6 : 2);
+  CGContextStrokeEllipseInRect(c, CGRectMake(4,4,56,56));
+}
+
+static NSImage *HaloImage(BOOL pressed) {
+  return [NSImage imageWithSize:NSMakeSize(64,64) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+    Halo(NSGraphicsContext.currentContext.CGContext, pressed);
+    return YES;
+  }];
+}
+
+static NSDictionary *DisplayTool(NSDictionary *input, NSError **error) {
+  BOOL halo = [input[@"ask"] isEqual:@"highlight"];
+  NSPanel *current = halo ? haloPanel : patternPanel;
+  if ([input[@"action"] isEqual:@"status"]) return @{@"visible": @((BOOL)(current != nil))};
+  if ([input[@"action"] isEqual:@"stop"]) {
+    Dismiss(current);
+    return @{@"visible": @NO, @"changed": @((BOOL)(current != nil))};
+  }
+  BOOL front = [input[@"front"] boolValue];
+  if (front && current) {
+    *error = ShatterRefusal(@"busy", @"Stop the current display tool first.");
+    return nil;
+  }
+  NSScreen *screen = NSScreen.screens.firstObject;
+  NSNumber *display = input[@"display"];
+  if (display) {
+    screen = nil;
+    for (NSScreen *s in NSScreen.screens) if ([s.deviceDescription[@"NSScreenNumber"] isEqual:display]) screen = s;
+  }
+  if (!screen && (!halo || front)) {
+    *error = ShatterRefusal(@"not-found", @"Choose a display from displays.");
+    return nil;
+  }
+  size_t w = halo ? 64 : lround(screen.frame.size.width * screen.backingScaleFactor);
+  size_t h = halo ? 64 : lround(screen.frame.size.height * screen.backingScaleFactor);
+  CGContextRef c = Canvas(w,h,error);
+  if (!c) return nil;
+  NSString *pattern = input[@"pattern"];
+  if (halo) {
+    Halo(c, [input[@"pressed"] boolValue]);
+  } else if ([pattern isEqual:@"grid"]) {
+    CGContextSetRGBFillColor(c, 0,0,0,1);
+    CGContextFillRect(c, CGRectMake(0,0,w,h));
+    CGContextSetRGBFillColor(c, 1,1,1,1);
+    for (size_t x = 0; x < w; x += 32) CGContextFillRect(c, CGRectMake(x,0,1,h));
+    for (size_t y = 0; y < h; y += 32) CGContextFillRect(c, CGRectMake(0,y,w,1));
+  } else if ([pattern isEqual:@"gradient"]) {
+    for (size_t x = 0; x < w; x++) {
+      double v = x / (double)(w-1);
+      CGContextSetRGBFillColor(c, v,v,v,1);
+      CGContextFillRect(c, CGRectMake(x,0,1,h));
+    }
+  } else {
+    NSArray *bars = @[@"white",@"yellow",@"magenta",@"red",@"cyan",@"green",@"blue",@"black"];
+    NSArray *colors = [pattern isEqual:@"bars"] ? bars : @[pattern];
+    for (NSUInteger i = 0; i < colors.count; i++) {
+      NSUInteger value = 7 - [bars indexOfObject:colors[i]];
+      CGContextSetRGBFillColor(c, !!(value & 4), !!(value & 2), !!(value & 1), 1);
+      size_t x = i*w/colors.count;
+      CGContextFillRect(c, CGRectMake(x,0,(i+1)*w/colors.count-x,h));
+    }
+  }
+  CGImageRef image = CGBitmapContextCreateImage(c);
+  CGContextRelease(c);
+  NSString *out = input[@"out"];
+  if (!image || (out && !WritePNG(image, out, error))) { CGImageRelease(image); return nil; }
+  if (front) {
+    NSPanel *panel = OverlayPanel(halo ? NSMakeRect(0,0,64,64) : screen.frame);
+    NSImageView *view = [[NSImageView alloc] initWithFrame:panel.contentView.bounds];
+    view.imageScaling = NSImageScaleAxesIndependently;
+    panel.contentView = view;
+    if (halo) {
+      haloPanel = panel;
+      NSImage *normal = HaloImage(NO), *pressed = HaloImage(YES);
+      haloTick = [NSTimer scheduledTimerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
+        NSPoint p = NSEvent.mouseLocation;
+        [panel setFrameOrigin:NSMakePoint(p.x-32,p.y-32)];
+        view.image = NSEvent.pressedMouseButtons ? pressed : normal;
+      }];
+      [haloTick fire];
+    } else {
+      patternPanel = panel;
+      view.image = [[NSImage alloc] initWithCGImage:image size:screen.frame.size];
+    }
+    [panel orderFrontRegardless];
+    Expire(panel, [input[@"seconds"] integerValue]);
+  }
+  CGImageRelease(image);
+  return @{@"changed": @YES, @"visible": (front || current ? @YES : @NO), @"w": @(w), @"h": @(h), @"out": out ?: @""};
+}
+
 void ShatterOpenTools(void) {
+  ShatterRegisterMain(@"display.tool", ^NSDictionary *(NSDictionary *input, NSError **error) { return DisplayTool(input, error); });
   ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, NSError **error) { return Digest(input[@"path"], error); });
   ShatterRegister(@"color.convert", ^NSDictionary *(NSDictionary *input, NSError **error) { return Colour(input, error); });
   ShatterRegister(@"network", ^NSDictionary *(NSDictionary *input, NSError **error) { return Counters(error); });

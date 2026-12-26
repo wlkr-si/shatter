@@ -5,6 +5,11 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
     let i = start
     while i < args.len() {
         let key = args[i]
+        if (key == "--front" || key == "--pressed") && allowed.contains(key) {
+            request = shatter.put(request, key[2..key.len()], "true")
+            i += 1
+            continue
+        }
         if !allowed.contains(key) || i + 1 >= args.len() { return usage("Check the option $key in describe.") }
         let field = key[2..key.len()]
         let value = args[i + 1]
@@ -27,6 +32,21 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args[0]
     let req = "{\"ask\":\"image.$verb\",\"dry\":$dry}"
     match verb {
+        "monitor" | "highlight" if args.len() >= 2 => {
+            let action = args[1]
+            let input = "{\"ask\":\"$verb\",\"action\":${shatter.quote(action)},\"dry\":$dry}"
+            if (action == "stop" || action == "status") && args.len() == 2 { return ask(input) }
+            if verb == "highlight" && action == "start" {
+                return tool_flags(args, 2, input, ["--out","--front","--seconds","--pressed"])
+            }
+            if verb == "monitor" && action == "test" {
+                let named = args.len() > 2 && !args[2].starts_with("--")
+                let name = if named { args[2].clone() } else { "bars" }
+                input = shatter.put(input, "pattern", shatter.quote(name))
+                return tool_flags(args, if named { 3 } else { 2 }, input, ["--out","--front","--seconds","--display"])
+            }
+            usage("Use monitor test, highlight start, status or stop.")
+        }
         "network" if args.len() == 1 => ask(r#"{"ask":"network"}"#),
         "clipboard" => tool_flags(args, 2, r#"{"ask":"clipboard.view"}"#, ["--pasteboard"]),
         "inspect" if args.len() == 2 => ask("{\"ask\":\"window.inspect\",\"id\":${std.num.parse_u64(args[1]) ?? 0}}"),

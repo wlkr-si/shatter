@@ -1,0 +1,428 @@
+use super::*;
+use rune::{TextStyle, text_input};
+
+pub(super) struct Finish {
+    pub catalog: Vec<Value>,
+    pub presets: Vec<Value>,
+    page: &'static str,
+    group: String,
+    query: TextEdit,
+    name: TextEdit,
+    selected: Option<usize>,
+    field: Option<(String, TextEdit)>,
+    picture: Option<TextEdit>,
+}
+impl Default for Finish {
+    fn default() -> Self {
+        Self {
+            catalog: vec![],
+            presets: vec![],
+            page: "Backdrop",
+            group: String::new(),
+            query: TextEdit::new(""),
+            name: TextEdit::new(""),
+            selected: None,
+            field: None,
+            picture: None,
+        }
+    }
+}
+fn background(e: &Editor) -> Value {
+    if e.doc["backdrop"].is_object() {
+        e.doc["backdrop"].clone()
+    } else {
+        json!({"kind":"solid","color":"#E6E8EB","pad":64,"radius":12,"shadow":0.4})
+    }
+}
+fn set_background(s: &mut Window, back: Value) {
+    let mut doc = s.editor.doc.clone();
+    if back.is_null() {
+        if let Some(map) = doc.as_object_mut() {
+            map.remove("backdrop");
+        }
+    } else {
+        doc["backdrop"] = back
+    }
+    s.edit(json!({"ask":"edit.apply","edit":doc}))
+}
+fn set_effects(s: &mut Window, effects: Vec<Value>) {
+    let mut doc = s.editor.doc.clone();
+    doc["effects"] = json!(effects);
+    s.editor.finish.field = None;
+    s.edit(json!({"ask":"edit.apply","edit":doc}))
+}
+fn add_picture(s: &mut Window, path: &str) {
+    let mut doc = s.editor.doc.clone();
+    let bg = background(&s.editor);
+    let mut effects = rows(&doc, "effects");
+    effects.push(json!({"kind":"rounded-corners","radius":bg["radius"].as_f64().unwrap_or(12.)}));
+    effects.push(json!({"kind":"canvas","pad":bg["pad"].as_u64().unwrap_or(64),"color":"#00000000"}));
+    let opacity = bg["shadow"].as_f64().unwrap_or(0.4);
+    if opacity > 0. {
+        effects.push(json!({"kind":"shadow","color":format!("#000000{:02X}",(opacity*255.) as u8),"x":0,"y":6}));
+    }
+    effects.push(json!({"kind":"background-image","path":path,"opacity":1}));
+    doc["effects"] = json!(effects);
+    doc.as_object_mut().unwrap().remove("backdrop");
+    s.editor.finish.picture = None;
+    s.editor.finish.page = "Effects";
+    s.edit(json!({"ask":"edit.apply","edit":doc}))
+}
+fn backdrop(e: &Editor, k: Look) -> El {
+    let bg = background(e);
+    let mut swatches = row().gap(4.);
+    for (title, a, b) in [
+        ("Mist", "#E6E8EB", "#E6E8EB"),
+        ("Ink", "#202328", "#202328"),
+        ("Sand", "#EBCBA3", "#EBCBA3"),
+        ("Lagoon", "#BFF8CA", "#378EAE"),
+        ("Dusk", "#FAC5A6", "#7963BE"),
+        ("Slate", "#555F78", "#161827"),
+    ] {
+        let active = e.doc["backdrop"]["color"] == a || e.doc["backdrop"]["colors"][0] == a;
+        swatches = swatches.child(
+            control(k, &format!("backdrop-{}", title.to_lowercase()), title, move |s, _| {
+                let mut v = background(&s.editor);
+                let map = v.as_object_mut().unwrap();
+                map.remove("color");
+                map.remove("colors");
+                if a == b {
+                    v["kind"] = json!("solid");
+                    v["color"] = json!(a)
+                } else {
+                    v["kind"] = json!("gradient");
+                    v["colors"] = json!([a, b])
+                }
+                set_background(s, v)
+            })
+            .size(23., 23.)
+            .radius(6.)
+            .a11y_selected(active)
+            .help(title)
+            .border(if active { 2. } else { 1. }, if active { k.focus } else { k.line })
+            .gradient(rune::hex(a).unwrap(), rune::hex(b).unwrap()),
+        )
+    }
+    let mut panel = col().w_full().gap(7.).child(swatches);
+    for (key, name, fallback, step, max) in
+        [("pad", "Padding", 64., 8., 2048.), ("radius", "Corners", 12., 4., 512.), ("shadow", "Shadow", 0.4, 0.1, 1.)]
+    {
+        let value = bg[key].as_f64().unwrap_or(fallback);
+        let adjust = move |sign: f64| {
+            move |s: &mut Window, _: &mut Tx| {
+                let mut v = background(&s.editor);
+                let next = (value + step * sign).clamp(0., max);
+                v[key] = if key == "shadow" { json!((next * 100.).round() / 100.) } else { json!(next as u64) };
+                set_background(s, v)
+            }
+        };
+        let text = if key == "shadow" { format!("{:.0}%", value * 100.) } else { format!("{value:.0}") };
+        panel = panel.child(
+            row().center_y().w_full().justify_between().child(label(name, k.soft, 13., 400.)).child(
+                row()
+                    .center_y()
+                    .child(glyph(k, &format!("{key}-less"), &format!("Decrease {name}"), &MINUS, adjust(-1.)).w(24.))
+                    .child(label(&text, k.ink, 13., 500.))
+                    .child(glyph(k, &format!("{key}-more"), &format!("Increase {name}"), &PLUS, adjust(1.)).w(24.)),
+            ),
+        )
+    }
+    if let Some(path) = &e.finish.picture {
+        let input = text_input(path, TextStyle::new(13., 400.))
+            .single_line()
+            .w_full()
+            .key("backdrop-path")
+            .label("Picture path")
+            .placeholder("Picture path", k.soft)
+            .color(k.ink)
+            .on_edit_opt(|s: &mut Window| s.editor.finish.picture.as_mut())
+            .on_submit(|s: &mut Window, tx| {
+                let Some(path) = s.editor.finish.picture.as_ref().map(|x| x.text.clone()) else { return };
+                tx.blur();
+                add_picture(s, &path)
+            });
+        panel = panel.child(field_box(k, input)).child(button(k, "choose-picture", "Choose picture…", false, |_, tx| {
+            tx.open_file(rune::FileDialogOptions::new().filter("Picture", &["jpg", "png", "jpeg", "heic"]), |s: &mut Window, path, _| {
+                if let Ok(Some(path)) = path {
+                    add_picture(s, &path.to_string_lossy())
+                }
+            })
+        }))
+    }
+    let mut footer = row().gap(6.).child(button(k, "backdrop-picture", "Picture…", false, |s, tx| {
+        s.editor.finish.picture = Some(TextEdit::new(""));
+        tx.focus_when_shown("backdrop-path", false)
+    }));
+    if e.doc["backdrop"].is_object() {
+        footer = footer.child(button(k, "backdrop-none", "None", false, |s, _| set_background(s, Value::Null)))
+    }
+    panel.child(footer)
+}
+fn field_box(k: Look, input: El) -> El {
+    row().w_full().h(30.).px(8.).radius(6.).center_y().fill(k.mat).border(1., k.line).child(input)
+}
+fn save_field(s: &mut Window, i: usize, kind: &str, tx: &mut Tx) {
+    let Some((key, edit)) = &s.editor.finish.field else { return };
+    let value = match kind {
+        "integer" | "number" => match serde_json::from_str::<Value>(edit.text.trim()) {
+            Ok(n) if n.is_number() => n,
+            _ => return s.fail("Enter a number.".into()),
+        },
+        _ => json!(edit.text),
+    };
+    let mut effects = rows(&s.editor.doc, "effects");
+    let Some(effect) = effects.get_mut(i) else { return };
+    effect[key] = value;
+    tx.blur();
+    set_effects(s, effects)
+}
+fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
+    let mut body = col().gap(3.).w_full();
+    let Some(spec) = e.finish.catalog.iter().find(|x| x["kind"] == effect["kind"]).and_then(|x| x["settings"].as_object()) else { return body };
+    for (key, setting) in spec {
+        if key == "enabled" {
+            continue;
+        }
+        let kind = field(setting, "kind").to_owned();
+        let value = effect.get(key).unwrap_or(&setting["default"]);
+        let text = settings::display(value);
+        let name = key.clone();
+        let title = key.replace('_', " ");
+        let field_key = format!("effect-{i}-{key}");
+        if let Some((active, input)) = &e.finish.field
+            && active == key
+        {
+            body = body.child(label(&title, k.soft, 12., 400.)).child(field_box(
+                k,
+                text_input(input, TextStyle::new(13., 400.))
+                    .key("effect-value")
+                    .label(title)
+                    .w_full()
+                    .color(k.ink)
+                    .single_line()
+                    .on_edit_opt(|s: &mut Window| s.editor.finish.field.as_mut().map(|(_, f)| f))
+                    .on_submit(move |s: &mut Window, tx| save_field(s, i, &kind, tx)),
+            ));
+        } else {
+            let shown = if kind == "boolean" { if value == true { "On" } else { "Off" } } else { &text };
+            let shown = shown.to_owned();
+            body = body.child(
+                control(k, &field_key, &title, move |s, tx| {
+                    if kind == "boolean" {
+                        let mut effects = rows(&s.editor.doc, "effects");
+                        effects[i][&name] = json!(text != "true");
+                        set_effects(s, effects);
+                    } else {
+                        s.editor.finish.field = Some((name.clone(), TextEdit::new(text.clone())));
+                        tx.focus_when_shown("effect-value", true)
+                    }
+                })
+                .w_full()
+                .justify_between()
+                .gap(6.)
+                .child(label(&title, k.soft, 12., 400.))
+                .child(label(&shown, k.ink, 12., 500.).truncate().min_w(0.)),
+            )
+        }
+    }
+    body
+}
+fn effects(e: &Editor, k: Look) -> El {
+    let f = &e.finish;
+    let list = rows(&e.doc, "effects");
+    let mut body = col().w_full().gap(5.);
+    for (i, effect) in list.iter().enumerate() {
+        let title = kind(effect).replace('-', " ");
+        let on = f.selected == Some(i);
+        let mut item = row().w_full().center_y().child(
+            control(k, &format!("effect-{i}"), &title, move |s, _| {
+                s.editor.finish.selected = if on { None } else { Some(i) };
+                s.editor.finish.field = None
+            })
+            .grow(1.)
+            .min_w(0.)
+            .justify_start()
+            .child(label(&title, if on { k.focus } else { k.ink }, 13., 500.).truncate().min_w(0.)),
+        );
+        for (id, name, icon, at) in [
+            ("up", "Move up", &CHEVRONUP, i.checked_sub(1)),
+            ("down", "Move down", &CHEVRONDOWN, (i + 1 < list.len()).then_some(i + 1)),
+            ("remove", "Remove", &X, Some(i)),
+        ] {
+            if let Some(at) = at {
+                item = item.child(
+                    glyph(k, &format!("effect-{id}-{i}"), name, icon, move |s, _| {
+                        let mut list = rows(&s.editor.doc, "effects");
+                        if i == at {
+                            list.remove(i);
+                            s.editor.finish.selected = None
+                        } else {
+                            list.swap(i, at);
+                            s.editor.finish.selected = Some(at)
+                        }
+                        set_effects(s, list)
+                    })
+                    .w(21.),
+                )
+            }
+        }
+        body = body.child(item);
+        if on {
+            body = body.child(properties(e, k, i, effect))
+        }
+    }
+    let input = text_input(&f.query, TextStyle::new(13., 400.))
+        .key("effect-search")
+        .label("Search effects")
+        .placeholder("Find an effect", k.soft)
+        .single_line()
+        .w_full()
+        .color(k.ink)
+        .on_edit(|s: &mut Window| &mut s.editor.finish.query);
+    body = body.child(field_box(k, input));
+    let search = f.query.text.trim().to_lowercase();
+    let groups = e.finish.catalog.iter().map(|v| field(v, "group")).collect::<std::collections::BTreeSet<_>>();
+    for group in groups {
+        let group_name = group.to_owned();
+        let show = f.group == group;
+        if search.is_empty() {
+            body = body.child(
+                control(k, &format!("effects-{group}"), group, move |s, _| {
+                    s.editor.finish.group = if show { String::new() } else { group_name.clone() }
+                })
+                .w_full()
+                .justify_between()
+                .child(label(&capitalize(group), k.ink, 13., 600.))
+                .child(rune::icon(if show { &CHEVRONUP } else { &CHEVRONDOWN }, 13.).color(k.soft)),
+            );
+            if !show {
+                continue;
+            }
+        }
+        for spec in f.catalog.iter().filter(|v| field(v, "group") == group) {
+            let key = kind(spec).to_string();
+            let title = key.replace('-', " ");
+            if !title.contains(&search) && !key.contains(&search) {
+                continue;
+            }
+            let is_file = spec["settings"]["path"]["required"] == true;
+            body = body.child(
+                control(k, &format!("add-{key}"), &title, move |s, tx| {
+                    let mut list = rows(&s.editor.doc, "effects");
+                    s.editor.finish.selected = Some(list.len());
+                    if is_file {
+                        s.editor.finish.picture = Some(TextEdit::new(""));
+                        s.editor.finish.group = key.clone();
+                        tx.focus_when_shown("effect-path", false)
+                    } else {
+                        list.push(json!({"kind":key}));
+                        s.editor.finish.query = TextEdit::new("");
+                        s.editor.finish.group.clear();
+                        tx.blur();
+                        tx.scroll_to_y("inspector", 0.);
+                        set_effects(s, list)
+                    }
+                })
+                .w_full()
+                .justify_start()
+                .gap(6.)
+                .child(rune::icon(&PLUS, 13.).color(k.soft))
+                .child(label(&capitalize(&title), k.ink, 13., 400.)),
+            )
+        }
+    }
+    if let Some(path) = &f.picture
+        && f.group.ends_with("-image")
+    {
+        body = body.child(field_box(
+            k,
+            text_input(path, TextStyle::new(13., 400.))
+                .single_line()
+                .w_full()
+                .key("effect-path")
+                .label("Picture path")
+                .placeholder("Picture path", k.soft)
+                .color(k.ink)
+                .on_edit_opt(|s: &mut Window| s.editor.finish.picture.as_mut())
+                .on_submit(|s: &mut Window, tx| {
+                    let mut list = rows(&s.editor.doc, "effects");
+                    let f = &mut s.editor.finish;
+                    let Some(path) = f.picture.take() else { return };
+                    list.push(json!({"kind":f.group,"path":path.text}));
+                    f.group.clear();
+                    f.query = TextEdit::new("");
+                    tx.blur();
+                    set_effects(s, list)
+                }),
+        ))
+    }
+    body
+}
+fn capitalize(text: &str) -> String {
+    let mut c = text.chars();
+    c.next().map_or(String::new(), |first| format!("{}{}", first.to_uppercase(), c.as_str()))
+}
+fn save_preset(s: &mut Window, tx: &mut Tx) {
+    let name = s.editor.finish.name.text.trim().to_string();
+    let effects = rows(&s.editor.doc, "effects");
+    if name.is_empty() || effects.is_empty() {
+        return s.fail("Choose effects and a preset name.".into());
+    }
+    tx.blur();
+    s.run(
+        move || {
+            ask(json!({"ask":"effects.preset.save","name":name,"effects":effects}))?;
+            ask(json!({"ask":"effects.preset.list"}))
+        },
+        |s, v| {
+            s.editor.finish.presets = rows(&v, "items");
+            s.editor.finish.name = TextEdit::new("");
+            s.notice = "Preset saved".into()
+        },
+    )
+}
+fn presets(e: &Editor, k: Look) -> El {
+    let mut body = col().w_full().gap(8.);
+    for entry in &e.finish.presets {
+        let Some(name) = entry.as_str() else { continue };
+        let preset = name.to_owned();
+        body = body.child(
+            control(k, &format!("preset-{name}"), name, move |s, _| s.edit(json!({"ask":"effect.add","preset":preset})))
+                .w_full()
+                .justify_start()
+                .child(label(name, k.ink, 13., 500.).truncate().min_w(0.)),
+        )
+    }
+    let input = text_input(&e.finish.name, TextStyle::new(13., 400.))
+        .key("preset-name")
+        .label("Preset name")
+        .single_line()
+        .w_full()
+        .color(k.ink)
+        .placeholder("Preset name", k.soft)
+        .on_edit(|s: &mut Window| &mut s.editor.finish.name)
+        .on_submit(save_preset);
+    body.child(field_box(k, input)).child(button(k, "save-preset", "Save effects", false, save_preset))
+}
+pub(super) fn view(e: &Editor, k: Look) -> El {
+    let mut tabs = row().w_full().justify_between();
+    for title in ["Backdrop", "Effects", "Presets"] {
+        let active = e.finish.page == title;
+        tabs = tabs.child(
+            control(k, &title.to_lowercase(), title, move |s, tx| {
+                s.editor.finish.page = title;
+                s.editor.finish.picture = None;
+                s.editor.finish.field = None;
+                tx.blur();
+                tx.scroll_to_y("inspector", 0.)
+            })
+            .a11y_selected(active)
+            .child(label(title, if active { k.ink } else { k.soft }, 12., if active { 600. } else { 400. })),
+        )
+    }
+    col().w_full().gap(8.).child(tabs).child(match e.finish.page {
+        "Effects" => effects(e, k),
+        "Presets" => presets(e, k),
+        _ => backdrop(e, k),
+    })
+}

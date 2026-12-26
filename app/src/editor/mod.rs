@@ -1,4 +1,5 @@
 mod canvas;
+mod finish;
 mod geometry;
 mod inspector;
 use super::*;
@@ -56,6 +57,7 @@ pub struct Editor {
     input: Option<Field>,
     words: Vec<Value>,
     picked: Vec<usize>,
+    finish: finish::Finish,
     undo: bool,
     redo: bool,
 }
@@ -78,6 +80,7 @@ impl Default for Editor {
             input: None,
             words: vec![],
             picked: vec![],
+            finish: Default::default(),
             undo: false,
             redo: false,
         }
@@ -193,11 +196,15 @@ impl Window {
         let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
         self.editor = Editor::default();
         self.run(
-            move || ask(json!({"ask":"history.show","id":id})),
-            |s, meta| {
+            move || {
+                Ok((ask(json!({"ask":"history.show","id":id}))?, ask(json!({"ask":"effects.list"}))?, ask(json!({"ask":"effects.preset.list"}))?))
+            },
+            |s, (meta, catalog, presets)| {
                 if s.page != "Editor" {
                     return;
                 }
+                s.editor.finish.catalog = rows(&catalog, "items");
+                s.editor.finish.presets = rows(&presets, "items");
                 s.editor.name = field(&meta, "name").into();
                 s.editor.id = field(&meta, "id").into();
                 s.editor.width = (n(&meta, "w").min(n(&meta, "h")) / 200.).round().max(2.);
@@ -220,7 +227,7 @@ impl Window {
         let crop = action["ask"] == "edit.crop";
         self.run(
             move || {
-                let mut reply = if action["mark"]["path"].is_string() {
+                let mut reply = if action["mark"]["path"].is_string() || rows(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
                     if let Some(path) = action["mark"]["path"].as_str()
                         && !std::path::Path::new(path).is_absolute()
                     {
@@ -328,6 +335,9 @@ impl Window {
 }
 
 pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if matches!(tx.focused(), Some("effect-search" | "effect-value" | "effect-path" | "backdrop-path" | "preset-name")) && event.key != Key::Escape {
+        return false;
+    }
     match &event.key {
         Key::Escape => {
             tx.blur();

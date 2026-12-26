@@ -186,6 +186,8 @@ pub fn view(e: &Editor, k: Look, pane: f32) -> El {
         body = body.child(form(k, input))
     } else if e.current().is_some() || e.tool != "select" {
         body = body.child(options(e, k))
+    } else {
+        body = body.child(finish::view(e, k))
     }
     let mut stack = col().gap(4.).w_full().child(
         row().w_full().center_y().justify_between().child(label("Layers", k.ink, 14., 600.).role("heading")).child(label(

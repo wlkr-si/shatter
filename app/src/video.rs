@@ -1,3 +1,4 @@
+mod export;
 mod timeline;
 mod timing;
 use super::*;
@@ -45,8 +46,7 @@ pub struct Movie {
     from: f64,
     to: f64,
     at: f64,
-    export: Option<(&'static str, TextEdit)>,
-    bytes: Option<u64>,
+    export: Option<export::Form>,
     gif: Gif,
 }
 impl Movie {
@@ -81,7 +81,6 @@ impl Movie {
         self.reveal(self.at)
     }
     fn set_end(&mut self, start: bool, at: f64) {
-        self.bytes = None;
         self.export = None;
         if start {
             self.from = at.clamp(0., (self.to - self.step).max(0.));
@@ -94,6 +93,16 @@ impl Movie {
 }
 pub fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     let Some(v) = s.movie.as_mut() else { return false };
+    if let Some(f) = &mut v.export
+        && let Some(start) = f.saving
+    {
+        tx.wake_after(Duration::from_millis(500));
+        let elapsed = start.elapsed().as_secs();
+        if elapsed != f.elapsed {
+            f.elapsed = elapsed;
+            return true;
+        }
+    }
     let playing = v.player.is_playing();
     if playing || v.player.is_seeking() {
         tx.wake_after(Duration::from_millis(33))
@@ -235,7 +244,6 @@ impl Window {
                     removed,
                     updating: false,
                     export: None,
-                    bytes: None,
                     gif: Gif::default(),
                 });
                 if let Some(v) = s.movie.as_mut()
@@ -250,82 +258,10 @@ impl Window {
             },
         )
     }
-    fn video_output(&mut self, op: &'static str, tx: &mut Tx) {
-        let Some(v) = self.movie.as_mut() else { return };
-        if op == "frame" {
-            v.player.pause();
-        }
-        self.notice.clear();
-        v.export = Some((op, TextEdit::new("")));
-        tx.focus_when_shown("video-out", true);
-        if op != "gif" || v.bytes.is_some() {
-            return;
-        }
-        self.measure_gif()
-    }
-    fn measure_gif(&mut self) {
-        let Some(v) = self.movie.as_mut() else { return };
-        v.bytes = None;
-        let (path, from, to, gif) = (v.path.clone(), v.from, v.to, v.gif);
-        let original = path.clone();
-        self.run(
-            move || {
-                let output = line::temporary("gif");
-                let result = encode(&path, from, to, &output.to_string_lossy(), gif)
-                    .and_then(|_| output.metadata().map(|m| m.len()).map_err(|_| "Cannot measure GIF.".to_string()));
-                let _ = std::fs::remove_file(output);
-                result
-            },
-            move |s, bytes| {
-                if let Some(v) = &mut s.movie
-                    && v.path == original
-                    && v.from == from
-                    && v.to == to
-                    && v.gif == gif
-                {
-                    v.bytes = Some(bytes)
-                }
-            },
-        )
-    }
-    fn save_movie(&mut self, tx: &mut Tx) {
-        let Some(v) = &self.movie else { return };
-        let Some(&(op, ref input)) = v.export.as_ref() else { return };
-        let out = input.text.trim().to_owned();
-        if op == "gif" && v.bytes.is_none() {
-            return;
-        }
-        if !std::path::Path::new(&out).is_absolute() {
-            return self.fail("Choose an absolute output path.".into());
-        }
-        let (path, from, to, at) = (v.path.clone(), v.from, v.to, v.at);
-        let gif = v.gif;
-        let whole = from == 0. && to == v.length;
-        let id = field(&v.state, "id").to_owned();
-        let revision = v.revision().to_string();
-        tx.blur();
-        self.run(
-            move || {
-                match op {
-                    "gif" => encode(&path, from, to, &out, gif),
-                    "frame" => file_command(&["video", "frame", &path, "--at", &at.to_string(), "--out", &out]),
-                    _ if whole => file_command(&["video", "render", &id, "--if-revision", &revision, "--out", &out]),
-                    _ => file_command(&["video", "trim", &path, "--from", &from.to_string(), "--to", &to.to_string(), "--out", &out]),
-                }
-                .map(|_| out)
-            },
-            |s, out| {
-                s.notice = format!("Exported {out}");
-                if let Some(v) = &mut s.movie {
-                    v.export = None
-                }
-            },
-        )
-    }
 }
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(v) = &mut s.movie else { return false };
-    if v.updating {
+    if v.updating || v.export.as_ref().is_some_and(|f| f.saving.is_some()) {
         return true;
     }
     if timing::key(v, e, tx) {
@@ -356,50 +292,11 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let v = s.movie.as_ref().unwrap();
-    let mut page = timeline::page(s, v, k, width);
-    if let Some((op, input)) = &v.export {
-        let hint = match *op {
-            "gif" => "GIF path",
-            "frame" => "PNG path",
-            _ => "MP4 path",
-        };
-        let mut form = row().key("movie-export-form").panel(k, 1., 0.).gap(8.).center_y().w_full();
-        if *op == "gif" {
-            let size = v.bytes.map_or_else(|| "Measuring…".into(), |n| format!("GIF  {:.1} KB", n as f64 / 1000.));
-            form = form
-                .child(k.label(&size, k.soft, 13., 500.).key("gif-size"))
-                .child(button(k, "gif-colors", PALETTES[v.gif.palette].0, false, |s, _| {
-                    if let Some(v) = &mut s.movie {
-                        v.gif.palette = (v.gif.palette + 1) % PALETTES.len();
-                        s.measure_gif()
-                    }
-                }))
-                .child(button(k, "gif-dither", if v.gif.no_dither { "Dither off" } else { "Dither on" }, false, |s, _| {
-                    if let Some(v) = &mut s.movie {
-                        v.gif.no_dither = !v.gif.no_dither;
-                        s.measure_gif()
-                    }
-                }))
-        }
-        form = form.child(
-            row().grow(1.).min_w(0.).h(32.).center_y().px(10.).fill(k.mat).radius(6.).child(
-                k.input(input, 13.)
-                    .key("video-out")
-                    .label(hint)
-                    .placeholder(hint, k.soft)
-                    .w_full()
-                    .on_edit_opt(|s: &mut Window| s.movie.as_mut()?.export.as_mut().map(|(_, e)| e))
-                    .on_submit(Window::save_movie),
-            ),
-        );
-        if *op != "gif" || v.bytes.is_some() {
-            form = form.child(button(k, "video-save", "Export", true, Window::save_movie))
-        }
-        page = page.child(form.child(button(k, "cancel-video", "Cancel", false, |s, _| {
-            if let Some(v) = &mut s.movie {
-                v.export = None
-            }
-        })))
+    let page = timeline::page(s, v, k, width);
+    if let Some(form) = &v.export {
+        let page = page.child(export::view(v, form, k));
+        if form.saving.is_some() || v.updating { page.inert() } else { page }
+    } else {
+        page
     }
-    page
 }

@@ -184,6 +184,10 @@ Click the playhead time or either selection time to enter seconds, minutes and s
 shatter shot clip.png --page Editor --do 'press start-value' --do 'type 0.25' --do 'key enter' --do 'press timeline-in' --tree
 ```
 
+Export starts with Default. On an unedited clip, Shatter checks the selection with `video trim --lossless --dry-run` and shows the keyframe and end time. Press `video-lossless` to accept those boundaries. This can include footage before the selection. Shatter never switches to that range automatically. On an edited clip the preview keyframe refers to the rendered video. Export must encode the edits.
+
+Press `video-purpose` to cycle through Sharing, Editing and Archiving, then back to Default. Each choice uses the explanation from `video render --for` with `--dry-run`. Editing takes a MOV path. Use MP4 for Sharing and Archiving. Enter a new absolute path in `video-out` and press `video-save`. A failed export keeps the path for correction.
+
 ## Picture editor
 
 Open the editor menu beside Export or right-click the canvas. A right-click on a mark selects it. Choose Arrange tools for layout, automatic window fitting and optional right-click removal. Drag the toolbar grip to any edge. Lock toolbar holds it in place. Use the arrows to reorder buttons, Group with the tool above to share a button, and Separate tools to undo the grouping. Reset toolbar restores the original edge, size and groups. Backslash hides and restores both tools and inspector. Shift-R rotates the view a quarter turn clockwise. Exports stay upright. Drag with the middle button to pan a zoomed picture.

@@ -164,6 +164,7 @@ pub(super) fn select(s: &mut Window, id: &str, tx: &mut Tx) {
         let end = v.playback(m["to"].as_f64().unwrap_or(number(&v.state, "duration")));
         let at = if m["kind"] == "zoom" { (time + end) / 2. } else { time };
         v.seek(at);
+        tx.scroll_into_view(format!("movie-range-{id}"));
         tx.scroll_into_view("movie-edit-controls")
     }
 }
@@ -206,7 +207,8 @@ fn timed(k: Look, v: &Movie, kind: &str, title: &str) -> El {
         }
         json!({"action":"add","mark":mark})
     };
-    apply(k, &format!("movie-{kind}"), title, action)
+    let disabled = kind != "speed" && v.from == 0. && v.to == v.length;
+    apply(k, &format!("movie-{kind}"), title, action).disabled(disabled).opacity(if disabled { 0.5 } else { 1. })
 }
 
 fn adjust(k: Look, m: &Value, key: &str, label: &str, [fallback, step, min, max]: [f64; 4]) -> El {
@@ -330,7 +332,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
         let mut edit = col().key("movie-edit-controls").gap(4.).w_full().pb(12.);
         match kind {
             "zoom" => edit = edit.child(adjust(k, m, "zoom", "Zoom", [1.65, 0.1, 1.1, 12.])),
-            "speed" => edit = edit.child(adjust(k, m, "rate", "Speed", [2., 0.25, 0.25, 32.])),
+            "speed" => edit = edit.child(adjust(k, m, "rate", "Speed", [2., 0.25, 0.1, 32.])),
             "pointer" => edit = edit.child(adjust(k, m, "size", "Size", [36., 4., 4., 512.])),
             "audio" => edit = edit.child(adjust(k, m, "volume", "Volume", [1., 0.1, 0., 1.])),
             "backdrop" => edit = edit.child(adjust(k, m, "pad", "Padding", [64., 8., 0., 1024.])),
@@ -339,7 +341,12 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
         }
         if is_timed(kind) {
             edit = edit
-                .child(row().w_full().center_y().justify_between().child(title(mark_name(kind))).child(k.label("Original time", k.soft, 12., 400.)))
+                .child(row().w_full().center_y().justify_between().child(title(&format!("{} {}", mark_name(kind), v.selected))).child(k.label(
+                    "Original time",
+                    k.soft,
+                    12.,
+                    400.,
+                )))
                 .child(
                     row()
                         .w_full()
@@ -608,7 +615,6 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
                 if let Some(v) = &mut s.movie {
                     v.from = 0.;
                     v.to = v.length;
-                    v.bytes = None;
                     v.export = None;
                 }
             })

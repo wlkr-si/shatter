@@ -36,6 +36,11 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str 
             if op == "workflow.allow" {
                 return rpc_error(id, -32602, "Ask the person to review and allow this workflow in the Shatter window or a terminal. It can run programs or send files.")
             }
+            if (op == "video.convert" && !(args.get("args") ?? .Null).is_null()) ||
+                (op == "settings.set" && (args.get("key") ?? .Null).as_str() == .Some("ffmpeg_path")) ||
+                (op == "settings.apply" && !((args.get("values") ?? .Null).get("ffmpeg_path") ?? .Null).is_null()) {
+                return rpc_error(id, -32602, "Ask the person to choose the FFmpeg program or pass encoder arguments in the Shatter command.")
+            }
             if (op == "text.link" || op == "uploader.test" || op.starts_with("share")) && shatter.flag(args.encode(), "front") {
                 return rpc_error(id, -32602, "Ask the person to open the link. Return its address instead.")
             }

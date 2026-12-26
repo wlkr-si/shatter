@@ -1,6 +1,10 @@
 #import "support.h"
 #import <AVFoundation/AVFoundation.h>
 #include <fcntl.h>
+#include <libproc.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -63,7 +67,7 @@ static NSDictionary *Control(NSDictionary *input, BOOL cancel) {
   NSString *key = input[@"job"];
   @synchronized (jobs) {
     NSMutableDictionary *job = jobs[key];
-    BOOL change = cancel && job && ![job[@"canceled"] boolValue] && ![input[@"dry"] boolValue];
+    BOOL change = cancel && job && ![job[@"finishing"] boolValue] && ![job[@"canceled"] boolValue] && ![input[@"dry"] boolValue];
     if (change) job[@"canceled"] = @YES;
     NSMutableDictionary *result = job.mutableCopy ?: [NSMutableDictionary dictionary];
     result[@"job"] = key;
@@ -357,13 +361,88 @@ static NSDictionary *AppleExport(NSDictionary *input, NSMutableDictionary *job, 
   return WriteMovie(session, input, job, until, error);
 }
 
+static volatile sig_atomic_t toolStopped;
+
+static void StopTool(int signal) { toolStopped = 1; }
+
+uint8_t shatter_codec_worker(const uint8_t *bytes, size_t length) {
+  @autoreleasepool {
+    NSData *data = [NSData dataWithBytes:bytes length:length];
+    NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![plan isKindOfClass:NSDictionary.class]) return 1;
+    pid_t parent = getppid();
+    char resident[PROC_PIDPATHINFO_MAXSIZE], self[PROC_PIDPATHINFO_MAXSIZE];
+    if (parent <= 1 || parent != [plan[@"parent"] intValue] || proc_pidpath(parent, resident, sizeof resident) <= 0 ||
+        proc_pidpath(getpid(), self, sizeof self) <= 0 || strcmp(resident, self) != 0) return 1;
+    NSArray<NSString *> *args = plan[@"args"];
+    NSString *binary = plan[@"binary"];
+    if (![args isKindOfClass:NSArray.class] || args.count > 128 || ![binary isKindOfClass:NSString.class] || ![binary hasPrefix:@"/"])
+      return 1;
+    char *argv[130] = {(char *)binary.fileSystemRepresentation};
+    for (NSUInteger i = 0; i < args.count; i++) {
+      if (![args[i] isKindOfClass:NSString.class]) return 1;
+      argv[i+1] = (char *)args[i].UTF8String;
+    }
+    char *env[] = {"LC_ALL=C", NULL};
+    struct sigaction action = {.sa_handler = StopTool};
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGTERM, &action, NULL) != 0) return 1;
+    posix_spawnattr_t attr;
+    if (posix_spawnattr_init(&attr) != 0) return 1;
+    pid_t child = 0;
+    int spawned = posix_spawnattr_setpgroup(&attr, 0);
+    if (!spawned) spawned = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+    if (!spawned && !toolStopped && getppid() == parent)
+      spawned = posix_spawn(&child, argv[0], NULL, &attr, argv, env);
+    posix_spawnattr_destroy(&attr);
+    if (spawned) return 127;
+    if (!child) return 1;
+    double until = VideoClock() + [plan[@"seconds"] doubleValue] + 0.25;
+    int status = 0;
+    BOOL reaped = NO;
+    while (!toolStopped && getppid() == parent && VideoClock() < until) {
+      pid_t result = waitpid(child, &status, WNOHANG);
+      if (result == child) { reaped = YES; break; }
+      if (result < 0 && errno != EINTR) return 1;
+      usleep(25000);
+    }
+    BOOL orphaned = getppid() != parent;
+    if (toolStopped || orphaned || VideoClock() >= until) {
+      if (!reaped) {
+        kill(-child, SIGKILL);
+        while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+      }
+      if (orphaned && [plan[@"clean"] boolValue]) {
+        NSString *folder = NSFileManager.defaultManager.currentDirectoryPath;
+        if ([folder.lastPathComponent hasPrefix:@"transfer-video-"] && [folder.stringByDeletingLastPathComponent hasSuffix:@"/run/outbox"])
+          [NSFileManager.defaultManager removeItemAtPath:folder error:nil];
+      }
+      return 1;
+    }
+    return WIFEXITED(status) ? (uint8_t)WEXITSTATUS(status) : 1;
+  }
+}
+
 static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *job, double until, ShatterError error) {
-  NSString *path = input[@"binary"];
-  NSFileHandle *source = [NSFileHandle fileHandleForReadingAtPath:input[@"path"]];
-  if (!source) return ShatterFail(error, @"not-found", @"Choose a readable local video.");
+  int inputFD = open([input[@"path"] fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  struct stat info;
+  if (inputFD < 0 || fstat(inputFD, &info) != 0 || !S_ISREG(info.st_mode)) {
+    if (inputFD >= 0) close(inputFD);
+    return ShatterFail(error, @"not-found", @"Choose a readable local video.");
+  }
+  NSFileHandle *source = [[NSFileHandle alloc] initWithFileDescriptor:inputFD closeOnDealloc:YES];
+  double seconds = until - VideoClock();
+  if (Stopped(input, job, until, error)) return nil;
+  NSDictionary *plan = @{@"binary":input[@"binary"], @"args":args, @"parent":@(getpid()),
+                          @"seconds":@(seconds), @"clean":@(input[@"folder"] != nil)};
+  NSData *config = [NSJSONSerialization dataWithJSONObject:plan options:0 error:nil];
+  NSString *payload = [[NSString alloc] initWithData:config encoding:NSUTF8StringEncoding];
+  char executable[PROC_PIDPATHINFO_MAXSIZE];
+  if (!payload || proc_pidpath(getpid(), executable, sizeof executable) <= 0)
+    return ShatterFail(error, @"failed", @"Could not prepare the video worker.");
   NSTask *task = [NSTask new];
-  task.executableURL = [NSURL fileURLWithPath:path];
-  task.arguments = args;
+  task.executableURL = [NSURL fileURLWithPath:@(executable)];
+  task.arguments = @[@"--codec-worker", payload];
   task.environment = @{@"LC_ALL":@"C"};
   if (input[@"folder"]) task.currentDirectoryURL = [NSURL fileURLWithPath:input[@"folder"] isDirectory:YES];
   task.qualityOfService = NSQualityOfServiceUtility;
@@ -397,17 +476,19 @@ static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *
           }
           [output setData:[lines.lastObject dataUsingEncoding:NSUTF8StringEncoding]];
         }
-      } else if (!running) break;
+      } else if (n < 0 && errno == EINTR) continue;
+      else if (!running) break;
       else usleep(25000);
     }
+    if (task.terminationStatus == 127)
+      return ShatterFail(error, @"not-found", @"Cannot run the selected FFmpeg tools. Check ffmpeg_path.");
     if (task.terminationStatus != 0)
       return ShatterFail(error, @"refused", job ? @"FFmpeg could not write this format. Check the tracks, encoder options and available codecs." : @"FFprobe could not read these video tags.");
     return output;
   } @finally {
     if (task.running) {
       [task terminate];
-      for (int i = 0; i < 20 && task.running; i++) usleep(10000);
-      if (task.running) kill(task.processIdentifier, SIGKILL);
+      [task waitUntilExit];
     }
     [source closeFile];
     [pipe.fileHandleForReading closeFile];
@@ -415,7 +496,10 @@ static NSData *RunTool(NSDictionary *input, NSArray *args, NSMutableDictionary *
 }
 
 static NSArray *FileInput(NSDictionary *input) {
-  return @[@"-protocol_whitelist", @"fd", @"-f", input[@"demuxer"], @"-fd", @"0", @"-i", @"fd:"];
+  NSString *demuxer = input[@"demuxer"];
+  NSArray *options = [demuxer isEqual:@"mov"] ? @[@"-enable_drefs", @"0", @"-use_absolute_path", @"0"] : @[];
+  return [@[@"-protocol_whitelist", @"fd", @"-f", demuxer, @"-fd", @"0"]
+          arrayByAddingObjectsFromArray:[options arrayByAddingObjectsFromArray:@[@"-i", @"fd:"]]];
 }
 
 static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
@@ -432,7 +516,6 @@ static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
     if (apple) {
       if (!AppleExport(input, job, until, error)) return nil;
     } else {
-      if ([input[@"demuxer"] isEqual:@"mov"] && !ShatterReadMovie(input, error)) return nil;
       for (int pass = 1; !dry && pass <= passes; pass++) {
         @synchronized (jobs) { job[@"pass"] = @(pass); job[@"seconds"] = @0; }
         NSMutableArray *args = [@[@"-nostdin", @"-n", @"-v", @"error", @"-xerror", @"-nostats", @"-progress", @"pipe:1",
@@ -445,7 +528,10 @@ static NSDictionary *Convert(NSDictionary *input, ShatterError error) {
         if (!RunTool(input, args, job, until, error)) return nil;
       }
     }
-    if (Stopped(input, job, until, error)) return nil;
+    @synchronized (jobs) {
+      if (Stopped(input, job, until, error)) return nil;
+      job[@"finishing"] = @YES;
+    }
     return @{@"codec":input[@"codec"], @"audio":input[@"audio"], @"hardware":input[@"hardware"], @"passes":@(passes),
              @"tone_map":input[@"tone_map"], @"encoder":apple ? @"apple" : @"ffmpeg", @"job":key,
              @"dry":@(dry), @"changed":@((BOOL)!dry)};

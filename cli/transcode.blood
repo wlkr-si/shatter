@@ -1,7 +1,7 @@
 namespace shatter.cli
 
 pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
-    if args.len() < 3 || args[2].starts_with("--") { return usage("Give a video file or capture ID.") }
+    if args.len() < 3 { return usage("Give a video file or capture ID.") }
     if args[1] == "convert" && (args[2] == "status" || args[2] == "cancel") {
         if args.len() > 4 { return usage("Use video convert status or cancel with an optional job name.") }
         let job = args.get(3) ?? "convert"

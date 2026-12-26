@@ -1011,13 +1011,28 @@ static NSDictionary *Convert(NSDictionary *input, BOOL thumb, ShatterError error
   return result;
 }
 
-static NSPasteboard *Board(NSDictionary *input) {
+NSPasteboard *ShatterBoard(NSDictionary *input) {
   NSString *name = input[@"pasteboard"];
   if (name.length && ![name isEqual:NSPasteboardNameGeneral]) return [NSPasteboard pasteboardWithName:name];
   if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"]) {
     return [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"si.wlkr.shatter.dev.%d", getpid()]];
   }
   return NSPasteboard.generalPasteboard;
+}
+
+static BOOL PrivateTypes(NSArray<NSPasteboardType> *types) {
+  for (NSString *type in types) {
+    NSString *name = type.lowercaseString;
+    if ([name isEqual:@"org.nspasteboard.concealedtype"] || [name isEqual:@"org.nspasteboard.transienttype"] ||
+        [name isEqual:@"de.petermaurer.transientpasteboardtype"] || [name isEqual:@"com.agilebits.onepassword"]) return YES;
+  }
+  return NO;
+}
+
+BOOL ShatterPrivateBoard(NSPasteboard *board, NSArray<NSPasteboardItem *> *items) {
+  if (PrivateTypes(board.types)) return YES;
+  for (NSPasteboardItem *item in items) if (PrivateTypes(item.types)) return YES;
+  return NO;
 }
 
 static NSURL *ClipboardFolder(NSString *root, NSPasteboard *board) {
@@ -1042,7 +1057,7 @@ static NSDictionary *RetractPrediction(NSDictionary *input, ShatterError error) 
   if (![marker isKindOfClass:NSString.class] || ![[NSUUID alloc] initWithUUIDString:marker] ||
       ![text isKindOfClass:NSString.class] || !text.length || ![name isKindOfClass:NSString.class] || !name.length)
     return ShatterFail(error, @"usage", @"Invalid predicted link receipt.");
-  NSPasteboard *board = Board(input);
+  NSPasteboard *board = ShatterBoard(input);
   @synchronized (NSPasteboard.class) {
     NSInteger change = board.changeCount;
     if (![board.types containsObject:PredictionType] ||
@@ -1055,7 +1070,7 @@ static NSDictionary *RetractPrediction(NSDictionary *input, ShatterError error) 
 }
 
 static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDictionary *input, ShatterError error) {
-  NSPasteboard *board = Board(input);
+  NSPasteboard *board = ShatterBoard(input);
   NSString *root = input[@"file_cache"];
   NSURL *folder = root.length ? ClipboardFolder(root, board) : nil;
   NSFileManager *files = NSFileManager.defaultManager;
@@ -1094,7 +1109,7 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
 }
 
 static NSDictionary *Copy(NSDictionary *input, ShatterError error) {
-  if (input[@"if_change"] && Board(input).changeCount != [input[@"if_change"] integerValue]) return @{@"changed": @NO};
+  if (input[@"if_change"] && ShatterBoard(input).changeCount != [input[@"if_change"] integerValue]) return @{@"changed": @NO};
   NSPasteboardItem *item = [NSPasteboardItem new];
   NSString *text = input[@"text"];
   NSString *path = InputPath(input);
@@ -1119,10 +1134,14 @@ static NSDictionary *Copy(NSDictionary *input, ShatterError error) {
 }
 
 static NSDictionary *Paste(NSDictionary *input, ShatterError error) {
-  NSPasteboard *board = Board(input);
+  NSPasteboard *board = ShatterBoard(input);
+  NSInteger change = board.changeCount;
+  if (ShatterPrivateBoard(board, board.pasteboardItems)) return ShatterFail(error, @"refused", @"This clipboard is private.");
+  if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read it again.");
   NSString *type = [board availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF, UTTypeJPEG.identifier, UTTypeHEIC.identifier, UTTypeGIF.identifier, UTTypeWebP.identifier]];
   if (type && ![input[@"kind"] isEqual:@"text"]) {
     NSData *bytes = [board dataForType:type];
+    if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read it again.");
     CGImageSourceRef source = bytes ? CGImageSourceCreateWithData((__bridge CFDataRef)bytes, NULL) : NULL;
     if (!source) return ShatterFail(error, @"failed", @"The picture on the clipboard could not be read.");
     NSMutableDictionary *answer = [(input[@"out"] ? WritePicture(source, input, NO, error) : PictureInfo(source, error)) mutableCopy];
@@ -1131,6 +1150,7 @@ static NSDictionary *Paste(NSDictionary *input, ShatterError error) {
     return answer;
   }
   NSString *text = [board stringForType:NSPasteboardTypeString];
+  if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read it again.");
   if (text && !input[@"out"] && ![input[@"kind"] isEqual:@"image"]) {
     NSNumber *limit = input[@"max_text_bytes"];
     if ([limit isKindOfClass:NSNumber.class] && [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > limit.unsignedIntegerValue) {
@@ -1596,7 +1616,7 @@ void ShatterOpenImage(void) {
     return Paste(input, error);
   });
   ShatterRegister(@"clipboard.reserve", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return @{@"pasteboard": Board(input).name, @"marker": NSUUID.UUID.UUIDString};
+    return @{@"pasteboard": ShatterBoard(input).name, @"marker": NSUUID.UUID.UUIDString};
   });
   ShatterRegister(@"clipboard.retract", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return RetractPrediction(input, error);

@@ -152,7 +152,7 @@ fn select(s: &mut Window, section: usize, tx: &mut Tx) {
     tx.scroll_to_instant("tool-content", 0., 0.);
     match section {
         0 => network_read(s),
-        1 => clipboard_read(s),
+        1 if clipboard_visible(s) => clipboard_read(s),
         2 if s.tools.pattern.pixels.is_none() => pattern_preview(s),
         _ => {}
     }
@@ -163,7 +163,7 @@ pub fn poll(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
         return false;
     }
     let network = s.tools.section == 0 && s.tools.network.reply["active"] == true;
-    let clipboard = s.tools.section == 1;
+    let clipboard = clipboard_visible(s);
     if network || clipboard {
         if now >= s.tools.refresh_at && s.pending == 0 {
             s.tools.refresh_at = now + 0.75;
@@ -239,6 +239,21 @@ fn network_change(s: &mut Window, start: bool) {
     );
 }
 
+fn clipboard_visible(s: &Window) -> bool {
+    s.page == "Tools" && s.tools.section == 1 && (s.focused || rune::is_headless())
+}
+
+pub fn focus_changed(s: &mut Window) {
+    if s.page == "Tools" && s.tools.section == 1 && !rune::is_headless() {
+        s.tools.revision += 1;
+        s.tools.clipboard = Clipboard::default();
+        s.tools.refresh_at = 0.;
+        if s.focused {
+            clipboard_read(s);
+        }
+    }
+}
+
 fn clipboard_request(c: &Clipboard, verb: &str) -> Value {
     let mut req = json!({"ask":verb});
     if !c.board.is_empty() {
@@ -251,11 +266,24 @@ fn clipboard_request(c: &Clipboard, verb: &str) -> Value {
 }
 
 fn clipboard_read(s: &mut Window) {
+    if !clipboard_visible(s) {
+        return;
+    }
     let req = clipboard_request(&s.tools.clipboard, "clipboard.view");
     s.tool_job(
-        move || ask(req),
-        |s, reply| {
+        move || Ok(ask(req)),
+        |s, result| {
+            let reply = match result {
+                Ok(reply) => reply,
+                Err(error) => {
+                    s.tools.clipboard = Clipboard::default();
+                    return s.fail(error);
+                }
+            };
             if reply["unchanged"] != true {
+                if s.tools.clipboard.confirming {
+                    s.fail("The clipboard changed. Review it before clearing.".to_owned());
+                }
                 s.tools.clipboard.reply = reply;
                 s.tools.clipboard.format = Value::Null;
                 s.tools.clipboard.confirming = false;
@@ -269,6 +297,9 @@ fn clipboard_read(s: &mut Window) {
 }
 
 fn clipboard_format(s: &mut Window, item: u64, typ: &str) {
+    if !clipboard_visible(s) {
+        return;
+    }
     let mut req = clipboard_request(&s.tools.clipboard, "clipboard.view");
     req["item"] = json!(item);
     req["type"] = json!(typ);
@@ -284,7 +315,7 @@ fn clipboard_format(s: &mut Window, item: u64, typ: &str) {
 }
 
 fn clipboard_clear(s: &mut Window) {
-    if !s.tools.clipboard.confirming {
+    if !clipboard_visible(s) || !s.tools.clipboard.confirming {
         return;
     }
     s.tools.clipboard.confirming = false;
@@ -735,6 +766,12 @@ fn clipboard_panel(s: &Window, k: Look) -> El {
     let c = &s.tools.clipboard;
     let items = line::rows(&c.reply, "items");
     let mut pane = col().w_full().gap(10.);
+    if !rune::is_headless() {
+        pane = pane.key("private-clipboard");
+    }
+    if c.reply["private"] == true {
+        return pane.child(k.label("Clipboard is private", k.soft, 14., 400.).role("status"));
+    }
     if items.is_empty() && !c.reply.is_null() {
         pane = pane.child(k.label("Clipboard is empty", k.soft, 14., 400.).role("status"));
     }
@@ -801,7 +838,7 @@ fn clipboard_panel(s: &Window, k: Look) -> El {
                 .radius(6.)
                 .fill(k.mat)
                 .child(k.label(&format!("{prefix}{size} bytes"), k.soft, 12., 500.))
-                .child(k.label(&text, k.ink, 13., 400.).wrap().w_full().key("clipboard-preview")),
+                .child(k.label(&text, k.ink, 13., 400.).secure().revealed(true).wrap_anywhere().w_full().key("clipboard-preview")),
         );
     }
     pane

@@ -1371,12 +1371,7 @@ static NSArray *ClipboardTypes(NSArray<NSPasteboardType> *types) {
 }
 
 static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError error) {
-  NSString *name = ShatterPath(input[@"pasteboard"]) ? input[@"pasteboard"] : nil;
-  NSPasteboard *board;
-  if (name.length && ![name isEqual:NSPasteboardNameGeneral]) board = [NSPasteboard pasteboardWithName:name];
-  else if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"])
-    board = [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"si.wlkr.shatter.dev.%d", getpid()]];
-  else board = NSPasteboard.generalPasteboard;
+  NSPasteboard *board = ShatterBoard(input);
   NSInteger change = board.changeCount;
   BOOL matched = [input[@"change"] isEqual:@(change)];
   if (clear && input[@"change"] && !matched) {
@@ -1395,6 +1390,11 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
     return @{@"changed":(declared.count ? @YES : @NO), @"change":@(declared.count ? [board clearContents] : change)};
   }
   NSArray<NSPasteboardItem *> *items = board.pasteboardItems ?: @[];
+  if (ShatterPrivateBoard(board, items)) {
+    if (type) return ShatterFail(error, @"refused", @"This clipboard is private.");
+    return @{@"change":@(change), @"private":@YES, @"items":@[], @"types":@[]};
+  }
+  if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
   if (type) {
     NSUInteger at = [input[@"item"] unsignedIntegerValue];
     if ((input[@"change"] && !matched) || board.changeCount != change) {
@@ -1444,7 +1444,30 @@ static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError
   }
   NSArray *shown = ClipboardTypes(declared);
   if (shown.count < declared.count) truncated = YES;
+  if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
   return @{@"change":@(change), @"items":formats, @"types":shown, @"truncated":truncated ? @YES : @NO};
+}
+
+static NSDictionary *ClipboardView(NSDictionary *input, ShatterError error) {
+  static dispatch_semaphore_t slot;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ slot = dispatch_semaphore_create(1); });
+  if (dispatch_semaphore_wait(slot, DISPATCH_TIME_NOW)) return ShatterFail(error, @"busy", @"Waiting for the clipboard owner.");
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  __block NSDictionary *reply = nil;
+  __block NSError *failure = nil;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    @autoreleasepool {
+      if (!ShatterCallback(^{ reply = ClipboardTool(input, NO, &failure); }))
+        failure = ShatterRefusal(@"failed", @"The clipboard format could not be read.");
+      dispatch_semaphore_signal(slot);
+      dispatch_semaphore_signal(done);
+    }
+  });
+  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 750 * NSEC_PER_MSEC)))
+    return ShatterFail(error, @"timeout", @"The clipboard owner did not answer.");
+  *error = failure;
+  return reply;
 }
 
 static BOOL MetadataAddress(NSURL *url) {
@@ -1596,8 +1619,8 @@ void ShatterOpenTools(void) {
              @"created": @(attrs.fileCreationDate.timeIntervalSince1970), @"image": Printable(info ?: @{})};
   });
   ShatterRegister(@"file.metadata.links", ^NSDictionary *(NSDictionary *input, ShatterError error) { return PictureLinks(input, error); });
-  ShatterRegisterMain(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardTool(input, NO, error); });
-  ShatterRegisterMain(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardTool(input, YES, error); });
+  ShatterRegister(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardView(input, error); });
+  ShatterRegister(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardTool(input, YES, error); });
   ShatterRegister(@"image.combine", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Combine(input, error); });
   ShatterRegister(@"image.split", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Split(input, error); });
   ShatterRegister(@"image.publish-folder", ^NSDictionary *(NSDictionary *input, ShatterError error) {

@@ -249,6 +249,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let editor_height = cx.window_height() - if stacked { k.field_height() } else { 0. };
     let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(bar).on_window_focus(|s: &mut Window, on, _| {
         s.focused = on;
+        tools::focus_changed(s);
         if !on {
             s.uploaders.hide_credentials();
             s.capture_menu = false;

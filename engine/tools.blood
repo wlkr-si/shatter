@@ -362,6 +362,9 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         if !shatter.field(req, "pasteboard").is_null() && (name.trim().is_empty() || name.len() > 255 || name.contains("\0")) {
             return shatter.refuse("usage", "Choose a named pasteboard or omit it.")
         }
+        if op == "clipboard.clear" && !shatter.flag(req, "dry") && shatter.field(req, "change").as_u64().is_none() {
+            return shatter.refuse("refused", "Review clipboard view first and confirm with --change N.")
+        }
         if option_count(req, "change", 0) > 2147483647 || option_count(req, "item", 0) > 4095 {
             return shatter.refuse("usage", "Use the change and item numbers from clipboard view.")
         }

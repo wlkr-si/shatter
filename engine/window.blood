@@ -395,7 +395,11 @@ priv fn clear_way(path: str, replace: bool) needs { World } fails { WindowError 
 }
 
 priv fn check_picture(door: str) needs { World } fails { WindowError } {
-    if screen(door)?.parts.any({ p => p.key == "hide-sxcu" }) {
+    let state = screen(door)?
+    if state.parts.any({ p => p.key == "private-clipboard" }) {
+        fail WindowError { why: "Leave Clipboard before taking a picture.", code: "refused" }
+    }
+    if state.parts.any({ p => p.key == "hide-sxcu" }) {
         fail WindowError { why: "Hide uploader credentials before taking a picture.", code: "refused" }
     }
 }

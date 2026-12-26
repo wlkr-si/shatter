@@ -130,7 +130,7 @@ pub fn commands() -> Vec<Command> {
         entry("ruler X Y X2 Y2 [--scale N]", "ruler", "Measure pixel distance, clockwise angle, bounds and area", false),
         entry("inspect WINDOW_ID", "window.inspect", "Read a window's bounds, owner, display and state", false),
         entry("clipboard view [--pasteboard NAME] [--change N] [--item N --type FORMAT]", "clipboard.view", "List formats per item. Read a bounded preview only for a selected format. Supply the last change number to check for an update.", false),
-        entry("clipboard clear [--pasteboard NAME] [--change N]", "clipboard.clear", "Clear all formats. Supply a change number to clear only the clipboard you inspected.", true),
+        entry("clipboard clear [--pasteboard NAME] --change N", "clipboard.clear", "Confirm the change number from clipboard view to clear all formats. A dry run needs no confirmation.", true),
         entry("index DIR [--absolute] [--recursive|--depth N] [--folders|--folders-only] [--hidden-files] [--hidden-folders] [--format json|compact|text|html|xml] [--indent 0-8] [--blank-lines] [--footer] [--css FILE] [--out FILE]", "index", "List paths and sizes. Names are relative by default. Depth 1 lists direct children, 0 scans all levels. Folder totals count only scanned files. Links are skipped. HTML accepts a local CSS file and blocks resource loads. Preview or save to a new file.", true),
         entry("hash FILE [--algorithm sha256|crc32|md5|sha1|sha384|sha512] [--check HEX | --compare FILE] [--job ID]", "file.hash", "Check a file checksum against a reference or a second file. SHA-256 is the default", false),
         entry("hash status ID", "file.hash.status", "Read progress for a named hash job", false),

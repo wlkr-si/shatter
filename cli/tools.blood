@@ -7,7 +7,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
         let key = args[i]
         let toggle = match key {
             "--front" | "--pressed" | "--yes" | "--recursive" | "--folders" | "--folders-only" |
-            "--hidden-files" | "--hidden-folders" | "--footer" | "--blank-lines" => true,
+            "--absolute" | "--hidden-files" | "--hidden-folders" | "--footer" | "--blank-lines" => true,
             _ => false,
         }
         if toggle && allowed.contains(key) {
@@ -16,10 +16,10 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
             continue
         }
         if !allowed.contains(key) || i + 1 >= args.len() { return usage("Check the option $key in describe.") }
-        let field = key[2..key.len()]
+        let field = if key == "--compare" { "right" } else { key[2..key.len()].clone() }
         let value = args[i + 1]
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
-        if key == "--out" || key == "--folder" || key == "--path" {
+        if key == "--compare" || key == "--out" || key == "--folder" || key == "--path" {
             request = shatter.put(request, field, shatter.quote(absolute(value)))
         } else if key == "--pattern" || key == "--color" || key == "--other" || key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
             request = shatter.put(request, field, shatter.quote(value))
@@ -80,13 +80,13 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "inspect" if args.len() == 2 => ask("{\"ask\":\"window.inspect\",\"id\":${std.num.parse_u64(args[1]) ?? 0}}"),
         "hash" | "metadata" if args.len() >= 2 => {
             let input = "{\"ask\":\"file.$verb\",\"path\":${shatter.quote(absolute(args[1]))}}"
-            if verb == "hash" { return tool_flags(args, 2, input, ["--check"]) }
+            if verb == "hash" { return tool_flags(args, 2, input, ["--check","--compare"]) }
             if args.len() != 2 { return usage("Use metadata FILE.") }
             ask(input)
         }
         "index" if args.len() >= 2 => {
             let input = "{\"ask\":\"index\",\"folder\":${shatter.quote(absolute(args[1]))},\"dry\":$dry}"
-            tool_flags(args, 2, input, ["--recursive","--depth","--folders","--folders-only","--hidden-files","--hidden-folders","--footer","--blank-lines","--indent","--format","--out"])
+            tool_flags(args, 2, input, ["--recursive","--depth","--folders","--folders-only","--absolute","--hidden-files","--hidden-folders","--footer","--blank-lines","--indent","--format","--out"])
         }
         "color" if args.len() >= 2 && args[1] == "copy" => {
             let input = "{\"ask\":\"color.copy\",\"dry\":$dry}"

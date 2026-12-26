@@ -35,6 +35,10 @@ pub fn index_source(items: Vec<str>, format: str, indent: u64, blank: bool, foot
             let label = index_markup(name)
             let cell = if folder { "<strong>$label</strong>" } else { label }
             output.push("<tr><td>$cell</td><td>$bytes</td></tr>\n")
+        } else if name.starts_with("/") {
+            let label = visible(name).replace("\n", "\\n").replace("\t", "\\t")
+            output.push("$label\t$bytes\n")
+            if blank && folder { output.push("\n") }
         } else {
             let parts = name.split("/")
             let last = parts.len() - (if folder { 2 } else { 1 })

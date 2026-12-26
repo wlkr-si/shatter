@@ -192,7 +192,7 @@ priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } 
         return shatter.refuse("refused", "Choose a folder path without links.")
     }
     if !(kind is .Dir) { return shatter.refuse("usage", "Choose a folder.") }
-    for key in ["recursive", "folders", "folders_only", "hidden_files", "hidden_folders", "blank_lines", "footer"] {
+    for key in ["recursive", "folders", "folders_only", "hidden_files", "hidden_folders", "blank_lines", "footer", "absolute"] {
         let value = shatter.field(req, key)
         if !value.is_null() && !value.is_bool() { return shatter.refuse("usage", "Set $key to true or false.") }
     }
@@ -225,6 +225,10 @@ priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } 
     let only = shatter.flag(req, "folders_only")
     let folders = only || shatter.flag(req, "folders") || format == "text"
     let items: Vec<str> = []
+    let base = if !shatter.flag(req, "absolute") { "" } else if root == "/" { "/" } else { "$root/" }
+    if !base.is_empty() && !shatter.field(req, "indent").is_null() {
+        return shatter.refuse("usage", "Choose full paths or an indented tree.")
+    }
     let paths: Vec<str> = [""]
     let parents: Vec<u64> = [0]
     let totals: Vec<u64> = [0]
@@ -251,10 +255,10 @@ priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } 
                 let info = std.sys.Fs.lstat(std.path.join(root, name))?
                 if !(info.kind is .File) { continue }
                 totals[current] += info.len
-                if !only { items.push("{\"name\":${shatter.quote(name)},\"bytes\":${info.len}}") }
+                if !only { items.push("{\"name\":${shatter.quote("$base$name")},\"bytes\":${info.len}}") }
             } else { continue }
             entries += 1
-            size += shatter.quote(name).len() + 58
+            size += shatter.quote("$base$name").len() + 58
             if entries > 10000 || size > 4000000 {
                 return shatter.refuse("refused", "Choose a smaller folder with up to 10000 entries.")
             }
@@ -264,7 +268,7 @@ priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } 
         i -= 1
         let bytes = totals[i]
         totals[parents[i]] += bytes
-        if folders { items.push("{\"name\":${shatter.quote(paths[i])},\"bytes\":$bytes,\"folder\":true}") }
+        if folders { items.push("{\"name\":${shatter.quote("$base${paths[i]}")},\"bytes\":$bytes,\"folder\":true}") }
     }
     items.sort()
     let summary = "{\"count\":${items.len()},\"bytes\":${totals[0]}}"
@@ -346,8 +350,19 @@ priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoErr
             if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return shatter.refuse("usage", "Give a hexadecimal digest.") }
         }
     }
+    let other = ""
+    if op == "file.hash" && !shatter.field(req, "right").is_null() {
+        if !expected.is_empty() { return shatter.refuse("usage", "Choose a digest or a second file.") }
+        let right = shatter.text(req, "right")
+        let problem = check_tool_path(right, true)?
+        if !problem.is_empty() { return problem }
+        other = shatter.native.call(op, shatter.put_text("{}", "path", right))
+        if !shatter.text(other, "error").is_empty() { return other }
+        expected = shatter.text(other, "sha256")
+    }
     let reply = shatter.native.call(op, req)
     if op == "file.hash" && !expected.is_empty() && shatter.text(reply, "error").is_empty() {
+        if !other.is_empty() { reply = shatter.put(reply, "right", other) }
         return shatter.put(reply, "match", std.json.encode(expected == shatter.text(reply, "sha256")))
     }
     reply

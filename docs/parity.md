@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1012 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 479 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 481 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 354 | A useful behavior or option is missing or incomplete. |
+| Gap | 352 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -673,14 +673,14 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | --- | --- | --- |
 | Hash one file | Ran | `hash FILE` then `hash FILE --check SHA256` against an independent digest. |
 | Check reference digest | Ran | `hash FILE` then `hash FILE --check SHA256` against an independent digest. |
-| Two-file hash comparison | Gap | Only SHA-256 with an optional reference is exposed. |
-| CRC-32 | Gap | Only SHA-256 with an optional reference is exposed. |
-| MD5 | Gap | Only SHA-256 with an optional reference is exposed. |
-| SHA-1 | Gap | Only SHA-256 with an optional reference is exposed. |
-| SHA-384 | Gap | Only SHA-256 with an optional reference is exposed. |
-| SHA-512 | Gap | Only SHA-256 with an optional reference is exposed. |
-| Hash progress | Gap | Only SHA-256 with an optional reference is exposed. |
-| Hash cancellation | Gap | Only SHA-256 with an optional reference is exposed. |
+| Two-file hash comparison | Ran | `hash FILE --compare OTHER` matched a renamed copy and rejected a different picture with `match:false`. |
+| CRC-32 | Gap | Only synchronous SHA-256 is exposed. |
+| MD5 | Gap | Only synchronous SHA-256 is exposed. |
+| SHA-1 | Gap | Only synchronous SHA-256 is exposed. |
+| SHA-384 | Gap | Only synchronous SHA-256 is exposed. |
+| SHA-512 | Gap | Only synchronous SHA-256 is exposed. |
+| Hash progress | Gap | Only synchronous SHA-256 is exposed. |
+| Hash cancellation | Gap | Only synchronous SHA-256 is exposed. |
 | Recursive index | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
 | Relative names | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
 | File sizes | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
@@ -699,8 +699,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | XML attributes | Ran | `index DIR --recursive --folders --out table.html --footer` or `table.xml`. Parsed both, including names with ampersands and angle brackets. All paths are relative. |
 | Compact index | Ran | `index DIR --recursive --folders --format compact --out pairs.json` returned six pairs of names and byte counts. |
 | Save structured JSON | Ran | `index DIR --recursive --folders --out table.json` wrote 6 entries totaling 14 bytes. |
-| Custom CSS | Gap | HTML uses a fixed stylesheet. Only relative names are emitted. |
-| Absolute path display | Gap | HTML uses a fixed stylesheet. Only relative names are emitted. |
+| Absolute path display | Ran | `index DIR --recursive --folders --absolute --format html` displayed full paths and escaped markup. Relative names remain the default. |
+| Custom CSS | Gap | HTML uses a fixed stylesheet. |
 | Metadata report | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
 | Freshly encoded PNG | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
 | Tag filter | Gap | No in-place modification of originals. |
@@ -1415,7 +1415,7 @@ The [public changelog](https://getsharex.com/changelog) has 121 dated headings f
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The tool tables above give examples, fixtures and remaining options. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **312** · Pending **588** · Gap **562** · Access **204** · Windows **80** · Note **389**
+Ran **313** · Pending **588** · Gap **561** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -2627,7 +2627,7 @@ Ran **312** · Pending **588** · Gap **562** · Access **204** · Windows **80*
 | 9 | Pending | Encoding progress |
 | 10 | Pending | Watch move handling |
 | 11 | Gap | Regex rewrite of result URL |
-| 12 | Gap | Compare two files in checksum view |
+| 12 | Ran | Compare two files via `hash FILE --compare OTHER` |
 | 13 | Ran | `clipboard view` on named board |
 | 14 | Note | Effects reference |
 | 15 | Gap | SXIE enable prompt |

@@ -610,16 +610,13 @@ impl Window {
         }
         let id = self.editor.id.clone();
         let destination = self.editor_generation() + 1;
-        self.run(
-            move || Ok(ask(json!({"ask":"edit.flush","id":id}))),
-            move |s, reply| {
-                if s.editor_generation() == destination
-                    && let Err(why) = reply
-                {
-                    s.fail(why);
-                }
-            },
-        );
+        self.request(json!({"ask":"edit.flush","id":id}), move |s, reply| {
+            if s.editor_generation() == destination
+                && let Err(why) = reply
+            {
+                s.fail(why);
+            }
+        });
     }
 
     pub(crate) fn flush_editor(&mut self, then: impl FnOnce(&mut Window) + Send + 'static) -> bool {
@@ -628,23 +625,20 @@ impl Window {
         }
         let id = self.editor.id.clone();
         let generation = self.editor_generation();
-        self.run(
-            move || Ok(ask(json!({"ask":"edit.flush","id":id}))),
-            move |s, reply| {
-                if s.page == "Editor" && s.editor_generation() == generation {
-                    match reply {
-                        Ok(reply) => {
-                            s.editor.earlier_copy = field(&reply, "earlier_copy").into();
-                            then(s)
-                        }
-                        Err(why) => {
-                            then(s);
-                            s.fail(why)
-                        }
+        self.request(json!({"ask":"edit.flush","id":id}), move |s, reply| {
+            if s.page == "Editor" && s.editor_generation() == generation {
+                match reply {
+                    Ok(reply) => {
+                        s.editor.earlier_copy = field(&reply, "earlier_copy").into();
+                        then(s)
+                    }
+                    Err(why) => {
+                        then(s);
+                        s.fail(why)
                     }
                 }
-            },
-        );
+            }
+        });
         true
     }
 

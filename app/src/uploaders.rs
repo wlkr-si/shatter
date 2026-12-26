@@ -5,6 +5,7 @@ use rune::{Image, SecretInput, SurfaceFit, secret_input};
 use settings::field_box;
 use ui::glyph;
 
+#[derive(Default)]
 pub struct Uploaders {
     path: TextEdit,
     profiles: Vec<String>,
@@ -69,29 +70,6 @@ impl Uploaders {
     pub fn leave(&mut self) {
         self.draft = None;
         self.prompts.clear();
-    }
-
-    pub fn new() -> Self {
-        Self {
-            path: TextEdit::new(""),
-            profiles: Vec::new(),
-            directory: Directory::default(),
-            stores: Value::Null,
-            browser: None,
-            more: None,
-            active: String::new(),
-            picture: String::new(),
-            movie: String::new(),
-            recent: Vec::new(),
-            confirm: false,
-            profile: None,
-            test: None,
-            deleting: None,
-            draft: None,
-            prompts: vec![],
-            choose: None,
-            qr: None,
-        }
     }
 }
 

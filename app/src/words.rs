@@ -310,29 +310,26 @@ fn change_line(s: &mut Window, tx: &mut Tx, line: usize, text: Option<String>) {
     w.address = None;
     w.pending = true;
     tx.blur();
-    s.run(
-        move || Ok(ask(request)),
-        move |s, result| {
-            let Some(w) = s.words.as_mut().filter(|w| w.ticket == ticket) else { return };
-            w.pending = false;
-            match result {
-                Ok(reply) => {
-                    if reply["changed"] == true
-                        && let Some(page) = &mut w.page
-                    {
-                        for key in ["reading", "lines", "text"] {
-                            page[key] = reply[key].clone();
-                        }
-                    }
-                    w.correction = None;
-                    if reply["changed"] == true {
-                        s.notice = if restoring { "Reading restored".into() } else { "Correction saved".into() };
+    s.request(request, move |s, result| {
+        let Some(w) = s.words.as_mut().filter(|w| w.ticket == ticket) else { return };
+        w.pending = false;
+        match result {
+            Ok(reply) => {
+                if reply["changed"] == true
+                    && let Some(page) = &mut w.page
+                {
+                    for key in ["reading", "lines", "text"] {
+                        page[key] = reply[key].clone();
                     }
                 }
-                Err(why) => s.fail(why),
+                w.correction = None;
+                if reply["changed"] == true {
+                    s.notice = if restoring { "Reading restored".into() } else { "Correction saved".into() };
+                }
             }
-        },
-    );
+            Err(why) => s.fail(why),
+        }
+    });
 }
 
 fn address(s: &mut Window, action: &'static str, code: Option<&str>) {

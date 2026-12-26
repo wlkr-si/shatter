@@ -30,6 +30,7 @@ const PAGES: [&str; 5] = ["Library", "Editor", "Settings", "Workflows", "Uploade
 type Job = Box<dyn FnOnce() + Send>;
 type Reply<T> = Result<T, String>;
 
+#[derive(Default)]
 struct Window {
     page: &'static str,
     notice: String,
@@ -56,42 +57,23 @@ struct Window {
 impl Window {
     fn new(handle: AppHandle<Self>) -> Self {
         let interactive = !rune::is_headless() || std::env::args().any(|arg| arg == "--realtime");
-        let editor_watch = interactive.then(|| editor::watch(handle.clone()));
-        if interactive {
-            library::watch(handle.clone())
-        }
-        let worker = if !interactive {
-            None
-        } else {
+        let worker = interactive.then(|| {
+            library::watch(handle.clone());
             let (send, receive) = mpsc::channel::<Job>();
             std::thread::spawn(move || {
                 for job in receive {
                     job()
                 }
             });
-            Some((handle, send))
-        };
+            (handle.clone(), send)
+        });
         Self {
-            editor: editor::Editor::new(),
-            editor_generation: Arc::default(),
-            movie: None,
-            movie_error: None,
-            waker: None,
             page: "Library",
-            notice: String::new(),
-            error: false,
             library: library::Library::new(),
-            settings: settings::Settings::default(),
-            tools: tools::Tools::default(),
-            uploaders: uploaders::Uploaders::new(),
-            workflows: workflows::Workflows::default(),
-            words: None,
-            cache: None,
+            editor: editor::Editor::new(),
+            editor_watch: interactive.then(|| editor::watch(handle)),
             worker,
-            editor_watch,
-            pending: 0,
-            capture_menu: false,
-            focused: false,
+            ..Self::default()
         }
     }
 
@@ -115,42 +97,58 @@ impl Window {
     }
 
     fn run_quietly<T: Send + 'static>(&mut self, work: impl FnOnce() -> Reply<T> + Send + 'static, then: impl FnOnce(&mut Self, T) + Send + 'static) {
+        self.dispatch(work, move |s, result| match result {
+            Ok(data) => then(s, data),
+            Err(message) => s.fail(message),
+        })
+    }
+
+    fn request(&mut self, request: Value, then: impl FnOnce(&mut Self, Reply<Value>) + Send + 'static) {
+        self.notice.clear();
+        self.error = false;
+        self.dispatch(move || line::ask(request), then)
+    }
+
+    fn dispatch<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(&mut Self, T) + Send + 'static) {
         self.pending += 1;
-        let done = move |s: &mut Self, result: Reply<T>| {
+        let done = move |s: &mut Self, result| {
             s.pending -= 1;
-            match result {
-                Ok(data) => then(s, data),
-                Err(message) => s.fail(message),
-            }
+            then(s, result);
         };
         if let Some((handle, send)) = &self.worker {
             let handle = handle.clone();
-            let _ = send.send(Box::new(move || {
-                let result = work();
-                handle.update(move |s, tx| {
-                    let page = s.page;
-                    let version = s.library.version();
-                    let reveal = s.library.awaiting_selection();
-                    let generation = s.editor_generation();
-                    let loading = s.movie.is_none() && s.editor.loading();
-                    done(s, result);
-                    if page != s.page || generation != s.editor_generation() || version != s.library.version() || loading {
-                        if rune::is_headless() {
-                            tx.instant();
-                        } else {
-                            tx.animated();
-                        }
-                        tx.unclipped_flights();
-                        if s.page == "Library" {
-                            if reveal && !s.library.awaiting_selection() {
-                                tx.scroll_to_instant("captures", 0., 0.);
-                            } else if page != s.page {
-                                s.library.restore_scroll(tx);
+            if send
+                .send(Box::new(move || {
+                    let result = work();
+                    handle.update(move |s, tx| {
+                        let page = s.page;
+                        let version = s.library.version();
+                        let reveal = s.library.awaiting_selection();
+                        let generation = s.editor_generation();
+                        let loading = s.movie.is_none() && s.editor.loading();
+                        done(s, result);
+                        if page != s.page || generation != s.editor_generation() || version != s.library.version() || loading {
+                            if rune::is_headless() {
+                                tx.instant();
+                            } else {
+                                tx.animated();
+                            }
+                            tx.unclipped_flights();
+                            if s.page == "Library" {
+                                if reveal && !s.library.awaiting_selection() {
+                                    tx.scroll_to_instant("captures", 0., 0.);
+                                } else if page != s.page {
+                                    s.library.restore_scroll(tx);
+                                }
                             }
                         }
-                    }
-                });
-            }));
+                    });
+                }))
+                .is_err()
+            {
+                self.pending -= 1;
+                self.fail("The window worker stopped. Reopen Shatter.".into());
+            }
         } else {
             done(self, work());
         }

@@ -123,18 +123,15 @@ impl Window {
         self.tools.failure.clear();
         let page = self.editor_generation();
         let revision = self.tools.revision;
-        self.run_quietly(
-            move || Ok(work()),
-            move |s, result| {
-                if s.page != "Tools" || page != s.editor_generation() || revision != s.tools.revision {
-                    return;
-                }
-                match result {
-                    Ok(value) => receive(s, value),
-                    Err(error) => s.tools.failure = error,
-                }
-            },
-        );
+        self.dispatch(work, move |s, result| {
+            if s.page != "Tools" || page != s.editor_generation() || revision != s.tools.revision {
+                return;
+            }
+            match result {
+                Ok(value) => receive(s, value),
+                Err(error) => s.tools.failure = error,
+            }
+        });
     }
 }
 

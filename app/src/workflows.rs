@@ -33,17 +33,17 @@ impl Workflows {
     fn show_runs(&mut self, runs: Vec<Value>, cache: Option<&ImageCache>) {
         self.runs = runs;
         let preview = waiting(self).and_then(|run| Some((run["thumb"].as_str()?.to_owned(), run["inode"].as_u64()?)));
-        if let Some(cache) = cache {
-            if self.thumbnail.as_ref().map(|(path, inode, _)| (path, inode)) != preview.as_ref().map(|(path, inode)| (path, inode)) {
-                if let Some((_, _, old)) = self.thumbnail.take() {
-                    cache.evict(old.id());
-                }
-                self.thumbnail = preview.map(|(path, inode)| {
-                    let image = cache.file_scaled(&path, 108., 2.);
-                    image.warm();
-                    (path, inode, image)
-                });
+        if let Some(cache) = cache
+            && self.thumbnail.as_ref().map(|(path, inode, _)| (path, inode)) != preview.as_ref().map(|(path, inode)| (path, inode))
+        {
+            if let Some((_, _, old)) = self.thumbnail.take() {
+                cache.evict(old.id());
             }
+            self.thumbnail = preview.map(|(path, inode)| {
+                let image = cache.file_scaled(&path, 108., 2.);
+                image.warm();
+                (path, inode, image)
+            });
         }
         if !self.runs.iter().any(|run| run["run"].as_str() == self.tracking.as_deref()) {
             self.tracking = waiting(self).map(|run| field(run, "run").to_owned());
@@ -387,25 +387,22 @@ impl Window {
         let id = self.library.selected.as_ref().map_or("latest", |v| field(v, "id")).to_owned();
         self.workflows.failure = None;
         let title = name.clone();
-        self.run(
-            move || Ok(ask(json!({"ask":"workflow.run","name":name,"id":id}))),
-            move |s, result| {
-                let v = match result {
-                    Ok(v) => v,
-                    Err(why) => {
-                        s.workflows.failure = Some((title, why));
-                        return;
-                    }
-                };
-                if let Some(run) = v["run"].as_str() {
-                    s.workflows.tracking = Some(run.to_owned());
-                    s.refresh_workflow_runs();
+        self.request(json!({"ask":"workflow.run","name":name,"id":id}), move |s, result| {
+            let v = match result {
+                Ok(v) => v,
+                Err(why) => {
+                    s.workflows.failure = Some((title, why));
                     return;
                 }
-                let saved = field(&v, "saved");
-                s.notice = if saved.is_empty() { "Workflow complete".into() } else { format!("Saved {saved}") };
-            },
-        )
+            };
+            if let Some(run) = v["run"].as_str() {
+                s.workflows.tracking = Some(run.to_owned());
+                s.refresh_workflow_runs();
+                return;
+            }
+            let saved = field(&v, "saved");
+            s.notice = if saved.is_empty() { "Workflow complete".into() } else { format!("Saved {saved}") };
+        })
     }
     fn refresh_workflow_runs(&mut self) {
         let tracked = self.workflows.tracking.clone();

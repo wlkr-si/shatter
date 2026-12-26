@@ -240,26 +240,23 @@ impl Window {
         if !self.settings.writing.insert(index) {
             return;
         }
-        self.run(
-            move || Ok(ask(json!({"ask":"uploader.set","id":id}))),
-            move |s, result| {
-                s.settings.writing.remove(&index);
-                match result {
-                    Ok(reply) => {
-                        s.settings.errors.remove(&index);
-                        s.settings.active = field(&reply, "id").into();
-                        if undo {
-                            s.settings.undo = None;
-                        } else if reply["changed"] == true {
-                            s.settings.undo = Some((index, reply["previous"].clone()));
-                        }
-                    }
-                    Err(why) => {
-                        s.settings.errors.insert(index, why);
+        self.request(json!({"ask":"uploader.set","id":id}), move |s, result| {
+            s.settings.writing.remove(&index);
+            match result {
+                Ok(reply) => {
+                    s.settings.errors.remove(&index);
+                    s.settings.active = field(&reply, "id").into();
+                    if undo {
+                        s.settings.undo = None;
+                    } else if reply["changed"] == true {
+                        s.settings.undo = Some((index, reply["previous"].clone()));
                     }
                 }
-            },
-        )
+                Err(why) => {
+                    s.settings.errors.insert(index, why);
+                }
+            }
+        })
     }
 
     fn write_setting(&mut self, index: usize, value: Value, undo: bool, tx: &mut Tx) {

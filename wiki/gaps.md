@@ -8,9 +8,9 @@ This list follows the closeout comments on [#35](https://github.com/wlkr-si/shat
 - [#36](https://github.com/wlkr-si/shatter/issues/36): Check the default recording hotkey and menu action, same-display movement, cross-display refusal, resumed frame timing and audio sync, and stream cleanup after an error. Try system sound and microphone separately. With desktop icons hidden, check stills, frozen selections and recordings across a Finder relaunch while regular Finder windows remain. Check the opt-in login halo and Stop.
 - [#37](https://github.com/wlkr-si/shatter/issues/37): Check activation and focus return, real keyboard and mouse input on mixed-scale displays, slider drags, redraw pacing and the animation switch. Check pointer confinement and release after confirmation, Escape, display change, failure and process exit.
 - [#38](https://github.com/wlkr-si/shatter/issues/38): Check the arrow midpoint and head, duplicate and clear shortcuts with undo, and a covered capture against its export after live capture is approved.
-- [#39](https://github.com/wlkr-si/shatter/issues/39): Check a capture through a preset, gradient stop editing and selecting the finished file in Finder. The foreground mask slider remains open.
+- [#39](https://github.com/wlkr-si/shatter/issues/39): Check a capture through a preset, gradient stop editing and selecting the finished file in Finder.
 - [#40](https://github.com/wlkr-si/shatter/issues/40): The reviewed upload and credential paths used loopback fixtures. No outside host was used.
-- [#41](https://github.com/wlkr-si/shatter/issues/41): Check full-screen navigation, Finder drag-out of a covered picture, playback while the window is hidden, and preview level changes in both directions while another app has focus.
+- [#41](https://github.com/wlkr-si/shatter/issues/41): Check full-screen navigation, the foreground comparison divider, Finder drag-out of a covered picture, playback while the window is hidden, and preview level changes in both directions while another app has focus.
 - [#42](https://github.com/wlkr-si/shatter/issues/42): Check a dated threshold save and an approved archive workflow after covering part of a capture.
 - [#43](https://github.com/wlkr-si/shatter/issues/43): Check physical Tab and Escape in fields and menus, middle drag, secondary click, reassigned keys, and automatic fit on Retina and an external display.
 - [#44](https://github.com/wlkr-si/shatter/issues/44): Check trusted explicit and implicit FTPS hosts, and a rename followed by deletion on a real WebDAV or S3 service.
@@ -27,7 +27,7 @@ This list follows the closeout comments on [#35](https://github.com/wlkr-si/shat
 - [#36](https://github.com/wlkr-si/shatter/issues/36): Bytes still buffered at interruption can be lost. A take stopped before its first fragment may be unreadable.
 - [#37](https://github.com/wlkr-si/shatter/issues/37): The generated overlay checks did not measure physical confinement or native panel lifetime.
 - [#38](https://github.com/wlkr-si/shatter/issues/38): Legacy edit documents receive the same new complexity limits. The review did not use live capture.
-- [#39](https://github.com/wlkr-si/shatter/issues/39): Effects retain a 64-megapixel limit. The review did not test hostile packages or live capture.
+- [#39](https://github.com/wlkr-si/shatter/issues/39): Effects retain a 64-megapixel limit. The [09:10 run](log.md) refused 160 hostile or damaged packages and eight damaged color cubes. Live capture remains unchecked.
 - [#40](https://github.com/wlkr-si/shatter/issues/40): Provider receipt and behavior remain unverified outside loopback fixtures.
 - [#41](https://github.com/wlkr-si/shatter/issues/41): Direct GPU texture counts remain unmeasured.
 - [#42](https://github.com/wlkr-si/shatter/issues/42): The review did not run adversarial archive tests or live capture.
@@ -46,4 +46,4 @@ The [second-wave choices](second-wave.md) leave these outside the product: photo
 
 ## Other open parity rows
 
-The one remaining `Gap` row is the request to choose between editor generations in a ShareX demonstration post. Other unfinished product rows remain `Pending`, `Windows` or `Access` in [parity.md](../docs/parity.md), with the reason in each row.
+The editor-generation chooser is out of scope because Shatter has one editor. See [parity.md](../docs/parity.md) for the remaining checks and limits.

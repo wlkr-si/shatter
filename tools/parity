@@ -1,51 +1,67 @@
 #!/usr/bin/env python3
-import subprocess
-import sys
+import argparse
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-root = Path(__file__).resolve().parent.parent
-home = root / "tools" / "dev"
+parser = argparse.ArgumentParser(description="Count the option and action rows in docs/parity.md.")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--check", action="store_true", help="Require the published counts to match.")
+mode.add_argument("--write", action="store_true", help="Update the published counts.")
+args = parser.parse_args()
 
-subprocess.run([str(home), "home"], check=True, stdout=subprocess.DEVNULL)
-path = root / "docs" / "parity.md"
+path = Path(__file__).resolve().parent.parent / "docs" / "parity.md"
+original = path.read_text()
+coverage = original.split("\n## Changelog index\n", 1)[0]
 statuses = ("Ran", "Pending", "Gap", "Out of scope", "Windows", "Access")
-counts = Counter()
 sections = defaultdict(Counter)
-declared = Counter()
-section = "(before first section)"
-rows_started = False
+section = ""
+table = False
+posts = set()
 
-for line in path.read_text().splitlines():
+for line in coverage.splitlines():
     if line.startswith("## "):
-        section = line[3:].strip()
-        if section == "Changelog index":
-            break
-        rows_started = True
+        section = line[3:]
+    if not line.startswith("| ") or not line.endswith("|"):
+        table = False
         continue
-    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-    if not rows_started and len(cells) == 3 and cells[0] in statuses:
-        if cells[1].isdigit():
-            declared[cells[0]] = int(cells[1])
+    cells = [cell.strip() for cell in line[1:-1].split("|", 2)]
+    if len(cells) != 3:
+        table = False
         continue
-    if rows_started and len(cells) >= 3 and cells[1] in statuses:
-        counts[cells[1]] += 1
-        sections[section][cells[1]] += 1
+    first, status, rest = cells
+    if status == "Status":
+        table = True
+        continue
+    if not table or not first or not rest:
+        continue
+    if section == "Public demonstration posts":
+        posts.update(re.findall(r"https://x\.com/ShareX/status/\d+", first))
+    if status in statuses:
+        sections[section][status] += 1
+
+counts = sum(sections.values(), Counter())
+total = sum(counts.values())
+guides = len(set(re.findall(r"https://getsharex\.com/docs/[\w-]+", coverage)))
+updated = re.sub(r"\*\*\d+ option and action rows\*\*", f"**{total} option and action rows**", original)
+updated = re.sub(r"\*\*\d+ public guides\*\*", f"**{guides} public guides**", updated)
+updated = re.sub(r"\d+(?= linked posts\]| distinct public posts)", str(len(posts)), updated)
+for status in statuses:
+    pattern = rf"^(\| {status} \| )\d+( \|)"
+    updated = re.sub(pattern, rf"\g<1>{counts[status]}\2", updated, count=1, flags=re.M)
 
 print("Rows by status")
 for status in statuses:
     print(f"{status}: {counts[status]}")
 print("Rows by section")
-for name in sections:
-    summary = ", ".join(f"{status} {sections[name][status]}" for status in statuses if sections[name][status])
+for name, counted in sections.items():
+    summary = ", ".join(f"{status} {counted[status]}" for status in statuses if counted[status])
     print(f"{name}: {summary}")
-print(f"Total: {sum(counts.values())}")
+print(f"Total: {total}")
+print(f"Public guides: {guides}")
+print(f"Public demonstration posts: {len(posts)}")
 
-if "--check" in sys.argv[1:]:
-    errors = []
-    for status in statuses:
-        if declared[status] != counts[status]:
-            errors.append(f"{status}: table says {declared[status]}, rows say {counts[status]}")
-    if errors:
-        print("Totals table does not match parity rows: " + "; ".join(errors), file=sys.stderr)
-        sys.exit(1)
+if args.write and updated != original:
+    path.write_text(updated)
+if args.check and updated != original:
+    parser.exit(1, "Published counts differ from the parity rows. Run tools/parity --write.\n")

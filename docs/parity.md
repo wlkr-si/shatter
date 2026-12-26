@@ -6,8 +6,8 @@ On 26 December 2026 this pass recorded **1078 option and action rows** across **
 | --- | ---: | --- |
 | Ran | 877 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 41 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 1 | A useful behavior or option is missing or incomplete. |
-| Out of scope | 77 | Shatter is a capture app. |
+| Gap | 0 | A useful behavior or option is missing or incomplete. |
+| Out of scope | 78 | Shatter is a capture app. |
 | Windows | 31 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 51 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -1129,7 +1129,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 24](https://x.com/ShareX/status/2061155932155895879) | Ran | `shot --page editor --do 'key \'` hid the rail, action bar and inspector. `press show-tools` restored them. |
 | [Post 25](https://x.com/ShareX/status/2060915206973276617) | Pending | No rotation gesture was sent to the installed editor. This still needs an interactive check. |
 | [Post 26](https://x.com/ShareX/status/2057462804118995010) | Ran | `settings set accent '#6F54C8'` and `shot --page Settings` showed the custom accent in both themes. |
-| [Post 27](https://x.com/ShareX/status/2051684934868234331) | Gap | Choose between editor generations |
+| [Post 27](https://x.com/ShareX/status/2051684934868234331) | Out of scope | Shatter has one editor. |
 | [Post 28](https://x.com/ShareX/status/2051268896234029473) | Ran | `press layer-m1`, `drag 614 297 561 244`, `press arrow-classic` and `press arrow-open` set a bend at (709,129) with endpoints fixed at (966,154) and (614,266). |
 | [Post 29](https://x.com/ShareX/status/2041953520706875831) | Ran | Platform glyph via `edit ID add emoji`. No Windows artwork. |
 | [Post 30](https://x.com/ShareX/status/1972233757844525370) | Ran | Spotlight via `overlay tool spotlight` |

@@ -1,0 +1,161 @@
+namespace shatter
+
+@derive(Copy, std.Json, Eq)
+pub struct PickBox {
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub w: i64 = 0
+    pub h: i64 = 0
+}
+
+@derive(Copy, std.Json)
+pub struct PickModifiers {
+    pub shift: bool = false
+    pub control: bool = false
+    pub option: bool = false
+}
+
+@derive(std.Json)
+pub struct Selection {
+    pub bounds: PickBox
+    pub rect: PickBox = PickBox {}
+    pub last: PickBox = PickBox {}
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub fixed: bool = false
+    pub dragging: bool = false
+    pub moving: bool = false
+    pub space: bool = false
+    pub square: bool = false
+    pub aspect: bool = false
+    pub anchor_x: i64 = 0
+    pub anchor_y: i64 = 0
+    pub edge_x: i64 = 0
+    pub edge_y: i64 = 0
+    pub start: PickBox = PickBox {}
+    pub ratio: PickBox = PickBox {}
+}
+
+pub fn PickBox.valid(b: PickBox) -> bool { b.w > 0 && b.h > 0 }
+
+pub fn PickBox.contains(b: PickBox, x: i64, y: i64) -> bool {
+    x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h
+}
+
+priv fn span(a: i64, b: i64) -> i64 { std.num.max(a, b) - std.num.min(a, b) }
+
+priv fn slide(b: PickBox, dx: i64, dy: i64, limit: PickBox) -> PickBox {
+    PickBox {
+        x: std.num.clamp(b.x + dx, limit.x, limit.x + limit.w - b.w)
+        y: std.num.clamp(b.y + dy, limit.y, limit.y + limit.h - b.h)
+        w: b.w
+        h: b.h
+    }
+}
+
+priv fn edge(p: i64, a: i64, width: i64) -> i64 {
+    if span(p, a) <= 5 && span(p, a) <= span(p, a + width) { return -1 }
+    if span(p, a + width) <= 5 { return 1 }
+    0
+}
+
+priv fn begin_pick(mut s: Selection, snap: PickBox) {
+    let r = s.rect
+    let hx = edge(s.x, r.x, r.w)
+    let hy = edge(s.y, r.y, r.h)
+    let handle = s.fixed && ((hx != 0 && (hy != 0 || span(s.y, r.y + r.h / 2) <= 5)) ||
+        (hy != 0 && span(s.x, r.x + r.w / 2) <= 5))
+    s.dragging = true
+    s.moving = s.fixed && !handle && (s.space || r.contains(s.x, s.y))
+    s.edge_x = if handle { hx } else { 1 }
+    s.edge_y = if handle { hy } else { 1 }
+    s.anchor_x = if handle && hx > 0 { r.x } else if handle { r.x + r.w } else { s.x }
+    s.anchor_y = if handle && hy > 0 { r.y } else if handle { r.y + r.h } else { s.y }
+    s.start = if handle || s.moving { r } else { PickBox {} }
+    s.fixed = handle || s.moving
+    if !s.fixed { s.rect = snap }
+}
+
+priv fn reshape(s: Selection, square: bool, lock: bool) -> PickBox {
+    let b = s.bounds
+    let ax = s.anchor_x
+    let ay = s.anchor_y
+    let west = s.edge_x != 0 && s.x < ax
+    let north = s.edge_y != 0 && s.y < ay
+    let w = if s.edge_x == 0 { s.start.w } else { span(ax, s.x) }
+    let h = if s.edge_y == 0 { s.start.h } else { span(ay, s.y) }
+    if square || s.square || s.aspect || lock {
+        let ratio = if square || s.square { PickBox { w: 1, h: 1 } }
+            else if s.aspect && s.ratio.valid() { s.ratio }
+            else if s.start.valid() { s.start } else { b }
+        let max_w = if s.edge_x == 0 { b.w } else if west { ax - b.x } else { b.x + b.w - ax }
+        let max_h = if s.edge_y == 0 { b.h } else if north { ay - b.y } else { b.y + b.h - ay }
+        if s.edge_x == 0 || (s.edge_y != 0 && h * ratio.w > w * ratio.h) {
+            w = (h * ratio.w + ratio.h / 2) / ratio.h
+        }
+        w = std.num.min(w, std.num.min(max_w, (max_h * ratio.w + ratio.h / 2) / ratio.h))
+        h = std.num.min(max_h, (w * ratio.h + ratio.w / 2) / ratio.w)
+    }
+    let x = if s.edge_x == 0 { s.start.x + (s.start.w - w) / 2 } else if west { ax - w } else { ax }
+    let y = if s.edge_y == 0 { s.start.y + (s.start.h - h) / 2 } else if north { ay - h } else { ay }
+    slide(PickBox { x, y, w, h }, 0, 0, b)
+}
+
+pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: PickBox, mods: PickModifiers) {
+    let b = s.bounds
+    let prev_x = s.x
+    let prev_y = s.y
+    s.x = std.num.clamp(x, b.x, b.x + b.w)
+    s.y = std.num.clamp(y, b.y, b.y + b.h)
+    if action == "down" {
+        begin_pick(mut s, snap)
+        return
+    }
+    if !s.dragging {
+        if !s.fixed { s.rect = snap }
+        return
+    }
+    if s.moving || (s.space && s.fixed) {
+        let old = s.rect
+        s.rect = slide(old, s.x - prev_x, s.y - prev_y, b)
+        s.anchor_x += s.rect.x - old.x
+        s.anchor_y += s.rect.y - old.y
+        s.start.x += s.rect.x - old.x
+        s.start.y += s.rect.y - old.y
+    } else if s.x != prev_x || s.y != prev_y {
+        s.rect = reshape(s, mods.shift, mods.control)
+        s.fixed = true
+    }
+    if action == "up" {
+        s.dragging = false
+        s.moving = false
+        s.fixed = s.rect.valid()
+    }
+}
+
+pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {
+    let step: i64 = if shift { 10 } else { 1 }
+    match key {
+        "space" => s.space = true,
+        "space-up" => s.space = false,
+        "square" => s.square = !s.square,
+        "aspect" => {
+            s.aspect = !s.aspect
+            s.ratio = if s.rect.valid() { s.rect } else { s.bounds }
+        }
+        "last" => {
+            if !s.last.valid() { return false }
+            s.rect = s.last
+            s.fixed = true
+        }
+        "left" | "right" | "up" | "down" => {
+            if !s.rect.valid() { return false }
+            let dx = if key == "right" { step } else if key == "left" { -step } else { 0 }
+            let dy = if key == "down" { step } else if key == "up" { -step } else { 0 }
+            s.rect = slide(s.rect, dx, dy, s.bounds)
+            s.fixed = true
+        }
+        _ => return false,
+    }
+    true
+}

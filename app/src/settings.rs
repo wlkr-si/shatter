@@ -287,10 +287,13 @@ impl Window {
                 let Some(item) = s.settings.fields.get_mut(index).filter(|item| item.key == requested) else { return };
                 let reply = match result {
                     Ok(v) => v,
-                    Err(why) => {
+                    Err(mut why) => {
                         if let Some(current) = current {
                             item.value = current["value"].clone();
                             ui::appearance_setting(&requested, &item.value);
+                            if why == "This setting changed. Reload Settings and try again." {
+                                why = "This setting changed elsewhere. Revert to the current value or try again.".into();
+                            }
                         }
                         s.settings.errors.insert(index, why);
                         return;
@@ -1090,6 +1093,9 @@ fn accent_options(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         .spellcheck(false)
         .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|setting| &mut setting.edit))
         .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx))
+        .on_input_change(move |s: &mut Window, _| {
+            s.settings.errors.remove(&i);
+        })
         .on_focus_change(move |s: &mut Window, focus, tx| {
             if !focus && s.page == "Settings" && !s.settings.errors.contains_key(&i) && s.settings.fields.get(i).is_some_and(|v| v.edit.text != setting_text(&v.key, &v.value)) {
                 s.save_setting(i, tx)
@@ -1252,6 +1258,9 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             .spellcheck(false)
             .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))
             .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx))
+            .on_input_change(move |s: &mut Window, _| {
+                s.settings.errors.remove(&i);
+            })
             .on_focus_change(move |s: &mut Window, focus, tx| {
                 if !focus && s.page == "Settings" && !s.settings.errors.contains_key(&i) && s.settings.fields.get(i).is_some_and(|v| v.edit.text != setting_text(&v.key, &v.value)) {
                     s.save_setting(i, tx)

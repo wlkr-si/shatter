@@ -776,10 +776,14 @@ fn mask_source(text: &str) -> String {
     }
     let mut chars = text.char_indices();
     let mut key = String::new();
+    let mut depth = 0;
     while let Some((start, ch)) = chars.next() {
         if ch != '"' {
-            if ch.is_ascii_digit() || ch == '-' {
-                masked[start] = b'*';
+            match ch {
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                c if c.is_ascii_digit() || c == '-' => masked[start] = b'*',
+                _ => {}
             }
             continue;
         }
@@ -790,7 +794,7 @@ fn mask_source(text: &str) -> String {
                 let token = serde_json::from_str::<String>(&text[start..=end]).unwrap_or_default();
                 if text[end + 1..].trim_start().starts_with(':') {
                     key = token;
-                } else if token != "REPLACE_CREDENTIAL" && !public_value(&key, &token) {
+                } else if token != "REPLACE_CREDENTIAL" && !(depth == 1 && public_value(&key, &token)) {
                     masked[start + 1..end].fill(b'*');
                 }
                 break;

@@ -31,7 +31,7 @@ static NSString *TemplateOrigin(NSString *text) {
   return Origin([NSURL URLWithString:authority]);
 }
 
-static NSDictionary *Reject(NSError **error, NSString *code, NSString *message) {
+static NSDictionary *Reject(ShatterError error, NSString *code, NSString *message) {
   if (error) *error = ShatterRefusal(code, message);
   return nil;
 }
@@ -104,7 +104,7 @@ static NSData *SecretData(NSString *origin, NSString *value) {
   return [NSJSONSerialization dataWithJSONObject:@{@"origin": origin, @"value": value} options:0 error:nil];
 }
 
-static NSDictionary *SecretOp(NSDictionary *input, NSError **error, NSString *mode) {
+static NSDictionary *SecretOp(NSDictionary *input, ShatterError error, NSString *mode) {
   NSString *name = String(input[@"name"]);
   if (!Account(name)) return Reject(error, @"usage", @"Give a valid Keychain item name.");
   if ([mode isEqual:@"has"]) {
@@ -145,7 +145,7 @@ static NSDictionary *SecretOp(NSDictionary *input, NSError **error, NSString *mo
 @implementation ShatterSeals
 @end
 
-static NSString *Seal(NSString *literal, ShatterSeals *seals, NSError **error) {
+static NSString *Seal(NSString *literal, ShatterSeals *seals, ShatterError error) {
   if (!literal.length) return @"";
   if (!seals.origin) {
     Reject(error, @"usage", @"Credentials require a fixed HTTPS request origin or a local mock origin.");
@@ -160,7 +160,7 @@ static NSString *Seal(NSString *literal, ShatterSeals *seals, NSError **error) {
   return [NSString stringWithFormat:@"%@%@}", SecretPrefix, account];
 }
 
-static BOOL SaveSeals(ShatterSeals *seals, NSDictionary *input, NSError **error) {
+static BOOL SaveSeals(ShatterSeals *seals, NSDictionary *input, ShatterError error) {
   if (!seals.pending.count || [input[@"dry"] isEqual:@YES]) return YES;
   NSString *journal = String(input[@"journal"]);
   if (!journal.isAbsolutePath) {
@@ -181,7 +181,7 @@ static BOOL SaveSeals(ShatterSeals *seals, NSDictionary *input, NSError **error)
   return YES;
 }
 
-NSString *ShatterSealStore(NSString *scope, NSDictionary *values, NSDictionary *input, NSError **error) {
+NSString *ShatterSealStore(NSString *scope, NSDictionary *values, NSDictionary *input, ShatterError error) {
   ShatterSeals *seals = [ShatterSeals new];
   seals.pending = [NSMutableDictionary dictionary];
   seals.origin = scope;
@@ -227,7 +227,7 @@ static BOOL SyntaxEscape(unichar ch) {
 }
 
 static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar stop, BOOL protect,
-                              ShatterSeals *seals, NSUInteger depth, NSError **error) {
+                              ShatterSeals *seals, NSUInteger depth, ShatterError error) {
   if (depth > 24) {
     Reject(error, @"usage", @"The uploader template is nested too deeply.");
     return nil;
@@ -324,7 +324,7 @@ static NSRange Separator(NSString *text, NSString *delimiters, NSUInteger start)
   return NSMakeRange(NSNotFound, 0);
 }
 
-static NSString *SealURL(NSString *value, ShatterSeals *seals, NSError **error) {
+static NSString *SealURL(NSString *value, ShatterSeals *seals, ShatterError error) {
   NSRange scheme = [value rangeOfString:@"://"];
   if (scheme.location == NSNotFound ||
       !([value hasPrefix:@"https://"] || [value hasPrefix:@"http://"])) return value;
@@ -382,7 +382,7 @@ static NSString *SealURL(NSString *value, ShatterSeals *seals, NSError **error) 
   return result;
 }
 
-static NSString *SealBody(NSString *text, ShatterSeals *seals, NSError **error) {
+static NSString *SealBody(NSString *text, ShatterSeals *seals, ShatterError error) {
   NSRegularExpression *fields = [NSRegularExpression regularExpressionWithPattern:
     @"\"([A-Za-z0-9_. -]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"|<([A-Za-z0-9_.-]+)>([^<]*)</\\3>"
     options:0 error:nil];
@@ -411,7 +411,7 @@ static NSString *SealBody(NSString *text, ShatterSeals *seals, NSError **error) 
   return body;
 }
 
-static NSDictionary *ImportUploader(NSDictionary *input, NSError **error) {
+static NSDictionary *ImportUploader(NSDictionary *input, ShatterError error) {
   NSData *bytes = [String(input[@"source"]) dataUsingEncoding:NSUTF8StringEncoding];
   if (!bytes.length) {
     NSString *path = String(input[@"path"]);
@@ -508,7 +508,7 @@ static void Remember(NSMutableSet *values, NSString *value) {
   }
 }
 
-static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *origin, NSUInteger depth, NSError **error) {
+static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *origin, NSUInteger depth, ShatterError error) {
   if (depth > 24) {
     Reject(error, @"usage", @"The request template is nested too deeply.");
     return nil;
@@ -593,11 +593,11 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *ori
   return out;
 }
 
-static NSString *Resolve(NSString *value, NSMutableSet *used, NSString *origin, NSError **error) {
+static NSString *Resolve(NSString *value, NSMutableSet *used, NSString *origin, ShatterError error) {
   return ResolveDepth(value, used, origin, 0, error);
 }
 
-NSDictionary *ShatterReadStore(NSString *scope, NSString *reference, NSError **error) {
+NSDictionary *ShatterReadStore(NSString *scope, NSString *reference, ShatterError error) {
   if (![reference hasPrefix:@"{shatter-keychain:sxcu-"] || ![reference hasSuffix:@"}"] ||
       !Account([reference substringWithRange:NSMakeRange(SecretPrefix.length, reference.length - SecretPrefix.length - 1)])) {
     return Reject(error, @"permission", @"Import the original storage credentials.");
@@ -612,7 +612,7 @@ NSDictionary *ShatterReadStore(NSString *scope, NSString *reference, NSError **e
 NSString *ShatterEncode(NSString *value) { return PercentEncode(value); }
 NSString *ShatterOrigin(NSURL *url) { return Origin(url); }
 
-static NSDictionary *ResolvedFields(id value, NSMutableSet *used, NSString *origin, NSError **error) {
+static NSDictionary *ResolvedFields(id value, NSMutableSet *used, NSString *origin, ShatterError error) {
   if (!value || value == NSNull.null) return @{};
   if (![value isKindOfClass:NSDictionary.class]) return Reject(error, @"usage", @"Request fields must be an object.");
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
@@ -663,7 +663,7 @@ static BOOL SafeLine(NSString *text) {
   return [text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
 }
 
-static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString **contentType, NSMutableSet *used, NSString *origin, NSError **error) {
+static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *__strong *contentType, NSMutableSet *used, NSString *origin, ShatterError error) {
   NSString *kind = String(input[@"body"]) ?: @"None";
   if ([kind isEqual:@"None"]) return NSData.data;
   if ([kind isEqual:@"FormURLEncoded"]) {
@@ -796,9 +796,9 @@ static BOOL TransferBusy(NSString *identifier) {
   return Transfers.count + Pipes.count >= 8 || Transfers[identifier] || Pipes[identifier];
 }
 
-static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, NSError **error);
+static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, ShatterError error);
 
-static NSDictionary *Send(NSDictionary *input, NSError **error) {
+static NSDictionary *Send(NSDictionary *input, ShatterError error) {
   NSMutableSet<NSString *> *used = [NSMutableSet set];
   NSString *urlTemplate = String(input[@"url"]) ?: @"";
   NSString *origin = TemplateOrigin(urlTemplate);
@@ -853,7 +853,7 @@ static NSDictionary *Send(NSDictionary *input, NSError **error) {
   return PerformHTTP(request, body, String(input[@"id"]), seconds, used, error);
 }
 
-static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, NSError **error) {
+static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSSet *used, ShatterError error) {
   NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
   configuration.HTTPCookieStorage = nil;
   configuration.HTTPShouldSetCookies = NO;
@@ -912,11 +912,11 @@ static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *
     @"body": Redacted(reply, used), @"url": Redacted(response.URL.absoluteString ?: @"", used)};
 }
 
-NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSError **error) {
+NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, ShatterError error) {
   return PerformHTTP(request, body, identifier, seconds, nil, error);
 }
 
-static NSDictionary *SealLink(NSDictionary *input, NSError **error) {
+static NSDictionary *SealLink(NSDictionary *input, ShatterError error) {
   NSString *url = String(input[@"url"]) ?: @"";
   if ([url containsString:@"[redacted]"] || [url containsString:@"%5Bredacted%5D"]) {
     return Reject(error, @"refused", @"The host returned a deletion link containing an echoed uploader credential.");
@@ -941,7 +941,7 @@ static NSDictionary *SealLink(NSDictionary *input, NSError **error) {
   return @{@"link": [NSString stringWithFormat:@"%@/%@", origin, ref]};
 }
 
-static NSDictionary *RemoveAccounts(NSDictionary *input, NSError **error) {
+static NSDictionary *RemoveAccounts(NSDictionary *input, ShatterError error) {
   id names = input[@"accounts"];
   if (![names isKindOfClass:NSArray.class] || [names count] > 256) return Reject(error, @"usage", @"A credential journal is invalid.");
   for (id value in names) {
@@ -959,7 +959,7 @@ static NSDictionary *RemoveAccounts(NSDictionary *input, NSError **error) {
   return @{@"changed":@(removed > 0), @"removed":@(removed)};
 }
 
-static NSDictionary *Extract(NSDictionary *input, NSError **error) {
+static NSDictionary *Extract(NSDictionary *input, ShatterError error) {
   NSString *text = String(input[@"text"]) ?: @"";
   NSString *pattern = String(input[@"pattern"]) ?: @"";
   if (text.length > MaxReply || !pattern.length || pattern.length > 8192) {
@@ -994,7 +994,7 @@ void ShatterOpenNet(void) {
   TransferLock = [NSLock new];
   Transfers = [NSMutableDictionary dictionary];
   Pipes = [NSMutableDictionary dictionary];
-  ShatterRegister(@"secret.sftp-start", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"secret.sftp-start", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *identifier = String(input[@"id"]);
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
     NSProgress *pipe = [NSProgress discreteProgressWithTotalUnitCount:[input[@"total"] longLongValue]];
@@ -1005,17 +1005,17 @@ void ShatterOpenNet(void) {
     if (busy) return Reject(error, @"busy", @"The transfer is already running or all upload slots are in use.");
     return @{};
   });
-  ShatterRegister(@"secret.sftp-end", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"secret.sftp-end", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     [TransferLock lock];
     [Pipes removeObjectForKey:input[@"id"]];
     [TransferLock unlock];
     return @{};
   });
-  ShatterRegister(@"net.send", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"net.send", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return Send(input, error); }
     @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not build the HTTP request."); }
   });
-  ShatterRegister(@"net.public-link", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"net.public-link", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *url = String(input[@"url"]) ?: @"";
     if ([url containsString:@"{shatter-"] || [url containsString:@"[redacted]"] ||
         [url containsString:@"%5Bredacted%5D"]) {
@@ -1024,7 +1024,7 @@ void ShatterOpenNet(void) {
     if (!SafeLine(url) || !AllowedURL([NSURL URLWithString:url])) return Reject(error, @"failed", @"The host did not return a valid HTTP link.");
     return @{@"valid": @YES};
   });
-  ShatterRegister(@"net.status", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"net.status", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *identifier = String(input[@"id"]);
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
     [TransferLock lock];
@@ -1036,11 +1036,11 @@ void ShatterOpenNet(void) {
     return @{@"id": identifier, @"sent": @(task.countOfBytesSent), @"total": @(task.countOfBytesExpectedToSend),
       @"received": @(task.countOfBytesReceived)};
   });
-  ShatterRegister(@"net.base64", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"net.base64", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *value = String(input[@"text"]) ?: @"";
     return @{@"value": [[value dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0]};
   });
-  ShatterRegister(@"net.cancel", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"net.cancel", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *identifier = String(input[@"id"]);
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
     [TransferLock lock];
@@ -1049,23 +1049,23 @@ void ShatterOpenNet(void) {
     [task cancel];
     return @{@"changed": (task ? @YES : @NO)};
   });
-  ShatterRegister(@"secret.import", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"secret.import", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return ImportUploader(input, error); }
     @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not read the uploader safely."); }
   });
-  ShatterRegister(@"secret.link", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"secret.link", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return SealLink(input, error); }
     @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not protect the deletion link."); }
   });
-  ShatterRegister(@"secret.remove-many", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"secret.remove-many", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return RemoveAccounts(input, error);
   });
-  ShatterRegister(@"net.regex", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"net.regex", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return Extract(input, error); }
     @catch (NSException *exception) { return Reject(error, @"usage", @"The response expression is invalid."); }
   });
   for (NSString *mode in @[@"has", @"set", @"remove"]) {
-    ShatterRegister([@"secret." stringByAppendingString:mode], ^NSDictionary *(NSDictionary *input, NSError **error) {
+    ShatterRegister([@"secret." stringByAppendingString:mode], ^NSDictionary *(NSDictionary *input, ShatterError error) {
       return SecretOp(input, error, mode);
     });
   }

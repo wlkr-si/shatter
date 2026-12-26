@@ -9,7 +9,7 @@ static NSMutableDictionary *Reading(NSString *text, CGRect rect, CGSize size, fl
             @"y": @(size.height - CGRectGetMaxY(box)), @"w": @(box.size.width), @"h": @(box.size.height)} mutableCopy];
 }
 
-static CIImage *TextPicture(NSDictionary *input, NSError **error) {
+static CIImage *TextPicture(NSDictionary *input, ShatterError error) {
   CIImage *image = ShatterReadImage(input[@"path"], @"failed", @"The picture could not be read.", error);
   if (!image) return nil;
   if (CGRectIsEmpty(image.extent)) return ShatterFail(error, @"failed", @"The picture could not be read.");
@@ -19,12 +19,13 @@ static CIImage *TextPicture(NSDictionary *input, NSError **error) {
   return image;
 }
 
-static NSDictionary *ReadText(NSDictionary *input, BOOL fast, NSError **error) {
+static NSDictionary *ReadText(NSDictionary *input, BOOL fast, ShatterError error) {
   VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
   request.recognitionLevel = fast ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
   request.usesLanguageCorrection = NO;
-  NSArray *supported = [request supportedRecognitionLanguagesAndReturnError:error];
-  if (!supported) return nil;
+  NSError *languageError = nil;
+  NSArray *supported = [request supportedRecognitionLanguagesAndReturnError:&languageError];
+  if (!supported) { *error = languageError; return nil; }
   if ([input[@"list"] boolValue]) return @{@"languages": supported};
   NSArray *languages = input[@"languages"] ?: @[];
   if (![languages isKindOfClass:NSArray.class] || ![[NSSet setWithArray:languages] isSubsetOfSet:[NSSet setWithArray:supported]]) {
@@ -36,7 +37,8 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, NSError **error) {
   if (!picture) return nil;
   CGSize size = picture.extent.size;
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
-  if (![handler performRequests:@[request] error:error]) return nil;
+  NSError *cause = nil;
+  if (![handler performRequests:@[request] error:&cause]) { *error = cause; return nil; }
   NSMutableArray *lines = [NSMutableArray array], *strings = [NSMutableArray array];
   for (VNRecognizedTextObservation *result in request.results) {
     VNRecognizedText *best = [result topCandidates:1].firstObject;
@@ -77,7 +79,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, NSError **error) {
   return @{@"recognition": fast ? @"fast" : @"accurate", @"w": @(size.width), @"h": @(size.height), @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]};
 }
 
-static NSDictionary *Recognize(NSDictionary *input, NSError **error) {
+static NSDictionary *Recognize(NSDictionary *input, ShatterError error) {
   if ([input[@"list"] boolValue]) {
     NSDictionary *accurate = ReadText(input, NO, error);
     if (!accurate) return nil;
@@ -105,9 +107,7 @@ static NSDictionary *Recognize(NSDictionary *input, NSError **error) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
       @try {
-        NSError *problem = nil;
-        answer = ReadText(input, fast, &problem);
-        failure = problem;
+        answer = ReadText(input, fast, &failure);
       } @catch (NSException *exception) {
         failure = ShatterRefusal(@"failed", @"Vision could not read the picture.");
       }
@@ -122,13 +122,14 @@ static NSDictionary *Recognize(NSDictionary *input, NSError **error) {
   return answer;
 }
 
-static NSDictionary *ReadCodes(NSDictionary *input, NSError **error) {
+static NSDictionary *ReadCodes(NSDictionary *input, ShatterError error) {
   CIImage *picture = TextPicture(input, error);
   if (!picture) return nil;
   CGSize size = picture.extent.size;
   VNDetectBarcodesRequest *request = [VNDetectBarcodesRequest new];
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
-  if (![handler performRequests:@[request] error:error]) return nil;
+  NSError *cause = nil;
+  if (![handler performRequests:@[request] error:&cause]) { *error = cause; return nil; }
   NSMutableArray *codes = [NSMutableArray array];
   NSDictionary *kinds = @{VNBarcodeSymbologyQR: @"qr", VNBarcodeSymbologyCode128: @"code128",
                           VNBarcodeSymbologyAztec: @"aztec", VNBarcodeSymbologyPDF417: @"pdf417"};
@@ -142,7 +143,7 @@ static NSDictionary *ReadCodes(NSDictionary *input, NSError **error) {
   return @{@"codes": codes, @"w": @(size.width), @"h": @(size.height)};
 }
 
-static NSDictionary *MakeCode(NSDictionary *input, NSError **error) {
+static NSDictionary *MakeCode(NSDictionary *input, ShatterError error) {
   NSString *kind = input[@"kind"] ?: @"qr";
   NSString *out = input[@"out"];
   NSString *text = input[@"text"];
@@ -183,13 +184,13 @@ static NSDictionary *MakeCode(NSDictionary *input, NSError **error) {
 }
 
 void ShatterOpenText(void) {
-  ShatterRegister(@"codes.read", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"codes.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return ReadCodes(input, error);
   });
-  ShatterRegister(@"codes.make", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"codes.make", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return MakeCode(input, error);
   });
-  ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Recognize(input, error);
   });
 }

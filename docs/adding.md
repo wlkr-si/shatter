@@ -67,7 +67,9 @@ For a new setting, add a typed default to `schema` in `core/settings.blood`, for
 
 Call `shatter.native.call(op, json)` from the engine. Register the operation with `ShatterRegister` or, for AppKit work, `ShatterRegisterMain`. For a new file, add it to `c_sources` in `native/package.blood`, declare its opening function in `native/bridge.h`, call it once in `Open` in `native/bridge.m` and update the table in [architecture.md](architecture.md). Use `support.h` for paths, rectangles and refusals, and `image.h` for oriented pictures and encoding.
 
-Try a file operation with `tools/probe image.info "{\"path\":\"$PWD/examples/code.png\"}"`. Only the signed resident may use ScreenCaptureKit. Keep pixels in native code and pass paths across the bridge.
+Use `ShatterError error` for every operation and helper that reports a refusal. It points to the caller's strong local so a failure survives the operation's inner pools. Give Cocoa methods a local `NSError *cause = nil` and copy it to `*error` on failure. A completion handler must keep its own strong result and error until the caller collects them. Never capture the caller's pointer in an asynchronous block.
+
+Try a file operation with `tools/probe image.info "{\"path\":\"$PWD/examples/code.png\"}"`. Set `SHATTER_ASAN=1` for an AddressSanitizer probe or `NSZombieEnabled=YES` to catch messages sent to deallocated objects. Only the signed resident may use ScreenCaptureKit. Keep pixels in native code and pass paths across the bridge.
 
 ## Capture sources
 

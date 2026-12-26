@@ -1,10 +1,10 @@
 #import "bridge.h"
 
-NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSError **error);
+NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, ShatterError error);
 void ShatterOpenStore(void);
-NSString *ShatterSealStore(NSString *scope, NSDictionary *values, NSDictionary *input, NSError **error);
-NSDictionary *ShatterReadStore(NSString *scope, NSString *reference, NSError **error);
-NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, NSError **error);
+NSString *ShatterSealStore(NSString *scope, NSDictionary *values, NSDictionary *input, ShatterError error);
+NSDictionary *ShatterReadStore(NSString *scope, NSString *reference, ShatterError error);
+NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, ShatterError error);
 NSString *ShatterEncode(NSString *value);
 NSString *ShatterOrigin(NSURL *url);
 BOOL ShatterCredentialValue(NSString *value);

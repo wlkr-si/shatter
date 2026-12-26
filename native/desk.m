@@ -47,7 +47,7 @@ static OSStatus HotKey(EventHandlerCallRef next, EventRef event, void *context) 
   return noErr;
 }
 
-static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, NSError **error) {
+static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, ShatterError error) {
   if (![table isKindOfClass:NSDictionary.class]) {
     *error = ShatterRefusal(@"usage",@"Give keys as a table of names and shortcuts.");
     return nil;
@@ -104,7 +104,7 @@ static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, NSError **error) {
   return @{@"changed":@(changed),@"keys":table,@"registered":@YES};
 }
 
-static BOOL SaveDeskPicture(NSString *path, NSSize size, void (^draw)(void), NSError **error) {
+static BOOL SaveDeskPicture(NSString *path, NSSize size, void (^draw)(void), ShatterError error) {
   if (!path.length) {
     *error = ShatterRefusal(@"usage",@"Give a PNG output path.");
     return NO;
@@ -120,7 +120,9 @@ static BOOL SaveDeskPicture(NSString *path, NSSize size, void (^draw)(void), NSE
   draw();
   [NSGraphicsContext restoreGraphicsState];
   NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  if ([data writeToFile:path options:NSDataWritingWithoutOverwriting error:error]) return YES;
+  NSError *cause = nil;
+  if ([data writeToFile:path options:NSDataWritingWithoutOverwriting error:&cause]) return YES;
+  *error = cause;
   if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict",@"Give a new output path.");
   return NO;
 }
@@ -178,7 +180,7 @@ static NSDictionary *TrayState(void) {
   return @{@"visible":statusItem ? @YES : @NO,@"items":menuItems ?: @[]};
 }
 
-static NSDictionary *TrayShot(NSString *out, NSError **error) {
+static NSDictionary *TrayShot(NSString *out, ShatterError error) {
   NSMenu *menu = BuildMenu();
   CGFloat height = 12;
   for (NSMenuItem *row in menu.itemArray) height += row.separatorItem ? 9 : 27;
@@ -386,7 +388,7 @@ static NSDictionary *ToastState(void) {
            @"session":preview.token ?: @"",@"buttons":ToastButtons()};
 }
 
-static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, NSError **error) {
+static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, ShatterError error) {
   view.mirrorButtons = hover;
   BOOL written = SaveDeskPicture(out,view.bounds.size,^{ [view drawRect:view.bounds]; },error);
   view.mirrorButtons = NO;
@@ -423,7 +425,7 @@ void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
   });
 }
 
-static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
+static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"];
   NSImage *image = path.length ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
   if (!image || image.size.width <= 0 || image.size.height <= 0) {
@@ -483,16 +485,16 @@ void ShatterOpenDesk(void) {
   [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
     ShatterEmit(@"desk.ready",@{});
   }];
-  ShatterRegisterMain(@"keys.check", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"keys.check", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return SetKeys(input[@"keys"],NO,error);
   });
-  ShatterRegisterMain(@"keys.set", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"keys.set", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return SetKeys(input[@"keys"],YES,error);
   });
-  ShatterRegisterMain(@"keys.list", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"keys.list", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return @{@"keys":shortcuts ?: @{},@"registered":@(bindings.count)};
   });
-  ShatterRegisterMain(@"tray.set", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"tray.set", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSArray *items = input[@"items"];
     if (![items isKindOfClass:NSArray.class]) {
       *error = ShatterRefusal(@"usage",@"Give an array of menu items.");
@@ -516,13 +518,13 @@ void ShatterOpenDesk(void) {
     if (visible) statusItem.menu = BuildMenu();
     return @{@"changed":@(changed),@"visible":@(visible),@"items":items};
   });
-  ShatterRegisterMain(@"tray.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"tray.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return TrayState();
   });
-  ShatterRegisterMain(@"tray.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"tray.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return TrayShot(input[@"out"],error);
   });
-  ShatterRegisterMain(@"desk.press", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"desk.press", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *event = input[@"kind"];
     if (![@[@"key",@"tray",@"toast"] containsObject:event]) {
       *error = ShatterRefusal(@"usage",@"Choose a key, menu item or toast.");
@@ -536,18 +538,18 @@ void ShatterOpenDesk(void) {
     } else ShatterEmit(event,input);
     return @{@"queued":@YES,@"changed":@YES,@"event":event,@"name":input[@"name"] ?: @""};
   });
-  ShatterRegisterMain(@"toast.show", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"toast.show", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return ShowToast(input,error);
   });
-  ShatterRegisterMain(@"toast.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"toast.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return ToastState();
   });
-  ShatterRegisterMain(@"toast.cancel", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"toast.cancel", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     BOOL match = [incoming isEqual:input[@"lift"]];
     if (match) InterruptToast();
     return @{@"changed":@(match)};
   });
-  ShatterRegisterMain(@"toast.edited", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"toast.edited", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (![preview.token isEqual:input[@"session"]] || !toast.visible) return @{@"changed":@NO};
     NSImage *picture = preview.image;
     NSRect start = toast.frame;
@@ -574,12 +576,12 @@ void ShatterOpenDesk(void) {
     CloseToast();
     return @{@"changed":@YES};
   });
-  ShatterRegisterMain(@"toast.invalidate", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"toast.invalidate", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     BOOL match = [preview.captureID isEqual:input[@"id"]];
     if (match) InterruptToast();
     return @{@"changed":@(match)};
   });
-  ShatterRegisterMain(@"toast.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"toast.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (!preview) {
       *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
       return nil;
@@ -588,7 +590,7 @@ void ShatterOpenDesk(void) {
     if (!ToastShot(preview,out,[input[@"hover"] boolValue] || preview.hovered,error)) return nil;
     return @{@"path":out,@"changed":@YES,@"buttons":ToastButtons()};
   });
-  ShatterRegisterMain(@"toast.press", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"toast.press", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if ([input[@"name"] isEqual:@"close"]) return @{@"changed":@(CloseToast()),@"open":@NO};
     if (!preview) {
       *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
@@ -597,7 +599,7 @@ void ShatterOpenDesk(void) {
     [preview expireLater];
     return ToastState();
   });
-  ShatterRegisterMain(@"open.path", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"open.path", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
     if (!path.length || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
       *error = ShatterRefusal(@"not-found",@"Choose an existing path.");

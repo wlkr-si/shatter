@@ -16,7 +16,7 @@ static CGContextRef Bitmap(int w, int h) {
   return context;
 }
 
-static CGContextRef ReadFrame(NSString *path, int w, int h, NSError **error) {
+static CGContextRef ReadFrame(NSString *path, int w, int h, ShatterError error) {
   if (!ShatterPath(path) || !path.isAbsolutePath) {
     *error = ShatterRefusal(@"usage", @"Give absolute paths to the frames.");
     return NULL;
@@ -170,7 +170,7 @@ static NSArray *Matches(NSData *one, NSData *two, int rows) {
   return matches;
 }
 
-static NSDictionary *Measure(NSArray *files, NSError **error) {
+static NSDictionary *Measure(NSArray *files, ShatterError error) {
   NSMutableArray<NSData *> *strips = [NSMutableArray array];
   int w = 0, h = 0, top = 0, bottom = 0, right = 0;
   NSMutableArray<NSData *> *margins = [NSMutableArray array];
@@ -223,7 +223,7 @@ static NSDictionary *Measure(NSArray *files, NSError **error) {
   return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"pairs": pairs};
 }
 
-static NSDictionary *Join(NSDictionary *input, NSError **error) {
+static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   NSArray *files = input[@"files"], *offsets = input[@"offsets"];
   NSString *out = input[@"out"];
   NSInteger w = [input[@"w"] integerValue], h = [input[@"h"] integerValue];
@@ -282,7 +282,7 @@ static BOOL CanScroll(void) {
   return AXIsProcessTrusted() && CGPreflightPostEventAccess();
 }
 
-static BOOL Advance(NSDictionary *frame, NSError **error) {
+static BOOL Advance(NSDictionary *frame, ShatterError error) {
   if (!CanScroll()) {
     *error = ShatterRefusal(@"permission", @"Automatic scrolling needs existing Accessibility access. Scroll by hand instead.");
     return NO;
@@ -313,13 +313,13 @@ static BOOL Advance(NSDictionary *frame, NSError **error) {
 
 static void RegisterScrolling(void) {
   NSObject *gate = [NSObject new];
-  ShatterRegister(@"scroll.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"scroll.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @synchronized (gate) {
       if ([input[@"auto"] boolValue]) return @{@"active": @((BOOL)(activeSession != nil)), @"available": @(CanScroll())};
       return @{@"active": @((BOOL)(activeSession != nil))};
     }
   });
-  ShatterRegister(@"scroll.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"scroll.start", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSNumber *session = input[@"session"];
     if (!shatter_resident() || ![session isKindOfClass:NSNumber.class] || !session.unsignedLongLongValue) {
       return ShatterFail(error, @"refused", @"Use scroll start in the signed resident.");
@@ -339,7 +339,7 @@ static void RegisterScrolling(void) {
     });
     return @{@"active": @YES};
   });
-  ShatterRegister(@"scroll.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"scroll.stop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @synchronized (gate) {
       if ([activeSession isEqual:input[@"session"]]) activeSession = nil;
       return @{@"active": @((BOOL)(activeSession != nil))};
@@ -349,7 +349,7 @@ static void RegisterScrolling(void) {
 
 void ShatterOpenStitch(void) {
   RegisterScrolling();
-  ShatterRegister(@"stitch", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"stitch", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSArray *files = input[@"files"];
     if (![files isKindOfClass:NSArray.class] || !files.count || files.count > 256) {
       return ShatterFail(error, @"usage", @"Give up to 256 frames in scroll order.");

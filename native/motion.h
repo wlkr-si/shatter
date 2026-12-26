@@ -28,4 +28,4 @@ SHSelection SHFilmSelection(CGImageRef image);
 void SHDrawToast(NSImage *image, BOOL hover);
 void SHDrawPin(NSImage *image, NSRect bounds);
 CGImageRef SHRecordPicture(NSString *state) CF_RETURNS_RETAINED;
-NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, NSError **error);
+NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterError error);

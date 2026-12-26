@@ -3,7 +3,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 
-extern AVURLAsset *ShatterReadMovie(NSDictionary *input, NSError **error);
+extern AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error);
 extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha);
 
 static const CMTimeScale FilmTimeScale = 600000;
@@ -24,7 +24,7 @@ BOOL ShatterFilmClientGone(NSDictionary *input) {
   return (fd.revents & POLLIN) && recv(client, &byte, 1, MSG_DONTWAIT | MSG_PEEK) == 0;
 }
 
-static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seconds, NSError **error) {
+static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seconds, ShatterError error) {
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
   while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
     if (ShatterFilmClientGone(input)) {
@@ -39,7 +39,7 @@ static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seco
   return YES;
 }
 
-static AVAssetReaderTrackOutput *Frames(AVAssetReader *reader, AVAssetTrack *track, OSType type, NSError **error) {
+static AVAssetReaderTrackOutput *Frames(AVAssetReader *reader, AVAssetTrack *track, OSType type, ShatterError error) {
   NSDictionary *format = @{(id)kCVPixelBufferPixelFormatTypeKey:@(type), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
   AVAssetReaderTrackOutput *frames = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:format];
   frames.alwaysCopiesSampleData = NO;
@@ -49,9 +49,10 @@ static AVAssetReaderTrackOutput *Frames(AVAssetReader *reader, AVAssetTrack *tra
   return frames;
 }
 
-static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *input, NSError **error) {
-  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
-  if (!reader) return nil;
+static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *input, ShatterError error) {
+  NSError *cause = nil;
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
+  if (!reader) { *error = cause; return nil; }
   AVAssetReaderTrackOutput *frames = Frames(reader, video, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, error);
   if (!frames) return nil;
   NSMutableArray *ranges = [NSMutableArray array];
@@ -157,7 +158,7 @@ static CIColor *Color(NSString *hex) {
 @end
 
 @implementation ShatterFilm
-- (BOOL)prepare:(NSDictionary *)plan track:(AVAssetTrack *)track error:(NSError **)error {
+- (BOOL)prepare:(NSDictionary *)plan track:(AVAssetTrack *)track error:(ShatterError)error {
   _context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO, kCIContextWorkingColorSpace:NSNull.null}];
   _marks = plan[@"marks"];
   _events = plan[@"events"];
@@ -308,7 +309,7 @@ static NSArray *Tracks(AVAsset *movie, AVMediaType type) {
   return tracks;
 }
 
-static AVAssetReaderAudioMixOutput *Audio(AVAsset *movie, NSArray *spans, float volume, AVAssetReader **reader, NSError **error) {
+static AVAssetReaderAudioMixOutput *Audio(AVAsset *movie, NSArray *spans, float volume, AVAssetReader *__strong *reader, ShatterError error) {
   AVMutableComposition *composition = [AVMutableComposition composition];
   NSMutableArray *inputs = [NSMutableArray array];
   for (AVAssetTrack *track in Tracks(movie,AVMediaTypeAudio)) {
@@ -319,7 +320,8 @@ static AVAssetReaderAudioMixOutput *Audio(AVAsset *movie, NSArray *spans, float 
       if (!CMTIMERANGE_IS_VALID(overlap) || CMTIMERANGE_IS_EMPTY(overlap)) continue;
       double rate = [span[@"rate"] doubleValue];
       CMTime at = CMTimeAdd(Stamp([span[@"at"] doubleValue]),CMTimeMultiplyByFloat64(CMTimeSubtract(overlap.start,range.start),1/rate));
-      if (![dest insertTimeRange:overlap ofTrack:track atTime:at error:error]) return nil;
+      NSError *cause = nil;
+      if (![dest insertTimeRange:overlap ofTrack:track atTime:at error:&cause]) { *error = cause; return nil; }
       if (rate != 1) [dest scaleTimeRange:CMTimeRangeMake(at,overlap.duration) toDuration:CMTimeMultiplyByFloat64(overlap.duration,1/rate)];
     }
     if (dest.segments.count == 0) { [composition removeTrack:dest]; continue; }
@@ -330,8 +332,9 @@ static AVAssetReaderAudioMixOutput *Audio(AVAsset *movie, NSArray *spans, float 
   if (!inputs.count) return nil;
   AVMutableAudioMix *mix = [AVMutableAudioMix audioMix];
   mix.inputParameters = inputs;
-  *reader = [AVAssetReader assetReaderWithAsset:composition error:error];
-  if (!*reader) return nil;
+  NSError *cause = nil;
+  *reader = [AVAssetReader assetReaderWithAsset:composition error:&cause];
+  if (!*reader) { *error = cause; return nil; }
   NSDictionary *pcm = @{AVFormatIDKey:@(kAudioFormatLinearPCM),AVSampleRateKey:@48000,AVNumberOfChannelsKey:@2,
       AVLinearPCMBitDepthKey:@16,AVLinearPCMIsFloatKey:@NO,AVLinearPCMIsNonInterleaved:@NO};
   AVAssetReaderAudioMixOutput *audio = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:composition.tracks audioSettings:pcm];
@@ -343,12 +346,13 @@ static AVAssetReaderAudioMixOutput *Audio(AVAsset *movie, NSArray *spans, float 
   return audio;
 }
 
-static NSDictionary *Poster(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, NSError **error) {
+static NSDictionary *Poster(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, ShatterError error) {
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
   double first = [plan[@"spans"][0][@"from"] doubleValue];
-  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
-  if (!reader) return nil;
+  NSError *cause = nil;
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&cause];
+  if (!reader) { *error = cause; return nil; }
   AVAssetReaderTrackOutput *frames = Frames(reader, track, kCVPixelFormatType_32BGRA, error);
   if (!frames) return nil;
   CMSampleBufferRef held = NULL;
@@ -391,7 +395,7 @@ static NSArray<NSNumber *> *VisualEdges(NSArray *marks) {
   return [edges.allObjects sortedArrayUsingSelector:@selector(compare:)];
 }
 
-static BOOL WriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, NSError **error) {
+static BOOL WriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, ShatterError error) {
   CMVideoFormatDescriptionRef format = NULL;
   CMSampleBufferRef sample = NULL;
   CMSampleTimingInfo timing = {CMTimeSubtract(until,at), at, kCMTimeInvalid};
@@ -407,15 +411,16 @@ static BOOL WriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime
   return written;
 }
 
-static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, NSError **error) {
+static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, ShatterError error) {
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
   NSArray *spans = plan[@"spans"];
   double duration = [plan[@"duration"] doubleValue];
   if (!spans.count || duration <= 0 || !ShatterPath(plan[@"out"])) return ShatterFail(error, @"usage", @"Choose a time range and output.");
   NSURL *out = [NSURL fileURLWithPath:plan[@"out"]];
-  AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:error];
-  if (!writer) return nil;
+  NSError *cause = nil;
+  AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:&cause];
+  if (!writer) { *error = cause; return nil; }
   writer.movieTimeScale = FilmTimeScale;
   CGSize size = film.canvas.size;
   int fps = MIN(120,MAX(1,lround(track.nominalFrameRate)));
@@ -431,8 +436,9 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
       (id)kCVPixelBufferWidthKey:@(size.width),(id)kCVPixelBufferHeightKey:@(size.height),(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
   if (![writer canAddInput:video]) return ShatterFail(error, @"refused", @"Choose a smaller output width.");
   [writer addInput:video];
-  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
-  if (!reader) return nil;
+  NSError *readError = nil;
+  AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:&readError];
+  if (!reader) { *error = readError; return nil; }
   AVAssetReaderTrackOutput *frames = Frames(reader,track,kCVPixelFormatType_32BGRA,error);
   if (!frames) return nil;
   AVAssetReader *audioReader = nil;
@@ -555,19 +561,19 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     if (pool) CVPixelBufferPoolRelease(pool);
   }
   NSNumber *bytes = nil;
-  if (![out getResourceValue:&bytes forKey:NSURLFileSizeKey error:error]) return nil;
+  if (![out getResourceValue:&bytes forKey:NSURLFileSizeKey error:&cause]) { *error = cause; return nil; }
   AVAsset *render = [AVURLAsset URLAssetWithURL:out options:@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES}];
   return @{@"w":@(size.width),@"h":@(size.height),@"bytes":bytes,@"duration":@(CMTimeGetSeconds(render.duration)),
            @"audio_tracks":@(Tracks(render,AVMediaTypeAudio).count),@"frames":@(count)};
 }
 
 void ShatterOpenFilm(void) {
-  ShatterRegister(@"film.check-client", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"film.check-client", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
     return @{};
   });
   for (NSString *op in @[@"film.still", @"film.render", @"film.poster"]) {
-    ShatterRegister(op, ^NSDictionary *(NSDictionary *input, NSError **error) {
+    ShatterRegister(op, ^NSDictionary *(NSDictionary *input, ShatterError error) {
       AVURLAsset *movie = ShatterReadMovie(input,error);
       if (!movie) return nil;
       AVAssetTrack *video = Tracks(movie,AVMediaTypeVideo).firstObject;

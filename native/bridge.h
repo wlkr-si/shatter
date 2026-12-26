@@ -2,7 +2,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-typedef NSDictionary *_Nullable (^ShatterOp)(NSDictionary *input, NSError **error);
+typedef NSError * _Nullable __strong * _Nonnull ShatterError;
+typedef NSDictionary *_Nullable (^ShatterOp)(NSDictionary *input, ShatterError error);
 
 void ShatterRegister(NSString *name, ShatterOp op);
 void ShatterRegisterMain(NSString *name, ShatterOp op);
@@ -12,13 +13,13 @@ NSError *ShatterRefusal(NSString *code, NSString *message);
 void ShatterOpenBench(void);
 void ShatterOpenCapture(void);
 NSError *_Nullable ShatterLiveRestriction(void);
-NSDictionary *_Nullable ShatterFreeze(NSError **error);
+NSDictionary *_Nullable ShatterFreeze(ShatterError error);
 void ShatterOpenImage(void);
 void ShatterOpenTools(void);
 void ShatterOpenOverlay(void);
 void ShatterOpenRender(void);
 void ShatterOpenEffects(void);
-CGContextRef _Nullable ShatterApplyEffects(CGImageRef image, NSArray *effects, NSError **error) CF_RETURNS_RETAINED;
+CGContextRef _Nullable ShatterApplyEffects(CGImageRef image, NSArray *effects, ShatterError error) CF_RETURNS_RETAINED;
 void ShatterOpenText(void);
 void ShatterOpenPin(void);
 void ShatterOpenRecord(void);

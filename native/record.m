@@ -28,13 +28,13 @@ static NSError *RecordProblem(NSError *error) {
   return error;
 }
 
-static BOOL Wait(dispatch_semaphore_t done, double seconds, NSError **error) {
+static BOOL Wait(dispatch_semaphore_t done, double seconds, ShatterError error) {
   if (!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC))) return YES;
   ShatterFail(error, @"timeout", @"The video operation took too long. Try a shorter clip.");
   return NO;
 }
 
-static NSURL *VideoURL(NSDictionary *input, NSString *key, NSError **error) {
+static NSURL *VideoURL(NSDictionary *input, NSString *key, ShatterError error) {
   NSString *path = input[key];
   if (!ShatterPath(path)) {
     return ShatterFail(error, @"usage", [NSString stringWithFormat:@"Supply a file name for %@.", key]);
@@ -48,7 +48,7 @@ static NSURL *VideoURL(NSDictionary *input, NSString *key, NSError **error) {
   return url;
 }
 
-AVURLAsset *ShatterReadMovie(NSDictionary *input, NSError **error) {
+AVURLAsset *ShatterReadMovie(NSDictionary *input, ShatterError error) {
   NSURL *url = VideoURL(input, @"path", error);
   if (!url) return nil;
   AVURLAsset *movie = [AVURLAsset URLAssetWithURL:url options:@{
@@ -99,7 +99,7 @@ static BOOL GIFPath(NSDictionary *input) {
   return [input[@"path"] isKindOfClass:NSString.class] && [((NSString *)input[@"path"]).pathExtension.lowercaseString isEqual:@"gif"];
 }
 
-static ShatterGIF *ReadGIF(NSDictionary *input, NSError **error) {
+static ShatterGIF *ReadGIF(NSDictionary *input, ShatterError error) {
   NSURL *url = VideoURL(input, @"path", error);
   if (!url) return nil;
   ShatterGIF *gif = [ShatterGIF new];
@@ -141,7 +141,7 @@ static size_t GIFIndex(ShatterGIF *gif, double at) {
   return start;
 }
 
-static CGImageRef GIFImage(ShatterGIF *gif, size_t index, NSError **error) {
+static CGImageRef GIFImage(ShatterGIF *gif, size_t index, ShatterError error) {
   CGImageRef image = CGImageSourceCreateImageAtIndex(gif.source, index, NULL);
   if (!image) ShatterFail(error, @"failed", @"The GIF frame could not be decoded.");
   return image;
@@ -155,7 +155,7 @@ static NSDictionary *GIFInfo(ShatterGIF *gif) {
            @"codec":@"gif", @"bytes":bytes ?: @0};
 }
 
-static NSDictionary *Written(NSURL *out, NSError **error) {
+static NSDictionary *Written(NSURL *out, ShatterError error) {
   AVURLAsset *movie = ShatterReadMovie(@{@"path":out.path}, error);
   if (!movie) return nil;
   NSMutableDictionary *result = [Info(movie) mutableCopy];
@@ -165,7 +165,7 @@ static NSDictionary *Written(NSURL *out, NSError **error) {
 
 static CMTime Seconds(double value) { return CMTimeMakeWithSeconds(value, 60000); }
 
-static NSDictionary *Trim(NSDictionary *input, NSError **error) {
+static NSDictionary *Trim(NSDictionary *input, ShatterError error) {
   AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
   NSURL *out = VideoURL(input, @"out", error);
@@ -208,7 +208,7 @@ static AVAssetImageGenerator *Frames(AVAsset *movie) {
   return frames;
 }
 
-static CGImageRef CopyFrame(AVAssetImageGenerator *frames, CMTime time, NSError **error) {
+static CGImageRef CopyFrame(AVAssetImageGenerator *frames, CMTime time, ShatterError error) {
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block id frame = nil;
   __block NSError *failure = nil;
@@ -246,7 +246,7 @@ static void Label(CGContextRef ctx, NSString *value, CGFloat x, CGFloat y, CGFlo
   CFRelease(font);
 }
 
-static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) {
+static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError error) {
   BOOL animation = GIFPath(input);
   ShatterGIF *gif = animation ? ReadGIF(input, error) : nil;
   AVURLAsset *movie = animation ? nil : ShatterReadMovie(input, error);
@@ -310,7 +310,8 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
   w = (int)CGImageGetWidth(picture);
   h = (int)CGImageGetHeight(picture);
   CGImageRelease(picture);
-  if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
+  NSError *cause = nil;
+  if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
   return @{@"path":out.path, @"w":@(w), @"h":@(h), @"frames":@(count), @"changed":@YES};
 }
 
@@ -323,7 +324,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
 @end
 
 @implementation ShatterWriter
-- (AVAssetWriterInput *)audioTrack:(int)channels error:(NSError **)error {
+- (AVAssetWriterInput *)audioTrack:(int)channels error:(ShatterError)error {
   NSDictionary *settings = @{AVFormatIDKey:@(kAudioFormatMPEG4AAC), AVSampleRateKey:@48000,
       AVNumberOfChannelsKey:@(channels), AVEncoderBitRateKey:@(channels * 96000)};
   AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:settings];
@@ -333,10 +334,11 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
   return input;
 }
 
-- (BOOL)open:(NSURL *)out width:(int)w height:(int)h fps:(int)fps options:(NSDictionary *)options live:(BOOL)live error:(NSError **)error {
+- (BOOL)open:(NSURL *)out width:(int)w height:(int)h fps:(int)fps options:(NSDictionary *)options live:(BOOL)live error:(ShatterError)error {
   BOOL hevc = [options[@"codec"] isEqual:@"hevc"];
-  _file = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:error];
-  if (!_file) return NO;
+  NSError *cause = nil;
+  _file = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:&cause];
+  if (!_file) { *error = cause; return NO; }
   _file.movieFragmentInterval = CMTimeMake(1, 1);
   NSDictionary *settings = @{AVVideoCodecKey:hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
     AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
@@ -363,13 +365,13 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
   return YES;
 }
 
-- (BOOL)append:(CVPixelBufferRef)image time:(CMTime)time error:(NSError **)error {
+- (BOOL)append:(CVPixelBufferRef)image time:(CMTime)time error:(ShatterError)error {
   if ([_pixels appendPixelBuffer:image withPresentationTime:time]) return YES;
   *error = _file.error ?: ShatterRefusal(@"failed", @"Could not write the video frame.");
   return NO;
 }
 
-- (BOOL)finish:(CMTime)end error:(NSError **)error {
+- (BOOL)finish:(CMTime)end error:(ShatterError)error {
   [_file endSessionAtSourceTime:end];
   [_video markAsFinished];
   [_sound markAsFinished];
@@ -421,7 +423,7 @@ static SHFrame DrawSample = ^(CGContextRef ctx, double t) {
   Label(ctx, [NSString stringWithFormat:@"%06.2f s", t], 508, 24, 20);
 };
 
-NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, NSError **error) {
+NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterError error) {
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
   int fps = [input[@"fps"] ?: @30 intValue];
@@ -452,7 +454,7 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, NSError **
   return Written(out, error);
 }
 
-static NSDictionary *TrimGIF(NSDictionary *input, NSError **error) {
+static NSDictionary *TrimGIF(NSDictionary *input, ShatterError error) {
   ShatterGIF *gif = ReadGIF(input, error);
   if (!gif) return nil;
   NSURL *out = VideoURL(input, @"out", error);
@@ -498,7 +500,7 @@ static NSDictionary *TrimGIF(NSDictionary *input, NSError **error) {
   return Written(out, error);
 }
 
-static NSDictionary *Sample(NSDictionary *input, NSError **error) {
+static NSDictionary *Sample(NSDictionary *input, ShatterError error) {
   return SHMovie(input,NSMakeSize(640,360),DrawSample,error);
 }
 
@@ -561,7 +563,7 @@ static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL 
 }
 
 static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSUInteger limit,
-                         int *written, NSDate *until, NSError **error) {
+                         int *written, NSDate *until, ShatterError error) {
   uint8_t header[] = {'G','I','F','8','9','a', w, w >> 8, h, h >> 8, 0x70, 0, 0,
       0x21, 0xff, 11, 'N','E','T','S','C','A','P','E','2','.','0', 3, 1, 0, 0, 0};
   NSMutableData *gif = [NSMutableData dataWithBytes:header length:sizeof(header)];
@@ -614,7 +616,7 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSU
   return gif;
 }
 
-static NSDictionary *GIF(NSDictionary *input, NSError **error) {
+static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   AVURLAsset *movie = ShatterReadMovie(input, error);
   if (!movie) return nil;
   NSURL *out = VideoURL(input, @"out", error);
@@ -641,7 +643,8 @@ static NSDictionary *GIF(NSDictionary *input, NSError **error) {
     NSError *failure = nil;
     @autoreleasepool { data = Animation(movie, w, h, count, ticks, limit, &written, until, &failure); }
     if (data) {
-      if (![data writeToURL:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
+      NSError *cause = nil;
+      if (![data writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
       return @{@"changed":@YES, @"path":out.path, @"bytes":@(data.length), @"w":@(w), @"h":@(h),
                @"frames":@(written), @"duration":@(ticks / 100.), @"fps":@(count * 100. / ticks)};
     }
@@ -804,14 +807,15 @@ static void CloseBar(void) {
   });
 }
 
-static NSDictionary *BarShot(NSDictionary *input, NSError **error) {
+static NSDictionary *BarShot(NSDictionary *input, ShatterError error) {
   if (!bar) return ShatterFail(error, @"not-running", @"Start a recording first.");
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
   NSBitmapImageRep *bitmap = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
   [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:bitmap];
   NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
+  NSError *cause = nil;
+  if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
   return @{@"changed":@YES, @"path":out.path, @"w":@(bitmap.pixelsWide), @"h":@(bitmap.pixelsHigh),
       @"visible":@(recordPanel.visible), @"x":@(NSMinX(recordPanel.frame)),
       @"y":@(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(recordPanel.frame)), @"elapsed":bar.time.stringValue, @"keys":@[bar.pauseButton.identifier, @"record.stop"]};
@@ -873,7 +877,7 @@ static ShatterRecording *current;
   if (_latest) CVPixelBufferRelease(_latest);
 }
 
-- (SCStreamConfiguration *)configure:(NSError **)error {
+- (SCStreamConfiguration *)configure:(ShatterError)error {
   if (!shatter_resident() || !NSApp || !CGPreflightScreenCaptureAccess()) {
     *error = ScreenPermission();
     return nil;
@@ -962,9 +966,10 @@ static ShatterRecording *current;
   config.queueDepth = 4;
   config.shouldBeOpaque = YES;
   _stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
-  if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:recorderQueue error:error]) return nil;
-  if (config.capturesAudio && ![_stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:recorderQueue error:error]) return nil;
-  if (microphone && ![_stream addStreamOutput:self type:SCStreamOutputTypeMicrophone sampleHandlerQueue:recorderQueue error:error]) return nil;
+  NSError *cause = nil;
+  if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:recorderQueue error:&cause]) { *error = cause; return nil; }
+  if (config.capturesAudio && ![_stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:recorderQueue error:&cause]) { *error = cause; return nil; }
+  if (microphone && ![_stream addStreamOutput:self type:SCStreamOutputTypeMicrophone sampleHandlerQueue:recorderQueue error:&cause]) { *error = cause; return nil; }
   return config;
 }
 
@@ -1255,7 +1260,7 @@ static ShatterRecording *current;
   });
 }
 
-- (NSDictionary *)start:(NSDictionary *)options error:(NSError **)error {
+- (NSDictionary *)start:(NSDictionary *)options error:(ShatterError)error {
   _options = options;
   _identifier = NSUUID.UUID.UUIDString;
   _fps = [options[@"fps"] ?: @30 intValue];
@@ -1299,7 +1304,7 @@ static ShatterRecording *current;
   return reply;
 }
 
-- (BOOL)prepare:(NSDictionary *)options error:(NSError **)error {
+- (BOOL)prepare:(NSDictionary *)options error:(ShatterError)error {
   BOOL sample = [options[@"source"] isEqual:@"sample"];
   int w = [options[@"sample_width"] ?: @640 intValue], h = w * 9 / 16;
   if (!sample) {
@@ -1358,14 +1363,12 @@ static ShatterRecording *current;
 @end
 
 static void RecordOp(NSString *name, ShatterOp operation) {
-  ShatterRegister(name, ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(name, ^NSDictionary *(NSDictionary *input, ShatterError error) {
     __block NSDictionary *reply = nil;
     __block NSError *failure = nil;
     dispatch_sync(recorderQueue, ^{
-      NSError *inner = nil;
       @try {
-        reply = operation(input, &inner);
-        failure = inner;
+        reply = operation(input, &failure);
       } @catch (NSException *exception) {
         failure = ShatterRefusal(@"failed", exception.reason ?: @"Recording failed.");
       }
@@ -1378,27 +1381,27 @@ static void RecordOp(NSString *name, ShatterOp operation) {
 static void OpenRecorder(void) {
   dispatch_queue_attr_t work = dispatch_queue_attr_make_with_autorelease_frequency(DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM);
   recorderQueue = dispatch_queue_create("si.wlkr.shatter.record", work);
-  ShatterRegisterMain(@"record.shot", ^NSDictionary *(NSDictionary *input, NSError **error) { return BarShot(input, error); });
-  ShatterRegister(@"record.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"record.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) { return BarShot(input, error); });
+  ShatterRegister(@"record.start", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (![input[@"source"] isEqual:@"sample"] && (*error = ShatterLiveRestriction())) return nil;
     if (NSThread.isMainThread) return ShatterFail(error, @"refused", @"Start recording through the resident request socket.");
     return [[ShatterRecording new] start:input error:error];
   });
-  RecordOp(@"record.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  RecordOp(@"record.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (current) return [current state:NO];
     NSMutableDictionary *state = [lastRecording mutableCopy] ?: [@{@"state":@"idle"} mutableCopy];
     state[@"changed"] = @NO;
     state[@"active"] = @([state[@"state"] isEqual:@"saving"]);
     return state;
   });
-  RecordOp(@"record.pause", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  RecordOp(@"record.pause", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return ShatterFail(error, @"conflict", @"That recording ended.");
     if (!current) return ShatterFail(error, @"not-running", @"Start a recording first.");
     if ([current isStarting])
       return ShatterFail(error, @"busy", @"Wait for the recording to finish starting.");
     return [current pause:[input[@"paused"] ?: @YES boolValue]];
   });
-  RecordOp(@"record.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  RecordOp(@"record.stop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (!current && ([lastRecording[@"state"] isEqual:@"saving"] || [lastRecording[@"recording"] isEqual:input[@"recording"]])) {
       return @{@"changed":@NO, @"state":lastRecording[@"state"], @"recording":lastRecording[@"recording"]};
     }
@@ -1406,10 +1409,10 @@ static void OpenRecorder(void) {
     if (!current) return @{@"changed":@NO, @"state":lastRecording[@"state"] ?: @"idle"};
     return [current stop];
   });
-  RecordOp(@"record.trace", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  RecordOp(@"record.trace", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return [lastRecording[@"recording"] isEqual:input[@"recording"]] ? recordTrace ?: @{} : @{};
   });
-  RecordOp(@"record.saved", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  RecordOp(@"record.saved", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (![lastRecording[@"recording"] isEqual:input[@"recording"]]) return @{@"changed":@NO};
     recordTrace = nil;
     NSMutableDictionary *completed = [input mutableCopy];
@@ -1425,8 +1428,8 @@ static void OpenRecorder(void) {
 
 void ShatterOpenRecord(void) {
   OpenRecorder();
-  ShatterRegister(@"video.gif", ^NSDictionary *(NSDictionary *input, NSError **error) { return GIF(input, error); });
-  ShatterRegister(@"video.info", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"video.gif", ^NSDictionary *(NSDictionary *input, ShatterError error) { return GIF(input, error); });
+  ShatterRegister(@"video.info", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (GIFPath(input)) {
       ShatterGIF *gif = ReadGIF(input, error);
       return gif ? GIFInfo(gif) : nil;
@@ -1434,8 +1437,8 @@ void ShatterOpenRecord(void) {
     AVURLAsset *movie = ShatterReadMovie(input, error);
     return movie ? Info(movie) : nil;
   });
-  ShatterRegister(@"video.frame", ^NSDictionary *(NSDictionary *input, NSError **error) { return Pictures(input, NO, error); });
-  ShatterRegister(@"video.sheet", ^NSDictionary *(NSDictionary *input, NSError **error) { return Pictures(input, YES, error); });
-  ShatterRegister(@"video.trim", ^NSDictionary *(NSDictionary *input, NSError **error) { return GIFPath(input) ? TrimGIF(input, error) : Trim(input, error); });
-  ShatterRegister(@"video.sample", ^NSDictionary *(NSDictionary *input, NSError **error) { return Sample(input, error); });
+  ShatterRegister(@"video.frame", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Pictures(input, NO, error); });
+  ShatterRegister(@"video.sheet", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Pictures(input, YES, error); });
+  ShatterRegister(@"video.trim", ^NSDictionary *(NSDictionary *input, ShatterError error) { return GIFPath(input) ? TrimGIF(input, error) : Trim(input, error); });
+  ShatterRegister(@"video.sample", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Sample(input, error); });
 }

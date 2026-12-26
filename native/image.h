@@ -3,7 +3,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-static inline BOOL ShatterPictureFits(CGImageSourceRef source, NSError **error) {
+static inline BOOL ShatterPictureFits(CGImageSourceRef source, ShatterError error) {
   NSDictionary *info = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
   double w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue];
   double h = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue];
@@ -12,7 +12,7 @@ static inline BOOL ShatterPictureFits(CGImageSourceRef source, NSError **error) 
   return NO;
 }
 
-static inline CIImage *ShatterReadImage(NSString *path, NSString *code, NSString *message, NSError **error) {
+static inline CIImage *ShatterReadImage(NSString *path, NSString *code, NSString *message, ShatterError error) {
   if (![path isKindOfClass:NSString.class] || !path.length) return ShatterFail(error, @"usage", @"Give a picture path.");
   if (![NSFileManager.defaultManager fileExistsAtPath:path]) return ShatterFail(error, @"not-found", @"The picture was not found.");
   NSURL *url = [NSURL fileURLWithPath:path];
@@ -36,8 +36,10 @@ static inline NSData *ShatterEncodeImage(CGImageRef image, UTType *type, NSNumbe
   return ok ? data : nil;
 }
 
-static inline BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWritingOptions mode, NSError **error) {
-  if ([data writeToFile:path options:mode error:error]) return YES;
+static inline BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWritingOptions mode, ShatterError error) {
+  NSError *cause = nil;
+  if ([data writeToFile:path options:mode error:&cause]) return YES;
+  *error = cause;
   if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
   return NO;
 }

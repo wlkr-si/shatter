@@ -3,7 +3,7 @@
 #import <mach/mach_time.h>
 
 void ShatterOpenBench(void) {
-  ShatterRegister(@"bench.sample", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"bench.sample", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     struct rusage_info_v2 info;
     mach_timebase_info_data_t clock;
     if (proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)&info) || mach_timebase_info(&clock)) {

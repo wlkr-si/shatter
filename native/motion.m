@@ -52,13 +52,13 @@ static NSData *Cue(NSString *name, double gain, NSMutableDictionary *levels) {
   return wave;
 }
 
-static NSDictionary *Film(NSDictionary *input, NSError **error);
+static NSDictionary *Film(NSDictionary *input, ShatterError error);
 
 void ShatterOpenMotion(void) {
-  ShatterRegister(@"motion.film", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"motion.film", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Film(input,error);
   });
-  ShatterRegister(@"sound.render", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"sound.render", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *out = input[@"out"];
     if (!ShatterPath(out)) return ShatterFail(error, @"usage", @"Give a new WAV path.");
     NSMutableDictionary *reply = [@{@"changed":@YES, @"path":out, @"name":input[@"name"], @"volume":input[@"volume"]} mutableCopy];
@@ -66,7 +66,7 @@ void ShatterOpenMotion(void) {
     if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
     return reply;
   });
-  ShatterRegisterMain(@"sound.play", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"sound.play", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (audioStreams) return @{@"changed":@NO, @"muted":@"recording"};
     if (![input[@"volume"] integerValue]) return @{@"changed":@NO, @"muted":@"volume"};
     NSData *wave = Cue(input[@"name"], [input[@"volume"] doubleValue]/100., nil);
@@ -493,7 +493,7 @@ static void OnMain(void (^work)(void)) {
   else dispatch_sync(dispatch_get_main_queue(),work);
 }
 
-static BOOL Strip(NSString *out, NSSize size, int count, int fps, SHFrame draw, NSError **error) {
+static BOOL Strip(NSString *out, NSSize size, int count, int fps, SHFrame draw, ShatterError error) {
   int columns = ceil(sqrt(count*size.height/size.width));
   int rows = (count+columns-1)/columns;
   int w = MIN(384,floor(sqrt(18000000.*size.width/(size.height*rows*columns))));
@@ -532,7 +532,7 @@ static NSDictionary *SpringInfo(double duration) {
   return @{@"ms":@(duration*1000),@"mass":@1,@"stiffness":@(omega*omega),@"damping":@(2*omega)};
 }
 
-static NSDictionary *Film(NSDictionary *input, NSError **error) {
+static NSDictionary *Film(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"], *moment = input[@"moment"];
   int fps = [input[@"fps"] intValue];
   BOOL overlay = [input[@"ask"] isEqual:@"overlay.film"];

@@ -130,7 +130,7 @@ static CIImage *Alpha(CIImage *image, NSNumber *opacity) {
   return Filter(@"CIColorMatrix", @{kCIInputImageKey:image, @"inputAVector":[CIVector vectorWithX:0 Y:0 Z:0 W:opacity.doubleValue]});
 }
 
-static CIImage *Read(NSString *path, NSError **error) {
+static CIImage *Read(NSString *path, ShatterError error) {
   if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
     return ShatterFail(error, @"usage", @"Give an absolute picture path.");
   }
@@ -281,7 +281,7 @@ static CIImage *CutEdges(CIImage *image, NSString *kind, NSDictionary *settings)
   return [Mask(image, alpha) imageByCroppingToRect:bounds];
 }
 
-static CIImage *Geometry(CIImage *image, NSString *kind, NSDictionary *s, NSError **error) {
+static CIImage *Geometry(CIImage *image, NSString *kind, NSDictionary *s, ShatterError error) {
   CGRect bounds = image.extent;
   CGFloat w = bounds.size.width, h = bounds.size.height;
   CGFloat width = [s[@"width"] doubleValue], height = [s[@"height"] doubleValue];
@@ -334,7 +334,7 @@ static CIImage *Geometry(CIImage *image, NSString *kind, NSDictionary *s, NSErro
   return Origin([image imageByApplyingTransform:transform]);
 }
 
-static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, NSError **error) {
+static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, ShatterError error) {
   CGRect bounds = image.extent;
   if ([kind isEqual:@"border"]) {
     CGFloat pad = [s[@"size"] doubleValue];
@@ -496,7 +496,7 @@ static NSDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
   return settings;
 }
 
-static CIImage *Pipeline(CIImage *image, NSArray *effects, NSError **error) {
+static CIImage *Pipeline(CIImage *image, NSArray *effects, ShatterError error) {
   if (![effects isKindOfClass:NSArray.class] || effects.count > 32) {
     return ShatterFail(error, @"usage", @"Give an ordered list of up to 32 effects.");
   }
@@ -522,7 +522,7 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, NSError **error) {
   return image;
 }
 
-CGContextRef ShatterApplyEffects(CGImageRef image, NSArray *effects, NSError **error) {
+CGContextRef ShatterApplyEffects(CGImageRef image, NSArray *effects, ShatterError error) {
   size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
   CGColorSpaceRef space = CGImageGetColorSpace(image);
   CGBitmapInfo layout = kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst;
@@ -555,7 +555,7 @@ CGContextRef ShatterApplyEffects(CGImageRef image, NSArray *effects, NSError **e
   return NULL;
 }
 
-static NSDictionary *Write(CGImageRef image, NSString *out, NSError **error) {
+static NSDictionary *Write(CGImageRef image, NSString *out, ShatterError error) {
   if (![out isKindOfClass:NSString.class] || !out.isAbsolutePath || ![out.pathExtension.lowercaseString isEqual:@"png"]) {
     return ShatterFail(error, @"usage", @"Give an absolute output path ending in .png.");
   }
@@ -571,7 +571,7 @@ static NSDictionary *Write(CGImageRef image, NSString *out, NSError **error) {
            @"bytes":@(data.length), @"changed":@YES};
 }
 
-static NSDictionary *Apply(NSDictionary *input, NSError **error) {
+static NSDictionary *Apply(NSDictionary *input, ShatterError error) {
   CIImage *image = Read(input[@"path"], error);
   if (!image) return nil;
   CIImage *result = Pipeline(image, input[@"effects"], error);
@@ -583,7 +583,7 @@ static NSDictionary *Apply(NSDictionary *input, NSError **error) {
   return reply;
 }
 
-static NSDictionary *Sheet(NSDictionary *input, NSError **error) {
+static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
   CIImage *original = Read(input[@"path"], error);
   if (!original) return nil;
   CGRect sample = Inside(original.extent, CGRectMake(0, 0, 600, 400), NO);
@@ -646,7 +646,7 @@ static NSDictionary *Sheet(NSDictionary *input, NSError **error) {
 }
 
 void ShatterOpenEffects(void) {
-  ShatterRegister(@"effects.list", ^NSDictionary *(NSDictionary *input, NSError **error) { return @{@"items":Catalog()}; });
-  ShatterRegister(@"effects.apply", ^NSDictionary *(NSDictionary *input, NSError **error) { return Apply(input, error); });
-  ShatterRegister(@"effects.sheet", ^NSDictionary *(NSDictionary *input, NSError **error) { return Sheet(input, error); });
+  ShatterRegister(@"effects.list", ^NSDictionary *(NSDictionary *input, ShatterError error) { return @{@"items":Catalog()}; });
+  ShatterRegister(@"effects.apply", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Apply(input, error); });
+  ShatterRegister(@"effects.sheet", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Sheet(input, error); });
 }

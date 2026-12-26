@@ -1,6 +1,6 @@
 #import "bridge.h"
 
-static inline id ShatterFail(NSError **error, NSString *code, NSString *message) {
+static inline id ShatterFail(ShatterError error, NSString *code, NSString *message) {
   if (error) *error = ShatterRefusal(code, message);
   return nil;
 }

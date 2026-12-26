@@ -141,7 +141,7 @@ void ShatterSystemStart(NSApplication *app) {
   dispatch_resume(termination);
 }
 
-static NSDictionary *CopiedPick(NSDictionary *input, NSError **error) {
+static NSDictionary *CopiedPick(NSDictionary *input, ShatterError error) {
   NSString *batch = input[@"batch"];
   NSNumber *number = input[@"index"];
   NSString *out = input[@"out"];
@@ -193,7 +193,7 @@ void ShatterOpenSystem(void) {
   systemState = [NSLock new];
   fileSizes = [NSMutableDictionary dictionary];
   workflowUses = [NSMutableDictionary dictionary];
-  ShatterRegister(@"system.space", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"system.space", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
     struct statfs stat;
     if (![path isKindOfClass:NSString.class] || statfs(path.fileSystemRepresentation, &stat) != 0) {
@@ -202,7 +202,7 @@ void ShatterOpenSystem(void) {
     }
     return @{@"bytes":@((uint64_t)stat.f_bavail * stat.f_bsize)};
   });
-  ShatterRegister(@"system.sizes", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"system.sizes", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     [systemState lock];
     NSMutableDictionary *reply = [@{
       @"bytes":@(librarySize), @"captures":@(captureSize), @"trash":@(trashSize),
@@ -213,7 +213,7 @@ void ShatterOpenSystem(void) {
     [systemState unlock];
     return reply;
   });
-  ShatterRegister(@"system.size-update", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"system.size-update", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSDictionary *sizes = input[@"sizes"];
     NSNumber *generation = input[@"generation"];
     [systemState lock];
@@ -231,7 +231,7 @@ void ShatterOpenSystem(void) {
     [systemState unlock];
     return @{@"changed":@(apply)};
   });
-  ShatterRegister(@"system.workflow-uses", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"system.workflow-uses", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *key = [input[@"id"] isKindOfClass:NSString.class] ? input[@"id"] : @"";
     int delta = [input[@"delta"] intValue];
     [systemState lock];
@@ -245,7 +245,7 @@ void ShatterOpenSystem(void) {
     [systemState unlock];
     return @{@"ids":keys};
   });
-  ShatterRegister(@"system.trash", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"system.trash", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
     NSURL *result = nil;
     if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath ||
@@ -255,7 +255,7 @@ void ShatterOpenSystem(void) {
     }
     return @{@"path":result.path ?: path};
   });
-  ShatterRegister(@"system.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"system.stop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSNumber *number = input[@"pid"];
     if (![number isKindOfClass:NSNumber.class] || number.longLongValue <= 1 || number.longLongValue > INT_MAX) {
       *error = ShatterRefusal(@"usage", @"Shatter could not identify its running app.");
@@ -275,24 +275,24 @@ void ShatterOpenSystem(void) {
     }
     return @{@"changed":@YES};
   });
-  ShatterRegisterMain(@"saved.terminate", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"saved.terminate", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if ([input[@"signal"] boolValue]) {
       signal(SIGTERM, SIG_DFL);
       raise(SIGTERM);
     } else [NSApp replyToApplicationShouldTerminate:YES];
     return @{};
   });
-  ShatterRegister(@"system.pick", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"system.pick", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return CopiedPick(input, error);
   });
-  ShatterRegister(@"system.release", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"system.release", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *batch = input[@"batch"];
     @synchronized (pickedFiles) {
       if ([batch isKindOfClass:NSString.class]) [pickedFiles removeObjectForKey:batch];
     }
     return @{};
   });
-  ShatterRegisterMain(@"system.share", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"system.share", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
     if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
       *error = ShatterRefusal(@"usage", @"Choose a capture to share.");

@@ -15,7 +15,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-static CGImageRef Pixels(NSString *path, NSError **error) {
+static CGImageRef Pixels(NSString *path, ShatterError error) {
   CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
   if (!source) {
     *error = ShatterRefusal(@"failed", @"ImageIO could not read this picture.");
@@ -38,7 +38,7 @@ static CGImageRef Pixels(NSString *path, NSError **error) {
   return image;
 }
 
-static CGContextRef Canvas(size_t w, size_t h, NSError **error) {
+static CGContextRef Canvas(size_t w, size_t h, ShatterError error) {
   if (!w || !h || w > 67108864 / h) {
     *error = ShatterRefusal(@"refused", @"Choose a canvas up to 64 megapixels.");
     return NULL;
@@ -50,7 +50,7 @@ static CGContextRef Canvas(size_t w, size_t h, NSError **error) {
   return c;
 }
 
-static BOOL WritePNG(CGImageRef image, NSString *out, NSError **error) {
+static BOOL WritePNG(CGImageRef image, NSString *out, ShatterError error) {
   NSMutableData *data = [NSMutableData data];
   CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, CFSTR("public.png"), 1, NULL);
   if (image && dest) CGImageDestinationAddImage(dest, image, NULL);
@@ -60,12 +60,14 @@ static BOOL WritePNG(CGImageRef image, NSString *out, NSError **error) {
     *error = ShatterRefusal(@"failed", @"Could not encode the PNG.");
     return NO;
   }
-  if ([data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) return YES;
+  NSError *cause = nil;
+  if ([data writeToFile:out options:NSDataWritingWithoutOverwriting error:&cause]) return YES;
+  *error = cause;
   if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new file.");
   return NO;
 }
 
-static NSDictionary *SaveCanvas(CGContextRef c, NSString *out, NSError **error) {
+static NSDictionary *SaveCanvas(CGContextRef c, NSString *out, ShatterError error) {
   CGImageRef image = CGBitmapContextCreateImage(c);
   CGContextRelease(c);
   BOOL ok = WritePNG(image, out, error);
@@ -74,7 +76,7 @@ static NSDictionary *SaveCanvas(CGContextRef c, NSString *out, NSError **error) 
   return result;
 }
 
-static NSDictionary *Combine(NSDictionary *input, NSError **error) {
+static NSDictionary *Combine(NSDictionary *input, ShatterError error) {
   size_t w = [input[@"w"] unsignedIntegerValue], h = [input[@"h"] unsignedIntegerValue];
   CGContextRef c = Canvas(w, h, error);
   if (!c) return nil;
@@ -88,7 +90,7 @@ static NSDictionary *Combine(NSDictionary *input, NSError **error) {
   return SaveCanvas(c, input[@"out"], error);
 }
 
-static NSDictionary *Split(NSDictionary *input, NSError **error) {
+static NSDictionary *Split(NSDictionary *input, ShatterError error) {
   CGImageRef image = Pixels(input[@"path"], error);
   if (!image) return nil;
   for (NSDictionary *item in input[@"tiles"]) @autoreleasepool {
@@ -102,7 +104,7 @@ static NSDictionary *Split(NSDictionary *input, NSError **error) {
   return @{@"changed": @YES, @"items": input[@"tiles"]};
 }
 
-static NSDictionary *Compare(NSDictionary *input, NSError **error) {
+static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   CGImageRef a = Pixels(input[@"left"], error);
   if (!a) return nil;
   CGImageRef b = Pixels(input[@"right"], error);
@@ -210,7 +212,7 @@ static BOOL Preserve(int source, int target) {
   return fsetattrlist(target, &attrs, times, sizeof(times), 0) == 0 && fsync(target) == 0;
 }
 
-static NSDictionary *Exchange(NSDictionary *input, NSError **error) {
+static NSDictionary *Exchange(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"], *stage = input[@"stage"];
   NSDictionary *before = input[@"before"], *after = input[@"after"];
   if (!Matches(stage, after, YES) || !Matches(path, before, YES) ||
@@ -227,7 +229,7 @@ static NSDictionary *Exchange(NSDictionary *input, NSError **error) {
   return @{@"changed":@YES};
 }
 
-static NSDictionary *Digest(NSString *path, BOOL stamp, NSError **error) {
+static NSDictionary *Digest(NSString *path, BOOL stamp, ShatterError error) {
   if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
     *error = ShatterRefusal(@"usage", @"Give an absolute file path.");
     return nil;
@@ -288,7 +290,7 @@ static NSDictionary *Digest(NSString *path, BOOL stamp, NSError **error) {
   return @{@"sha256": hex, @"bytes": @(bytes)};
 }
 
-static NSDictionary *Colour(NSDictionary *input, NSError **error) {
+static NSDictionary *Colour(NSDictionary *input, ShatterError error) {
   CGFloat r, g, b, a = 1;
   if (input[@"path"]) {
     CGImageRef image = Pixels(input[@"path"], error);
@@ -341,7 +343,7 @@ static NSDictionary *Colour(NSDictionary *input, NSError **error) {
            @"hsl": @[@(hue*360), @(saturation*100), @(light*100)], @"hsv": @[@(hue*360), @(sat*100), @(value*100)]};
 }
 
-static NSDictionary *Counters(NSError **error) {
+static NSDictionary *Counters(ShatterError error) {
   struct ifaddrs *addresses;
   if (getifaddrs(&addresses)) {
     *error = ShatterRefusal(@"failed", @"Could not read network counters.");
@@ -427,7 +429,7 @@ static NSImage *HaloImage(BOOL pressed) {
   }];
 }
 
-static NSDictionary *DisplayTool(NSDictionary *input, NSError **error) {
+static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
   BOOL halo = [input[@"ask"] isEqual:@"highlight"];
   NSPanel *current = halo ? haloPanel : patternPanel;
   if ([input[@"action"] isEqual:@"status"]) return @{@"visible": @((BOOL)(current != nil))};
@@ -508,7 +510,7 @@ static NSDictionary *DisplayTool(NSDictionary *input, NSError **error) {
   return @{@"changed": @YES, @"visible": (front || current ? @YES : @NO), @"w": @(w), @"h": @(h), @"out": out ?: @""};
 }
 
-static NSDictionary *Icon(CGImageRef image, NSString *out, NSError **error) {
+static NSDictionary *Icon(CGImageRef image, NSString *out, ShatterError error) {
   BOOL mac = [out.pathExtension.lowercaseString isEqual:@"icns"];
   NSArray *sizes = mac ? @[@16,@32,@128,@256,@512,@32,@64,@256,@512,@1024] : @[@16,@32,@48,@64,@128,@256];
   NSMutableData *data = [NSMutableData data];
@@ -534,21 +536,23 @@ static NSDictionary *Icon(CGImageRef image, NSString *out, NSError **error) {
   BOOL ok = CGImageDestinationFinalize(dest);
   CFRelease(dest);
   if (!ok) { *error = ShatterRefusal(@"failed", @"ImageIO could not encode the icon."); return nil; }
-  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
+  NSError *cause = nil;
+  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
   return @{@"out":out, @"changed":@YES, @"sizes":sizes, @"bytes":@(data.length)};
 }
 
-static NSDictionary *Isolate(CGImageRef image, NSString *out, NSError **error) {
+static NSDictionary *Isolate(CGImageRef image, NSString *out, ShatterError error) {
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image options:@{}];
   VNGenerateForegroundInstanceMaskRequest *request = [VNGenerateForegroundInstanceMaskRequest new];
-  if (![handler performRequests:@[request] error:error]) return nil;
+  NSError *cause = nil;
+  if (![handler performRequests:@[request] error:&cause]) { *error = cause; return nil; }
   VNInstanceMaskObservation *mask = request.results.firstObject;
   if (!mask.allInstances.count) {
     *error = ShatterRefusal(@"not-found", @"Vision found no foreground subject.");
     return nil;
   }
-  CVPixelBufferRef buffer = [mask generateMaskedImageOfInstances:mask.allInstances fromRequestHandler:handler croppedToInstancesExtent:NO error:error];
-  if (!buffer) return nil;
+  CVPixelBufferRef buffer = [mask generateMaskedImageOfInstances:mask.allInstances fromRequestHandler:handler croppedToInstancesExtent:NO error:&cause];
+  if (!buffer) { *error = cause; return nil; }
   CIImage *result = [CIImage imageWithCVPixelBuffer:buffer];
   CGImageRef pixels = [[CIContext contextWithOptions:nil] createCGImage:result fromRect:result.extent];
   CVPixelBufferRelease(buffer);
@@ -557,7 +561,7 @@ static NSDictionary *Isolate(CGImageRef image, NSString *out, NSError **error) {
   return saved ? @{@"changed":@YES, @"out":out, @"subjects":@(mask.allInstances.count)} : nil;
 }
 
-static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, NSError **error) {
+static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, ShatterError error) {
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   CGRect box = CGRectMake([input[@"x"] doubleValue], [input[@"y"] doubleValue], [input[@"w"] doubleValue], [input[@"h"] doubleValue]);
   CGRect dest = CGRectMake([input[@"x2"] doubleValue], h-[input[@"y2"] doubleValue]-box.size.height, box.size.width, box.size.height);
@@ -603,7 +607,7 @@ static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, NSError 
 }
 @end
 
-static NSDictionary *Download(NSDictionary *input, NSError **error) {
+static NSDictionary *Download(NSDictionary *input, ShatterError error) {
   NSURL *url = [NSURL URLWithString:input[@"url"]];
   if (!url.host.length || url.user || url.password || !([url.scheme.lowercaseString isEqual:@"https"] ||
       ([url.scheme.lowercaseString isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"]))) {
@@ -628,13 +632,14 @@ static NSDictionary *Download(NSDictionary *input, NSError **error) {
   }
   [session finishTasksAndInvalidate];
   if (download.failure) { *error = download.failure; return nil; }
-  if (![download.data writeToFile:input[@"out"] options:NSDataWritingWithoutOverwriting error:error]) return nil;
+  NSError *cause = nil;
+  if (![download.data writeToFile:input[@"out"] options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
   return @{@"bytes": @(download.data.length)};
 }
 
 void ShatterOpenTools(void) {
-  ShatterRegister(@"file.download", ^NSDictionary *(NSDictionary *input, NSError **error) { return Download(input,error); });
-  ShatterRegisterMain(@"link.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"file.download", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Download(input,error); });
+  ShatterRegisterMain(@"link.open", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSURL *url = [NSURL URLWithString:input[@"url"]];
     if (!shatter_resident() || !url.host.length || ![@[@"https", @"http"] containsObject:url.scheme.lowercaseString] || url.user || url.password) {
       *error = ShatterRefusal(@"refused", @"Choose an HTTP link from an upload receipt.");
@@ -646,9 +651,9 @@ void ShatterOpenTools(void) {
     }
     return @{@"changed": @YES};
   });
-  ShatterRegisterMain(@"display.tool", ^NSDictionary *(NSDictionary *input, NSError **error) { return DisplayTool(input, error); });
+  ShatterRegisterMain(@"display.tool", ^NSDictionary *(NSDictionary *input, ShatterError error) { return DisplayTool(input, error); });
   for (NSString *op in @[@"image.icon", @"image.cutout", @"image.clone"]) {
-    ShatterRegister(op, ^NSDictionary *(NSDictionary *input, NSError **error) {
+    ShatterRegister(op, ^NSDictionary *(NSDictionary *input, ShatterError error) {
       CGImageRef image = Pixels(input[@"path"], error);
       if (!image) return nil;
       NSDictionary *result;
@@ -659,11 +664,11 @@ void ShatterOpenTools(void) {
       return result;
     });
   }
-  ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, NSError **error) { return Digest(input[@"path"], NO, error); });
-  ShatterRegister(@"saved.stamp", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Digest(input[@"path"], NO, error); });
+  ShatterRegister(@"saved.stamp", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Digest(input[@"path"], YES, error);
   });
-  ShatterRegister(@"saved.preserve", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"saved.preserve", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     int source = open([input[@"path"] fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     int target = open([input[@"stage"] fileSystemRepresentation], O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     BOOL ok = source >= 0 && target >= 0 && Preserve(source, target);
@@ -673,26 +678,27 @@ void ShatterOpenTools(void) {
     *error = ShatterRefusal(@"failed", @"The dates or Finder tags could not be kept.");
     return nil;
   });
-  ShatterRegister(@"saved.exchange", ^NSDictionary *(NSDictionary *input, NSError **error) { return Exchange(input, error); });
-  ShatterRegister(@"saved.schedule", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"saved.exchange", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Exchange(input, error); });
+  ShatterRegister(@"saved.schedule", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       ShatterEmit(@"saved.ready", input);
     });
     return @{};
   });
-  ShatterRegister(@"color.convert", ^NSDictionary *(NSDictionary *input, NSError **error) { return Colour(input, error); });
-  ShatterRegister(@"network", ^NSDictionary *(NSDictionary *input, NSError **error) { return Counters(error); });
-  ShatterRegister(@"file.metadata", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"color.convert", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Colour(input, error); });
+  ShatterRegister(@"network", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Counters(error); });
+  ShatterRegister(@"file.metadata", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
-    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:error];
-    if (!attrs) return nil;
+    NSError *cause = nil;
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:&cause];
+    if (!attrs) { *error = cause; return nil; }
     CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
     NSDictionary *info = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
     if (source) CFRelease(source);
     return @{@"bytes": @(attrs.fileSize), @"modified": @(attrs.fileModificationDate.timeIntervalSince1970),
              @"created": @(attrs.fileCreationDate.timeIntervalSince1970), @"image": Printable(info ?: @{})};
   });
-  ShatterRegisterMain(@"clipboard.view", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *name = input[@"pasteboard"];
     NSPasteboard *board;
     if (name.length && ![name isEqual:NSPasteboardNameGeneral]) board = [NSPasteboard pasteboardWithName:name];
@@ -701,9 +707,9 @@ void ShatterOpenTools(void) {
     else board = NSPasteboard.generalPasteboard;
     return @{@"change": @(board.changeCount), @"types": board.types ?: @[]};
   });
-  ShatterRegister(@"image.combine", ^NSDictionary *(NSDictionary *input, NSError **error) { return Combine(input, error); });
-  ShatterRegister(@"image.split", ^NSDictionary *(NSDictionary *input, NSError **error) { return Split(input, error); });
-  ShatterRegister(@"image.publish-folder", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"image.combine", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Combine(input, error); });
+  ShatterRegister(@"image.split", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Split(input, error); });
+  ShatterRegister(@"image.publish-folder", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *from = input[@"from"], *out = input[@"out"];
     if (![from isKindOfClass:NSString.class] || ![out isKindOfClass:NSString.class] ||
         !from.isAbsolutePath || !out.isAbsolutePath) {
@@ -715,5 +721,5 @@ void ShatterOpenTools(void) {
     else *error = ShatterRefusal(@"failed", @"Could not publish the output folder.");
     return nil;
   });
-  ShatterRegister(@"image.compare", ^NSDictionary *(NSDictionary *input, NSError **error) { return Compare(input, error); });
+  ShatterRegister(@"image.compare", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Compare(input, error); });
 }

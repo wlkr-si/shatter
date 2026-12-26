@@ -1,14 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p build/probe
+dir=build/probe
+flags=(-mmacosx-version-min=15.0)
+if [ "${SHATTER_ASAN:-0}" = 1 ]; then
+  dir=build/probe-asan
+  flags+=(-fsanitize=address -fno-omit-frame-pointer -g)
+fi
+mkdir -p "$dir"
 header=native/bridge.h
 for h in native/*.h; do if [ "$h" -nt "$header" ]; then header=$h; fi; done
 for f in native/*.m; do
-  o=build/probe/$(basename "$f").o
-  if [ ! -e "$o" ] || [ "$f" -nt "$o" ] || [ "$header" -nt "$o" ]; then
-    clang -fobjc-arc -O1 -Wall -Werror -mmacosx-version-min=15.0 -c "$f" -o "$o"
+  o=$dir/$(basename "$f").o
+  if [ ! -e "$o" ] || [ "$f" -nt "$o" ] || [ "$header" -nt "$o" ] || [ "$0" -nt "$o" ]; then
+    clang -fobjc-arc -O1 -Wall -Werror -Wblock-capture-autoreleasing -Warc-unsafe-retained-assign "${flags[@]}" -c "$f" -o "$o"
   fi
 done
-clang -mmacosx-version-min=15.0 native/probe.c build/probe/*.o -o build/probe/native -framework AppKit -framework Foundation -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework Vision -framework Carbon -framework Security -framework QuartzCore -framework VideoToolbox -framework Accelerate -framework ApplicationServices
-exec build/probe/native "$@"
+clang "${flags[@]}" native/probe.c "$dir"/*.o -o "$dir/native" -framework AppKit -framework Foundation -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework Vision -framework Carbon -framework Security -framework QuartzCore -framework VideoToolbox -framework Accelerate -framework ApplicationServices
+exec "$dir/native" "$@"

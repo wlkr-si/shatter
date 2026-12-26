@@ -274,7 +274,7 @@ static void Draw(CGContextRef c, CGImageRef image, CGRect rect) {
   CGContextRestoreGState(c);
 }
 
-static CGImageRef Decode(NSString *path, NSError **error) {
+static CGImageRef Decode(NSString *path, ShatterError error) {
   CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
   if (!source) {
     *error = ShatterRefusal(@"not-found", @"The picture could not be opened.");
@@ -422,7 +422,7 @@ static void Pointer(CGPoint origin, CGFloat size) {
   [p fill];
 }
 
-static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error) {
+static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, ShatterError error) {
   NSString *kind = m[@"kind"];
   CGRect r = Box(m);
   CGPoint center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
@@ -563,7 +563,7 @@ void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
   }
 }
 
-static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, NSError **error) {
+static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, ShatterError error) {
   CGFloat pad = round(Number(back, @"pad", 64));
   CGFloat radius = Number(back, @"radius", 12);
   CGRect outer = CGRectMake(0, 0, CGImageGetWidth(image) + pad * 2, CGImageGetHeight(image) + pad * 2);
@@ -635,7 +635,7 @@ static void JoinEdge(CGContextRef c, CGFloat at, CGFloat length, BOOL vertical, 
   CGPathRelease(path);
 }
 
-static CGImageRef CutStrips(CGImageRef source, NSArray *cuts, NSInteger offset, BOOL vertical, NSError **error) {
+static CGImageRef CutStrips(CGImageRef source, NSArray *cuts, NSInteger offset, BOOL vertical, ShatterError error) {
   NSInteger w = CGImageGetWidth(source), h = CGImageGetHeight(source);
   NSInteger length = vertical ? w : h;
   NSMutableIndexSet *removed = [NSMutableIndexSet indexSet];
@@ -691,7 +691,7 @@ static CGRect Inside(CGRect r) {
   return whole.size.width > 0 && whole.size.height > 0 ? whole : CGRectNull;
 }
 
-static CGContextRef Finish(CGContextRef c, NSDictionary *edit, NSError **error) {
+static CGContextRef Finish(CGContextRef c, NSDictionary *edit, ShatterError error) {
   CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
   CGRect crop = edit[@"crop"] ? Inside(Box(edit[@"crop"])) : bounds;
   NSArray *effects = edit[@"effects"];
@@ -759,7 +759,7 @@ static NSString *Stamp(NSString *path) {
 
 static CGContextRef spare;
 
-static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **error) {
+static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError error) {
   static NSString *key;
   static NSData *base, *prefix;
   static NSArray *previous;
@@ -965,7 +965,7 @@ static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
   return nil;
 }
 
-static CGContextRef Notes(CGContextRef picture, NSArray *marks, NSError **error) {
+static CGContextRef Notes(CGContextRef picture, NSArray *marks, ShatterError error) {
   NSMutableArray<NSDictionary *> *noted = [NSMutableArray array];
   for (NSDictionary *mark in marks) {
     if (mark[@"note"] && ![mark[@"hidden"] boolValue]) [noted addObject:mark];
@@ -1016,7 +1016,7 @@ static CGContextRef Notes(CGContextRef picture, NSArray *marks, NSError **error)
   return canvas;
 }
 
-static NSDictionary *Render(NSDictionary *input, NSError **error) {
+static NSDictionary *Render(NSDictionary *input, ShatterError error) {
   NSString *path = input[@"path"] ?: input[@"in"] ?: input[@"source"];
   NSString *out = input[@"out"];
   NSDictionary *edit = input[@"edit"] ?: input[@"document"] ?: input;
@@ -1085,7 +1085,9 @@ static NSDictionary *Render(NSDictionary *input, NSError **error) {
       if (!spare && !edit[@"crop"] && !edit[@"backdrop"] && ![edit[@"effects"] count] && bytes.length <= 96 * 1024 * 1024) spare = CGContextRetain(c);
     }
   } else {
-    ok = [bytes writeToFile:out options:mode error:error];
+    NSError *cause = nil;
+    ok = [bytes writeToFile:out options:mode error:&cause];
+    if (!ok) *error = cause;
   }
   CGContextRelease(c);
   if (!ok) {
@@ -1097,10 +1099,10 @@ static NSDictionary *Render(NSDictionary *input, NSError **error) {
 }
 
 void ShatterOpenRender(void) {
-  ShatterRegister(@"render.kinds", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"render.kinds", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return @{@"kinds":Kinds()};
   });
-  ShatterRegister(@"render", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"render", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Render(input, error);
   });
 }

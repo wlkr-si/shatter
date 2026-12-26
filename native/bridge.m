@@ -52,14 +52,12 @@ static uint64_t Keep(NSData *data) {
 void ShatterRegister(NSString *name, ShatterOp op) { ops[name] = op; }
 
 void ShatterRegisterMain(NSString *name, ShatterOp op) {
-  ops[name] = ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ops[name] = ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (NSThread.isMainThread) return op(input, error);
     __block NSDictionary *answer = nil;
     __block NSError *refusal = nil;
     dispatch_sync(dispatch_get_main_queue(), ^{
-      NSError *inner = nil;
-      answer = op(input, &inner);
-      refusal = inner;
+      answer = op(input, &refusal);
     });
     if (error) *error = refusal;
     return answer;

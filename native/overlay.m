@@ -913,7 +913,7 @@ static void Present(SHFrozen *f) {
   [key ?: f.panels.firstObject makeKeyWindow];
 }
 
-static id FileImage(NSString *path, NSError **error) {
+static id FileImage(NSString *path, ShatterError error) {
   if (![path isKindOfClass:NSString.class] || !path.length) {
     *error = ShatterRefusal(@"usage", @"Give the frozen picture path.");
     return nil;
@@ -944,7 +944,7 @@ static id FileImage(NSString *path, NSError **error) {
   return CFBridgingRelease(raw);
 }
 
-static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, NSError **error) {
+static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterError error) {
   if (frozen) {
     *error = ShatterRefusal(@"busy", @"Finish the current selection or close the overlay first.");
     return nil;
@@ -1052,14 +1052,16 @@ static NSDictionary *End(BOOL confirmed) {
   return receipt;
 }
 
-static BOOL WritePick(NSBitmapImageRep *bitmap, NSString *out, NSError **error) {
+static BOOL WritePick(NSBitmapImageRep *bitmap, NSString *out, ShatterError error) {
   NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  if ([png writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) return YES;
+  NSError *cause = nil;
+  if ([png writeToFile:out options:NSDataWritingWithoutOverwriting error:&cause]) return YES;
+  *error = cause;
   if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
   return NO;
 }
 
-static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapImageRep **deferred, NSError **error) {
+static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapImageRep *__strong *deferred, ShatterError error) {
   if (![out isKindOfClass:NSString.class] || !out.length) {
     *error = ShatterRefusal(@"usage", @"Give a PNG output path.");
     return nil;
@@ -1118,7 +1120,7 @@ static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapIma
   return reply;
 }
 
-static NSDictionary *Confirm(NSArray *groups, NSError **error) {
+static NSDictionary *Confirm(NSArray *groups, ShatterError error) {
   if (![groups isKindOfClass:NSArray.class] || !groups.count || groups.count > 16) {
     *error = ShatterRefusal(@"usage",@"Choose one to sixteen areas.");
     return nil;
@@ -1143,7 +1145,7 @@ static NSDictionary *Confirm(NSArray *groups, NSError **error) {
   return reply;
 }
 
-static BOOL Current(NSDictionary *input, NSError **error) {
+static BOOL Current(NSDictionary *input, ShatterError error) {
   if (!frozen) {
     *error = ShatterRefusal(@"not-running", @"Open the overlay first.");
     return NO;
@@ -1163,10 +1165,10 @@ void ShatterOpenOverlay(void) {
       displayGeneration++;
       if (frozen.screens) End(NO);
     }];
-  ShatterRegisterMain(@"overlay.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"overlay.open", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Start(input,nil,error);
   });
-  ShatterRegister(@"overlay.freeze", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"overlay.freeze", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSDictionary *frame = ShatterFreeze(error);
     if (!frame) return nil;
     if (NSThread.isMainThread) return Start(input,frame,error);
@@ -1180,10 +1182,10 @@ void ShatterOpenOverlay(void) {
     if (!result) *error = failure;
     return result;
   });
-  ShatterRegisterMain(@"overlay.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"overlay.state", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return frozen ? [frozen state:input] : @{@"open":@NO,@"display_generation":@(displayGeneration)};
   });
-  ShatterRegister(@"overlay.lift", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"overlay.lift", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSDictionary *group = input[@"group"];
     __block NSBitmapImageRep *bitmap;
     __block NSMutableDictionary *reply;
@@ -1215,7 +1217,7 @@ void ShatterOpenOverlay(void) {
     if (!WritePick(bitmap,group[@"out"],error)) return nil;
     return reply;
   });
-  ShatterRegisterMain(@"overlay.act", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"overlay.act", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (!Current(input,error)) return nil;
     if (input[@"groups"]) return Confirm(input[@"groups"],error);
     if (input[@"confirm"]) return Confirm(@[@{@"out":input[@"confirm"],@"rect":input[@"rect"] ?: frozen.selection[@"rect"]}],error);
@@ -1250,11 +1252,11 @@ void ShatterOpenOverlay(void) {
     reply[@"changed"] = @(changed);
     return reply;
   });
-  ShatterRegisterMain(@"overlay.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"overlay.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (!Current(input,error)) return nil;
     return PickPicture(input[@"out"] ?: input[@"path"],nil,NULL,error);
   });
-  ShatterRegisterMain(@"overlay.close", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"overlay.close", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (frozen && !Current(input,error)) return nil;
     return End(NO);
   });

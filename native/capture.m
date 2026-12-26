@@ -55,7 +55,7 @@ static void Warm(void) {
   if (Allowed()) Refresh();
 }
 
-static SCShareableContent *Content(BOOL fresh, NSError **error) {
+static SCShareableContent *Content(BOOL fresh, ShatterError error) {
   if (!Allowed()) {
     *error = ShatterLiveRestriction() ?: ScreenError(nil);
     return nil;
@@ -149,7 +149,7 @@ static NSArray *WindowOrder(void) {
   return CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
 }
 
-static NSDictionary *Windows(BOOL shatter, NSError **error) {
+static NSDictionary *Windows(BOOL shatter, ShatterError error) {
   SCShareableContent *content = Content(YES, error);
   if (!content) return nil;
   NSMutableDictionary *remaining = [NSMutableDictionary dictionary];
@@ -189,23 +189,23 @@ static void RegisterInventory(void) {
       Warm();
     }];
   }
-  ShatterRegister(@"screen.permission", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"screen.permission", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     BOOL granted = Allowed();
     NSError *restriction = ShatterLiveRestriction();
     if (restriction) return @{@"granted":@NO, @"screen":@NO, @"restriction":restriction.localizedDescription};
     return @{@"granted": @(granted), @"screen": @(granted)};
   });
-  ShatterRegisterMain(@"screen.displays", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"screen.displays", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Displays();
   });
-  ShatterRegister(@"screen.pointer", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"screen.pointer", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     CGPoint point = Pointer();
     return @{@"x": @(point.x), @"y": @(point.y), @"display": @(At(point))};
   });
-  ShatterRegister(@"screen.windows", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"screen.windows", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Windows(NO, error);
   });
-  ShatterRegister(@"screen.shatter-window", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"screen.shatter-window", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Windows(YES, error);
   });
 }
@@ -274,7 +274,7 @@ static void Take(ShatterTile *tile, BOOL cursor, BOOL shadow, dispatch_group_t g
   }
 }
 
-static CGImageRef Compose(NSArray<ShatterTile *> *tiles, CGRect bounds, CGFloat scale, NSError **error) {
+static CGImageRef Compose(NSArray<ShatterTile *> *tiles, CGRect bounds, CGFloat scale, ShatterError error) {
   ShatterTile *first = tiles.firstObject;
   if (tiles.count == 1 && (first.window || CGRectEqualToRect(first.frame, bounds))) {
     return CGImageRetain(first.pixels);
@@ -320,7 +320,7 @@ static BOOL InCameraCutout(CGDirectDisplayID display, CGPoint point, CGRect boun
 }
 
 static NSDictionary *Sample(CGImageRef pixels, CGPoint point, CGRect bounds, CGFloat scale, CGDirectDisplayID display,
-                            NSError **error) {
+                            ShatterError error) {
   CGRect pixel = CGRectMake(floor((point.x - bounds.origin.x) * scale), floor((point.y - bounds.origin.y) * scale), 1, 1);
   CGImageRef sample = CGImageCreateWithImageInRect(pixels, pixel);
   if (!sample) {
@@ -348,7 +348,7 @@ static NSDictionary *Sample(CGImageRef pixels, CGPoint point, CGRect bounds, CGF
            @"r": @(rgba[0]), @"g": @(rgba[1]), @"b": @(rgba[2])};
 }
 
-static BOOL WritePNG(CGImageRef pixels, NSString *out, NSError **error) {
+static BOOL WritePNG(CGImageRef pixels, NSString *out, ShatterError error) {
   NSMutableData *data = [NSMutableData data];
   CGImageDestinationRef writer = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
   if (writer) CGImageDestinationAddImage(writer, pixels, NULL);
@@ -358,7 +358,9 @@ static BOOL WritePNG(CGImageRef pixels, NSString *out, NSError **error) {
     *error = ShatterRefusal(@"failed", @"Could not encode the capture as a PNG.");
     return NO;
   }
-  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
+  NSError *cause = nil;
+  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:&cause]) {
+    *error = cause;
     if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new path for the capture.");
     return NO;
   }
@@ -380,7 +382,7 @@ static NSDictionary *FrontWindow(CGRect bounds) {
   return @{};
 }
 
-static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, pid_t pid, BOOL shatter, NSMutableDictionary *meta, NSError **error) {
+static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, pid_t pid, BOOL shatter, NSMutableDictionary *meta, ShatterError error) {
   for (SCWindow *window in content.windows) {
     if (window.windowID != number || !Selectable(window, shatter) || (pid && window.owningApplication.processID != pid)) continue;
     ShatterTile *tile = [ShatterTile new];
@@ -402,7 +404,7 @@ static BOOL WindowExists(CGWindowID number, pid_t pid) {
   return windows.count && [windows.firstObject[(__bridge NSString *)kCGWindowOwnerPID] intValue] == pid;
 }
 
-static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect *bounds, CGDirectDisplayID display, NSError **error) {
+static NSArray<ShatterTile *> *DisplayTiles(SCShareableContent *content, CGRect *bounds, CGDirectDisplayID display, ShatterError error) {
   NSMutableArray *excluded = [NSMutableArray array];
   for (SCRunningApplication *app in content.applications) {
     if (Ours(app)) [excluded addObject:app];
@@ -464,7 +466,7 @@ static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL s
   return visible;
 }
 
-static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSError **error) {
+static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, ShatterError error) {
   if ((*error = ShatterLiveRestriction())) return nil;
   NSString *out = input[@"out"] ?: input[@"path"];
   if (!color && !freeze && !out.length) {
@@ -594,7 +596,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
   return meta;
 }
 
-NSDictionary *ShatterFreeze(NSError **error) {
+NSDictionary *ShatterFreeze(ShatterError error) {
   if ((*error = ShatterLiveRestriction())) return nil;
   dispatch_group_t inventory = dispatch_group_create();
   __block NSArray *targets;
@@ -615,7 +617,7 @@ NSDictionary *ShatterFreeze(NSError **error) {
 
 void ShatterOpenCapture(void) {
   RegisterInventory();
-  ShatterRegister(@"screen.timer", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"screen.timer", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     double seconds = [input[@"seconds"] doubleValue];
     if (!Resident() || !isfinite(seconds) || seconds < 0 || seconds > 86400) {
       *error = ShatterRefusal(@"usage", @"Schedule a timer in the resident within the next day.");
@@ -626,10 +628,10 @@ void ShatterOpenCapture(void) {
     });
     return @{@"changed": @YES};
   });
-  ShatterRegister(@"screen.capture", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"screen.capture", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Capture(input, NO, NO, error);
   });
-  ShatterRegister(@"screen.color", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"screen.color", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Capture(input, YES, NO, error);
   });
 }

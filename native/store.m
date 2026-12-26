@@ -36,7 +36,7 @@ static NSString *EncodePath(NSString *path) {
   return [parts componentsJoinedByString:@"/"];
 }
 
-static NSDictionary *HTTPProfile(NSMutableDictionary *spec, NSDictionary *source, NSDictionary *input, NSError **error) {
+static NSDictionary *HTTPProfile(NSMutableDictionary *spec, NSDictionary *source, NSDictionary *input, ShatterError error) {
   BOOL s3 = [spec[@"Storage"] isEqual:@"s3"];
   NSURLComponents *url = [NSURLComponents componentsWithString:spec[@"Endpoint"] ?: @""];
   NSString *path = url.path;
@@ -170,7 +170,7 @@ static void Sign(NSMutableURLRequest *request, NSData *body, NSDictionary *spec,
   }
 }
 
-static NSDictionary *HTTPStore(NSDictionary *input, NSError **error) {
+static NSDictionary *HTTPStore(NSDictionary *input, ShatterError error) {
   NSDictionary *spec = input[@"spec"];
   NSString *key = input[@"key"];
   NSString *method = input[@"method"];
@@ -224,7 +224,7 @@ static NSDictionary *HTTPStore(NSDictionary *input, NSError **error) {
   return result;
 }
 
-NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSError **error) {
+NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, ShatterError error) {
   NSString *kind = source[@"Storage"];
   BOOL sftp = [kind isEqual:@"sftp"];
   BOOL http = [kind isEqual:@"s3"] || [kind isEqual:@"webdav"];
@@ -267,11 +267,11 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSE
 }
 
 void ShatterOpenStore(void) {
-  ShatterRegister(@"secret.store-http", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"secret.store-http", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return HTTPStore(input, error); }
     @catch (NSException *exception) { return ShatterFail(error, @"failed", @"Could not prepare the storage request."); }
   });
-  ShatterRegister(@"secret.store-trash", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"secret.store-trash", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
     if (!Plain(path) || !path.isAbsolutePath || ![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:path] resultingItemURL:nil error:nil]) {
       return ShatterFail(error, @"failed", @"Shatter could not move the shared file to Trash.");

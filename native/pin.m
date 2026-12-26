@@ -64,7 +64,7 @@ void SHDrawPin(NSImage *image, NSRect bounds) {
 
 static NSMutableDictionary<NSString *, ShatterPin *> *pins;
 
-static NSImage *PinImage(NSString *path, NSError **error) {
+static NSImage *PinImage(NSString *path, ShatterError error) {
   NSString *limit = @"Choose a readable picture of at most 128 megapixels.";
   CIImage *source = ShatterReadImage(path, @"refused", limit, error);
   if (!source) return nil;
@@ -95,13 +95,13 @@ static NSSize PinSize(NSImage *image, CGFloat zoom) {
   return NSMakeSize(MAX(1, round(image.size.width * zoom)), MAX(1, round(image.size.height * zoom)));
 }
 
-static ShatterPin *FindPin(NSDictionary *input, NSError **error) {
+static ShatterPin *FindPin(NSDictionary *input, ShatterError error) {
   ShatterPin *pin = pins[input[@"id"] ?: @""];
   if (!pin) *error = ShatterRefusal(@"not-found", @"Use an open ID from pin list.");
   return pin;
 }
 
-static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error) {
+static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError error) {
   if (!shatter_resident()) return ShatterFail(error, @"not-running", @"Open pins through the Shatter resident.");
   ShatterPin *pin = nil;
   NSString *source = [input[@"source_id"] isKindOfClass:NSString.class] ? input[@"source_id"] : input[@"path"];
@@ -172,7 +172,7 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error
   return answer;
 }
 
-static NSDictionary *PinShot(NSDictionary *input, NSError **error) {
+static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
   ShatterPin *pin = input[@"id"] ? FindPin(input, error) : nil;
   if (input[@"id"] && !pin) return nil;
   NSImage *image = pin ? pin.picture : PinImage(input[@"path"], error);
@@ -203,18 +203,18 @@ static NSDictionary *PinShot(NSDictionary *input, NSError **error) {
 
 void ShatterOpenPin(void) {
   pins = [NSMutableDictionary dictionary];
-  ShatterRegisterMain(@"pin.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"pin.open", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return PlacePin(input, YES, error);
   });
-  ShatterRegisterMain(@"pin.set", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"pin.set", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return PlacePin(input, NO, error);
   });
-  ShatterRegisterMain(@"pin.list", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"pin.list", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSMutableArray *items = [NSMutableArray array];
     for (ShatterPin *pin in pins.allValues) [items addObject:PinState(pin)];
     return @{@"pins": items};
   });
-  ShatterRegisterMain(@"pin.refresh", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"pin.refresh", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     for (ShatterPin *pin in pins.allValues) {
       if (![pin.sourceKey isEqual:input[@"source_id"]]) continue;
       pin.modified = nil;
@@ -228,10 +228,10 @@ void ShatterOpenPin(void) {
     }
     return @{@"changed": @NO};
   });
-  ShatterRegisterMain(@"pin.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"pin.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return PinShot(input, error);
   });
-  ShatterRegisterMain(@"pin.close", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegisterMain(@"pin.close", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     ShatterPin *pin = pins[input[@"id"] ?: @""];
     if (!pin || [input[@"dry"] boolValue]) return @{@"changed": @NO};
     [pins removeObjectForKey:pin.identifierKey];

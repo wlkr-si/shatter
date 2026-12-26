@@ -13,7 +13,7 @@ static NSString *Format(NSString *extension) {
   return name;
 }
 
-static UTType *Destination(NSString *format, NSError **error) {
+static UTType *Destination(NSString *format, ShatterError error) {
   NSDictionary *types = @{@"png": UTTypePNG, @"jpeg": UTTypeJPEG, @"heic": UTTypeHEIC,
                           @"tiff": UTTypeTIFF, @"gif": UTTypeGIF, @"webp": UTTypeWebP};
   UTType *type = types[format];
@@ -25,7 +25,7 @@ static UTType *Destination(NSString *format, NSError **error) {
   return type;
 }
 
-static CGImageSourceRef OpenPicture(NSString *path, NSError **error) {
+static CGImageSourceRef OpenPicture(NSString *path, ShatterError error) {
   if (!ShatterPath(path)) {
     *error = ShatterRefusal(@"usage", @"Give the path of a picture.");
     return NULL;
@@ -39,7 +39,7 @@ static CGImageSourceRef OpenPicture(NSString *path, NSError **error) {
   return source;
 }
 
-static NSDictionary *PictureInfo(CGImageSourceRef source, NSError **error) {
+static NSDictionary *PictureInfo(CGImageSourceRef source, ShatterError error) {
   NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
   NSNumber *w = properties[(__bridge NSString *)kCGImagePropertyPixelWidth];
   NSNumber *h = properties[(__bridge NSString *)kCGImagePropertyPixelHeight];
@@ -54,7 +54,7 @@ static NSDictionary *PictureInfo(CGImageSourceRef source, NSError **error) {
            @"orientation": @(orientation ?: 1), @"frames": @(CGImageSourceGetCount(source))};
 }
 
-static CGImageRef Decode(CGImageSourceRef source, NSInteger limit, NSError **error) {
+static CGImageRef Decode(CGImageSourceRef source, NSInteger limit, ShatterError error) {
   NSDictionary *info = PictureInfo(source, error);
   if (!info || !ShatterPictureFits(source, error)) return NULL;
   NSInteger w = [info[@"w"] integerValue], h = [info[@"h"] integerValue];
@@ -76,7 +76,7 @@ static CGImageRef Decode(CGImageSourceRef source, NSInteger limit, NSError **err
   return image;
 }
 
-static NSData *EncodePicture(CGImageRef image, UTType *type, double quality, BOOL keepProfile, NSError **error) {
+static NSData *EncodePicture(CGImageRef image, UTType *type, double quality, BOOL keepProfile, ShatterError error) {
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   CGColorSpaceRef space = CGImageGetColorSpace(image);
   BOOL rgb = keepProfile && space && CGColorSpaceGetModel(space) == kCGColorSpaceModelRGB;
@@ -107,7 +107,7 @@ static NSData *EncodePicture(CGImageRef image, UTType *type, double quality, BOO
   return ok ? bytes : nil;
 }
 
-static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, BOOL thumb, NSError **error) {
+static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, BOOL thumb, ShatterError error) {
   NSString *out = input[@"out"];
   if (!ShatterPath(out)) {
     return ShatterFail(error, @"usage", @"Give an output path.");
@@ -133,14 +133,16 @@ static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, 
   CGImageRelease(pixels);
   if (!bytes) return nil;
   NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
-  if (![bytes writeToFile:out options:mode error:error]) {
+  NSError *cause = nil;
+  if (![bytes writeToFile:out options:mode error:&cause]) {
+    *error = cause;
     if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
     return nil;
   }
   return @{@"changed": @YES, @"path": out, @"out": out, @"format": format, @"w": @(w), @"h": @(h), @"bytes": @(bytes.length)};
 }
 
-static NSDictionary *Convert(NSDictionary *input, BOOL thumb, NSError **error) {
+static NSDictionary *Convert(NSDictionary *input, BOOL thumb, ShatterError error) {
   NSString *path = InputPath(input);
   NSString *out = input[@"out"];
   if ([path.stringByResolvingSymlinksInPath isEqual:out.stringByResolvingSymlinksInPath]) {
@@ -171,7 +173,7 @@ static NSURL *ClipboardFolder(NSString *root, NSPasteboard *board) {
   return [[NSURL fileURLWithPath:root isDirectory:YES] URLByAppendingPathComponent:key isDirectory:YES];
 }
 
-static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDictionary *input, NSError **error) {
+static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDictionary *input, ShatterError error) {
   NSPasteboard *board = Board(input);
   NSString *root = input[@"file_cache"];
   NSURL *folder = root.length ? ClipboardFolder(root, board) : nil;
@@ -180,11 +182,12 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
     if (input[@"if_change"] && board.changeCount != [input[@"if_change"] integerValue]) return @{@"changed": @NO};
     NSURL *file = nil;
     if (folder && png) {
-      if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:error])
-        return nil;
+      NSError *cause = nil;
+      if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:&cause])
+        { *error = cause; return nil; }
       NSString *name = [NSString stringWithFormat:@"Shatter-%@.png", NSUUID.UUID.UUIDString];
       file = [folder URLByAppendingPathComponent:name isDirectory:NO];
-      if (![png writeToURL:file options:NSDataWritingAtomic error:error]) return nil;
+      if (![png writeToURL:file options:NSDataWritingAtomic error:&cause]) { *error = cause; return nil; }
       if (![item setString:file.absoluteString forType:NSPasteboardTypeFileURL]) {
         [files removeItemAtURL:file error:nil];
         return ShatterFail(error, @"failed", @"Could not attach the picture as a file.");
@@ -206,7 +209,7 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
   }
 }
 
-static NSDictionary *Copy(NSDictionary *input, NSError **error) {
+static NSDictionary *Copy(NSDictionary *input, ShatterError error) {
   if (input[@"if_change"] && Board(input).changeCount != [input[@"if_change"] integerValue]) return @{@"changed": @NO};
   NSPasteboardItem *item = [NSPasteboardItem new];
   NSString *text = input[@"text"];
@@ -227,7 +230,7 @@ static NSDictionary *Copy(NSDictionary *input, NSError **error) {
   return WriteClipboard(item, data, input, error);
 }
 
-static NSDictionary *Paste(NSDictionary *input, NSError **error) {
+static NSDictionary *Paste(NSDictionary *input, ShatterError error) {
   NSPasteboard *board = Board(input);
   NSString *type = [board availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF, UTTypeJPEG.identifier, UTTypeHEIC.identifier, UTTypeGIF.identifier, UTTypeWebP.identifier]];
   if (type && ![input[@"kind"] isEqual:@"text"]) {
@@ -245,7 +248,7 @@ static NSDictionary *Paste(NSDictionary *input, NSError **error) {
 }
 
 void ShatterOpenImage(void) {
-  ShatterRegister(@"image.info", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"image.info", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     CGImageSourceRef source = OpenPicture(InputPath(input), error);
     if (!source) return nil;
     NSMutableDictionary *answer = [PictureInfo(source, error) mutableCopy];
@@ -253,16 +256,16 @@ void ShatterOpenImage(void) {
     answer[@"path"] = InputPath(input);
     return answer;
   });
-  ShatterRegister(@"image.convert", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"image.convert", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Convert(input, NO, error);
   });
-  ShatterRegister(@"image.thumb", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"image.thumb", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Convert(input, YES, error);
   });
-  ShatterRegister(@"clipboard.read", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"clipboard.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Paste(input, error);
   });
-  ShatterRegister(@"clipboard.write", ^NSDictionary *(NSDictionary *input, NSError **error) {
+  ShatterRegister(@"clipboard.write", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Copy(input, error);
   });
 }

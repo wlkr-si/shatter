@@ -242,11 +242,20 @@ CIImage *ShatterOrientedImage(CGImageRef image, int orientation) {
 }
 
 BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWritingOptions mode, ShatterError error) {
+  return ShatterWriteImageForRequest(data, path, mode, nil, error);
+}
+
+BOOL ShatterWriteImageForRequest(NSData *data, NSString *path, NSDataWritingOptions mode, NSDictionary *input, ShatterError error) {
+  if (ShatterFilmClientGone(input)) {
+    ShatterFail(error, @"refused", @"The picture request was canceled.");
+    return NO;
+  }
   if (!data.length || data.length > 512 * 1048576) {
     ShatterFail(error, @"refused", @"Choose a smaller output. The file must contain data and fit in 512 MiB.");
     return NO;
   }
-  if (!(mode & NSDataWritingWithoutOverwriting)) {
+  BOOL exclusive = (mode & NSDataWritingWithoutOverwriting) != 0;
+  if (!exclusive && [input[@"client"] ?: @(-1) intValue] < 0) {
     NSError *cause = nil;
     if ([data writeToFile:path options:NSDataWritingAtomic error:&cause]) return YES;
     *error = cause;
@@ -266,7 +275,11 @@ BOOL ShatterWriteImage(NSData *data, NSString *path, NSDataWritingOptions mode, 
       ShatterFail(error, @"failed", @"Could not finish the file. Check free disk space.");
       return NO;
     }
-    published = renamex_np(stage.fileSystemRepresentation, path.fileSystemRepresentation, RENAME_EXCL) == 0;
+    if (ShatterFilmClientGone(input)) {
+      ShatterFail(error, @"refused", @"The picture request was canceled.");
+      return NO;
+    }
+    published = renamex_np(stage.fileSystemRepresentation, path.fileSystemRepresentation, exclusive ? RENAME_EXCL : 0) == 0;
     if (published) return YES;
     if (errno == EEXIST) ShatterFail(error, @"conflict", @"Choose a new output path.");
     else ShatterFail(error, @"failed", @"Could not save the file. Check the output folder.");
@@ -862,6 +875,7 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   if ([format isEqual:@"webp"] && side > WEBP_MAX_DIMENSION)
     return ShatterFail(error, @"refused", @"Choose a WebP picture up to 16383 pixels per side.");
   NSUInteger budget = [options[@"max_bytes"] unsignedIntegerValue];
+  if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The picture request was canceled.");
   double quality = [options[@"quality"] doubleValue], chosen = quality;
   NSData *bytes = AtSize(image, side, options, quality, error);
   if (!bytes) return nil;
@@ -883,6 +897,7 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
       NSData *fitting = nil;
       for (int attempt = 0; low <= high && attempt < 10; attempt++) {
         @autoreleasepool {
+          if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The picture request was canceled.");
           NSUInteger trial = attempt == 0 ? low : low + (high - low) / 2;
           NSData *candidate = AtSize(image, trial, options, lowest, error);
           if (!candidate) return nil;
@@ -904,6 +919,7 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
       int low = 1, high = (int)floor(quality * 100);
       while (low <= high) {
         @autoreleasepool {
+          if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The picture request was canceled.");
           int trial = low + (high - low) / 2;
           NSData *candidate = AtSize(image, side, options, trial / 100.0, error);
           if (!candidate) return nil;
@@ -918,7 +934,7 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   }
   NSString *out = options[@"path"];
   NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
-  if (!ShatterWriteImage(bytes, out, mode, error)) return nil;
+  if (!ShatterWriteImageForRequest(bytes, out, mode, input, error)) return nil;
   double scale = side / (double)longest;
   NSMutableDictionary *result = [@{@"changed": @YES, @"path": out, @"out": out, @"format": format,
                                     @"w": @(MAX(1, lround(w * scale))), @"h": @(MAX(1, lround(h * scale))),
@@ -932,7 +948,7 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
   return result;
 }
 
-static NSData *AnimationData(NSString *format, NSDictionary *options, size_t w, size_t h, NSArray<NSNumber *> *stamps,
+static NSData *AnimationData(NSDictionary *input, NSString *format, NSDictionary *options, size_t w, size_t h, NSArray<NSNumber *> *stamps,
                              NSInteger loops, ShatterAnimationFrame frameAt, NSDate *until, ShatterError error) {
   NSUInteger count = stamps.count - 1;
   BOOL webp = [format isEqual:@"webp"];
@@ -962,6 +978,11 @@ static NSData *AnimationData(NSString *format, NSDictionary *options, size_t w, 
   BOOL ok = encoder || dest;
   for (NSUInteger i = 0; ok && i < count; i++) {
     @autoreleasepool {
+      if (ShatterFilmClientGone(input)) {
+        ShatterFail(error, @"refused", @"The animation export was canceled.");
+        ok = NO;
+        break;
+      }
       if (until.timeIntervalSinceNow <= 0) {
         ShatterFail(error, @"timeout", @"Try a shorter clip or a smaller picture.");
         ok = NO;
@@ -1045,7 +1066,7 @@ NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, 
         NSMutableDictionary *encoding = [options mutableCopy];
         encoding[@"quality"] = @(trialQuality);
         NSArray *stamps = ResampleTimes(times, count);
-        NSData *data = AnimationData(format, encoding, w, h, stamps, loops, frameAt, until, error);
+        NSData *data = AnimationData(input, format, encoding, w, h, stamps, loops, frameAt, until, error);
         if (!data) return nil;
         if (!budget || data.length <= budget) {
           NSString *out = options[@"path"];
@@ -1054,7 +1075,7 @@ NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, 
           BOOL complete = ShatterPictureFits(check, error);
           size_t frames = complete ? CGImageSourceGetCount(check) : 0;
           if (check) CFRelease(check);
-          if (!complete || !ShatterWriteImage(data, out, mode, error)) return nil;
+          if (!complete || !ShatterWriteImageForRequest(data, out, mode, input, error)) return nil;
           NSMutableDictionary *result = [@{@"changed": @YES, @"path": out, @"out": out, @"format": format,
                                             @"w": @(w), @"h": @(h), @"bytes": @(data.length), @"frames": @(frames),
                                             @"duration": @(times.lastObject.doubleValue / 1000.0), @"lossless": !lossyWebP ? @YES : @NO} mutableCopy];

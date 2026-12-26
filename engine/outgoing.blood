@@ -21,7 +21,7 @@ priv fn render_outgoing(meta: str, options: str, client: i32 = -1) -> str needs 
         let out = shatter.text(options, "out")
         let format = picture_format(shatter.field(options, "format").as_str() ?? output_extension(out))
         if format == "webp" || format == "apng" || format == "gif" {
-            return animation_export(meta, options, format)
+            return animation_export(meta, options, format, client)
         }
         if !format.is_empty() && format != "mp4" { return shatter.refuse("usage", "Export videos as MP4, GIF, WebP or animated PNG.") }
         return film_result(meta, options, client)
@@ -30,7 +30,7 @@ priv fn render_outgoing(meta: str, options: str, client: i32 = -1) -> str needs 
     if op != "render" && !shatter.field(options, "edit").is_null() {
         return shatter.refuse("usage", "Save the edit before exporting.")
     }
-    edit_result(shatter.put_text(request, "ask", "render"))
+    edit_result(shatter.put_text(request, "ask", "render"), client)
 }
 
 pub fn picture_request(request: str) -> str needs { World } {

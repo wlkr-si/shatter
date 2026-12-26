@@ -15,8 +15,8 @@ priv fn edit_snapshot(path: str, stack: str, history: bool) -> (str, str) needs 
     (saved, if history { optional_document(stack)? } else { "" })
 }
 
-priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}") -> str needs { World } {
-    let fields = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"frame\":${!exclusive && format == "bgra"}"
+priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}", client: i32 = -1) -> str needs { World } {
+    let fields = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"client\":$client"
     shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${shatter.draw_document(doc)},$fields}", options))
 }
 
@@ -101,7 +101,7 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
     }
 }
 
-priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.EditDocument, saved: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.EditDocument, saved: str, stamp: str, original: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let out = shatter.text(request, "out")
     let external = !out.is_empty()
     if external && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
@@ -129,28 +129,40 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
         if !shatter.text(check, "code").is_empty() { return check }
     }
     if shatter.flag(request, "dry") { return "{\"dry\":true,\"changed\":false,\"format\":${shatter.quote(format)},\"path\":${shatter.quote(out)}}" }
-    let stage = "${home()}/run/outbox/transfer-render-${std.sys.Clock.now()}.$format"
-    defer { std.sys.Fs.remove(stage) ?? () }
+    let now = std.sys.Clock.now()
+    let folder = if external { stage_folder(out)? } else { "" }
+    defer { if external { std.sys.Fs.remove_tree(folder) ?? () } }
+    let stage = if external { "$folder/output.$format" } else { "${home()}/run/outbox/transfer-render-$now.$format" }
+    defer { if !external { std.sys.Fs.remove(stage) ?? () } }
     let from_animation = (format == "webp" || format == "apng") &&
         (item.original.ends_with(".gif") || item.original.ends_with(".webp") || item.original.ends_with(".png")) &&
         doc.marks.is_empty() && doc.effects.is_empty() && doc.crop.is_none() && doc.backdrop.is_none() && doc.preserve_alpha.is_none() && doc.outset.is_none()
     let result = if from_animation {
         let paths = "\"path\":${shatter.quote(item.original)},\"out\":${shatter.quote(stage)}"
-        shatter.native.call("image.convert", picture_encoding("{$paths,\"quality\":$quality,\"exclusive\":true}", request))
-    } else { edit_render(item.original, doc, stage, format, quality, true, request) }
+        shatter.native.call("image.convert", picture_encoding("{$paths,\"quality\":$quality,\"exclusive\":true,\"client\":$client}", request))
+    } else { edit_render(item.original, doc, stage, format, quality, true, request, client) }
     if !shatter.text(result, "error").is_empty() { return result }
     {
         let lock = state_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
-        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || optional_document("$dir/edit.json")? != saved {
-            return shatter.refuse("conflict", "The edit changed while rendering. Read it again.")
+        if stamp.is_empty() || stamp != words_stamp(dir) || original.is_empty() ||
+            original != reading_identity(item.original) || optional_document("$dir/edit.json")? != saved {
+            return shatter.refuse("conflict", "The picture or edit changed while rendering. Read it again.")
         }
-        if !external {
+        if client >= 0 {
+            let waiting = shatter.native.call("film.check-client", "{\"client\":$client}")
+            if !shatter.text(waiting, "code").is_empty() { return shatter.refuse("refused", "The picture request was canceled.") }
+        }
+        if external {
+            let published = move_copy(stage, out)
+            let code = shatter.text(published, "code")
+            if code == "conflict" { return shatter.refuse(code, "Choose a new output file.") }
+            if !code.is_empty() { return shatter.refuse(code, "Could not publish the rendered picture.") }
+        } else {
             std.sys.Fs.rename(stage, out)?
             size_change(["captures/${item.id}"])
         }
     }
-    if external { let _ = std.sys.Fs.copy_file_with(stage, out, std.sys.CopyOptions { overwrite: .FailIfExists })? }
     result = shatter.put_text(shatter.put_text(result, "path", out), "out", out)
     shatter.put(shatter.put_text(result, "id", item.id), "changed", "true")
 }
@@ -196,7 +208,7 @@ priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditH
     ""
 }
 
-priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
+priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
     let ask = shatter.text(request, "ask")
     if ask == "edit.kinds" { return shatter.edit_mark_catalog() }
     let meta = capture(shatter.text(request, "id"))
@@ -212,6 +224,8 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     if action.is_empty() { action = "show" }
     let dry = shatter.flag(request, "dry")
     let expected = shatter.field(request, "if_revision")
+    let stamp = if render && !dry { words_stamp(dir) } else { "" }
+    let original = if render && !dry { reading_identity(item.original) } else { "" }
     let (saved, old_stack) = edit_snapshot(path, stack, !render || !expected.is_null() || !shatter.text(request, "out").is_empty())?
     let history = shatter.EditHistory {}
     if !old_stack.is_empty() {
@@ -244,7 +258,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         let _ = prepare_edit(mut doc, mut history, item, preview)?
         let problem = edit_assets(mut doc, dir, .Render, if preview { "apply" } else { "show" })?
         if !problem.is_empty() { return problem }
-        let result = edit_output(item, dir, request, doc, saved)?
+        let result = edit_output(item, dir, request, doc, saved, stamp, original, client)?
         let edited = !doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some() || doc.outset.is_some()
         let answer = shatter.put(result, "edited", "$edited")
         if shatter.edit_redacted(doc) { answer = shatter.put(answer, "redacted", "true") }
@@ -324,10 +338,10 @@ priv fn restores_covers(before: str, doc: shatter.EditDocument) -> bool {
     covers.len() > old_covers.len() && (old_covers.all { m => covers.contains(m) })
 }
 
-pub fn edit(request: str) -> str needs { World } {
+pub fn edit(request: str, client: i32 = -1) -> str needs { World } {
     let op = shatter.text(request, "ask")
     if op == "edit.flush" { return flush_edit(request) }
-    if op == "render" || op == "export" { return outgoing(shatter.text(request, "id"), request) }
+    if op == "render" || op == "export" { return outgoing(shatter.text(request, "id"), request, client) }
     let result = edit_result(request)
     if shatter.flag(result, "changed") {
         let id = shatter.text(result, "id")
@@ -342,8 +356,8 @@ pub fn edit(request: str) -> str needs { World } {
     copy_status(result)
 }
 
-priv fn edit_result(request: str) -> str needs { World } {
-    try { edit_execute(request)? } catch {
+priv fn edit_result(request: str, client: i32 = -1) -> str needs { World } {
+    try { edit_execute(request, client)? } catch {
         std.sys.IoError { kind, .. } => file_error(kind),
         shatter.EditError { code, message, wanted, counts } => {
             if !wanted.is_empty() {

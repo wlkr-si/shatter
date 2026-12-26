@@ -4,9 +4,6 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <sys/stat.h>
-#import <sys/mman.h>
-#import <fcntl.h>
-#import <unistd.h>
 
 static NSArray *Kinds(void) {
   return @[@"rect", @"ellipse", @"triangle", @"polygon", @"star", @"freeform", @"line", @"arrow", @"pen", @"marker", @"text", @"callout", @"step",
@@ -1031,11 +1028,9 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, ShatterError erro
 static NSString *Stamp(NSString *path) {
   struct stat s;
   if (!path.length || stat(path.fileSystemRepresentation, &s) != 0 || !S_ISREG(s.st_mode)) return nil;
-  return [NSString stringWithFormat:@"%@:%llu:%lld:%ld:%ld:%ld:%ld", path, s.st_ino, s.st_size,
+  return [NSString stringWithFormat:@"%@:%d:%llu:%lld:%ld:%ld:%ld:%ld", path, s.st_dev, s.st_ino, s.st_size,
           s.st_mtimespec.tv_sec, s.st_mtimespec.tv_nsec, s.st_ctimespec.tv_sec, s.st_ctimespec.tv_nsec];
 }
-
-static CGContextRef spare;
 
 static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError error) {
   static NSString *key;
@@ -1055,6 +1050,11 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
     if (decoded) Draw(decoded, image, CGRectMake(0, 0, width, height));
     CGImageRelease(image);
     if (!decoded) return NULL;
+    if (![stamp isEqual:Stamp(path)]) {
+      CGContextRelease(decoded);
+      ShatterFail(error, @"conflict", @"The original picture changed while rendering.");
+      return NULL;
+    }
     key = stamp;
     w = width;
     h = height;
@@ -1098,13 +1098,7 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
   if (expanded || base.length > 96 * 1024 * 1024) target = 0;
   BOOL reuse = !expanded && prefix && common >= depth && target >= depth;
   NSUInteger start = reuse ? depth : 0;
-  CGContextRef c = spare;
-  spare = NULL;
-  if (c && (CGBitmapContextGetWidth(c) != width || CGBitmapContextGetHeight(c) != height)) {
-    CGContextRelease(c);
-    c = NULL;
-  }
-  if (!c) c = Canvas(width, height);
+  CGContextRef c = Canvas(width, height);
   if (!c) {
     *error = ShatterRefusal(@"refused", @"The composite is too large.");
     return NULL;
@@ -1146,43 +1140,6 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, ShatterError e
     [NSGraphicsContext restoreGraphicsState];
     CGContextRelease(c);
   }
-}
-
-static BOOL WriteFrame(NSString *out, NSData *bytes) {
-  static NSString *stamp, *published;
-  NSString *stage = [out stringByAppendingString:@".next"];
-  if (![published isEqual:Stamp(out)] || ![stamp isEqual:Stamp(stage)]) {
-    BOOL swap = [published isEqual:Stamp(out)];
-    if (![bytes writeToFile:swap ? stage : out options:NSDataWritingAtomic error:nil]) return NO;
-    if (swap && renamex_np(stage.fileSystemRepresentation, out.fileSystemRepresentation, RENAME_SWAP)) return NO;
-    stamp = swap ? Stamp(stage) : nil;
-    published = Stamp(out);
-    return YES;
-  }
-  const char *next = stage.fileSystemRepresentation;
-  const char *target = out.fileSystemRepresentation;
-  int fd = open(next, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
-  if (fd < 0) return NO;
-  struct stat s;
-  BOOL ok = fstat(fd, &s) == 0 && S_ISREG(s.st_mode) && s.st_nlink == 1 && s.st_uid == geteuid();
-  if (ok && s.st_size != bytes.length) ok = ftruncate(fd, bytes.length) == 0;
-  if (ok) {
-    uint8_t *mapped = mmap(NULL, bytes.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    ok = mapped != MAP_FAILED;
-    if (ok) {
-      const uint8_t *pixels = bytes.bytes;
-      for (size_t at = 0; at < bytes.length; at += 16384) {
-        size_t count = MIN(16384, bytes.length - at);
-        if (memcmp(mapped + at, pixels + at, count)) memcpy(mapped + at, pixels + at, count);
-      }
-      munmap(mapped, bytes.length);
-    }
-  }
-  close(fd);
-  if (!ok || renamex_np(next, target, RENAME_SWAP)) return NO;
-  stamp = Stamp(stage);
-  published = Stamp(out);
-  return YES;
 }
 
 static BOOL InRange(id value, double min, double max) {
@@ -1348,6 +1305,7 @@ static NSDictionary *Render(NSDictionary *input, ShatterError error) {
   if ([format isEqual:@"jpg"]) format = @"jpeg";
   BOOL raw = [format isEqual:@"bgra"];
   if (!raw && !ShatterPictureOptions(input, NO, error)) return nil;
+  if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The picture request was canceled.");
   CGContextRef c;
   static NSObject *lock;
   static dispatch_once_t once;
@@ -1372,23 +1330,10 @@ static NSDictionary *Render(NSDictionary *input, ShatterError error) {
   }
   NSData *bytes = [NSData dataWithBytesNoCopy:CGBitmapContextGetData(c) length:w * h * 4 freeWhenDone:NO];
   NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
-  BOOL ok;
-  if ([input[@"frame"] boolValue] && ![input[@"exclusive"] boolValue] &&
-      [@[@"preview.bgra", @"render.bgra"] containsObject:out.lastPathComponent] &&
-      [path.lastPathComponent hasPrefix:@"original."] && [path.stringByDeletingLastPathComponent isEqual:out.stringByDeletingLastPathComponent]) {
-    @synchronized (lock) {
-      ok = WriteFrame(out, bytes);
-      if (!spare && !edit[@"crop"] && !edit[@"outset"] && !edit[@"backdrop"] && ![edit[@"effects"] count] && bytes.length <= 96 * 1024 * 1024) spare = CGContextRetain(c);
-    }
-  } else {
-    NSError *cause = nil;
-    ok = [bytes writeToFile:out options:mode error:&cause];
-    if (!ok) *error = cause;
-  }
+  BOOL ok = ShatterWriteImageForRequest(bytes, out, mode, input, error);
   CGContextRelease(c);
   if (!ok) {
     if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
-    if (!*error) *error = ShatterRefusal(@"failed", @"Could not write the rendered picture.");
     return nil;
   }
   return @{@"path":out, @"out":out, @"format":format, @"w":@(w), @"h":@(h), @"bytes":@(bytes.length), @"stride":@(w * 4)};

@@ -629,7 +629,7 @@ priv fn export_recording(request: str, client: i32) -> str needs { World } {
     }
     let format = picture_format(output_extension(out))
     if ext == "mp4" && (format == "gif" || format == "webp" || format == "apng") {
-        return animation_export(item, request, format)
+        return animation_export(item, request, format, client)
     }
     if format != ext { return shatter.refuse("usage", "Choose a .$ext file for this recording.") }
     let dry = shatter.flag(request, "dry")

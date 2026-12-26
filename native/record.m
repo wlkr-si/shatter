@@ -12,7 +12,6 @@
 
 extern BOOL ShatterWriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, ShatterError error);
 extern NSArray<SCWindow *> *ShatterDesktopIcons(SCShareableContent *content, BOOL hide);
-extern BOOL ShatterFilmClientGone(NSDictionary *input);
 
 static NSError *ScreenPermission(void) {
   return ShatterRefusal(@"permission", @"Allow Shatter in System Settings > Privacy & Security > Screen & System Audio Recording.");
@@ -369,7 +368,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
     if (dest) {
       if (!CGImageDestinationFinalize(dest)) return ShatterFail(error, @"failed", @"The GIF could not be encoded.");
       if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The GIF export was canceled.");
-      if (!ShatterWriteImage(data, out.path, NSDataWritingWithoutOverwriting, error)) return nil;
+      if (!ShatterWriteImageForRequest(data, out.path, NSDataWritingWithoutOverwriting, input, error)) return nil;
     }
     return @{@"changed":@((BOOL)!dry), @"dry":@(dry), @"path":out.path, @"frames":@(stop-first), @"w":@(w), @"h":@(h),
              @"duration":@(duration), @"plays":plays, @"bytes":@(data.length)};
@@ -626,7 +625,7 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
   CGImageRelease(picture);
   if (!data) return ShatterFail(error, @"failed", @"Could not encode the picture.");
   if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The contact sheet or frame was canceled.");
-  if (!ShatterWriteImage(data, out.path, NSDataWritingWithoutOverwriting, error)) return nil;
+  if (!ShatterWriteImageForRequest(data, out.path, NSDataWritingWithoutOverwriting, input, error)) return nil;
   return @{@"path":out.path, @"w":@(w), @"h":@(h), @"frames":@(count), @"times":times, @"changed":@YES, @"format":jpeg ? @"jpeg" : @"png"};
 }
 
@@ -1149,7 +1148,7 @@ static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL 
 }
 
 static NSArray *GIFFrames(AVAssetImageGenerator *frames, int first, int stop, int count,
-                          double from, double duration, ShatterError error) {
+                          double from, double duration, NSDictionary *input, ShatterError error) {
   NSMutableArray<NSValue *> *times = [NSMutableArray array];
   NSMutableArray *batch = [NSMutableArray array];
   for (int i = first; i < stop; i++) {
@@ -1167,9 +1166,13 @@ static NSArray *GIFFrames(AVAssetImageGenerator *frames, int first, int stop, in
       if (!--remaining) dispatch_semaphore_signal(done);
     }
   }];
-  if (!Wait(done, 10, error)) {
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:10];
+  while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
+    BOOL canceled = ShatterFilmClientGone(input);
+    if (!canceled && until.timeIntervalSinceNow > 0) continue;
     [frames cancelAllCGImageGeneration];
-    return nil;
+    return canceled ? ShatterFail(error, @"refused", @"The GIF export was canceled.")
+                    : ShatterFail(error, @"timeout", @"The video took too long to read a batch of GIF frames.");
   }
   return batch;
 }
@@ -1199,7 +1202,7 @@ static NSData *Animation(AVAsset *movie, double sourceFPS, int w, int h, int cou
     int end = (int)llround((double)(i + 1) * ticks / count);
     if (batchSize > 1 && i % batchSize == 0) {
       batch = nil;
-      batch = GIFFrames(frames, i, MIN(i + batchSize, count), count, from, duration, error);
+      batch = GIFFrames(frames, i, MIN(i + batchSize, count), count, from, duration, input, error);
       if (!batch) return nil;
     }
     id frame = batch[i % batchSize];
@@ -1280,7 +1283,7 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
     @autoreleasepool { data = Animation(movie, [info[@"fps"] doubleValue], w, h, count, ticks, from, duration, limit, input, table, &written, until, &failure); }
     if (data) {
       if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The GIF export was canceled.");
-      if (!ShatterWriteImage(data, out.path, NSDataWritingWithoutOverwriting, error)) return nil;
+      if (!ShatterWriteImageForRequest(data, out.path, NSDataWritingWithoutOverwriting, input, error)) return nil;
       return @{@"changed":@YES, @"path":out.path, @"bytes":@(data.length), @"w":@(w), @"h":@(h),
                @"colors":input[@"colors"] ?: @256, @"dither":input[@"dither"] ?: @"ordered",
                @"palette":input[@"palette"] ?: (input[@"colors"] || input[@"dither"] ? @"adaptive" : @"system"),

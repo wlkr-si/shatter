@@ -127,6 +127,9 @@ pub fn look(request: str) -> str needs { World } {
     if size == 0 || size > 2048 { return shatter.refuse("usage", "Give a maximum side from 1 to 2048 pixels.") }
     let find = shatter.text(request, "find").trim()
     if find.is_empty() && !shatter.field(request, "find").is_null() { return shatter.refuse("usage", "Give words to find.") }
+    let owner = if shatter.text(request, "kind").is_empty() { word_capture(request) } else { "" }
+    let dir = "${home()}/captures/$owner"
+    let stamp = if owner.is_empty() { "" } else { words_stamp(dir) }
     let input = look_source(request)
     if !shatter.text(input, "error").is_empty() { return input }
     if shatter.flag(request, "dry") { return r#"{"dry":true,"changed":false}"# }
@@ -135,10 +138,17 @@ pub fn look(request: str) -> str needs { World } {
     let frame = look_frame(input, temp)
     if !shatter.text(frame, "error").is_empty() { return frame }
     let path = shatter.field(input, "path").as_str() ?? temp
+    let identity = if owner.is_empty() { reading_identity(path) } else { "" }
     let reading = look_read(path, request, find.is_empty() && !shatter.flag(request, "text_only"))
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
     let result = if !find.is_empty() { shatter.put(shatter.look_boxes(reading, "{\"text\":${shatter.quote(find)}}"), "ocr", "\"estimate\"") }
         else { look_answer(path, frame, reading, size, shatter.flag(request, "text_only")) }
+    if (!owner.is_empty() && (stamp.is_empty() || owner != shatter.text(input, "id") || stamp != words_stamp(dir))) ||
+        (owner.is_empty() && (identity.is_empty() || identity != reading_identity(path))) {
+        let preview = shatter.text(result, "preview")
+        if !preview.is_empty() { std.sys.Fs.remove(preview) ?? () }
+        return shatter.refuse("conflict", "The picture changed while Look was reading it. Try again.")
+    }
     if !find.is_empty() && shatter.field(result, "boxes").len() == 0 && shatter.text(result, "error").is_empty() {
         let miss = shatter.text_miss(reading, find)
         if shatter.flag(input, "edited") { return shatter.put(miss, "edited", "true") }

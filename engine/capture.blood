@@ -1,6 +1,6 @@
 namespace shatter.engine
 
-pub fn picture(input: str) -> str needs { World } {
+pub fn picture(input: str, client: i32 = -1) -> str needs { World } {
     let request = input.clone()
     let source = shatter.text(input, "path")
     let owned = shatter.text(input, "ask") == "clipboard.write" && source.starts_with("/") && !(library_owner(std.sys.Fs.resolve(source) ?? source) ?? "").is_empty()
@@ -33,7 +33,9 @@ pub fn picture(input: str) -> str needs { World } {
         return r#"{"changed":false,"dry":true}"#
     }
     if op == "clipboard.write" { return write_clipboard(request) }
-    shatter.native.call(op, picture_encoding(shatter.put(request, "exclusive", "true"), request))
+    let native = shatter.put(request, "exclusive", "true")
+    if op == "image.convert" || op == "image.thumb" { native = shatter.put(native, "client", "$client") }
+    shatter.native.call(op, picture_encoding(native, request))
 }
 
 priv fn write_clipboard(request: str) -> str needs { World } {

@@ -30,7 +30,7 @@ priv fn picture_encoding(base: str, source: str) -> str needs { std.sys.Fs, std.
     input
 }
 
-priv fn animation_output(meta: str, options: str, format: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn animation_output(meta: str, options: str, format: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let out = shatter.text(options, "out")
     if !out.starts_with("/") || shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) {
         return shatter.refuse("refused", "Use the Shatter command with an absolute output path.")
@@ -47,7 +47,7 @@ priv fn animation_output(meta: str, options: str, format: str) -> str needs { Wo
         if !shatter.text(check, "code").is_empty() { return check }
     }
     defer { if !dry { std.sys.Fs.remove(stage) ?? () } }
-    let rendered = film_result(meta, movie, -1)
+    let rendered = film_result(meta, movie, client)
     if !shatter.text(rendered, "code").is_empty() { return rendered }
     if dry { return "{\"changed\":false,\"dry\":true,\"format\":${shatter.quote(format)},\"path\":${shatter.quote(out)}}" }
     let request = if format == "gif" {
@@ -55,14 +55,14 @@ priv fn animation_output(meta: str, options: str, format: str) -> str needs { Wo
     } else { params.clone() }
     let quality = shatter.field(options, "quality")
     if !quality.is_null() && format == "webp" { request = shatter.put(request, "quality", quality.encode()) }
-    let result = shatter.native.call("video.$format", shatter.put_text(request, "path", stage))
+    let result = shatter.native.call("video.$format", shatter.put(shatter.put_text(request, "path", stage), "client", "$client"))
     if !shatter.text(result, "code").is_empty() { return result }
     let reply = shatter.put_text(shatter.put_text(result, "format", format), "id", shatter.text(meta, "id"))
     shatter.put(reply, "revision", shatter.field(rendered, "revision").encode())
 }
 
-priv fn animation_export(meta: str, options: str, format: str) -> str needs { World } {
-    try { animation_output(meta, options, format)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+priv fn animation_export(meta: str, options: str, format: str, client: i32) -> str needs { World } {
+    try { animation_output(meta, options, format, client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn sprite_leaf(name: str) -> bool {

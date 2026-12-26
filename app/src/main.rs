@@ -125,6 +125,9 @@ impl Window {
 }
 
 fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.page == "Settings" && settings::record(s, e, tx) {
+        return true;
+    }
     match e.key {
         Key::Command(n @ '1'..='5') => s.go(PAGES[n as usize - '1' as usize]),
         Key::Command('w') => tx.close_window(),

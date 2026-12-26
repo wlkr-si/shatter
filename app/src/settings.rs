@@ -6,6 +6,13 @@ use ui::{control, glyph, scroll};
 #[derive(Default)]
 pub struct Settings {
     fields: Vec<Setting>,
+    recording: Option<usize>,
+    clash: Option<(usize, String)>,
+    choices: Option<usize>,
+    workflows: Vec<Value>,
+    profiles: Vec<Value>,
+    active: String,
+    folder: Option<usize>,
 }
 struct Setting {
     key: String,
@@ -41,8 +48,14 @@ fn title(key: &str) -> String {
 impl Window {
     pub fn settings(&mut self) {
         self.run(
-            || ask(json!({"ask":"settings.list"})),
-            |s, v| {
+            || Ok((ask(json!({"ask":"settings.list"}))?, ask(json!({"ask":"workflow.list"}))?, ask(json!({"ask":"uploader.list"}))?)),
+            |s, (v, workflows, profiles)| {
+                s.settings = Settings {
+                    workflows: rows(&workflows, "items"),
+                    profiles: rows(&profiles, "items"),
+                    active: field(&profiles, "active").into(),
+                    ..Default::default()
+                };
                 s.settings.fields = rows(&v, "settings")
                     .into_iter()
                     .map(|item| {
@@ -76,13 +89,20 @@ impl Window {
             },
         };
         tx.blur();
+        self.settings.folder = None;
         let requested = key.clone();
         self.run(
-            move || {
-                ask(json!({"ask":"settings.set","key":key,"value":value}))?;
-                ask(json!({"ask":"settings.get","key":key}))
-            },
-            move |s, reply| {
+            move || Ok(ask(json!({"ask":"settings.set","key":key,"value":value})).and_then(|_| ask(json!({"ask":"settings.get","key":key})))),
+            move |s, result| {
+                let reply = match result {
+                    Ok(v) => v,
+                    Err(why) if requested.starts_with("hotkey_") => {
+                        s.settings.clash = Some((index, why));
+                        return;
+                    }
+                    Err(why) => return s.fail(why),
+                };
+                s.settings.clash = None;
                 if let Some(item) = s.settings.fields.get_mut(index)
                     && item.key == requested
                 {
@@ -103,57 +123,258 @@ pub fn field_box(k: Look, w: f32, field: El) -> El {
     row().w(w).h(32.).px(10.).center_y().radius(6.).fill(k.mat).border(1., k.line).child(field)
 }
 
-pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
-    let compact = s.settings.fields.len() as f32 * 40. > height - 132. && s.settings.fields.iter().any(|item| item.key.starts_with("hotkey_"));
-    let column = ((width - 72.).min(740.) - 36.) / 2.;
-    let mut list = if compact { col().w(column).gap(6.) } else { col().w_full().gap(4.) };
-    let mut shortcuts = col().w(column).gap(14.);
-    let row_height = ((height - 142.) / s.settings.fields.len().max(1) as f32 - 4.).clamp(36., 46.);
-    let input_width = (width * 0.34).min(308.);
-    for (i, item) in s.settings.fields.iter().enumerate() {
-        let key = format!("setting-{}", item.key);
-        let mut tail = row().gap(6.).center_y();
-        if item.kind == "boolean" {
-            let on = item.value == true;
-            let toggle =
-                control(k, &key, &item.title, move |s, tx| s.save_setting(i, tx)).role("switch").checked(on).help(item.meaning.clone()).w(38.).child(
-                    row()
-                        .size(34., 20.)
-                        .radius(10.)
-                        .center_y()
-                        .pl(if on { 16. } else { 2. })
-                        .fill(if on { k.focus } else { k.soft.alpha(0.5) })
-                        .child(el().size(16., 16.).radius(8.).fill(if on { k.page } else { rune::Color::WHITE })),
-                );
-            tail = tail.child(toggle)
-        } else {
-            let dirty = item.edit.text != display(&item.value);
-            if dirty {
-                tail = tail.child(glyph(k, &format!("save-{}", item.key), "Save", &icons::CHECK, move |s, tx| s.save_setting(i, tx)))
-            }
-            let field = text_input(&item.edit, TextStyle::new(13., 400.))
-                .key(key)
-                .label(item.title.clone())
-                .help(item.meaning.clone())
-                .single_line()
-                .w_full()
-                .spellcheck(false)
-                .color(k.ink)
-                .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))
-                .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx));
-            let size = if compact { column - if dirty { 36. } else { 0. } } else { input_width };
-            tail = tail.child(field_box(k, size, field));
+pub fn symbols(chord: &str) -> String {
+    if chord.is_empty() {
+        return "None".into();
+    }
+    let lower = chord.to_lowercase();
+    let parts: Vec<_> = lower.split('+').collect();
+    let mut shown = String::new();
+    for (a, b, mark) in [("ctrl", "control", "⌃"), ("alt", "option", "⌥"), ("shift", "shift", "⇧"), ("cmd", "command", "⌘")] {
+        if parts.contains(&a) || parts.contains(&b) {
+            shown.push_str(mark)
         }
-        let title = label(&item.title, k.ink, if compact { 13. } else { 14. }, 400.).min_w(0.).truncate().help(item.meaning.clone());
-        let field = if compact && item.kind != "boolean" {
-            col().w_full().gap(4.).child(title).child(tail)
+    }
+    shown.push_str(&parts.last().unwrap_or(&"").to_uppercase());
+    shown
+}
+pub fn chord(e: &KeyEvent) -> Option<String> {
+    let key = match &e.key {
+        Key::Text(t) if t == " " => "space".into(),
+        Key::Text(t) if t.len() == 1 => t.to_ascii_lowercase(),
+        Key::Command(c) => c.to_ascii_lowercase().to_string(),
+        Key::Function(n) => format!("f{n}"),
+        _ => return None,
+    };
+    let mut parts = vec![];
+    if e.mods.cmd || matches!(e.key, Key::Command(_)) {
+        parts.push("cmd")
+    }
+    if e.mods.ctrl {
+        parts.push("ctrl")
+    }
+    if e.mods.alt {
+        parts.push("alt")
+    }
+    if parts.is_empty() && !matches!(e.key, Key::Function(_)) {
+        return None;
+    }
+    if e.mods.shift {
+        parts.push("shift")
+    }
+    parts.push(&key);
+    Some(parts.join("+"))
+}
+pub fn record(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(i) = s.settings.recording else { return false };
+    s.settings.recording = None;
+    let shortcut = match e.key {
+        Key::Escape => return true,
+        Key::Delete | Key::Backspace => String::new(),
+        _ => match chord(e) {
+            Some(v) => v,
+            None => {
+                s.settings.clash = Some((i, "Include ⌘, ⌃ or ⌥".into()));
+                return true;
+            }
+        },
+    };
+    if !shortcut.is_empty() {
+        let taken = s
+            .settings
+            .fields
+            .iter()
+            .enumerate()
+            .find(|(j, x)| *j != i && x.key.starts_with("hotkey_") && symbols(&display(&x.value)) == symbols(&shortcut))
+            .map(|(_, x)| x.title.as_str())
+            .or_else(|| s.settings.workflows.iter().find(|w| symbols(field(w, "hotkey")) == symbols(&shortcut)).map(|w| field(w, "name")));
+        if let Some(name) = taken {
+            s.settings.clash = Some((i, format!("{} in use by {name}", symbols(&shortcut))));
+            return true;
+        }
+    }
+    s.settings.fields[i].edit = TextEdit::new(shortcut);
+    s.save_setting(i, tx);
+    true
+}
+fn group(key: &str) -> &'static str {
+    if key.contains("record") || key.starts_with("gif_") {
+        "Recording"
+    } else if key.starts_with("hotkey_") {
+        "Shortcuts"
+    } else if key.contains("folder") || key.contains("history") || key.contains("format") || key.contains("pattern") {
+        "Files"
+    } else if key.contains("upload") || key.contains("share") {
+        "Sharing"
+    } else {
+        "After capture"
+    }
+}
+fn menu(s: &Window, k: Look, i: usize, active: &str, w: f32) -> El {
+    let profile = i == s.settings.fields.len();
+    let key = if profile { "default_uploader" } else { "default_workflow" };
+    let shown = if active.is_empty() { if profile { "None" } else { "Use settings below" } } else { active };
+    let open = s.settings.choices == Some(i);
+    let mut choices = col().gap(4.).w(w).child(
+        control(k, &format!("setting-{key}"), shown, move |s, _| s.settings.choices = if open { None } else { Some(i) })
+            .w_full()
+            .px(9.)
+            .gap(6.)
+            .fill(k.mat)
+            .justify_between()
+            .child(label(shown, k.ink, 13., 500.).truncate().min_w(0.))
+            .child(rune::icon(&icons::CHEVRONDOWN, 13.).color(k.soft)),
+    );
+    if !open {
+        return choices;
+    }
+    let names = if profile {
+        s.settings.profiles.iter().filter_map(Value::as_str).collect::<Vec<_>>()
+    } else {
+        std::iter::once("").chain(s.settings.workflows.iter().map(|v| field(v, "name"))).collect()
+    };
+    if names.is_empty() {
+        return choices.child(button(k, "manage-uploaders", "Add uploader…", false, |s, _| s.go("Uploaders")));
+    }
+    for name in names {
+        let value = name.to_owned();
+        let title = if name.is_empty() { "Use settings below" } else { name };
+        choices = choices.child(
+            control(k, &format!("choose-{key}-{name}"), title, move |s, tx| {
+                s.settings.choices = None;
+                if profile {
+                    let id = value.clone();
+                    s.run(move || ask(json!({"ask":"uploader.set","id":id})), |s, _| s.settings())
+                } else {
+                    s.settings.fields[i].edit = TextEdit::new(value.clone());
+                    s.save_setting(i, tx)
+                }
+            })
+            .w_full()
+            .justify_start()
+            .px(9.)
+            .child(label(title, if name == active { k.focus } else { k.ink }, 13., 500.).min_w(0.).truncate()),
+        )
+    }
+    choices
+}
+fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
+    let key = format!("setting-{}", item.key);
+    let mut tail = row().center_y().gap(6.);
+    if item.kind == "boolean" {
+        let on = item.value == true;
+        tail = tail.child(
+            control(k, &key, &item.title, move |s, tx| s.save_setting(i, tx)).role("switch").checked(on).help(item.meaning.clone()).w(38.).child(
+                row()
+                    .size(34., 20.)
+                    .radius(10.)
+                    .center_y()
+                    .pl(if on { 16. } else { 2. })
+                    .fill(if on { k.focus } else { k.soft.alpha(0.5) })
+                    .child(el().size(16., 16.).radius(8.).fill(if on { k.page } else { rune::Color::WHITE })),
+            ),
+        )
+    } else if item.key.starts_with("hotkey_") {
+        let armed = s.settings.recording == Some(i);
+        let text = if armed { "Press keys…".into() } else { symbols(&display(&item.value)) };
+        if let Some((_, why)) = s.settings.clash.as_ref().filter(|(j, _)| *j == i) {
+            tail = tail.child(label(why, k.danger, 12., 500.).key(format!("clash-{}", item.key)).max_w(240.).truncate().help(why.clone()))
+        }
+        tail = tail.child(
+            control(k, &key, &item.title, move |s, tx| {
+                tx.blur();
+                s.settings.clash = None;
+                s.settings.recording = if armed { None } else { Some(i) }
+            })
+            .w(116.)
+            .fill(if armed { k.focus.alpha(0.13) } else { k.mat })
+            .child(label(&text, if armed { k.focus } else { k.ink }, 14., 500.)),
+        );
+        if item.value.as_str().is_some_and(|v| !v.is_empty()) {
+            tail = tail.child(glyph(k, &format!("clear-{}", item.key), "Clear shortcut", &icons::X, move |s, tx| {
+                s.settings.recording = None;
+                s.settings.fields[i].edit = TextEdit::new("");
+                s.save_setting(i, tx)
+            }))
         } else {
-            row().w_full().h(row_height).center_y().justify_between().child(title).child(tail)
-        };
-        if compact && item.key.starts_with("hotkey_") { shortcuts = shortcuts.child(field) } else { list = list.child(field) }
+            tail = tail.child(el().w(30.))
+        }
+    } else if item.key == "default_workflow" {
+        tail = tail.child(menu(s, k, i, &display(&item.value), w))
+    } else if item.key.contains("folder") && s.settings.folder != Some(i) {
+        let path = display(&item.value);
+        let short = path.trim_end_matches('/').rsplit('/').next().unwrap_or(&path);
+        tail = tail
+            .child(
+                control(k, &key, "Choose folder", move |_, tx| {
+                    tx.open_folder(rune::FileDialogOptions::new(), move |s: &mut Window, choice, tx| {
+                        if let Ok(Some(folder)) = choice
+                            && let Some(item) = s.settings.fields.get_mut(i)
+                        {
+                            item.edit = TextEdit::new(folder.to_string_lossy());
+                            s.save_setting(i, tx)
+                        }
+                    })
+                })
+                .w(w - 36.)
+                .justify_between()
+                .px(10.)
+                .fill(k.mat)
+                .help(path.clone())
+                .child(label(short, k.ink, 13., 500.).truncate().min_w(0.))
+                .child(label("Choose…", k.soft, 12., 400.)),
+            )
+            .child(glyph(k, "edit-folder", "Enter path", &icons::PENLINE, move |s, tx| {
+                s.settings.folder = Some(i);
+                tx.focus_when_shown("folder-path", true)
+            }))
+    } else {
+        let field = text_input(&item.edit, TextStyle::new(13., 400.))
+            .key(if item.key.contains("folder") { "folder-path".into() } else { key })
+            .label(item.title.clone())
+            .help(item.meaning.clone())
+            .single_line()
+            .w_full()
+            .spellcheck(false)
+            .color(k.ink)
+            .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))
+            .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx))
+            .on_focus_change(move |s: &mut Window, focus, tx| {
+                if !focus && s.page == "Settings" && s.settings.fields.get(i).is_some_and(|v| v.edit.text != display(&v.value)) {
+                    s.save_setting(i, tx)
+                }
+            });
+        tail = tail.child(field_box(k, if item.kind == "integer" { 100. } else { w }, field))
     }
-    if compact {
-        list = row().w_full().gap(36.).child(list).child(shortcuts)
+    row()
+        .w_full()
+        .min_h(33.)
+        .center_y()
+        .justify_between()
+        .gap(8.)
+        .child(label(&item.title, k.ink, 14., 400.).truncate().min_w(0.).help(item.meaning.clone()))
+        .child(tail)
+}
+pub fn view(s: &Window, k: Look, width: f32, _height: f32) -> El {
+    let mut list = col().w_full().gap(12.);
+    let w = (width * 0.35).min(300.);
+    for title in ["After capture", "Shortcuts", "Files", "Sharing", "Recording"] {
+        let mut body = col().w_full().gap(3.).child(label(title, k.soft, 13., 600.).role("heading").mb(3.));
+        for (i, item) in s.settings.fields.iter().enumerate() {
+            if group(&item.key) == title {
+                body = body.child(setting_row(s, k, i, item, w))
+            }
+        }
+        if title == "Sharing" {
+            body = body.child(row().w_full().center_y().justify_between().child(label("Default uploader", k.ink, 14., 400.)).child(menu(
+                s,
+                k,
+                s.settings.fields.len(),
+                &s.settings.active,
+                w,
+            )))
+        }
+        list = list.child(body)
     }
-    page(width, k, "Settings", rune::el(), list)
+    page(width, k, "Settings", el(), list)
 }

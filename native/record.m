@@ -49,7 +49,13 @@ static NSURL *VideoURL(NSDictionary *input, NSString *key, NSError **error) {
 static AVURLAsset *Movie(NSDictionary *input, NSError **error) {
   NSURL *url = VideoURL(input, @"path", error);
   if (!url) return nil;
-  AVURLAsset *movie = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+  AVURLAsset *movie = [AVURLAsset URLAssetWithURL:url options:@{
+    AVURLAssetPreferPreciseDurationAndTimingKey : @YES,
+    AVURLAssetReferenceRestrictionsKey : @(AVAssetReferenceRestrictionForbidAll)
+  }];
+  for (AVAssetTrack *track in movie.tracks) {
+    if (!track.selfContained) return ShatterFail(error, @"refused", @"This movie takes its picture or sound from another file. Choose one that holds its own.");
+  }
   for (AVAssetTrack *track in movie.tracks) {
     if ([track.mediaType isEqual:AVMediaTypeVideo] && CMTIME_IS_NUMERIC(movie.duration) && movie.duration.value > 0) return movie;
   }

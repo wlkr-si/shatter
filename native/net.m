@@ -959,19 +959,11 @@ static NSDictionary *RemoveAccounts(NSDictionary *input, NSError **error) {
   return @{@"changed":@(removed > 0), @"removed":@(removed)};
 }
 
-static NSDictionary *Extract(NSString *mode, NSDictionary *input, NSError **error) {
+static NSDictionary *Extract(NSDictionary *input, NSError **error) {
   NSString *text = String(input[@"text"]) ?: @"";
   NSString *pattern = String(input[@"pattern"]) ?: @"";
   if (text.length > MaxReply || !pattern.length || pattern.length > 8192) {
     return Reject(error, @"usage", @"The response expression is missing or too long.");
-  }
-  if ([mode isEqual:@"xml"]) {
-    NSXMLDocument *doc = [[NSXMLDocument alloc] initWithXMLString:text options:NSXMLNodeLoadExternalEntitiesNever error:nil];
-    if (!doc) return @{@"value": @""};
-    NSError *invalid = nil;
-    NSArray<NSXMLNode *> *nodes = [doc nodesForXPath:pattern error:&invalid];
-    if (invalid) return Reject(error, @"usage", @"The response XPath is invalid.");
-    return @{@"value": nodes.firstObject.stringValue ?: @""};
   }
   NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
   if (!regex) return Reject(error, @"usage", @"The response regular expression is invalid.");
@@ -1029,7 +1021,7 @@ void ShatterOpenNet(void) {
         [url containsString:@"%5Bredacted%5D"]) {
       return Reject(error, @"refused", @"The host returned a link containing an uploader credential.");
     }
-    if (!AllowedURL([NSURL URLWithString:url])) return Reject(error, @"failed", @"The host did not return a valid HTTP link.");
+    if (!SafeLine(url) || !AllowedURL([NSURL URLWithString:url])) return Reject(error, @"failed", @"The host did not return a valid HTTP link.");
     return @{@"valid": @YES};
   });
   ShatterRegister(@"net.status", ^NSDictionary *(NSDictionary *input, NSError **error) {
@@ -1068,12 +1060,10 @@ void ShatterOpenNet(void) {
   ShatterRegister(@"secret.remove-many", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return RemoveAccounts(input, error);
   });
-  for (NSString *mode in @[@"xml", @"regex"]) {
-    ShatterRegister([@"net." stringByAppendingString:mode], ^NSDictionary *(NSDictionary *input, NSError **error) {
-      @try { return Extract(mode, input, error); }
-      @catch (NSException *exception) { return Reject(error, @"usage", @"The response expression is invalid."); }
-    });
-  }
+  ShatterRegister(@"net.regex", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    @try { return Extract(input, error); }
+    @catch (NSException *exception) { return Reject(error, @"usage", @"The response expression is invalid."); }
+  });
   for (NSString *mode in @[@"has", @"set", @"remove"]) {
     ShatterRegister([@"secret." stringByAppendingString:mode], ^NSDictionary *(NSDictionary *input, NSError **error) {
       return SecretOp(input, error, mode);

@@ -32,9 +32,42 @@ priv fn response_extract(mode: str, extract: ShareExtraction) -> str needs { Wor
     let pattern = extract.pattern
     let group = extract.group
     if arg.is_empty() { return "" }
+    if mode == "xml" { return xml_extract(arg, pattern)? }
     let result = shatter.native.call("net.$mode", "{\"text\":${shatter.quote(arg)},\"pattern\":${shatter.quote(pattern)},\"group\":${shatter.quote(group)}}")
     if !shatter.text(result, "error").is_empty() { fail shatter.SxcuError { field: "response expression" } }
     shatter.text(result, "value")
+}
+
+priv fn xml_extract(text: str, pattern: str) -> str needs { World } fails { shatter.SxcuError } {
+    if text.contains("<!ENTITY") || pattern.len() > 1024 { fail shatter.SxcuError { field: "response expression" } }
+    let args: Vec<str> = ["--nonet", "--nocatalogs", "--xpath", "string($pattern)", "-"]
+    let command = std.sys.Command { program: "/usr/bin/xmllint", args, cwd: "/", stdout: .Capture, stderr: .Null, timeout_ns: 3_000_000_000 }
+    try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+        child.write_all(std.bytes.of_str(text)) catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.IoChild.abort(move child)
+                fail std.sys.IoError { kind, path }
+            },
+        }
+        child.close_stdin()
+        let exit = child.wait_within(3_000_000_000) catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.IoChild.abort(move child)
+                fail std.sys.IoError { kind, path }
+            },
+        }
+        if exit.is_none() {
+            std.sys.IoChild.abort(move child)
+            fail shatter.SxcuError { field: "response expression" }
+        }
+        let result = std.sys.IoChild.close(move child)?
+        if !(result.status is .Code { code: 0 }) { fail shatter.SxcuError { field: "response expression" } }
+        result.stdout.trim()
+    } catch {
+        std.sys.IoError { .. } => fail shatter.SxcuError { field: "response expression" },
+        shatter.SxcuError { field } => fail shatter.SxcuError { field },
+    }
 }
 
 priv fn share_literal(text: str, context: ShareContext) -> str needs { World } {
@@ -302,6 +335,10 @@ priv fn edit_uploader(action: str, id: str, dry: bool) -> str needs { World } fa
     "{\"id\":${shatter.quote(id)},\"changed\":${changed && !dry},\"dry\":$dry}"
 }
 
+priv fn same_reach(request: str, link: str) -> bool {
+    !std.text.lower(link).starts_with("http:") || std.text.lower(request).starts_with("http:")
+}
+
 priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, transfer: str, request: str) -> str needs { World } fails { shatter.SxcuError } {
     let url = share_template(spec.request_url, spec, context)?
     let headers = request_fields(spec.headers, spec, context)?
@@ -326,6 +363,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     }
     if status < 200 || status >= 300 {
         let reason = if spec.error.is_empty() { "" } else { share_template(spec.error, spec, response) ?? "" }
+        reason = shatter.brief(reason, 300)
         let why = if reason.is_empty() { "The server returned HTTP $status." } else { "HTTP $status: $reason" }
         return shatter.refuse("failed", why)
     }
@@ -343,6 +381,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     for link in [url.clone(), thumbnail.clone()] {
         if !link.is_empty() {
             let checked = shatter.native.call("net.public-link", "{\"url\":${shatter.quote(link)}}")
+            if !same_reach(spec.request_url, link) { checked = shatter.refuse("refused", "The host returned a link to this Mac.") }
             if share_problem(checked) {
                 warnings.push(shatter.text(checked, "error"))
                 if link == url { url = "" }
@@ -356,6 +395,10 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     }
     let deletion = share_template(spec.deletion, spec, private_response) catch {
         shatter.SxcuError { .. } => { warnings.push("The deletion link expression failed."); "" },
+    }
+    if !same_reach(spec.request_url, deletion) {
+        warnings.push("The host returned a deletion link to this Mac.")
+        deletion = ""
     }
     "{\"status\":$status,\"url\":${shatter.quote(url)},\"thumbnail\":${shatter.quote(thumbnail)},\"deletion\":${shatter.quote(deletion)},\"warning\":${shatter.quote(std.text.join(warnings, " "))},\"output\":${shatter.quote(if outputbox { reported.clone() } else { "" })}}"
 

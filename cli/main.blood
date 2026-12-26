@@ -118,7 +118,7 @@ priv fn print_reply(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
     let message = shatter.reply_text(reply, "error")
     if !message.is_empty() {
         let code = shatter.reply_text(reply, "code")
-        if json { std.sys.Stdio.write_out("$reply\n") ?? () } else { std.sys.Stdio.eprintln("shatter: $message ($code)") }
+        if json { std.sys.Stdio.write_out("${shatter.visible(reply)}\n") ?? () } else { std.sys.Stdio.eprintln("shatter: ${shatter.visible(message)} ($code)") }
         return shatter.exit_code(code)
     }
     if !json && !shatter.text(reply, "skill").is_empty() {
@@ -130,7 +130,7 @@ priv fn print_reply(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
         return 0
     }
     let output = if json { reply.clone() } else { std.json.format_pretty(reply) ?? reply.clone() }
-    std.sys.Stdio.write_out("$output\n") ?? ()
+    std.sys.Stdio.write_out("${shatter.visible(output)}\n") ?? ()
     0
 }
 
@@ -154,7 +154,7 @@ pub fn main() -> u8 {
         if !args.is_empty() && (args[0] == "window" || args[0] == "shot") {
             let reply = window_command(args, dry, json)
             if !json && !shatter.text(reply, "outline").is_empty() {
-                std.sys.Stdio.write_out(shatter.text(reply, "outline")) ?? ()
+                std.sys.Stdio.write_out(shatter.visible(shatter.text(reply, "outline"))) ?? ()
                 return 0
             }
             return print_reply(reply, json)

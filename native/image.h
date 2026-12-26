@@ -3,10 +3,24 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+static inline BOOL ShatterPictureFits(CGImageSourceRef source, NSError **error) {
+  NSDictionary *info = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
+  double w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue];
+  double h = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue];
+  if (w * h <= 134217728) return YES;
+  ShatterFail(error, @"refused", @"Choose a picture up to 128 megapixels.");
+  return NO;
+}
+
 static inline CIImage *ShatterReadImage(NSString *path, NSString *code, NSString *message, NSError **error) {
   if (![path isKindOfClass:NSString.class] || !path.length) return ShatterFail(error, @"usage", @"Give a picture path.");
   if (![NSFileManager.defaultManager fileExistsAtPath:path]) return ShatterFail(error, @"not-found", @"The picture was not found.");
-  CIImage *image = [CIImage imageWithContentsOfURL:[NSURL fileURLWithPath:path] options:@{kCIImageApplyOrientationProperty: @YES}];
+  NSURL *url = [NSURL fileURLWithPath:path];
+  CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+  BOOL fits = ShatterPictureFits(source, error);
+  if (source) CFRelease(source);
+  if (!fits) return nil;
+  CIImage *image = [CIImage imageWithContentsOfURL:url options:@{kCIImageApplyOrientationProperty: @YES}];
   return image ?: ShatterFail(error, code, message);
 }
 

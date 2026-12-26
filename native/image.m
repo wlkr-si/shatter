@@ -1,7 +1,5 @@
-#import "support.h"
+#import "image.h"
 #import <CommonCrypto/CommonDigest.h>
-#import <ImageIO/ImageIO.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSString *InputPath(NSDictionary *input) {
   return input[@"path"] ?: input[@"in"] ?: input[@"source"];
@@ -58,7 +56,7 @@ static NSDictionary *PictureInfo(CGImageSourceRef source, NSError **error) {
 
 static CGImageRef Decode(CGImageSourceRef source, NSInteger limit, NSError **error) {
   NSDictionary *info = PictureInfo(source, error);
-  if (!info) return NULL;
+  if (!info || !ShatterPictureFits(source, error)) return NULL;
   NSInteger w = [info[@"w"] integerValue], h = [info[@"h"] integerValue];
   double ratio = limit ? MIN(1, limit / (double)MAX(w, h)) : 1;
   if (limit < 0 || ceil(w * ratio) * ceil(h * ratio) > 134217728) {

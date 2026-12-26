@@ -83,7 +83,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
         return ask(request)
     }
     if verb != "start" && verb != "stop" {
-        if args.len() != 2 { return usage("Use record start, pause, resume, restart, discard, stop, status, shot or export.") }
+        if args.len() != 2 { return usage("Use record inputs, start, pause, resume, restart, discard, stop, status, shot or export.") }
         return ask(request)
     }
     let wait = false
@@ -111,12 +111,12 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 request = area_arguments(request, args, i, false) ?? { return usage("Use --area X Y W H in display points.") }
                 i += 4
             }
-            "--colors" | "--palette" | "--dither" | "--countdown" | "--bitrate" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
+            "--colors" | "--palette" | "--dither" | "--countdown" | "--microphone-id" | "--bitrate" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
                 if i >= args.len() { return usage("Give a value after $option.") }
                 let value = args[i].clone()
                 let key = option[2..].clone().replace("-", "_")
                 let encoded = match key {
-                    "codec" | "palette" | "dither" => shatter.quote(value),
+                    "codec" | "palette" | "dither" | "microphone_id" => shatter.quote(value),
                     _ => value.clone(),
                 }
                 request = shatter.put(request, key, encoded)

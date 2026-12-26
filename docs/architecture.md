@@ -60,7 +60,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` |
 | `text.m` | `text.read` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
-| `record.m` | `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
+| `record.m` | `record.inputs` `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
 | `animation.m` | `video.webp` `video.apng` |
 | `film.m` | `film.still` `film.render` `film.poster` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop`, event `scroll.tick` |

@@ -17,7 +17,7 @@ priv fn base_keys(stored: std.json.Value) -> str {
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
     let available = shatter.commands()
-    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "text", "scroll", "", "edit-last", "share-last", "library", "settings"] {
+    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "record-audio", "text", "scroll", "", "edit-last", "share-last", "library", "settings"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
@@ -29,6 +29,7 @@ priv fn menu_for(table: str) -> str needs { World } {
             "last" => "Capture Last Area",
             "record" => "Record Area",
             "record-screen" => "Record Screen",
+            "record-audio" => "Record Screen with Sound",
             "record-stop" => "Stop Recording",
             "text" => "Read Text from Area",
             "scroll" => "Capture Scrolling Area",
@@ -216,6 +217,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
                     if (row.get("name") ?? .Null).as_str() == .Some(action.clone()) { item = row.clone(); break }
                 }
                 if action.is_empty() || item.is_null() { return shatter.refuse("not-found", "Choose an item from tray state.") }
+                if action == "record-audio" { return shatter.mark_outside("record.inputs", record(r#"{"ask":"record.inputs"}"#)) }
                 for key in ["recording", "session"] {
                     let value = item.get(key) ?? .Null
                     if !value.is_null() { input = shatter.put(input, key, value.encode()) }
@@ -280,6 +282,14 @@ priv fn desk_action(input: str) -> str needs { World } {
     let front = shatter.flag(input, "front")
     if name == "region" || name == "record" || name == "text" || name == "scroll" {
         return overlay("overlay.open", shatter.put(input, "purpose", shatter.quote(name)))
+    }
+    if event == "tray" && name == "record-audio" {
+        let device = shatter.text(input, "microphone_id")
+        let system = shatter.flag(input, "system_audio")
+        if !system && device.is_empty() { return shatter.refuse("usage", "Choose an audio source for this recording.") }
+        let plan = "{\"ask\":\"record.start\",\"controls\":$front,\"front\":$front,\"system_audio\":$system}"
+        if !device.is_empty() { plan = shatter.put_text(plan, "microphone_id", device) }
+        return record(plan)
     }
     if event == "tray" && name == "record-screen" {
         return record("{\"ask\":\"record.start\",\"controls\":$front,\"front\":$front}")

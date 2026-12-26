@@ -20,6 +20,7 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "x" | "y" => value.as_i64().is_some(),
                 "display" | "window" => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 4294967295,
                 "bitrate" => valid_bitrate(value),
+                "microphone_id" => !(value.as_str() ?? "").trim().is_empty() && (value.as_str() ?? "").len() <= 1024,
                 "codec" => (value.as_str() ?? "") == "h264" || (value.as_str() ?? "") == "hevc",
                 "quality" => (value.as_f64() ?? -1.0) >= 0.0 && (value.as_f64() ?? 101.0) <= 100.0,
                 "lossless" | "shadow" | "header" | "no_times" | "random" => value.is_bool(),
@@ -182,10 +183,14 @@ pub fn video(request: str) -> str needs { World } {
 }
 
 priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs { World } {
-    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "bitrate", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
+    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "bitrate", "format", "duration", "system_audio", "microphone", "microphone_id", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let sample = shatter.text(request, "source") == "sample"
-    let sound = shatter.flag(request, "system_audio") || shatter.flag(request, "microphone")
+    let device = shatter.text(request, "microphone_id")
+    if !device.is_empty() && !(shatter.field(request, "microphone").as_bool() ?? true) {
+        return shatter.refuse("usage", "Remove the microphone ID when microphone input is off.")
+    }
+    let sound = shatter.flag(request, "system_audio") || shatter.flag(request, "microphone") || !device.is_empty()
     let display = !shatter.field(request, "display").is_null()
     let window = !shatter.field(request, "window").is_null()
     let coords: u64 = 0
@@ -222,8 +227,16 @@ priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs {
         let value = shatter.field(request, key)
         if !value.is_null() { target = shatter.put(target, key, value.encode()) }
     }
-    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown}" }
+    if !device.is_empty() {
+        let checked = shatter.native.call("record.inputs", shatter.put_text("{}", "microphone_id", device))
+        if !shatter.text(checked, "code").is_empty() { return checked }
+    }
+    if shatter.flag(request, "dry") {
+        let audio = "\"microphone\":${!device.is_empty() || shatter.flag(request, "microphone")},\"system_audio\":${shatter.flag(request, "system_audio")},\"selected_input\":${!device.is_empty()}"
+        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,$audio}"
+    }
     let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
+    if !device.is_empty() { options = shatter.put(options, "microphone", "true") }
     options = shatter.put(options, "countdown", "$countdown")
     options = shatter.put(options, "start_request", request)
     if !prior.is_empty() {
@@ -249,6 +262,7 @@ pub fn record(request: str) -> str needs { World } {
         if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
         return shatter.native.call(op, request)
     }
+    if op == "record.inputs" { return shatter.native.call("record.inputs", "{}") }
     if op == "record.status" { return shatter.native.call("record.state", "{}") }
     if op == "record.restart" || op == "record.discard" {
         let args = shatter.put_text("{}", "ask", op)

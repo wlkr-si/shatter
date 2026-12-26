@@ -16,6 +16,25 @@ static NSError *MicrophonePermission(void) {
   return ShatterRefusal(@"permission", @"Allow Shatter in System Settings > Privacy & Security > Microphone or record without the microphone.");
 }
 
+NSDictionary *ShatterRecordingInputs(void) {
+  AVCaptureDeviceDiscoverySession *known = [AVCaptureDeviceDiscoverySession
+      discoverySessionWithDeviceTypes:@[AVCaptureDeviceTypeMicrophone,AVCaptureDeviceTypeExternal]
+      mediaType:AVMediaTypeAudio position:AVCaptureDevicePositionUnspecified];
+  NSString *preferred = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio].uniqueID;
+  NSMutableArray *inputs = [NSMutableArray array];
+  for (AVCaptureDevice *device in known.devices) {
+    if (!device.connected || !device.uniqueID.length || ![device hasMediaType:AVMediaTypeAudio]) continue;
+    [inputs addObject:@{@"id":device.uniqueID,@"name":device.localizedName,@"default":@([preferred isEqual:device.uniqueID])}];
+  }
+  BOOL authorized = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized;
+  return @{@"inputs":inputs,@"authorized":@(authorized)};
+}
+
+static BOOL ConnectedMicrophone(NSString *identifier) {
+  AVCaptureDevice *device = [AVCaptureDevice deviceWithUniqueID:identifier];
+  return device.connected && [device hasMediaType:AVMediaTypeAudio];
+}
+
 static NSError *RecordProblem(NSError *error) {
   for (NSError *cause = error; cause; cause = cause.userInfo[NSUnderlyingErrorKey]) {
     if ([cause.domain isEqual:SCStreamErrorDomain] && cause.code == SCStreamErrorUserDeclined) return ScreenPermission();
@@ -1316,6 +1335,8 @@ static ShatterRecording *current;
     *error = MicrophonePermission();
     return nil;
   }
+  NSString *device = _options[@"microphone_id"];
+  if (device && !ConnectedMicrophone(device)) return ShatterFail(error, @"not-found", @"The selected microphone is no longer connected.");
   BOOL controls = [_options[@"controls"] ?: @YES boolValue];
   CGWindowID panel = controls ? StartBar(_identifier, YES) : 0;
   if (controls && !panel) return ShatterFail(error, @"failed", @"Could not create the recording controls.");
@@ -1395,6 +1416,7 @@ static ShatterRecording *current;
   config.sampleRate = 48000;
   config.channelCount = 2;
   config.captureMicrophone = microphone;
+  if (device) config.microphoneCaptureDeviceID = device;
   config.queueDepth = 4;
   config.shouldBeOpaque = YES;
   _stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
@@ -1907,6 +1929,12 @@ static void RecordOp(NSString *name, ShatterOp operation) {
 static void OpenRecorder(void) {
   dispatch_queue_attr_t work = dispatch_queue_attr_make_with_autorelease_frequency(DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM);
   recorderQueue = dispatch_queue_create("si.wlkr.shatter.record", work);
+  ShatterRegister(@"record.inputs", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    NSString *device = input[@"microphone_id"];
+    if (!device) return ShatterRecordingInputs();
+    if (!ConnectedMicrophone(device)) return ShatterFail(error, @"not-found", @"Choose a connected microphone from record inputs.");
+    return @{@"connected":@YES};
+  });
   ShatterRegisterMain(@"record.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) { return BarShot(input, error); });
   ShatterRegister(@"record.start", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (![input[@"source"] isEqual:@"sample"] && (*error = ShatterLiveRestriction())) return nil;

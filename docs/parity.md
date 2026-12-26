@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 624 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 626 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 9 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 254 | A useful behavior or option is missing or incomplete. |
+| Gap | 252 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 47 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -603,7 +603,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Recording controls | Ran | `tray state` exposed Stop Recording during a live window take, `record shot FILE` rendered the controls, and `tray press record-stop` cleared them. The generated countdown also canceled before capture. |
 | Capture rate | Ran | The installed app's window recording reported 12 fps and its audio-region recording measured 10 fps. The GIF re-encoded at eight fps. |
 | System audio | Ran | The live region MP4 contained one AAC system-audio track, no microphone track and 15 H.264 frames. Decoded audio peaked at −91 dB in the quiet run. |
-| Microphone input | Access | `record start --microphone` needs separate consent. |
+| Microphone input | Access | `record inputs` reported one device with access off. `record start --microphone-id ID` needs existing consent. A disconnected ID returned `not-found` in a dry run. |
 | Recorder state | Ran | `record status` was idle. |
 | Generated AVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
 | Generated HEVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
@@ -1186,7 +1186,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Two-pass recording | Gap | Recording is session-based with a limited set of per-run controls. |
 | Audio-only capture | Gap | Recording is session-based with a limited set of per-run controls. |
 | Opus audio | Gap | Recording is session-based with a limited set of per-run controls. |
-| Preflight device menu | Gap | Recording is session-based with a limited set of per-run controls. |
+| Preflight device menu | Ran | `tray shot FILE` showed Record Screen with Sound. `tray press record-audio` and `record inputs` found one default input. `record start --microphone-id ID --system-audio --dry-run` selected both. No audio was recorded. Physical menu choice needs a live check. |
 | Hide desktop icons | Gap | No equivalent keys in the settings schema. |
 | Capture crosshair setting | Ran | `overlay key c` extended the guide lines for this overlay. See `overlay shot FILE`. |
 | Restrict cursor to monitor | Gap | No equivalent keys in the settings schema. |

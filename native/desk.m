@@ -203,6 +203,10 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
     row.representedObject = item;
     row.identifier = item[@"name"];
     row.accessibilityLabel = item[@"title"];
+    if ([row.identifier isEqual:@"record-audio"]) {
+      row.submenu = [[NSMenu alloc] initWithTitle:item[@"title"]];
+      row.submenu.delegate = target;
+    }
     if ([item[@"key"] length]) {
       NSString *key = [[item[@"key"] lowercaseString] componentsSeparatedByString:@"+"].lastObject;
       UInt32 mods = Chord(item[@"key"]).unsignedIntValue;
@@ -219,9 +223,31 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
 
 @implementation SHMenuTarget
 - (void)menuNeedsUpdate:(NSMenu *)menu {
+  if (menu.supermenu) {
+    [menu removeAllItems];
+    NSDictionary *choices = ShatterRecordingInputs();
+    NSMenuItem *system = [menu addItemWithTitle:@"System Audio" action:@selector(choose:) keyEquivalent:@""];
+    system.target = self;
+    system.representedObject = @{@"name":@"record-audio",@"system_audio":@YES};
+    if (![choices[@"authorized"] boolValue]) {
+      [menu addItemWithTitle:@"Microphone Access Required" action:nil keyEquivalent:@""];
+      return;
+    }
+    for (NSDictionary *input in choices[@"inputs"]) {
+      [menu addItem:NSMenuItem.separatorItem];
+      for (NSNumber *mix in @[@NO,@YES]) {
+        NSString *prefix = mix.boolValue ? @"System Audio + " : @"Microphone · ";
+        NSMenuItem *row = [menu addItemWithTitle:[prefix stringByAppendingString:input[@"name"]] action:@selector(choose:) keyEquivalent:@""];
+        row.target = self;
+        row.representedObject = @{@"name":@"record-audio",@"system_audio":mix,@"microphone_id":input[@"id"]};
+      }
+    }
+    return;
+  }
   FillMenu(menu,TrayItems(),self);
 }
 - (void)menuWillOpen:(NSMenu *)menu {
+  if (menu.supermenu) return;
   [_clock invalidate];
   __weak NSMenu *tracked = menu;
   __weak SHMenuTarget *target = self;
@@ -260,6 +286,7 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
   [NSRunLoop.mainRunLoop addTimer:_clock forMode:NSEventTrackingRunLoopMode];
 }
 - (void)menuDidClose:(NSMenu *)menu {
+  if (menu.supermenu) return;
   [_clock invalidate];
   _clock = nil;
 }
@@ -303,7 +330,7 @@ static NSDictionary *TrayShot(NSString *out, ShatterError error) {
       }
       NSDictionary *type = @{NSForegroundColorAttributeName:NSColor.whiteColor,NSFontAttributeName:[NSFont menuFontOfSize:14]};
       [row.title drawAtPoint:NSMakePoint(16,y+5) withAttributes:type];
-      NSString *label = ShortcutLabel(row.representedObject[@"key"]);
+      NSString *label = row.submenu ? @"›" : ShortcutLabel(row.representedObject[@"key"]);
       if (label.length) {
         NSDictionary *hint = @{NSForegroundColorAttributeName:NSColor.lightGrayColor,NSFontAttributeName:[NSFont menuFontOfSize:13]};
         [label drawAtPoint:NSMakePoint(size.width-16-[label sizeWithAttributes:hint].width,y+6) withAttributes:hint];

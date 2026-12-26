@@ -1,6 +1,8 @@
 # Copying words from pictures
 
-**25 of 40 new pictures copied exactly (62.5%), up from 14 (35%).** Characters rose from 97.2% to 98.9% and cells from 85.0% to 91.7%. All 15 remaining wrong copies had a **Check** mark on each affected line or next to a missing line. Raw text, lines and word boxes matched on all 40. Median command time rose from 166.0 to 267.5 ms.
+**Expect to check a copy. On 30 harder pictures drawn by the reviewer (sparse tables, prices, code in four languages, tiny and faint text) only 1 copied exactly, with 94.6% of characters and 173 of 200 cells right.** At first sight one of those pictures had wrong content on a line without a **Check** mark; the review fixed that. Two older pictures still have a wrong word with no mark. The builder's own 40 new pictures below were easier.
+
+**There, 25 of 40 copied exactly (62.5%), up from 14 (35%).** Characters rose from 97.2% to 98.9% and cells from 85.0% to 91.7%. All 15 remaining wrong copies had a **Check** mark on each affected line or next to a missing line. Raw text, lines and word boxes matched on all 40. Median command time rose from 166.0 to 267.5 ms.
 
 ## A second look at small marks
 

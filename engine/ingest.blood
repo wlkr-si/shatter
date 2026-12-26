@@ -62,10 +62,34 @@ priv fn store_capture(path: str, request: str) -> str needs { World } fails { st
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     if std.sys.Fs.exists(dir)? || std.sys.Fs.exists("${home()}/trash/${capture.id}")? { return shatter.refuse("conflict", "The capture ID is in use. Try again.") }
-    std.sys.Fs.rename(stage, dir)?
+    if !shatter.text(request, "watch_key").is_empty() {
+        let current = std.sys.Fs.lstat(path)?
+        let key = watch_key(current)
+        if !(current.kind is .File) || key != shatter.text(request, "watch_key") || current.len != (shatter.field(request, "watch_size").as_u64() ?? 0) || current.modified.ns != (shatter.field(request, "watch_time").as_i64() ?? 0) {
+            return shatter.refuse("busy", "The watched file is still changing.")
+        }
+        let marker = watch_marker(key)
+        if std.sys.Fs.exists(marker)? { return shatter.refuse("conflict", "This file was already imported.") }
+        std.sys.Fs.write_atomic(marker, capture.id)?
+        errdefer { std.sys.Fs.remove(marker) ?? () }
+        std.sys.Fs.rename(stage, dir)?
+    } else { std.sys.Fs.rename(stage, dir)? }
     shatter.put(meta, "changed", "true")
 }
 
 pub fn ingest(path: str, request: str) -> str needs { World } {
-    try { store_capture(path, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    let name = shatter.text(request, "workflow")
+    try {
+        let doc = ""
+        if !name.is_empty() {
+            if !shatter.workflow_name(name) { return shatter.refuse("usage", "Choose a workflow name.") }
+            doc = workflow_read(workflow_path(name))?
+            let issue = shatter.workflow_issue(doc)
+            if !issue.is_empty() { return shatter.refuse("usage", issue) }
+            if !permitted(name, doc) { return shatter.refuse("refused", "Review and approve this workflow before import.") }
+        }
+        let result = store_capture(path, request)?
+        if name.is_empty() || shatter.flag(request, "dry") || !shatter.text(result, "error").is_empty() { return result }
+        after_ingest(name, doc, result)
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }

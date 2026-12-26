@@ -114,7 +114,8 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
         scope {
             let queue = fork { events() }
             let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..12u64 { workers.push_linear(fork { worker(listener, active) }) }
+            workers.push_linear(fork { shatter.engine.watch_loop() })
+            for _ in 0..11u64 { workers.push_linear(fork { worker(listener, active) }) }
             shatter.native.Apple.run()
             Vec.drain_with(move workers) { move task => task.join_ok() }
             queue.join_ok()

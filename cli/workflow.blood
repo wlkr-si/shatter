@@ -61,3 +61,14 @@ pub fn file_task_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     ask(request)
 }
+
+pub fn watch_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let op = args.get(1) ?? "list"
+    if op == "list" && args.len() <= 2 { return ask(r#"{"ask":"watch.list"}"#) }
+    if (op == "add" && args.len() == 4) || (op == "remove" && args.len() == 3) {
+        let folder = shatter.quote(absolute(args[2]))
+        let name = shatter.quote(args.get(3) ?? "")
+        return ask("{\"ask\":\"watch.$op\",\"folder\":$folder,\"workflow\":$name,\"dry\":$dry}")
+    }
+    usage("Use watch list, watch add DIR WORKFLOW or watch remove DIR.")
+}

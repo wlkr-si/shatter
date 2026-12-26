@@ -14,6 +14,7 @@ pub fn import_command(args: Vec<str>, dry: bool) -> str needs { World } {
     while i < args.len() {
         if i + 1 == args.len() { return usage("Give a value for ${args[i]}.") }
         match args[i] {
+            "--workflow" => { request = shatter.put(request, "workflow", shatter.quote(args[i + 1])) }
             "--name" => { request = shatter.put(request, "name", shatter.quote(args[i + 1])) }
             "--tag" => tags.push(args[i + 1].clone()),
             _ => return usage("Use import FILE [--name NAME] [--tag TAG]."),

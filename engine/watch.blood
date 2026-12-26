@@ -1,0 +1,159 @@
+namespace shatter.engine
+
+@derive(std.Json)
+priv struct WatchFolder {
+    folder: str
+    identity: str
+    workflow: str
+    existing: Vec<str> = []
+}
+
+priv fn watch_key(info: std.sys.Stat) -> str { "${info.dev}-${info.inode}" }
+
+priv fn watch_file() -> str needs { std.sys.Env } { "${home()}/watch.json" }
+
+priv fn watch_config() -> Vec<WatchFolder> needs { World } fails { std.sys.IoError } {
+    let path = watch_file()
+    if !std.sys.Fs.exists(path)? { return [] }
+    let raw = read_json(path)?
+    std.json.decode<Vec<WatchFolder>>(raw) catch {
+        std.json.Bad { .. } => fail std.sys.IoError { kind: .Invalid, path },
+    }
+}
+
+priv fn watch_media(name: str) -> bool {
+    if name.starts_with(".") { return false }
+    let file = std.text.lower(name)
+    for ext in [".png", ".jpg", ".jpeg", ".heic", ".avif", ".tiff", ".tif", ".webp", ".bmp", ".gif", ".mp4", ".mov", ".m4v"] {
+        if file.ends_with(ext) { return true }
+    }
+    false
+}
+
+priv fn watch_files(folder: str) -> Vec<str> needs { World } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        if entry.kind is .File && watch_media(entry.name) { files.push(std.path.join(folder, entry.name)) }
+    }
+    files
+}
+
+priv fn watch_active(w: WatchFolder) -> bool needs { World } {
+    if !w.folder.starts_with("/") || shatter.guarded_path(w.folder) || !shatter.workflow_name(w.workflow) { return false }
+    if (std.sys.Fs.resolve(w.folder) ?? "") != w.folder { return false }
+    let .Ok(info) = try std.sys.Fs.lstat(w.folder) else { return false }
+    info.kind is .Dir && watch_key(info) == w.identity
+}
+
+priv fn watch_update(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let op = shatter.text(request, "ask")
+    let dry = shatter.flag(request, "dry")
+    let folder = shatter.text(request, "folder")
+    let name = shatter.text(request, "workflow")
+    if op == "watch.list" {
+        let rows: Vec<str> = []
+        for w in watch_config()? {
+            let last = read_json("${home()}/run/watch-${w.identity}.json") ?? "{}"
+            rows.push("{\"folder\":${shatter.quote(w.folder)},\"workflow\":${shatter.quote(w.workflow)},\"active\":${watch_active(w)},\"last\":$last}")
+        }
+        return "{\"items\":[${std.text.join(rows, ",")}]}"
+    }
+    if op != "watch.add" && op != "watch.remove" { return shatter.refuse("usage", "Choose watch list, add or remove.") }
+    if !folder.starts_with("/") || folder.contains("\0") { return shatter.refuse("usage", "Choose an absolute folder path.") }
+    let add = op == "watch.add"
+    let path = std.path.normalize(folder)
+    if shatter.guarded_path(path) { return shatter.refuse("refused", "Choose a local folder outside protected locations.") }
+    if add || std.sys.Fs.exists(path)? { path = std.sys.Fs.resolve(path)? }
+    let root = std.sys.Fs.resolve(home())?
+    if shatter.guarded_path(path) || path == "/" || path == root || path.starts_with("$root/") {
+        return shatter.refuse("refused", "Choose a local folder outside the Shatter library and protected locations.")
+    }
+    let identity = ""
+    let existing: Vec<str> = []
+    if add {
+        if !shatter.workflow_name(name) { return shatter.refuse("usage", "Give a workflow name.") }
+        let doc = workflow_read(workflow_path(name))?
+        let issue = shatter.workflow_issue(doc)
+        if !issue.is_empty() { return shatter.refuse("usage", issue) }
+        if !permitted(name, doc) { return shatter.refuse("refused", "Review and allow the workflow before watching a folder.") }
+        let info = std.sys.Fs.lstat(path)?
+        if !(info.kind is .Dir) { return shatter.refuse("usage", "Choose a folder.") }
+        identity = watch_key(info)
+        for file in watch_files(path)? {
+            if (try std.sys.Fs.lstat(file)) is .Ok(item) { existing.push(watch_key(item)) }
+        }
+    }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let next: Vec<WatchFolder> = []
+    let changed = add
+    for w in watch_config()? {
+        if w.folder == path || (add && w.identity == identity) {
+            if !add { changed = true }
+            else if w.workflow == name && w.identity == identity { changed = false }
+            continue
+        }
+        next.push(w.clone())
+    }
+    if add { next.push(WatchFolder { folder: path, identity, workflow: name.clone(), existing }) }
+    if changed && !dry {
+        library_dir("${home()}/watch-seen")?
+        std.sys.Fs.write_atomic(watch_file(), std.json.encode(next))?
+    }
+    "{\"changed\":${changed && !dry},\"dry\":$dry}"
+}
+
+pub fn watch(request: str) -> str needs { World } {
+    try { watch_update(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn watch_marker(key: str) -> str needs { std.sys.Env } { "${home()}/watch-seen/$key" }
+
+priv fn watch_once(w: WatchFolder, previous: Map<str, std.sys.Stat>, mut next: Map<str, std.sys.Stat>) needs { World } fails { std.sys.IoError } {
+    if !watch_active(w) { return }
+    let status = "${home()}/run/watch-${w.identity}.json"
+    let skipped: Set<str> = Set.new()
+    for key in w.existing { let _ = skipped.insert(key.clone()) }
+    for file in watch_files(w.folder)? {
+        let .Ok(info) = try std.sys.Fs.lstat(file) else { continue }
+        if !(info.kind is .File) || info.len == 0 { continue }
+        let key = watch_key(info)
+        if skipped.contains(key) || std.sys.Fs.exists(watch_marker(key))? { continue }
+        next.insert(file.clone(), info)
+        let .Some(prior) = previous.lookup(file) else { continue }
+        if info != prior || !watch_active(w) { continue }
+        let still = for entry in watch_config()? { if entry.identity == w.identity && entry.workflow == w.workflow { break true } } else { false }
+        if !still { return }
+        let input = "{\"source\":\"watch\",\"workflow\":${shatter.quote(w.workflow)},\"watch_key\":${shatter.quote(key)},\"watch_time\":${info.modified.ns},\"watch_size\":${info.len}}"
+        let result = ingest(file, input)
+        let id = shatter.text(result, "id")
+        let code = shatter.text(result, "code")
+        if !id.is_empty() {
+            for step in std.json.decode<Vec<std.json.Value>>(std.json.encode(shatter.field(result, "results"))) ?? [] {
+                let task = (step.get("ask") ?? .Null).as_str() ?? ""
+                if task != "save" && task != "export" && task != "image.convert" && task != "image.thumb" { continue }
+                let output = (step.get("path") ?? .Null).as_str() ?? ""
+                if !output.is_empty() {
+                    if (try std.sys.Fs.lstat(output)) is .Ok(saved) { std.sys.Fs.write_atomic(watch_marker(watch_key(saved)), id)? }
+                }
+            }
+        }
+        let receipt = "{\"id\":${shatter.quote(id)},\"code\":${shatter.quote(code)},\"name\":${shatter.quote(shatter.text(result, "name"))}}"
+        if (read_json(status) ?? "") != receipt {
+            std.sys.Fs.write_atomic(status, receipt)?
+            note("watch", if code.is_empty() { "ok" } else { code.clone() })
+        }
+    }
+}
+
+pub fn watch_loop() needs { World } {
+    let previous: Map<str, std.sys.Stat> = Map.new()
+    while true {
+        std.time.sleep(std.time.millis(1500))
+        let next: Map<str, std.sys.Stat> = Map.new()
+        for w in watch_config() ?? [] {
+            try { watch_once(w, previous, mut next)? } catch { std.sys.IoError { .. } => note("watch", "failed") }
+        }
+        previous = next
+    }
+}

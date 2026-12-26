@@ -70,3 +70,5 @@ Each step is a request from describe. Capture actions such as edit.add, save and
 Review programs with the person before `workflow allow NAME --yes`. A program step like `{"ask":"program","program":"/usr/bin/file","args":["%input"],"timeout":5}` requires approval for that exact workflow. The program receives a fresh export as one argument at %input or at the end. Use an absolute executable, a string array and a limit of 1 to 30 seconds. Never put credentials in steps.
 
 Use `copy path ID|FILE` or `copy folder ID|FILE` with an optional --pasteboard NAME. Opening or revealing a saved file requires `open ID|FILE --front` or `reveal ID|FILE --front`. Only after explicit approval use `print ID|FILE --yes` for the default printer.
+
+Use `import FILE --workflow NAME` to run steps after ingest. Use `watch add DIR NAME` only for a local folder the person chose. Existing files, subfolders and links are ignored. A new image or movie must be unchanged on two scans 1.5 seconds apart. File identity survives renames and restarts. Check the latest capture and refusal code with `watch list`. Stop with `watch remove DIR`. Choose a separate output folder.

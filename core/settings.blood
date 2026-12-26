@@ -16,11 +16,80 @@ pub fn sound_cue(action: str) -> str {
     }
 }
 
+priv fn editor_keys() -> std.json.Value {
+    parse_json(r#"{
+        "select":["v"],"hand":["h"],"arrow":["a"],"line":["l"],"rect":["r"],"ellipse":["o"],
+        "triangle":["shift+t"],"polygon":["shift+p"],"star":["shift+s"],"freeform":["shift+f"],
+        "pen":["p"],"marker":["m"],"text":["t"],"callout":["q"],"step":["s"],"cursor":["k"],
+        "redact":["x"],"pixelate":["i"],"blur":["b"],"spotlight":["f"],"magnify":["g"],"erase":["e"],
+        "image":["j"],"crop":["c"],"emoji":["u"],"cut":["d"],"words":["w"],
+        "undo":["cmd+z","ctrl+z"],"redo":["cmd+shift+z","ctrl+y"],"export":["cmd+e"],"copy-words":["cmd+c"],
+        "zoom-in":["cmd+="],"zoom-out":["cmd+-"],"fit":["cmd+0"],"rotate-view":["shift+r"],
+        "hide-tools":["\\"],"duplicate":["cmd+d","ctrl+d"],"remove":["delete"],"clear":["shift+delete"],
+        "front":["home"],"back":["end"],"raise":["pageup"],"lower":["pagedown"],"lock":[],"change-text":[],
+        "fit-window":[],"customize":[],"shortcuts":[]
+    }"#)
+}
+
+priv fn check_editor_keys(defaults: std.json.Value, value: std.json.Value) -> str {
+    let .Object { keys, .. } = value else { return "Give an object of editor shortcuts." }
+    let seen: Set<str> = Set.new()
+    for index in 0..keys.len() {
+        let name = keys[index]
+        if !seen.insert(name.clone()) || defaults.get_view(name).is_none() { return "Unknown or repeated editor action '$name'." }
+    }
+    let .Object { keys: names, values } = defaults else { return "Missing editor actions." }
+    let used: Map<str, str> = Map.new()
+    for i in 0..names.len() {
+        let name = names[i]
+        let list = value.get(name) ?? values[i].clone()
+        if !list.is_array() || list.len() > 2 { return "Give $name an array of up to two shortcuts." }
+        for j in 0..list.len() {
+            let chord = (list.at(j) ?? .Null).as_str() ?? ""
+            let key = chord.clone()
+            for prefix in ["cmd+","ctrl+","alt+","shift+"] {
+                if key.starts_with(prefix) { key = key[prefix.len()..key.len()].clone() }
+            }
+            let special: Vec<str> = ["delete","home","end","pageup","pagedown"]
+            if !special.contains(key) && !(key.len() == 1 && "abcdefghijklmnopqrstuvwxyz0123456789=-\\".contains(key)) {
+                return "Use a lowercase key for $name, with optional cmd+, ctrl+, alt+ and shift+ in that order."
+            }
+            if chord.starts_with("cmd+") && key.len() == 1 && "12345rwqhm".contains(key) {
+                return "$chord belongs to the window."
+            }
+            if used.lookup(chord) is .Some(other) { return "$chord is assigned to both $other and $name." }
+            used.insert(chord, name.clone())
+        }
+    }
+    ""
+}
+
+priv fn check_editor_groups(value: std.json.Value) -> str {
+    let tools: Vec<str> = ["select","hand","arrow","line","rect","ellipse","triangle","polygon","star","freeform","pen","marker","text","callout","step","cursor","redact","pixelate","blur","spotlight","magnify","erase","image","crop","emoji","cut","words"]
+    let seen: Set<str> = Set.new()
+    for i in 0..value.len() {
+        let group = value.at(i) ?? .Null
+        if !group.is_array() || group.len() == 0 { return "Give each toolbar group an array of tools." }
+        for j in 0..group.len() {
+            let tool = (group.at(j) ?? .Null).as_str() ?? ""
+            if !tools.contains(tool) || !seen.insert(tool.clone()) { return "Unknown or repeated editor tool '$tool'." }
+        }
+    }
+    ""
+}
+
 pub fn schema() -> Vec<Setting> {
     [
         setting("default_workflow", "string", .Str { value: "" }, "Workflow for new captures, or leave empty to use save and copy"),
         setting("save_after_capture", "boolean", .Bool { value: true }, "Save new captures when no default workflow is selected"),
         setting("optimize_png", "boolean", .Bool { value: false }, "Try extra PNG filters to save space without changing pixels"),
+        setting("editor_shortcuts", "object", editor_keys(), "Override editor actions with up to two shortcuts each. Omitted actions keep their initial keys"),
+        setting("editor_groups", "array", parse_json(r#"[["select"],["hand"],["arrow"],["line"],["rect","ellipse","triangle","polygon","star","freeform"],["pen"],["marker"],["text"],["callout"],["step"],["cursor"],["redact"],["pixelate"],["blur"],["spotlight"],["magnify"],["erase"],["image"],["crop"],["emoji"],["cut"],["words"]]"#), "Order editor tools in groups. Each group shares a button. Omitted tools follow"),
+        setting("editor_edge", "string", .Str { value: "left" }, "Dock editor tools at left, right, top or bottom"),
+        setting("editor_compact", "boolean", .Bool { value: false }, "Use smaller editor tools"),
+        setting("editor_locked", "boolean", .Bool { value: false }, "Lock editor tools in place"),
+        setting("editor_right_delete", "boolean", .Bool { value: false }, "Right-click a mark to remove it"),
+        setting("editor_auto_fit", "boolean", .Bool { value: false }, "Fit the window when opening a picture"),
         setting("auto_grow_canvas", "boolean", .Bool { value: false }, "Expand the canvas to keep marks past the edges visible"),
         setting("update_saved_copy", "boolean", .Bool { value: true }, "Keep the saved picture up to date with edits"),
         setting("copy_after_capture", "boolean", .Bool { value: true }, "Copy new captures when no default workflow is selected"),
@@ -121,6 +190,12 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
             let n = (value.at(i) ?? .Null).as_i64() ?? 1000001
             if n > 1000000 || n < -1000000 || (i > 1 && n < 2) { return "Give whole screen coordinates and sides of at least 2 points." }
         }
+    }
+    if def.key == "editor_shortcuts" { return check_editor_keys(def.initial, value) }
+    if def.key == "editor_groups" { return check_editor_groups(value) }
+    if def.key == "editor_edge" {
+        let sides: Vec<str> = ["left","right","top","bottom"]
+        if !sides.contains(value.as_str() ?? "") { return "Choose left, right, top or bottom." }
     }
     if def.key == "after_select" {
         let mode = value.as_str() ?? ""

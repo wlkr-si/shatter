@@ -4,6 +4,8 @@
 @interface ShatterPin : NSPanel
 @property(copy) NSString *identifierKey;
 @property(copy) NSString *sourcePath;
+@property(copy) NSString *sourceKey;
+@property(copy) NSDate *modified;
 @property(strong) NSImage *picture;
 @property CGFloat zoom;
 @end
@@ -93,16 +95,19 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error
     return nil;
   }
   ShatterPin *pin = nil;
+  NSString *source = input[@"source_id"] ?: input[@"path"];
   if (opening) {
     for (ShatterPin *other in pins.allValues) {
-      if ([other.sourcePath isEqual:input[@"path"]]) { pin = other; break; }
+      if ([other.sourceKey isEqual:source]) { pin = other; break; }
     }
   } else {
     pin = FindPin(input, error);
     if (!pin) return nil;
   }
   NSDictionary *before = pin ? PinState(pin) : @{};
-  NSImage *image = pin ? pin.picture : PinImage(input[@"path"], error);
+  NSDate *modified = opening ? [NSFileManager.defaultManager attributesOfItemAtPath:input[@"path"] error:nil].fileModificationDate : nil;
+  BOOL reload = opening && (!pin || ![modified isEqual:pin.modified] || ![pin.sourcePath isEqual:input[@"path"]]);
+  NSImage *image = reload ? PinImage(input[@"path"], error) : pin.picture;
   if (!image) return nil;
   CGFloat zoom = [input[@"zoom"] ?: before[@"zoom"] ?: @1 doubleValue];
   CGFloat opacity = [input[@"opacity"] ?: before[@"opacity"] ?: @1 doubleValue];
@@ -120,8 +125,7 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error
   if (!pin) {
     pin = [[ShatterPin alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     pin.identifierKey = NSUUID.UUID.UUIDString;
-    pin.sourcePath = input[@"path"];
-    pin.picture = image;
+    pin.sourceKey = source;
     pin.releasedWhenClosed = NO;
     pin.hidesOnDeactivate = NO;
     pin.opaque = NO;
@@ -132,6 +136,11 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error
     pin.contentView = [[ShatterPinView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
     pins[pin.identifierKey] = pin;
   }
+  if (reload) {
+    pin.picture = image;
+    pin.modified = modified;
+    pin.sourcePath = input[@"path"];
+  }
   pin.zoom = zoom;
   pin.alphaValue = opacity;
   pin.ignoresMouseEvents = through;
@@ -140,7 +149,7 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error
   if (hidden) [pin orderOut:nil];
   else if (!pin.visible) [pin orderFrontRegardless];
   NSMutableDictionary *answer = [PinState(pin) mutableCopy];
-  answer[@"changed"] = [answer isEqual:before] ? @NO : @YES;
+  answer[@"changed"] = !reload && [answer isEqual:before] ? @NO : @YES;
   return answer;
 }
 

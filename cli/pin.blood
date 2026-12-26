@@ -16,6 +16,11 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
     } else { return usage("Use pin open PATH, list, set ID, shot ID or close ID.") }
     while i < args.len() {
         let option = args[i]
+        if action == "shot" && option != "--out" {
+            if args[2] != "--file" || (option != "--zoom" && option != "--opacity") {
+                return usage("Set the live pin before picturing it. Only --file takes --zoom and --opacity.")
+            }
+        }
         if option == "--click-through" || option == "--no-click-through" {
             req = shatter.put(req, "click_through", std.json.encode(option == "--click-through"))
         } else if option == "--hidden" || option == "--show" {

@@ -59,7 +59,7 @@ priv fn batch_name(request: str, fallback: str, i: u64, label: str, format: str,
     shatter.put_text("{}", "name", "$name.$ext")
 }
 
-priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn picture_tools(op: str, request: str, disconnected: || -> bool, prior: Vec<SourceRevision> = []) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request, "dry")
     let out = shatter.text(request, "out")
     let folder = shatter.text(request, "folder")
@@ -94,11 +94,21 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str ne
     if gap > 4096 || tolerance > 255 || max < 1 || max > 32768 || (!vertical && direction != "horizontal") {
         return shatter.refuse("usage", "Use horizontal or vertical, gap 0–4096, tolerance 0–255 and max 1–32768.")
     }
-    let sources: Vec<SourceRevision> = []
+    let sources = prior.clone()
     let tiles: Vec<str> = []
     let sizes: Vec<shatter.PictureSize> = []
     let outputs: Vec<str> = []
     let names: Set<str> = Set.new()
+    if compare && !dry && sources.is_empty() {
+        for i in 0..paths.len() {
+            let source = source_revision(paths[i])
+            if paths[i] == "latest" {
+                if source.id.is_empty() { return shatter.refuse("not-found", "Choose a picture from the Library.") }
+                let _ = paths.replace(i, source.id.clone()) ?? ""
+            }
+            if !source.id.is_empty() { sources.push(source) }
+        }
+    }
     for i in 0..paths.len() {
         if disconnected() { return shatter.refuse("refused", "The picture request was canceled.") }
         let path = paths[i].clone()
@@ -155,7 +165,7 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str ne
     }
     if dry && resize { return shatter.put(r#"{"dry":true,"changed":false}"#, "paths", std.json.encode(outputs)) }
     if dry { return r#"{"dry":true,"changed":false}"# }
-    if compare { return compare_pictures(shatter.put_text(shatter.put_text(request, "left", paths[0]), "right", paths[1])) }
+    if compare { return compare_pictures(shatter.put_text(shatter.put_text(request, "left", paths[0]), "right", paths[1]), sources)? }
     picture_folder(op, request, paths, tiles, sources, disconnected)?
 }
 

@@ -55,13 +55,9 @@ priv fn card_sum(digits: str) -> bool {
     sum > 0 && sum % 10 == 0
 }
 
-priv fn dotted_address(s: str) -> bool {
-    let parts = s.split(".")
-    if parts.len() != 4 { return false }
-    for p in parts {
-        if p.is_empty() || p.len() > 3 || (std.num.parse_u64(p) ?? 256) > 255 { return false }
-    }
-    true
+priv fn ip_literal(s: str) -> bool {
+    if !s.contains(".") && !s.contains(":") { return false }
+    (try std.sys.IpAddr.parse(s)).is_ok() || (try std.sys.SocketAddr.parse(s)).is_ok()
 }
 
 priv fn private_kind(s: str, kind: str) -> bool {
@@ -69,9 +65,9 @@ priv fn private_kind(s: str, kind: str) -> bool {
         "card" => card_sum(number_run(s)),
         "phone" => {
             let digits = number_run(s)
-            digits.len() >= 7 && digits.len() <= 15 && !dotted_address(s) && !card_sum(digits)
+            digits.len() >= 7 && digits.len() <= 15 && !ip_literal(s) && !card_sum(digits)
         }
-        "ip" => dotted_address(s),
+        "ip" => ip_literal(s),
         "email" => {
             let parts = s.split("@")
             parts.len() == 2 && !parts[0].is_empty() && parts[1].contains(".") && !parts[1].starts_with(".") && !parts[1].ends_with(".")
@@ -79,7 +75,8 @@ priv fn private_kind(s: str, kind: str) -> bool {
         "url" => s.starts_with("www.") || ((s.starts_with("https:") || s.starts_with("http:")) && (s.contains("//") || s.contains(".")) && !s.ends_with("//")),
         "key" => {
             for prefix in ["sk-", "sk_", "pk_live_", "rk_live_", "ghp_", "github_pat_", "gho_", "ghs_", "xoxb-", "xoxp-", "akia", "asia", "aiza", "bearer:"] {
-                if s.starts_with(prefix) && s.len() >= prefix.len() + 6 { return true }
+                let offset = s.find(prefix) ?? s.len()
+                if offset + prefix.len() + 6 <= s.len() && (offset == 0 || edge_char(s.byte(offset - 1)) || s.byte(offset - 1) == '=' || s.byte(offset - 1) == ':') { return true }
             }
             false
         }
@@ -88,7 +85,7 @@ priv fn private_kind(s: str, kind: str) -> bool {
 }
 
 priv fn edge_char(c: u8) -> bool {
-    c == '"' || c == '\'' || c == ',' || c == ';' || c == '<' || c == '>' || c == '[' || c == ']' || c == '(' || c == ')' || c == '.' || c == '!' || c == ':'
+    c == '"' || c == '\'' || c == ',' || c == ';' || c == '<' || c == '>' || c == '[' || c == ']' || c == '(' || c == ')' || c == '.' || c == '!'
 }
 
 priv fn stripped(s: str) -> str {
@@ -100,7 +97,8 @@ priv fn stripped(s: str) -> str {
 }
 
 priv fn join_token(s: str, next: str, kind: str) -> bool {
-    if kind == "phone" || kind == "card" { return !number_run(next).is_empty() || next == "-" || next == "+" }
+    if kind == "phone" || kind == "card" { return !number_run(stripped(next)).is_empty() || next == "-" || next == "+" }
+    if s.ends_with(":") && kind != "ip" && kind != "url" && s != "bearer:" { return false }
     for sep in ["@", ".", ":", "/", "-", "_", "+"] {
         if sep == "." && s.ends_with(".") && kind == "email" && private_kind(stripped(s), kind) { return false }
         if s.ends_with(sep) || next.starts_with(sep) { return true }
@@ -120,10 +118,10 @@ priv fn match_end(words: Vec<ReadWord>, start: u64, literal: str, kind: str) -> 
         }
         s.push(part)
         if kind.is_empty() {
-            if s.contains(literal) && (i == start || (s.find(literal) ?? s.len()) < words[start].text.len()) { return i + 1 }
+            if (s.find(literal) ?? std.u64.MAX) < words[start].text.len() { return i + 1 }
             if s.len() > literal.len() + words[start].text.len() { break }
         } else {
-            if private_kind(stripped(s), kind) { end = i + 1 }
+            if private_kind(stripped(s), kind) || (kind == "ip" && ip_literal(s)) { end = i + 1 }
             else if kind == "phone" || kind == "card" { end = start }
             if s.len() > 1024 || i - start >= 24 { break }
         }

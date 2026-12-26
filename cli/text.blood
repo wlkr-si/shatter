@@ -14,13 +14,17 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         if i + 1 >= args.len() { return usage("Give a value for the text option.") }
         match args[i] {
+            "--out" => {
+                if !shatter.field(req, "out").is_null() { return usage("Give --out only once.") }
+                req = shatter.put_text(req, "out", absolute(args[i + 1]))
+            }
             "--languages" | "--language" => { req = shatter.put(req, "languages", std.json.encode(args[i + 1].split(","))) }
             "--on-text" | "--on-pattern" => {
                 if shatter.field(req, "on").is_object() { return usage("Choose one text or pattern to find.") }
                 let key = if args[i] == "--on-text" { "text" } else { "pattern" }
                 req = shatter.put(req, "on", shatter.put("{}", key, shatter.quote(args[i + 1])))
             }
-            _ => { return usage("Use --accurate, --plain, --single-line, --paragraphs, --languages, --on-text or --on-pattern.") }
+            _ => { return usage("Use --out, --accurate, --plain, --single-line, --paragraphs, --languages, --on-text or --on-pattern.") }
         }
         i += 2
     }

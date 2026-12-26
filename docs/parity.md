@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **859 option and action rows** across **4
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 328 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 329 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 90 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 376 | A useful behavior or option is missing or incomplete. |
+| Gap | 375 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 36 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -456,10 +456,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Explicit languages | Ran | `text FILE --languages en-US --accurate --plain` on the receipt. |
 | Background indexing switch | Pending | `text FILE --languages en-US`, `settings set index_text true`, `keys press text FILE`. No live shortcut registered. |
 | Silent OCR shortcut | Pending | `text FILE --languages en-US`, `settings set index_text true`, `keys press text FILE`. No live shortcut registered. |
+| Adjacent text file | Ran | `text FILE --accurate --plain --single-line --out receipt.txt` saved 184 bytes matching the returned text. After covering an email in a library item, `text ID --out visible.txt` omitted it. Supply a fresh path explicitly. |
 | Interactive correction | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
 | Click OCR regions to copy | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
 | OCR scale preference | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
-| Adjacent text file | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
 | Default OCR language | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
 | Auto-copy switch | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
 | Custom search and translation URL templates | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |

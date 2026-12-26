@@ -30,6 +30,16 @@ priv fn reading_identity(path: str) -> str needs { std.sys.Fs } {
 
 pub fn read_text(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "text.languages" { return shatter.native.call("text.read", "{\"list\":true}") }
+    if shatter.field(request, "out").is_null() { return recognize_text(request) }
+    let out = shatter.text(request, "out")
+    let problem = report_problem(out, ".txt")
+    if !problem.is_empty() { return problem }
+    let reply = recognize_text(request)
+    if !shatter.text(reply, "error").is_empty() { return reply }
+    report_result(reply, out, shatter.text(reply, "text"), shatter.flag(request, "dry"))
+}
+
+priv fn recognize_text(request: str) -> str needs { World } {
     let single = shatter.field(request, "single_line")
     let paragraphs = shatter.field(request, "paragraphs")
     if (!single.is_null() && !single.is_bool()) || (!paragraphs.is_null() && !paragraphs.is_bool()) {

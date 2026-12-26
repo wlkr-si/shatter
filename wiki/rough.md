@@ -357,3 +357,19 @@ After settling for about 31 seconds, the resident had 67,536,120 footprint bytes
 The extra occupied VM was almost entirely in Vision's owned-unmapped region. It held four regions and 224 KiB at start, 252 regions and 13.8 MiB after 62 accurate reads, and 440 regions and 24.1 MiB after 109. The arithmetic is 224 KiB per accurate read. That explains 25.0 MB of the 25.6 MB footprint increase that remained after settling. The observed rate projects to 43.75 MiB for 200 accurate reads. The steady fast reads and the renderer's unchanged seven Metal compute program variants did not show that pattern. `leaks` flagged 562,544 bytes at start, 1,027,216 at the middle and 1,126,720 at end and after settling. `heap --diffFrom` flags new addresses, including allocator reuse, so those tools cannot account for the larger VM charge by themselves.
 
 The initial pilot reused a watch filename from startup and stopped when it matched an earlier import. The driver switched to unique filenames before this complete run. Separate development jobs were shut down after each attempt. Live screen capture, installed hotkeys, the visible window and the general pasteboard still need installed-app checks.
+
+### Foreground Vision follow-up
+
+The Vision regions go away when the resident exits. A fresh signed build after #88 showed zero before its first foreground read. In the paired run on that build, 12 accurate dashboard reads 18 seconds apart left 2,464 KiB in 44 regions. In two runs with the candidate helper, the resident reported zero in that region at reads 1, 6 and 12. The default dashboard replies matched the resident build byte for byte, including the text and boxes.
+
+| Build | Start | Read 6 | Read 12 | Growth per 1,000 reads | Median of 12 reads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Resident on `0c30669` | 0 KiB | 1,120 KiB | 2,464 KiB | 224,000 KiB after the first read | 359.3 ms |
+| Worker candidate | 0 KiB | 0 KiB | 0 KiB | 0 KiB | 401.3 ms |
+| Worker confirmation | 0 KiB | 0 KiB | 0 KiB | 0 KiB | 363.4 ms |
+
+The helper and paired proof are saved with the issue's scratch files. To repeat the paired run from either signed build, use `nice -n 15 python3 "$proof/ocr-proof.py" "$proof/new-run" --rounds 12`. The confirmation measured 430.1 ms for its first read and a warm median of 362.2 ms. Its explicit English read at 125%, fast read, look and shaped copy matched the corresponding resident replies.
+
+The helper stayed out of main. The first comparison was 11.7% slower at the median, over the 10% limit. The first explicit English read at 125% returned `TextRecognition.CRImageReaderError` 1 after the worker logged `Vision retry 1` from the existing CPU fallback branch. The confirmation read succeeded and matched the resident, so the failure's cause remains unknown. Astra also found that shutdown waited without a deadline after killing the helper while still holding a Vision slot. The confirmation stopped before the idle and interruption checks. The standalone reused-handler control was stopped after its first read took more than a minute. The earlier handler-reuse measurements still apply.
+
+The retained resident charge projects to 43.75 MiB for 200 accurate reads in a day, or about 300 MiB over seven days without a restart. It accounted for 25.0 MB of the 25.6 MB additional settled footprint in the 7,551-request run. The 40 additional Mach ports at the settled sample remain unexplained.

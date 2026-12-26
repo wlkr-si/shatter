@@ -446,6 +446,26 @@ static void StopReadingWorker(ShatterReadingWorker *worker) {
   });
 }
 
+static BOOL PrivateReadingPipes(void) {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+  if (@available(macOS 27.0, *)) return YES;
+#endif
+  return NO;
+}
+
+static BOOL ReadingPipe(NSFileHandle **reader, NSFileHandle **writer) {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+  if (@available(macOS 27.0, *)) {
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC)) return NO;
+    *reader = [[NSFileHandle alloc] initWithFileDescriptor:fds[0] closeOnDealloc:YES];
+    *writer = [[NSFileHandle alloc] initWithFileDescriptor:fds[1] closeOnDealloc:YES];
+    return YES;
+  }
+#endif
+  return NO;
+}
+
 static ShatterReadingWorker *StartReadingWorker(ShatterError error) {
   char exe[PROC_PIDPATHINFO_MAXSIZE];
   if (proc_pidpath(getpid(), exe, sizeof exe) <= 0) {
@@ -460,9 +480,13 @@ static ShatterReadingWorker *StartReadingWorker(ShatterError error) {
   NSDictionary *environment = NSProcessInfo.processInfo.environment;
   task.environment = @{@"SHATTER_HOME":environment[@"SHATTER_HOME"] ?: @"", @"HOME":environment[@"HOME"] ?: @"",
                        @"PATH":@"/usr/bin:/bin", @"BLOOD_THREADS":@"1", @"BLOOD_RT_NOCACHE":@"1", @"SHATTER_FOREGROUND_READ":@"1"};
-  NSPipe *in = NSPipe.pipe, *out = NSPipe.pipe;
-  task.standardInput = in;
-  task.standardOutput = out;
+  NSFileHandle *childInput, *parentInput, *parentOutput, *childOutput;
+  if (!ReadingPipe(&childInput, &parentInput) || !ReadingPipe(&parentOutput, &childOutput)) {
+    dispatch_semaphore_signal(readerCapacity);
+    return ShatterFail(error, @"failed", @"Could not prepare the Vision worker's pipes.");
+  }
+  task.standardInput = childInput;
+  task.standardOutput = childOutput;
   task.standardError = NSFileHandle.fileHandleWithNullDevice;
   __weak ShatterReadingWorker *weakWorker = worker;
   task.terminationHandler = ^(NSTask *ended) {
@@ -475,13 +499,16 @@ static ShatterReadingWorker *StartReadingWorker(ShatterError error) {
   @synchronized (ShatterReadingWorker.class) {
     [readerTasks addObject:task];
   }
-  if (![task launchAndReturnError:nil]) {
+  BOOL launched = [task launchAndReturnError:nil];
+  [childInput closeAndReturnError:nil];
+  [childOutput closeAndReturnError:nil];
+  if (!launched) {
     ForgetReadingTask(task);
     return ShatterFail(error, @"failed", @"Could not start the Vision worker.");
   }
   worker.task = task;
-  worker.input = in.fileHandleForWriting;
-  worker.output = out.fileHandleForReading;
+  worker.input = parentInput;
+  worker.output = parentOutput;
   int fd = worker.input.fileDescriptor;
   int flags = fcntl(fd, F_GETFL);
   int output = worker.output.fileDescriptor;
@@ -691,7 +718,7 @@ static NSDictionary *Recognize(NSDictionary *input, TextPass pass, ShatterError 
   }
   uint64_t duration = bounded && input[@"wait_ms"] ? MIN([input[@"wait_ms"] unsignedLongLongValue], 40000) : 40000;
   uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + duration * NSEC_PER_MSEC;
-  if (!fast && !background && pass != MeasureInk && shatter_resident()) {
+  if (!fast && !background && pass != MeasureInk && PrivateReadingPipes() && shatter_resident()) {
     @try { return ReadInWorker(input, pass, bounded, duration, deadline, error); }
     @finally { dispatch_semaphore_signal(slots); }
   }

@@ -9,6 +9,10 @@ pub fn entry(command: str, ask: str, purpose: str, changes: bool) -> Command {
 
 pub fn commands() -> Vec<Command> {
     [
+        entry("--help", "", "Read the quick command list", false),
+        entry("--version", "", "Read the installed program version", false),
+        entry("rough [--files-only] [--seconds N] [--seed N] [--scratch DIR] [--mock-port N]", "", "Exercise a fresh development resident on generated files", true),
+        entry("bench [--live] [--window] [--library] [--load] [--idle] [--runs N] [--scratch DIR]", "bench", "Time picture work and report resident resource counters", true),
         entry("watch list", "watch.list", "Read watched folders and latest result", false),
         entry("watch add DIR WORKFLOW", "watch.add", "Import new pictures and videos after they stop changing", true),
         entry("watch remove DIR", "watch.remove", "Stop watching this folder", true),
@@ -74,13 +78,13 @@ pub fn commands() -> Vec<Command> {
         entry("since ID [--from FILE] [--skip X Y W H] [--tolerance 0-255] [--view changes|mask|overlay|reveal|side] [--divider 0-100] [--out PNG] [--max PIXELS]", "since", "Repeat a capture, applying saved edits to both pictures. Use --from for files.", true),
         entry("wait SOURCE (--until WORDS | --gone WORDS | --change | --still SECONDS) [--timeout SECONDS] [--max PIXELS] [--text-only] [--languages LIST] [--skip X Y W H]", "wait", "Use a look source. Read words only when the frame changes. Use skip with change or still. Default timeout 10 seconds, maximum 300.", false),
         entry("look window [ID|--app APP|--title TEXT] | region X Y W H [--from FILE] | screen [--display ID|--all] | FILE | ID [--find WORDS] [--max PIXELS] [--text-only] [--languages LIST]", "look", "Read estimated text, codes and private fields with a small preview, or find boxes. Positions use original pixels. MCP window IDs use a numeric window field.", false),
-        entry("capture screen [--display ID|--all] [--around WORDS] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Capture the main display, one display or the full desktop", true),
-        entry("capture window [--id ID|--app APP|--title TEXT] [--shadow] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture the first matching window even when covered. Use --app Shatter for its own window.", true),
+        entry("capture screen [--display ID|--all] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture the main display, one display or the full desktop", true),
+        entry("capture window [ID|--id ID|--app APP|--title TEXT] [--shadow] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture the first matching window even when covered. Use --app Shatter for its own window.", true),
         entry("capture region X Y W H [--from FILE] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Capture global points across displays or pixels in a file", true),
         entry("capture KIND [OPTIONS] --every SECONDS --limit COUNT [--skip-unchanged]", "capture", "Repeat in the resident and count attempts, including skipped pictures", true),
         entry("capture status", "capture.status", "Read the timed capture state, counts and latest ID", false),
         entry("capture stop", "capture.stop", "Stop timed capture after any current frame", true),
-        entry("capture last [--from FILE] [--around WORDS] [--pointer] [--delay SECONDS] [--copy] [--save] [--out FILE]", "capture", "Repeat the last area", true),
+        entry("capture last [--from FILE] [--around WORDS] [--pointer] [--delay SECONDS] [--copy|--no-copy] [--save|--no-save] [--out FILE]", "capture", "Repeat the last area", true),
         entry("displays", "displays", "List display IDs, point bounds, pixel sizes and scale", false),
         entry("windows", "windows", "List windows front to back, with offscreen windows last", false),
         entry("screen permission", "screen.permission", "Check screen recording access without a prompt", false),
@@ -101,7 +105,7 @@ pub fn commands() -> Vec<Command> {
         entry("hash status ID", "file.hash.status", "Read progress for a named hash job", false),
         entry("hash cancel ID", "file.hash.cancel", "Cancel a named hash job", true),
         entry("metadata FILE [--find TEXT]", "file.metadata", "Read dates, size, image properties and movie details. Filter by group, tag or value", false),
-        entry("metadata strip FILE --out PNG|JPEG", "file.metadata.strip", "Copy a PNG or JPEG to a new file without re-encoding its pixels. Preserve orientation and color", true),
+        entry("metadata strip FILE --out PNG|JPEG", "file.metadata.strip", "Strip metadata from a new PNG or JPEG without re-encoding. Keeps orientation and accepts only matching single-part system color profiles.", true),
         entry("network", "network", "Read received and sent byte counters for active interfaces", false),
         entry("beautify FILE --out PNG", "image.beautify", "Frame a picture with a gradient, rounded corners and a shadow", true),
         entry("clone FILE X Y W H X2 Y2 --out PNG", "image.clone", "Copy a rectangle to a second position on a new picture", true),
@@ -114,7 +118,7 @@ pub fn commands() -> Vec<Command> {
         entry("view FILE [--next|--previous] [--out PNG]", "image.view", "Browse pictures in filename order and optionally write a fitted PNG preview", true),
         entry("image formats", "image.formats", "List the picture formats this Mac can write", false),
         entry("image info PATH|ID", "image.info", "Read the oriented size, format and color profile", false),
-        entry("image convert PATH|ID --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png]", "image.convert", "Export a fresh sRGB image without source metadata", true),
+        entry("image convert PATH|ID --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--optimize-png]", "image.convert", "Write fresh pixels without source metadata. Read the actual format and size in the reply.", true),
         entry("image thumb PATH|ID --out FILE [--max PIXELS] [--quality 0-100] [--max-kb N]", "image.thumb", "Make a thumbnail without enlarging the picture", true),
         entry("clipboard read [--out FILE] [--pasteboard NAME]", "clipboard.read", "Read text or picture information or save a clipboard picture", true),
         entry("clipboard write PATH|ID|--text TEXT [--pasteboard NAME]", "clipboard.write", "Copy a picture or text", true),
@@ -124,9 +128,9 @@ pub fn commands() -> Vec<Command> {
         entry("tray state", "tray.state", "Read the menu and its shortcuts", false),
         entry("tray shot FILE", "tray.shot", "Picture the menu offscreen", true),
         entry("tray press NAME [FILE] [--front]", "tray.press", "Run a menu action", true),
-        entry("overlay film FILE|ID --out PNG|MP4 [--area X Y W H] [--moment capture|freeze|drag|release|pin|record] [--theme light|dark] [--fps 60|120] [--reduce-motion]", "overlay.film", "Draw every frame of a capture, pin or recording control offscreen", true),
+        entry("overlay film FILE|ID --out PNG|MP4 [--area X Y W H] [--moment capture|freeze|drag|release|pin|record] [--theme light|dark] [--fps 60|120] [--reduce-motion]", "overlay.film", "Draw every frame of a capture, pin or recording control offscreen. Use theme with the recording moment.", true),
         entry("toast film FILE|ID --out PNG|MP4 [--moment settle|hover|press|drag|edit|close|ignore] [--fps 60|120] [--reduce-motion]", "toast.film", "Draw the preview or its handoff to the editor offscreen", true),
-        entry("toast show FILE|ID [--failed-save] [--out PNG] [--hover] [--front]", "toast.show", "Prepare or picture a preview for a picture, video or failed save", true),
+        entry("toast show FILE|ID [--failed-save] [--out PNG] [--hover] [--front]", "toast.show", "Prepare an offscreen preview. With --out write a PNG without keeping an active preview. A failed save needs a capture ID.", true),
         entry("toast state", "toast.state", "Read the capture preview and its buttons", false),
         entry("toast shot PNG [--hover]", "toast.shot", "Picture the current capture preview", true),
         entry("toast press edit|copy|pin|play|open-capture|close [--front] [--pasteboard NAME]", "toast.press", "Press a capture preview button", true),
@@ -186,7 +190,7 @@ pub fn commands() -> Vec<Command> {
         entry("share fetch URL_FILE --uploader ID --name FILENAME [--dry-run | --yes]", "share.fetch", "Download a direct HTTPS file and send it unchanged", true),
         entry("share browse UPLOADER [SUBFOLDER]", "share.browse", "List names at an SFTP or folder destination", false),
         entry("share folder DIR --uploader ID [--dry-run | --yes]", "share.folder", "Send visible regular files unchanged, without descending into folders", true),
-        entry("share link RECEIPT show|copy [--pasteboard NAME]|qr --out PNG|open --front", "share.link", "Read, copy, encode or open an upload link", true),
+        entry("share link RECEIPT show|copy [--pasteboard NAME]|qr --out PNG|open --front", "share.link", "Read, copy, encode or open an HTTP or HTTPS receipt link. Read folder file URLs with share history.", true),
         entry("share history [--limit N]", "share.history", "Read upload receipts and links", false),
         entry("share status ID", "share.status", "Read transfer progress", false),
         entry("share cancel ID", "share.cancel", "Cancel a running transfer", true),
@@ -200,11 +204,11 @@ pub fn commands() -> Vec<Command> {
         entry("record restart [RECORDING]", "record.restart", "Send this take to Trash and start again with the same options. Poll record status for the new ID", true),
         entry("record stop [--out FILE] [--wait]", "record.stop", "Finish the recording and optionally save an extra copy", true),
         entry("record export ID --out FILE", "record.export", "Save a copy of a finished recording from history", true),
-        entry("record shot PNG", "record.shot", "Picture the recording control without capturing the screen", true),
+        entry("record shot PNG", "record.shot", "Picture a recording with controls enabled. Works with generated samples.", true),
         entry("record status", "record.status", "Read elapsed time, state, path and the last capture", false),
         entry("video edit ID show", "video.edit", "Read original dimensions, pointer and click counts, marks, timeline and revision", false),
         entry("video edit ID add [KIND --field VALUE ... | JSON] [--mark JSON] [--preset demo|pr] [--idle speed|cut] [--zooms] [--if-revision N]", "video.edit", "Add trim, cut, speed, zoom, pointer, backdrop, redact, pixelate, text, arrow, crop, audio or size in original seconds and pixels", true),
-        entry("video edit ID set MARK_ID JSON [--if-revision N]", "video.edit", "Change a video mark, including an automatic zoom", true),
+        entry("video edit ID set MARK_ID (JSON | --field VALUE ...) [--if-revision N]", "video.edit", "Change a video mark, including an automatic zoom", true),
         entry("video edit ID remove MARK_ID [--if-revision N]", "video.edit", "Remove a video mark", true),
         entry("video edit ID undo|redo|reset [--if-revision N]", "video.edit", "Undo, redo or clear a video edit", true),
         entry("video render ID|PATH --out MP4 [--preset demo|pr] [--mark JSON] [--zooms] [--idle speed|cut] [--mute] [--width PX] [--max-bytes N | --bitrate BPS] [--max-duration SEC] [--if-revision N]", "video.render", "Render a new video with the saved edit and any extra marks, without changing the edit", true),
@@ -217,10 +221,10 @@ pub fn commands() -> Vec<Command> {
         entry("video trim PATH --out MP4|GIF [--from SEC] [--to SEC] [--first N --last N] [--lossless | --crop X Y W H --width W --height H]", "video.trim", "Export MP4 or GIF. GIFs take seconds or inclusive frame indices from zero. Lossless copies compressed GIF frames starting at the beginning or a full independent frame", true),
         entry("video webp PATH --out FILE.webp [--fps N] [--width PX] [--quality 0-100] [--lossless] [--max-kb N]", "video.webp", "Make a looping WebP from a video file", true),
         entry("video apng PATH --out FILE.apng [--fps N] [--width PX] [--max-kb N]", "video.apng", "Make a looping PNG from a video file", true),
-        entry("video gif PATH --out GIF [--from SEC] [--to SEC] [--fps N] [--width PX] [--max-bytes N] [--colors 2..256] [--palette adaptive|gray] [--dither ordered|none]", "video.gif", "Make a looping GIF within a byte limit", true),
+        entry("video gif PATH --out GIF [--from SEC] [--to SEC] [--fps N] [--width PX] [--max-bytes N] [--colors 2..256] [--palette adaptive|gray] [--dither ordered|none]", "video.gif", "Make a looping GIF within a byte limit. A library video path uses the saved edit and playback times.", true),
         entry("pin open PATH|ID [--anchor CORNER|center --inset N --border 0..10 --border-color HEX --background HEX|clear --x X --y Y --zoom N --opacity N --click-through --hidden --no-shadow --no-smooth --no-center --collapsed-size 24..512 --zoom-step N --opacity-step N]", "pin.open", "Float a picture on every space without taking focus", true),
         entry("pin list", "pin.list", "Read each pin and its position", false),
-        entry("pin set ID [--anchor CORNER|center --inset N --border 0..10 --border-color HEX --background HEX|clear --x X --y Y --zoom N --opacity N --click-through|--no-click-through --hidden|--show --shadow|--no-shadow --smooth|--no-smooth --center|--no-center --collapsed-size 24..512 --zoom-step N --opacity-step N]", "pin.set", "Choose x and y or anchor at top-left, top-right, bottom-left, bottom-right or center. Corner inset defaults to 16 points", true),
+        entry("pin set ID [--anchor CORNER|center --inset N --border 0..10 --border-color HEX --background HEX|clear --x X --y Y --zoom N --opacity N --click-through|--no-click-through --hidden|--show --shadow|--no-shadow --smooth|--no-smooth --center|--no-center --collapsed-size 24..512 --zoom-step N --opacity-step N]", "pin.set", "Choose either a position or an anchor. Corners are top-left, top-right, bottom-left and bottom-right, with a default inset of 16 points.", true),
         entry("pin copy ID [--pasteboard NAME]", "pin.copy", "Copy the full picture including any saved edits, independent of pin zoom and opacity", true),
         entry("pin shot ID|--file PATH --out PNG [--hover]", "pin.shot", "Draw the pin to a new PNG without capturing the screen", true),
         entry("pin wheel ID STEPS [--option]", "pin.set", "Zoom or Option-scroll to fade. Set --zoom-step and --opacity-step in percent from 1 to 100 with pin open or set", true),
@@ -267,12 +271,6 @@ priv fn matches_command(item: Command, topic: str) -> bool {
 
 pub fn describe_topic(topic: str) -> str {
     let items = commands().filter { item => matches_command(item, topic) }
-    if topic == "rough" {
-        items.push(entry("rough [--files-only] [--seconds N] [--seed N] [--scratch DIR] [--mock-port N]", "", "Exercise a fresh development resident on generated files.", true))
-    }
-    if topic == "bench" {
-        items.push(entry("bench [--live] [--window] [--library] [--load] [--idle] [--runs N] [--scratch DIR]", "bench", "Time a temporary library. The request reads resident resource counters.", true))
-    }
     if items.is_empty() { return refuse("not-found", "No command or request matches. Run shatter --help or shatter describe.") }
     let codes: Map<str, u8> = Map.new()
     for code in ["failed", "usage", "not-found", "permission", "busy", "conflict", "refused", "not-running", "timeout"] {

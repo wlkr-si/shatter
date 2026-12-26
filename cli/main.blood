@@ -120,7 +120,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "video" => video_command(args, dry),
         "--help" | "help" if args.len() == 1 => "{\"help\":${shatter.quote(QUICK_HELP)}}",
         "--help" | "help" | "describe" => shatter.describe_topic(std.text.join(args.slice(1, args.len()), " ")),
-        "--version" => "{\"version\":\"${shatter.VERSION}\"}",
+        "--version" if args.len() == 1 => "{\"version\":\"${shatter.VERSION}\"}",
         _ => usage("Run shatter --help for commands."),
     }
 }

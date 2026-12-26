@@ -312,3 +312,49 @@ I tried skipping the first 60 ms pause before the window idle check. On a busy M
 Before the framework change, a local Unix socket returned a single JSON object padded to exactly 100 KiB and then 3 MiB including the final newline. Waiting for readability when the socket would block and draining available bytes immediately took the median from 42.17 to 10.65 ms at 100 KiB (32 pairs) and 1,036.16 to 25.92 ms at 3 MiB (eight pairs). Every byte matched. A split reply succeeded. A missing newline, an oversized line and a silent socket returned `failed`, `usage` and `timeout` respectively.
 
 Near log rotation, `status` used to split every line into a new string. It now walks backward to find the last five errors and reads settings once. On `8d0f058` with and without the change, 32 alternating pairs on a 966,000-byte log of 23,000 successful calls took 12.70 and 9.62 ms. Adding seven errors at the end gave 8.67 and 5.50 ms. Putting them first gave 10.99 and 6.85 ms. Twelve logs including CRLF, missing final newlines and invalid UTF-8 gave the same `logs` at limits 1, 10 and 1,000 and the same status errors.
+
+## Third wave picture and clip costs
+
+For [#64](https://github.com/wlkr-si/shatter/issues/64) I compared `b9236c2` with the optimised versions of each changed path through `b89945c` on December 26. The biggest waits were asking for one GIF frame at a time, loading the same artwork for each layer and decoding a picture separately for words and barcodes.
+
+Each cell gives **median wall milliseconds / highest resident MiB** over three calls, before → after. The M1 Max (64 GB, macOS 27.3) was shared. I alternated builds for the still operations except Look and repeated the unchanged video render in pairs. Some runs were much slower under load. The preview, WebP and Compare changes earn their place on peak memory. I would not infer a speed change for those or for unmodified operations from these timings.
+
+| File operation | 1200 × 800 | 5120 × 2880 | 10000 × 10000 |
+| --- | ---: | ---: | ---: |
+| Edit preview | 30.5 / 27.9 → 49.2 / 24.1 | 237.3 / 291.4 → 280.6 / 234.9 | 1618.1 / 1537.7 → 1403.7 / 1156.0 |
+| PNG | 28.9 / 14.0 → 30.1 / 13.9 | 255.8 / 67.2 → 243.8 / 67.2 | 1383.9 / 395.6 → 1369.5 / 395.4 |
+| JPEG | 27.5 / 20.2 → 27.0 / 20.1 | 218.0 / 179.1 → 198.8 / 179.0 | 1109.2 / 1160.4 → 1134.8 / 1160.3 |
+| WebP | 127.7 / 36.9 → 134.0 / 32.1 | 1517.8 / 418.7 → 1465.4 / 362.6 | 9896.4 / 2762.1 → 11333.0 / 2380.7 |
+| Read words | 100.2 / 41.7 → 103.2 / 41.5 | 253.8 / 197.4 → 249.4 / 196.8 | 1434.0 / 1155.7 → 1676.9 / 1154.5 |
+| Look | 404.8 / 109.3 → 390.3 / 126.8 | 592.9 / 237.1 → 442.6 / 248.8 | 3201.8 / 2464.6 → 2151.5 / 1714.5 |
+| Compare counts | 38.2 / 31.2 → 43.3 / 27.4 | 332.9 / 346.9 → 326.4 / 290.5 | refused 17.2 / 8.6 → 17.9 / 8.5 |
+| Effects | 104.3 / 82.1 → 102.5 / 66.9 | 922.7 / 821.7 → 497.4 / 595.0 | refused 760.5 / 392.4 → 13.4 / 9.9 |
+| Stitch | 46.1 / 27.2 → 42.0 / 27.2 | 454.3 / 290.6 → 456.2 / 290.5 | usage 14.7 / 6.1 → 16.1 / 6.0 |
+
+The last three entries in the right column time the existing size checks. Compare and effects accept up to 64 megapixels. Stitch accepts frames up to 8192 rows. No large result was drawn in those cases.
+
+| Clip operation | 10 seconds, 40 frames | 5 minutes, 1200 frames |
+| --- | ---: | ---: |
+| GIF | 491.3 / 37.9 → 295.3 / 31.0 | 11165.7 / 328.9 → 5327.2 / 43.5 |
+| H.264 render | 505.4 / 40.5 → 437.4 / 40.6 | 1656.3 / 41.6 → 1560.4 / 41.6 |
+
+### Repeating the file run
+
+Build the native probe with `tools/slot make -s -f native/Makefile -j3 mode=release build/native/release/probe` and run `build/native/release/probe OP JSON` once per measurement with absolute paths and a fresh output. I used a monotonic timer from spawn to exit and Darwin `wait4` peak RSS. Separately I ran `sample PID 1 1` during the same operations. For short requests I let the sampler attach before calling the same native operations in a loop, outside the timed run.
+
+- Use `examples/code.png` and `examples/settings.png`, also stretched to the two larger sizes with nearest-neighbour scaling. For `render`, write BGRA with a 150 × 35 redaction at (20,25) and an eight-pixel arrow from (220,140) to (65,75). Use default `image.convert` options for each extension, fast `text.read`, `image.compare` without output, and `stitch` with offsets zero and half the frame height.
+- For `effects.apply` use the second picture as background, top-left watermark, five scattered images, random watermark and centred watermark, then apply contrast 1.1 and write PNG. Two colour matches and a watermark using one 5K reference also fell from 646.5 / 594.8 to 440.8 / 481.9.
+- Run `tools/dev look FILE --json` on a warmed private resident, smallest picture first. Blood 0.0.21 used `--opt 3` and native code used `-O3` in both signed bundles. I measured command wall time and polled resident RSS with `proc_pidinfo` every 5 ms. These peaks include caches. Five more 100-megapixel calls reached 2516 MiB, with the last three within 10 MiB of each other.
+- Generate silent H.264 clips with FFmpeg `testsrc2=size=320x180:rate=4`, `-c:v libx264 -g 8 -preset ultrafast` and the two durations. Run `video.gif` at width 320 and 4 fps. Use `film.render` over the whole clip at rate 1 with a 45 × 25 redaction at (15,20). I used the same renderer for both measurements to exclude concurrent changes to video export.
+
+### What changed and what stayed
+
+- In the five-minute GIF, 212 of 277 main-thread samples were waiting for a frame. Requesting up to 16 exact times together and draining temporaries after each frame cut that wait. Each batch holds up to 4,194,304 pixels or one larger frame. Higher output rates and missing frames use individual requests. Both GIFs matched byte for byte, as did trims, palette changes and byte limits on 4 and 23.976 fps sources. An asynchronous Core Image render trial took 381 and 1778 ms against 316 and 1052 ms. A paired repeat gave mixed results, so I dropped it. FFmpeg reported matching SHA-256 hashes for each pair of decoded video streams.
+- A single branch of the 5K effect chain spent 287 of 519 main-thread samples reading layer pictures. One run now shares decoded data by path, checking each new picture against the remaining 134,217,728 pixels before decoding it. The existing size and completeness checks still run. Sharing one Core Image node changed 12 pixels and forcing eager decode changed two on a rotated JPEG. Separate image handles on the same data preserved the output. Ten distinct 5K references returned `refused` without writing. Repeating one reference or disabling the extra layers succeeded.
+- The large preview spent 423 samples decoding a full-size thumbnail. Upright images now use the original dimensions directly and the editor keeps the bitmap backing its first snapshot. WebP fills the encoder's own ARGB buffer. Each saves one large allocation. Skipping colour normalization changed transparent WebP output and was dropped. PNG samples were in ImageIO encoding and JPEG samples in colour conversion. File writes did not stand out.
+- Compare releases the first source before drawing the second. Count-only calls avoid painting and can skip identical unmasked rows of equal-sized pictures. Identical 5K files took 316.2 → 282.0 ms. Counts, area hits, changed bounds and output bytes matched in 80 cases including overlaps, exclusions, tolerance, unequal dimensions and four views.
+- Full Look and background indexing share the original picture for words and barcodes. Find and text-only requests skip barcodes. OCR replies and Look results matched apart from temporary filenames. The preview buffers, PNG, JPEG, WebP, effect and stitched outputs matched byte for byte. Additional fixtures covered transparency, greyscale, indexed colour, Display P3 and rotated JPEG.
+
+I tried disabling the ImageIO cache and giving Vision a CGImage directly. Four consecutive 100-megapixel fast reads in one process ended at 1830 MiB with the original code, 1830 MiB without caching and 1827 MiB with a CGImage. I dropped both experiments. A separate cold accurate read timed out in Vision while its model was compiling. The warmed resident completed the measured series.
+
+These measurements used files only. Live capture, editor responsiveness while dragging and export from an installed recording still need a check in the installed app.

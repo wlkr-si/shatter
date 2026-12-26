@@ -593,18 +593,18 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Display recording | Ran | `record start --display ID --duration 1 --fps 8 --no-controls --no-pointer --wait` completed an eight-frame recording. |
 | Window recording | Ran | `record start --window ID --fps 12` on a changing fixture and `tray press record-stop` produced a 672 × 432 H.264 file. Independent readback counted seven frames in this short take. |
 | Region recording | Ran | `record start --area X Y W H --duration 1.5 --system-audio --fps 10 --wait` gave a 656 × 416 H.264 track with 15 frames. Area pixel content was not independently established. |
-| Capture to GIF | Ran | `record start --area X Y W H --duration 1.5 --gif --fps 12 --gif-fps 8 --wait` produced a 656 × 416 GIF. `video info PATH` reported 12 frames over 1.5 seconds. |
+| Capture to GIF | Ran | `record start --area X Y W H --duration 1.5 --gif --fps 12 --gif-fps 8 --wait` produced a 656 × 416 GIF. `video info PATH` reported 12 frames over 1.5 seconds. `record start --sample --gif --width 48 --area 0 0 96 64 --duration 1 --fps 5 --gif-fps 5 --max-bytes 2871 --wait` produced exactly 2,871 bytes. A one-byte limit kept the MP4 in history. |
 | Pause | Ran | `record pause` paused the live window at nine frames and 0.69 seconds. `record status` returned the same frame count and time 0.3 seconds later. |
 | Resume | Ran | `record resume` resumed the same window recording. It finished with 17 frames and 1.41 seconds of recorded time. |
-| Stop | Ran | `record stop --wait` finished the paused and resumed take. `tray press record-stop` finished a separate seven-frame live take and cleared the controls. |
+| Stop | Ran | `record stop --wait` finished the paused and resumed take. `tray press record-stop` finished a separate seven-frame live take and cleared the controls. After `record stop` on a generated GIF, `record shot saving.png` showed Saving with no actions until the GIF was ready. |
 | Cursor visibility | Pending | The installed app recorded with and without `--no-pointer`. Comparing cursor pixels requires a known pointer position on the fixture. |
 | Click effects | Ran | `record start --sample --clicks --duration 3 --fps 12 --no-controls --wait` stored 36 frames. `video edit ID show` counted one generated click. A physical click during a live recording remains unchecked. |
-| Capture duration | Ran | The generated countdown case ran. A 1.5-second live region recording also completed automatically with 15 frames at 10 fps. |
+| Capture duration | Ran | The generated countdown case ran. A 1.5-second live region recording also completed automatically with 15 frames at 10 fps. `record start --sample --gif --duration 3600 --dry-run` reported 5 fps. 3600.01 seconds returned `usage`. The generated writer in [#81](https://github.com/wlkr-si/shatter/issues/81) finished a 3,600-second GIF and a sparse 86,400-second MP4. |
 | Recording controls | Ran | `tray state` exposed Stop Recording during a live window take, `record shot FILE` rendered the controls, and `tray press record-stop` cleared them. The generated countdown also canceled before capture. |
 | Capture rate | Ran | The installed app's window recording reported 12 fps and its audio-region recording measured 10 fps. The GIF re-encoded at eight fps. |
 | System audio | Ran | The live region MP4 contained one AAC system-audio track, no microphone track and 15 H.264 frames. Decoded audio peaked at −91 dB in the quiet run. |
 | Microphone input | Access | `record inputs` reported one device with access off. `record start --microphone-id ID` needs existing consent. A disconnected ID returned `not-found` in a dry run. |
-| Recorder state | Ran | `record status` was idle. |
+| Recorder state | Ran | `record status` was idle. After a failed GIF or M4A save, `tray press quit` and a development restart left `record status` idle with `last_failure` and the retained path. It listed four interrupted test files under `unfinished_files`. A subsequent successful save cleared the error. |
 | Generated AVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
 | Generated HEVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
 | Frame rate | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |

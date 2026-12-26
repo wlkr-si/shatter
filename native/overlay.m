@@ -54,13 +54,13 @@ static SHFrozen *frozen;
   NSInteger end = vertical ? _pixels.pixelsHigh : _pixels.pixelsWide;
   for (NSInteger i = start; i >= 0 && i < end && labs(i - start) < reach; i += step) {
     int votes = 0;
-    for (int d = -12; d <= 12; d += 4) {
+    for (int d = -24; d <= 24; d += 4) {
       NSInteger j = cross + d * _scale;
       const uint8_t *a = vertical ? [self sampleX:j y:i] : [self sampleX:i y:j];
       const uint8_t *b = vertical ? [self sampleX:j y:i + step] : [self sampleX:i + step y:j];
       if (abs(a[0]-b[0]) + abs(a[1]-b[1]) + abs(a[2]-b[2]) >= 18) votes++;
     }
-    if (votes >= 4) return step < 0 ? i : i + 1;
+    if (votes >= 8) return step < 0 ? i : i + 1;
     if (i + step < 0 || i + step >= end) return step < 0 ? 0 : end;
   }
   return -1;
@@ -78,7 +78,8 @@ static SHFrozen *frozen;
 
 - (NSRect)targetAt:(NSPoint)p control:(BOOL)control {
   for (NSDictionary *item in _targets) {
-    if ([item[@"kind"] isEqual:@"control"] != control) continue;
+    if (![item isKindOfClass:NSDictionary.class] || [item[@"kind"] isEqual:@"control"] != control) continue;
+    if (item[@"onscreen"] && ![item[@"onscreen"] boolValue]) continue;
     NSRect r = NSIntersectionRect(_bounds, NSIntegralRect(Box(item[@"bounds"] ?: item)));
     if (NSPointInRect(p, r)) return r;
   }
@@ -189,8 +190,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
     CGImageRelease(detail);
   }
   [[NSColor colorWithWhite:0 alpha:0.14] setFill];
-  for (int i=1; i<13; i++) NSRectFill(NSMakeRect(lx+4+10*i,ly+4,1,110));
-  for (int i=1; i<11; i++) NSRectFill(NSMakeRect(lx+4,ly+4+10*i,130,1));
+  for (int i=1; i<13; i++) NSRectFillUsingOperation(NSMakeRect(lx+4+10*i,ly+4,1,110),NSCompositingOperationSourceOver);
+  for (int i=1; i<11; i++) NSRectFillUsingOperation(NSMakeRect(lx+4,ly+4+10*i,130,1),NSCompositingOperationSourceOver);
   [NSColor.blackColor setFill];
   NSFrameRectWithWidth(NSMakeRect(lx+62,ly+52,14,14),2);
   [accent setFill];
@@ -356,6 +357,8 @@ static NSDictionary *Start(NSDictionary *input, NSError **error) {
   f.image = CFBridgingRelease(raw);
   NSPoint p = NSMakePoint([input[@"x"] ?: @(floor(NSMidX(f.bounds))) doubleValue],
                           [input[@"y"] ?: @(floor(NSMidY(f.bounds))) doubleValue]);
+  p.x = floor(Fit(p.x,1,NSMinX(f.bounds),NSMaxX(f.bounds)));
+  p.y = floor(Fit(p.y,1,NSMinY(f.bounds),NSMaxY(f.bounds)));
   NSRect last = NSIntersectionRect(f.bounds, Box(input[@"last"]));
   f.selection = @{@"bounds":Coordinates(f.bounds),@"rect":Coordinates([f targetAt:p control:NO]),
                   @"x":@(p.x),@"y":@(p.y),@"last":Coordinates(last)};

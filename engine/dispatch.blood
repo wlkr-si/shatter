@@ -14,6 +14,7 @@ pub fn answer(request: str) -> str needs { World } {
         "text.read" | "text.languages" => read_text(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),
+        _ if name.starts_with("overlay.") => overlay(name, request),
         "describe" => shatter.describe(),
         "import" => ingest(shatter.text(request, "path"), request),
         "history" | "history.list" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),
@@ -32,6 +33,7 @@ pub fn answer(request: str) -> str needs { World } {
 
 pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
+        "overlay.input" => { let _ = overlay("overlay.act", json) }
         _ => {}
     }
 }

@@ -1,0 +1,66 @@
+namespace shatter.cli
+
+priv fn point_pick(action: str, values: Vec<str>, index: u64, flags: str) -> str needs { World } {
+    let px = try { std.num.parse_i64(values[index])? } catch { std.Malformed { .. } | std.Overflow { .. } => return usage("Give x in points.") }
+    let py = try { std.num.parse_i64(values[index+1])? } catch { std.Malformed { .. } | std.Overflow { .. } => return usage("Give y in points.") }
+    let point = "{\"ask\":\"overlay.act\",\"action\":\"$action\",\"x\":$px,\"y\":$py,$flags}"
+    ask(point)
+}
+
+pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let verb = args.get(1) ?? "state"
+    let start: u64 = if verb == "act" { 3 } else { 2 }
+    let action = if verb == "act" { args.get(2) ?? "" } else { verb }
+    let values: Vec<str> = []
+    let flags = "\"dry\":$dry"
+    let windows = "[]"
+    let i = start
+    while i < args.len() {
+        match args[i] {
+            "--shift" => flags.push(",\"shift\":true"),
+            "--control" => flags.push(",\"control\":true"),
+            "--option" => flags.push(",\"option\":true"),
+            "--front" if action == "open" => flags.push(",\"front\":true"),
+            "--windows" if action == "open" => {
+                i += 1
+                let list = std.json.decode<std.json.Value>(args.get(i) ?? "") ?? .Null
+                if !(list is .List { .. }) { return usage("Give --windows an array of rectangles.") }
+                windows = std.json.encode(list)
+            }
+            "--path" | "--file" if action == "open" => {
+                i += 1
+                if i >= args.len() { return usage("Give the image path.") }
+                values.push(args[i].clone())
+            }
+            "--out" if action == "shot" => {
+                i += 1
+                if i >= args.len() { return usage("Give the output path.") }
+                values.push(args[i].clone())
+            }
+            _ => {
+                if args[i].starts_with("--") { return usage("Unknown overlay flag ${args[i]}.") }
+                values.push(args[i].clone())
+            }
+        }
+        i += 1
+    }
+    match action {
+        "open" if values.len() <= 1 => {
+            let file = absolute(values.get(0) ?? "")
+            ask("{\"ask\":\"overlay.open\",\"path\":${shatter.quote(file)},\"windows\":$windows,$flags}")
+        }
+        "shot" if values.len() == 1 => ask("{\"ask\":\"overlay.shot\",\"out\":${shatter.quote(absolute(values[0]))},$flags}"),
+        "state" | "close" if values.is_empty() => ask("{\"ask\":\"overlay.$action\",$flags}"),
+        "move" | "up" | "down" if values.len() == 2 => point_pick(action, values, 0, flags),
+        "key" | "press" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":${shatter.quote(values[0])},$flags}"),
+        "drag" if values.len() == 4 => {
+            for value in values {
+                let _ = try { std.num.parse_i64(value)? } catch { std.Malformed { .. } | std.Overflow { .. } => return usage("Give four integer coordinates.") }
+            }
+            let down = point_pick("down", values, 0, flags)
+            if !shatter.text(down, "error").is_empty() { return down }
+            point_pick("up", values, 2, flags)
+        }
+        _ => usage("Use overlay open [FILE], move|down|up X Y, drag X Y X2 Y2, key KEY, shot FILE, state or close."),
+    }
+}

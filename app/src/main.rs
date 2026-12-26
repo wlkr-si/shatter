@@ -95,9 +95,13 @@ impl Window {
     }
 
     fn run<T: Send + 'static>(&mut self, work: impl FnOnce() -> Reply<T> + Send + 'static, then: impl FnOnce(&mut Self, T) + Send + 'static) {
-        self.pending += 1;
         self.notice.clear();
         self.error = false;
+        self.run_quietly(work, then)
+    }
+
+    fn run_quietly<T: Send + 'static>(&mut self, work: impl FnOnce() -> Reply<T> + Send + 'static, then: impl FnOnce(&mut Self, T) + Send + 'static) {
+        self.pending += 1;
         let done = move |s: &mut Self, result: Reply<T>| {
             s.pending -= 1;
             match result {

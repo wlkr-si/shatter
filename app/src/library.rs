@@ -420,7 +420,7 @@ pub fn watch(handle: AppHandle<Window>) {
 
 impl Window {
     pub fn library(&mut self) {
-        self.run(
+        self.run_quietly(
             || {
                 let denied = ask(json!({"ask":"screen.permission"}))?["granted"] == false;
                 let hotkey = ask(json!({"ask":"settings.get","key":"hotkey_region"}))?;
@@ -435,7 +435,7 @@ impl Window {
         self.shared()
     }
     fn shared(&mut self) {
-        self.run(
+        self.run_quietly(
             || ask(json!({"ask":"window.shared"})),
             |s, result| s.library.shared = rows(&result, "ids").iter().filter_map(Value::as_str).map(str::to_owned).collect(),
         )
@@ -446,7 +446,7 @@ impl Window {
         let generation = current.fetch_add(1, Ordering::Relaxed) + 1;
         let listing = query.trim().is_empty();
         let mut request = json!({"ask":if listing {"history.list"} else {"history.search"},"query":query.trim(),"limit":1000});
-        self.run(
+        self.run_quietly(
             move || {
                 let mut entries = Vec::new();
                 loop {

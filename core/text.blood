@@ -110,6 +110,7 @@ priv fn match_end(words: Vec<ReadWord>, start: u64, literal: str, kind: str) -> 
     if start > 0 && (kind == "phone" || kind == "card") && !number_run(words[start - 1].text).is_empty() { return start }
     let s = ""
     let end = start
+    let first = std.text.lower(words[start].text).len()
     for i in start..words.len() {
         let part = std.text.lower(words[i].text)
         if i > start {
@@ -118,8 +119,8 @@ priv fn match_end(words: Vec<ReadWord>, start: u64, literal: str, kind: str) -> 
         }
         s.push(part)
         if kind.is_empty() {
-            if (s.find(literal) ?? std.u64.MAX) < words[start].text.len() { return i + 1 }
-            if s.len() > literal.len() + words[start].text.len() { break }
+            if (s.find(literal) ?? std.u64.MAX) < first { return i + 1 }
+            if s.len() > literal.len() + first { break }
         } else {
             if private_kind(stripped(s), kind) || (kind == "ip" && ip_literal(s)) { end = i + 1 }
             else if kind == "phone" || kind == "card" { end = start }
@@ -150,7 +151,24 @@ pub fn text_pattern(kind: str) -> bool {
     }
 }
 
+priv fn flows_into(line: ReadLine, next: ReadLine) -> bool {
+    let gap = next.y - line.y - line.h
+    let height = std.num.max(line.h, next.h)
+    let aligned = (next.x - line.x).abs() <= height || ((next.x + next.w) - (line.x + line.w)).abs() <= height
+    gap >= -(height / 4) && gap <= height && next.y > line.y &&
+        std.num.min(line.h, next.h) * 2 >= height && aligned &&
+        next.x < line.x + line.w && line.x < next.x + next.w
+}
+
 pub fn text_boxes(reading: str, on: str) -> str {
+    match_text_boxes(reading, on, 0, false)
+}
+
+pub fn look_boxes(reading: str, on: str) -> str {
+    match_text_boxes(reading, on, 64, true)
+}
+
+priv fn match_text_boxes(reading: str, on: str, limit: u64, wrap: bool) -> str {
     let literal = std.text.lower(text(on, "text").trim())
     let kind = text(on, "pattern")
     if literal.is_empty() == kind.is_empty() { return refuse("usage", "Choose one of text or pattern.") }
@@ -166,12 +184,16 @@ pub fn text_boxes(reading: str, on: str) -> str {
         if i + 1 < page.lines.len() {
             let next = page.lines[i + 1]
             let gap = next.x - (line.x + line.w)
-            if gap >= 0 && gap <= line.h * 2 && midline(next) - midline(line) <= line.h / 2 && midline(line) - midline(next) <= line.h / 2 { continue }
+            if gap >= 0 && gap <= line.h * 2 && (midline(next) - midline(line)).abs() <= line.h / 2 { continue }
+            if wrap && kind.is_empty() && flows_into(line, next) { continue }
         }
         let start: u64 = 0
         while start < run.len() {
             let end = match_end(run, start, literal, kind)
             if end > start {
+                if limit > 0 && boxes.len() == limit {
+                    return "{\"boxes\":${std.json.encode(boxes)},\"truncated\":true}"
+                }
                 boxes.push(cover_words(run, start, end))
                 start = end
             } else { start += 1 }

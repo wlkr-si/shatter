@@ -4,7 +4,7 @@ priv const MCP_TOOLS: str = """
 {"tools":[
 {"name":"shatter_status","description":"Read resident state, permissions, active work, settings and recent errors.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
 {"name":"shatter_describe","description":"Describe commands and request names. Pass topic to look up a command or ask.","inputSchema":{"type":"object","properties":{"topic":{"type":"string"}},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
-{"name":"shatter_ask","description":"Send one public Shatter request. Use look with path, id or kind (window, region, screen) for a small picture or add find for boxes only. Use absolute paths. Set dry to true to preview changes. Ask before screen or audio capture, clipboard changes and sharing.","inputSchema":{"type":"object","properties":{"ask":{"type":"string"},"dry":{"type":"boolean"}},"required":["ask"],"additionalProperties":true}}
+{"name":"shatter_ask","description":"Send one public Shatter request. Use look with path, a capture id, or kind and a numeric window. Add find for boxes or use text_only with look or wait to skip the picture. Use absolute paths. Set dry to true to preview changes. Ask before screen or audio capture, clipboard changes and sharing.","inputSchema":{"type":"object","properties":{"ask":{"type":"string"},"dry":{"type":"boolean"}},"required":["ask"],"additionalProperties":true}}
 ]}
 """
 

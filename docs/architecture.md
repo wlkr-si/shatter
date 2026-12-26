@@ -19,7 +19,7 @@ hotkeys, menu bar, overlay, pins ────────┘                    
 
 `Shatter.app/Contents/MacOS/Shatter` is the Blood program. `shatter` on the path is a link to it. Run as `Shatter serve` by launchd (label `si.wlkr.shatter`) or opened from Finder, it is the resident: Blood forks the server onto its own thread and gives the main thread to `shatter_app_run`, which runs AppKit as an accessory app. Run as `shatter COMMAND`, it sends a request to the resident. Commands that need the screen start the resident if it is not running, because macOS gives the permission to Shatter and not to the terminal. Commands that only read files or render may answer in process.
 
-Long requests must not hold up short ones. The server reads each request on its own task; screen, render and record work runs beside it, and engine state is behind one lock held only for state.
+Long requests must not hold up short ones. The server reads each request on its own task. Screen, render and record work runs beside it, and engine state is behind one lock held only for state. A wait releases its request slot when the socket closes after an in-flight frame or read finishes. Vision readers retry within the wait deadline when both reading slots are busy.
 
 While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
 

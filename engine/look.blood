@@ -8,9 +8,9 @@ priv fn look_source(request: str) -> str needs { World } {
         for i in 0..keys.len() {
             let key = keys[i]
             match key {
-                "ask" | "max" | "dry" => {}
+                "ask" | "max" | "dry" | "languages" | "text_only" => {}
                 "find" if !waiting => {}
-                "change" | "until" | "gone" | "timeout" | "still" if waiting => {}
+                "change" | "until" | "gone" | "timeout" | "still" | "skip" if waiting => {}
                 "path" if kind.is_empty() => source.push(key, values[i]),
                 "id" => source.push(key, values[i]),
                 "kind" | "app" | "title" | "window" | "shadow" | "pointer" | "display" | "all" | "rect" | "x" | "y" | "w" | "h" | "from" if !kind.is_empty() => source.push(key, values[i]),
@@ -67,25 +67,61 @@ priv fn look_preview(path: str, size: u64, reply: str) -> str needs { World } {
     shatter.put(reply, "preview", shatter.quote(out))
 }
 
-priv fn look_read(path: str) -> str needs { World } {
-    let raw = shatter.native.call("text.read", "{\"path\":${shatter.quote(path)},\"accurate\":true}")
+priv fn look_read(path: str, request: str) -> str needs { World } {
+    let query = "{\"path\":${shatter.quote(path)},\"accurate\":true}"
+    let languages = shatter.field(request, "languages")
+    if !languages.is_null() { query = shatter.put(query, "languages", languages.encode()) }
+    let raw = shatter.native.call("text.read", query)
     if !shatter.reply_text(raw, "error").is_empty() { return raw }
     shatter.reading_order(raw)
 }
 
-priv fn look_answer(path: str, frame: str, reading: str, size: u64) -> str needs { World } {
+priv fn look_options_issue(request: str) -> str {
+    let languages = shatter.field(request, "languages")
+    if !languages.is_null() {
+        let values = std.json.decode<Vec<str>>(languages.encode()) ?? []
+        if values.is_empty() || values.len() > 8 || values.any({ value => value.is_empty() || value.len() > 32 }) {
+            return "Choose up to eight languages from text languages."
+        }
+    }
+    let text_only = shatter.field(request, "text_only")
+    if !text_only.is_null() && !text_only.is_bool() { return "Set text_only to true or false." }
+    ""
+}
+
+priv fn look_answer(path: str, frame: str, reading: str, size: u64, text_only: bool) -> str needs { World } {
     let .Ok(page) = try std.json.decode<shatter.Reading>(reading) else { return shatter.refuse("failed", "Could not read the picture.") }
-    let codes = shatter.native.call("codes.read", "{\"path\":${shatter.quote(path)}}")
-    if !shatter.text(codes, "error").is_empty() { return codes }
     let app = shatter.quote(shatter.text(frame, "app"))
     let title = shatter.quote(shatter.text(frame, "title"))
     let rows = shatter.look_rows(page)
+    let answer = "{\"app\":$app,\"title\":$title,\"w\":${page.w},\"h\":${page.h},\"rows\":${shatter.field(rows, "rows").encode()},\"ocr\":\"estimate\"}"
+    if shatter.flag(rows, "truncated") { answer = shatter.put(answer, "truncated", "true") }
+    if text_only { return answer }
+    let codes = shatter.native.call("codes.read", "{\"path\":${shatter.quote(path)}}")
+    if !shatter.text(codes, "error").is_empty() { return codes }
+    let values: Vec<str> = []
+    let bytes: u64 = 0
+    if shatter.field(codes, "codes") is .List { items } {
+        for i in 0..items.len() {
+            let encoded = items[i].encode()
+            if values.len() == 16 || bytes + encoded.len() > 2048 {
+                answer = shatter.put(answer, "truncated", "true")
+                break
+            }
+            bytes += encoded.len()
+            values.push(encoded)
+        }
+    }
     let sensitive = shatter.look_private(reading)
-    let reply = "{\"app\":$app,\"title\":$title,\"w\":${page.w},\"h\":${page.h},\"rows\":$rows,\"codes\":${shatter.field(codes, "codes").encode()},\"private\":$sensitive}"
-    look_preview(path, size, reply)
+    if shatter.flag(sensitive, "truncated") { answer = shatter.put(answer, "truncated", "true") }
+    answer = shatter.put(answer, "codes", "[${std.text.join(values, ",")}]")
+    answer = shatter.put(answer, "private", shatter.field(sensitive, "private").encode())
+    look_preview(path, size, answer)
 }
 
 pub fn look(request: str) -> str needs { World } {
+    let issue = look_options_issue(request)
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let size = preview_size(request)
     if size == 0 || size > 2048 { return shatter.refuse("usage", "Give a maximum side from 1 to 2048 pixels.") }
     let find = shatter.text(request, "find").trim()
@@ -98,10 +134,10 @@ pub fn look(request: str) -> str needs { World } {
     let frame = look_frame(input, temp)
     if !shatter.text(frame, "error").is_empty() { return frame }
     let path = shatter.field(input, "path").as_str() ?? temp
-    let reading = look_read(path)
+    let reading = look_read(path, request)
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
-    let result = if !find.is_empty() { shatter.text_boxes(reading, "{\"text\":${shatter.quote(find)}}") }
-        else { look_answer(path, frame, reading, size) }
+    let result = if !find.is_empty() { shatter.put(shatter.look_boxes(reading, "{\"text\":${shatter.quote(find)}}"), "ocr", "\"estimate\"") }
+        else { look_answer(path, frame, reading, size, shatter.flag(request, "text_only")) }
     if shatter.flag(input, "edited") { return shatter.put(result, "edited", "true") }
     result
 }
@@ -114,6 +150,10 @@ priv fn compare_issue(request: str) -> str {
     }
     let size = preview_size(request)
     if size == 0 || size > 2048 { return "Give a maximum side from 1 to 2048 pixels." }
+    skip_issue(request)
+}
+
+priv fn skip_issue(request: str) -> str {
     let skip = shatter.field(request, "skip")
     if skip.is_null() { return "" }
     let .Ok(boxes) = try std.json.decode<Vec<shatter.PickBox>>(skip.encode()) else { return "Give skip as a list of pixel rectangles." }
@@ -126,9 +166,9 @@ priv fn compare_issue(request: str) -> str {
 
 priv fn word_delta(left: str, right: str, areas: Vec<shatter.PickBox>, skip: Vec<shatter.PickBox>) -> str needs { World } {
     if areas.is_empty() { return r#"{"added":[],"removed":[],"changed":[]}"# }
-    let before = look_read(left)
+    let before = look_read(left, "{}")
     if !shatter.reply_text(before, "error").is_empty() { return before }
-    let after = look_read(right)
+    let after = look_read(right, "{}")
     if !shatter.reply_text(after, "error").is_empty() { return after }
     let .Ok(a) = try std.json.decode<shatter.Reading>(before) else { return shatter.refuse("failed", "Could not read the first picture.") }
     let .Ok(b) = try std.json.decode<shatter.Reading>(after) else { return shatter.refuse("failed", "Could not read the second picture.") }
@@ -164,74 +204,95 @@ priv fn compare_pictures(request: str) -> str needs { World } {
         }
     }
     let words = word_delta(left, right, areas, skip)
-    reply.push("boxes", std.json.Value.parse(std.json.encode(areas)) ?? .Null)
+    reply.push("boxes", std.json.Value.parse(std.json.encode(areas.slice(0, std.num.min(64, areas.len())))) ?? .Null)
+    if areas.len() > 64 { reply.push("truncated", .Bool { value: true }) }
     reply.push("words", std.json.Value.parse(words) ?? .Null)
     reply.push("changed", .Bool { value: !out.is_empty() })
     if !out.is_empty() { reply.push("out", .Str { value: out }) }
     look_preview(path, preview_size(request), reply.finish().encode())
 }
 
-priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64) -> str needs { World } fails { std.sys.IoError } {
+priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let target = shatter.text(request, mode)
+    let words = mode == "until" || mode == "gone"
+    let text_only = shatter.flag(request, "text_only")
     let still = ((shatter.field(request, "still").as_f64() ?? 0.0) * 1_000_000_000.0).to_u64()
+    let skip = shatter.field(request, "skip")
+    let masks = if skip.is_null() { "[]" } else { skip.encode() }
     let dir = "${home()}/run/outbox/transfer-wait-${std.sys.Clock.now()}"
     std.sys.Fs.create_dir_mode(dir, 448)?
     defer { std.sys.Fs.remove_tree(dir) ?? () }
     let path = "$dir/frame.png"
-    let small = "$dir/small.png"
     let previous = "$dir/previous.png"
-    let first = "$dir/first.png"
     let frames: u64 = 0
     let reads: u64 = 0
     let quiet: u64 = 0
     let matched = false
-    let boxes = "[]"
+    let matches = r#"{"boxes":[]}"#
+    let digest = ""
+    let reading = ""
     let timer = std.time.Timer.start()
     let source = if shatter.text(input, "kind") == "window" { selected_window(input) } else { input.clone() }
     if !shatter.text(source, "error").is_empty() { return source }
     let file = shatter.text(source, "path")
-    while timer.elapsed_ns() < limit {
-        if mode == "change" && frames == 1 { std.sys.Fs.rename(path, first)? }
-        else if frames > 0 { std.sys.Fs.remove(path)? }
+    while timer.elapsed_ns() < limit && !disconnected() {
         if file.is_empty() {
             let frame = take_picture(source, path)
-            if shatter.text(frame, "code") == "failed" && shatter.text(source, "from").is_empty() && timer.elapsed_ns() + 150_000_000 < limit {
+            if shatter.text(frame, "code") == "failed" && shatter.text(source, "from").is_empty() && timer.elapsed_ns() + 150_000_000 < limit && !disconnected() {
                 std.time.sleep(std.time.millis(150))
+                if disconnected() { break }
                 frame = take_picture(source, path)
             }
             if !shatter.text(frame, "error").is_empty() { return frame }
         } else {
             let _ = std.sys.Fs.copy_file_with(file, path, std.sys.CopyOptions { overwrite: .FailIfExists })?
         }
-        let thumb = shatter.native.call("image.thumb", "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(small)},\"max\":480,\"exclusive\":true}")
-        if !shatter.text(thumb, "error").is_empty() { return thumb }
-        let different = frames == 0 || !same_picture(small, previous)?
+        if disconnected() { break }
+        let fingerprint = shatter.native.call("file.hash", "{\"path\":${shatter.quote(path)}}")
+        if !shatter.text(fingerprint, "error").is_empty() { return fingerprint }
+        let next = shatter.text(fingerprint, "sha256")
         frames += 1
-        std.sys.Fs.rename(small, previous)?
-        if different {
-            quiet = timer.elapsed_ns()
-            if mode == "until" || mode == "gone" {
-                let reading = look_read(path)
-                if !shatter.reply_text(reading, "error").is_empty() { return reading }
-                reads += 1
-                let result = shatter.text_boxes(reading, "{\"text\":${shatter.quote(target)}}")
-                if !shatter.text(result, "error").is_empty() { return result }
-                boxes = shatter.field(result, "boxes").encode()
-                matched = (boxes != "[]") == (mode == "until")
-            } else if mode == "change" && frames > 1 {
-                let delta = shatter.native.call("image.compare", "{\"left\":${shatter.quote(first)},\"right\":${shatter.quote(path)}}")
-                if !shatter.reply_text(delta, "error").is_empty() { return delta }
-                let tiles = std.json.decode<Vec<shatter.PickBox>>(shatter.field(delta, "tiles").encode()) ?? []
-                boxes = std.json.encode(shatter.changed_areas(tiles))
-                matched = !tiles.is_empty()
+        if words && next != digest {
+            while timer.elapsed_ns() < limit && !disconnected() {
+                reading = look_read(path, request)
+                if shatter.reply_text(reading, "code") != "busy" { break }
+                std.time.sleep(std.time.millis(60))
             }
-        } else if mode == "still" { matched = timer.elapsed_ns() - quiet >= still }
+            if timer.elapsed_ns() >= limit || disconnected() { break }
+            if !shatter.reply_text(reading, "error").is_empty() { return reading }
+            reads += 1
+            matches = shatter.look_boxes(reading, "{\"text\":${shatter.quote(target)}}")
+            if !shatter.text(matches, "error").is_empty() { return matches }
+            matched = (shatter.field(matches, "boxes").encode() != "[]") == (mode == "until")
+        } else if !words {
+            if frames == 1 { quiet = timer.elapsed_ns() }
+            else if next != digest {
+                let delta = shatter.native.call("image.compare", "{\"left\":${shatter.quote(previous)},\"right\":${shatter.quote(path)},\"skip\":$masks}")
+                if !shatter.reply_text(delta, "error").is_empty() { return delta }
+                if !shatter.flag(delta, "equal") {
+                    quiet = timer.elapsed_ns()
+                    if mode == "change" {
+                        let tiles = std.json.decode<Vec<shatter.PickBox>>(shatter.field(delta, "tiles").encode()) ?? []
+                        let boxes = shatter.changed_areas(tiles)
+                        matches = shatter.put(matches, "boxes", std.json.encode(boxes.slice(0, std.num.min(64, boxes.len()))))
+                        if boxes.len() > 64 { matches = shatter.put(matches, "truncated", "true") }
+                        matched = true
+                    }
+                }
+            }
+            if mode == "still" { matched = timer.elapsed_ns() - quiet >= still }
+        }
         if matched || timer.elapsed_ns() >= limit { break }
+        digest = next.clone()
+        if words { std.sys.Fs.remove(path)? } else { std.sys.Fs.rename(path, previous)? }
         let pause = std.num.min(limit - std.num.min(timer.elapsed_ns(), limit), 250_000_000)
         std.time.sleep(std.time.millis(((pause + 999_999) / 1_000_000).to_i64()))
     }
+    if disconnected() { return shatter.refuse("refused", "The wait caller disconnected.") }
     let elapsed = timer.elapsed_ns()
-    let answer = "{\"condition\":\"$mode\",\"frames\":$frames,\"reads\":$reads,\"ms\":${elapsed / 1_000_000},\"boxes\":$boxes}"
+    let answer = "{\"condition\":\"$mode\",\"frames\":$frames,\"reads\":$reads,\"ms\":${elapsed / 1_000_000},\"boxes\":${shatter.field(matches, "boxes").encode()}}"
+    if words { answer = shatter.put(answer, "ocr", "\"estimate\"") }
+    if shatter.flag(matches, "truncated") { answer = shatter.put(answer, "truncated", "true") }
     if shatter.flag(input, "edited") { answer = shatter.put(answer, "edited", "true") }
     if !matched || elapsed > limit {
         return shatter.put(shatter.put(answer, "code", "\"timeout\""), "error", "\"The condition was not met before the timeout.\"")
@@ -239,12 +300,30 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64) 
     let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
     if !shatter.text(info, "error").is_empty() { return info }
     for key in ["w", "h"] { answer = shatter.put(answer, key, shatter.field(info, key).encode()) }
+    if text_only {
+        if words {
+            let .Ok(page) = try std.json.decode<shatter.Reading>(reading) else { return shatter.refuse("failed", "Could not read the picture.") }
+            let rows = shatter.look_rows(page)
+            answer = shatter.put(answer, "rows", shatter.field(rows, "rows").encode())
+            if shatter.flag(rows, "truncated") { answer = shatter.put(answer, "truncated", "true") }
+        }
+        return answer
+    }
     look_preview(path, size, answer)
 }
 
 pub fn wait_picture(request: str) -> str needs { World } {
+    wait_picture_client(request, { => false })
+}
+
+pub fn wait_picture_client(request: str, disconnected: || -> bool) -> str needs { World } {
     let mode = shatter.wait_kind(request)
     if mode.is_empty() { return shatter.refuse("usage", "Choose one of --until WORDS, --gone WORDS, --change or --still SECONDS.") }
+    let issue = look_options_issue(request)
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    let skip = skip_issue(request)
+    if !skip.is_empty() { return shatter.refuse("usage", skip) }
+    if !shatter.field(request, "skip").is_null() && (mode == "until" || mode == "gone") { return shatter.refuse("usage", "Use --skip with --change or --still.") }
     let size = preview_size(request)
     if size == 0 || size > 2048 { return shatter.refuse("usage", "Give a maximum side from 1 to 2048 pixels.") }
     let limit = shatter.wait_limit(request)
@@ -252,7 +331,7 @@ pub fn wait_picture(request: str) -> str needs { World } {
     let input = look_source(request)
     if !shatter.text(input, "error").is_empty() { return input }
     if shatter.flag(request, "dry") { return r#"{"dry":true,"changed":false}"# }
-    try { wait_frames(request, input, mode, size, limit)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    try { wait_frames(request, input, mode, size, limit, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn crop_frame(path: str, crop: str) -> str needs { World } {
@@ -265,7 +344,7 @@ priv fn crop_frame(path: str, crop: str) -> str needs { World } {
 }
 
 priv fn around_picture(path: str, words: str) -> str needs { World } {
-    let reading = look_read(path)
+    let reading = look_read(path, "{}")
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
     let crop = shatter.around_box(reading, words)
     if !shatter.text(crop, "error").is_empty() { return crop }

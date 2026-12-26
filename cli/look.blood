@@ -5,13 +5,22 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let live = args[1] == "window" || args[1] == "region" || args[1] == "screen" || args[1] == "last"
     let source: Vec<str> = ["capture", args[1].clone()]
     let options = "{}"
+    let skip: Vec<shatter.PickBox> = []
     let waiting = args[0] == "wait"
     let i: u64 = 2
     while i < args.len() {
         let option = args[i]
         i += 1
+        if waiting && option == "--skip" {
+            let parsed = skip_option(args, i)
+            if !parsed.box.valid() { return usage("Use --skip X Y W H in pixels.") }
+            skip.push(parsed.box)
+            i = parsed.end
+            continue
+        }
+        if option == "--text-only" { options = shatter.put(options, "text_only", "true"); continue }
         let special = if waiting { option == "--until" || option == "--gone" || option == "--change" || option == "--still" || option == "--timeout" } else { option == "--find" }
-        if !special && option != "--max" {
+        if !special && option != "--max" && option != "--languages" {
             if !live { return usage("Unexpected argument $option.") }
             source.push(option.clone())
             continue
@@ -21,6 +30,7 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if option == "--change" { options = shatter.put(options, "change", "true"); continue }
         if i >= args.len() || args[i].starts_with("--") { return usage("Give a value for $option.") }
         let value = match option {
+            "--languages" => std.json.encode(args[i].split(",")),
             "--max" => "${std.num.parse_u64(args[i]) ?? 0}",
             "--timeout" | "--still" => std.json.encode(std.num.parse_f64(args[i]) ?? -1.0),
             _ => shatter.quote(args[i]),
@@ -35,6 +45,7 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if (std.json.Value.parse(options) ?? .Null) is .Object { keys, values } {
         for j in 0..keys.len() { input = shatter.put(input, keys[j], values[j].encode()) }
     }
+    if !skip.is_empty() { input = shatter.put(input, "skip", std.json.encode(skip)) }
     ask(input)
 }
 
@@ -62,6 +73,25 @@ priv fn compare_command(args: Vec<str>, dry: bool) -> str needs { World } {
     compare_options(args, 3, input)
 }
 
+@derive(Copy)
+priv struct SkipOption {
+    box: shatter.PickBox
+    end: u64
+}
+
+priv fn skip_option(args: Vec<str>, start: u64) -> SkipOption {
+    let value = args.get(start) ?? ""
+    let parts = value.split(",")
+    let end = start + 1
+    if parts.len() == 1 && args.len() >= start + 4 {
+        parts = args.slice(start, start + 4)
+        end = start + 4
+    }
+    if parts.len() != 4 { return SkipOption { box: shatter.PickBox {}, end } }
+    SkipOption { box: shatter.PickBox { x: std.num.parse_i64(parts[0]) ?? -1, y: std.num.parse_i64(parts[1]) ?? -1,
+        w: std.num.parse_i64(parts[2]) ?? 0, h: std.num.parse_i64(parts[3]) ?? 0 }, end }
+}
+
 priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { World } {
     let request = input.clone()
     let i = start
@@ -75,14 +105,10 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
         if !shatter.field(request, key).is_null() { return usage("Use $option only once.") }
         match option {
             "--skip" => {
-                let parts = value.split(",")
-                if parts.len() == 1 && args.len() >= i + 4 {
-                    parts = args.slice(i, i + 4)
-                    i += 3
-                }
-                if parts.len() != 4 { return usage("Use --skip X Y W H in pixels.") }
-                skip.push(shatter.PickBox { x: std.num.parse_i64(parts[0]) ?? -1, y: std.num.parse_i64(parts[1]) ?? -1,
-                    w: std.num.parse_i64(parts[2]) ?? 0, h: std.num.parse_i64(parts[3]) ?? 0 })
+                let parsed = skip_option(args, i)
+                if !parsed.box.valid() { return usage("Use --skip X Y W H in pixels.") }
+                skip.push(parsed.box)
+                i = parsed.end - 1
             }
             "--from" if args[0] == "since" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
             "--out" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }

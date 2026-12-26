@@ -32,6 +32,9 @@ Usage: shatter COMMAND [OPTIONS]
   capture region X Y W H       Capture an area in screen points
   prepare --file FILE --out PNG  Read, mark up and export in one call
   look SOURCE [--find WORDS]   Read a window, region, screen, file or capture
+  wait SOURCE --until WORDS    Watch for words, a change or a still frame
+  compare LEFT RIGHT           Find changed pixels and words
+  since ID                     Repeat a capture and compare it
   text PATH|ID                Read the words in a picture
   edit ID add KIND            Mark up or redact a picture
   export ID --out FILE        Write a flattened picture

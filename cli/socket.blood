@@ -54,6 +54,17 @@ pub fn talk(path: str, request: str, patience: u64) -> str needs { std.sys.Unix,
     }
 }
 
+priv fn peer_closed(fd: std.os.Fd) -> bool needs { std.sys.Net } {
+    let bytes = std.bytes.Bytes.with_capacity(1)
+    try {
+        if std.sys.Net.recv_upto(fd, mut bytes, 1)? != 0 { return false }
+        std.sys.Net.send(fd, b" ")?
+        false
+    } catch {
+        std.sys.IoError { kind, .. } => !(kind is .WouldBlock),
+    }
+}
+
 priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatter.engine.World } {
     while true {
         try {
@@ -71,7 +82,7 @@ priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatte
                 continue
             }
             defer { if !status { let _ = active.fetch_sub(1, .SeqCst) } }
-            let reply = shatter.engine.answer(line)
+            let reply = if name == "wait" { shatter.engine.wait_picture_client(line, { => peer_closed(fd) }) } else { shatter.engine.answer(line) }
             if status {
                 let count = active.load(.SeqCst)
                 reply = shatter.put(reply, "active_requests", "$count")

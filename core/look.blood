@@ -18,14 +18,14 @@ priv fn same_row(a: PickBox, b: PickBox) -> bool {
 pub fn look_rows(page: Reading) -> str {
     let rows: Vec<str> = []
     let i: u64 = 0
+    let bytes: u64 = 0
+    let omitted = false
     while i < page.lines.len() {
-        if page.lines[i].confidence < 0.5 { i += 1; continue }
         let first = line_box(page.lines[i])
         let box = first
         let words = page.lines[i].text.clone()
         i += 1
         while i < page.lines.len() {
-            if page.lines[i].confidence < 0.5 { break }
             let next = line_box(page.lines[i])
             if !same_row(first, next) || next.x < first.x { break }
             words.push(if next.x - box.x - box.w >= next.h * 2 { "\t" } else { " " })
@@ -33,18 +33,32 @@ pub fn look_rows(page: Reading) -> str {
             box = union_box(box, next)
             i += 1
         }
-        rows.push("[${box.x},${box.y},${box.w},${box.h},${quote(words)}]")
+        let row = "[${box.x},${box.y},${box.w},${box.h},${quote(words)}]"
+        if row.len() > 4096 { omitted = true; continue }
+        if rows.len() == 64 || bytes + row.len() > 4096 { omitted = true; break }
+        bytes += row.len()
+        rows.push(row)
     }
-    "[${std.text.join(rows, ",")}]"
+    let answer = "{\"rows\":[${std.text.join(rows, ",")}]}"
+    if omitted { put(answer, "truncated", "true") } else { answer }
 }
 
 pub fn look_private(reading: str) -> str {
     let kinds = std.json.object()
+    let omitted = false
     for kind in ["email", "phone", "card", "key", "ip", "url"] {
-        let matches = field(text_boxes(reading, "{\"pattern\":\"$kind\"}"), "boxes")
-        if matches is .List { items } { if items.len() > 0 { kinds.push(kind, matches) } }
+        let result = look_boxes(reading, "{\"pattern\":\"$kind\"}")
+        if flag(result, "truncated") { omitted = true }
+        let matches = field(result, "boxes")
+        if matches is .List { items } {
+            if items.len() > 16 { omitted = true }
+            let kept: Vec<std.json.Value> = []
+            for i in 0u64..std.num.min(16, items.len()) { kept.push(items[i].clone()) }
+            if !kept.is_empty() { kinds.push(kind, std.json.Value.parse(std.json.encode(kept)) ?? .Null) }
+        }
     }
-    kinds.finish().encode()
+    let answer = "{\"private\":${kinds.finish().encode()}}"
+    if omitted { put(answer, "truncated", "true") } else { answer }
 }
 
 priv fn boxes_touch(a: PickBox, b: PickBox, gap: i64) -> bool {
@@ -61,6 +75,7 @@ pub fn changed_areas(tiles: Vec<PickBox>) -> Vec<PickBox> {
             if boxes_touch(next, areas[i], 15) {
                 next = union_box(next, areas[i])
                 let _ = areas.remove(i) ?? PickBox {}
+                i = areas.len()
             }
         }
         areas.push(next)
@@ -80,7 +95,10 @@ priv fn changed_words(page: Reading, areas: Vec<PickBox>, skip: Vec<PickBox>) ->
             if word.confidence < 0.5 { continue }
             let box = word_box(word)
             if skip.any({ ignore => boxes_touch(ignore, box, 0) }) { continue }
-            if areas.any({ area => boxes_touch(area, box, 0) }) { words.push(word.clone()) }
+            if areas.any({ area => boxes_touch(area, box, 0) }) {
+                words.push(word.clone())
+                if words.len() > 128 { return words }
+            }
         }
     }
     words
@@ -103,6 +121,9 @@ priv fn nearby_word(word: ReadWord, fresh: Vec<ReadWord>, used: Set<u64>, exact:
 pub fn compare_words(before: Reading, after: Reading, areas: Vec<PickBox>, skip: Vec<PickBox>) -> str {
     let old = changed_words(before, areas, skip)
     let fresh = changed_words(after, areas, skip)
+    if old.len() > 128 || fresh.len() > 128 {
+        return r#"{"added":[],"removed":[],"changed":[],"ocr":"estimate","truncated":true}"#
+    }
     let used = Set.new<u64>()
     let unmatched: Vec<u64> = []
     let added: Vec<str> = []
@@ -122,7 +143,8 @@ pub fn compare_words(before: Reading, after: Reading, areas: Vec<PickBox>, skip:
     for i in 0..fresh.len() {
         if !used.contains(i) { added.push(fresh[i].text.clone()) }
     }
-    "{\"added\":${std.json.encode(added)},\"removed\":${std.json.encode(removed)},\"changed\":[${std.text.join(changed, ",")}]}"
+    let delta = "{\"added\":${std.json.encode(added)},\"removed\":${std.json.encode(removed)},\"changed\":[${std.text.join(changed, ",")}],\"ocr\":\"estimate\"}"
+    if delta.len() > 4096 { r#"{"added":[],"removed":[],"changed":[],"ocr":"estimate","truncated":true}"# } else { delta }
 }
 
 pub fn wait_limit(request: str) -> u64 {
@@ -150,7 +172,7 @@ pub fn wait_kind(request: str) -> str {
 }
 
 pub fn around_box(reading: str, words: str) -> str {
-    let result = text_boxes(reading, "{\"text\":${quote(words)}}")
+    let result = look_boxes(reading, "{\"text\":${quote(words)}}")
     if !text(result, "error").is_empty() { return result }
     let matches = std.json.decode<Vec<PickBox>>(field(result, "boxes").encode()) ?? []
     let .Some(hit) = matches.get_view(0) else { return refuse("not-found", "The words were not found. Try a shorter phrase.") }
@@ -161,7 +183,7 @@ pub fn around_box(reading: str, words: str) -> str {
         if same_row(hit, next) && line.confidence >= 0.5 { row = union_box(row, next) }
     }
     let block = row
-    let gap = hit.h * 3 / 2
+    let gap = row.h * 3 / 2
     let margin = std.num.max(page.w / 8, gap)
     for line in page.lines {
         let next = line_box(line)

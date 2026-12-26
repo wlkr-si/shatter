@@ -258,3 +258,60 @@ An independent failure appeared when the resident ran at nice 18. Its child trie
 In the same build a decoded picture that encounters a Vision engine error gets one more attempt within the original request deadline. The image reader error uses the CPU when available. The retry log contains only the numeric error code. A scratch stand-in for the request handler exercised 27 cases across interactive and background reads. A transient engine failure succeeded on attempt two. A repeated failure stayed `failed`. Typed timeouts returned `timeout` and resource shortages returned `busy`. Bad image, option, cancellation, expired deadline and unrelated error cases made no second attempt. These checks exercise the decisions separately from the real Vision runs above.
 
 To isolate the automatic path, I replaced the scratch reading of the covered edit with an empty timeout marker carrying its current stamp. The first check ended after 175 seconds with one retry still waiting. On the next restart, `status` answered in 4 ms during the wait. The count was one while waiting and while reading at 297.2 seconds, then zero at idle at 314.06 seconds. The recovered page had 27 lines and 212 characters, the same edit stamp and no error or manual options. The original digest matched. The covered capture appeared in the “Products” results and stayed out of the “Customers” results. A second, uncovered dashboard still matched both terms.
+
+## Startup with damaged files
+
+For [#77](https://github.com/wlkr-si/shatter/issues/77) I started the signed development resident in a fresh private home per cell, once on `949b4da` and once with `ff61f89` on main. Each home had one changed entry. I checked `status --json`, `settings list --json` and the location of the original inode, then stopped that job. Before the change, 33 starts failed and seven more could not read settings. After the change, both commands answered on all 145 starts. The last row is a separate check of `up` before and after `4a11a4f` with another five homes per build.
+
+Empty means zero bytes. Cut short means `{"key":`. Wrong type means `[]`, or `{}` where an array belongs. Folder means a real directory in the same place. No access means a file containing `{}` with mode 000. ID stands for a generated capture ID.
+
+Read each cell from before to after. **Stopped** means no resident answered, **refused** means the command declined to start, and **failed** or **permission** is the error from reading settings. **Silent** means the original inode stayed without a warning. **Removed** means it disappeared. **Saved** means the same inode was found under the private recovery folder and `status` named the entry. **Paused** means the interrupted restore stayed in place and the resident offered a preview. **Normal** means an empty lock or real directory was already right. **Consumed** is the expected one-time use of the unlocked shortcut marker. A single result holds on both builds.
+
+| Home entry | Empty | Cut short | Wrong type | Folder | No access |
+| --- | --- | --- | --- | --- | --- |
+| `settings.json` | failed → saved | failed → saved | failed → saved | failed → saved | permission → saved |
+| `uploaders/demo.sxcu` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `workflows/demo.json` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `effects/demo.json` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/saved/ID` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/scroll.json` | removed → saved | removed → saved | removed → saved | removed → saved | removed → saved |
+| `run/shatter.log` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/shatter.lock` | normal | silent → saved | silent → saved | stopped → saved | stopped → saved |
+| `run/state.lock` | normal | silent → saved | silent → saved | failed → saved | permission → saved |
+| `run/scroll.lock` | normal | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/no-keys` | consumed | removed → saved | removed → saved | stopped → saved | stopped → saved |
+| `run/clipboard.json` | removed → saved | removed → saved | removed → saved | removed → saved | removed → saved |
+| `run/restore/restore.json` | stopped → paused | stopped → paused | stopped → paused | stopped → paused | stopped → paused |
+| `run/saved` | stopped → saved | stopped → saved | stopped → saved | normal | stopped → saved |
+| `run/inbox` | stopped → saved | stopped → saved | stopped → saved | normal | stopped → saved |
+| `run/outbox` | stopped → saved | stopped → saved | stopped → saved | normal | stopped → saved |
+| `uploaders` | stopped → saved | stopped → saved | stopped → saved | normal | stopped → saved |
+| `workflows` | stopped → saved | stopped → saved | stopped → saved | normal | stopped → saved |
+| `effects` | stopped → saved | stopped → saved | stopped → saved | normal | stopped → saved |
+| `run/shatter.sock` | removed → saved | removed → saved | removed → saved | removed → saved | removed → saved |
+| `run/overlay-last.json` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/overlay-colors.json` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `watch.json` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `uploaders/active.json` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/folder-progress.json` | silent → saved | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/window.lock` | normal | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/window-input.lock` | normal | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/window-film.lock` | normal | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run/folder-import.lock` | normal | silent → saved | silent → saved | silent → saved | silent → saved |
+| `run` | refused → saved | refused → saved | refused → saved | normal | refused → saved |
+
+`up --dry-run` left each original `run` inode in place. A link replacing that folder was refused on both builds. An already locked, nonempty `run/shatter.lock` stopped a second resident before cleanup. The lock and a transfer file kept their contents. A valid workflow, preset and uploader survived restart. `--no-keys` applied to one start.
+
+### Interrupted restore
+
+I cut `run/restore/restore.json` after `{"token":` beside a staged original. `status` and the offscreen Library showed the recovery command. `backup recover --dry-run` listed both source and destination for each file. `backup restore`, `restore`, `trash empty` and `history remove` returned `refused` with the operation name. The journal and an abandoned transfer stayed in place. I imported `examples/dashboard.png` and exported the new ID at 1200 × 800. After restarting, `backup recover --keep-current` moved the interrupted folder intact. Repeating it returned `changed:false`. The new ID still opened and `trash empty --older 0 --yes` left the recovered journal intact.
+
+A second preview returned 512 entries and `next_offset:512`. With `--offset 512` it listed the last three, including a link that stayed a link. A queued saved edit retained its inode across shutdown and restart while recovery was pending.
+
+### Full and separate volumes
+
+I attached 96 MiB HFS+ and 168 MiB APFS images with `hdiutil attach -nobrowse -noautoopen -owners on` one at a time. On each I started a new home, imported `examples/code.png`, stopped the job and filled the volume with 4 KiB writes until the OS refused another block. Before the fix the next launch failed. With a 128 KiB reserve from the earlier healthy start, launch succeeded. I filled the released space again before checking the library. On HFS+ `df -k` showed zero available through `status`, `history list`, `history show latest`, `history remove latest` and `trash`. The picture was 1200 pixels wide and the same ID appeared in Trash. APFS also passed, though it still reported free blocks when writes failed. Both images were detached. A first launch onto an already full disk or a second start after the reserve is spent can still lack space for the socket.
+
+With the development home on the Mac and output on the HFS+ image, `video sheet sample.mp4 --columns 2 --rows 2 --width 128 --keep-separate --out proof.jpg` saved a 256 × 192 sheet and four 128 × 72 pictures. The dry run wrote nothing and repeating the export returned `conflict`. For a separate backup check I put a link beside a real capture. Both `backup make FILE --captures --originals` and its `--flattened` counterpart reported the linked ID in `skipped_ids` in preview and on disk. `backup check FILE` read four files from each archive.
+
+These checks used generated media, imported files and offscreen pictures. A live capture during recovery is still an installed-app check.

@@ -36,3 +36,4 @@
 - 2026-12-26 13:30 `tools/dev up` now lowers its resident to nice 10, because launchd started every checkout's resident at normal priority beside the person using the Mac. Set `SHATTER_DEV_NICE=0` for a timing run.
 - 2026-12-26 13:39 [#72](https://github.com/wlkr-si/shatter/issues/72) fully covered 450 of 450 invented values, up from 176. One label lost part of a colon. See [private words](private-words.md) for the pictures, counts, timing and how to repeat the measurement.
 - 2026-12-26 13:39 [#73](https://github.com/wlkr-si/shatter/issues/73) measured [49 generated scrolling pages](scroll.md). The joiner saved 43 exact pages automatically and the other six matched after a retry with a known distance.
+- 2026-12-26 [#77](https://github.com/wlkr-si/shatter/issues/77) kept interrupted restores available for inspection and checked [150 damaged home cases](rough.md#startup-with-damaged-files), full volumes, linked capture folders and separate contact sheet frames.

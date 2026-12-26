@@ -131,12 +131,10 @@ Held:
 
 Accepted:
 
-- A restore journal that cannot be read stops startup and leaves every file in place for a person to look at. So does a home whose trash or captures folder is a link.
-- A capture folder replaced by a link stops a backup with a permission error that does not name it.
-- A contact sheet with `--keep-separate` cannot be saved to another volume.
+- A link in place of the home’s trash or captures folder stops startup. For the follow-up on broken journals, linked capture IDs, separate contact sheet frames and full disks see [startup with damaged files](rough.md#startup-with-damaged-files).
 - A JPEG cut after an embedded preview passes the ending check and opens with a blank lower part.
 - Restoring an originals backup replaces newer local edits. The reply lists them in `replacing`, and the earlier folders stay in trash until it is emptied.
-- A real full disk, power loss and network drives were not tried in this pass.
+- Power loss and network drives were not tried. The full disk checks used mounted disk images.
 
 ## Not proven live
 

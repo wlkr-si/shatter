@@ -89,7 +89,7 @@ pub fn commands() -> Vec<Command> {
         entry("history progress", "history.progress", "Read the active folder import count and total", false),
         entry("history edit ID [--title TEXT] [--source TEXT] [--notes TEXT]", "history.edit", "Change library metadata. Original titles stay private after an edit", true),
         entry("history rename ID FILENAME", "history.rename", "Rename an unchanged saved picture in place, keeping its extension", true),
-        entry("history links ID... [--pasteboard NAME]", "history.links", "Copy confirmed web links in selection order, one per line", true),
+        entry("history links ID... [--pasteboard NAME]", "history.links", "Copy confirmed web links for current capture revisions in selection order, one per line", true),
         entry("history tag ID TAG [--remove]", "history.tag", "Add or remove a tag", true),
         entry("history remove ID", "history.remove", "Move a capture to the trash", true),
         entry("trash [--limit N]", "trash", "List recoverable captures", false),

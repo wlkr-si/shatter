@@ -494,6 +494,9 @@ pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
         defer { std.sys.Fs.close(move lock) ?? () }
         let now = open_window("library", false, look_at_window())?
         act(now.door, .Show { page: "library" })?
+        if (try screen(now.door)?.seek("close-preview")).is_ok() {
+            act(now.door, .Press { target: "close-preview" })?
+        }
         let details = "details-$key"
         if (try screen(now.door)?.seek(details)).is_err() {
             act(now.door, .Press { target: "search" })?

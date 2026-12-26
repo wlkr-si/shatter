@@ -78,6 +78,10 @@ priv fn visible_record(folder: str, meta: str) -> str needs { std.sys.Fs } {
         }
     }
     result.push("edited", .Bool { value: true })
+    let saved = shatter.field(meta, "saved_file").encode()
+    if !shatter.text(meta, "saved").is_empty() && shatter.field(saved, "stamp").is_object() {
+        result.push("can_rename_saved", .Bool { value: true })
+    }
     result.finish().encode()
 }
 

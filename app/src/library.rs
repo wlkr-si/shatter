@@ -1186,7 +1186,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         && let Some(pos) = l.position()
     {
         let it = &l.items[l.visible[pos]];
-        let title = if it.current() { name(&it.meta) } else { it.id() };
+        let title = display_text(if it.current() { name(&it.meta) } else { it.id() });
         let mut actions = row().center_y().gap(8.);
         if it.current() && it.meta["kind"] != "video" {
             let (id, name) = (it.id().to_owned(), title.to_owned());
@@ -1201,7 +1201,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             .px(24.)
             .pb(20.)
             .child(
-                row().w_full().justify_between().center_y().child(k.label(title, k.ink, 14., 500.).min_w(0.).truncate()).child(actions.child(glyph(
+                row().w_full().justify_between().center_y().child(k.label(&title, k.ink, 14., 500.).min_w(0.).truncate()).child(actions.child(glyph(
                     k,
                     "close-preview",
                     "Close preview",

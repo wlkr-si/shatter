@@ -46,6 +46,7 @@ pub(super) fn form(l: &Library, v: &Value, k: Look, mut pane: El) -> El {
             );
         }));
     };
+    let can_rename = v["can_rename_saved"] == true || (!field(v, "saved").is_empty() && v["saved_file"]["stamp"].is_object());
     for (i, (key, title)) in [("title", "Title"), ("source", "Source"), ("notes", "Notes"), ("saved", "Saved copy")].into_iter().enumerate() {
         if i == 0 && v["edited"] == true {
             continue;
@@ -61,7 +62,7 @@ pub(super) fn form(l: &Library, v: &Value, k: Look, mut pane: El) -> El {
                     s.library.draft = None
                 },
             )));
-            if field(v, "saved").is_empty() || !v["saved_file"]["stamp"].is_object() {
+            if !can_rename {
                 break;
             }
         }
@@ -79,7 +80,7 @@ pub(super) fn form(l: &Library, v: &Value, k: Look, mut pane: El) -> El {
             ),
         );
     }
-    if !field(v, "saved").is_empty() && v["saved_file"]["stamp"].is_object() {
+    if can_rename {
         pane = pane.child(button(k, "rename-saved", "Rename copy", false, |s, tx| save(s, true, tx)));
     }
     pane

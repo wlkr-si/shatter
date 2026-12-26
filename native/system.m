@@ -46,15 +46,17 @@ static BOOL QueueFiles(NSArray<NSURL *> *urls, NSString *action) {
   if (!urls.count || urls.count > 32) return NO;
   NSString *batch = NSUUID.UUID.UUIDString;
   NSMutableArray *names = [NSMutableArray array];
+  NSMutableArray *paths = [NSMutableArray array];
   for (NSURL *url in urls) {
     if (!url.isFileURL || !url.lastPathComponent.length) return NO;
     [names addObject:url.lastPathComponent];
+    [paths addObject:url.path];
   }
   @synchronized (pickedFiles) {
     if (pickedFiles.count >= 32) return NO;
     pickedFiles[batch] = urls;
   }
-  ShatterEmit(@"system.files", @{@"batch":batch, @"names":names, @"action":action});
+  ShatterEmit(@"system.files", @{@"batch":batch, @"names":names, @"paths":paths, @"action":action});
   return YES;
 }
 

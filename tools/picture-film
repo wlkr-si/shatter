@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+FONTS = Path(__file__).resolve().parent.parent / "app/assets/fonts"
+INK = "#f7f7f7"
+MUTED = "#a0a0a0"
+PAGE = "#0a0a0a"
+GREEN = "#33f282"
+SCENES = [
+    ("overlay", "Select an area", 8),
+    ("toast", "Keep the capture", 3),
+    ("editor", "Mark what matters", 7),
+    ("redaction", "Redact, then check", 8),
+    ("server", "Share the reviewed picture", 5),
+    ("scroll", "Join a long page", 7),
+    ("changes", "Read what changed", 8),
+    ("video-export", "Choose a video export", 7),
+    ("library", "Browse 5,000 example captures", 4),
+    ("library-search", "Find the dashboard", 5),
+    ("agent", "Check a page in one call", 11),
+]
+
+
+def run(*args):
+    subprocess.run([str(arg) for arg in args], check=True)
+
+
+def label(x, y, content, size, font="geist-500.ttf", color=INK):
+    return ["-font", FONTS / font, "-pointsize", size, "-fill", color, "-annotate", f"+{x}+{y}", content]
+
+
+def image(path, fit, offset, gravity="NorthWest"):
+    return ["(", path, "-resize", fit, "-strip", ")", "-gravity", gravity, "-geometry", offset,
+            "-composite", "-gravity", "NorthWest"]
+
+
+def agent_proof(source, output):
+    checks = (json.loads(path.read_text()) for path in (source / "results").glob("*-compare.json"))
+    result = next(reply for reply in checks if "pass" in reply and "heading" in reply.get("areas", {}))
+    layers = []
+    continuation = " " + chr(92) * 2
+    for i, line in enumerate((
+        "shatter compare approved.png current.png --check" + continuation,
+        "  --skip 1050 18 150 45 --area heading 40 125 400 75" + continuation,
+        "  --area chart 0 480 1200 320 --out check-diff.png --json",
+    )):
+        layers += label(54, 90 + 48 * i, line, 25, "geist-mono-400.ttf")
+    layers += label(54, 289, json.dumps({"pass": result["pass"]}), 44, "geist-mono-400.ttf")
+    layers += label(54, 359, f"Changed areas  ·  {' and '.join(sorted(result['areas']))}", 31)
+    run("magick", "-size", "1300x430", "xc:#010101", *layers, output)
+
+
+def slide(picture, title, output, opening=False):
+    args = ["magick", "-size", "1920x1080", f"xc:{PAGE}"]
+    args += label(104, 74, title, 47, "geist-600.ttf")
+    if opening:
+        args += ["-gravity", "NorthEast", *label(104, 74, "Shatter", 34, color=GREEN), "-gravity", "NorthWest"]
+    if picture.stem == "toast":
+        args += image(picture, "730x730", "+0+60", "Center")
+    elif picture.stem == "scroll":
+        args += image(picture, "1240x880", "-216+35", "Center")
+        args += image(picture.with_name("scroll-joined.png"), "405x870", "+1150+132")
+    else:
+        args += image(picture, "1690x890", "+0+40", "Center")
+    run(*args, "-colorspace", "sRGB", "-depth", 8, "-strip", f"PNG24:{output}")
+
+
+def contact_sheet(pictures, agent, output):
+    pairs = [
+        ("Select an area", "overlay", "Preview actions", "toast"),
+        ("Mark up the capture", "editor", "Review redactions", "redaction"),
+        ("Share to the loopback host", "server", "Join a long page", "scroll"),
+        ("Read the changes", "changes", "Pick a video export", "video-export"),
+        ("Browse 5,000 captures", "library", "Find both dashboards", "library-search"),
+    ]
+    args = ["magick", "-size", "1600x3650", f"xc:{PAGE}"]
+    args += label(40, 75, "Shatter", 49, "geist-600.ttf")
+    args += label(40, 125, "From selection to a checked page", 29, color=MUTED)
+    for row, (left_title, left, right_title, right) in enumerate(pairs):
+        top = 164 + row * 520
+        for x, title, name in ((40, left_title, left), (816, right_title, right)):
+            args += label(x, top + 12, title, 26)
+            offset = 0
+            if name == "toast":
+                offset = 218
+            args += image(pictures / f"{name}.png", "744x470", f"+{x + offset}+{top + 46}")
+            if name == "scroll":
+                args += image(pictures / "scroll-joined.png", "205x460", f"+{x + 422}+{top + 46}")
+    args += label(40, 2805, "Check a page in one call", 29, "geist-600.ttf")
+    args += image(agent, "1520x800", "+40+2830")
+    run(*args, "-crop", "1600x3370+0+0", "+repage", "-depth", 8, "-strip", f"PNG24:{output}")
+
+
+def make(source, output):
+    output.mkdir(exist_ok=True)
+    pictures = source / "pictures"
+    with tempfile.TemporaryDirectory(prefix="slides-", dir=output) as directory:
+        work = Path(directory)
+        agent = work / "agent.png"
+        agent_proof(source, agent)
+        timeline = ["ffconcat version 1.0"]
+        for index, (name, title, seconds) in enumerate(SCENES):
+            shot = agent if name == "agent" else pictures / f"{name}.png"
+            frame = work / f"{index:02d}.png"
+            slide(shot, title, frame, opening=index == 0)
+            timeline.extend((f"file {frame.name}", f"duration {seconds}"))
+        timeline.append(f"file {frame.name}")
+        (work / "timeline.txt").write_text("\n".join(timeline) + "\n")
+        run("ffmpeg", "-v", "error", "-nostdin", "-f", "concat", "-i", work / "timeline.txt",
+            "-t", sum(scene[2] for scene in SCENES), "-an", "-filter_threads", 1, "-vf", "fps=24,setsar=1",
+            "-c:v", "libx264", "-threads", 2, "-tune", "stillimage", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", output / "shatter-demo.mp4")
+        contact_sheet(pictures, agent, output / "contact-sheet.png")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("Use tools/picture-film PICTURES_OUTPUT FILM_OUTPUT.")
+    make(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())

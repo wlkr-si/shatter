@@ -8,23 +8,29 @@ Press **Command–Shift–2**, drag around what you need and release. Shatter ke
 
 Hold **Command** as you release to adjust the selection or mark it up. Press **Return** when it’s ready. To keep selections open by default, set **When I let go** to **Let me adjust it** in Settings.
 
-![Arrow drawn on a frozen sample picture](pictures/overlay.png)
+![Grouped selection buttons under a selected part of the example chat](pictures/overlay.png)
 
-For a long page, choose **Capture Scrolling Area**, select the area, scroll and stop. Check the join in the resulting picture.
+For a long page, choose **Capture Scrolling Area**, select the area, scroll and stop. Check the join in the resulting picture. With ordered files, run `shatter stitch first.png second.png --dry-run --json` to inspect frame states, then use `--out page.png` in place of `--dry-run` to save the join.
+
+![The saved page alongside Shatter's list of joined frames](pictures/scroll.png)
 
 ## Find and read a capture
 
 Use the **Library** search to find names, apps, tags, words or codes. Try `tag:work yesterday` or `kind:video last week`. Press **Space** to preview a capture or **Return** to open it. Switch to **List** to choose and resize columns.
 
-![Library in List view](pictures/library-list.png)
+![List view in a Library seeded with 5,000 example captures](pictures/library-list.png)
 
-In a picture preview, open **Words**. Select lines to copy them, or correct a line and press **Return**. Set **Word search address** or **Word translation address** under **Advanced** in Settings to show Search or Translate. Words shows the address before you open it.
+![Searching the same Library for the two dashboard pictures](pictures/library-search.png)
+
+In a picture preview, open **Words**. Select lines to copy them, or correct a line and press **Return**. Check copied code against the picture, especially punctuation and indentation. All six programming pictures in the [unseen set](../wiki/words.md) needed corrections. Set **Word search address** or **Word translation address** under **Advanced** in Settings to show Search or Translate. Words shows the address before you open it.
 
 ![Words with a line selected on a sample receipt](pictures/words.png)
 
-Select two pictures and choose **Compare**. Drag the divider to see more of either picture. **Compare cutout** compares one picture with its extracted foreground.
+Select two pictures and choose **Compare**. Drag the divider to see more of either picture. Choose **Changes** to read what moved or what words changed. Use the arrow keys to step through the changes. **Compare cutout** compares one picture with its extracted foreground.
 
-![Comparison of the original and framed dashboard](pictures/compare.png)
+![Divider across the old and new versions of a sample dashboard](pictures/compare.png)
+
+![Changes lists the changed dashboard heading alongside both pictures](pictures/changes.png)
 
 To check a page against a named reference, use `shatter compare approved.png current.png --check --skip 1100 0 100 80 --area chart 400 200 400 200 --out diff.png --json`. This ignores a clock in the top right. The result gives `pass:true` when at least one pixel was compared and none differed beyond the tolerance. Read `pass` even when the command succeeds. The optional output marks the differences. Omit `--check` for a preview, boxes and word changes. These options also work with `since ID`.
 
@@ -34,17 +40,19 @@ Repeat `--area NAME X Y W H` to count changes in up to 32 rectangles, in pixels 
 
 Open a capture in the editor and choose a tool. Hover to see its shortcut. **Shapes** includes rectangles, ellipses, triangles, polygons, stars and freeform shapes. Select a mark in **Layers** to change its color, size or order. **Command–D** duplicates it and **Command–Z** undoes the last edit.
 
-![Editor with the Shapes menu open](pictures/editor.png)
+![Editor with an arrow, step and highlighter on the example chat](pictures/editor.png)
+
+![Shapes menu open beside the example chat](pictures/shapes.png)
 
 Use **Redact** to cover private details. **Export** makes a separate file with the marks applied.
 
-In the editor choose **Redact** and **Redact private words**. One Undo removes the whole group. Before sharing, check the whole export, including both ends of each cover and any visible text. Shatter can miss private words without a warning. See the [pattern list](edit.md#private-words) and [first-sight results](../wiki/private-words.md).
+In the editor choose **Redact** and **Redact private words**. One Undo removes the whole group. Shatter fully covered 87% of private values on [unseen example pictures](../wiki/private-words.md). It can miss a value without a warning. Before sharing, check the whole export, including both ends of each cover and any visible text. See the [pattern list](edit.md#private-words).
+
+![Redact private words applied solid covers and flagged a place to check](pictures/redaction.png)
 
 In Terminal, use `shatter prepare batch incoming --redact private --folder checked --dry-run` to check a folder. Remove `--dry-run` to write 1.png, 2.png and so on in filename order. The command reads up to 32 visible PNG, JPEG, WebP, HEIC, TIFF and GIF files directly inside the folder. To set the order, list files in place of `incoming`. Use a new folder outside the Library and protected locations. Batch output is flattened. It adds nothing to the Library. Redaction reads at full size or larger. A missing match, unreadable picture or changed input stops the whole batch and reports the picture number.
 
 Use `--redact-text "Project name"` to cover all matches for a phrase. Add `--arrow "Review" --step "Send"` to point to words wherever they move. Choose `--match 2` or `--match all` for the arrow and step. These options also work with `prepare --file INPUT --out OUTPUT.png` to keep one editable capture in the Library.
-
-![Export with two sample email addresses redacted](pictures/redaction.png)
 
 Use **Backdrop** to frame a picture and **Effects** to add finishes. Save a sequence under **Presets** to reuse it. Pack a preset as a `.shatter-effects` file to take its settings and image assets to another Mac.
 
@@ -54,15 +62,19 @@ Use **Backdrop** to frame a picture and **Effects** to add finishes. Save a sequ
 
 Choose **Record Area** or **Record Screen**. Use **Record Setup** to choose the area, format, frame rate, audio or countdown first. GIF records pictures. M4A records one sound source. The menu shows elapsed time and **Stop Recording**.
 
+The setup, player and export below were checked on generated files and frames. Live recording by hand from Start through Stop still needs a check in the installed app.
+
 ![Recording setup bar with MP4 selected](pictures/record-setup.png)
 
 Open the recording to play it, trim either end, cut a section or add a zoom or cover over part of the timeline. **Demo** adds a backdrop and can zoom at recorded clicks. **Pull request** prepares a smaller, muted clip. Export an MP4, MOV or GIF.
 
 Choose **Sharing** for an H.264 MP4 that plays on most devices, **Editing** for a ProRes MOV, or **Archiving** for a high-quality HEVC MP4. Archiving is still lossy. Keep the original if you need an exact copy. Editing uses ProRes 422 for opaque video and ProRes 4444 for video with transparency.
 
-Use `video render latest --for sharing --out review.mp4` or `video convert clip.mov --for archiving --out archive.mp4`. Add `--dry-run` to see the choice first. For a smaller file, replace `--for sharing` with `--codec hevc --quality 55`. Quality runs from 0 to 100. A higher number keeps more detail. Choose `--bitrate` instead to target an average number of bits per second.
+![The video Export form with Sharing, Editing and Archiving](pictures/video-export.png)
 
-For a cut without re-encoding, use `video trim input.mp4 --from 1 --to 3 --lossless --out part.mp4`. Check the reported start because it moves back to a keyframe. Use `video join first.mp4 second.mp4 --lossless --out both.mp4` to keep matching video and audio tracks in order. Use MOV for ProRes. To keep exact cuts from the editor, use `video render latest --lossless --out cuts.mov`. Every kept section must start on a keyframe. Omit `--lossless` if the edit needs drawing.
+Use `shatter video render latest --for sharing --out review.mp4` or `shatter video convert clip.mov --for archiving --out archive.mp4`. Add `--dry-run` to see the choice first. To tune an HEVC export, replace `--for sharing` with `--codec hevc --quality 55`. Quality runs from 0 to 100. A higher number keeps more detail. Choose `--bitrate` to target an average number of bits per second.
+
+For a cut without re-encoding, use `shatter video trim input.mp4 --from 1 --to 3 --lossless --out part.mp4`. Check the reported start because it moves back to a keyframe. Use `shatter video join first.mp4 second.mp4 --lossless --out both.mp4` to keep matching video and audio tracks in order. Use MOV for ProRes. To keep exact cuts from the editor, use `shatter video render latest --lossless --out cuts.mov`. Every kept section must start on a keyframe. Omit `--lossless` if the edit needs drawing.
 
 ![Muted sample clip in the expanded player](pictures/player.png)
 
@@ -74,7 +86,7 @@ Under **Workflows**, save steps such as reading, redacting and exporting a captu
 
 Under **Uploaders**, choose an existing folder or add a server profile. You can import a ShareX `.sxcu` file. Check its destination before sending a sample. Use **Browse** on a storage profile to list, preview and download files. Rename checks whether the new name is already in use.
 
-![Browsing a local example server](pictures/server.png)
+![Uploaders showing a confirmed share to the loopback example host](pictures/server.png)
 
 ### Read an uploader reply
 

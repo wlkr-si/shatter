@@ -276,7 +276,7 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
         if shatter.field(step, "save").is_null() { obj.push("save", .Bool { value: false }) }
         if shatter.field(step, "copy").is_null() { obj.push("copy", .Bool { value: false }) }
     }
-    let target = op.starts_with("edit.") || op.starts_with("history.") || op.starts_with("copy.")
+    let target = op == "effect.add" || op.starts_with("edit.") || op.starts_with("history.") || op.starts_with("copy.")
     if !explicit && (target || op == "edit" || op == "render" || op == "export" || op == "save" || op == "share" || op == "print" || op == "reveal" || op == "open") {
         obj.push("id", .Str { value: id.clone() })
     }

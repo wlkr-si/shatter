@@ -22,7 +22,7 @@ pub fn workflow_approvals(doc: str) -> Vec<str> {
         let op = (step.get("ask") ?? .Null).as_str() ?? ""
         let local = match op {
             "edit" | "edit.add" | "edit.apply" | "edit.show" | "edit.kinds" | "edit.move" | "edit.set" | "edit.remove" | "edit.order" | "edit.crop" | "edit.undo" | "edit.redo" | "edit.reset" => true,
-            "effects.list" | "effects.apply" | "effects.preview" | "effects.sheet" | "render" | "export" | "image.convert" | "image.thumb" => true,
+            "effect.add" | "effects.list" | "effects.apply" | "effects.preview" | "effects.sheet" | "render" | "export" | "image.convert" | "image.thumb" => true,
             "copy.path" | "copy.folder" | "clipboard.write" | "pin.open" | "history.tag" | "reveal" => true,
             "history.show" | "history.list" | "history.search" | "text.read" | "codes.read" | "image.info" | "video.info" | "status" | "describe" => true,
             "save" | "name.preview" => !((step.get("pattern") ?? .Null).as_str() ?? "").contains("%rf{"),

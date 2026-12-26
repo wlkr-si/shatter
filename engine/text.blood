@@ -30,6 +30,14 @@ priv fn reading_identity(path: str) -> str needs { std.sys.Fs } {
 
 pub fn read_text(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "text.languages" { return shatter.native.call("text.read", "{\"list\":true}") }
+    let single = shatter.field(request, "single_line")
+    let paragraphs = shatter.field(request, "paragraphs")
+    if (!single.is_null() && !single.is_bool()) || (!paragraphs.is_null() && !paragraphs.is_bool()) {
+        return shatter.refuse("usage", "Set single_line and paragraphs to true or false.")
+    }
+    let join = single.as_bool() ?? false
+    let prose = paragraphs.as_bool() ?? false
+    if join && prose { return shatter.refuse("usage", "Choose either a single line or separate paragraphs.") }
     let input = picture_request(request)
     if !shatter.text(input, "error").is_empty() { return input }
     let path = shatter.text(input, "path")
@@ -55,7 +63,7 @@ pub fn read_text(request: str) -> str needs { World } {
             if shatter.field(matched, "boxes").len() == 0 { return shatter.text_miss(raw, shatter.text(on.encode(), "text")) }
         }
     }
-    let page = shatter.reading_order(raw)
+    let page = shatter.reading_order(raw, prose && identity.is_empty())
     if !shatter.text(page, "error").is_empty() { return page }
     let result = if shatter.flag(request, "plain") {
         let source = std.json.Value.parse(page) ?? .Null
@@ -67,6 +75,16 @@ pub fn read_text(request: str) -> str needs { World } {
     if on.is_object() {
         result = shatter.put(result, "boxes", shatter.field(matched, "boxes").encode())
         if pattern { result = shatter.put(result, "counts", shatter.field(matched, "counts").encode()) }
+    }
+    if join {
+        let lines: Vec<str> = []
+        for part in shatter.text(page, "text").replace("\t", "\n").lines() {
+            let line = part.trim()
+            if !line.is_empty() { lines.push(line) }
+        }
+        result = shatter.put_text(result, "text", std.text.join(lines, " "))
+    } else if prose && !identity.is_empty() {
+        result = shatter.put_text(result, "text", shatter.text(shatter.reading_order(raw, true), "text"))
     }
     if id.is_empty() { return result }
     let changed = false
@@ -97,5 +115,12 @@ pub fn codes(request: str) -> str needs { World } {
     if !problem.is_empty() { return problem }
     let scale = shatter.field(request, "scale")
     if !scale.is_null() && ((scale.as_u64() ?? 0) < 1 || (scale.as_u64() ?? 0) > 16) { return shatter.refuse("usage", "Choose a whole scale from 1 to 16.") }
+    let size = shatter.field(request, "size")
+    if !size.is_null() {
+        let side = size.as_u64() ?? 0
+        if side < 64 || side > 2048 || !scale.is_null() || (shatter.field(request, "kind").as_str() ?? "qr") != "qr" {
+            return shatter.refuse("usage", "Use size 64 to 2048 for QR codes only, without scale.")
+        }
+    }
     shatter.native.call("codes.make", request)
 }

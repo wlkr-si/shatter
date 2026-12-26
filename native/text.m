@@ -259,9 +259,14 @@ static NSDictionary *MakeCode(NSDictionary *input, ShatterError error) {
   CIImage *code = filter.outputImage;
   if (!code || CGRectIsEmpty(code.extent)) return ShatterFail(error, @"refused", @"This code cannot hold that message.");
   CGRect frame = CGRectInset(code.extent, -4, -4);
-  NSInteger w = frame.size.width * scale, h = frame.size.height * scale;
+  NSInteger size = [input[@"size"] integerValue];
+  if (size) {
+    scale = size / (NSInteger)frame.size.width;
+    if (scale < 1) return ShatterFail(error, @"refused", @"Choose a larger QR size to keep the white margin.");
+  }
+  NSInteger w = size ?: frame.size.width * scale, h = size ?: frame.size.height * scale;
   if (w * h > 33554432) return ShatterFail(error, @"refused", @"Choose a smaller scale.");
-  NSDictionary *info = @{@"path": out, @"kind": kind, @"w": @(w), @"h": @(h), @"changed": [input[@"dry"] boolValue] ? @NO : @YES};
+  NSDictionary *info = @{@"path": out, @"kind": kind, @"w": @(w), @"h": @(h), @"changed": [input[@"dry"] boolValue] ? @NO : @YES, @"dry": @([input[@"dry"] boolValue])};
   if ([input[@"dry"] boolValue]) return info;
   CGImageRef bars = [[CIContext context] createCGImage:code fromRect:code.extent];
   NSBitmapImageRep *png = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
@@ -273,7 +278,8 @@ static NSDictionary *MakeCode(NSDictionary *input, ShatterError error) {
   CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
   CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
   CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-  CGContextDrawImage(ctx, CGRectInset(CGRectMake(0, 0, w, h), 4 * scale, 4 * scale), bars);
+  NSInteger bw = CGImageGetWidth(bars) * scale, bh = CGImageGetHeight(bars) * scale;
+  CGContextDrawImage(ctx, CGRectMake((w - bw) / 2, (h - bh) / 2, bw, bh), bars);
   CGImageRelease(bars);
   NSData *data = [png representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
   if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;

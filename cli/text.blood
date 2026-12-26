@@ -7,8 +7,8 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let req = "{\"ask\":\"text.read\",\"path\":${shatter.quote(picture_source(args[start]))},\"dry\":$dry}"
     let i = start + 1
     while i < args.len() {
-        if args[i] == "--accurate" || args[i] == "--plain" {
-            req = shatter.put(req, if args[i] == "--plain" { "plain" } else { "accurate" }, "true")
+        if args[i] == "--accurate" || args[i] == "--plain" || args[i] == "--single-line" || args[i] == "--paragraphs" {
+            req = shatter.put(req, args[i][2..args[i].len()].clone().replace("-", "_"), "true")
             i += 1
             continue
         }
@@ -20,7 +20,7 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 let key = if args[i] == "--on-text" { "text" } else { "pattern" }
                 req = shatter.put(req, "on", shatter.put("{}", key, shatter.quote(args[i + 1])))
             }
-            _ => { return usage("Use --accurate, --plain, --languages, --on-text or --on-pattern.") }
+            _ => { return usage("Use --accurate, --plain, --single-line, --paragraphs, --languages, --on-text or --on-pattern.") }
         }
         i += 2
     }
@@ -40,8 +40,8 @@ pub fn codes_command(args: Vec<str>, dry: bool) -> str needs { World } {
         match args[i] {
             "--out" => { req = shatter.put(req, "out", shatter.quote(absolute(value))) }
             "--kind" => { req = shatter.put(req, "kind", shatter.quote(std.text.lower(value))) }
-            "--scale" => { req = shatter.put(req, "scale", std.text.show(std.num.parse_u64(value) ?? 0)) }
-            _ => return usage("Use --out, --kind or --scale."),
+            "--scale" | "--size" => { req = shatter.put(req, args[i][2..args[i].len()], std.text.show(std.num.parse_u64(value) ?? 0)) }
+            _ => return usage("Use --out, --kind, --scale or --size."),
         }
         i += 2
     }

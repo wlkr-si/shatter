@@ -68,6 +68,9 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 
 ## Other common tasks
 
+- `text FILE --plain --single-line` joins OCR rows and table cells with spaces. Choose `--paragraphs` instead for wrapped prose with blank lines between blocks. Both change only the returned text. The underlying lines, boxes and search index keep their layout.
+- `codes make "Fold and Grain" --size 513 --out qr.png` centers a QR on an exact square of 64 to 2048 pixels. Use `--scale` instead for a fixed module size.
+
 - `combine A B C --direction horizontal --wrap 2 --align center --gap 12 --fill '#FFFFFF' --out sheet.png` makes rows of two. Omit the fill for transparency. Use top, center or bottom for rows and left, center or right for vertical columns. A dry run gives the pixel dimensions.
 
 - `window film ID --duration 8` records the open Shatter window even when covered. Use its numeric `window.id` from status. It returns a silent recording in history, without a pointer, at up to 10 snapshots per second.

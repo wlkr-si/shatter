@@ -332,7 +332,7 @@ priv fn code_line(s: str) -> bool {
     s.ends_with("{") || s.ends_with(";")
 }
 
-priv fn read_column(lines: Vec<ReadLine>, split: i64, second: bool, mut sorted: Vec<ReadLine>, mut out: str) {
+priv fn read_column(lines: Vec<ReadLine>, split: i64, second: bool, paragraphs: bool, mut sorted: Vec<ReadLine>, mut out: str) {
     let order: Vec<u64> = []
     let base: i64 = -1
     let cell: i64 = 1
@@ -349,6 +349,7 @@ priv fn read_column(lines: Vec<ReadLine>, split: i64, second: bool, mut sorted: 
     order.sort_by { a, b => std.Ord.cmp(midline(lines[a]), midline(lines[b])) }
     let i: u64 = 0
     let last_y: i64 = 0
+    let previous_cells = false
     while i < order.len() {
         let first = lines[order[i]]
         let row: Vec<u64> = []
@@ -358,9 +359,15 @@ priv fn read_column(lines: Vec<ReadLine>, split: i64, second: bool, mut sorted: 
         }
         row.sort_by { a, b => std.Ord.cmp(lines[a].x, lines[b].x) }
         if last_y > 0 {
-            out.push("\n")
-            if midline(first) - last_y > first.h * (if base >= 0 { 3 } else { 4 }) && row.len() == 1 { out.push("\n") }
+            let distance = midline(first) - last_y
+            if paragraphs && base < 0 {
+                out.push(if distance > first.h * 2 { "\n\n" } else if row.len() > 1 || previous_cells { "\n" } else { " " })
+            } else {
+                out.push("\n")
+                if distance > first.h * (if base >= 0 { 3 } else { 4 }) && row.len() == 1 { out.push("\n") }
+            }
         }
+        previous_cells = row.len() > 1
         last_y = midline(first)
         let right: i64 = -1
         for index in row {
@@ -380,12 +387,12 @@ priv fn read_column(lines: Vec<ReadLine>, split: i64, second: bool, mut sorted: 
     }
 }
 
-pub fn reading_order(raw: str) -> str {
+pub fn reading_order(raw: str, paragraphs: bool = false) -> str {
     let .Ok(page) = try std.json.decode<Reading>(raw) else { return refuse("failed", "Could not read the Vision result.") }
     let split = gutter(page.lines)
     let sorted: Vec<ReadLine> = []
     let out = ""
-    read_column(page.lines, split, false, mut sorted, mut out)
-    if split > 0 { read_column(page.lines, split, true, mut sorted, mut out) }
+    read_column(page.lines, split, false, paragraphs, mut sorted, mut out)
+    if split > 0 { read_column(page.lines, split, true, paragraphs, mut sorted, mut out) }
     std.json.encode(Reading { w: page.w, h: page.h, lines: sorted, text: out, recognition: page.recognition.clone() })
 }

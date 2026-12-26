@@ -238,12 +238,25 @@ priv fn recover_journal(path: str, record: str, trashed: str) -> str needs { Wor
     ""
 }
 
-priv fn recover_uploader_journals() -> str needs { World } fails { std.sys.IoError } {
+priv fn recover_uploader_journals(starting: bool = false) -> str needs { World } fails { std.sys.IoError } {
     let root = profile_dir()
     for entry in std.sys.Fs.list(root)? {
         let name = entry.name
         if !(entry.kind is .File) || !name.ends_with(".json") { continue }
-        if name.starts_with("journal-uploader-") {
+        if starting && name.starts_with("prediction-") {
+            let id = name["prediction-".len()..name.len()-5]
+            if !share_id_valid(id) { continue }
+            let path = "$root/share-$id.json"
+            let receipt = read_json(path) ?? { continue }
+            let prediction = shatter.field(receipt,"prediction")
+            if shatter.flag(receipt,"unconfirmed") && prediction.is_object() {
+                let cleared = shatter.native.call("clipboard.retract",prediction.encode())
+                if share_problem(cleared) { continue }
+                let result = shatter.put(share_receipt(receipt),"retracted",std.json.encode(shatter.flag(cleared,"changed")))
+                std.sys.Fs.write_atomic(path,result)?
+            }
+            std.sys.Fs.remove("$root/$name")?
+        } else if name.starts_with("journal-uploader-") {
             let id = name["journal-uploader-".len()..name.len() - 5]
             if !share_id_valid(id) { continue }
             let recovery = recover_journal("$root/$name", profile(id), "${home()}/trash/uploader-$id.sxcu")?
@@ -262,7 +275,7 @@ pub fn sweep_credentials() needs { World } {
     try {
         let lock = state_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
-        let problem = recover_uploader_journals()?
+        let problem = recover_uploader_journals(true)?
         if !problem.is_empty() { note("credentials", shatter.text(problem, "code")) }
     } catch { std.sys.IoError { .. } => note("credentials", "failed") }
 }
@@ -587,14 +600,23 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let receipt_path = "${profile_dir()}/share-$generated.json"
     let pending = "{\"id\":\"$generated\",\"uploader\":${shatter.quote(id)},\"capture\":${shatter.quote(capture_id)},\"transfer\":${shatter.quote(transfer)},\"unconfirmed\":true,\"warning\":\"No final result yet. Check the destination before retrying.\"}"
     if storage { pending = shatter.put_text(pending, "key", key) }
+    let ticket = "{}"
+    let index = "${profile_dir()}/prediction-$generated.json"
+    if !prediction.is_empty() {
+        ticket = shatter.native.call("clipboard.reserve",request)
+        if share_problem(ticket) { return ticket }
+        ticket = shatter.put_text(ticket,"text",prediction)
+        pending = shatter.put(pending,"prediction",ticket)
+    }
     let stage = "$out.receipt"
     std.sys.Fs.write_atomic(stage, pending)?
     defer { std.sys.Fs.remove(stage) ?? () }
     std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(receipt_path))?
     defer { size_change(["uploaders/share-$generated.json", "uploaders/journal-share-$generated.json"]) }
-    let early = "{}"
+    defer { if !prediction.is_empty() { std.sys.Fs.remove(index) ?? () } }
     if !prediction.is_empty() {
-        early = share_copy(request, prediction, "")
+        std.sys.Fs.write_atomic(index,"{}")?
+        let early = share_copy(request, prediction, shatter.text(ticket,"marker"))
         if share_problem(early) {
             std.sys.Fs.remove(receipt_path) ?? ()
             return early
@@ -608,7 +630,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         shatter.SxcuError { field } => shatter.refuse("usage", "Check the $field."),
     } }
     if !prediction.is_empty() && (share_problem(reply) || shatter.text(reply, "url") != prediction) {
-        let cleared = share_copy(request, "", shatter.field(early, "change").encode())
+        let cleared = shatter.native.call("clipboard.retract",ticket)
         reply = shatter.put(reply, "retracted", std.json.encode(shatter.flag(cleared, "changed")))
     }
     if share_problem(reply) {
@@ -618,7 +640,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
             return reply
         }
         let detail = shatter.field(reply, "receipt")
-        let unsure = if detail.is_object() { detail.encode() } else { pending.clone() }
+        let unsure = if detail.is_object() { detail.encode() } else { share_receipt(pending) }
         let unsure = shatter.put(shatter.put(shatter.put(unsure, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
         let kept = keep_receipt(receipt_path, shatter.put(unsure, "transfer", shatter.quote(transfer)))
         let refusal = shatter.refuse(shatter.text(reply, "code"), "${shatter.text(reply, "error")} It may have finished. Check upload $generated in share history.")
@@ -650,11 +672,11 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
 }
 
 priv fn share_receipt(item: str) -> str {
-    if shatter.field(item, "folder_store").is_null() { return item.clone() }
+    if shatter.field(item, "folder_store").is_null() && shatter.field(item,"prediction").is_null() { return item.clone() }
     let .Object { keys, values } = shatter.parse_json(item) else { return item.clone() }
     let result = std.json.object()
     for i in 0..keys.len() {
-        if keys[i] != "folder_store" { result.push(keys[i], values[i]) }
+        if keys[i] != "folder_store" && keys[i] != "prediction" { result.push(keys[i], values[i]) }
     }
     result.finish().encode()
 }
@@ -960,9 +982,9 @@ priv fn after_issue(request: str, after: str) -> str {
     ""
 }
 
-priv fn share_copy(request: str, value: str, change: str) -> str needs { World } {
+priv fn share_copy(request: str, value: str, marker: str) -> str needs { World } {
     let copy = "{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(value)},\"dry\":${shatter.flag(request,"dry")}}"
-    if !change.is_empty() && change != "null" { copy = shatter.put(copy,"if_change",change) }
+    if !marker.is_empty() { copy = shatter.put_text(copy,"prediction_marker",marker) }
     if !shatter.field(request,"pasteboard").is_null() { copy = shatter.put_text(copy,"pasteboard",shatter.text(request,"pasteboard")) }
     picture(copy)
 }

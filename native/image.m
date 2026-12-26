@@ -1029,6 +1029,31 @@ static NSURL *ClipboardFolder(NSString *root, NSPasteboard *board) {
   return [[NSURL fileURLWithPath:root isDirectory:YES] URLByAppendingPathComponent:key isDirectory:YES];
 }
 
+static NSString *const PredictionType = @"si.wlkr.shatter.prediction";
+
+static NSString *PredictionTag(NSString *marker, NSInteger change) {
+  return [NSString stringWithFormat:@"%@:%ld", marker, (long)change];
+}
+
+static NSDictionary *RetractPrediction(NSDictionary *input, ShatterError error) {
+  NSString *marker = input[@"marker"];
+  NSString *text = input[@"text"];
+  NSString *name = input[@"pasteboard"];
+  if (![marker isKindOfClass:NSString.class] || ![[NSUUID alloc] initWithUUIDString:marker] ||
+      ![text isKindOfClass:NSString.class] || !text.length || ![name isKindOfClass:NSString.class] || !name.length)
+    return ShatterFail(error, @"usage", @"Invalid predicted link receipt.");
+  NSPasteboard *board = Board(input);
+  @synchronized (NSPasteboard.class) {
+    NSInteger change = board.changeCount;
+    if (![board.types containsObject:PredictionType] ||
+        ![[board stringForType:PredictionType] isEqual:PredictionTag(marker, change)] ||
+        ![[board stringForType:NSPasteboardTypeString] isEqual:text] || board.changeCount != change)
+      return @{@"changed": @NO};
+    [board clearContents];
+    return @{@"changed": @YES};
+  }
+}
+
 static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDictionary *input, ShatterError error) {
   NSPasteboard *board = Board(input);
   NSString *root = input[@"file_cache"];
@@ -1050,6 +1075,9 @@ static NSDictionary *WriteClipboard(NSPasteboardItem *item, NSData *png, NSDicti
       }
     }
     NSInteger change = [board clearContents];
+    NSString *marker = input[@"prediction_marker"];
+    if ([marker isKindOfClass:NSString.class] && ![item setString:PredictionTag(marker, change) forType:PredictionType])
+      return ShatterFail(error, @"failed", @"Could not mark the predicted link.");
     if (![board writeObjects:@[item]]) {
       if (file) [files removeItemAtURL:file error:nil];
       return ShatterFail(error, @"busy", @"The clipboard changed. Try copying again.");
@@ -1566,6 +1594,12 @@ void ShatterOpenImage(void) {
   });
   ShatterRegister(@"clipboard.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Paste(input, error);
+  });
+  ShatterRegister(@"clipboard.reserve", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return @{@"pasteboard": Board(input).name, @"marker": NSUUID.UUID.UUIDString};
+  });
+  ShatterRegister(@"clipboard.retract", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return RetractPrediction(input, error);
   });
   ShatterRegister(@"clipboard.write", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return Copy(input, error);

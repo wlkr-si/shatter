@@ -510,9 +510,10 @@ priv fn show_workflow_prompt(ticket: str) needs { World } {
         let lock = window_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
         if !current_prompt(ticket) { return }
-        let now = open_window("", false, look_at_window())?
+        let old = look_at_window()
+        let now = open_window(if old.open { "" } else { "workflows" }, false, old)?
         if !current_prompt(ticket) { return }
-        act(now.door, .Show { page: "workflows" })?
+        if old.open { act(now.door, .Show { page: "workflows" })? }
         if current_prompt(ticket) { bring_forward(now.door)? }
     } catch {
         WindowError { code, .. } => note("workflow.prompt", code),
@@ -527,8 +528,9 @@ pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
     try {
         let lock = window_lock()?
         defer { std.sys.Fs.close(move lock) ?? () }
-        let now = open_window("library", false, look_at_window())?
-        act(now.door, .Show { page: "library" })?
+        let old = look_at_window()
+        let now = open_window("library", false, old)?
+        if old.open && old.page == "library" { act(now.door, .Show { page: "library" })? }
         if (try screen(now.door)?.seek("close-preview")).is_ok() {
             act(now.door, .Press { target: "close-preview" })?
         }

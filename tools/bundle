@@ -56,6 +56,9 @@ cat > "$app/Contents/Info.plist" <<EOF
 <key>NSScreenCaptureUsageDescription</key><string>Shatter captures screens, windows and areas on your Mac.</string>
 </dict></plist>
 EOF
+if [ "${SHATTER_BUILD:-release}" = dev ]; then
+  for key in CFBundleDocumentTypes UTImportedTypeDeclarations CFBundleURLTypes NSServices; do plutil -remove "$key" "$app/Contents/Info.plist"; done
+fi
 plutil -lint -s "$app/Contents/Info.plist"
 sign() {
   codesign --force --options runtime --timestamp=none --sign "$identity" --identifier "$2" --requirements "=designated => identifier \"$2\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$1"

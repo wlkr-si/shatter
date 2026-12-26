@@ -1654,7 +1654,11 @@ void ShatterOpenTools(void) {
   });
   ShatterRegister(@"file.metadata.links", ^NSDictionary *(NSDictionary *input, ShatterError error) { return PictureLinks(input, error); });
   ShatterRegister(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardView(input, error); });
-  ShatterRegister(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) { return ClipboardTool(input, YES, error); });
+  ShatterRegister(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    @synchronized (NSPasteboard.class) {
+      return ClipboardTool(input, YES, error);
+    }
+  });
   ShatterRegister(@"image.combine", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Combine(input, error); });
   ShatterRegister(@"image.split", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Split(input, error); });
   ShatterRegister(@"image.publish-folder", ^NSDictionary *(NSDictionary *input, ShatterError error) {

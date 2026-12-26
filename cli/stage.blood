@@ -63,7 +63,7 @@ priv fn stage_value(mut transfer: Transfer, key: str, value: std.json.Value) -> 
     value.clone()
 }
 
-priv fn exchange(request: str, patience: u64) -> str needs { World } fails { std.sys.IoError } {
+priv fn exchange(request: str, patience: u64, cancelled: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let tag = "transfer-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
     let root = "${home()}/run"
     let inbound = "$root/inbox/$tag"
@@ -80,11 +80,12 @@ priv fn exchange(request: str, patience: u64) -> str needs { World } fails { std
     if op == "record.start" && !transfer.target.is_empty() {
         return shatter.refuse("refused", "Record into Shatter history, then export the finished file to this folder.")
     }
-    let reply = talk(door(), prepared, patience)
-    if !shatter.flag(request, "dry") && (op == "edit.flush" || ((op.starts_with("edit.") || op == "edit" || op == "effect.add") && shatter.flag(reply, "changed"))) {
+    let reply = talk_client(door(), prepared, patience, cancelled)
+    if !cancelled() && !shatter.flag(request, "dry") && (op == "edit.flush" || ((op.starts_with("edit.") || op == "edit" || op == "effect.add") && shatter.flag(reply, "changed"))) {
         reply = shatter.engine.command_copy(reply)
     }
     if !transfer.target.is_empty() {
+        if cancelled() { return shatter.refuse("refused", "The request was cancelled.") }
         if !shatter.flag(request, "dry") && shatter.text(reply, "error").is_empty() {
             let overwrite: std.sys.CopyOverwrite = if replace { .Replace } else { .FailIfExists }
             let _ = std.sys.Fs.copy_file_with(transfer.output, transfer.target, std.sys.CopyOptions { overwrite })?
@@ -98,6 +99,11 @@ priv fn exchange(request: str, patience: u64) -> str needs { World } fails { std
 }
 
 pub fn staged_ask(request: str, patience: u64) -> str needs { World } {
+    staged_ask_client(request, patience, { => false })
+}
+
+pub fn staged_ask_client(request: str, patience: u64, cancelled: || -> bool) -> str needs { World } {
+    if cancelled() { return shatter.refuse("refused", "The request was cancelled.") }
     if !(std.sys.Fs.exists(door()) ?? false) { return shatter.refuse("not-running", "Start Shatter with shatter up.") }
-    try { exchange(request, patience)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
+    try { exchange(request, patience, cancelled)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
 }

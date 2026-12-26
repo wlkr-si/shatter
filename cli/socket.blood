@@ -226,7 +226,7 @@ priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>
             let quick = match name {
                 "workflow.next" | "workflow.skip" | "workflow.choose" | "workflow.stop" | "workflow.runs" => true,
                 "capture.status" | "capture.stop" | "scroll.status" | "scroll.stop" | "network.status" | "network.stop" => true,
-                "record.status" | "record.stop" | "record.discard" | "record.restart" | "record.pause" => true,
+                "record.status" | "record.stop" | "record.discard" | "record.restart" | "record.pause" | "record.resume" => true,
                 "share.status" | "share.cancel" | "file.hash.status" | "file.hash.cancel" | "video.convert.status" | "video.convert.cancel" => true,
                 "overlay.act" | "overlay.close" | "pin.close" => true,
                 "monitor" | "highlight" => match shatter.text(line, "action") { "stop" | "status" => true, _ => false },

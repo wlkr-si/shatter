@@ -624,26 +624,35 @@ priv fn backup_exchange(root: str, stage: str, trash: str, items: Vec<BackupMove
         let source = "$root/$name"
         let incoming = "$stage/$name"
         let previous = "$trash/$name"
-        let moved_old = false
         let error = try {
             if item.previous {
                 std.sys.Fs.make_dir_all(std.path.parent(previous) ?? "")?
-                std.sys.Fs.rename(source, previous)?
-                moved_old = true
-            }
-            if item.incoming { std.sys.Fs.rename(incoming, source)? }
+                if item.incoming {
+                    std.sys.Fs.rename(incoming, previous)?
+                    errdefer { std.sys.Fs.rename(previous, incoming) ?? () }
+                    std.sys.Fs.exchange(source, previous)?
+                } else { std.sys.Fs.rename(source, previous)? }
+            } else { std.sys.Fs.rename(incoming, source)? }
             ""
         } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if error.is_empty() {
             done += 1
             continue
         }
-        if moved_old { std.sys.Fs.rename(previous, source) ?? () }
+        let incomplete = false
         for i in 0..done {
             let undo = items[done - i - 1]
             let key = undo.name
-            if undo.incoming { std.sys.Fs.rename("$root/$key", "$stage/$key") ?? () }
-            if undo.previous { std.sys.Fs.rename("$trash/$key", "$root/$key") ?? () }
+            if undo.incoming && undo.previous {
+                if (try std.sys.Fs.exchange("$root/$key", "$trash/$key")).is_ok() {
+                    std.sys.Fs.rename("$trash/$key", "$stage/$key") ?? ()
+                } else { incomplete = true }
+            } else if undo.incoming {
+                if (try std.sys.Fs.rename("$root/$key", "$stage/$key")).is_err() { incomplete = true }
+            } else if (try std.sys.Fs.rename("$trash/$key", "$root/$key")).is_err() { incomplete = true }
+        }
+        if incomplete {
+            error = shatter.put(shatter.refuse("failed", "Could not undo every change. Check the library and the returned trash folder."), "changed", "true")
         }
         return shatter.put(error, "trash", shatter.quote(trash))
     }

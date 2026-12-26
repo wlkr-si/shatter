@@ -173,3 +173,20 @@ Use `video gif PATH --colors 32 --palette adaptive --dither ordered --out FILE.g
 Screen recordings sample pointer positions, button-down changes and the app owning the front window. Fast clicks may coalesce between samples. After 150,000 changes the recording continues and the trace reports `truncated`. The trace stays with the private original and is included only in original backups. Older traces can still be read and may contain window IDs. Existing copies outside the library stay independent of video edits.
 
 The video page starts muted. The playback slider changes only the preview. Press `player-sound` to mute or restore the previous level. Drag `player-volume` to set a percentage. Press `movie-full-size` to fill the window with the player and press Escape to return. Offscreen playback stays silent. Space toggles playback. Left and Right pause and step by the reciprocal of the reported frame rate. This is a time step on variable-rate footage. The strip shows twelve preview samples. The green handles select a playback range. Drag on the video with Redact, Pixelate, Arrow or Crop, or pick a spot for text or a zoom. The page converts the selection back to original time and pixels. Choose a zoom in the list or on its bar to move it, set its range or remove it. Trim, Cut and 2× use the selected range. All expands it again. `window tree` lists the controls, including `movie-demo`, `movie-pr`, `movie-edit-m3`, `move-zoom`, `movie-redact` and `movie-undo`. Use `window wait Playhead` for the finished preview.
+
+## Picture editor
+
+Open the editor menu beside Export or right-click the canvas. A right-click on a mark selects it. Choose Arrange tools for layout, automatic window fitting and optional right-click removal. Drag the toolbar grip to any edge. Lock toolbar holds it in place. Use the arrows to reorder buttons, plus to group a button with its neighbor above, and minus to separate a group. Reset toolbar restores the original edge, size and groups. Backslash hides and restores both tools and inspector. Shift-R rotates the view a quarter turn clockwise. Exports stay upright. Drag with the middle button to pan a zoomed picture.
+
+Use Shapes for rectangle, ellipse, triangle, polygon, star and freeform. Select a line or arrow and drag its middle handle to bend it. Arrow offers two shafts and four heads. Select a text or callout layer, then its font to search installed families. Command-D or Control-D duplicates a selected mark. Shift-Delete clears marks in one undo. Home, End, Page Up and Page Down move a mark to the front, back, up and down.
+
+Choose Shortcuts in the editor menu and press either slot beside an action to record a key. Escape cancels. In the command, read the default table from the `initial` field of `settings get editor_shortcuts --json`. The `value` object overrides those defaults. Give each action zero, one or two keys. Use modifier names in the order `cmd+ctrl+alt+shift+`, omitting any that are unused. A duplicate key refuses the whole change and names both actions. Reopen the editor after a command changes settings.
+
+```sh
+shatter settings set editor_shortcuts '{"arrow":["a","9"],"duplicate":["cmd+d","ctrl+d"]}'
+shatter settings apply '{"editor_groups":[["select"],["arrow","line"],["hand"]],"editor_edge":"top","editor_compact":true}'
+shatter shot shapes.png --page editor --do 'press group-1' --tree
+shatter settings set editor_shortcuts '{}'
+```
+
+Each inner array in `editor_groups` shares a button. Unlisted tools follow individually. `editor_locked`, `editor_auto_fit` and `editor_right_delete` default to false. Use `window press arrange-tools` and `window press reset-tools` with the toolbar unlocked to restore the default layout.

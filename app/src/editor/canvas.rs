@@ -89,7 +89,7 @@ fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
     let [x2, y2] = g.end;
     let mut m = match e.tool {
         "line" | "arrow" => json!({"x":x,"y":y,"x2":x2,"y2":y2}),
-        "pen" | "marker" => json!({"points":g.path}),
+        "pen" | "marker" | "freeform" => json!({"points":g.path}),
         "cut" => {
             let mut v = strip(e.cut_columns, g.start, g.end);
             v["edge"] = json!(e.cut_edge);
@@ -133,14 +133,19 @@ fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
     };
     m["kind"] = json!(e.tool);
     m["color"] = json!(e.color);
-    if matches!(e.tool, "line" | "arrow" | "pen" | "marker" | "rect" | "ellipse") {
+    if matches!(e.tool, "line" | "arrow" | "pen" | "marker" | "freeform" | "rect" | "ellipse" | "triangle" | "star" | "polygon") {
         m["width"] = json!(e.width)
     }
     m
 }
 
 fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Option<Operation> {
+    if tx.button() == rune::PointerButton::Middle {
+        return Some(Operation::Pan(frame.clamp_pan(e.pan)));
+    }
     tx.blur();
+    e.palette.dismiss();
+    e.font = None;
     e.input = None;
     match e.tool {
         "select" => {
@@ -172,7 +177,7 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
 fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: bool) {
     tx.instant();
     let e = &mut s.editor;
-    if e.before_effects.is_some() && !e.editing_marks() && e.tool == "select" {
+    if tx.button() != rune::PointerButton::Middle && e.before_effects.is_some() && !e.editing_marks() && e.tool == "select" {
         return;
     }
     let mut p = frame.unmap([d.x, d.y]);
@@ -186,7 +191,10 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
             return;
         }
         let Some(op) = start(e, p, d, frame, tx) else { return };
-        if matches!(op, Operation::Draw) && matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "crop") && snapping {
+        if matches!(op, Operation::Draw)
+            && matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "triangle" | "star" | "polygon" | "crop")
+            && snapping
+        {
             let (offset, _) = snap(e, frame, Bounds(p, p), "");
             p = std::array::from_fn(|i| p[i] + offset[i])
         }
@@ -207,7 +215,9 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
                 Some((Bounds(translate(a), translate(b)), field(m, "id")))
             }
             Operation::Resize(m, _) if kind(m) != "cut" => Some((Bounds(p, p), field(m, "id"))),
-            Operation::Draw if matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "crop") => Some((Bounds(p, p), "")),
+            Operation::Draw if matches!(e.tool, "arrow" | "line" | "rect" | "ellipse" | "triangle" | "star" | "polygon" | "crop") => {
+                Some((Bounds(p, p), ""))
+            }
             _ => None,
         };
         if let Some((source, skip)) = target {
@@ -227,7 +237,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
         Operation::Move(m) => shift(m, delta),
         Operation::Resize(m, i) => preview(m, resize(m, *i, p)),
         Operation::Draw => {
-            if matches!(e.tool, "pen" | "marker") && g.path.last() != Some(&p) {
+            if matches!(e.tool, "pen" | "marker" | "freeform") && g.path.last() != Some(&p) {
                 g.path.push(p)
             }
             mark(e, &g, frame)
@@ -266,6 +276,9 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
             if !moved && !matches!(e.tool, "emoji" | "step" | "cursor" | "text" | "callout") {
                 return;
             }
+            if e.tool == "freeform" && g.path.len() < 3 {
+                return;
+            }
             match e.tool {
                 "crop" => json!({"ask":"edit.crop","crop":Bounds(g.start,p).patch()}),
                 "emoji" | "image" | "text" | "callout" => {
@@ -300,7 +313,10 @@ fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
     let width = (n(m, "width") * f.scale).max(1.5);
     let [x, y, w, h] = b.rect();
     if m["points"].is_array() {
-        let path = points(m).into_iter().map(map).collect::<Vec<_>>();
+        let mut path = points(m).into_iter().map(map).collect::<Vec<_>>();
+        if matches!(kind(m), "freeform" | "polygon") && path.len() > 2 {
+            path.push(path[0]);
+        }
         if path.len() > 1 {
             shape = shape.stroke(path, width, if kind(m) == "marker" { color.alpha(0.48) } else { color })
         }
@@ -308,14 +324,34 @@ fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
     }
     match kind(m) {
         "line" | "arrow" => {
-            let [a, z] = [map(b.0), map(b.1)];
-            shape = shape.stroke([a, z], width, color);
+            let path = shaft(m, b).into_iter().map(map).collect::<Vec<_>>();
+            let [a, z] = [path[path.len() - 2], map(b.1)];
+            shape = shape.stroke(path, width, color);
             if kind(m) == "arrow" {
                 let angle = (z[1] - a[1]).atan2(z[0] - a[0]);
                 let tip = |offset: f32| [z[0] - width * 5. * (angle + offset).cos(), z[1] - width * 5. * (angle + offset).sin()];
                 shape = shape.fill([z, tip(0.43), tip(-0.43)], color);
             }
             shape
+        }
+        "triangle" | "polygon" | "star" => {
+            let star = kind(m) == "star";
+            let sides = match kind(m) {
+                "triangle" => 3,
+                "polygon" => m["sides"].as_u64().unwrap_or(6),
+                _ => m["sides"].as_u64().unwrap_or(5) * 2,
+            };
+            shape.stroke(
+                (0..=sides)
+                    .map(|i| {
+                        let r = if star && i % 2 == 1 { 0.45 } else { 1. };
+                        let a = std::f32::consts::TAU * i as f32 / sides as f32;
+                        map([x + w * (1. + r * a.sin()) / 2., y + h * (1. - r * a.cos()) / 2.])
+                    })
+                    .collect::<Vec<_>>(),
+                width,
+                color,
+            )
         }
         "ellipse" => shape.stroke(
             (0..=64)
@@ -397,13 +433,16 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
         el().picture(&e.id).instant_changes().absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).a11y_hidden();
     if let Some(image) = e.displayed() {
         for (i, &(offset, ref tile)) in image.tiles.iter().enumerate() {
-            let [x, y] = std::array::from_fn(|axis| frame.offset[axis] + offset[axis] * frame.scale);
             let (tw, th) = tile.size();
             let (tw, th) = (tw as f32 * frame.scale, th as f32 * frame.scale);
-            if x < w && y < h && x + tw > 0. && y + th > 0. {
+            let half = [tw / 2., th / 2.];
+            let center = frame.map(std::array::from_fn(|i| frame.origin[i] + offset[i] + half[i] / frame.scale));
+            let [rx, ry] = if e.turns % 2 == 0 { half } else { [half[1], half[0]] };
+            if center[0] - rx < w && center[1] - ry < h && center[0] + rx > 0. && center[1] + ry > 0. {
                 picture = picture.child(
                     el().key(format!("render-{i}"))
-                        .absolute(offset[0] * frame.scale, offset[1] * frame.scale)
+                        .absolute(center[0] - frame.offset[0] - tw / 2., center[1] - frame.offset[1] - th / 2.)
+                        .rotate(e.turns as f32 * std::f32::consts::FRAC_PI_2)
                         .size(tw, th)
                         .pixels(tile)
                         .a11y_hidden(),
@@ -428,6 +467,7 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
                     tx.live_only();
                 }
             })
+            .pointer_buttons([rune::PointerButton::Middle])
             .on_drag(move |s: &mut Window, d, tx| gesture(s, d, tx, frame, k.reduced))
             .on_pointer_move_local(|s: &mut Window, p, tx| {
                 s.editor.pointer = Some(([p.w, p.h], [p.x, p.y]));

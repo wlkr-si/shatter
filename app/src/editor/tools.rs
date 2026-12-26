@@ -1,0 +1,656 @@
+use super::*;
+use rune::{Align, Phase, Side, el};
+
+macro_rules! art {
+    ($name:ident, $path:literal) => {
+        pub(super) static $name: Icon = Icon {
+            name: concat!("editor-", stringify!($name)),
+            view: 24.,
+            body: concat!(
+                r#"<path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.75" d=""#,
+                $path,
+                r#""/>"#
+            ),
+        };
+    };
+}
+art!(MORE, "M3 12h2m6 0h2m6 0h2");
+art!(GRIP, "M5 8h14M5 12h14M5 16h14");
+art!(TRIANGLE, "M12 3 22 21H2Z");
+art!(POLYGON, "M12 2 21 7V17L12 22 3 17V7Z");
+art!(STAR, "M12 2 15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z");
+art!(FREEFORM, "M4 12C0 6 9 1 12 6S23 4 21 13 13 24 11 18 6 20 4 12Z");
+
+const ACTIONS: &[(&str, &str)] = &[
+    ("change-text", "Edit text"),
+    ("duplicate", "Duplicate"),
+    ("front", "Bring to front"),
+    ("raise", "Move up"),
+    ("lower", "Move down"),
+    ("back", "Send to back"),
+    ("lock", "Lock"),
+    ("remove", "Remove"),
+    ("clear", "Clear marks"),
+    ("undo", "Undo"),
+    ("redo", "Redo"),
+    ("copy-words", "Copy words"),
+    ("export", "Export"),
+    ("zoom-in", "Zoom in"),
+    ("zoom-out", "Zoom out"),
+    ("fit", "Fit picture"),
+    ("rotate-view", "Rotate view"),
+    ("fit-window", "Fit window"),
+    ("hide-tools", "Hide tools"),
+    ("customize", "Arrange tools"),
+    ("shortcuts", "Shortcuts"),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Panel {
+    Group(usize),
+    Actions,
+    Context(Point),
+    Layout,
+    Keys,
+}
+
+#[derive(Default)]
+pub(super) struct Palette {
+    values: Value,
+    defaults: Value,
+    groups: Vec<Vec<&'static str>>,
+    pub panel: Option<Panel>,
+    recording: Option<(&'static str, usize)>,
+    pub hidden: bool,
+    pub fit: bool,
+    chrome: Point,
+    edge_target: Option<&'static str>,
+}
+
+impl Palette {
+    pub fn load(&mut self, reply: &Value) {
+        for item in rows(reply, "settings") {
+            let key = field(&item, "key");
+            if key.starts_with("editor_") {
+                self.defaults[key] = item["initial"].clone();
+                self.values[key] = item["value"].clone();
+            }
+        }
+        self.groups.clear();
+        let mut remaining = TOOLS.to_vec();
+        for group in rows(&self.values, "editor_groups") {
+            let mut items = vec![];
+            for tool in group.as_array().into_iter().flatten() {
+                if let Some(i) = remaining.iter().position(|t| tool == t.0) {
+                    items.push(remaining.remove(i).0);
+                }
+            }
+            if !items.is_empty() {
+                self.groups.push(items)
+            }
+        }
+        self.groups.extend(remaining.into_iter().map(|t| vec![t.0]));
+    }
+    pub fn on(&self, key: &str) -> bool {
+        self.values[key] == true
+    }
+    pub fn dismiss(&mut self) {
+        self.panel = None;
+        self.recording = None;
+    }
+    fn keys(&self, id: &str) -> &[Value] {
+        self.values["editor_shortcuts"][id].as_array().or_else(|| self.defaults["editor_shortcuts"][id].as_array()).map_or(&[], Vec::as_slice)
+    }
+    fn hint(&self, id: &str) -> String {
+        self.keys(id).iter().filter_map(Value::as_str).map(symbols).collect::<Vec<_>>().join("  ")
+    }
+    pub fn help(&self, id: &str, title: &str) -> String {
+        let hint = self.hint(id);
+        if hint.is_empty() { title.into() } else { format!("{title}  {hint}") }
+    }
+    fn edge(&self) -> &str {
+        field(&self.values, "editor_edge")
+    }
+}
+
+fn symbols(chord: &str) -> String {
+    settings::symbols(chord).replace("DELETE", "⌫").replace("PAGEUP", "⇞").replace("PAGEDOWN", "⇟").replace("HOME", "↖").replace("END", "↘")
+}
+
+fn chord(event: &KeyEvent, tx: &Tx) -> Option<String> {
+    let mut shift = event.mods.shift;
+    let key = match &event.key {
+        Key::Delete | Key::Backspace => "delete".into(),
+        Key::Home => "home".into(),
+        Key::End => "end".into(),
+        Key::PageUp => "pageup".into(),
+        Key::PageDown => "pagedown".into(),
+        Key::Command('+') => {
+            shift = false;
+            "=".into()
+        }
+        Key::Command(c) => c.to_ascii_lowercase().to_string(),
+        Key::Text(text) if text.chars().count() == 1 => {
+            tx.key_base().map(|c| c.to_ascii_lowercase().to_string()).unwrap_or_else(|| text.to_ascii_lowercase())
+        }
+        _ => return None,
+    };
+    let mut result = String::new();
+    for (on, part) in
+        [(event.mods.cmd || matches!(event.key, Key::Command(_)), "cmd+"), (event.mods.ctrl, "ctrl+"), (event.mods.alt, "alt+"), (shift, "shift+")]
+    {
+        if on {
+            result.push_str(part)
+        }
+    }
+    result.push_str(&key);
+    Some(result)
+}
+
+pub(super) fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let p = &mut s.editor.palette;
+    if event.key == Key::Escape && p.panel.is_some() {
+        if p.recording.take().is_none() {
+            p.dismiss();
+        }
+        tx.blur();
+        return true;
+    }
+    let Some(key) = chord(event, tx) else { return false };
+    if let Some((id, slot)) = p.recording.take() {
+        let mut keys = p.keys(id).to_vec();
+        if key == "delete" && !matches!(id, "remove" | "clear") {
+            if slot < keys.len() {
+                keys.remove(slot);
+            }
+        } else if slot < keys.len() {
+            keys[slot] = json!(key)
+        } else {
+            keys.push(json!(key))
+        }
+        let mut values = p.values["editor_shortcuts"].clone();
+        values[id] = json!(keys);
+        s.configure(json!({"editor_shortcuts":values}));
+        return true;
+    }
+    for id in TOOLS.iter().map(|t| t.0).chain(ACTIONS.iter().map(|a| a.0)) {
+        if p.keys(id).iter().any(|v| v == &key) {
+            s.editor_action(id, tx);
+            return true;
+        }
+    }
+    false
+}
+
+impl Window {
+    fn configure(&mut self, values: Value) {
+        let generation = self.editor_generation();
+        self.run(
+            move || ask(json!({"ask":"settings.apply","values":values})),
+            move |s, reply| {
+                if s.editor_generation() == generation {
+                    s.editor.palette.load(&reply);
+                }
+            },
+        )
+    }
+    pub(super) fn show_menu(&mut self, panel: Panel, tx: &mut Tx) {
+        tx.blur();
+        let e = &mut self.editor;
+        e.cancel_drag();
+        e.palette.recording = None;
+        e.palette.panel = (e.palette.panel != Some(panel)).then_some(panel);
+        if e.palette.panel.is_some() && !matches!(panel, Panel::Layout | Panel::Keys) {
+            let first = if let Panel::Group(i) = panel {
+                e.palette.groups.get(i).and_then(|g| g.first()).map(|id| format!("tool-{id}"))
+            } else {
+                ACTIONS.iter().find(|a| applicable(e, a.0)).map(|a| format!("menu-{}", a.0))
+            };
+            if let Some(key) = first {
+                tx.focus_when_shown(key, false);
+            }
+        }
+        if matches!(panel, Panel::Layout | Panel::Keys) {
+            e.palette.hidden = false;
+        }
+    }
+    fn editor_action(&mut self, id: &'static str, tx: &mut Tx) {
+        let e = &mut self.editor;
+        e.palette.dismiss();
+        if TOOLS.iter().any(|t| t.0 == id) {
+            return self.choose(id, tx);
+        }
+        let selected = e.selected.clone();
+        let locked = e.current().is_some_and(|m| m["locked"] == true);
+        if e.drag.is_some() {
+            e.cancel_drag();
+            return;
+        }
+        match id {
+            "undo" if e.undo => self.edit(json!({"ask":"edit.undo"})),
+            "redo" if e.redo => self.edit(json!({"ask":"edit.redo"})),
+            "export" => self.export_field(tx),
+            "copy-words" if !e.picked.is_empty() => self.copy_words(),
+            "zoom-in" => e.zoom_at_pointer(1.25, tx),
+            "zoom-out" => e.zoom_at_pointer(0.8, tx),
+            "fit" => e.zoom(0.),
+            "rotate-view" => {
+                e.turns = (e.turns + 1) % 4;
+                e.zoom(0.);
+                e.pointer = None;
+                tx.instant();
+            }
+            "fit-window" => e.fit_window(tx),
+            "hide-tools" => {
+                e.palette.hidden = !e.palette.hidden;
+                tx.blur();
+            }
+            "customize" => self.show_menu(Panel::Layout, tx),
+            "shortcuts" => self.show_menu(Panel::Keys, tx),
+            "clear" if !e.marks().is_empty() => self.edit(json!({"ask":"edit.clear"})),
+            _ if selected.is_empty() => {}
+            "lock" => self.patch_mark(json!({"locked":!locked})),
+            "duplicate" | "remove" => self.edit(json!({"ask":format!("edit.{id}"),"mark_id":selected})),
+            "change-text" => {
+                if let Some(m) = e.current().filter(|m| m["text"].is_string()) {
+                    let text = field(m, "text").to_owned();
+                    e.edit_field("text", None, &text, tx);
+                }
+            }
+            "front" | "back" | "raise" | "lower" => {
+                let index = match id {
+                    "raise" => "up",
+                    "lower" => "down",
+                    _ => id,
+                };
+                self.edit(json!({"ask":"edit.order","index":index,"mark_id":selected}))
+            }
+            _ => {}
+        }
+    }
+}
+
+fn applicable(e: &Editor, id: &str) -> bool {
+    let m = e.current();
+    let unlocked = m.is_some_and(|m| m["locked"] != true);
+    match id {
+        "change-text" => unlocked && m.is_some_and(|m| m["text"].is_string()),
+        "lock" => m.is_some(),
+        "duplicate" | "remove" => unlocked,
+        "raise" | "front" => unlocked && m != e.marks().last(),
+        "lower" | "back" => unlocked && m != e.marks().first(),
+        "clear" => !e.marks().is_empty() && e.marks().iter().all(|m| m["locked"] != true),
+        "copy-words" => !e.picked.is_empty(),
+        "undo" => e.undo,
+        "redo" => e.redo,
+        _ => true,
+    }
+}
+
+pub(super) fn menu(e: &Editor, k: Look, w: f32, h: f32) -> Option<El> {
+    let p = &e.palette;
+    let panel = p.panel?;
+    let mut items = vec![];
+    let width = (220. * k.scale).min(w - 20.);
+    let mut menu = ui::scroll("editor-choices")
+        .on_key(|_: &mut Window, key, tx| {
+            match key.key {
+                Key::Up => tx.focus_previous_in("editor-choices", true),
+                Key::Down => tx.focus_next_in("editor-choices", true),
+                _ => return false,
+            }
+            true
+        })
+        .panel(k, 0.5, 0.)
+        .role("menu")
+        .w(width)
+        .padding(5.)
+        .fill(k.page)
+        .clip_rounded(8.)
+        .border(1., k.line)
+        .on_any_press(|s: &mut Window, _, at, _| {
+            if at.x < 0. || at.y < 0. || at.x > at.w || at.y > at.h {
+                s.editor.palette.dismiss();
+            }
+        });
+    match panel {
+        Panel::Group(i) => {
+            for &id in p.groups.get(i)? {
+                if let Some(&(_, title, art)) = TOOLS.iter().find(|t| t.0 == id) {
+                    items.push((id, title, Some(art)));
+                }
+            }
+            let side = match p.edge() {
+                "bottom" => Side::Top,
+                "right" => Side::Left,
+                "top" => Side::Bottom,
+                _ => Side::Right,
+            };
+            menu = menu.anchored(format!("group-{i}"), side, Align::Start, 5.);
+        }
+        Panel::Context(_) | Panel::Actions => {
+            for &(id, title) in ACTIONS {
+                if !applicable(e, id) {
+                    continue;
+                }
+                let title = match id {
+                    "lock" if e.current().is_some_and(|m| m["locked"] == true) => "Unlock",
+                    "hide-tools" if p.hidden => "Show tools",
+                    _ => title,
+                };
+                items.push((id, title, None));
+            }
+            if panel == Panel::Actions {
+                menu = menu.anchored("editor-menu", Side::Bottom, Align::End, 5.)
+            }
+        }
+        _ => return None,
+    }
+    let line = (23. * k.scale).max(26.);
+    let height = (items.len() as f32 * line + 12.).min(h - 112.);
+    menu = menu.h(height);
+    if let Panel::Context([x, y]) = panel {
+        menu = menu.absolute(x.clamp(6., (w - width - 6.).max(6.)), (y - 52.).clamp(6., (h - height - 62.).max(6.)));
+    }
+    for (id, title, art) in items {
+        let key = if art.is_some() { format!("tool-{id}") } else { format!("menu-{id}") };
+        let mut name = row().center_y().gap(8.).min_w(0.);
+        if let Some(icon) = art {
+            name = name.child(rune::icon(icon, 15.).color(if id == e.tool { k.focus } else { k.ink }));
+        }
+        let name = name.child(k.label(title, k.ink, 13., 500.).truncate().min_w(0.));
+        menu = menu.child(
+            control(k, &key, title, move |s, tx| s.editor_action(id, tx))
+                .role("menuitem")
+                .w_full()
+                .h(line)
+                .min_h(line)
+                .px(8.)
+                .justify_between()
+                .child(name)
+                .child(k.label(&p.hint(id), k.soft, 12., 400.)),
+        );
+    }
+    Some(menu)
+}
+
+fn rail(e: &Editor, k: Look, w: f32, h: f32, columns: usize, side: f32, area: Point) -> El {
+    let p = &e.palette;
+    let vertical = matches!(p.edge(), "left" | "right");
+    let mut rail =
+        ui::scroll("tools").grow(0.).size(w, h).min_w(w).min_h(h).pt(if vertical { 4. } else { 6. }).gap(2.).pl(if vertical { 10. } else { 8. });
+    let mut buttons = vec![];
+    let locked = p.on("editor_locked");
+    let mut grip = glyph(k, "arrange-tools", "Arrange tools", if locked { &LOCK } else { &GRIP }, |s, tx| s.show_menu(Panel::Layout, tx))
+        .size(if vertical { w - 20. } else { side }, if vertical { 22. } else { side })
+        .opacity(0.72);
+    if !locked {
+        grip = grip.on_drag(move |s: &mut Window, d, tx| {
+            tx.instant();
+            let [x, y] = d.window;
+            let [width, height] = area;
+            let target = [("left", x), ("right", width - x), ("top", y - 98.), ("bottom", height - y - 16.)]
+                .into_iter()
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap()
+                .0;
+            let p = &mut s.editor.palette;
+            p.edge_target = None;
+            if d.cancelled() || d.dx.hypot(d.dy) < 5. {
+                return;
+            }
+            if d.phase == Phase::Up {
+                s.configure(json!({"editor_edge":target}))
+            } else {
+                p.edge_target = Some(target);
+            }
+        })
+    }
+    if vertical {
+        rail = rail.child(grip)
+    } else {
+        buttons.push(grip)
+    }
+    for (i, group) in p.groups.iter().enumerate() {
+        let on = group.contains(&e.tool);
+        let id = if on { e.tool } else { group[0] };
+        let Some(&(_, title, icon)) = TOOLS.iter().find(|t| t.0 == id) else { continue };
+        let menu = group.len() > 1;
+        let key = if menu { format!("group-{i}") } else { format!("tool-{id}") };
+        let title = if group == &["rect", "ellipse", "triangle", "polygon", "star", "freeform"] {
+            "Shapes".to_owned()
+        } else if menu {
+            group.iter().filter_map(|id| TOOLS.iter().find(|t| t.0 == *id).map(|t| t.1)).collect::<Vec<_>>().join(", ")
+        } else {
+            title.to_owned()
+        };
+        let mut item = control(k, &key, &title, move |s, tx| if menu { s.show_menu(Panel::Group(i), tx) } else { s.choose(id, tx) })
+            .size(side, side)
+            .a11y_selected(on)
+            .help(p.help(id, &title))
+            .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
+            .child(rune::icon(icon, if side < 28. { 15. } else { 17. }).color(if on { k.focus } else { k.ink }).a11y_hidden());
+        if menu {
+            item = item
+                .expanded(p.panel == Some(Panel::Group(i)))
+                .child(rune::icon(&CHEVRONDOWN, 9.).color(k.soft).absolute(side - 9., side - 9.).a11y_hidden())
+        }
+        buttons.push(item);
+    }
+    let mut line = row().gap(2.);
+    let count = buttons.len();
+    for (i, button) in buttons.into_iter().enumerate() {
+        line = line.child(button);
+        if (i + 1) % columns == 0 || i + 1 == count {
+            rail = rail.child(line.min_h(side));
+            line = row().gap(2.);
+        }
+    }
+    rail
+}
+
+impl Editor {
+    fn fit_window(&mut self, tx: &mut Tx) {
+        self.palette.fit = false;
+        if tx.window_maximized() {
+            return;
+        }
+        self.zoom(0.);
+        let [w, h] = self.oriented();
+        let [extra_w, extra_h] = self.palette.chrome;
+        let scale = tx.scale().max(1.);
+        if rune::is_headless() {
+            tx.instant();
+        }
+        tx.resize_window(((w / scale + extra_w + 32.).round().max(720.), (h / scale + extra_h + 32.).round().max(500.)));
+    }
+}
+
+pub(super) fn workspace(s: &Window, k: Look, width: f32, h: f32, pane: f32, height: f32) -> El {
+    let e = &s.editor;
+    let p = &e.palette;
+    let side = if p.on("editor_compact") { 24. } else { 30. };
+    let vertical = matches!(p.edge(), "left" | "right");
+    let cols = if vertical { 2 } else { ((width - 16.) / (side + 2.)).floor().max(1.) as usize };
+    let depth = if p.hidden {
+        0.
+    } else if vertical {
+        2. * side + 22.
+    } else {
+        12. + (side + 2.) * (p.groups.len() + 1).div_ceil(cols) as f32
+    };
+    let (w, ch) = if vertical { (width - depth - pane, h) } else { (width - pane, h - depth) };
+    let chrome = [width - w, height - ch];
+    let canvas = canvas::view(e, k, w, ch)
+        .chain_on_layout_tx(move |s: &mut Window, _, tx| {
+            let e = &mut s.editor;
+            e.palette.chrome = chrome;
+            tx.live_only();
+        })
+        .on_secondary_press_local(move |s: &mut Window, at, tx| {
+            let e = &mut s.editor;
+            if e.drag.is_some() {
+                e.cancel_drag();
+                return;
+            }
+            let frame = Frame::new(e, w, ch);
+            let pos = frame.unmap([at.x, at.y]);
+            let inside = Bounds(frame.offset, [frame.offset[0] + frame.size[0], frame.offset[1] + frame.size[1]]).contains([at.x, at.y], 0.);
+            let found = if !inside || (e.before_effects.is_some() && !e.editing_marks()) {
+                None
+            } else {
+                e.marks().iter().rev().find(|m| hit(m, pos, 5. / frame.scale, frame)).map(|m| field(m, "id").to_owned())
+            };
+            if let Some(id) = found {
+                e.select(&id);
+                if e.palette.on("editor_right_delete") {
+                    return s.editor_action("remove", tx);
+                }
+            } else if e.picked.is_empty() {
+                e.select("");
+            }
+            s.show_menu(Panel::Context([at.window_x, at.window_y]), tx);
+        });
+    let mut work = col().key("editor-workspace").w_full().h(h);
+    if p.fit && e.image.is_some() {
+        work = work.child(el().key("fit-on-open").absolute(0., 0.).size(1., 1.).a11y_hidden().on_layout_tx(move |s: &mut Window, _, tx| {
+            if s.editor.palette.fit {
+                s.editor.palette.chrome = chrome;
+                s.editor.fit_window(tx);
+            }
+        }));
+    }
+    if p.hidden {
+        return work
+            .child(canvas)
+            .child(glyph(k, "show-tools", "Show tools", &GRIP, |s, _| s.editor.palette.hidden = false).fill(k.page).absolute(10., 10.));
+    }
+    let rail = rail(e, k, if vertical { depth } else { width }, if vertical { h } else { depth }, cols, side, [width, height]);
+    let inspector = inspector::view(e, s.cache.as_ref(), k, pane);
+    let band = row().w_full().h(ch);
+    work = match p.edge() {
+        "top" => work.child(rail).child(band.child(canvas).child(inspector)),
+        "bottom" => work.child(band.child(canvas).child(inspector)).child(rail),
+        "right" => work.child(band.child(canvas).child(inspector).child(rail)),
+        _ => work.child(band.child(rail).child(canvas).child(inspector)),
+    };
+    if let Some(edge) = p.edge_target {
+        let [x, y, w, h] = match edge {
+            "left" => [0., 0., 3., h],
+            "right" => [width - 3., 0., 3., h],
+            "top" => [0., 0., width, 3.],
+            _ => [0., h - 3., width, 3.],
+        };
+        work = work.child(el().absolute(x, y).size(w, h).fill(k.focus).a11y_hidden());
+    }
+    work
+}
+
+fn change_group(s: &mut Window, index: usize, action: &str) {
+    let mut groups = s.editor.palette.groups.clone();
+    match action {
+        "up" if index > 0 => groups.swap(index, index - 1),
+        "down" if index + 1 < groups.len() => groups.swap(index, index + 1),
+        "join" if index > 0 => {
+            let next = groups.remove(index);
+            groups[index - 1].extend(next);
+        }
+        "split" if groups[index].len() > 1 => {
+            let group = groups.remove(index);
+            groups.splice(index..index, group.into_iter().map(|t| vec![t]));
+        }
+        _ => return,
+    }
+    s.configure(json!({"editor_groups":groups}));
+}
+
+pub(super) fn inspector(e: &Editor, k: Look, pane: f32) -> Option<El> {
+    let p = &e.palette;
+    let keys = match p.panel? {
+        Panel::Layout => false,
+        Panel::Keys => true,
+        _ => return None,
+    };
+    let mut body = ui::scroll(if keys { "editor-keys" } else { "editor-layout" }).w(pane).min_w(pane).max_w(pane).px(12.).pt(10.).pb(16.).gap(6.);
+    body =
+        body.child(
+            row().w_full().justify_between().center_y().child(k.label(if keys { "Shortcuts" } else { "Arrange tools" }, k.ink, 15., 600.)).child(
+                glyph(k, "tools-done", "Done", &X, |s, tx| {
+                    s.editor.palette.dismiss();
+                    tx.blur()
+                }),
+            ),
+        );
+    if keys {
+        body = body.child(button(k, "reset-keys", "Reset shortcuts", false, |s, _| s.configure(json!({"editor_shortcuts":{}}))));
+        for (id, title) in TOOLS.iter().map(|t| (t.0, t.1)).chain(ACTIONS.iter().copied()) {
+            let mut line = row().center_y().w_full().gap(4.).child(k.label(title, k.ink, 13., 400.).min_w(0.).grow(1.).truncate());
+            for slot in 0..2 {
+                let recording = p.recording == Some((id, slot));
+                let key = p.keys(id).get(slot).and_then(Value::as_str).map(symbols);
+                let label = if recording { "…" } else { key.as_deref().unwrap_or("+") };
+                line = line.child(
+                    control(k, &format!("key-{id}-{slot}"), &format!("{title} shortcut {} {label}", slot + 1), move |s, tx| {
+                        tx.blur();
+                        s.editor.palette.recording = (!recording).then_some((id, slot))
+                    })
+                    .w(53.)
+                    .fill(if recording { k.focus.alpha(0.14) } else { k.mat })
+                    .child(k.label(label, if recording { k.focus } else { k.ink }, 12., 500.)),
+                );
+            }
+            body = body.child(line);
+        }
+        return Some(body);
+    }
+    let locked = p.on("editor_locked");
+    for (id, title) in [
+        ("editor_locked", "Lock toolbar"),
+        ("editor_compact", "Compact tools"),
+        ("editor_auto_fit", "Fit window on open"),
+        ("editor_right_delete", "Right-click removes marks"),
+    ] {
+        let on = p.on(id);
+        let mut check = el().size(16., 16.).radius(4.).border(1., if on { k.focus } else { k.soft });
+        if on {
+            check = check.child(rune::icon(&CHECK, 14.).color(k.focus))
+        }
+        let toggle = control(k, id, title, move |s, _| s.configure(json!({(id):!on})))
+            .role("checkbox")
+            .checked(on)
+            .w_full()
+            .px(6.)
+            .justify_between()
+            .child(k.label(title, k.ink, 13., 400.).min_w(0.).truncate())
+            .child(check);
+        body = body.child(toggle);
+    }
+    body = body.child(button(k, "shortcuts", "Shortcuts", false, |s, tx| s.show_menu(Panel::Keys, tx)));
+    if !locked {
+        let mut edges = row().w_full().gap(2.);
+        for (id, title) in [("left", "Left"), ("top", "Top"), ("right", "Right"), ("bottom", "Bottom")] {
+            edges = edges
+                .child(button(k, &format!("dock-{id}"), title, p.edge() == id, move |s, _| s.configure(json!({"editor_edge":id}))).px(4.).grow(1.));
+        }
+        body = body.child(edges).child(button(k, "reset-tools", "Reset toolbar", false, |s, _| {
+            let d = &s.editor.palette.defaults;
+            s.configure(json!({"editor_edge":d["editor_edge"],"editor_compact":d["editor_compact"],"editor_groups":d["editor_groups"]}))
+        }));
+        for (i, group) in p.groups.iter().enumerate() {
+            let name = group.iter().filter_map(|t| TOOLS.iter().find(|item| item.0 == *t).map(|item| item.1)).collect::<Vec<_>>().join(", ");
+            let mut line = row().w_full().center_y().child(k.label(&name, k.ink, 13., 400.).help(name).min_w(0.).grow(1.).truncate());
+            for (id, title, icon, show) in [
+                ("up", "Move earlier", &CHEVRONUP, i > 0),
+                ("down", "Move later", &CHEVRONDOWN, i + 1 < p.groups.len()),
+                ("join", "Group with previous", &PLUS, i > 0),
+                ("split", "Ungroup", &MINUS, group.len() > 1),
+            ] {
+                if show {
+                    line = line.child(glyph(k, &format!("{id}-{i}"), title, icon, move |s, _| change_group(s, i, id)).size(25., 26.))
+                }
+            }
+            body = body.child(line);
+        }
+    }
+    Some(body)
+}

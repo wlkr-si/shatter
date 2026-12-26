@@ -3,38 +3,44 @@ pub(super) use canvas::coast;
 mod finish;
 mod geometry;
 mod inspector;
+mod tools;
 use super::*;
 use geometry::*;
 use icons::*;
 use line::{ask, field, rows};
 use rune::{Icon, Pixels};
 use std::time::Duration;
+use tools::{Palette, Panel};
 use ui::{control, glyph};
 
-const TOOLS: [(&str, &str, char, &Icon); 23] = [
-    ("select", "Select", 'v', &MOUSEPOINTER2),
-    ("hand", "Pan", 'h', &HAND),
-    ("arrow", "Arrow", 'a', &ARROWUPRIGHT),
-    ("line", "Line", 'l', &MINUS),
-    ("rect", "Rectangle", 'r', &SQUARE),
-    ("ellipse", "Ellipse", 'o', &CIRCLE),
-    ("pen", "Pen", 'p', &PENLINE),
-    ("marker", "Highlighter", 'm', &HIGHLIGHTER),
-    ("text", "Text", 't', &TYPE),
-    ("callout", "Callout", 'q', &MESSAGESQUARE),
-    ("step", "Step", 's', &LISTORDERED),
-    ("cursor", "Cursor", 'k', &MOUSEPOINTER),
-    ("redact", "Redact", 'x', &RECTANGLEHORIZONTAL),
-    ("pixelate", "Pixelate", 'i', &GRID2X2),
-    ("blur", "Blur", 'b', &DROPLET),
-    ("spotlight", "Spotlight", 'f', &FOCUS),
-    ("magnify", "Magnify", 'g', &ZOOMIN),
-    ("erase", "Erase", 'e', &ERASER),
-    ("image", "Picture", 'j', &IMAGE),
-    ("crop", "Crop", 'c', &CROP),
-    ("emoji", "Emoji", 'u', &SMILE),
-    ("cut", "Cut", 'd', &CUT),
-    ("words", "Words", 'w', &SCANTEXT),
+const TOOLS: [(&str, &str, &Icon); 27] = [
+    ("select", "Select", &MOUSEPOINTER2),
+    ("hand", "Pan", &HAND),
+    ("arrow", "Arrow", &ARROWUPRIGHT),
+    ("line", "Line", &MINUS),
+    ("rect", "Rectangle", &SQUARE),
+    ("ellipse", "Ellipse", &CIRCLE),
+    ("triangle", "Triangle", &tools::TRIANGLE),
+    ("polygon", "Polygon", &tools::POLYGON),
+    ("star", "Star", &tools::STAR),
+    ("freeform", "Freeform", &tools::FREEFORM),
+    ("pen", "Pen", &PENLINE),
+    ("marker", "Highlighter", &HIGHLIGHTER),
+    ("text", "Text", &TYPE),
+    ("callout", "Callout", &MESSAGESQUARE),
+    ("step", "Step", &LISTORDERED),
+    ("cursor", "Cursor", &MOUSEPOINTER),
+    ("redact", "Redact", &RECTANGLEHORIZONTAL),
+    ("pixelate", "Pixelate", &GRID2X2),
+    ("blur", "Blur", &DROPLET),
+    ("spotlight", "Spotlight", &FOCUS),
+    ("magnify", "Magnify", &ZOOMIN),
+    ("erase", "Erase", &ERASER),
+    ("image", "Picture", &IMAGE),
+    ("crop", "Crop", &CROP),
+    ("emoji", "Emoji", &SMILE),
+    ("cut", "Cut", &CUT),
+    ("words", "Words", &SCANTEXT),
 ];
 
 struct Field {
@@ -60,6 +66,9 @@ pub struct Editor {
     editing: bool,
     selected: String,
     tool: &'static str,
+    palette: Palette,
+    turns: u8,
+    font: Option<TextEdit>,
     cut_columns: bool,
     cut_edge: &'static str,
     color: String,
@@ -100,6 +109,9 @@ impl Default for Editor {
             editing: false,
             selected: String::new(),
             tool: "select",
+            palette: Palette::default(),
+            turns: 0,
+            font: None,
             cut_columns: false,
             cut_edge: "straight",
             color: "#FF3B30".into(),
@@ -153,11 +165,15 @@ impl Editor {
     fn select(&mut self, id: &str) {
         self.cancel_drag();
         self.tool = "select";
+        self.font = None;
+        self.palette.dismiss();
         self.input = None;
         self.selected = id.into();
         self.picked.clear()
     }
     fn edit_field(&mut self, key: &'static str, draft: Option<Value>, text: &str, tx: &mut Tx) {
+        self.font = None;
+        self.palette.hidden = false;
         self.input = Some(Field { key, draft, edit: TextEdit::new(text.to_owned()) });
         tx.focus_when_shown(format!("edit-{key}"), true)
     }
@@ -391,6 +407,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
 
 impl Editor {
     fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>)) {
+        self.font = None;
         self.doc = reply["edit"].clone();
         self.revision = reply["revision"].as_u64();
         self.before_effects = plain;
@@ -453,14 +470,19 @@ impl Window {
                     return Ok(None);
                 }
                 Ok(Some((|| -> Reply<_> {
-                    Ok((ask(json!({"ask":"history.show","id":id}))?, ask(json!({"ask":"effects.list"}))?, ask(json!({"ask":"effects.preset.list"}))?))
+                    Ok((
+                        ask(json!({"ask":"history.show","id":id}))?,
+                        ask(json!({"ask":"effects.list"}))?,
+                        ask(json!({"ask":"effects.preset.list"}))?,
+                        ask(json!({"ask":"settings.list"}))?,
+                    ))
                 })()))
             },
             move |s, result| {
                 if s.editor_generation() != generation {
                     return;
                 }
-                let (meta, catalog, presets) = match result {
+                let (meta, catalog, presets, settings) = match result {
                     Some(Ok(data)) => data,
                     Some(Err(_)) if s.editor.id.is_empty() && no_captures() => {
                         s.editor.empty = true;
@@ -478,6 +500,8 @@ impl Window {
                 if meta["kind"] == "video" {
                     return s.load_movie(meta);
                 }
+                s.editor.palette.load(&settings);
+                s.editor.palette.fit = s.editor.palette.on("editor_auto_fit");
                 s.editor.finish.catalog = rows(&catalog, "items");
                 s.editor.finish.presets = rows(&presets, "items");
                 s.editor.name = library::name(&meta).into();
@@ -503,9 +527,9 @@ impl Window {
         if matches!(field(&action, "ask"), "edit.apply" | "effect.add") {
             self.editor.editing = false
         }
-        let add = action["ask"] == "edit.add";
+        let add = matches!(field(&action, "ask"), "edit.add" | "edit.duplicate");
         let crop = action["ask"] == "edit.crop";
-        let removing = action["ask"] == "edit.remove"
+        let removing = matches!(field(&action, "ask"), "edit.remove" | "edit.clear")
             || (crop && action["crop"].is_null())
             || (action["ask"] == "edit.apply"
                 && (rows(&action["edit"], "effects").len() < rows(&self.editor.doc, "effects").len()
@@ -783,9 +807,18 @@ impl Window {
 }
 
 pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.editor.loading() && event.key != Key::Escape {
+        return false;
+    }
+    if tools::key(s, event, tx) {
+        return true;
+    }
     match &event.key {
         Key::Escape => {
             tx.blur();
+            if s.editor.font.take().is_some() {
+                return true;
+            }
             if s.editor.input.is_some() || s.editor.drag.is_some() || s.editor.tool != "select" || !s.editor.selected.is_empty() {
                 s.editor.select("")
             } else {
@@ -799,61 +832,22 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.go("Editor")
             }
         }
-        _ if s.editor.loading() => return false,
-        Key::Command('z') => {
-            if s.editor.drag.is_some() {
-                s.editor.cancel_drag();
-            } else {
-                s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}}));
-            }
-        }
-        Key::Command('e') => s.export_field(tx),
-        Key::Command('c') if !s.editor.picked.is_empty() => s.copy_words(),
-        Key::Command('=' | '+') => s.editor.zoom_at_pointer(1.25, tx),
-        Key::Command('-') => s.editor.zoom_at_pointer(0.8, tx),
-        Key::Command('0') => s.editor.zoom(0.),
-        Key::Delete | Key::Backspace if s.editor.current().is_some() => {
-            s.editor.cancel_drag();
-            s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected}));
-        }
-        Key::Text(t) if t.chars().count() == 1 => {
-            let Some((tool, _, _, _)) = TOOLS.iter().find(|item| t.starts_with(item.2)) else { return false };
-            s.choose(tool, tx)
-        }
         Key::Left | Key::Right | Key::Up | Key::Down if s.editor.current().is_some() => {
             let step = if event.mods.shift { 10 } else { 1 };
-            let (dx, dy) = match event.key {
+            let (mut dx, mut dy) = match event.key {
                 Key::Left => (-step, 0),
                 Key::Right => (step, 0),
                 Key::Up => (0, -step),
                 _ => (0, step),
             };
+            for _ in 0..s.editor.turns {
+                (dx, dy) = (dy, -dx);
+            }
             s.edit(json!({"ask":"edit.move","mark_id":s.editor.selected,"dx":dx,"dy":dy}))
         }
         _ => return false,
     }
     true
-}
-
-fn palette(e: &Editor, k: Look) -> El {
-    let mut rail = ui::scroll("tools").grow(0.).w(82.).min_w(82.).max_w(82.).pt(8.).pl(10.).pb(8.).gap(1.);
-    for pair in TOOLS.chunks(2) {
-        let mut line = row().gap(3.);
-        for &(tool, title, shortcut, art) in pair {
-            let on = e.tool == tool;
-            let tint = if on { k.focus } else { k.ink };
-            line = line.child(
-                control(k, &format!("tool-{tool}"), title, move |s, tx| s.choose(tool, tx))
-                    .size(30., 29.)
-                    .a11y_selected(on)
-                    .help(format!("{title}  {}", shortcut.to_ascii_uppercase()))
-                    .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
-                    .child(rune::icon(art, 17.).color(tint).a11y_hidden()),
-            );
-        }
-        rail = rail.child(line)
-    }
-    rail
 }
 
 pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
@@ -865,31 +859,52 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         }
         return empty.child(button(k, "back", "Library", false, |s, _| s.go("Library")));
     }
-    let pane = if k.scale > 1.5 {
+    let pane: f32 = if k.scale > 1.5 {
         268.
     } else if width >= 950. {
         222.
     } else {
         194.
     };
-    let w = width - 82. - pane;
+    let pane = if e.palette.hidden {
+        0.
+    } else if matches!(e.palette.panel, Some(Panel::Layout | Panel::Keys)) {
+        pane.max(260_f32)
+    } else {
+        pane
+    };
     let warning_height = if e.earlier_copy.is_empty() { 0. } else { 36. * k.scale };
     let stacked = k.scale > 1.35 && width < 1050.;
-    let toolbar_height = if stacked { k.field_height() * 2. } else { 46. };
+    let toolbar_height = if e.palette.hidden {
+        0.
+    } else if stacked {
+        k.field_height() * 2.
+    } else {
+        46.
+    };
     let h = (height - 52. - toolbar_height - 16. - warning_height).max(100.);
     let mut actions = row()
         .center_y()
         .gap(4.)
-        .child(glyph(k, "undo", "Undo", &UNDO2, |s, _| s.edit(json!({"ask":"edit.undo"}))).opacity(if e.undo { 1. } else { 0.32 }))
-        .child(glyph(k, "redo", "Redo", &REDO2, |s, _| s.edit(json!({"ask":"edit.redo"}))).opacity(if e.redo { 1. } else { 0.32 }))
-        .child(glyph(k, "zoom-out", "Zoom out", &MINUS, |s, _| s.editor.zoom(0.8)).ml(12.))
+        .child(glyph(k, "undo", "Undo", &UNDO2, |s, _| s.edit(json!({"ask":"edit.undo"}))).help(e.palette.help("undo", "Undo")).opacity(if e.undo {
+            1.
+        } else {
+            0.32
+        }))
+        .child(glyph(k, "redo", "Redo", &REDO2, |s, _| s.edit(json!({"ask":"edit.redo"}))).help(e.palette.help("redo", "Redo")).opacity(if e.redo {
+            1.
+        } else {
+            0.32
+        }))
+        .child(glyph(k, "zoom-out", "Zoom out", &MINUS, |s, _| s.editor.zoom(0.8)).help(e.palette.help("zoom-out", "Zoom out")).ml(12.))
         .child(control(k, "fit", "Fit", |s, _| s.editor.zoom(0.)).w(50.).child(k.label(
             &if e.zoom == 1. { "Fit".to_owned() } else { format!("{:.0}%", e.zoom * 100.) },
             k.ink,
             13.,
             500.,
         )))
-        .child(glyph(k, "zoom-in", "Zoom in", &PLUS, |s, _| s.editor.zoom(1.25)))
+        .child(glyph(k, "zoom-in", "Zoom in", &PLUS, |s, _| s.editor.zoom(1.25)).help(e.palette.help("zoom-in", "Zoom in")))
+        .child(glyph(k, "editor-menu", "Editor menu", &tools::MORE, |s, tx| s.show_menu(Panel::Actions, tx)))
         .child(button(k, "export", "Export", true, |s, tx| s.export_field(tx)).ml(12.));
     if e.before_effects.is_some() {
         actions = actions.child(button(k, "toggle-result", if e.editing_marks() { "Show result" } else { "Edit marks" }, false, |s, tx| {
@@ -908,7 +923,7 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .help(e.name.clone())
                 .truncate()
                 .min_w(0.)
-                .max_w(width - if e.before_effects.is_some() { 540. } else { 430. }),
+                .max_w(width - if e.before_effects.is_some() { 576. } else { 466. }),
         )
         .child(k.label(&format!("{} × {}", e.size()[0], e.size()[1]), k.soft, 12., 400.));
     let toolbar = if stacked {
@@ -916,7 +931,10 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     } else {
         row().px(24.).center_y().justify_between().w_full().h(toolbar_height).child(title).child(actions)
     };
-    let mut page = col().key("editor").w_full().grow(1.).child(toolbar.key("editor-title"));
+    let mut page = col().key("editor").w_full().grow(1.);
+    if !e.palette.hidden {
+        page = page.child(toolbar.key("editor-title"));
+    }
     if !e.earlier_copy.is_empty() {
         page = page.child(
             row()
@@ -931,7 +949,9 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .child(button(k, "reveal-saved-copy", "Reveal", false, |s, _| s.reveal_earlier_copy())),
         );
     }
-    page = page
-        .child(row().key("editor-workspace").w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, s.cache.as_ref(), k, pane)));
+    page = page.child(tools::workspace(s, k, width, h, pane, height));
+    if let Some(menu) = tools::menu(e, k, width, height) {
+        page = page.child(menu);
+    }
     if e.loading() { page.inert() } else { page }
 }

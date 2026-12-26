@@ -80,12 +80,13 @@ fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: b
             body = body.child(choices);
         }
     }
-    let body = body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(6.).child(text_input)).child(
-        row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
+    let body = body
+        .w_full()
+        .child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(6.).child(text_input))
+        .child(row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
             tx.blur();
             s.editor.input = None
-        })),
-    );
+        })));
     if input.key == "path" && !input.edit.text.trim().is_empty() {
         body.child(button(k, "save-sticker", "Save sticker", false, |s, tx| s.save_sticker(tx)))
     } else {
@@ -186,13 +187,72 @@ fn finish(m: &Value, k: Look) -> El {
     if tool == "spotlight" {
         return line.child(toggle(k, "shape", "Ellipse", m["shape"] == "ellipse"));
     }
-    if matches!(tool, "rect" | "ellipse" | "arrow" | "line") {
+    if matches!(tool, "rect" | "ellipse" | "triangle" | "polygon" | "star" | "freeform" | "arrow" | "line") {
         line = line.child(toggle(k, "dash", "Dash", m["dash"] == true || m["dash"].is_array()))
     }
     if tool == "arrow" {
         line = line.child(toggle(k, "heads", "Double", m["heads"] == "both"))
     }
     line.child(toggle(k, "shadow", "Shadow", m["shadow"] != false))
+}
+
+fn arrow_choices(m: &Value, k: Look, key: &'static str, choices: &[(&'static str, &str)]) -> El {
+    let mut line = row().gap(4.).w_full();
+    for &(value, title) in choices {
+        let selected = m[key].as_str().unwrap_or(if key == "head" { "filled" } else { "tapered" }) == value;
+        line = line.child(
+            control(k, &format!("arrow-{value}"), title, move |s, _| s.patch_mark(json!({(key):value})))
+                .a11y_selected(selected)
+                .grow(1.)
+                .min_w(0.)
+                .fill(if selected { k.focus.alpha(0.10) } else { k.mat })
+                .child(k.label(title, if selected { k.focus } else { k.ink }, 12., 500.)),
+        );
+    }
+    line
+}
+
+fn font_list(edit: &TextEdit, k: Look) -> El {
+    let input = k
+        .input(edit, 13.)
+        .key("font-search")
+        .label("Search fonts")
+        .placeholder("Search fonts", k.soft)
+        .w_full()
+        .spellcheck(false)
+        .on_edit_opt(|s: &mut Window| s.editor.font.as_mut());
+    let mut body = col()
+        .w_full()
+        .gap(6.)
+        .child(row().center_y().w_full().child(k.label("Font", k.ink, 15., 600.).grow(1.)).child(glyph(k, "close-fonts", "Done", &X, |s, tx| {
+            s.editor.font = None;
+            tx.blur()
+        })))
+        .child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(6.).child(input));
+    let query = edit.text.trim().to_lowercase();
+    let mut found = false;
+    for family in rune::text::installed_families() {
+        let name = family.name();
+        if !name.to_lowercase().contains(&query) {
+            continue;
+        }
+        found = true;
+        body = body.child(
+            control(k, &format!("font-{}", name.to_lowercase().replace(' ', "-")), name, move |s, tx| {
+                s.editor.font = None;
+                tx.blur();
+                s.patch_mark(json!({"font":name}));
+            })
+            .w_full()
+            .justify_start()
+            .help(name)
+            .child(k.label(name, k.ink, 13., 400.).min_w(0.).truncate()),
+        );
+    }
+    if !found {
+        body = body.child(k.label("No fonts found", k.soft, 13., 400.))
+    }
+    body
 }
 
 fn options(e: &Editor, k: Look) -> El {
@@ -227,15 +287,34 @@ fn options(e: &Editor, k: Look) -> El {
                 .px(4.),
             )
         }
-        box_ = box_.child(edges);
+        box_ = box_.child(edges).child(button(k, "edge-sawtooth", "Sawtooth", edge == "sawtooth", |s, _| {
+            if s.editor.current().is_some() { s.patch_mark(json!({"edge":"sawtooth"})) } else { s.editor.cut_edge = "sawtooth" }
+        }));
     }
     if tool == "crop" && e.doc["crop"].is_object() {
         box_ = box_.child(button(k, "uncrop", "Remove crop", false, |s, _| s.edit(json!({"ask":"edit.crop","crop":null}))))
     }
-    if matches!(tool, "arrow" | "line" | "rect" | "ellipse" | "pen" | "marker" | "text" | "callout" | "step" | "cursor" | "redact") {
+    if matches!(
+        tool,
+        "arrow"
+            | "line"
+            | "rect"
+            | "ellipse"
+            | "triangle"
+            | "polygon"
+            | "star"
+            | "freeform"
+            | "pen"
+            | "marker"
+            | "text"
+            | "callout"
+            | "step"
+            | "cursor"
+            | "redact"
+    ) {
         box_ = box_.child(colors(e, k))
     }
-    if matches!(tool, "arrow" | "line" | "rect" | "ellipse" | "pen" | "marker") {
+    if matches!(tool, "arrow" | "line" | "rect" | "ellipse" | "triangle" | "polygon" | "star" | "freeform" | "pen" | "marker") {
         box_ = box_.child(control_size(e, k, "width"))
     }
     if let Some(m) = mark {
@@ -245,8 +324,48 @@ fn options(e: &Editor, k: Look) -> El {
         if tool == "magnify" {
             box_ = box_.child(control_size(e, k, "zoom"))
         }
-        if matches!(tool, "arrow" | "line" | "rect" | "ellipse" | "step" | "cursor" | "spotlight" | "text" | "callout") {
+        if matches!(
+            tool,
+            "arrow"
+                | "line"
+                | "rect"
+                | "ellipse"
+                | "triangle"
+                | "polygon"
+                | "star"
+                | "freeform"
+                | "step"
+                | "cursor"
+                | "spotlight"
+                | "text"
+                | "callout"
+        ) {
             box_ = box_.child(finish(m, k));
+        }
+        if tool == "arrow" {
+            box_ = box_.child(arrow_choices(m, k, "style", &[("tapered", "Tapered"), ("classic", "Classic")])).child(
+                col().gap(4.).w_full().child(arrow_choices(m, k, "head", &[("filled", "Filled"), ("open", "Open")])).child(arrow_choices(
+                    m,
+                    k,
+                    "head",
+                    &[("circle", "Circle"), ("diamond", "Diamond")],
+                )),
+            );
+        }
+        if matches!(tool, "text" | "callout") {
+            let name = m["font"].as_str().unwrap_or("System font");
+            box_ = box_.child(
+                control(k, "fonts", "Font", |s, tx| {
+                    s.editor.font = Some(TextEdit::new(""));
+                    tx.focus_when_shown("font-search", true)
+                })
+                .w_full()
+                .fill(k.mat)
+                .justify_between()
+                .px(8.)
+                .child(k.label(name, k.ink, 13., 400.).truncate().min_w(0.))
+                .child(rune::icon(&CHEVRONDOWN, 13.).color(k.soft)),
+            );
         }
         if matches!(tool, "emoji" | "text" | "callout") {
             let text = field(m, "text").to_owned();
@@ -262,6 +381,10 @@ fn options(e: &Editor, k: Look) -> El {
             .child(glyph(k, "lock", if locked { "Unlock" } else { "Lock" }, if locked { &LOCK } else { &LOCKOPEN }, move |s, _| {
                 s.patch_mark(json!({"locked":!locked}))
             }))
+            .child(
+                glyph(k, "duplicate", "Duplicate", &COPY, |s, _| s.edit(json!({"ask":"edit.duplicate","mark_id":s.editor.selected})))
+                    .help(e.palette.help("duplicate", "Duplicate")),
+            )
             .child(glyph(k, "remove", "Remove", &TRASH2, |s, _| s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected}))));
         box_ = box_.child(actions)
     }
@@ -269,7 +392,13 @@ fn options(e: &Editor, k: Look) -> El {
 }
 
 pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32) -> El {
+    if let Some(panel) = tools::inspector(e, k, pane) {
+        return panel;
+    }
     let mut body = ui::scroll("inspector").w(pane).min_w(pane).max_w(pane).pl(16.).pr(24.).pt(12.).pb(16.).gap(24.);
+    if let Some(edit) = &e.font {
+        return body.child(font_list(edit, k));
+    }
     if e.removed && e.undo {
         body = body.child(ui::undo(k, "undo-remove", |s, _| s.edit(json!({"ask":"edit.undo"}))));
     }
@@ -291,7 +420,7 @@ pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32) -> El {
     for m in e.marks().iter().rev() {
         let id = field(m, "id").to_owned();
         let tool = kind(m);
-        let Some((_, name, _, art)) = TOOLS.iter().find(|t| t.0 == tool) else { continue };
+        let Some((_, name, art)) = TOOLS.iter().find(|t| t.0 == tool) else { continue };
         let hidden = m["hidden"] == true;
         let on = e.selected == id;
         let title = if m["text"].is_string() { field(m, "text") } else { name };

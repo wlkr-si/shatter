@@ -118,10 +118,27 @@ impl Rotation {
     }
 }
 
+fn midpoint(m: &Value, b: Bounds) -> Point {
+    if m["bend"].is_object() { [n(&m["bend"], "x"), n(&m["bend"], "y")] } else { b.center() }
+}
+
+pub fn shaft(m: &Value, b: Bounds) -> Vec<Point> {
+    if !m["bend"].is_object() {
+        return vec![b.0, b.1];
+    }
+    let mid = midpoint(m, b);
+    (0..=40)
+        .map(|i| {
+            let t = i as f32 / 40.;
+            std::array::from_fn(|axis| b.0[axis] * (1. - t) + b.1[axis] * t + 4. * t * (1. - t) * (mid[axis] - b.center()[axis]))
+        })
+        .collect()
+}
+
 pub fn handles(m: &Value, f: Frame) -> Vec<Point> {
     let b = f.bounds(m);
     let points = match kind(m) {
-        "line" | "arrow" => vec![b.0, b.1],
+        "line" | "arrow" => vec![b.0, b.1, midpoint(m, b)],
         "step" | "cursor" | "emoji" => vec![b.1],
         "cut" => {
             let [x, y, w, h] = b.rect();
@@ -161,7 +178,7 @@ pub fn hit(m: &Value, p: Point, margin: f32, f: Frame) -> bool {
         return points(m).windows(2).any(|pair| distance(p, pair[0], pair[1]) < threshold);
     }
     if matches!(kind(m), "line" | "arrow") {
-        return distance(p, b.0, b.1) < threshold;
+        return shaft(m, b).windows(2).any(|ab| distance(p, ab[0], ab[1]) < threshold);
     }
     b.contains(p, margin)
 }
@@ -176,6 +193,10 @@ pub fn strip(columns: bool, a: Point, b: Point) -> Value {
 pub fn resize(m: &Value, index: usize, p: Point) -> Value {
     let b = bounds(m);
     let rotation = Rotation::new(m, b);
+    if matches!(kind(m), "line" | "arrow") && index == 2 {
+        let [x, y] = rotation.inverse(p);
+        return json!({"bend":{"x":x,"y":y}});
+    }
     if matches!(kind(m), "line" | "arrow") && n(m, "rotate") != 0. {
         let mut ends = [rotation.apply(b.0), rotation.apply(b.1)];
         ends[index] = p;
@@ -254,6 +275,7 @@ pub fn shift(m: &Value, [dx, dy]: Point) -> Value {
 
 #[derive(Clone, Copy)]
 pub struct Frame {
+    turns: u8,
     pub scale: f32,
     pub offset: Point,
     pub origin: Point,
@@ -261,9 +283,15 @@ pub struct Frame {
     pub viewport: Point,
     pub crop: Bounds,
 }
+impl Editor {
+    pub fn oriented(&self) -> Point {
+        let [w, h] = self.size();
+        if self.turns % 2 == 0 { [w, h] } else { [h, w] }
+    }
+}
 impl Frame {
     pub fn new(e: &Editor, w: f32, h: f32) -> Self {
-        let scale = ((w - 32.) / e.size()[0]).min((h - 32.) / e.size()[1]).max(0.00001) * e.zoom;
+        let scale = ((w - 32.) / e.oriented()[0]).min((h - 32.) / e.oriented()[1]).max(0.00001) * e.zoom;
         let crop = &e.doc["crop"];
         let backdrop = &e.doc["backdrop"];
         let pad = if e.tool != "words" && backdrop.is_object() && backdrop["kind"] != "smart" {
@@ -271,7 +299,7 @@ impl Frame {
         } else {
             0.
         };
-        let size = [e.size()[0] * scale, e.size()[1] * scale];
+        let size = e.oriented().map(|d| d * scale);
         let start = if e.tool == "words" {
             [0., 0.]
         } else if crop["x"].is_number() {
@@ -281,7 +309,7 @@ impl Frame {
             [-n(outset, "left"), -n(outset, "top")]
         };
         let crop = Bounds(start, [start[0] + e.size()[0] - pad * 2., start[1] + e.size()[1] - pad * 2.]);
-        let mut frame = Self { scale, size, offset: [0.; 2], viewport: [w, h], crop, origin: [crop.0[0] - pad, crop.0[1] - pad] };
+        let mut frame = Self { turns: e.turns, scale, size, offset: [0.; 2], viewport: [w, h], crop, origin: [crop.0[0] - pad, crop.0[1] - pad] };
         let pan = frame.clamp_pan(e.pan);
         frame.offset = std::array::from_fn(|i| (frame.viewport[i] - size[i]) / 2. + pan[i]);
         frame
@@ -306,9 +334,25 @@ impl Frame {
         Rotation::new(m, b).bounds(m, b)
     }
     pub fn map(self, p: Point) -> Point {
-        [self.offset[0] + (p[0] - self.origin[0]) * self.scale, self.offset[1] + (p[1] - self.origin[1]) * self.scale]
+        let [x, y] = std::array::from_fn(|i| (p[i] - self.origin[i]) * self.scale);
+        let [w, h] = self.size;
+        let q = match self.turns {
+            1 => [w - y, x],
+            2 => [w - x, h - y],
+            3 => [y, h - x],
+            _ => [x, y],
+        };
+        std::array::from_fn(|i| self.offset[i] + q[i])
     }
     pub fn unmap(self, p: Point) -> Point {
-        std::array::from_fn(|i| self.origin[i] + (p[i] - self.offset[i]).clamp(0., self.size[i]) / self.scale)
+        let [x, y] = std::array::from_fn(|i| (p[i] - self.offset[i]).clamp(0., self.size[i]));
+        let [w, h] = self.size;
+        let q = match self.turns {
+            1 => [y, w - x],
+            2 => [w - x, h - y],
+            3 => [h - y, x],
+            _ => [x, y],
+        };
+        std::array::from_fn(|i| self.origin[i] + q[i] / self.scale)
     }
 }

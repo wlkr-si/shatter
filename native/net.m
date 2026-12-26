@@ -992,7 +992,10 @@ static NSDictionary *Extract(NSDictionary *input, ShatterError error) {
 
 static NSDictionary *RewriteLink(NSDictionary *input, ShatterError error) {
   NSString *pattern = String(input[@"link_pattern"]) ?: @"";
-  NSString *replacement = String(input[@"link_replacement"]) ?: @"";
+  NSString *replacement = String(input[@"link_replacement"] ?: @"");
+  if (!replacement || (input[@"url"] && !String(input[@"url"]))) {
+    return Reject(error, @"usage", @"Give the replacement and link as text.");
+  }
   if (!pattern.length || pattern.length > 512 || replacement.length > 1024 ||
       !SafeLine(pattern) || !SafeLine(replacement)) {
     return Reject(error, @"usage", @"Give a link pattern up to 512 characters and a replacement up to 1024.");
@@ -1006,9 +1009,10 @@ static NSDictionary *RewriteLink(NSDictionary *input, ShatterError error) {
   NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.25;
   NSMutableString *output = [NSMutableString string];
   __block NSUInteger cursor = 0;
-  __block BOOL expired = NO, oversized = NO;
-  [regex enumerateMatchesInString:url options:NSMatchingReportProgress range:NSMakeRange(0, url.length)
+  __block BOOL expired = NO, oversized = NO, failed = NO;
+  [regex enumerateMatchesInString:url options:NSMatchingReportProgress | NSMatchingReportCompletion range:NSMakeRange(0, url.length)
     usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
+      if (flags & NSMatchingInternalError) { failed = YES; *stop = YES; return; }
       if (NSProcessInfo.processInfo.systemUptime >= deadline) { expired = YES; *stop = YES; return; }
       if (!match) return;
       NSRange range = match.range;
@@ -1020,6 +1024,7 @@ static NSDictionary *RewriteLink(NSDictionary *input, ShatterError error) {
       cursor = NSMaxRange(range);
     }];
   if (expired) return Reject(error, @"timeout", @"The link regular expression took too long.");
+  if (failed) return Reject(error, @"refused", @"The link regular expression could not finish.");
   if (oversized || output.length + url.length - cursor > limit) return Reject(error, @"refused", @"The rewritten link is too long.");
   [output appendString:[url substringFromIndex:cursor]];
   return @{@"url":output};
@@ -1056,9 +1061,17 @@ void ShatterOpenNet(void) {
   });
   ShatterRegister(@"net.public-link", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *url = String(input[@"url"]) ?: @"";
-    if ([url containsString:@"{shatter-"] || [url containsString:@"[redacted]"] ||
-        [url containsString:@"%5Bredacted%5D"]) {
-      return Reject(error, @"refused", @"The host returned a link containing an uploader credential.");
+    NSString *decoded = url;
+    for (NSUInteger pass = 0; ; pass++) {
+      NSString *lower = decoded.lowercaseString;
+      if ([lower containsString:@"{shatter-"] || [lower containsString:@"[redacted]"]) {
+        return Reject(error, @"refused", @"The host returned a link containing an uploader credential.");
+      }
+      if (![decoded containsString:@"%"]) break;
+      NSString *next = decoded.stringByRemovingPercentEncoding;
+      if (!next || [next isEqual:decoded]) break;
+      if (pass == 3) return Reject(error, @"refused", @"The upload link is encoded too many times.");
+      decoded = next;
     }
     if (!SafeLine(url) || !AllowedURL([NSURL URLWithString:url])) return Reject(error, @"failed", @"The host did not return a valid HTTP link.");
     return @{@"valid": @YES};

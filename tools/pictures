@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+if [ -n "${SHATTER_PICTURES_WORK:-}" ]; then
+  work=$SHATTER_PICTURES_WORK
+  keep_work=1
+else
+  work=$(mktemp -d "${TMPDIR:-/tmp}/shatter-pictures.XXXXXX")
+  keep_work=0
+fi
+home="$work/private-home"
+bin="$root/build/Shatter.app/Contents/MacOS/Shatter"
+pictures="$root/docs/pictures"
+mkdir -p "$work" "$pictures"
+rm -rf "$home"
+mkdir -p "$home"
+chmod 700 "$home"
+rm -f "$work/editor.png" "$work/overlay.png" "$work/toast-sheet.png" "$work/toast.png" "$work/redaction.png"
+export SHATTER_DEV_HOME="$home"
+
+cleanup() {
+  SHATTER_HOME="$home" "$bin" overlay close --json >/dev/null 2>&1 || true
+  "$root/tools/dev" down >/dev/null 2>&1 || true
+  if [ "$keep_work" = 0 ]; then rm -rf "$work"; fi
+}
+trap cleanup EXIT
+
+"$root/tools/dev" up
+export SHATTER_HOME="$home"
+id=$("$bin" import "$root/examples/chat.png" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+
+"$bin" window show Library --json >/dev/null
+"$bin" window press "capture-$id" --json >/dev/null
+sleep 1
+"$bin" window shot "$work/editor.png" --replace --json >/dev/null
+
+"$bin" overlay open "$root/examples/chat.png" --json >/dev/null
+"$bin" overlay shot "$work/overlay.png" --json >/dev/null
+"$bin" overlay close --json >/dev/null
+
+"$bin" toast film "$root/examples/chat.png" --moment hover --fps 60 --out "$work/toast-sheet.png" --json >/dev/null
+sips -c 250 386 --cropOffset 834 386 "$work/toast-sheet.png" --out "$work/toast.png" >/dev/null
+
+"$bin" edit "$id" add redact --on-pattern email --json >/dev/null
+"$bin" render "$id" --out "$work/redaction.png" --json >/dev/null
+
+for name in editor overlay toast redaction; do rm -f "$pictures/$name.png"; done
+sips -Z 850 "$work/editor.png" --out "$pictures/editor.png" >/dev/null
+sips -Z 720 "$work/overlay.png" --out "$pictures/overlay.png" >/dev/null
+sips -Z 680 "$work/toast.png" --out "$pictures/toast.png" >/dev/null
+sips -Z 720 "$work/redaction.png" --out "$pictures/redaction.png" >/dev/null
+
+printf 'Wrote four sample pictures to docs/pictures.\n'

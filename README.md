@@ -1,12 +1,11 @@
 # Shatter
 
-Capture, understand, mark up and share anything on a Mac's screen, by hotkey or by command.
+Capture, read, mark up, compare and share pictures on macOS. Start with the [guide](docs/guide.md) for the hotkey, Library, editor and settings.
 
 ```sh
 tools/install
-shatter status
-shatter capture screen --json
+shatter status --json
 shatter skill
 ```
 
-[How it fits together](docs/architecture.md) · [The edit format](docs/edit.md) · [ShareX parity](docs/parity.md) · [Decisions](wiki/index.md)
+Read [how Shatter fits together](docs/architecture.md), the [edit format](docs/edit.md) and [ShareX parity](docs/parity.md) for more detail.

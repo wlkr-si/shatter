@@ -6,13 +6,16 @@ priv fn stored_settings() -> std.json.Value needs { std.sys.Fs, std.sys.Env } fa
     std.json.decode<std.json.Value>(read_json(path)?) ?? .Null
 }
 
+priv fn effective_setting(def: shatter.Setting, stored: std.json.Value) -> std.json.Value {
+    let value = stored.get(def.key) ?? def.initial.clone()
+    if shatter.check_setting(def, value).is_empty() { value } else { def.initial.clone() }
+}
+
 pub fn setting_value(key: str) -> std.json.Value needs { std.sys.Fs, std.sys.Env } {
     let stored = stored_settings() ?? .Null
     for def in shatter.schema() {
         if def.key != key { continue }
-        let value = stored.get(key) ?? def.initial.clone()
-        if shatter.check_setting(def, value).is_empty() { return value }
-        return def.initial.clone()
+        return effective_setting(def, stored)
     }
     .Null
 }
@@ -97,7 +100,7 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
         if name == "settings.get" || name == "settings.set" {
             if key != def.key { continue }
         }
-        let value = current.get(def.key) ?? def.initial.clone()
+        let value = effective_setting(def, current)
         let row = shatter.put(std.json.encode(def), "value", std.json.encode(value))
         if name != "settings.list" && !shatter.cue_setting(def.key).is_empty() {
             row = shatter.put(row, "sound_actions", cue_actions(current).encode())

@@ -21,6 +21,7 @@ pub struct ReadLine {
     pub confidence: f64
     pub words: Vec<ReadWord>
     pub corrected: bool = false
+    pub turn: u64 = 0
     pub prefix: str = ""
 }
 
@@ -31,6 +32,7 @@ pub struct Reading {
     pub text: str
     pub lines: Vec<ReadLine>
     pub recognition: str = "fast"
+    pub incomplete: bool = false
 }
 
 priv fn number_run(s: str) -> str {
@@ -263,8 +265,9 @@ pub fn text_miss(reading: str, target: str) -> str {
 
 priv fn midline(line: ReadLine) -> i64 { line.y + line.h / 2 }
 
-priv fn gutter(lines: Vec<ReadLine>) -> i64 {
-    if lines.len() < 6 { return 0 }
+priv fn gutter(lines: Vec<ReadLine>, for_private: bool = false) -> i64 {
+    let minimum = if for_private { 2u64 } else { 3u64 }
+    if lines.len() < minimum * 2 { return 0 }
     let order: Vec<u64> = []
     for i in 0..lines.len() { order.push(i) }
     order.sort_by { a, b => std.Ord.cmp(lines[a].x, lines[b].x) }
@@ -273,13 +276,13 @@ priv fn gutter(lines: Vec<ReadLine>) -> i64 {
     let split: i64 = 0
     for i in 0..order.len() {
         let line = lines[order[i]]
-        if i >= 3 && i + 3 <= lines.len() && line.x - right > std.num.max(gap, line.h * 2) {
+        if i >= minimum && i + minimum <= lines.len() && line.x - right > std.num.max(gap, line.h * 2) {
             gap = line.x - right
             split = line.x
         }
         right = std.num.max(right, line.x + line.w)
     }
-    if split == 0 { return 0 }
+    if split == 0 || for_private { return split }
     let count: u64 = 0
     let amounts: u64 = 0
     for line in lines {
@@ -363,7 +366,7 @@ pub fn reading_order(raw: str, paragraphs: bool = false) -> str {
     let out = ""
     read_column(page.lines, split, false, paragraphs, mut sorted, mut out)
     if split > 0 { read_column(page.lines, split, true, paragraphs, mut sorted, mut out) }
-    std.json.encode(Reading { w: page.w, h: page.h, lines: sorted, text: out, recognition: page.recognition.clone() })
+    std.json.encode(Reading { w: page.w, h: page.h, lines: sorted, text: out, recognition: page.recognition.clone(), incomplete: page.incomplete })
 }
 
 pub fn text_scale(value: std.json.Value) -> bool {

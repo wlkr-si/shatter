@@ -187,11 +187,16 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
     if (!PerformVision(handler, request, generation, error)) return nil;
   }
   NSMutableArray *lines = [NSMutableArray array], *strings = [NSMutableArray array];
+  BOOL incomplete = NO;
   for (VNRecognizedTextObservation *result in request.results) {
     VNRecognizedText *best = [result topCandidates:1].firstObject;
-    if (!best.string.length) continue;
+    if (!best.string.length) { incomplete = YES; continue; }
     NSMutableDictionary *line = Reading(best.string, result.boundingBox, size, best.confidence);
-    if (!line) continue;
+    if (!line) { incomplete = YES; continue; }
+    CGFloat dx = (result.topRight.x - result.topLeft.x) * size.width;
+    CGFloat dy = (result.topRight.y - result.topLeft.y) * size.height;
+    NSInteger turn = fabs(dy) > fabs(dx) ? (dy > 0 ? 1 : 3) : (dx < 0 ? 2 : 0);
+    if (turn) line[@"turn"] = @(turn);
     NSMutableArray *words = [NSMutableArray array];
     NSScanner *scanner = [NSScanner scannerWithString:best.string];
     NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
@@ -215,6 +220,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
         VNRectangleObservation *bounds = [best boundingBoxForRange:part error:nil];
         NSString *text = [best.string substringWithRange:part];
         NSMutableDictionary *item = Reading(text, bounds ? bounds.boundingBox : result.boundingBox, size, best.confidence);
+        if (!bounds || !item) incomplete = YES;
         if (item) {
           if (generation || [input[@"parts"] boolValue]) {
             NSArray *parts = ReadWordParts(best, part, text, size);
@@ -225,6 +231,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
         start = i;
       }
     }
+    if (!words.count) incomplete = YES;
     line[@"words"] = words;
     line[@"text"] = [[words valueForKey:@"text"] componentsJoinedByString:@" "];
     [lines addObject:line];
@@ -232,6 +239,7 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   }
   NSMutableDictionary *page = [@{@"recognition": fast ? @"fast" : @"accurate", @"w": @(size.width), @"h": @(size.height),
                                  @"lines": lines, @"text": [strings componentsJoinedByString:@"\n"]} mutableCopy];
+  if (incomplete) page[@"incomplete"] = @YES;
   if (generation) page[@"part_version"] = @1;
   if (generation || [input[@"with_codes"] boolValue]) {
     NSDictionary *codes = ReadCodes(input, original, generation, error);

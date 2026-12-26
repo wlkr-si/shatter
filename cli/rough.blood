@@ -92,8 +92,14 @@ priv fn Rough.inspect(mut r: Rough) needs { World } fails { BenchError, std.sys.
         require_rough(ids.insert(id.clone()), "History returned a duplicate ID.")?
         let dir = "$root/captures/$id"
         let meta = shatter.engine.read_json("$dir/meta.json")?
-        let path = shatter.text(item, "original")
-        require_rough((id == r.id || id == r.watched || id == r.movie_id) && item == meta && path.starts_with("$dir/original.") && std.sys.Fs.lstat("$dir/thumb.jpg")?.len > 0, "A record or thumbnail changed unexpectedly.")?
+        let path = shatter.text(meta, "original")
+        if id == r.id {
+            require_rough(shatter.flag(item, "edited") && shatter.text(item, "original").is_empty() && shatter.text(item, "thumb") == "$dir/render.png" && std.sys.Fs.lstat("$dir/render.png")?.len > 0, "Expected an edited preview with no original path.")?
+            for key in ["id", "at", "kind", "w", "h", "source", "tags"] {
+                require_rough(shatter.field(item, key).encode() == shatter.field(meta, key).encode(), "Edited history disagrees with $key.")?
+            }
+        } else { require_rough(item == meta, "Unedited history does not match the capture record.")? }
+        require_rough((id == r.id || id == r.watched || id == r.movie_id) && path.starts_with("$dir/original.") && std.sys.Fs.lstat("$dir/thumb.jpg")?.len > 0, "A record or thumbnail changed unexpectedly.")?
         if id != r.movie_id { require_rough(shatter.field(item, "tags").encode().contains("\"rough\""), "Missing workflow tag.")? }
         let digest = fingerprint(path)?
         require_rough(if id == r.movie_id { digest == r.movie_digest } else { digest == r.digest }, "The original changed.")?

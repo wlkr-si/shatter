@@ -1317,8 +1317,64 @@ CGImageRef SHRecordPicture(NSString *state, NSAppearance *appearance) {
   return CGImageRetain(bitmap.CGImage);
 }
 
+@interface ShatterMoveArea : NSView
+@property NSString *session;
+@property NSRect limits;
+@property NSPoint anchor;
+@end
+
+@implementation ShatterMoveArea
+- (void)drawRect:(NSRect)rect {
+  [[NSColor.blackColor colorWithAlphaComponent:.12] setFill];
+  NSRectFill(self.bounds);
+  [[NSColor colorWithSRGBRed:.2 green:.95 blue:.51 alpha:1] setStroke];
+  NSBezierPath *outline = [NSBezierPath bezierPathWithRect:NSInsetRect(self.bounds,1,1)];
+  outline.lineWidth = 2;
+  [outline stroke];
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)mouseDown:(NSEvent *)event { _anchor = event.locationInWindow; }
+- (void)mouseDragged:(NSEvent *)event {
+  NSPoint p = NSEvent.mouseLocation;
+  p.x = round(MAX(NSMinX(_limits),MIN(p.x-_anchor.x,NSMaxX(_limits)-NSWidth(self.bounds))));
+  p.y = round(MAX(NSMinY(_limits),MIN(p.y-_anchor.y,NSMaxY(_limits)-NSHeight(self.bounds))));
+  [self.window setFrameOrigin:p];
+}
+- (void)mouseUp:(NSEvent *)event {
+  NSRect frame = self.window.frame;
+  ShatterEmit(@"record.control", @{@"ask":@"record.move",@"recording":_session,@"x":@(lround(NSMinX(frame))),
+      @"y":@(lround(NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(frame)))});
+}
+@end
+
+static NSPanel *movePanel;
 static NSPanel *recordPanel;
 static ShatterRecordBar *bar;
+
+static void ShowMoveArea(NSString *session, CGRect bounds, CGRect display) {
+  [movePanel orderOut:nil];
+  movePanel = nil;
+  if (CGRectIsEmpty(bounds) || ![bar.session isEqual:session] || !recordPanel.visible) return;
+  CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+  bounds.origin.y = top - CGRectGetMaxY(bounds);
+  display.origin.y = top - CGRectGetMaxY(display);
+  movePanel = [[NSPanel alloc] initWithContentRect:bounds styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+      backing:NSBackingStoreBuffered defer:NO];
+  movePanel.level = NSFloatingWindowLevel - 1;
+  movePanel.collectionBehavior = recordPanel.collectionBehavior;
+  movePanel.animationBehavior = NSWindowAnimationBehaviorNone;
+  movePanel.hidesOnDeactivate = NO;
+  movePanel.opaque = NO;
+  movePanel.backgroundColor = NSColor.clearColor;
+  ShatterMoveArea *view = [[ShatterMoveArea alloc] initWithFrame:(NSRect){NSZeroPoint,bounds.size}];
+  view.session = session;
+  view.limits = display;
+  view.accessibilityLabel = @"Move recording area";
+  view.accessibilityIdentifier = @"record.move";
+  view.toolTip = @"Drag to move the recording area";
+  movePanel.contentView = view;
+  [movePanel orderFrontRegardless];
+}
 
 static CGWindowID StartBar(NSString *identifier, BOOL visible) {
   __block CGWindowID number;
@@ -1358,6 +1414,7 @@ static CGWindowID StartBar(NSString *identifier, BOOL visible) {
 static void CloseBar(void) {
   ShatterAfter(DISPATCH_TIME_NOW, ^{
     ShatterTrayRecording(nil, 0);
+    ShowMoveArea(nil, CGRectZero, CGRectZero);
     [bar finish];
     SHStopBar(recordPanel);
     recordPanel = nil;
@@ -1415,6 +1472,11 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   NSMutableArray *_events;
   NSMutableOrderedSet<NSString *> *_apps;
   CGRect _bounds;
+  CGRect _displayFrame;
+  SCStreamConfiguration *_config;
+  CGPoint _highlightPoint;
+  BOOL _held;
+  CMTime _movedAt;
   CGSize _pixels;
   uint32_t _downs;
   NSUInteger _front;
@@ -1506,6 +1568,7 @@ static ShatterRecording *current;
         filter = [[SCContentFilter alloc] initWithDisplay:screen excludingWindows:[icons arrayByAddingObject:control]];
         _canShow = YES;
       } else filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:exclude exceptingWindows:icons];
+      _displayFrame = screen.frame;
       frame = area ? region : screen.frame;
       if (area) config.sourceRect = CGRectOffset(region, -screen.frame.origin.x, -screen.frame.origin.y);
       break;
@@ -1533,6 +1596,7 @@ static ShatterRecording *current;
   if (device) config.microphoneCaptureDeviceID = device;
   config.queueDepth = 4;
   config.shouldBeOpaque = YES;
+  _config = config;
   _stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:self];
   NSError *cause = nil;
   if (![_stream addStreamOutput:self type:SCStreamOutputTypeScreen sampleHandlerQueue:recorderQueue error:&cause]) { *error = cause; return nil; }
@@ -1542,21 +1606,22 @@ static ShatterRecording *current;
 }
 
 - (void)samplePointer:(double)elapsed {
-  if (!_events || _truncated) return;
+  BOOL highlight = [_options[@"highlight"] boolValue];
+  if (!highlight && (!_events || _truncated)) return;
   uint32_t count = _stream ? MouseDowns() : ([_options[@"clicks"] boolValue] ? (uint32_t)((elapsed + 2) / 4) : 0);
   BOOL click = _downs != count;
-  if (!click && elapsed < _nextPoint) return;
+  if (!highlight && !click && elapsed < _nextPoint) return;
   _downs = count;
-  _nextPoint = elapsed + .05;
   int x = -1, y = -1;
   if (!_stream) {
     _front = elapsed < 10 ? 1 : 2;
     [_apps addObject:@"Sample"];
     if (_front == 2) [_apps addObject:@"Sample Preview"];
-    x = lround(_pixels.width * (.5 + 75. / 640 * sin(elapsed * M_PI / 2)));
-    y = lround(_pixels.height * (.5 - 75. / 360 * cos(elapsed * M_PI / 2)));
+    x = lround((320 + 75 * sin(elapsed*M_PI/2) - _bounds.origin.x) * _pixels.width / _bounds.size.width);
+    y = lround((180 - 75 * cos(elapsed*M_PI/2) - _bounds.origin.y) * _pixels.height / _bounds.size.height);
+    if (x < 0 || y < 0 || x >= _pixels.width || y >= _pixels.height) x = y = -1;
   } else {
-    if (click || elapsed >= _nextWindow) {
+    if ((click || elapsed >= _nextWindow) && ((_events && !_truncated) || _options[@"window"])) {
       _nextWindow = elapsed + .25;
       CGWindowID target = [_options[@"window"] unsignedIntValue];
       NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
@@ -1586,6 +1651,15 @@ static ShatterRecording *current;
       }
     }
   }
+  if (highlight) {
+    _highlightPoint = CGPointMake(x,y);
+    _held = _stream ? CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft) ||
+        CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonRight) ||
+        CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonCenter) :
+        [_options[@"clicks"] boolValue] && fmod(elapsed,4) >= 2 && fmod(elapsed,4) < 3;
+  }
+  if (!_events || _truncated || (!click && elapsed < _nextPoint)) return;
+  _nextPoint = elapsed + .05;
   NSArray *last = _events.lastObject;
   click = click && x >= 0;
   if (!click && last && [last[1] intValue] == x && [last[2] intValue] == y && [last[4] unsignedIntegerValue] == _front) return;
@@ -1610,6 +1684,7 @@ static ShatterRecording *current;
       @"controls":@(_canShow), @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path,
       @"source":_stream ? @"screen" : @"sample", @"duration":@([self elapsed]), @"limit":@(_limit),
       @"target":_options[@"target"] ?: @{},
+      @"highlight":_options[@"highlight"] ?: @NO, @"hide_desktop_icons":_options[@"hide_desktop_icons"] ?: @NO,
       @"fps":@(_fps), @"frames":@(_frames), @"system_audio":@((BOOL)(_writer.sound != nil)), @"microphone":@((BOOL)(_writer.microphone != nil))};
 }
 
@@ -1618,8 +1693,12 @@ static ShatterRecording *current;
   if (_shownSecond == second) return;
   _shownSecond = second;
   BOOL paused = _paused;
+  CGRect area = paused && _stream && _options[@"w"] ? _bounds : CGRectZero;
+  CGRect display = _displayFrame;
   ShatterAfter(DISPATCH_TIME_NOW, ^{
     ShatterTrayRecording(self.identifier, second);
+    if (![bar.session isEqual:self.identifier]) return;
+    if (bar.paused != paused || paused) ShowMoveArea(self.identifier,area,display);
     [bar showTime:second paused:paused];
   });
 }
@@ -1632,8 +1711,63 @@ static ShatterRecording *current;
     if (CMTIME_IS_VALID(_origin)) _origin = CMTimeAdd(_origin, CMTimeSubtract(_resumeTime, _pauseTime));
     _started = NSProcessInfo.processInfo.systemUptime;
     if (_stream) _downs = MouseDowns();
+    _movedAt = kCMTimeInvalid;
   }
   _paused = pause;
+  _shownSecond = -1;
+  [self refreshBar];
+  return [self state:YES];
+}
+
+- (NSDictionary *)moveArea:(NSDictionary *)input error:(ShatterError)error {
+  if (_starting || _finishing || !_paused) return ShatterFail(error, @"busy", @"Pause the recording before moving the area.");
+  if (!_options[@"w"]) return ShatterFail(error, @"refused", @"Start with an area to move it.");
+  CGRect next = _bounds;
+  next.origin = CGPointMake([input[@"x"] doubleValue],[input[@"y"] doubleValue]);
+  if (!CGRectContainsRect(_displayFrame,next)) return ShatterFail(error, @"usage", @"Keep the whole area on the same display.");
+  if ([input[@"dry"] boolValue]) return @{@"dry":@YES,@"changed":@NO,@"recording":_identifier};
+  if (CGRectEqualToRect(next,_bounds)) return [self state:NO];
+  if (_stream) {
+    CGRect previous = _config.sourceRect;
+    _config.sourceRect = CGRectOffset(next,-_displayFrame.origin.x,-_displayFrame.origin.y);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block NSError *issue;
+    [_stream updateConfiguration:_config completionHandler:^(NSError *failure) {
+      issue = failure;
+      dispatch_semaphore_signal(done);
+    }];
+    if (!Wait(done,4,error)) {
+      [self end:*error];
+      return nil;
+    }
+    if (issue) {
+      _config.sourceRect = previous;
+      _shownSecond = -1;
+      [self refreshBar];
+      *error = RecordProblem(issue);
+      return nil;
+    }
+    if (_latest) CVPixelBufferRelease(_latest);
+    _latest = NULL;
+    _movedAt = HostTime();
+  }
+  _bounds = next;
+  NSMutableDictionary *options = [_options mutableCopy];
+  for (NSString *key in @[@"target",@"start_request"]) {
+    NSMutableDictionary *value = [options[key] mutableCopy];
+    if (!value) continue;
+    value[@"x"] = input[@"x"];
+    value[@"y"] = input[@"y"];
+    options[key] = value;
+  }
+  options[@"x"] = input[@"x"];
+  options[@"y"] = input[@"y"];
+  _options = options;
+  NSMutableDictionary *location = [_location mutableCopy] ?: [NSMutableDictionary dictionary];
+  location[@"x"] = input[@"x"];
+  location[@"y"] = input[@"y"];
+  _location = location;
+  _nextPoint = 0;
   _shownSecond = -1;
   [self refreshBar];
   return [self state:YES];
@@ -1748,6 +1882,42 @@ static ShatterRecording *current;
   });
 }
 
+- (CVPixelBufferRef)copyFrame:(double)seconds {
+  BOOL highlight = [_options[@"highlight"] boolValue] && _highlightPoint.x >= 0;
+  if (_stream && !highlight) return CVPixelBufferRetain(_latest);
+  if (!_stream && !highlight && !_options[@"w"]) return DrawVideoFrame(_writer,seconds,DrawSample);
+  return DrawVideoFrame(_writer,seconds,^BOOL(CGContextRef ctx,double t) {
+    size_t w = CGBitmapContextGetWidth(ctx), h = CGBitmapContextGetHeight(ctx);
+    if (self.stream) {
+      CVPixelBufferRef frame = self->_latest;
+      if (CVPixelBufferGetWidth(frame) != w || CVPixelBufferGetHeight(frame) != h ||
+          CVPixelBufferLockBaseAddress(frame,kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
+      const uint8_t *src = CVPixelBufferGetBaseAddress(frame);
+      uint8_t *dst = CGBitmapContextGetData(ctx);
+      for (size_t i = 0; i < h; i++) memcpy(dst+i*CGBitmapContextGetBytesPerRow(ctx),src+i*CVPixelBufferGetBytesPerRow(frame),4*w);
+      CVPixelBufferUnlockBaseAddress(frame,kCVPixelBufferLock_ReadOnly);
+    } else {
+      CGContextSaveGState(ctx);
+      if (self.options[@"w"]) {
+        CGContextTranslateCTM(ctx,-self->_bounds.origin.x,CGRectGetMaxY(self->_bounds)-360);
+        CGContextScaleCTM(ctx,640./w,360./h);
+      }
+      DrawSample(ctx,t);
+      CGContextRestoreGState(ctx);
+    }
+    if (highlight) {
+      CGFloat r = MAX(8,28*w/self->_bounds.size.width);
+      CGRect halo = CGRectMake(self->_highlightPoint.x-r,h-self->_highlightPoint.y-r,2*r,2*r);
+      CGContextSetRGBFillColor(ctx,1,.78,0,.35);
+      CGContextFillEllipseInRect(ctx,halo);
+      CGContextSetRGBStrokeColor(ctx,1,self->_held ? .14 : .74,0,1);
+      CGContextSetLineWidth(ctx,self->_held ? 5 : 2);
+      CGContextStrokeEllipseInRect(ctx,halo);
+    }
+    return YES;
+  });
+}
+
 - (void)tick {
   if (_finishing) return;
   double now = NSProcessInfo.processInfo.systemUptime;
@@ -1767,7 +1937,7 @@ static ShatterRecording *current;
     return;
   }
   if (_paused) return;
-  if (!CMTIME_IS_VALID(_origin)) {
+  if (!CMTIME_IS_VALID(_origin) || (_stream && !_latest)) {
     if (now - _started > 8)
       [self end:ShatterRefusal(@"timeout", @"No screen frame arrived. Check the selected display or window.")];
     return;
@@ -1787,10 +1957,10 @@ static ShatterRecording *current;
   }
   if (tick < _next) return;
   int64_t index = _frames ? tick : 0;
-  CVPixelBufferRef image = _stream ? _latest : DrawVideoFrame(_writer, (double)index / _fps, DrawSample);
+  CVPixelBufferRef image = [self copyFrame:(double)index / _fps];
   NSError *failure = nil;
   BOOL ok = image && [_writer append:image time:CMTimeMake(index, _fps) error:&failure];
-  if (!_stream && image) CVPixelBufferRelease(image);
+  if (image) CVPixelBufferRelease(image);
   if (!ok) {
     [self end:failure ?: ShatterRefusal(@"failed", @"Could not make a video frame.")];
     return;
@@ -1800,10 +1970,12 @@ static ShatterRecording *current;
 }
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
-  if (_stopRequested || _paused || _finishing || current != self || !CMSampleBufferDataIsReady(sample)) return;
+  if (_stopRequested || _finishing || current != self || !CMSampleBufferDataIsReady(sample)) return;
+  if (_paused && (type != SCStreamOutputTypeScreen || !CMTIME_IS_VALID(_movedAt))) return;
   CMTime stamp = CMSampleBufferGetPresentationTimeStamp(sample);
   if (!CMTIME_IS_NUMERIC(stamp) || (CMTIME_IS_VALID(_resumeTime) && CMTimeCompare(stamp, _resumeTime) < 0)) return;
   if (type == SCStreamOutputTypeScreen) {
+    if (CMTIME_IS_VALID(_movedAt) && CMTimeCompare(stamp,_movedAt) < 0) return;
     NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
     if (!status || status.integerValue != SCFrameStatusComplete) return;
@@ -1811,6 +1983,7 @@ static ShatterRecording *current;
     if (!frame) return;
     if (_latest) CVPixelBufferRelease(_latest);
     _latest = CVPixelBufferRetain(frame);
+    if (_paused) return;
     if (!CMTIME_IS_VALID(_origin)) {
       _origin = stamp;
       if (!_starting) [self tick];
@@ -1967,6 +2140,14 @@ static ShatterRecording *current;
     if (!config) return NO;
     w = (int)config.width;
     h = (int)config.height;
+  } else {
+    _displayFrame = CGRectMake(0,0,640,360);
+    _bounds = options[@"w"] ? ShatterRect(options) : _displayFrame;
+    if (options[@"w"]) {
+      w = _bounds.size.width;
+      h = _bounds.size.height;
+      _location = @{@"x":options[@"x"],@"y":options[@"y"]};
+    }
   }
   __block BOOL cancelled;
   dispatch_sync(recorderQueue, ^{ cancelled = self->_stopRequested; });
@@ -2061,6 +2242,11 @@ static void OpenRecorder(void) {
     state[@"changed"] = @NO;
     state[@"active"] = @([state[@"state"] isEqual:@"saving"]);
     return state;
+  });
+  RecordOp(@"record.move", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return ShatterFail(error, @"conflict", @"That recording ended.");
+    if (!current) return ShatterFail(error, @"not-running", @"Start a recording first.");
+    return [current moveArea:input error:error];
   });
   RecordOp(@"record.pause", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return ShatterFail(error, @"conflict", @"That recording ended.");

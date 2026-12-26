@@ -27,6 +27,8 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),
         setting("hotkey_last", "string", .Str { value: "" }, "Capture the last area again"),
+        setting("record_highlight", "boolean", .Bool { value: false }, "Draw a halo around the pointer in recordings, including while dragging"),
+        setting("highlight_on_login", "boolean", .Bool { value: false }, "Show the pointer halo when Shatter starts at login"),
         setting("hide_desktop_icons", "boolean", .Bool { value: false }, "Leave Finder desktop icons out of captures and recordings"),
         setting("hotkey_record", "string", .Str { value: "" }, "Record an area"),
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),

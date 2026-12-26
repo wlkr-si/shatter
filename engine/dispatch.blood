@@ -118,6 +118,9 @@ pub fn event(json: str) needs { World } {
         "system.files" | "system.link" => system_event(json),
         "desk.ready" => {
             apply_desktop_filter()
+            if !dev() && (setting_value("highlight_on_login").as_bool() ?? false) {
+                let _ = shatter.native.call("display.tool", r#"{"ask":"highlight","action":"start","front":true,"seconds":86400}"#)
+            }
             desk_event(json)
         }
         "key" | "tray" | "toast" => desk_event(json),

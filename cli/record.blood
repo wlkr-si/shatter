@@ -80,6 +80,13 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if args.len() != 3 || args[2].starts_with("--") { return usage("Use record shot FILE.png.") }
         return ask(shatter.put_text(request, "out", absolute(args[2])))
     }
+    if verb == "move" {
+        if args.len() != 4 && args.len() != 5 { return usage("Use record move X Y [RECORDING].") }
+        let x = std.num.parse_i64(args[2]) ?? return usage("Give x in whole points.")
+        let y = std.num.parse_i64(args[3]) ?? return usage("Give y in whole points.")
+        if args.len() == 5 { request = shatter.put_text(request, "recording", args[4]) }
+        return ask(shatter.put(shatter.put(request, "x", "$x"), "y", "$y"))
+    }
     if verb == "discard" || verb == "restart" {
         if args.len() == 3 { request = shatter.put_text(request, "recording", args[2]) }
         else if args.len() != 2 { return usage("Use record discard or restart with an optional recording ID.") }
@@ -105,13 +112,14 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
             _ if verb == "stop" => return usage("Use record stop [--out FILE] [--wait]."),
             "--sample" => { request = shatter.put_text(request, "source", "sample") }
             "--no-pointer" => { request = shatter.put(request, "pointer", "false") }
+            "--highlight" | "--no-highlight" => { request = shatter.put(request, "highlight", "${option == "--highlight"}") }
             "--clicks" => { request = shatter.put(request, "clicks", "true") }
             "--system-audio" => { request = shatter.put(request, "system_audio", "true") }
             "--microphone" => { request = shatter.put(request, "microphone", "true") }
             "--no-controls" => { request = shatter.put(request, "controls", "false") }
             "--gif" => { request = shatter.put_text(request, "format", "gif") }
             "--area" => {
-                request = area_arguments(request, args, i, false) ?? { return usage("Use --area X Y W H in display points.") }
+                request = area_arguments(request, args, i, true) ?? { return usage("Use --area X Y W H in display points.") }
                 i += 4
             }
             "--colors" | "--palette" | "--dither" | "--countdown" | "--microphone-id" | "--bitrate" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {

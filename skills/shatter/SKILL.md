@@ -68,6 +68,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `combine A B --direction horizontal --out joined.png` joins pictures. `compare LEFT RIGHT` reports changed pixels, boxes and words. Add `--skip X Y W H` to exclude an area.
 - `settings set hide_desktop_icons true` omits Finder’s desktop icons from display and area captures and recordings. It leaves Finder alone.
 - `video keyframes PATH|ID` lists cut points. `video trim PATH|ID --lossless --from 2.4 --to 5 --out cut.mov` copies packets starting at or before 2.4. Read `from` and `to` for the kept interval. Saved edits render before cutting.
+- `record start --sample --area 0 0 320 180 --highlight`, `record pause`, `record move 120 60` and `record resume` keep one file. Set `record_highlight` to draw the halo in every take. The separate `highlight_on_login` shows the live halo for up to a day on installed startup. `highlight stop` ends it sooner.
 - `record start --sample --duration 3 --no-controls --wait --out sample.mp4` makes silent generated frames. `video gif sample.mp4 --width 320 --max-bytes 300000 --out sample.gif` makes a bounded GIF. `video info sample.gif` checks it.
 - `pin open FILE --hidden` rehearses a pin. `pin shot ID --hover --out pin.png` draws it and `pin close ID` closes it.
 - `workflow set NAME JSON`, `workflow check NAME` and `workflow run NAME FILE` save, check and run steps. Use request names from `describe`. Inspect required approvals before running.

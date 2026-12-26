@@ -20,7 +20,7 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "path" | "out" => (value.as_str() ?? "").starts_with("/"),
                 "source" => (value.as_str() ?? "") == "sample" || (value.as_str() ?? "") == "screen",
                 "format" => (value.as_str() ?? "") == "gif" || (value.as_str() ?? "") == "mp4",
-                "pointer" | "clicks" | "controls" | "front" | "system_audio" | "microphone" => value.is_bool(),
+                "pointer" | "clicks" | "highlight" | "controls" | "front" | "system_audio" | "microphone" => value.is_bool(),
                 "x" | "y" => value.as_i64().is_some(),
                 "display" | "window" => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 4294967295,
                 "bitrate" => valid_bitrate(value),
@@ -209,7 +209,7 @@ pub fn video(input: str, client: i32) -> str needs { World } {
 }
 
 priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs { World } {
-    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "bitrate", "format", "duration", "system_audio", "microphone", "microphone_id", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
+    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "bitrate", "format", "duration", "system_audio", "microphone", "microphone_id", "pointer", "clicks", "highlight", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let sample = shatter.text(request, "source") == "sample"
     let device = shatter.text(request, "microphone_id")
@@ -224,7 +224,7 @@ priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs {
         if !shatter.field(request, key).is_null() { coords += 1 }
     }
     if coords != 0 && coords != 4 { return shatter.refuse("usage", "Give x, y, w and h for an area.") }
-    if (window && (display || coords > 0)) || (sample && (sound || window || display || coords > 0)) {
+    if (window && (display || coords > 0)) || (sample && (sound || window || display)) {
         return shatter.refuse("usage", "Choose a display, window, area or silent sample.")
     }
     let gif = shatter.text(request, "format") == "gif"
@@ -241,6 +241,15 @@ priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs {
     }
     let sample_width = shatter.field(request, "width").as_u64() ?? 640
     if sample && !gif && (sample_width < 32 || sample_width % 32 != 0) { return shatter.refuse("usage", "Give a sample width divisible by 32, up to 4096.") }
+    if sample && coords > 0 {
+        let x = shatter.field(request, "x").as_u64() ?? 641
+        let y = shatter.field(request, "y").as_u64() ?? 361
+        let w = shatter.field(request, "w").as_u64() ?? 0
+        let h = shatter.field(request, "h").as_u64() ?? 0
+        if x > 640 || y > 360 || w < 16 || h < 16 || w % 2 != 0 || h % 2 != 0 || x + w > 640 || y + h > 360 || (!gif && !shatter.field(request, "width").is_null()) {
+            return shatter.refuse("usage", "Choose an area with even sides of at least 16 inside the 640 × 360 sample instead of --width.")
+        }
+    }
     let interactive = !sample && shatter.flag(request, "front") && (shatter.field(request, "controls").as_bool() ?? true)
     let countdown = shatter.field(request, "countdown").as_u64() ?? (if interactive { 3 } else { 0 })
     let ext = if gif { "gif" } else { "mp4" }
@@ -257,16 +266,18 @@ priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs {
         let checked = shatter.native.call("record.inputs", shatter.put_text("{}", "microphone_id", device))
         if !shatter.text(checked, "code").is_empty() { return checked }
     }
+    let highlight = shatter.field(request, "highlight").as_bool() ?? (setting_value("record_highlight").as_bool() ?? false)
     let hide = setting_value("hide_desktop_icons").as_bool() ?? false
     if shatter.flag(request, "dry") {
         let audio = "\"microphone\":${!device.is_empty() || shatter.flag(request, "microphone")},\"system_audio\":${shatter.flag(request, "system_audio")},\"selected_input\":${!device.is_empty()}"
-        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,\"hide_desktop_icons\":$hide,$audio}"
+        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown,\"hide_desktop_icons\":$hide,\"highlight\":$highlight,$audio}"
     }
     let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
     if !device.is_empty() { options = shatter.put(options, "microphone", "true") }
     options = shatter.put(options, "countdown", "$countdown")
     options = shatter.put(options, "hide_desktop_icons", "$hide")
-    options = shatter.put(options, "start_request", request)
+    options = shatter.put(options, "highlight", "$highlight")
+    options = shatter.put(options, "start_request", shatter.put(request, "highlight", "$highlight"))
     if !prior.is_empty() {
         options = shatter.put_text(options, "prior", prior)
         options = shatter.put_text(options, "discarded", discarded)
@@ -292,6 +303,12 @@ pub fn record(request: str) -> str needs { World } {
     }
     if op == "record.inputs" { return shatter.native.call("record.inputs", "{}") }
     if op == "record.status" { return shatter.native.call("record.state", "{}") }
+    if op == "record.move" {
+        if shatter.field(request, "x").as_i64().is_none() || shatter.field(request, "y").as_i64().is_none() || !shatter.field(request, "w").is_null() || !shatter.field(request, "h").is_null() {
+            return shatter.refuse("usage", "Move with x and y in whole points. The size stays fixed.")
+        }
+        return shatter.native.call(op, request)
+    }
     if op == "record.restart" || op == "record.discard" {
         let args = shatter.put_text("{}", "ask", op)
         if !shatter.field(request, "recording").is_null() {

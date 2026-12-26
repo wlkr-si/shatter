@@ -551,13 +551,13 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pointer highlight preview | Ran | `highlight start --out highlight.png --pressed` wrote a file. |
 | Radius | Ran | `highlight start --radius 32 --out halo.png` rendered a 72 × 72 halo with four points of padding. |
 | Per-button colors | Ran | `--button left`, `right` and `middle` produced the configured #FF3300, #217EFF and #10EF40 strokes in three file previews. |
-| Follow during drag | Gap | No such per-user highlight controls in the current schema. |
+| Follow during drag | Ran | With `record_highlight` on, `record start --sample --area 0 0 448 270 --fps 15 --clicks --duration 4` drew a moving pressed ring from 2 to 3 seconds. Checked generated frames with `video sheet`. Hardware drag remains a live check. |
 | Fade delay | Ran | `--fade-after 1000 --fade-ms 300` gave the same stroke alpha at 0 and 1000 ms in file previews. |
 | Fade duration | Ran | At 1150 ms the stroke was half as opaque and at 1300 ms it was transparent. Checked via `--at-ms`, without a live pointer. |
 | Ripple size | Ran | `--radius 32 --ripple 40 --button right --at-ms 200 --ripple-ms 400` put the ripple at radius 52 in a 152 × 152 preview. |
 | Ripple intensity | Ran | `--intensity 80` gave a measured alpha of 0.4 halfway through the ripple. |
 | Ripple duration | Ran | `--ripple-ms 400` expanded the ring between 100 and 250 ms. At 400 ms only the pressed halo remained. |
-| Start on login | Gap | No such per-user highlight controls in the current schema. |
+| Start on login | Pending | `settings set highlight_on_login true` and reset ran. Installed startup shows the pointer halo for up to a day or until `highlight stop`. Development skips it. |
 | Make a hidden pin | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
 | Initial position and size controls | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
 | Change zoom | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
@@ -1117,7 +1117,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 12](https://x.com/ShareX/status/2102223097982066712) | Access | Storage operations require servers and credentials |
 | [Post 13](https://x.com/ShareX/status/2101522182975193434) | Ran | Batch resize, conversion and watermark via `resize` and `effects batch` |
 | [Post 14](https://x.com/ShareX/status/2100333297788129433) | Gap | Hide individual utilities |
-| [Post 15](https://x.com/ShareX/status/2099996175860461577) | Gap | Automatically highlight the pointer during recording |
+| [Post 15](https://x.com/ShareX/status/2099996175860461577) | Ran | `settings set record_highlight true` added a visible halo to the generated MP4 without a per-take switch. |
 | [Post 16](https://x.com/ShareX/status/2096602597134110879) | Ran | Time selection via `video trim` |
 | [Post 17](https://x.com/ShareX/status/2093938295751291024) | Gap | Detect disconnects in network history |
 | [Post 18](https://x.com/ShareX/status/2091345454017503610) | Note | Anniversary |
@@ -1153,7 +1153,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | [Post 48](https://x.com/ShareX/status/1711255752470405319) | Ran | Pin adjustment via `pin set` on a hidden fixture |
 | [Post 49](https://x.com/ShareX/status/1703405451755348381) | Windows | Desktop Duplication with NVIDIA encoding |
 | [Post 50](https://x.com/ShareX/status/1703405447821009408) | Windows | GPU path specific to Windows |
-| [Post 51](https://x.com/ShareX/status/1566471627000479745) | Gap | Move a paused selection |
+| [Post 51](https://x.com/ShareX/status/1566471627000479745) | Ran | `record pause`, `record move 120 70` and `record resume` changed the sample crop under the same recording ID. Drag the outline on the installed app to check physical movement. |
 | [Post 52](https://x.com/ShareX/status/1566154367887183873) | Ran | Live window recording paused at nine frames, held that count, resumed, and finished at 17 frames. |
 | [Post 53](https://x.com/ShareX/status/1558720652768694273) | Pending | A window appearance switch needs a separate interactive check. |
 | [Post 54](https://x.com/ShareX/status/1553798642523316224) | Pending | CLI assignment registered a temporary shortcut and its virtual route ran. Editing the shortcut in the primary window remains unchecked. |
@@ -1177,7 +1177,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | --- | --- | --- |
 | Camera overlay | Access | Camera permission and explicit consent are required. No camera was used. |
 | Restart recording | Ran | `record start --sample --countdown 1`, `record restart` and `record status` showed a new ID and countdown. `record discard ID` rejected a stale ID. Restored a discarded MP4 and GIF from Trash. |
-| Move paused area | Gap | Recording is session-based with a limited set of per-run controls. |
+| Move paused area | Ran | `record start --sample --area 0 0 448 270 --fps 15 --clicks --duration 4`, pause, `record move 120 70` and resume kept one 448 × 270 file with 60 decoded frames in 4 seconds. Repeating the move returned unchanged. |
 | Timer visibility switch | Gap | Recording is session-based with a limited set of per-run controls. |
 | Button label switch | Gap | Recording is session-based with a limited set of per-run controls. |
 | Automatic codec fallback | Gap | Recording is session-based with a limited set of per-run controls. |

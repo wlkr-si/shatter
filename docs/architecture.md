@@ -25,6 +25,8 @@ Timed captures, scrolling and recording each have one active session. Start with
 
 An interactive recording with controls counts down three seconds before opening the stream. Command starts default to zero. During an optional `--countdown 0..30`, the recorder reserves its ID and reports `countdown` with seconds remaining. Stop cancels it without creating a capture. While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
 
+When paused, drag the fixed-size area or use `record move X Y` on the same display. The recorder keeps its writer, discards stale video buffers after moving and subtracts the pause from the recording clock. Generated areas use a 640 × 360 display. The optional pointer halo is drawn into output frames, so it follows drags even when Shatter windows are filtered out.
+
 Pause exposes Restart and Move to Trash. Both finish the current writer and publish that take directly to Trash under the library lock. A restart reserves the recorder through publication. Only a start carrying the prior session ID can replace it while saving. The new take gets a fresh ID, its own files and the same capture options. A failed save prevents a restart. Read `discarded` for the recoverable ID.
 
 ## Requests
@@ -64,7 +66,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |
 | `text.m` | `text.read` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |
-| `record.m` | `record.inputs` `record.start` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
+| `record.m` | `record.inputs` `record.start` `record.move` `record.pause` `record.stop` `record.state` `record.shot` `record.saved` `record.trace` `video.info` `video.gif` `video.trim` `video.frame` `video.sample` `video.sheet` `video.join`, events `record.control` `record.ended` |
 | `animation.m` | `video.webp` `video.apng` |
 | `cut.m` | `video.keyframes` `video.cut` |
 | `film.m` | `film.still` `film.render` `film.poster` |

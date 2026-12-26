@@ -12,5 +12,6 @@
 - [Requests and timers](requests.md) covers client and resident behavior, lock waits and native callbacks.
 - [Library](library.md) explains capture publication, undo, visibility, saved files and cached sizes.
 - [Transfers](transfers.md) explains recovery after a restore or an interrupted share.
+- [Private words](private-words.md) measures how much of each invented value a cover hides and which other words it touches.
 - [Rough use](rough.md) records the file workload and how to repeat it.
 - [gaps.md](gaps.md): what is unproven, not built, or accepted

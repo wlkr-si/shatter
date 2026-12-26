@@ -284,7 +284,7 @@ static NSDictionary *Sample(NSDictionary *input, NSError **error) {
   ShatterWriter *writer = [ShatterWriter new];
   if (![writer open:out width:640 height:360 fps:fps hevc:[input[@"codec"] isEqual:@"hevc"] live:NO error:error]) return nil;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
-  for (int i = 0; i < ceil(duration * fps); i++) @autoreleasepool {
+  for (int i = 0; i < ceil(duration * fps); i++) {
     while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
       [NSThread sleepForTimeInterval:.002];
     if (!writer.video.readyForMoreMediaData) {
@@ -292,7 +292,8 @@ static NSDictionary *Sample(NSDictionary *input, NSError **error) {
       [writer.file cancelWriting];
       return nil;
     }
-    CVPixelBufferRef image = SampleFrame(writer, (double)i / fps);
+    CVPixelBufferRef image;
+    @autoreleasepool { image = SampleFrame(writer, (double)i / fps); }
     BOOL ok = image && [writer append:image time:CMTimeMake(i, fps) error:error];
     if (image) CVPixelBufferRelease(image);
     if (!ok) {
@@ -304,7 +305,169 @@ static NSDictionary *Sample(NSDictionary *input, NSError **error) {
   return Written(out, error);
 }
 
+static BOOL AppendDelta(NSMutableData *gif, CGImageRef image, int x, int y, int delay, NSUInteger *delayAt) {
+  NSMutableData *frame = [NSMutableData data];
+  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)frame,
+      (__bridge CFStringRef)UTTypeGIF.identifier, 1, NULL);
+  if (!dest) return NO;
+  CGImageDestinationAddImage(dest, image, NULL);
+  BOOL ok = CGImageDestinationFinalize(dest);
+  CFRelease(dest);
+  const uint8_t *data = frame.bytes;
+  if (!ok || frame.length < 24 || data[frame.length - 1] != 0x3b) return NO;
+  size_t pos = 13, palette = 13;
+  uint8_t bits = data[10] & 7, transparent = 0, index = 0;
+  if (data[10] & 128) pos += 6 << bits;
+  while (pos + 3 < frame.length && data[pos] == 0x21) {
+    if (data[pos + 1] == 0xf9 && pos + 8 <= frame.length) {
+      transparent = data[pos + 3] & 1;
+      index = data[pos + 6];
+    }
+    pos += 2;
+    while (pos < frame.length && data[pos]) pos += 1 + data[pos];
+    pos++;
+  }
+  if (pos + 10 >= frame.length || data[pos] != 0x2c) return NO;
+  uint8_t flags = data[pos + 9];
+  pos += 10;
+  if (flags & 128) {
+    bits = flags & 7;
+    palette = pos;
+    pos += 6 << bits;
+  } else if (!(data[10] & 128)) return NO;
+  if (pos >= frame.length - 1) return NO;
+  int w = (int)CGImageGetWidth(image), h = (int)CGImageGetHeight(image);
+  uint8_t header[] = {0x21, 0xf9, 4, 4 | transparent, delay, delay >> 8, index, 0,
+                      0x2c, x, x >> 8, y, y >> 8, w, w >> 8, h, h >> 8, 128 | (flags & 64) | bits};
+  *delayAt = gif.length + 4;
+  [gif appendBytes:header length:sizeof(header)];
+  [gif appendBytes:data + palette length:6 << bits];
+  [gif appendBytes:data + pos length:frame.length - pos - 1];
+  return YES;
+}
+
+static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL first) {
+  static const int bayer[] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+  int left = w, right = -1, top = h, bottom = -1;
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++, pixels += 4, previous += 4) {
+      if (!first && abs(pixels[0] - previous[0]) <= 3 && abs(pixels[1] - previous[1]) <= 3 &&
+          abs(pixels[2] - previous[2]) <= 3) {
+        memset(pixels, 0, 4);
+        continue;
+      }
+      memcpy(previous, pixels, 4);
+      left = MIN(left, x);
+      right = MAX(right, x);
+      top = MIN(top, y);
+      bottom = MAX(bottom, y);
+      int noise = (bayer[(y & 3) * 4 + (x & 3)] * 5 / 16) - 2;
+      for (int c = 0; c < 3; c++) pixels[c] = MIN(255, MAX(0, pixels[c] + noise));
+      pixels[3] = 255;
+    }
+  }
+  return right < left ? CGRectZero : CGRectMake(left, top, right - left + 1, bottom - top + 1);
+}
+
+static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, NSUInteger limit,
+                         int *written, NSDate *until, NSError **error) {
+  uint8_t header[] = {'G','I','F','8','9','a', w, w >> 8, h, h >> 8, 0x70, 0, 0,
+      0x21, 0xff, 11, 'N','E','T','S','C','A','P','E','2','.','0', 3, 1, 0, 0, 0};
+  NSMutableData *gif = [NSMutableData dataWithBytes:header length:sizeof(header)];
+  AVAssetImageGenerator *frames = Frames(movie);
+  frames.maximumSize = CGSizeMake(w, h);
+  NSMutableData *previous = [NSMutableData dataWithLength:w * h * 4];
+  NSMutableData *pixels = [NSMutableData dataWithLength:w * h * 4];
+  NSUInteger delayAt = 0;
+  int last = 0;
+  *written = 0;
+  for (int i = 0; i < count; i++) {
+    if (until.timeIntervalSinceNow <= 0) return Refuse(error, @"timeout", @"Try a shorter video or smaller GIF.");
+    int start = (int)llround((double)i * ticks / count);
+    int end = (int)llround((double)(i + 1) * ticks / count);
+    CGImageRef frame = CopyFrame(frames, CMTimeMultiplyByRatio(movie.duration, i, count), error);
+    if (!frame) return nil;
+    CGContextRef ctx = Bitmap(pixels.mutableBytes, w, h, w * 4);
+    if (!ctx) {
+      CGImageRelease(frame);
+      return Refuse(error, @"failed", @"Could not allocate a GIF frame.");
+    }
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), frame);
+    CGContextRelease(ctx);
+    CGImageRelease(frame);
+    CGRect rect = Difference(pixels.mutableBytes, previous.mutableBytes, w, h, i == 0);
+    if (CGRectIsEmpty(rect) && end - last <= 65535) {
+      uint8_t *delay = (uint8_t *)gif.mutableBytes + delayAt;
+      delay[0] = end - last;
+      delay[1] = (end - last) >> 8;
+      continue;
+    }
+    if (CGRectIsEmpty(rect)) rect = CGRectMake(0, 0, 1, 1);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    ctx = CGBitmapContextCreate(pixels.mutableBytes, w, h, 8, w * 4, space,
+        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    CGImageRef full = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    CGImageRef delta = CGImageCreateWithImageInRect(full, rect);
+    CGImageRelease(full);
+    BOOL ok;
+    @autoreleasepool { ok = delta && AppendDelta(gif, delta, rect.origin.x, rect.origin.y, end - start, &delayAt); }
+    if (delta) CGImageRelease(delta);
+    if (!ok) return Refuse(error, @"failed", @"ImageIO could not encode a GIF frame.");
+    (*written)++;
+    last = start;
+    if (gif.length >= limit) return nil;
+  }
+  [gif appendBytes:"\x3b" length:1];
+  return gif;
+}
+
+static NSDictionary *GIF(NSDictionary *input, NSError **error) {
+  AVURLAsset *movie = Movie(input, error);
+  if (!movie) return nil;
+  NSURL *out = VideoURL(input, @"out", error);
+  if (!out) return nil;
+  NSDictionary *info = Info(movie);
+  int width = [input[@"width"] ?: @960 intValue], fps = [input[@"fps"] ?: @15 intValue];
+  int original = [info[@"w"] intValue], height = [info[@"h"] intValue];
+  double duration = CMTimeGetSeconds(movie.duration);
+  long long budget = [input[@"max_bytes"] ?: @134217728 longLongValue];
+  if (width < 1 || width > 4096 || fps < 1 || fps > 50 || budget < 1)
+    return Refuse(error, @"usage", @"Use 1–50 fps, a width of 1–4096 and a positive byte limit.");
+  if (original <= 0 || height <= 0 || duration * fps > 18000)
+    return Refuse(error, @"refused", @"Trim the video first or use a lower frame rate.");
+  int w = MIN(width, original), ticks = MAX(2, (int)llround(duration * 100));
+  int count = MAX(1, MIN(ticks / 2, (int)llround(duration * fps)));
+  int readable = MIN(w, 320);
+  NSUInteger limit = MIN(budget, 134217728);
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  for (;;) {
+    int h = MAX(1, (int)llround((double)w * height / original));
+    if (h > 8192 || w * h > 12000000) return Refuse(error, @"refused", @"Choose a smaller GIF width.");
+    int written;
+    NSData *data;
+    NSError *failure = nil;
+    @autoreleasepool { data = Animation(movie, w, h, count, ticks, limit, &written, until, &failure); }
+    if (data) {
+      if (![data writeToURL:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
+      return @{@"changed":@YES, @"path":out.path, @"bytes":@(data.length), @"w":@(w), @"h":@(h),
+               @"frames":@(written), @"duration":@(ticks / 100.), @"fps":@(count * 100. / ticks)};
+    }
+    if (failure) {
+      *error = failure;
+      return nil;
+    }
+    if (w > readable) w = MAX(readable, w * 3 / 4);
+    else if (count > MAX(2, duration * 4)) count = MAX(2, count * 2 / 3);
+    else if (w > 48) w = MAX(48, w * 3 / 4);
+    else if (count > 2 && ticks <= 65535 * (count / 2)) count = MAX(2, count / 2);
+    else return Refuse(error, @"refused", @"The GIF cannot fit. Increase the byte limit or trim the video.");
+  }
+}
+
 void ShatterOpenRecord(void) {
+  ShatterRegister(@"video.gif", ^NSDictionary *(NSDictionary *input, NSError **error) { return GIF(input, error); });
   ShatterRegister(@"video.info", ^NSDictionary *(NSDictionary *input, NSError **error) {
     AVURLAsset *movie = Movie(input, error);
     return movie ? Info(movie) : nil;

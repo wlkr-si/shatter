@@ -160,6 +160,9 @@ impl Window {
         self.movie = None;
         self.editor = editor::Editor::default();
         self.editor_generation.fetch_add(1, Ordering::Relaxed);
+        if self.page == "Uploaders" && page != self.page {
+            self.uploaders.leave();
+        }
         self.page = page;
         self.notice.clear();
         self.error = false;
@@ -236,6 +239,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(bar).on_window_focus(|s: &mut Window, on, _| {
         s.focused = on;
         if !on {
+            s.uploaders.hide_credentials();
             s.capture_menu = false;
             s.editor.cancel_drag();
         }

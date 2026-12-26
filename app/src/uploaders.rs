@@ -59,6 +59,17 @@ impl Receipt {
 }
 
 impl Uploaders {
+    pub fn hide_credentials(&mut self) {
+        if let Some((_, edit)) = &mut self.draft {
+            edit.set_revealed(false);
+        }
+    }
+
+    pub fn leave(&mut self) {
+        self.draft = None;
+        self.prompts.clear();
+    }
+
     pub fn new() -> Self {
         Self {
             path: TextEdit::new(""),
@@ -230,8 +241,10 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     }
     list = list.child(row().w_full().center_y().justify_between().mt(14.).child(k.label("Your uploaders", k.ink, 16., 600.).role("heading")).child(
         button(k, "new-sxcu", "New SXCU", false, |s, _| {
-            s.uploaders.draft =
-                Some((TextEdit::new(""), TextEdit::new("{\n  \"RequestURL\": \"https://\",\n  \"Body\": \"Binary\",\n  \"URL\": \"{response}\"\n}")));
+            s.uploaders.draft = Some((
+                TextEdit::new(""),
+                TextEdit::new("{\n  \"RequestURL\": \"https://\",\n  \"Body\": \"Binary\",\n  \"URL\": \"{response}\"\n}").secure(),
+            ));
         }),
     ));
     for id in &u.profiles {
@@ -687,27 +700,99 @@ fn syntax(text: &str, k: Look) -> Vec<rune::Span> {
     spans
 }
 
+fn mask_source(text: &str) -> String {
+    let mut masked = text.as_bytes().to_vec();
+    if !serde_json::from_str::<Value>(text).is_ok_and(|v| v.is_object()) {
+        for byte in &mut masked {
+            if !byte.is_ascii_whitespace() && !b"{}[]\":,".contains(byte) {
+                *byte = b'*';
+            }
+        }
+        return String::from_utf8(masked).unwrap_or_default();
+    }
+    let mut chars = text.char_indices();
+    let mut key = String::new();
+    while let Some((start, ch)) = chars.next() {
+        if ch != '"' {
+            if ch.is_ascii_digit() || ch == '-' {
+                masked[start] = b'*';
+            }
+            continue;
+        }
+        while let Some((end, c)) = chars.next() {
+            if c == '\\' {
+                chars.next();
+            } else if c == '"' {
+                let token = serde_json::from_str::<String>(&text[start..=end]).unwrap_or_default();
+                if text[end + 1..].trim_start().starts_with(':') {
+                    key = token;
+                } else if token != "REPLACE_CREDENTIAL" && !public_value(&key, &token) {
+                    masked[start + 1..end].fill(b'*');
+                }
+                break;
+            }
+        }
+    }
+    String::from_utf8(masked).unwrap_or_default()
+}
+
+fn public_value(key: &str, value: &str) -> bool {
+    match key {
+        "RequestURL" | "ThumbnailURL" | "DeletionURL" | "URL" | "Endpoint" | "Link" => {
+            matches!(value, "{response}" | "{filename}")
+                || value.starts_with("{json:") && value.ends_with('}')
+                || value.split_once("://").is_some_and(|(scheme, rest)| {
+                    matches!(scheme, "http" | "https") && !rest.contains(['@', '?', '#', '%', '{']) && !rest.trim_end_matches('/').contains('/')
+                })
+        }
+        "Data" | "RequestBody" => false,
+        _ => {
+            let name: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+            let sensitive = ["username", "auth", "key", "token", "secret", "pass", "pwd", "credential", "cookie", "sig", "session", "webhook", "pin"];
+            let lower = value.trim().to_ascii_lowercase();
+            !sensitive.iter().any(|word| name.contains(word))
+                && !key.contains('%')
+                && !["basic ", "bearer ", "token ", "inputbox", "prompt", "base64:"].iter().any(|word| lower.contains(word))
+                && !(value.len() >= 24 && value.bytes().any(|b| b.is_ascii_digit()))
+        }
+    }
+}
+
 fn draft_view(k: Look, width: f32, name: &TextEdit, source: &TextEdit) -> El {
+    let mut view = source.clone().secure().revealed(true);
+    if !source.is_revealed() {
+        view.replace_text(mask_source(&source.text));
+        view.set_selection(source.anchor, source.focus);
+    }
+    let (key, label) = if source.is_revealed() { ("hide-sxcu", "Hide credentials") } else { ("reveal-sxcu", "Show credentials") };
     let actions = row()
         .center_y()
         .gap(8.)
         .child(button(k, "cancel-sxcu", "Cancel", false, |s, _| s.uploaders.draft = None))
+        .child(button(k, key, label, false, |s, _| {
+            if let Some((_, source)) = &mut s.uploaders.draft {
+                source.set_secure(true);
+                source.set_revealed(!source.is_revealed());
+            }
+        }))
         .child(button(k, "format-sxcu", "Format", false, |s, _| {
+            s.uploaders.hide_credentials();
             let Some((_, source)) = &s.uploaders.draft else { return };
-            let text = source.text.clone();
-            let req = json!({"ask":"uploader.format","source":text});
+            let text = source.clone().secure();
+            let req = json!({"ask":"uploader.format","source":text.text});
             s.run(
                 move || ask(req),
                 move |s, v| {
                     if let Some((_, edit)) = &mut s.uploaders.draft
-                        && edit.text == text
+                        && edit.text == text.text
                     {
-                        *edit = TextEdit::new(field(&v, "source"));
+                        *edit = TextEdit::new(field(&v, "source")).secure();
                     }
                 },
             );
         }))
         .child(button(k, "save-sxcu", "Save copy", true, |s, tx| {
+            s.uploaders.hide_credentials();
             let Some((name, source)) = &s.uploaders.draft else { return };
             if name.text.trim().is_empty() {
                 return tx.focus("sxcu-name", true);
@@ -729,16 +814,22 @@ fn draft_view(k: Look, width: f32, name: &TextEdit, source: &TextEdit) -> El {
         .label("Uploader ID")
         .placeholder("New uploader ID", k.soft)
         .on_edit_opt(|s: &mut Window| s.uploaders.draft.as_mut().map(|d| &mut d.0));
-    let code = rune::text_input(source, k.text(13., 400.))
+    let code = rune::text_input(&view, k.text(13., 400.))
         .key("sxcu-source")
         .label("Uploader source")
         .w_full()
         .min_h(380.)
         .spellcheck(false)
         .color(k.ink)
-        .spans(syntax(&source.text, k))
+        .spans(syntax(&view.text, k))
         .focus_ring(2., 2., k.focus)
-        .on_edit_opt(|s: &mut Window| s.uploaders.draft.as_mut().map(|d| &mut d.1));
+        .on_edit_opt(|s: &mut Window| {
+            let (_, source) = s.uploaders.draft.as_mut()?;
+            if !source.is_secure() {
+                source.set_secure(true);
+            }
+            Some(source)
+        });
     page(
         width,
         k,

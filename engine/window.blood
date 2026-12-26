@@ -268,7 +268,7 @@ priv fn chord(text: str) -> str fails { WindowError } {
 }
 
 priv fn leave_to_person(door: str, step: Step) needs { World } fails { WindowError } {
-    let held: Vec<str> = ["confirm-allow", "after-open", "words-open-link"]
+    let held: Vec<str> = ["confirm-allow", "after-open", "words-open-link", "reveal-sxcu"]
     let s = screen(door)?
     if !s.parts.any({ p => held.contains(p.key) }) { return }
     match step {
@@ -371,12 +371,19 @@ priv fn clear_way(path: str, replace: bool) needs { World } fails { WindowError 
     if !replace || !(kind is .File) { fail WindowError { why: "Choose another name or add --replace.", code: "conflict" } }
 }
 
+priv fn check_picture(door: str) needs { World } fails { WindowError } {
+    if screen(door)?.parts.any({ p => p.key == "hide-sxcu" }) {
+        fail WindowError { why: "Hide uploader credentials before taking a picture.", code: "refused" }
+    }
+}
+
 priv fn snap(door: str, path: str) -> Picture needs { std.sys.Net, std.sys.Clock } fails { WindowError } {
     let v = rune(door, "snap", "{\"path\":${std.json.encode(path)}}")?
     Picture { path: read(v, "path"), width: count(v, "width"), height: count(v, "height") }
 }
 
 priv fn snap_open(door: str, path: str) -> Picture needs { World } fails { WindowError } {
+    check_picture(door)?
     scope {
         let work = fork { try snap(door, path) }
         for _try in 0..60u64 {
@@ -541,7 +548,7 @@ priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs {
     }
     settle(door)
     for step in steps { act(door, step, shot.agent)? }
-    let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { snap(door, shot.path)? }
+    let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { check_picture(door)?; snap(door, shot.path)? }
     (picture, if shot.tree { seen(door)? } else { "" })
 }
 

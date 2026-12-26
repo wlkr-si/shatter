@@ -7,6 +7,7 @@ mod line;
 mod settings;
 mod ui;
 mod uploaders;
+mod workflows;
 
 use rune::{App, AppHandle, AppSpec, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, col, row};
 use serde_json::{Value, json};
@@ -25,6 +26,7 @@ struct Window {
     editor: editor::Editor,
     settings: settings::Settings,
     uploaders: uploaders::Uploaders,
+    workflows: workflows::Workflows,
     cache: Option<ImageCache>,
     worker: Option<(AppHandle<Window>, mpsc::Sender<Job>)>,
     pending: usize,
@@ -50,6 +52,7 @@ impl Window {
             library: library::Library::new(),
             settings: settings::Settings::default(),
             uploaders: uploaders::Uploaders::new(),
+            workflows: workflows::Workflows::default(),
             cache: None,
             worker,
             pending: 0,
@@ -85,6 +88,7 @@ impl Window {
             "Library" => self.search(),
             "Settings" => self.settings(),
             "Uploaders" => self.uploaders(),
+            "Workflows" => self.workflows(),
             _ => {}
         }
     }
@@ -159,7 +163,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         "Editor" => editor::view(s, k, cx.window_width(), cx.window_height()),
         "Settings" => settings::view(s, k, cx.window_width()),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
-        _ => col().w_full().grow(1.).center().child(label(s.page, k.ink, 20., 600.)),
+        _ => workflows::view(s, k, cx.window_width()),
     })
 }
 

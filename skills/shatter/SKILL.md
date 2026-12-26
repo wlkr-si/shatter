@@ -53,6 +53,10 @@ Use `window show library` to open in the background. Pages are library, editor, 
 
 `shot FILE.png --page library --size 1120x760 --theme dark --scale 1 --do 'press search' --do 'type chat' --tree` drives a separate offscreen window. Omit the file to read only the tree. Steps act on the same real library and settings. JSON asks use the command name with dots and a string value for a gesture, page for navigation, out for a file and steps for an ordered array of actions.
 
+Press a capture name or its capture-ID key. Use V to select, A for arrow, X to redact, T for text, C to crop, and W to select words. Drag between points in the render bounds from the tree. Double-click text to edit, press Return to apply, use cmd+z to undo and cmd+shift+z to redo. Press `export`, type an absolute path, then send `key enter`.
+
+In Settings press `setting-KEY`, use cmd+a, type a new value and press Return. Press a switch to toggle it. In Workflows use `new-workflow`, type a name, press `add-save`, `workflow-check` and `workflow-save`. Run only after reviewing all steps. In Uploaders type a file path into `uploader-path` and press `import-uploader`. Choose `use-ID` to set a default. Sharing needs a selected capture, `share` and `send-share`.
+
 Use `edit ID` for the document, `edit kinds` for tools and `edit ID add arrow --x 40 --y 60 --x2 220 --y2 150` to draw in original pixels. Each edit returns the document, path, next ID number and undo and redo counts. Use `edit ID set m1 --color '#2266DD'`, `move m1 20 -10`, `order m1 front`, `remove m1`, `crop 0 0 800 600`, `undo`, `redo` or `reset` after `edit ID`. Apply a complete document with `edit ID apply FILE` or pipe JSON to `edit ID apply -`.
 
 Use `edit ID add redact --on-pattern email` or `--on-text WORDS` for solid covers. Patterns include email, phone, card, key, ip and url. Check every cover visually because OCR can miss words. Blur and pixelation do not protect secrets. Share only a fresh `export ID --out FILE`. Use `render ID --edit FILE` to preview a document or `render ID --format bgra` for top-down premultiplied BGRA with a stride of four bytes per pixel.

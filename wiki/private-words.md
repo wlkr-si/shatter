@@ -1,5 +1,75 @@
 # Private words
 
+## First sight on the fourth set, 2026-12-26
+
+**On these invented pictures at `9cddfbc`, Shatter found 270/300 private values (90.0%) and fully covered 262/300 (87.3%).** It fully covered 165/180 ordinary values (91.7%) and 97/120 hard values (80.8%). **Look at the whole export before sharing.** Check both ends of each cover and read the visible text, even when Shatter gives no warning.
+
+A replay at `d5da31d` returned the same replies and identical decoded export pixels for the entire set.
+
+There were 30 misses, 24 without a specific warning, and eight partial covers, five without a specific warning. The one-picture batch refused all 30 misses and exported all eight partials. Of 120 pictures with nothing private to cover, 23 received a cover and 13 received a warning. Ten of those 23 were public links with ordinary query parameters. The current URL pattern covers web addresses including their queries. Inventory SKUs and empty-field dashes accounted for the other 13.
+
+One invented value per picture was drawn in chat, mail, web dashboards, terminals, code editors, forms, spreadsheets and phone views. 398 of the 420 pictures were 2×. Ordinary pages used 11–18 point type, including multiline PEM blocks and two tokens wrapped by the available width. Hard pages introduced smaller text, low contrast, forced wrapping, label typos, tight spacing, extra columns, small angles or cropping. The files and their shuffled order were frozen before any Shatter read. No earlier generator or pictures were used.
+
+Each table cell gives **ordinary / hard** counts. Each value kind has 12 ordinary and eight hard examples. Each look-alike kind has six ordinary and four hard examples.
+
+| Value | Full | Partial | Miss | Miss with no warning | Partial with no warning | Nearby ink covered |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Address | 9/6 | 0/0 | 3/2 | 3/2 | 0/0 | 0/0 |
+| Card | 12/6 | 0/1 | 0/1 | 0/0 | 0/1 | 0/0 |
+| Cookie | 12/7 | 0/0 | 0/1 | 0/1 | 0/0 | 0/1 |
+| Email | 12/6 | 0/0 | 0/2 | 0/1 | 0/0 | 2/2 |
+| IBAN | 12/7 | 0/0 | 0/1 | 0/0 | 0/0 | 0/1 |
+| ID and SSN | 8/6 | 0/0 | 4/2 | 3/1 | 0/0 | 0/0 |
+| IPv4 | 12/6 | 0/0 | 0/2 | 0/2 | 0/0 | 0/0 |
+| IPv6 | 12/7 | 0/0 | 0/1 | 0/1 | 0/0 | 0/0 |
+| Key | 12/8 | 0/0 | 0/0 | 0/0 | 0/0 | 0/1 |
+| MAC | 9/4 | 0/0 | 3/4 | 3/3 | 0/0 | 0/0 |
+| Password | 9/7 | 3/1 | 0/0 | 0/0 | 3/1 | 0/1 |
+| PEM | 12/6 | 0/1 | 0/1 | 0/1 | 0/0 | 1/1 |
+| Phone | 12/8 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| Token | 10/7 | 2/0 | 0/1 | 0/1 | 0/0 | 3/2 |
+| URL | 12/6 | 0/0 | 0/2 | 0/2 | 0/0 | 0/0 |
+| All | 165/97 | 5/3 | 10/20 | 9/15 | 3/2 | 6/9 |
+
+| Look-alike | Wrong covers | Warnings |
+| --- | ---: | ---: |
+| Build | 0/0 | 1/1 |
+| Inventory SKU | 5/3 | 2/1 |
+| Date | 0/0 | 0/0 |
+| Empty field | 2/3 | 2/1 |
+| Hash | 0/0 | 0/1 |
+| Dotted release train | 0/0 | 0/0 |
+| Order | 0/0 | 1/0 |
+| Policy | 0/0 | 0/0 |
+| Price | 0/0 | 1/0 |
+| Public link | 6/4 | 0/1 |
+| Tracking | 0/0 | 0/0 |
+| Version | 0/0 | 1/0 |
+| All | 13/10 | 8/5 |
+
+The scorer compared each original against the same drawing with the value omitted to locate its exact RGB pixels. A value was found when a cover blacked out any of those pixels and fully covered when all its ink pixels were black. Nearby ink counts pictures where a cover blacked out other glyph pixels drawn at 75% opacity or greater, including labels and prefixes. “No warning” means no specific `warning` in the reply. A general reminder or a no-match refusal is separate.
+
+The eight partials included four passwords with spaces, two wrapped bearer tokens, one wrapped card recognized as a phone number and one PEM whose bottom marker Vision omitted. The partial exports exposed text outside the recognized spans. In the PEM case the two lines of key material were fully covered and part of the footer remained. No crash or exposed glyph within a complete matched span was found in these pictures. A one-picture refusal prevents that export. On a picture with several values, a missed value can remain beside a successful cover.
+
+The offscreen editor reported a match and told me to check the whole picture on the partial password. It reported a match and flagged one place on the PEM. Undo and Redo took the password from one mark to zero and back, and the PEM from three to zero and back. The command skill also calls for inspecting the whole export.
+
+### Repeat the fourth-set measurement
+
+Use `work/72/review/first-sight-9cddfbc` under the wave scratch folder. `manifest.json` has SHA-256 `0d862a1abfb9741e5ac81642c671a2e9a9278f091758b67343c8e2346ad41d12`. It records each original PNG's SHA-256. Keep `pages.noindex` and `oracle.noindex` together. To regenerate, copy `draw.py` into an empty directory and run it there with Pillow 13.0.0 and the system fonts. The scorer uses NumPy 2.5.5 and checks the PNG hashes before sending files.
+
+Set `S` to that evidence folder and `SHATTER_DEV_HOME` to a short private path. From the checkout at the revision to measure, run the commands below. Use a fresh run name for each build. The frozen-set records are in `baseline.noindex/scores.jsonl`, with the corresponding exports in `first.noindex`. The replay is in `candidate.noindex` and the editor proofs are in `proof.noindex`.
+
+```sh
+export SHATTER_WINDOW=0 SHATTER_BUILD=dev CARGO_BUILD_JOBS=4
+tools/slot tools/dev up --no-keys
+tools/dev settings apply '{"text_language":"","text_scale":100,"index_text":false,"copy_after_capture":false,"save_after_capture":false,"toast":false}' --json
+nice -n 12 "$S/venv/bin/python" "$S/score.py" RUN
+"$S/venv/bin/python" "$S/report.py" RUN
+tools/dev down
+```
+
+## Earlier measurements
+
 **First run on new pictures at `4c71b0f` — 255/320 fully covered (79.7%).** Shatter missed 60 values entirely and covered only part of five. **55 of those 65 had no warning**, including every partial cover. Five of 130 look-alikes lost ink. Two of 130 pictures without private values triggered a warning. This is the third set, measured before changing the matcher. The result applies only to this generated sample.
 
 **Look at the whole export before sharing.** Check both ends of each cover and read the words that remain. The reader can skip a whole line, and a missing label leaves nothing to warn about. A zero count or no warning cannot establish that the picture is safe.

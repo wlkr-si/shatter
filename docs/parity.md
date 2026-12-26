@@ -466,7 +466,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | --- | --- | --- |
 | Read a file | Ran | `text examples/receipt.png --accurate --on-pattern email` returned matching boxes. |
 | Accurate recognition | Ran | `text examples/receipt.png --accurate --on-pattern email` returned matching boxes. |
-| Match sensitive patterns | Ran | `prepare batch FILE --redact private --folder NEW` fully covered 450 of 450 invented values and left 100 lookalikes intact. One label lost part of a colon. See [private words](../wiki/private-words.md). |
+| Match sensitive patterns | Ran | `prepare batch FILE --redact private --folder NEW` fully covered 262 of 300 fresh invented values at `9cddfbc`. Check the whole export before sharing. See [private words](../wiki/private-words.md). |
 | Language list | Ran | `text languages` reports the available Vision recognizers. |
 | Single line | Ran | `text FILE --accurate --plain --single-line` or `--paragraphs`. Both returned 16 observations on the sample. Paragraph spacing is an estimate. |
 | Separate paragraphs | Ran | `text FILE --accurate --plain --single-line` or `--paragraphs`. Both returned 16 observations on the sample. Paragraph spacing is an estimate. |

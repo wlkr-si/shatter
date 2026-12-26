@@ -517,6 +517,10 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     let reported = if spec.url.is_empty() { response.body.trim() }
         else { response_field("URL", spec.url, spec, response, mut budget, mut warnings) }
     let outputbox = spec.url.starts_with("{outputbox:") || spec.url.starts_with(r"$outputbox:")
+    if outputbox && reported.len() > 65_536 {
+        reported = shatter.cut_text(reported, 65_536)
+        warnings.push("The output was cut to 64 KB.")
+    }
     let url = if outputbox { "" } else { reported.clone() }
     if url.is_empty() && !outputbox && warnings.is_empty() { warnings.push("The server did not return an upload link.") }
     let thumbnail = response_field("ThumbnailURL", spec.thumbnail, spec, response, mut budget, mut warnings)
@@ -784,8 +788,15 @@ priv fn share_history(request: str) -> str needs { World } fails { std.sys.IoErr
     let limit = shatter.field(request, "limit").as_u64() ?? 100
     if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a history limit from 1 to 1000.") }
     let until = std.sys.Clock.now()+5_000_000_000
+    let size: u64 = 0
     for name in ids {
-        let item = store_link(read_json("${profile_dir()}/$name")?,until)
+        let kept = read_json("${profile_dir()}/$name") catch {
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        }
+        size += kept.len()
+        if size > 4_194_304 && !items.is_empty() { break }
+        let item = store_link(kept,until)
         let entry = std.json.decode<std.json.Value>(share_receipt(item)) ?? .Null
         if entry.is_object() { items.push(move entry) }
         if items.len() == limit { break }

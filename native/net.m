@@ -8,6 +8,7 @@
 
 static const NSUInteger MaxReply = 2 * 1024 * 1024;
 static const NSUInteger MaxUpload = 128 * 1024 * 1024;
+static const NSUInteger MaxLink = 8192;
 static NSString * const SecretPrefix = @"{shatter-keychain:";
 static NSString * const Base64Prefix = @"{shatter-base64:";
 static NSString * const LiteralPrefix = @"{shatter-literal:";
@@ -400,14 +401,22 @@ static NSString *SealURL(NSString *value, ShatterSeals *seals, ShatterError erro
 
 static NSString *SealBody(NSString *text, ShatterSeals *seals, ShatterError error) {
   NSRegularExpression *fields = [NSRegularExpression regularExpressionWithPattern:
-    @"\"([A-Za-z0-9_. -]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"|<([A-Za-z0-9_.-]+)>([^<]*)</\\3>"
+    @"\"([A-Za-z0-9_. -]+)\"\\s*:\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|(-?[0-9][0-9.eE+-]*))"
+    @"|>([^<>]*)</([A-Za-z0-9_.:-]+)\\s*>"
+    @"|([A-Za-z0-9_.:-]+)\\s*=\\s*(?:\"([^\"<>]*)\"|'([^'<>]*)')"
+    @"|(?<![^&?\\s])([A-Za-z0-9_.-]+)=([^&\\s\"'<>{}$\\\\]+)(?=[&\\s]|$)"
     options:0 error:nil];
   NSMutableString *body = [NSMutableString string];
   NSUInteger end = 0;
   for (NSTextCheckingResult *part in [fields matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
-    BOOL json = [part rangeAtIndex:1].location != NSNotFound;
-    NSRange valueRange = [part rangeAtIndex:json ? 2 : 4];
-    NSString *key = [text substringWithRange:[part rangeAtIndex:json ? 1 : 3]];
+    NSRange keyRange = NSMakeRange(NSNotFound, 0), valueRange = keyRange;
+    for (NSNumber *group in @[@1, @5, @6, @9]) {
+      if ([part rangeAtIndex:group.unsignedIntegerValue].location != NSNotFound) keyRange = [part rangeAtIndex:group.unsignedIntegerValue];
+    }
+    for (NSNumber *group in @[@2, @3, @4, @7, @8, @10]) {
+      if ([part rangeAtIndex:group.unsignedIntegerValue].location != NSNotFound) valueRange = [part rangeAtIndex:group.unsignedIntegerValue];
+    }
+    NSString *key = [text substringWithRange:keyRange];
     NSString *value = [text substringWithRange:valueRange];
     if (!CredentialKey(key) && !ShatterCredentialValue(value)) continue;
     NSString *before = [text substringWithRange:NSMakeRange(end, valueRange.location - end)];
@@ -517,8 +526,26 @@ static NSString *PercentEncode(NSString *value) {
   return [value stringByAddingPercentEncodingWithAllowedCharacters:allowed];
 }
 
+static BOOL ShortSecret(NSString *value) {
+  if (value.length < 4) return NO;
+  NSUInteger kinds = 0;
+  for (NSString *kind in @[@"[a-z]", @"[A-Z]", @"[0-9]", @"[^A-Za-z0-9]"]) {
+    if ([value rangeOfString:kind options:NSRegularExpressionSearch].location != NSNotFound) kinds++;
+  }
+  return kinds > 1 || [value rangeOfString:@"^[0-9]{6,}$" options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
 static void Remember(NSMutableSet *values, NSString *value) {
-  if ([value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length < 8) return;
+  NSString *trimmed = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (trimmed.length < 8) {
+    if (!ShortSecret(trimmed)) return;
+    for (NSString *form in @[trimmed, PercentEncode(trimmed) ?: trimmed]) {
+      NSString *pattern = [NSString stringWithFormat:@"(?<![A-Za-z0-9])%@(?![A-Za-z0-9])", [NSRegularExpression escapedPatternForString:form]];
+      NSRegularExpression *match = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+      if (match) [values addObject:match];
+    }
+    return;
+  }
   [values addObject:value];
   NSString *decoded = value.stringByRemovingPercentEncoding;
   if (decoded.length && ![decoded isEqual:value]) [values addObject:decoded];
@@ -617,9 +644,9 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *ori
       Reject(error, @"permission", @"An uploader credential belongs to a different request origin.");
       return nil;
     }
-    Remember(used, secret);
-    [out appendString:secret];
     start = NSMaxRange(end);
+    if (![secret hasSuffix:@"/"] || start == value.length) Remember(used, secret);
+    [out appendString:secret];
   }
   return out;
 }
@@ -657,14 +684,19 @@ static NSDictionary *ResolvedFields(id value, NSMutableSet *used, NSString *orig
   return result;
 }
 
-static NSString *Redacted(NSString *value, NSSet<NSString *> *used) {
-  NSArray *ordered = [used.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+static NSString *Redacted(NSString *value, NSSet *used) {
+  NSSet *whole = [used objectsPassingTest:^BOOL(id secret, BOOL *stop) { return [secret isKindOfClass:NSString.class]; }];
+  NSArray *ordered = [whole.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
     if (a.length == b.length) return NSOrderedSame;
     return a.length > b.length ? NSOrderedAscending : NSOrderedDescending;
   }];
   NSMutableString *text = [value mutableCopy];
   for (NSString *secret in ordered) {
     [text replaceOccurrencesOfString:secret withString:@"[redacted]" options:NSLiteralSearch range:NSMakeRange(0, text.length)];
+  }
+  for (id secret in used) {
+    if (![secret isKindOfClass:NSRegularExpression.class]) continue;
+    [secret replaceMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:@"[redacted]"];
   }
   return text;
 }
@@ -974,6 +1006,7 @@ NSDictionary *ShatterStorageHTTP(NSURLRequest *request, NSData *body, NSString *
 
 static NSDictionary *SealLink(NSDictionary *input, ShatterError error) {
   NSString *url = String(input[@"url"]) ?: @"";
+  if (url.length > MaxLink) return Reject(error, @"refused", @"The deletion link is too long to keep.");
   if ([url containsString:@"[redacted]"] || [url containsString:@"%5Bredacted%5D"]) {
     return Reject(error, @"refused", @"The host returned a deletion link containing an echoed uploader credential.");
   }
@@ -1060,7 +1093,7 @@ static NSDictionary *RewriteLink(NSDictionary *input, ShatterError error) {
   if (!regex) return Reject(error, @"usage", @"The link regular expression is invalid.");
   NSString *url = String(input[@"url"]);
   if (!url) return @{@"valid":@YES};
-  const NSUInteger limit = 8192;
+  const NSUInteger limit = MaxLink;
   if (url.length > limit) return Reject(error, @"refused", @"The upload link is too long to rewrite.");
   NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.25;
   NSMutableString *output = [NSMutableString string];
@@ -1114,8 +1147,8 @@ void ShatterOpenNet(void) {
     NSString *source = String(input[@"source"]);
     if (!source.length || source.length > 262144 || [source containsString:@"<!DOCTYPE"] || [source containsString:@"<!ENTITY"])
       return Reject(error, @"usage", @"Use XML without a document type or entities.");
-    NSXMLDocument *doc = [[NSXMLDocument alloc] initWithXMLString:source options:NSXMLNodeLoadExternalEntitiesNever error:nil];
-    if (!doc.rootElement || doc.DTD) return Reject(error, @"usage", @"Check the XML.");
+    NSXMLDocument *doc = ShatterXML(source);
+    if (!doc.rootElement) return Reject(error, @"usage", @"Check the XML.");
     return @{@"source":[doc XMLStringWithOptions:NSXMLNodePrettyPrint]};
   });
   ShatterRegister(@"net.snapshot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
@@ -1140,6 +1173,7 @@ void ShatterOpenNet(void) {
   });
   ShatterRegister(@"net.public-link", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *url = String(input[@"url"]) ?: @"";
+    if (url.length > MaxLink) return Reject(error, @"refused", @"The upload link is too long to keep.");
     NSString *decoded = url;
     for (NSUInteger pass = 0; ; pass++) {
       NSString *lower = decoded.lowercaseString;

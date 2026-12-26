@@ -91,7 +91,7 @@ To search part of a reply, put the input first. For example, `{json:{json:body}|
 
 [JSONPath](https://goessner.net/articles/JsonPath/) can start at `$` or directly at a member. Use `['file.name']` for a literal key, `[*]` for every child, `..` for descendants, `[2,0]` for alternatives or `[start:end:step]` for a slice. `[-1]` and `[(@.length-1)]` both choose the last item. Shatter accepts a positive offset after `@.length-` and runs no scripts.
 
-For example, `{json:files[?(@.kind == 'large' && @.url)].url}` takes the first large file with a URL. Filters support comparisons, `!`, `&&`, `||`, parentheses, `length`, `count`, `value`, `match` and `search`. Use `@` for the item and `$` for the whole reply. Regular expressions use the Mac’s ICU syntax. Use a fixed XPath and XML without document types or entity declarations.
+For example, `{json:files[?(@.kind == 'large' && @.url)].url}` takes the first large file with a URL. Filters support comparisons, `!`, `&&`, `||`, parentheses, `length`, `count`, `value`, `match` and `search`. Use `@` for the item and `$` for the whole reply. Regular expressions use the Mac’s ICU syntax. `{filename}` is the only expression allowed inside an XPath. Use XML without document types or entity declarations.
 
 A dry run checks static JSON paths, regex patterns and argument counts. XPath runs when the reply arrives. Shatter takes the first match and limits each expansion to 2 MiB. Check `warning` on a successful receipt before sending again. A failed expression can leave a link empty even when the host kept the file.
 

@@ -25,7 +25,7 @@ pub fn name_word(s: str, limit: u64) -> str {
     cut_text(word, limit)
 }
 
-priv fn cut_text(s: str, limit: u64) -> str {
+pub fn cut_text(s: str, limit: u64) -> str {
     if s.len() <= limit { return s.clone() }
     let end = limit
     while !s.is_char_boundary(end) { end -= 1 }

@@ -60,7 +60,43 @@ These checks used the signed development resident with no window or shortcuts, a
 | Nested inputs and groups on `/binary`, `/xml` and `/json` | Read the same address two ways. | A mixed-case Location lookup, XPath, named and numbered groups and a legacy RegexList each returned the expected file. An XML reply with a JSON thumbnail rule kept the main link and warned about `ThumbnailURL`. |
 | Two ordinary uploads together | Keep separate transfers and receipts. | `share history --limit 2` kept `header59` with HTTP 201 and `/files/binary.png`, and `select59` with HTTP 200 and `/files/second.png`. |
 
-Shatter accepts up to 128 response expressions across the four fields. It checks the four-second deadline between expansions and counts up to 2 MiB per expansion and 8 MiB including nested results. Each JSONPath has up to 4,096 bytes, 64 steps, 50,000 traversal and filter operations and a 250 ms deadline. The first match supplies the value. XPath is fixed in the profile, at most 1,024 bytes. The XML input travels through a pipe. The helper has at most three seconds within the shared deadline. A late failure after HTTP success is a receipt warning so callers can check the host before retrying.
+Shatter accepts up to 128 response expressions across the four fields. It checks the four-second deadline between expansions and counts up to 2 MiB per expansion and 8 MiB including nested results. Each JSONPath has up to 4,096 bytes, 64 steps, 50,000 traversal and filter operations and a 250 ms deadline. The first match supplies the value. XPath is fixed in the profile apart from `{filename}`, at most 1,024 bytes. The XML input travels through a pipe. The helper has at most three seconds within the shared deadline. A late failure after HTTP success is a receipt warning so callers can check the host before retrying.
+
+## Uploader and storage attack, 2026-12-26
+
+Tried on the signed development resident with no window or shortcuts, against loopback servers written for this and made-up secrets. Each fix was repeated on the fixed build. This covers the code of #59 and the storage code it left untested.
+
+| Tried | What happened | Now |
+| --- | --- | --- |
+| An S3 or WebDAV listing with 300,000 nested elements | The resident crashed with a full stack | A streaming pass refuses more than 128 levels, 500,000 elements or any entity before the tree is built. The XML draft formatter uses the same check |
+| A document type hidden by `encoding="UTF-7"` in a listing or draft | It passed the text check, and the same parser in a small program expanded its entities | Refused by the same pass |
+| Replies with a 2 MB link or `outputbox` text | The receipt kept it, and after five the default `share history` was refused for size | Links stop at 8,192 characters with a warning, a deletion link too. Output is cut to 64 KB. History stops near 4 MB of receipts |
+| Reading history while other uploads are refused | 588 of 12,322 reads failed with `not-found` | A receipt that has just gone is skipped. No failures in the repeat |
+| A saved password of four to seven characters echoed by the host | It appeared in the error, and in the link kept in the receipt | Filtered when it stands alone and mixes kinds of character or has six digits |
+| Credentials in `Data` as an XML attribute, an XML element with attributes, a form pair or a JSON number | Written in plain text to the stored profile | Kept in Keychain. Profiles imported earlier need importing again |
+| `"key": "uploads/{filename}"` in an uploader | `uploads/` counted as a credential, so a normal link under that folder was dropped | A saved fragment that ends in a slash before more text is not filtered |
+| `{xml:/files/file[@name="{filename}"]/url}` | Worked before #59, then refused by the fixed XPath rule | `{filename}` is allowed. Prompts, input and replies are still refused, because `xmllint` takes the XPath as an argument |
+
+Held:
+
+- Endless, slow, truncated, empty and malformed replies, a gzip reply that grows to 1 GB, 100,000 headers and redirects to another port, a file, `localhost` or in a loop. A reply that never ended leaves an unconfirmed receipt.
+- Two million brackets, 280,000 nested XML elements in an upload reply, costly XPath, JSONPath and regular expressions, and 4,000 nested groups. Each stops at its limit. A document type hidden from the text check in an upload reply reaches `xmllint`, which read no file and stopped at an entity bomb in 0.01 seconds.
+- Line breaks in headers, field names and input, user names in addresses, credentials with a templated host, 40 prompts and deep templates. Link rewriting to `javascript:` or a file keeps the original link.
+- S3 signatures for nine odd names, checked by `tools/mock-host`. Listings with parent paths, hidden, bidirectional and control characters, other hosts, repeated or missing tokens and an echoed key.
+- FTP with a flood on the control channel, endless listings and files, a false passive address and a hang. FTPS that refuses AUTH or PROT P, or has an untrusted certificate, gets no login.
+- SFTP folders that lead through a link, forged working folder lines, refused and hung uploads, and unknown or changed host keys.
+- Six uploads finishing together, and the same transfer ID twice. Each receipt keeps its own deletion link.
+- The resident killed during three imports of 120 credentials. The next start removed the ones already saved. An import refused after saving them also left none.
+- A locked Keychain, a refused read, a refusal halfway through an import, a damaged item and an unwritable journal. These used the native code with a stand-in for the Keychain calls, so no dialog could open.
+- Made-up secrets were absent from 1,161 samples of the arguments and environment of Shatter and curl, and from the log, receipts, staging folders and the crash report of the fault above.
+
+Accepted:
+
+- A host can encode an echoed secret in a way Shatter does not recognise. It already has the secret.
+- A saved value under four characters, or a short plain word, is not filtered from replies. Filtering it would break ordinary links.
+- Credentials under a name Shatter does not recognise, and shorter than 24 characters, stay in the stored profile.
+- An SFTP server can forge names in its own listing. A listing that never ends was not tried.
+- The window was not rebuilt for this pass. Its credential masking was checked earlier in [parity](../docs/parity.md) and its uploader code has not changed since.
 
 ## Not proven live
 

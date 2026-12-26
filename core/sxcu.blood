@@ -243,7 +243,9 @@ pub fn response_pattern(part: SxcuPart, patterns: Vec<str>) -> Option<str> fails
     let arg = part.args[index]
     if arg.is_empty() { fail SxcuError { field:"empty response argument" } }
     if arg.len() != 1 || !arg[0].name.is_empty() {
-        if part.name == "xml" { fail SxcuError { field:"use a fixed XPath" } }
+        for piece in arg {
+            if part.name == "xml" && !piece.name.is_empty() && piece.name != "filename" { fail SxcuError { field:"use a fixed XPath" } }
+        }
         return .None
     }
     if part.name != "legacy-regex" { return .Some(arg[0].text.clone()) }

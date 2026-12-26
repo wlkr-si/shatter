@@ -15,7 +15,11 @@ case "${1:-status}" in
     if [ "${1:-}" = --dry-run ]; then exec "$bin" restart "$@"; fi
     if [ "${1:-}" = --built ]; then tools/bundle --built >&2; shift; else tools/bundle >&2; fi
     (umask 077; mkdir -p "$SHATTER_HOME")
-    exec "$bin" restart --json "$@"
+    code=0
+    "$bin" restart --json "$@" || code=$?
+    pid=$(launchctl print "gui/$UID/$SHATTER_LABEL" 2>/dev/null | awk '$1 == "pid" {print $3; exit}')
+    if [ -n "$pid" ]; then renice -n "${SHATTER_DEV_NICE:-10}" -p "$pid" >/dev/null 2>&1 || true; fi
+    exit "$code"
     ;;
   down) exec "$bin" down --json "${@:2}" ;;
   *) cd "$caller"; exec "$bin" "${1:-status}" "${@:2}" ;;

@@ -37,6 +37,11 @@ static NSArray *Catalog(void) {
       E("brightness", "color", N("amount", -1, 1, 0.22)),
       E("contrast", "color", N("amount", 0, 4, 1.5)),
       E("gamma", "color", N("amount", 0.1, 8, 0.6)),
+      E("levels", "color", N("black-point", 0, 1, 0), N("white-point", 0, 1, 1), N("gamma", 0.1, 8, 1)),
+      E("auto-contrast", "color"),
+      E("color-balance", "color", N("red", -0.25, 0.25, 0), N("green", -0.25, 0.25, 0), N("blue", -0.25, 0.25, 0)),
+      E("selective-color", "color", C("source-color", "#CC4A28"), N("tolerance", 0.01, 1, 0.35),
+        N("red", -0.25, 0.25, 0), N("green", -0.25, 0.25, 0), N("blue", -0.25, 0.25, 0)),
       E("hue", "color", N("degrees", -360, 360, 110)),
       E("saturation", "color", N("amount", 0, 4, 1.8)),
       E("grayscale", "color"),
@@ -398,21 +403,80 @@ static CIImage *DrawEffect(CIImage *image, NSString *kind, NSDictionary *s, Shat
   return Drawing(image, kind, s);
 }
 
-static CIImage *ReplaceColor(CIImage *image, NSDictionary *s) {
+static CIImage *Levels(CIImage *image, double black, double white, double gamma) {
+  if (black == 0 && white == 1 && gamma == 1) return image;
+  double scale = 1 / (white - black), bias = -black * scale;
+  CIImage *mapped = Filter(@"CIColorMatrix", @{kCIInputImageKey:image,
+    @"inputRVector":[CIVector vectorWithX:scale Y:0 Z:0 W:0],
+    @"inputGVector":[CIVector vectorWithX:0 Y:scale Z:0 W:0],
+    @"inputBVector":[CIVector vectorWithX:0 Y:0 Z:scale W:0],
+    @"inputBiasVector":[CIVector vectorWithX:bias Y:bias Z:bias W:0]});
+  mapped = Filter(@"CIColorClamp", @{kCIInputImageKey:mapped});
+  return gamma == 1 ? mapped : Filter(@"CIGammaAdjust", @{kCIInputImageKey:mapped, @"inputPower":@(1 / gamma)});
+}
+
+static CIImage *AutoContrast(CIImage *image, ShatterError error) {
+  CGRect extent = image.extent;
+  size_t width = extent.size.width, height = extent.size.height;
+  const size_t rows = 64;
+  NSMutableData *strip = [NSMutableData dataWithLength:width * rows * 4];
+  int low = 255, high = 0;
+  for (size_t y = 0; y < height; y += rows) {
+    @autoreleasepool {
+      size_t count = MIN(rows, height - y);
+      CIRenderDestination *target = [[CIRenderDestination alloc] initWithBitmapData:strip.mutableBytes
+          width:width height:count bytesPerRow:width * 4 format:kCIFormatRGBA8];
+      target.alphaMode = CIRenderDestinationAlphaUnpremultiplied;
+      CGRect region = CGRectMake(extent.origin.x, extent.origin.y + y, width, count);
+      NSError *cause = nil;
+      CIRenderTask *task = [Renderer() startTaskToRender:image fromRect:region toDestination:target atPoint:CGPointZero error:&cause];
+      if (!task || ![task waitUntilCompletedAndReturnError:&cause]) {
+        return ShatterFail(error, @"failed", @"Could not measure the picture contrast.");
+      }
+      const uint8_t *pixel = strip.bytes;
+      for (size_t i = 0; i < width * count; i++, pixel += 4) {
+        if (pixel[3] == 0) continue;
+        low = MIN(low, MIN(pixel[0], MIN(pixel[1], pixel[2])));
+        high = MAX(high, MAX(pixel[0], MAX(pixel[1], pixel[2])));
+      }
+    }
+    if (low == 0 && high == 255) return image;
+  }
+  return high > low ? Levels(image, low / 255.0, high / 255.0, 1) : image;
+}
+
+static CIVector *BalanceCurve(NSNumber *offset) {
+  double gain = 4 * offset.doubleValue;
+  return [CIVector vectorWithX:0 Y:1 + gain Z:-gain W:0];
+}
+
+static CIImage *ColorBalance(CIImage *image, NSDictionary *s) {
+  return Filter(@"CIColorPolynomial", @{kCIInputImageKey:image,
+    @"inputRedCoefficients":BalanceCurve(s[@"red"]),
+    @"inputGreenCoefficients":BalanceCurve(s[@"green"]),
+    @"inputBlueCoefficients":BalanceCurve(s[@"blue"])});
+}
+
+static CIImage *MatchColor(CIImage *image, NSString *kind, NSDictionary *s) {
   CIColor *from = Color(s[@"source-color"]), *to = Color(s[@"target-color"]);
   CGFloat tolerance = [s[@"tolerance"] doubleValue];
+  double offsets[] = {[s[@"red"] doubleValue], [s[@"green"] doubleValue], [s[@"blue"] doubleValue]};
+  BOOL replace = [kind isEqual:@"replace-color"];
+  double replacements[] = {to.red, to.green, to.blue};
   const NSUInteger side = 32;
   NSMutableData *cube = [NSMutableData dataWithLength:side * side * side * 4 * sizeof(float)];
   float *output = cube.mutableBytes;
   for (NSUInteger b = 0; b < side; b++) {
     for (NSUInteger g = 0; g < side; g++) {
       for (NSUInteger r = 0; r < side; r++) {
-        CGFloat red = r / (double)(side - 1), green = g / (double)(side - 1), blue = b / (double)(side - 1);
-        CGFloat distance = hypot(hypot(red - from.red, green - from.green), blue - from.blue);
-        CGFloat weight = 1 - MIN(1, MAX(0, (distance - tolerance * 0.7) / (tolerance * 0.3)));
-        *output++ = red * (1 - weight) + to.red * weight;
-        *output++ = green * (1 - weight) + to.green * weight;
-        *output++ = blue * (1 - weight) + to.blue * weight;
+        double channels[] = {r / (double)(side - 1), g / (double)(side - 1), b / (double)(side - 1)};
+        double distance = hypot(hypot(channels[0] - from.red, channels[1] - from.green), channels[2] - from.blue);
+        double weight = 1 - MIN(1, MAX(0, (distance - tolerance * 0.7) / (tolerance * 0.3)));
+        for (NSUInteger k = 0; k < 3; k++) {
+          double v = channels[k];
+          double target = replace ? replacements[k] : v + 4 * offsets[k] * v * (1 - v);
+          *output++ = v + (target - v) * weight;
+        }
         *output++ = 1;
       }
     }
@@ -420,14 +484,21 @@ static CIImage *ReplaceColor(CIImage *image, NSDictionary *s) {
   return Filter(@"CIColorCube", @{kCIInputImageKey:image, @"inputCubeDimension":@(side), @"inputCubeData":cube});
 }
 
-static CIImage *ColorEffect(CIImage *image, NSString *kind, NSDictionary *s) {
+static CIImage *ColorEffect(CIImage *image, NSString *kind, NSDictionary *s, ShatterError error) {
   NSNumber *amount = s[@"amount"];
   if ([kind isEqual:@"opacity"]) return Alpha(image, amount);
   if ([kind isEqual:@"gamma"]) return Filter(@"CIGammaAdjust", @{kCIInputImageKey:image, @"inputPower":amount});
   if ([kind isEqual:@"hue"]) return Filter(@"CIHueAdjust", @{kCIInputImageKey:image, kCIInputAngleKey:@([s[@"degrees"] doubleValue] * M_PI / 180)});
   if ([kind isEqual:@"sepia"]) return Filter(@"CISepiaTone", @{kCIInputImageKey:image, kCIInputIntensityKey:amount});
   if ([kind isEqual:@"invert"]) return Filter(@"CIColorInvert", @{kCIInputImageKey:image});
-  if ([kind isEqual:@"replace-color"]) return ReplaceColor(image, s);
+  if ([kind isEqual:@"auto-contrast"]) return AutoContrast(image, error);
+  if ([kind isEqual:@"levels"]) {
+    double black = [s[@"black-point"] doubleValue], white = [s[@"white-point"] doubleValue];
+    if (black >= white) return ShatterFail(error, @"usage", @"Keep the black point below the white point.");
+    return Levels(image, black, white, [s[@"gamma"] doubleValue]);
+  }
+  if ([kind isEqual:@"color-balance"]) return ColorBalance(image, s);
+  if ([kind isEqual:@"replace-color"] || [kind isEqual:@"selective-color"]) return MatchColor(image, kind, s);
   NSString *input = @{@"contrast":kCIInputContrastKey, @"brightness":kCIInputBrightnessKey,
                       @"saturation":kCIInputSaturationKey, @"grayscale":kCIInputSaturationKey}[kind];
   return Filter(@"CIColorControls", @{kCIInputImageKey:image, input:amount ?: @0});
@@ -536,7 +607,7 @@ static CIImage *Pipeline(CIImage *image, NSArray *effects, ShatterError error) {
     NSString *group = spec[@"group"];
     if ([group isEqual:@"draw"]) image = DrawEffect(image, kind, settings, error);
     else if ([group isEqual:@"geometry"]) image = Geometry(image, kind, settings, error);
-    else if ([group isEqual:@"color"]) image = ColorEffect(image, kind, settings);
+    else if ([group isEqual:@"color"]) image = ColorEffect(image, kind, settings, error);
     else image = FilterEffect(image, kind, settings);
     if (!image || !Fits(CGRectIntegral(image.extent))) {
       if (!*error) *error = ShatterRefusal(@"refused", [NSString stringWithFormat:@"%@ could not produce a picture within the size limit.", kind]);
@@ -633,6 +704,16 @@ static NSDictionary *Sheet(NSDictionary *input, ShatterError error) {
         effect[@"path"] = input[@"path"];
       } else if ([kind isEqual:@"watermark-text"]) {
         effect[@"color"] = @"#A3155F";
+      } else if ([kind isEqual:@"levels"]) {
+        effect[@"black-point"] = @0.08;
+        effect[@"white-point"] = @0.85;
+        effect[@"gamma"] = @1.2;
+      } else if ([kind isEqual:@"color-balance"]) {
+        effect[@"blue"] = @0.15;
+        effect[@"red"] = @(-0.08);
+      } else if ([kind isEqual:@"selective-color"]) {
+        effect[@"green"] = @0.18;
+        effect[@"tolerance"] = @0.5;
       }
       if ([@[@"auto-crop", @"background", @"background-image"] containsObject:kind]) {
         CGRect backdrop = CGRectInset(original.extent, -35, -35);

@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 499 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 503 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 110 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 287 | A useful behavior or option is missing or incomplete. |
+| Gap | 283 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -367,23 +367,23 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Triangle | Gap | No equivalent editable paths or type masks. |
 | Custom shapes | Gap | No equivalent editable paths or type masks. |
 | Rotate view | Gap | No equivalent editable paths or type masks. |
-| Levels | Gap | See the effect samples above for supported adjustments. |
+| Levels | Ran | `effects apply FILE --effects '[{"kind":"levels","black-point":0.25,"white-point":0.75,"gamma":2}]' --out OUT.png`. The offscreen editor added Levels and exposed all three values. |
 | Curves | Gap | See the effect samples above for supported adjustments. |
 | Exposure | Gap | See the effect samples above for supported adjustments. |
 | Vibrance | Gap | See the effect samples above for supported adjustments. |
-| Color balance | Gap | See the effect samples above for supported adjustments. |
+| Color balance | Ran | `effects apply FILE --effects '[{"kind":"color-balance","green":0.2}]' --out OUT.png`. A neutral pixel went from RGB 128,128,128 to 128,179,128. The capture edit matched the file output. |
 | Photo filters | Gap | See the effect samples above for supported adjustments. |
 | Channel mixer | Gap | See the effect samples above for supported adjustments. |
 | Lookup tables | Gap | See the effect samples above for supported adjustments. |
 | Threshold | Gap | See the effect samples above for supported adjustments. |
 | Gradient map | Gap | See the effect samples above for supported adjustments. |
-| Selective color | Gap | See the effect samples above for supported adjustments. |
+| Selective color | Ran | `effects apply FILE --effects '[{"kind":"selective-color","source-color":"#BB5533","tolerance":0.25,"green":0.2}]' --out OUT.png`. Shifted the chosen patch and kept the blue and neutral patches. |
 | Shadows and highlights | Gap | See the effect samples above for supported adjustments. |
 | HDR toning | Gap | See the effect samples above for supported adjustments. |
 | Match color | Gap | See the effect samples above for supported adjustments. |
 | Equalize | Gap | See the effect samples above for supported adjustments. |
 | Auto tone | Gap | See the effect samples above for supported adjustments. |
-| Auto contrast | Gap | See the effect samples above for supported adjustments. |
+| Auto contrast | Ran | `effects apply FILE --effects '[{"kind":"auto-contrast"}]' --out OUT.png`. Stretched a gray ramp from 64–192 to 0–255 with alpha preserved. |
 | Auto color | Gap | See the effect samples above for supported adjustments. |
 | Sprite timeline | Gap | Grid split and image combination work on flattened files only. |
 | Tilemaps | Gap | Grid split and image combination work on flattened files only. |

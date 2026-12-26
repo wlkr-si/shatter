@@ -20,6 +20,10 @@ An overlay capture of an ellipse, freehand shape or joined areas sets `preserve_
 
 Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering, even if its image is missing. Saving a preset or edit still requires the image so it can be copied. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.
 
+`levels` maps `black-point` and `white-point` from 0 to 1 and takes a `gamma` from 0.1 to 8. Keep the black point below the white point. Gamma above 1 lifts midtones. `auto-contrast` finds the lowest and highest visible RGB values and uses the same stretch for all three channels. Fully transparent pixels do not set the range.
+
+`color-balance` shifts `red`, `green` and `blue` by up to 0.25 in either direction, with the strongest change in the midtones. `selective-color` applies those shifts close to a `source-color` within its `tolerance`. Both leave alpha intact.
+
 Both `watermark-text` and `watermark-image` accept `position` (top-left, top, top-right, left, center, right, bottom-left, bottom or bottom-right), `degrees` clockwise, `margin` in pixels and `opacity` from 0 to 1. Positions use the rotated bounds. The default unrotated text still uses the bottom-right baseline. Marks larger than the image clip at the canvas edges.
 
 With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. An ordinary file path uses the file directly. Library paths follow the saved edit as described [below](#which-version-leaves-the-library).

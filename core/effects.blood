@@ -61,6 +61,11 @@ pub fn effects_validate(effects: Vec<Map<str, std.json.Value>>, catalog: Vec<Eff
                 return "Give $kind a '$key' setting."
             }
         }
+        if kind == "levels" {
+            let black = (effect.lookup("black-point") ?? .Null).as_f64() ?? 0.0
+            let white = (effect.lookup("white-point") ?? .Null).as_f64() ?? 1.0
+            if black >= white { return "Keep the black point below the white point." }
+        }
     }
     ""
 }

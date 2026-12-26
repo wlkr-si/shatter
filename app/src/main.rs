@@ -96,6 +96,7 @@ impl Window {
         self.pending == 0 && match self.page {
             "Library" => self.library.ready(),
             "Workflows" => self.workflows.ready(),
+            "Editor" => self.editor.picture_current(),
             _ => true,
         }
     }

@@ -405,18 +405,50 @@ priv fn check_picture(state: Screen) fails { WindowError } {
     }
 }
 
-priv fn snap(door: str, path: str) -> Picture needs { World } fails { WindowError } {
-    let v = rune(door, "snap", "{\"path\":${std.json.encode(path)}}")?
-    Picture { path: read(v, "path"), width: count(v, "width"), height: count(v, "height") }
+priv fn staged_snap(door: str, path: str, replace: bool) -> Picture needs { World } fails { WindowError, std.sys.IoError } {
+    let stage = stage_folder(path)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let target = "$stage/window.png"
+    let generation = Search.generation()
+    let v = rune(door, "snap", "{\"path\":${std.json.encode(target)}}")?
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if Search.generation() != generation {
+        fail WindowError { code: "conflict", why: "The Library changed while drawing the window. Take the picture again." }
+    }
+    if replace { std.sys.Fs.rename(target, path)? }
+    else {
+        let published = move_copy(target, path)
+        if !shatter.text(published, "error").is_empty() {
+            fail WindowError { code: shatter.text(published, "code"), why: shatter.text(published, "error") }
+        }
+    }
+    Picture { path: path.clone(), width: count(v, "width"), height: count(v, "height") }
 }
 
-priv fn snap_open(door: str, path: str) -> Picture needs { World } fails { WindowError } {
+priv fn snap(door: str, path: str, replace: bool = false) -> Picture needs { World } fails { WindowError } {
+    try { staged_snap(door, path, replace)? } catch {
+        WindowError { code, why } => fail WindowError { code, why },
+        std.sys.IoError { kind, .. } => {
+            let issue = file_error(kind)
+            fail WindowError { code: shatter.text(issue, "code"), why: shatter.text(issue, "error") }
+        }
+    }
+}
+
+priv fn snap_open(door: str, path: str, replace: bool = false) -> Picture needs { World } fails { WindowError } {
+    settle(door)?
     check_picture(screen(door)?)?
     scope {
-        let work = fork { try snap(door, path) }
+        let completed = std.sync.Atomic.new(false)
+        let work = fork {
+            let reply = try snap(door, path, replace)
+            completed.store(true, .Release)
+            reply
+        }
         for _try in 0..60u64 {
             if (try std.tasks.sleep(std.time.millis(40))).is_err() { break }
-            if std.sys.Fs.exists(path) ?? false { break }
+            if completed.load(.Acquire) { break }
             if (try rune(door, "wait", "{\"idle\":true,\"timeout\":0.2}")) is .Err(r) && r.code == "not-running" { break }
         }
         let taken = work.join_ok()
@@ -600,7 +632,7 @@ priv fn pose(door: str, shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs {
     settle(door)?
     for step in steps { act(door, step, shot.agent)? }
     let state = screen(door)?
-    let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { check_picture(state)?; snap(door, shot.path)? }
+    let picture = if shot.path.is_empty() { Picture { path: "", width: 0, height: 0 } } else { check_picture(state)?; snap(door, shot.path, shot.replace)? }
     (picture, if shot.tree { state.outline() } else { "" })
 }
 
@@ -638,7 +670,7 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
     }
     if front && name != "window.show" { return shatter.refuse("usage", "Only window show and window permission accept --front.") }
     if !target.is_empty() { clear_way(target, replace)? }
-    let path = if replace && !target.is_empty() { "$target.${std.sys.Clock.now()}.png" } else { target.clone() }
+    let path = target.clone()
     match name {
         "window.shared" => shared_captures()?,
         "window.status" => std.json.encode(look_at_window()),
@@ -674,9 +706,7 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
         "window.shot" => {
             if path.is_empty() { return shatter.refuse("usage", "Give window shot a PNG path.") }
             if dry { return unchanged }
-            let pic = snap_open(door, path)?
-            if replace { std.sys.Fs.rename(path, target)? }
-            pic.path = target
+            let pic = snap_open(door, path, replace)?
             shatter.put(std.json.encode(pic), "changed", "true")
         }
         "shot" => {
@@ -703,8 +733,6 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
             let actions = actions(shot)?
             if dry { return unchanged }
             let (pic, outline) = offscreen(shot, actions)?
-            if replace && !target.is_empty() { std.sys.Fs.rename(shot.path, target)? }
-            pic.path = target
             let result = shatter.put(std.json.encode(pic), "changed", std.json.encode(!pic.path.is_empty() || !shot.steps.is_empty()))
             if tree { shatter.put_text(result, "outline", outline) } else { result }
         }

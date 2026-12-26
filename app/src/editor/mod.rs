@@ -411,6 +411,10 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
 }
 
 impl Editor {
+    pub(super) fn picture_current(&self) -> bool {
+        self.directory.is_none() || self.directory == capture_directory(&self.id)
+    }
+
     fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>), tile: Option<&Value>, directory: Option<u64>) {
         if let Some(meta) = tile {
             self.name = caption(library::name(meta));

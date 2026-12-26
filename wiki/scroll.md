@@ -97,3 +97,37 @@ Two different crop sequences from each of the six PNGs in `examples/` gave 12 ex
 A late picture needs a later view covering the missing pixels. A fixed sidebar uses a quiet row of its own background beneath the first view. Shatter cannot recover unseen detail. Fractional recovery needs two sharp views that overlap unambiguously and a middle view that fits a blend of adjacent rows. Larger animations, changes to the page layout and continuous blur can still defeat the matcher.
 
 Only generated files and offscreen views were used. The installed app still needs a manual scroll at both scales with momentum, sticky controls, a loading picture and a bounce, followed by a check of preview panning, Retry and Discard.
+
+## Independent review
+
+The review generated 41 separate pages before reading the first generator. It rendered the full page and the sampled views independently and ran one file join at a time. A successful PNG had to match the test page in size and in every unmasked RGB pixel. Only the document-anchored video rectangle was masked. Floating controls, late pictures, fixed edges and extra or missing rows all counted.
+
+Scores are **exact / refused / incorrect save**, with the original joiner at `5f91486` and after the review fixes.
+
+| Page | Before | After |
+| --- | ---: | ---: |
+| Chat with lazy pictures | 0 / 3 / 1 | 0 / 4 / 0 |
+| Alternating table rows and stationary sidebar | 4 / 0 / 0 | 4 / 0 / 0 |
+| Numbered code | 4 / 0 / 0 | 4 / 0 / 0 |
+| Photo wall and map | 5 / 0 / 0 | 5 / 0 / 0 |
+| Form with a floating button | 0 / 0 / 2 | 0 / 2 / 0 |
+| Collapsing header | 0 / 0 / 2 | 1 / 1 / 0 |
+| Disappearing cookie bar | 0 / 2 / 0 | 0 / 2 / 0 |
+| Playing video and picture-in-picture | 0 / 1 / 1 | 0 / 2 / 0 |
+| Right-to-left lists | 2 / 0 / 0 | 2 / 0 / 0 |
+| Overscroll at both ends | 0 / 0 / 2 | 2 / 0 / 0 |
+| Duplicate or delayed views | 1 / 3 / 0 | 1 / 3 / 0 |
+| Blended motion and one-frame content | 0 / 3 / 1 | 1 / 3 / 0 |
+| Static footer, blank gap and repeating rows | 1 / 2 / 0 | 1 / 2 / 0 |
+| Long numbered code at 2× | 1 / 0 / 0 | 1 / 0 / 0 |
+| **Total** | **18 / 14 / 9** | **22 / 19 / 0** |
+
+A reverse chat chose one false forward step and lost 351 rows. The join now refuses a weak reverse match when the sequence strongly establishes travel in the other direction. The floating control and video were stamped into the output at several seams. Repeated screen-fixed edges that disagree with the aligned page now flag the affected pairs. A collapsing header can use the later stable edge. A sidebar that changes with the header can still require a new capture.
+
+Both overscroll runs omit frames 2 and 13 after checking that their extra pixels are blank, all shared pixels agree and the scroll returns to the same view. The blended map skips nine intermediate frames and retains its full 394-pixel width. The join checks the blend against the sharp views in RGB before skipping a frame and measures the scrollbar between the sharp views. A blend with one-frame-only content remains a refusal. The original 49-page corpus repeats at **43 / 6 / 0**, with the same six refusals. All 24 forward and reverse crop sequences from the six example PNGs matched pixel for pixel at both `89688d9` and the reviewed build.
+
+The 788 × 60,068 pixel page from 144 views matched exactly in both runs. It took 3.415 s and 351.3 MiB peak resident RSS before and 3.283 s and 350.0 MiB after. RSS was sampled every 80 ms on the same busy Mac. Disconnecting the requesting socket about 650 ms into that join previously published a picture and a Library entry. After the fix the staged files cleared within 36 ms of disconnect, with no picture or Library entry.
+
+A refused join retained 256 frames and rejected 257. Another refused join retained exactly 268,435,456 staged bytes. A larger sequence was refused before sampling. Discard removed both retained sets. A blank-gap sample drew the failed frame markers and Retry and Discard controls in an offscreen shot. A retry dry run reported three estimates and no change.
+
+The review ran on generated files. On the installed app, check a real page at 1× and 2× with lazy content, changing controls and momentum at both ends. Inspect the first and last rows, pan the preview and exercise Retry and Discard.

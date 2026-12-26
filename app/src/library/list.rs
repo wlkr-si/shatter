@@ -23,16 +23,16 @@ impl Library {
     pub(super) fn list(&self) -> bool {
         self.prefs["library_view"] == "list"
     }
-    fn fields(&self) -> Vec<(&str, f32)> {
+    fn fields(&self) -> Vec<(&'static str, f32)> {
         field(&self.prefs, "library_columns")
             .split(',')
             .filter_map(|col| {
                 let (key, value) = col.split_once(':')?;
-                Some((key, value.parse().ok()?))
+                Some((COLUMNS.into_iter().find(|&name| name == key)?, value.parse().ok()?))
             })
             .collect()
     }
-    fn sizes(&self, w: f32, scale: f32) -> Vec<(&str, f32)> {
+    pub(super) fn sizes(&self, w: f32, scale: f32) -> Vec<(&'static str, f32)> {
         let mut cols = self.fields();
         let available = w - LEADING - TRAILING;
         let minimum = |key: &str| {
@@ -74,7 +74,7 @@ fn cell(item: &Item, key: &str) -> String {
     match key {
         "name" => name(v).into(),
         "time" => item.time.clone(),
-        "tags" => rows(v, "tags").iter().filter_map(Value::as_str).filter(|tag| *tag != "favorite").collect::<Vec<_>>().join(", "),
+        "tags" => line::strings(v, "tags").filter(|tag| *tag != "favorite").collect::<Vec<_>>().join(", "),
         "size" => format!("{} × {}", v["w"], v["h"]),
         _ => field(v, key).to_owned(),
     }
@@ -214,12 +214,18 @@ pub(super) fn menu(l: &Library, k: Look) -> El {
     menu
 }
 
-pub(super) fn row_item(s: &Window, k: Look, item: &Item, w: f32, [tile, face, select, details, star]: [El; 5]) -> El {
-    let selected = s.library.picks.contains(item.id());
+pub(super) fn row_item(
+    k: Look,
+    item: Option<&Item>,
+    selected: bool,
+    columns: &[(&str, f32)],
+    w: f32,
+    [tile, face, select, details, star]: [El; 5],
+) -> El {
     let secondary = if selected { k.ink } else { k.soft };
     let mut cells = row().w(w).h(50.).pl(LEADING).center_y();
-    if item.current() {
-        for (key, width) in s.library.sizes(w, k.scale) {
+    if let Some(item) = item {
+        for &(key, width) in columns {
             let value = library_text(&cell(item, key));
             let text = match key {
                 "name" => k.label(&value, k.ink, 13., 500.).truncate_middle(),

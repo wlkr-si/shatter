@@ -63,6 +63,7 @@ fn no_captures() -> bool {
     std::fs::read_dir(line::home().join("captures")).is_ok_and(|mut entries| entries.next().is_none())
 }
 
+#[derive(Default)]
 pub struct Editor {
     empty: bool,
     id: String,
@@ -105,53 +106,19 @@ pub struct Editor {
     redo: bool,
     earlier_copy: String,
 }
-impl Default for Editor {
-    fn default() -> Self {
+impl Editor {
+    pub fn new() -> Self {
         Self {
-            id: String::new(),
-            empty: false,
-            name: String::new(),
-            doc: Value::Null,
-            revision: None,
-            image: None,
-            poster: None,
             poster_size: [1., 1.],
-            before_effects: None,
-            editing: false,
-            selected: String::new(),
             tool: "select",
-            palette: Palette::default(),
-            turns: 0,
-            font: None,
-            number: None,
-            cut_columns: false,
             cut_edge: "straight",
             color: "#FF3B30".into(),
             width: 4.,
             zoom: 1.,
-            pan: [0., 0.],
-            coast: None,
-            viewport: [0.; 2],
-            backing_scale: 0.,
-            pointer: None,
-            pending_mark: None,
-            restyle: None,
-            drag: None,
-            input: None,
-            stickers: Vec::new(),
-            export_formats: Vec::new(),
-            export_format: String::new(),
-            words: vec![],
-            picked: vec![],
-            finish: Default::default(),
-            removed: false,
-            undo: false,
-            redo: false,
-            earlier_copy: String::new(),
+            finish: finish::Finish::new(),
+            ..Self::default()
         }
     }
-}
-impl Editor {
     pub fn loading(&self) -> bool {
         self.poster.is_some()
     }
@@ -249,14 +216,14 @@ impl Picture {
 
 fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     let finished = read_picture(reply)?;
-    let mut doc = reply["edit"].clone();
-    let cuts = rows(&doc, "marks").iter().any(|m| kind(m) == "cut" && m["hidden"] != true);
+    let doc = &reply["edit"];
+    let cuts = line::items(doc, "marks").iter().any(|m| kind(m) == "cut" && m["hidden"] != true);
     let perspective = doc["crop"]["points"].is_array();
     let smart_pad = doc["backdrop"]["kind"] == "smart";
     if !cuts
         && !perspective
         && !smart_pad
-        && !rows(&doc, "effects").iter().any(|v| {
+        && !line::items(doc, "effects").iter().any(|v| {
             v["enabled"] != false
                 && matches!(
                     kind(v),
@@ -281,6 +248,7 @@ fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     {
         return Ok((finished, None));
     }
+    let mut doc = doc.clone();
     if let Some(marks) = doc["marks"].as_array_mut() {
         marks.retain(|m| kind(m) != "cut");
     }
@@ -555,7 +523,7 @@ impl Window {
         let removing = matches!(field(&action, "ask"), "edit.remove" | "edit.clear")
             || (crop && action["crop"].is_null())
             || (action["ask"] == "edit.apply"
-                && (rows(&action["edit"], "effects").len() < rows(&self.editor.doc, "effects").len()
+                && (line::items(&action["edit"], "effects").len() < line::items(&self.editor.doc, "effects").len()
                     || (self.editor.doc["backdrop"].is_object() && !action["edit"]["backdrop"].is_object())));
         self.run(
             move || {
@@ -563,7 +531,7 @@ impl Window {
                     if opening && active.load(Ordering::Relaxed) != generation {
                         return Ok(None);
                     }
-                    let mut reply = if action["mark"]["path"].is_string() || rows(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
+                    let mut reply = if action["mark"]["path"].is_string() || line::items(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
                         if let Some(path) = action["mark"]["path"].as_str()
                             && !std::path::Path::new(path).is_absolute()
                         {
@@ -740,7 +708,7 @@ impl Window {
                     if e.id != id || e.revision != revision {
                         return;
                     }
-                    e.words = rows(&read, "lines").iter().flat_map(|l| rows(l, "words")).collect();
+                    e.words = line::items(&read, "lines").iter().flat_map(|l| line::items(l, "words")).cloned().collect();
                     if e.words.is_empty() {
                         s.notice = "No words found".into()
                     }
@@ -824,7 +792,7 @@ impl Window {
         self.run(
             || ask(json!({"ask":"image.formats"})),
             |s, reply| {
-                s.editor.export_formats = rows(&reply, "formats").iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                s.editor.export_formats = line::strings(&reply, "formats").map(str::to_owned).collect();
             },
         );
     }

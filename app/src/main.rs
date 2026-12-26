@@ -50,7 +50,6 @@ struct Window {
     editor_watch: Option<mpsc::Sender<Option<editor::Watch>>>,
     pending: usize,
     capture_menu: bool,
-    capture_keys: BTreeMap<String, String>,
     focused: bool,
 }
 
@@ -73,7 +72,7 @@ impl Window {
             Some((handle, send))
         };
         Self {
-            editor: editor::Editor::default(),
+            editor: editor::Editor::new(),
             editor_generation: Arc::default(),
             movie: None,
             movie_error: None,
@@ -92,7 +91,6 @@ impl Window {
             editor_watch,
             pending: 0,
             capture_menu: false,
-            capture_keys: BTreeMap::new(),
             focused: false,
         }
     }
@@ -177,7 +175,7 @@ impl Window {
         self.movie = None;
         self.movie_error = None;
         self.words = None;
-        self.editor = editor::Editor::default();
+        self.editor = editor::Editor::new();
         self.editor_generation.fetch_add(1, Ordering::Relaxed);
         if self.page == "Uploaders" && page != self.page {
             self.uploaders.leave();
@@ -426,7 +424,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         root = root.child(menu);
     }
     if s.capture_menu {
-        root = root.child(capture::choices(k, &s.capture_keys));
+        root = root.child(capture::choices(k, &s.library.prefs));
     }
     if s.ready() {
         root = root.child(rune::el().key("window-ready").absolute(0., 0.).size(0., 0.).a11y_hidden());
@@ -474,7 +472,7 @@ fn main() {
             s.cache = Some(ImageCache::new(waker).with_default_limits(
                 rune::ImageLimits::new().with_max_source_side(65536).with_max_source_pixels(134217728).with_max_source_alloc(768 * 1024 * 1024),
             ));
-            s.go("Library")
+            s.start_library()
         }),
         ..AppSpec::without_init("Shatter", (1120., 760.), view)
     })

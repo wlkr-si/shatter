@@ -5,7 +5,7 @@ mod list;
 mod viewer;
 use super::*;
 use chrono::{DateTime, Local};
-use line::{ask, field, rows};
+use line::{ask, field};
 use rune::{DragItem, Image, Mods, SurfaceFit, Transition, el, icon};
 use std::{
     cell::{Cell, RefCell},
@@ -141,8 +141,9 @@ impl Preview {
     }
 }
 type Grid = Rc<Vec<(usize, usize, bool)>>;
+#[derive(Default)]
 pub struct Library {
-    prefs: Value,
+    pub(super) prefs: Value,
     prefs_generation: u64,
     compare: Option<compare::Compare>,
     choose_columns: bool,
@@ -153,7 +154,6 @@ pub struct Library {
     viewer: Option<viewer::Viewer>,
     viewer_ticket: u64,
     pub denied: bool,
-    shortcut: String,
     query: TextEdit,
     displayed_query: String,
     submit_query: Option<String>,
@@ -189,53 +189,9 @@ impl Library {
         self.selected.as_ref().or_else(|| self.visible.first().map(|&i| &self.items[i].meta))
     }
     pub fn new() -> Self {
-        Self {
-            prefs: json!({}),
-            prefs_generation: 0,
-            compare: None,
-            choose_columns: false,
-            bar: [0.; 3],
-            suggestions: vec![],
-            completing: false,
-            paused: {
-                let pause = rune::AnimationControl::new();
-                pause.pause();
-                pause
-            },
-            viewer: None,
-            viewer_ticket: 0,
-            denied: false,
-            shortcut: String::new(),
-            query: TextEdit::new(""),
-            displayed_query: String::new(),
-            submit_query: None,
-            preview_size: [0.; 2],
-            items: vec![],
-            selected: None,
-            undo: vec![],
-            shared: BTreeSet::new(),
-            picks: BTreeSet::new(),
-            anchor: String::new(),
-            details: false,
-            draft: None,
-            large: false,
-            tag: None,
-            filters: Default::default(),
-            choices: Default::default(),
-            menu: None,
-            visible: vec![],
-            positions: HashMap::new(),
-            columns: Cell::new(1),
-            layout: RefCell::default(),
-            layout_version: 0,
-            images: RefCell::default(),
-            in_grid: false,
-            deferred: false,
-            refresh_restored: false,
-            scroll_y: Rc::default(),
-            preview: RefCell::default(),
-            generation: Arc::default(),
-        }
+        let paused = rune::AnimationControl::new();
+        paused.pause();
+        Self { paused, columns: Cell::new(1), prefs: json!({}), ..Self::default() }
     }
     fn layout(&self, cols: usize) -> Grid {
         if self.columns.get() == cols && !self.layout.borrow().is_empty() {
@@ -564,34 +520,44 @@ pub fn watch(handle: AppHandle<Window>) {
 }
 
 impl Window {
+    fn apply_preferences(&mut self, reply: Value) {
+        ui::appearance_settings(&reply);
+        let mut prefs = json!({});
+        for item in line::items(&reply, "settings") {
+            let key = field(item, "key");
+            if key.starts_with("library_") || key.starts_with("hotkey_") || key == "viewer_keep_zoom" {
+                prefs[key] = item["value"].clone();
+            }
+        }
+        LEVEL.with_borrow_mut(|(handle, top)| {
+            let on = prefs["library_on_top"] == true;
+            if *top != on && let Some(window) = handle {
+                window.set_always_on_top(on)
+            }
+            *top = on;
+        });
+        self.library.prefs = prefs;
+    }
     fn library_preferences(&mut self) {
         let generation = self.library.prefs_generation;
-        self.run_quietly(
-            || ask(json!({"ask":"settings.list"})),
-            move |s, reply| {
-                if s.library.prefs_generation != generation {
-                    return;
-                }
-                let mut prefs = json!({});
-                for item in rows(&reply, "settings") {
-                    prefs[field(&item, "key")] = item["value"].clone();
-                }
-                LEVEL.with_borrow_mut(|(handle, top)| {
-                    let on = prefs["library_on_top"] == true;
-                    if *top != on
-                        && let Some(window) = handle
-                    {
-                        window.set_always_on_top(on)
-                    }
-                    *top = on;
-                });
-                s.library.shortcut = field(&prefs, "hotkey_region").into();
-                s.library.prefs = prefs;
-            },
-        );
+        self.run_quietly(|| ask(json!({"ask":"settings.list"})), move |s, reply| {
+            if s.library.prefs_generation == generation {
+                s.apply_preferences(reply);
+            }
+        });
+    }
+    pub fn start_library(&mut self) {
+        match ask(json!({"ask":"settings.list"})) {
+            Ok(reply) => self.apply_preferences(reply),
+            Err(why) => self.fail(why),
+        }
+        self.load_library()
     }
     pub fn library(&mut self) {
         self.library_preferences();
+        self.load_library()
+    }
+    fn load_library(&mut self) {
         self.run_quietly(|| ask(json!({"ask":"screen.permission"})), |s, reply| s.library.denied = reply["granted"] == false);
         self.search();
         self.shared()
@@ -599,7 +565,7 @@ impl Window {
     fn shared(&mut self) {
         self.run_quietly(
             || ask(json!({"ask":"window.shared"})),
-            |s, result| s.library.shared = rows(&result, "ids").iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+            |s, result| s.library.shared = line::strings(&result, "ids").map(str::to_owned).collect(),
         )
     }
     pub fn search(&mut self) {
@@ -617,7 +583,7 @@ impl Window {
                         return Ok(vec![]);
                     }
                     let result = ask(json!({"ask":"history.complete","query":input}))?;
-                    Ok(rows(&result, "items").iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                    Ok(line::strings(&result, "items").map(str::to_owned).collect())
                 },
                 move |s, items| {
                     if generation == s.library.generation.load(Ordering::Relaxed) {
@@ -837,7 +803,7 @@ fn details(l: &Library, k: Look, v: &Value) -> El {
         ("File name", field(v, "name").to_owned()),
         ("Notes", field(v, "notes").to_owned()),
         ("Saved", place(field(v, "saved"))),
-        ("Tags", rows(v, "tags").iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+        ("Tags", line::strings(v, "tags").collect::<Vec<_>>().join(", ")),
     ];
     let mut actions = row().w_full().gap(4.).child(action.px(3.)).child(details::edit_button(k).px(3.));
     if v["kind"] != "video" {
@@ -958,7 +924,7 @@ fn preview(s: &Window, k: Look, item: &Item) -> El {
     }
     panel
 }
-fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
+fn tile(s: &Window, k: Look, i: usize, w: f32, columns: Option<&[(&str, f32)]>) -> El {
     let item = &s.library.items[i];
     let v = &item.meta;
     let id = item.id();
@@ -972,7 +938,7 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     let video = v["kind"] == "video";
     let ext = if video { "mp4" } else { "png" };
     let filename = format!("{id}.{ext}");
-    let list = s.library.list();
+    let list = columns.is_some();
     let height = (w - 6.) * 0.59 + 6.;
     let tile = el()
         .key(format!("capture-{id}"))
@@ -1094,8 +1060,8 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
     .a11y_selected(favorite)
     .child(k.label(if favorite { "★" } else { "☆" }, if favorite { k.focus } else { k.ink }, 17., 500.))
     .group_opacity(if favorite { 1. } else { 0. }, 1.);
-    if list {
-        return list::row_item(s, k, item, w, [tile, face, select, details, star]);
+    if let Some(columns) = columns {
+        return list::row_item(k, current.then_some(item), selected, columns, w, [tile, face, select, details, star]);
     }
     let location = field(&s.library.prefs, "library_title");
     let above = location == "above";
@@ -1164,6 +1130,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
     };
     let plan = l.layout(cols);
     let (key, heights) = (plan.clone(), plan.clone());
+    let columns = l.list().then(|| l.sizes(w, k.scale));
     let strips = col()
         .key(format!("capture-rows-{cols}"))
         .growth(rune::GrowthSpec { spring: motion::ENTER, ..Default::default() })
@@ -1179,7 +1146,7 @@ fn grid(s: &Window, k: Look, free: f32) -> El {
                 let ids = &s.library.visible[start..end];
                 let mut r = row().animate_layout().motion(motion::ENTER).gap(14.).h(h);
                 for &j in ids {
-                    r = r.child(tile(s, k, j, w))
+                    r = r.child(tile(s, k, j, w, columns.as_deref()))
                 }
                 let mut strip = col();
                 if first {
@@ -1283,9 +1250,10 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
         && let Some(pos) = l.position()
     {
         let it = &l.items[l.visible[pos]];
-        let title = library_text(if it.current() { name(&it.meta) } else { it.id() });
+        let current = it.current();
+        let title = library_text(if current { name(&it.meta) } else { it.id() });
         let mut actions = row().center_y().gap(8.);
-        if it.current() && it.meta["kind"] != "video" {
+        if current && it.meta["kind"] != "video" {
             let (id, name) = (it.id().to_owned(), title.to_owned());
             actions = actions.child(button(k, "preview-words", "Words", false, move |s, tx| {
                 words::open(s, tx, name.clone(), words::Source::Capture(id.clone()));
@@ -1316,8 +1284,9 @@ pub fn view(s: &Window, mut k: Look, width: f32, leading: f32, contrast: bool) -
             page = page.child(permission(k, leading));
         }
         let mut body = col().w_full().grow(1.).center().pb(52.).gap(12.).child(k.label("No captures yet", k.ink, 16., 500.));
-        if !l.denied && !l.shortcut.is_empty() {
-            body = body.child(k.label(&settings::symbols(&l.shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"));
+        let shortcut = field(&l.prefs, "hotkey_region");
+        if !l.denied && !shortcut.is_empty() {
+            body = body.child(k.label(&settings::symbols(shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"));
         }
         let mut actions = row().center_y().gap(8.);
         if !l.denied {

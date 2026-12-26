@@ -72,8 +72,8 @@ pub(super) struct Palette {
 
 impl Palette {
     pub fn load(&mut self, reply: &Value) {
-        for item in rows(reply, "settings") {
-            let key = field(&item, "key");
+        for item in line::items(reply, "settings") {
+            let key = field(item, "key");
             if key.starts_with("editor_") {
                 self.defaults[key] = item["initial"].clone();
                 self.values[key] = item["value"].clone();
@@ -81,7 +81,7 @@ impl Palette {
         }
         self.groups.clear();
         let mut remaining = TOOLS.to_vec();
-        for group in rows(&self.values, "editor_groups") {
+        for group in line::items(&self.values, "editor_groups") {
             let mut items = vec![];
             for tool in group.as_array().into_iter().flatten() {
                 if let Some(i) = remaining.iter().position(|t| tool == t.0) {

@@ -286,7 +286,7 @@ pub struct Frame {
 impl Editor {
     pub fn oriented(&self) -> Point {
         let [w, h] = self.size();
-        if self.turns % 2 == 0 { [w, h] } else { [h, w] }
+        if self.turns.is_multiple_of(2) { [w, h] } else { [h, w] }
     }
 }
 impl Frame {

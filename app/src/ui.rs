@@ -36,9 +36,7 @@ impl Appearance {
 }
 
 std::thread_local! {
-    static APPEARANCE: std::cell::Cell<Appearance> = std::cell::Cell::new(
-        Appearance::from_settings(&line::ask(json!({"ask":"settings.list"})).unwrap_or_default())
-    );
+    static APPEARANCE: std::cell::Cell<Appearance> = std::cell::Cell::default();
 }
 
 pub fn appearance_settings(reply: &Value) {

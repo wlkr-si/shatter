@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Default)]
 pub(super) struct Finish {
     pub catalog: Vec<Value>,
     pub presets: Vec<Value>,
@@ -14,22 +15,9 @@ pub(super) struct Finish {
     field: Option<(String, TextEdit)>,
     picture: Option<TextEdit>,
 }
-impl Default for Finish {
-    fn default() -> Self {
-        Self {
-            catalog: vec![],
-            presets: vec![],
-            page: "Backdrop",
-            group: String::new(),
-            query: TextEdit::new(""),
-            name: TextEdit::new(""),
-            preset_query: TextEdit::new(""),
-            preset_sort: "name",
-            preset_rename: None,
-            selected: None,
-            field: None,
-            picture: None,
-        }
+impl Finish {
+    pub(super) fn new() -> Self {
+        Self { page: "Backdrop", preset_sort: "name", ..Self::default() }
     }
 }
 fn background(e: &Editor) -> Value {
@@ -52,7 +40,7 @@ fn set_background(s: &mut Window, back: Value) {
 }
 fn set_effects(s: &mut Window, effects: Vec<Value>) {
     let mut doc = s.editor.doc.clone();
-    doc["effects"] = json!(effects);
+    doc["effects"] = Value::Array(effects);
     s.editor.finish.field = None;
     s.edit(json!({"ask":"edit.apply","edit":doc}))
 }
@@ -67,7 +55,7 @@ fn add_picture(s: &mut Window, path: &str) {
         effects.push(json!({"kind":"shadow","color":format!("#000000{:02X}",(opacity*255.) as u8),"x":0,"y":6}));
     }
     effects.push(json!({"kind":"background-image","path":path,"opacity":1}));
-    doc["effects"] = json!(effects);
+    doc["effects"] = Value::Array(effects);
     doc.as_object_mut().unwrap().remove("backdrop");
     s.editor.finish.picture = None;
     s.editor.finish.page = "Effects";
@@ -348,7 +336,7 @@ fn add_effect(s: &mut Window, tx: &mut Tx, key: &str, is_file: bool) {
 }
 fn effects(e: &Editor, k: Look) -> El {
     let f = &e.finish;
-    let list = rows(&e.doc, "effects");
+    let list = line::items(&e.doc, "effects");
     let mut body = col().w_full().gap(5.);
     for (i, effect) in list.iter().enumerate() {
         let label = field(effect, "label");

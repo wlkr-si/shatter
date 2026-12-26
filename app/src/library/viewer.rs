@@ -213,7 +213,7 @@ fn import(s: &mut Window, tx: &mut Tx) {
             match result {
                 Ok(data) => {
                     let n = data["count"].as_u64().unwrap_or_default();
-                    let skipped = rows(&data, "failed").len();
+                    let skipped = line::items(&data, "failed").len();
                     if dry && n > 0 {
                         v.importing = Some((path, n));
                     } else if dry && data["skipped"].as_u64().unwrap_or_default() > 0 {

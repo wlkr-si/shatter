@@ -1,7 +1,6 @@
 use super::*;
-use line::{ask, field, rows};
+use line::ask;
 use rune::{Align, Side};
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub(super) fn toggle(s: &mut Window, tx: &mut Tx) {
@@ -9,7 +8,6 @@ pub(super) fn toggle(s: &mut Window, tx: &mut Tx) {
     if s.capture_menu {
         tools::close_menu(s, tx);
         tx.focus_when_shown("capture-region", true);
-        s.capture_shortcuts();
     }
 }
 
@@ -36,7 +34,7 @@ pub fn button_bar(s: &Window, k: Look) -> El {
 const CHOICES: [(&str, &str); 6] =
     [("region", "Area"), ("window", "Window"), ("screen", "Screen"), ("scroll", "Scroll"), ("record", "Record"), ("text", "Text")];
 
-pub fn choices(k: Look, keys: &BTreeMap<String, String>) -> El {
+pub fn choices(k: Look, prefs: &Value) -> El {
     let mut menu = col()
         .key("capture-menu")
         .panel(k, 1., 0.)
@@ -57,7 +55,7 @@ pub fn choices(k: Look, keys: &BTreeMap<String, String>) -> El {
             }
         });
     for (key, name) in CHOICES {
-        let chord = keys.get(&format!("hotkey_{key}")).filter(|v| !v.is_empty()).map(|v| settings::symbols(v));
+        let chord = prefs[format!("hotkey_{key}")].as_str().filter(|v| !v.is_empty()).map(settings::symbols);
         let title = chord.as_ref().map_or_else(|| name.to_string(), |chord| format!("{name}, {chord}"));
         let mut choice = ui::control(k, &format!("capture-{key}"), &title, move |s, _| s.capture(key))
             .role("menuitem")
@@ -125,29 +123,6 @@ fn take(handle: &AppHandle<Window>, kind: &str, front: bool) -> Reply<()> {
     Err("The capture is still running. Check the menu bar.".into())
 }
 impl Window {
-    fn capture_shortcuts(&mut self) {
-        fn load() -> Option<BTreeMap<String, String>> {
-            let values = ask(json!({"ask":"settings.list"})).ok()?;
-            Some(
-                rows(&values, "settings")
-                    .into_iter()
-                    .filter(|v| field(v, "key").starts_with("hotkey_"))
-                    .map(|v| (field(&v, "key").to_owned(), field(&v, "value").to_owned()))
-                    .collect(),
-            )
-        }
-        if let Some((handle, send)) = &self.worker {
-            let handle = handle.clone();
-            let _ = send.send(Box::new(move || {
-                if let Some(keys) = load() {
-                    handle.update(move |s, _| s.capture_keys = keys);
-                }
-            }));
-        } else if let Some(keys) = load() {
-            self.capture_keys = keys;
-        }
-    }
-
     fn capture(&mut self, kind: &'static str) {
         self.capture_menu = false;
         if self.library.denied {

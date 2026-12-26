@@ -85,8 +85,14 @@ pub fn connect(name: &str) -> std::io::Result<UnixStream> {
 }
 
 pub fn ask(mut request: Value) -> Reply<Value> {
-    if request["ask"] == "clipboard.write" && !rune::is_headless() {
-        request["sound"] = json!(true);
+    if request["ask"] == "clipboard.write" {
+        if let Some(board) = tools::offscreen_board() {
+            if request["pasteboard"].is_null() {
+                request["pasteboard"] = json!(board);
+            }
+        } else {
+            request["sound"] = json!(true);
+        }
     }
     let socket = connect("shatter.sock").map_err(|error| {
         if error.kind() == std::io::ErrorKind::PermissionDenied { "Use a separate Shatter home for this build.".to_owned() }
@@ -130,8 +136,16 @@ fn decode(bytes: &[u8]) -> Reply<Value> {
 pub fn field<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
+pub fn items<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v[key].as_array().or_else(|| v.as_array()).map_or(&[], Vec::as_slice)
+}
+
+pub fn strings<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a str> {
+    items(v, key).iter().filter_map(Value::as_str)
+}
+
 pub fn rows(v: &Value, key: &str) -> Vec<Value> {
-    v[key].as_array().or_else(|| v.as_array()).cloned().unwrap_or_default()
+    items(v, key).to_vec()
 }
 
 pub fn temporary(ext: &str) -> PathBuf {

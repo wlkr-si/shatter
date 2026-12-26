@@ -502,7 +502,7 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
             let (tw, th) = (tw as f32 * frame.scale, th as f32 * frame.scale);
             let half = [tw / 2., th / 2.];
             let center = frame.map(std::array::from_fn(|i| frame.origin[i] + offset[i] + half[i] / frame.scale));
-            let [rx, ry] = if e.turns % 2 == 0 { half } else { [half[1], half[0]] };
+            let [rx, ry] = if e.turns.is_multiple_of(2) { half } else { [half[1], half[0]] };
             if center[0] - rx < w && center[1] - ry < h && center[0] + rx > 0. && center[1] + ry > 0. {
                 picture = picture.child(
                     el().key(format!("render-{i}"))

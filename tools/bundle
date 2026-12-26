@@ -32,6 +32,11 @@ plutil -lint -s "$app/Contents/Info.plist"
 sign() {
   codesign --force --options runtime --timestamp=none --sign "$identity" --identifier "$2" --requirements "=designated => identifier \"$2\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$1"
 }
+if [ -x app/bundle ] && [ "${SHATTER_WINDOW:-1}" = 1 ]; then
+  shared="$HOME/hq/scratch/2026-12-25-shatter/target"
+  if [ -d "$shared" ]; then export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$shared}"; fi
+  app/bundle "$app" "$identity"
+fi
 sign "$app" "$id"
 codesign --verify --strict --deep "$app"
 codesign -d -r- "$app"

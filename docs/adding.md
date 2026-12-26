@@ -12,3 +12,5 @@ Run `tools/check` and prove the command in the signed dev app. Commit, then `too
 For any new capture source call `ingest(path, request)` inside the engine. Pass an absolute file path and a JSON object with source, name, scale, x, y, display, app, bundle, title, tags and dry as available. The result is the capture object including id, original, thumb and changed, or a refusal. The source file stays yours.
 
 Use `capture(id)` in the engine to resolve an ID or latest into a JSON record. For a short change to state, call `let lock = state_lock()?` and `defer { std.sys.Fs.close(move lock) ?? () }`. Keep native work outside that lock. History list and search return items. History show returns the record itself.
+
+The signed app includes the Rune window by default. For resident work alone use `SHATTER_WINDOW=0 tools/dev up`. A full build calls `app/bundle`, which acquires a build slot itself.

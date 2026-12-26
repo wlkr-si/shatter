@@ -4,22 +4,20 @@ This list follows the closeout comments on [#35](https://github.com/wlkr-si/shat
 
 ## Live checks still needed
 
-- [#35](https://github.com/wlkr-si/shatter/issues/35): On the installed app, check muted playback, volume changes, full-size exit and Escape, then confirm closing the window stops playback.
-- [#36](https://github.com/wlkr-si/shatter/issues/36): Check the default recording hotkey and menu action, same-display movement, cross-display refusal, resumed frame timing and audio sync, and stream cleanup after an error. Try system sound and microphone separately. With desktop icons hidden, check stills, frozen selections and recordings across a Finder relaunch while regular Finder windows remain. Check the opt-in login halo and Stop.
-- [#37](https://github.com/wlkr-si/shatter/issues/37): Check activation and focus return, real keyboard and mouse input on mixed-scale displays, slider drags, redraw pacing and the animation switch. Check pointer confinement and release after confirmation, Escape, display change, failure and process exit.
-- [#38](https://github.com/wlkr-si/shatter/issues/38): Check the arrow midpoint and head, duplicate and clear shortcuts with undo, and a covered capture against its export after live capture is approved.
-- [#39](https://github.com/wlkr-si/shatter/issues/39): Check a capture through a preset, gradient stop editing and selecting the finished file in Finder.
-- [#40](https://github.com/wlkr-si/shatter/issues/40): The reviewed upload and credential paths used loopback fixtures. No outside host was used.
-- [#41](https://github.com/wlkr-si/shatter/issues/41): Check full-screen navigation, the foreground comparison divider, Finder drag-out of a covered picture, playback while the window is hidden, and preview level changes in both directions while another app has focus.
-- [#42](https://github.com/wlkr-si/shatter/issues/42): Check a dated threshold save and an approved archive workflow after covering part of a capture.
-- [#43](https://github.com/wlkr-si/shatter/issues/43): Check physical Tab and Escape in fields and menus, middle drag, secondary click, reassigned keys, and automatic fit on Retina and an external display.
-- [#44](https://github.com/wlkr-si/shatter/issues/44): Check trusted explicit and implicit FTPS hosts, and a rename followed by deletion on a real WebDAV or S3 service.
-- [#45](https://github.com/wlkr-si/shatter/issues/45): Check physical shortcuts, focus, close and sleep/wake across the deadline, Mark up and visible Pin.
-- [#46](https://github.com/wlkr-si/shatter/issues/46): Confirm link and search open the address shown, Close works after search, and opening Words on a focused window leaves the general clipboard alone with auto-copy enabled. A person still needs to check live scrolling smoothness.
-- [#47](https://github.com/wlkr-si/shatter/issues/47): Check macOS shortcut refusal and rollback, display removal while menu and preview are open, physical clicks and focus, hover and drag timing, live appearance changes, the file picker and approved audible playback.
-- [#48](https://github.com/wlkr-si/shatter/issues/48): Check router and chosen-host probes through name failure, silent hosts, sleep/wake and network changes. Check live clipboard focus, blur and stale confirmation with disposable content. Check real refresh-rate motion, wheel, hidden controls, Escape and display removal, then manually confirm a browser address.
-- [#49](https://github.com/wlkr-si/shatter/issues/49): Check live scroll preview drag, wheel, Retry and Discard, top with existing Accessibility access and no prompt when unavailable, and interruption by hand or focus change. Check real pin keys and focus return after edit, Escape, close and outside click, and confirm command pins stay non-key.
-- [#50](https://github.com/wlkr-si/shatter/issues/50): Check the installed CLI link and default home, Finder and launchd starts, shortcuts across restarts, display removal, sleep and wake, drag and Services. With approval, check region, screen, window and last capture while Clipboard is open. Confirm retry with a slow provider on the general clipboard, and watch for permission dialogs.
+Use the installed app with approval, disposable content and any required equipment already connected. Stop if macOS asks for access. The [review and command results](https://github.com/wlkr-si/shatter/issues/87) cover what ran offscreen. The [earlier checklist](https://github.com/wlkr-si/shatter/blob/32116a7ab098638d5235a3dd1402e4bff7c0d02f/wiki/gaps.md#live-checks-still-needed) and [Pending rows](../docs/parity.md) retain the other unverified cases.
+
+1. Record a still area with system sound and mic. Speak, pause, move it on the same display, resume, stop and replay. Listen for clicks or missing words.
+2. In a full-screen app, press Shift-Command-2, drag and release. Paste there and check the picture, keyboard focus and any repeat dialog.
+3. Hold and release the area shortcut, then repeat it mid-drag. Expect one selection. Hold Command on release, bend an arrow and press Return.
+4. Select across a Retina and a lower-scale display. Check both edges and the seam, then sample a known color on each side.
+5. With pointer restriction on, start a selection on the second display and unplug it. Check that all panels close and the pointer moves freely.
+6. Hover over a preview past its timeout. Pin it, click the pin and press Command-C. Click it again, press Escape and check focus.
+7. With a Record Area shortcut assigned, press it during a take and use Stop in the menu. Expect one recording and no second picker.
+8. Switch Spaces during selection, then lock and unlock during a fresh selection. Check for a leftover panel or an unexpected save.
+9. With desktop icons hidden in Shatter, capture a Finder window and the desktop together. Only the icons should be missing.
+10. Open the menu over a preview on a second display. Disconnect it, dismiss the menu and check that the preview moves or closes.
+11. Sleep and wake during a short recording. Check the interruption notice and try a new area capture after waking.
+12. On a Mac without screen access, try Capture Area once. Check `shatter logs --limit 3` for one refusal. Settings should stay closed.
 
 ## Known limits from the reviews
 

@@ -164,6 +164,8 @@ For SXCU uploads, `link_pattern` and `link_replacement` apply to the public rece
 
 With `hide_desktop_icons` on, display filters list Finder’s below-window desktop surfaces as exceptions alongside the excluded Shatter applications. ScreenCaptureKit then omits those surfaces from stills, frozen selections and recordings. Ordinary Finder windows stay in the picture. Finder itself is unchanged.
 
+Screen, area, window, frozen selection and color requests share one check for empty stills. Shatter retries just the missing or invalid tiles. On macOS 26 and later it can use two screenshot calls and a stream frame. Earlier versions have one screenshot call and the stream. A ready first frame counts even on a still desktop. Successful display fallbacks are preferred for ten minutes. Windows check the full alpha mask when all nine samples miss, so a narrow visible edge can still count. A user stop or denial ends the attempt.
+
 An explicit window capture with `--app Shatter` or `--app si.wlkr.shatter` targets this resident’s window helper. `status` shows whether it has a capture target. The general window list and automatic window selection omit Shatter.
 
 A fully covered Rune window can keep presenting its last visible frame to ScreenCaptureKit. `window film ID --duration SEC` checks the installed window ID, takes timestamped frames from the same helper as `window shot`, then encodes them with `video.join`. It stores one silent recording in history. The rate depends on snapshot time. The limit is ten frames per second, 30 seconds and 256 MiB of temporary pictures. The window ID is available only with screen access.

@@ -472,7 +472,8 @@ priv fn offscreen(shot: Shoot, steps: Vec<Step>) -> (Picture, str) needs { World
     let app = window_bundle()?
     if !shot.path.is_empty() { clear_way(shot.path, shot.replace)? }
     let root = home()
-    let door = "$root/run/s-${std.sys.Clock.now()}.sock"
+    let stamp = std.sys.Clock.now() % 100_000_000_000
+    let door = "$root/run/s$stamp"
     let args: Vec<str> = ["--inspect-socket", door.clone(), "--realtime", "--size", shot.size.clone(), "--scale", shot.scale.clone()]
     if !shot.theme.is_empty() { args.append_move(["--theme", shot.theme.clone()]) }
     scope {

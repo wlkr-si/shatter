@@ -57,6 +57,7 @@ static NSRect DesktopRect(NSRect r) {
 @property NSDictionary *picker;
 @property BOOL pending;
 @property NSValue *barPointer;
+@property NSString *pressedTool;
 @property NSValue *livePointer;
 @property NSRunningApplication *previousApp;
 @property id preview;
@@ -281,6 +282,8 @@ static void Paint(CGImageRef image, NSRect r) {
 static void Plate(NSRect r) {
   [[NSColor colorWithWhite:0.035 alpha:SHSolid() || SHContrast() ? 1 : .96] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6] fill];
+  [[NSColor colorWithWhite:1 alpha:SHContrast() ? 1 : .28] setStroke];
+  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,.5,.5) xRadius:6 yRadius:6] stroke];
 }
 
 static NSDictionary *Type(CGFloat size) {
@@ -372,23 +375,44 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     tools = sorted;
   }
   CGFloat row = [s[@"toolbar"] isEqual:@"compact"] ? 24 : [s[@"toolbar"] isEqual:@"large"] ? 36 : 29;
-  CGFloat cell = picking ? 44 : row;
-  CGFloat single = floor((screen.size.width-16)/tools.count);
-  if (!picking && row == 29 && single >= 24) cell = MIN(cell,single);
-  NSInteger cols = MAX(1,MIN((NSInteger)tools.count,(NSInteger)floor((screen.size.width-16)/cell)));
-  NSInteger rows = (tools.count + cols-1)/cols;
-  cols = (tools.count + rows-1)/rows;
-  CGFloat w = cols*cell, h = rows*row;
+  NSArray *starts = picking ? @[@"hex",@"sliders",@"copy"] :
+    more ? @[@"add",@"crosshair",@"geometry",@"aspect",@"save-size",@"ruler",@"more"] :
+    dock ? @[@"saved",@"ruler",@"more"] : @[@"arrow",@"highlight",@"undo",@"copy",@"edit",@"more"];
+  CGFloat room = NSWidth(screen)-16;
+  CGFloat gap = row == 24 ? 7 : 11;
+  CGFloat total = 0;
+  for (NSArray *tool in tools) {
+    if (total && [starts containsObject:tool[0]]) total += gap;
+    total += [tool[2] length] ? row : 46;
+  }
+  CGFloat wrap = total > room && room > 0 ? ceil(total/ceil(total/room)) : room;
+  CGFloat w = 0, h = row, cursor = 0;
+  NSMutableArray<NSValue *> *cells = [NSMutableArray arrayWithCapacity:tools.count];
+  for (NSArray *tool in tools) {
+    CGFloat cell = [tool[2] length] ? row : 46;
+    if (cell > room) return @[];
+    BOOL group = cursor && [starts containsObject:tool[0]];
+    if (group) cursor += gap;
+    if (cursor+cell > room || (group && cursor >= wrap-row && total > room)) {
+      cursor = 0;
+      h += row+4;
+    }
+    [cells addObject:[NSValue valueWithRect:NSMakeRect(cursor,h-row,cell,row)]];
+    cursor += cell;
+    w = MAX(w,cursor);
+  }
+  if (h+16 > NSHeight(screen)) return @[];
   CGFloat x = Fit(floor(NSMidX(r)-w/2),w,NSMinX(screen)+8,NSMaxX(screen)-8);
-  CGFloat y = NSMaxY(r)+13;
-  if (y+h+8 > NSMaxY(screen)) y = NSMinY(r)-h-13;
+  CGFloat y = NSMaxY(r)+14;
+  if (!dock && NSMinY(r) < NSMinY(screen)+40 && y+34+h+8 <= NSMaxY(screen)) y += 34;
+  if (y+h+8 > NSMaxY(screen)) y = NSMinY(r)-h-14;
   if (y < NSMinY(screen)+8) y = Fit(NSMaxY(r)-h-12,h,NSMinY(screen)+8,NSMaxY(screen)-8);
   NSString *active = @{@"rect":@"box",@"marker":@"highlight",@"redact":@"cover"}[s[@"tool"] ?: @""] ?: s[@"tool"] ?: @"select";
   if (dock) active = picking ? s[@"format"] : s[@"mode"] ?: @"capture";
   NSMutableArray *buttons = [NSMutableArray array];
   for (NSInteger i=0; i<tools.count; i++) {
     NSArray *tool = tools[i];
-    NSRect rect = NSMakeRect(x+(i%cols)*cell,y+(i/cols)*row,cell,row);
+    NSRect rect = NSOffsetRect(cells[i].rectValue,x,y);
     NSString *key = tool[0];
     BOOL enabled = YES;
     if ([key isEqual:@"undo"]) enabled = [s[@"strokes"] count] || f.pending;
@@ -410,7 +434,8 @@ static NSArray *Buttons(SHFrozen *f, NSRect screen) {
     if (other && !picking && !measuring) shortcut = [NSString stringWithFormat:@"%@ / %@",shortcut,
       [[other stringByReplacingOccurrencesOfString:@"shift+" withString:@"⇧"] uppercaseString]];
     [buttons addObject:@{@"key":tool[0],@"label":tool[1],@"symbol":tool[2],@"shortcut":shortcut,
-      @"bounds":Coordinates(rect),@"active":@(selected),@"enabled":@(enabled)}];
+      @"bounds":Coordinates(rect),@"active":@(selected),@"enabled":@(enabled),
+      @"pressed":@(enabled && [key isEqual:f.pressedTool] && NSPointInRect(f.barPointer ? f.barPointer.pointValue : pointer,rect))}];
   }
   return buttons;
 }
@@ -421,34 +446,49 @@ static NSRect BarBounds(NSArray *buttons) {
   return NSIsEmptyRect(bounds) ? bounds : NSInsetRect(bounds,-4,-4);
 }
 
-static void DrawName(NSDictionary *button, NSRect bar, NSRect screen, CGFloat above) {
+static void DrawName(NSDictionary *button, NSRect bar, NSRect screen, NSRect avoid, BOOL below) {
   NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};
   NSDictionary *soft = @{NSFontAttributeName:style[NSFontAttributeName],NSForegroundColorAttributeName:[NSColor colorWithWhite:1 alpha:0.6]};
   NSString *name = button[@"label"], *key = button[@"shortcut"];
   CGFloat first = ceil([name sizeWithAttributes:style].width), w = first+ceil([key sizeWithAttributes:soft].width)+28;
   CGFloat x = Fit(floor(NSMidX(Box(button[@"bounds"]))-w/2),w,NSMinX(screen)+4,NSMaxX(screen)-4);
-  CGFloat y = NSMaxY(bar)+6;
-  if (y+28 > NSMaxY(screen)) y = NSMinY(bar)-above-30;
+  if (w+8 > NSWidth(screen)) return;
+  CGFloat y = NSMinY(bar)-30;
+  if (NSIntersectsRect(NSMakeRect(x,y,w,24),avoid)) y = NSMinY(avoid)-30;
+  if (y < NSMinY(screen)+4 || (below && NSMaxY(bar)+44 <= NSMaxY(screen))) {
+    y = NSMaxY(bar)+16;
+    if (NSIntersectsRect(NSMakeRect(x,y,w,24),avoid)) y = NSMaxY(avoid)+6;
+  }
+  if (y+28 > NSMaxY(screen)) return;
   Plate(NSMakeRect(x,y,w,24));
   [name drawAtPoint:NSMakePoint(x+10,y+4) withAttributes:style];
   [key drawAtPoint:NSMakePoint(x+first+18,y+4) withAttributes:soft];
 }
 
-static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent, NSRect screen, CGFloat above) {
+static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent, NSRect screen, NSRect avoid, BOOL below) {
   if (!buttons.count) return;
   NSRect bar = BarBounds(buttons);
   Plate(bar);
-  [[NSColor colorWithWhite:1 alpha:0.15] setStroke];
-  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar,0.5,0.5) xRadius:6 yRadius:6] stroke];
   NSDictionary *named = nil;
   for (NSDictionary *b in buttons) {
     NSRect r = Box(b[@"bounds"]);
     BOOL active = [b[@"active"] boolValue], enabled = [b[@"enabled"] boolValue];
-    if (active || (enabled && NSPointInRect(p,r))) {
-      [(active ? [accent colorWithAlphaComponent:0.15] : [NSColor colorWithWhite:1 alpha:0.12]) setFill];
-      [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,1,1) xRadius:4 yRadius:4] fill];
+    BOOL hover = NSPointInRect(p,r), pressed = [b[@"pressed"] boolValue];
+    if (hover) named = b;
+    NSColor *color = [NSColor colorWithWhite:enabled ? .97 : .52 alpha:1];
+    if (enabled && (active || hover)) {
+      CGFloat inset = pressed && !SHReduceMotion() ? 1.5 : 1;
+      NSBezierPath *face = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,inset,inset) xRadius:4 yRadius:4];
+      if (pressed || active) {
+        [(pressed ? NSColor.whiteColor : accent) setFill];
+        color = NSColor.blackColor;
+      } else [[NSColor colorWithWhite:.24 alpha:1] setFill];
+      [face fill];
+      if (hover && !pressed && (active || SHContrast())) {
+        [NSColor.whiteColor setStroke];
+        [face stroke];
+      }
     }
-    NSColor *color = active ? accent : [NSColor colorWithWhite:1 alpha:enabled ? 0.96 : 0.35];
     if (![b[@"symbol"] length]) {
       NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold],
         NSForegroundColorAttributeName:color};
@@ -462,9 +502,8 @@ static void DrawBar(NSArray *buttons, NSPoint p, NSColor *accent, NSRect screen,
     NSImage *icon = [[NSImage imageWithSystemSymbolName:b[@"symbol"] accessibilityDescription:b[@"label"]] imageWithSymbolConfiguration:config];
     NSRect dest = NSMakeRect(round(NSMidX(r)-icon.size.width/2),round(NSMidY(r)-icon.size.height/2),icon.size.width,icon.size.height);
     [icon drawInRect:dest fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-    if (NSPointInRect(p,r)) named = b;
   }
-  if (named) DrawName(named,bar,screen,above);
+  if (named) DrawName(named,bar,screen,avoid,below);
 }
 
 static CGImageRef SelectedImage(SHFrozen *f, NSRect points, NSBezierPath *mask) {
@@ -589,8 +628,10 @@ static void DrawAreas(SHFrozen *f, NSRect screen, NSColor *accent, BOOL editingT
   }
 }
 
-static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
+static NSRect DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent, NSRect bar) {
   NSDictionary *line = f.selection[@"ruler"], *pt = f.ruler[@"points"], *px = f.ruler[@"pixels"];
+  CGFloat bottom = NSIsEmptyRect(bar) ? NSMaxY(screen)-6 : NSMinY(bar)-6;
+  NSRect tag = NSZeroRect;
   if (f.hoverRun) {
     BOOL vertical = [f.selection[@"axis"] isEqual:@"vertical"];
     CGFloat first = [f.hoverRun[@"first"] doubleValue], end = [f.hoverRun[@"end"] doubleValue];
@@ -604,16 +645,17 @@ static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
     [NSColor.whiteColor setStroke];
     guide.lineWidth = 1;
     [guide stroke];
-    if (NSPointInRect(p,screen)) {
+    if (NSPointInRect(p,screen) && !NSPointInRect(p,bar)) {
       NSString *label = [NSString stringWithFormat:@"%@ px   %@%%",f.hoverRun[@"pixels"],f.selection[@"tolerance"]];
       CGFloat w = ceil([label sizeWithAttributes:Type(12)].width)+18;
       CGFloat x = Fit(p.x+16,w,NSMinX(screen)+6,NSMaxX(screen)-6);
-      CGFloat y = Fit(p.y+14,26,NSMinY(screen)+6,NSMaxY(screen)-6);
-      Plate(NSMakeRect(x,y,w,26));
+      CGFloat y = Fit(p.y+40 <= bottom ? p.y+14 : p.y-40,26,NSMinY(screen)+6,bottom);
+      tag = NSMakeRect(x,y,w,26);
+      Plate(tag);
       [label drawAtPoint:NSMakePoint(x+9,y+5) withAttributes:Type(12)];
     }
   }
-  if (!pt || !px) return;
+  if (!pt || !px) return tag;
   for (NSDictionary *previous in f.selection[@"rulers"]) {
     NSPoint start = NSMakePoint([previous[@"x"] doubleValue], [previous[@"y"] doubleValue]);
     NSPoint end = NSMakePoint([previous[@"x2"] doubleValue], [previous[@"y2"] doubleValue]);
@@ -646,7 +688,7 @@ static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
     [accent setFill];
     [dot fill];
   }
-  if (!NSPointInRect(b,NSInsetRect(screen,-1,-1))) return;
+  if (!NSPointInRect(b,NSInsetRect(screen,-1,-1))) return tag;
   NSString *points = [NSString stringWithFormat:@"%.2f pt    %.2f × %.2f pt    %.2f°",
     [pt[@"distance"] doubleValue],[pt[@"w"] doubleValue],[pt[@"h"] doubleValue],[pt[@"degrees"] doubleValue]];
   NSString *pixels = [NSString stringWithFormat:@"%.2f px    %.0f × %.0f px",
@@ -655,10 +697,15 @@ static void DrawRuler(SHFrozen *f, NSRect screen, NSColor *accent) {
   CGFloat x = Fit((a.x+b.x-w)/2,w,NSMinX(screen)+6,NSMaxX(screen)-6);
   CGFloat y = MIN(a.y,b.y)-66;
   if (y < NSMinY(screen)+6) y = MAX(a.y,b.y)+18;
-  y = Fit(y,52,NSMinY(screen)+6,NSMaxY(screen)-58);
-  Plate(NSMakeRect(x,y,w,52));
+  y = Fit(y,52,NSMinY(screen)+6,bottom);
+  if (NSIntersectsRect(NSMakeRect(x,y,w,52),tag)) {
+    y = NSMinY(tag)-58 >= NSMinY(screen)+6 ? NSMinY(tag)-58 : NSMaxY(tag)+6;
+  }
+  NSRect readout = NSMakeRect(x,y,w,52);
+  Plate(readout);
   [points drawAtPoint:NSMakePoint(x+12,y+7) withAttributes:Type(13)];
   [pixels drawAtPoint:NSMakePoint(x+12,y+28) withAttributes:Type(13)];
+  return readout;
 }
 
 static NSRect SamplePlate(SHFrozen *f, NSRect screen, NSRect bar) {
@@ -735,7 +782,10 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSRect bar = BarBounds(buttons);
   BOOL measuring = [s[@"mode"] isEqual:@"ruler"], picking = [s[@"mode"] isEqual:@"picker"];
   NSPoint p = f.livePointer ? f.livePointer.pointValue : NSMakePoint([s[@"x"] doubleValue], [s[@"y"] doubleValue]);
-  if (measuring) DrawRuler(f,screen,accent);
+  if (p.x == NSMaxX(f.bounds)) p.x--;
+  if (p.y == NSMaxY(f.bounds)) p.y--;
+  NSRect badge = measuring ? DrawRuler(f,screen,accent,bar) : NSZeroRect;
+  NSString *size = nil;
   if (picking && buttons.count) DrawSample(f,screen,bar);
   if (!measuring && !picking) {
     DrawAreas(f,screen,accent,editingText);
@@ -748,7 +798,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       NSRectFill(caret);
     }
     if (!NSIsEmptyRect(r)) {
-      if ([s[@"fixed"] boolValue] && NSIsEmptyRect(Box(s[@"size"])) && ![s[@"shape"] isEqual:@"freehand"]) {
+      if ([s[@"fixed"] boolValue] && NSIsEmptyRect(Box(s[@"size"])) && ![s[@"shape"] isEqual:@"freehand"] &&
+          NSWidth(r) >= 16 && NSHeight(r) >= 16) {
         for (int i=0; i<3; i++) for (int j=0; j<3; j++) {
           if (i == 1 && j == 1) continue;
           NSRect handle = NSMakeRect(round(r.origin.x + r.size.width*i/2)-3, round(r.origin.y + r.size.height*j/2)-3,6,6);
@@ -759,15 +810,17 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
         }
       }
       CGFloat scale = [f scaleFor:r];
-      NSString *size = [NSString stringWithFormat:@"%.0f × %.0f", r.size.width*scale, r.size.height*scale];
+      size = [NSString stringWithFormat:@"%.0f × %.0f", r.size.width*scale, r.size.height*scale];
       CGFloat w = ceil([size sizeWithAttributes:Type(13)].width) + 20;
       CGFloat x = Fit(floor(NSMidX(r)-w/2), w, NSMinX(screen)+4, NSMaxX(screen)-4);
       CGFloat y = NSMinY(r) - 36;
-      if (y < NSMinY(screen)+4) y = NSMaxY(r)+10;
-      if (y > NSMaxY(screen)-30) y = NSMinY(screen)+10;
-      if (NSPointInRect(p, screen) && !NSIntersectsRect(bar,NSMakeRect(x,y,w,26))) {
-        Plate(NSMakeRect(x,y,w,26));
-        [size drawAtPoint:NSMakePoint(x+10,y+5) withAttributes:Type(13)];
+      if (y < NSMinY(screen)+4) y = (NSMinY(bar) > NSMaxY(r) || NSHeight(r) < 46 ? NSMaxY(r) : MAX(NSMinY(screen),NSMinY(r)))+10;
+      if (NSPointInRect(p, screen) && w+8 <= NSWidth(screen) && NSHeight(screen) >= 34) {
+        y = Fit(y,26,NSMinY(screen)+4,NSMaxY(screen)-4);
+        if (NSIntersectsRect(bar,NSMakeRect(x,y,w,26))) {
+          y = NSMinY(bar)-32 >= NSMinY(screen)+4 ? NSMinY(bar)-32 : NSMaxY(bar)+6;
+        }
+        badge = NSMakeRect(x,y,w,26);
       }
     }
   }
@@ -780,10 +833,13 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       NSRectFillUsingOperation(NSMakeRect(p.x-i,p.y+5,1+2*i,NSMaxY(screen)-p.y-5),NSCompositingOperationSourceOver);
     }
   }
+  if (size && !NSIsEmptyRect(badge)) {
+    Plate(badge);
+    [size drawAtPoint:NSMakePoint(NSMinX(badge)+10,NSMinY(badge)+5) withAttributes:Type(13)];
+  }
   if (f.barPointer) p = f.barPointer.pointValue;
   NSRect sample = picking ? SamplePlate(f,screen,bar) : NSZeroRect;
-  CGFloat above = picking ? NSHeight(sample)+7 : 0;
-  DrawBar(buttons,p,accent,screen,above);
+  DrawBar(buttons,p,accent,screen,picking ? sample : badge,!NSIsEmptyRect(r) && NSMinY(bar) > NSMaxY(r));
   if (!NSPointInRect(p, screen)) return;
   if (NSPointInRect(p,bar) || NSPointInRect(p,sample)) {
     NSImage *arrow = NSCursor.arrowCursor.image;
@@ -806,15 +862,19 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   if (loupe && ![loupe[@"visible"] boolValue]) return;
   NSInteger columns = [loupe[@"pixels"] ?: @13 integerValue], rows = columns-2;
   CGFloat cell = [loupe[@"scale"] ?: @10 doubleValue];
-  while (cell > 4 && (columns*cell+16 > NSWidth(screen) || rows*cell+56 > NSHeight(screen))) cell -= 2;
+  CGFloat bottom = !NSIsEmptyRect(sample) ? NSMinY(sample)-6 : !NSIsEmptyRect(bar) ? NSMinY(bar)-6 : NSMaxY(screen)-4;
+  while (cell > 4 && (columns*cell+16 > NSWidth(screen) || rows*cell+52 > bottom-NSMinY(screen))) cell -= 2;
   CGFloat w = MAX(138,columns*cell+8), h = rows*cell+48;
-  if (NSWidth(screen) < w+8 || NSHeight(screen) < h+8) return;
+  if (NSWidth(screen) < w+8 || bottom-NSMinY(screen) < h+4) return;
   CGFloat lx = p.x+24+w <= NSMaxX(screen) ? p.x+24 : p.x-24-w;
-  CGFloat ly = p.y+24+h <= NSMaxY(screen) ? p.y+24 : p.y-24-h;
+  CGFloat ly = p.y+24+h <= bottom ? p.y+24 : p.y-24-h;
   lx = Fit(lx,w,NSMinX(screen)+4,NSMaxX(screen)-4);
-  ly = Fit(ly,h,NSMinY(screen)+4,NSMaxY(screen)-4);
-  if (NSIntersectsRect(NSMakeRect(lx,ly,w,h),NSInsetRect(NSUnionRect(bar,sample),-40,-4)))
-    ly = MAX(NSMinY(screen)+4,NSMinY(bar)-h-above-8);
+  ly = Fit(ly,h,NSMinY(screen)+4,bottom);
+  if (!NSIsEmptyRect(badge) && NSIntersectsRect(NSMakeRect(lx,ly,w,h),NSInsetRect(badge,-6,-6))) {
+    if (NSMaxY(badge)+6+h <= bottom) ly = NSMaxY(badge)+6;
+    else if (NSMinY(badge)-h-6 >= NSMinY(screen)+4) ly = NSMinY(badge)-h-6;
+    else lx = NSMidX(badge) < NSMidX(screen) ? NSMaxX(screen)-4-w : NSMinX(screen)+4;
+  }
   Plate(NSMakeRect(lx,ly,w,h));
   NSPoint q = [f pixelsFor:NSMakeRect(p.x,p.y,1,1)].origin;
   NSRect lens = NSMakeRect(lx+(w-columns*cell)/2,ly+4,columns*cell,rows*cell);
@@ -1096,6 +1156,22 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
       return;
     }
   }
+  if (left && _barClick) {
+    frame.barPointer = [NSValue valueWithPoint:p];
+    if ([action isEqual:@"up"]) {
+      _barClick = NO;
+      NSString *key = frame.pressedTool;
+      frame.pressedTool = nil;
+      frame.barPointer = nil;
+      if (key) for (NSDictionary *item in Buttons(frame,_desktop)) {
+        if ([key isEqual:item[@"key"]] && [item[@"enabled"] boolValue] && NSPointInRect(p,Box(item[@"bounds"]))) {
+          [self sendKey:key shift:NO];
+          break;
+        }
+      }
+    }
+    return;
+  }
   if (e.type == NSEventTypeMouseMoved && NSPointInRect(p,BarBounds(Buttons(_frameSource,_desktop)))) {
     _frameSource.barPointer = [NSValue valueWithPoint:p];
     return;
@@ -1106,15 +1182,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     NSArray *buttons = Buttons(_frameSource,_desktop);
     if (NSPointInRect(p,BarBounds(buttons))) {
       _barClick = YES;
+      frame.barPointer = [NSValue valueWithPoint:p];
       for (NSDictionary *b in buttons) {
-        if (NSPointInRect(p,Box(b[@"bounds"])) && [b[@"enabled"] boolValue]) [self sendKey:b[@"key"] shift:NO];
+        if (NSPointInRect(p,Box(b[@"bounds"])) && [b[@"enabled"] boolValue]) frame.pressedTool = b[@"key"];
       }
       return;
     }
-  }
-  if (left && _barClick) {
-    if ([action isEqual:@"up"]) _barClick = NO;
-    return;
   }
   NSMutableDictionary *input = [@{@"session":_frameSource.token, @"action":action, @"x":@(p.x), @"y":@(p.y),
     @"shift":@((e.modifierFlags & NSEventModifierFlagShift) != 0),

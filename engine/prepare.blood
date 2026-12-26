@@ -77,11 +77,11 @@ priv fn prepare_failure(reply: str, id: str, stage: str) -> str {
     shatter.put(shatter.put(shatter.put(reply, "id", shatter.quote(id)), "stage", shatter.quote(stage)), "changed", "true")
 }
 
-pub fn prepare(request: str, disconnected: || -> bool) -> str needs { World } {
+pub fn prepare(request: str, client: i32, disconnected: || -> bool) -> str needs { World } {
     let issue = prepare_issue(request)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     if !shatter.field(request, "paths").is_null() {
-        return try { prepare_batch(request, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        return try { prepare_batch(request, client, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
     }
     let out = shatter.text(request, "out")
     if out.is_empty() { return shatter.refuse("usage", "Give prepare a new PNG path with --out FILE.png.") }
@@ -120,18 +120,23 @@ pub fn prepare(request: str, disconnected: || -> bool) -> str needs { World } {
     shatter.put(facts, "text", shatter.quote(shatter.text(visible, "text")))
 }
 
-priv fn batch_picture(options: str, path: str, out: str, mut totals: shatter.EditPlacement) -> str needs { World } fails { std.sys.IoError } {
-    let issue = check_tool_path(path, true)?
-    if !issue.is_empty() { return issue }
+priv fn batch_picture(options: str, path: str, before: std.sys.Stat, out: str, client: i32, mut totals: shatter.EditPlacement) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(options, "dry")
-    let copy = "${home()}/run/inbox/transfer-prepare-${std.sys.Clock.now()}"
-    if std.sys.Fs.lstat(path)?.len > 536870912 { return shatter.refuse("refused", "Choose a picture up to 512 MiB.") }
+    let snapshot = "${home()}/run/inbox/transfer-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    let copy = "$snapshot/picture"
+    if before.len > 536870912 { return shatter.refuse("refused", "Choose a picture up to 512 MiB.") }
+    if !dry { std.sys.Fs.create_dir_mode(snapshot, 448)? }
+    defer { if !dry { std.sys.Fs.remove_tree(snapshot) ?? () } }
     if !dry {
         let _ = std.sys.Fs.copy_file_with(path, copy, std.sys.CopyOptions { overwrite: .FailIfExists })?
     }
-    defer { if !dry { std.sys.Fs.remove(copy) ?? () } }
+    if !picture_unchanged(path, before) { return shatter.refuse("conflict", "The picture changed during the batch. Try again.") }
     let source = if dry { path.clone() } else { copy }
-    let reading = shatter.native.call("text.read", text_preferences(shatter.put_text(r#"{"accurate":true}"#, "path", source)))
+    let query = text_preferences(shatter.put_text(r#"{"accurate":true}"#, "path", source))
+    let redact = !shatter.text(options, "redact").is_empty() || !shatter.text(options, "redact_text").is_empty()
+    if redact && option_count(query, "scale", 100) < 100 { query = shatter.put(query, "scale", "100") }
+    if client >= 0 { query = shatter.put(query, "client", "$client") }
+    let reading = shatter.native.call(if client >= 0 { "text.read-bounded" } else { "text.read" }, query)
     if !shatter.reply_text(reading, "error").is_empty() { return reading }
     let doc = try {
         let (edit, report) = prepare_marks(options, reading)?
@@ -149,21 +154,25 @@ priv fn batch_picture(options: str, path: str, out: str, mut totals: shatter.Edi
         edit
     } catch { shatter.EditError { code, message, .. } => return shatter.refuse(code, message) }
     if !dry {
-        let rendered = edit_render(source, doc, out, "png", 1.0, true)
+        let rendered = edit_render(source, doc, out, "png", 1.0, true, "{}", client, true)
         if !shatter.reply_text(rendered, "error").is_empty() { return rendered }
     }
     "{\"marks\":${doc.marks.len()}}"
 }
 
-priv fn prepare_batch(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn prepare_batch(request: str, client: i32, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let paths = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []
     if paths.is_empty() || paths.len() > 32 { return shatter.refuse("usage", "Give one folder or 1 to 32 picture paths.") }
     let folder = shatter.text(request, "folder")
     let problem = check_tool_path(folder, false)?
     if !problem.is_empty() { return problem }
-    if std.sys.Fs.exists(folder)? { return shatter.refuse("conflict", "Choose a new folder.") }
-    let target = std.sys.Fs.resolve(folder)?
-    let parent = std.path.parent(target) ?? "/"
+    if !((try std.sys.Fs.lstat(folder)) is .Err(std.sys.IoError { kind: .NotFound, .. })) {
+        return shatter.refuse("conflict", "Choose a new folder.")
+    }
+    let parent = std.sys.Fs.resolve(std.path.parent(folder) ?? "/")?
+    let leaf = std.path.file_name(folder) ?? ""
+    if leaf.is_empty() || leaf == "." || leaf == ".." { return shatter.refuse("usage", "Choose a new output folder.") }
+    let target = std.path.join(parent, leaf)
     let library = std.sys.Fs.resolve(home())?
     if parent == library || parent.starts_with("$library/") { return shatter.refuse("refused", "Choose an output folder outside the library.") }
     if !(std.sys.Fs.lstat(parent)?.kind is .Dir) { return shatter.refuse("usage", "Choose an existing parent folder.") }
@@ -179,20 +188,33 @@ priv fn prepare_batch(request: str, disconnected: || -> bool) -> str needs { Wor
         }
     }
     let dry = shatter.flag(request, "dry")
-    let stage = std.path.join(parent, ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
-    if !dry { std.sys.Fs.create_dir_mode(stage, 448)? }
+    let stage = if dry { "" } else { stage_folder(target)? }
     defer { if !dry { std.sys.Fs.remove_tree(stage) ?? () } }
     let totals = shatter.EditPlacement {}
     let marks: Vec<u64> = []
+    let sources: Vec<std.sys.Stat> = []
     for i in 0..paths.len() {
         if disconnected() { return shatter.refuse("refused", "The batch was canceled.") }
-        let result = try { batch_picture(request, paths[i], "$stage/${i+1}.png", mut totals)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        let result = try {
+            let issue = check_tool_path(paths[i], true)?
+            if !issue.is_empty() { return shatter.put(issue, "index", "${i+1}") }
+            let before = std.sys.Fs.lstat(paths[i])?
+            sources.push(before)
+            batch_picture(request, paths[i], before, "$stage/${i+1}.png", client, mut totals)?
+        } catch {
+            std.sys.IoError { kind, .. } => file_error(kind)
+        }
         if !shatter.text(result, "error").is_empty() { return shatter.put(result, "index", "${i+1}") }
         marks.push(option_count(result, "marks", 0))
     }
+    for i in 0..paths.len() {
+        if !picture_unchanged(paths[i], sources[i]) {
+            return shatter.put(shatter.refuse("conflict", "The picture changed during the batch. Try again."), "index", "${i+1}")
+        }
+    }
     if !dry {
         if disconnected() { return shatter.refuse("refused", "The batch was canceled.") }
-        let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")
+        let moved = move_copy(stage, target)
         if !shatter.text(moved, "error").is_empty() { return moved }
     }
     shatter.placement_reply("{\"changed\":${!dry},\"dry\":$dry,\"folder\":${shatter.quote(folder)},\"count\":${paths.len()},\"marks\":${std.json.encode(marks)}}", totals)

@@ -1,4 +1,5 @@
 #import "image.h"
+#import "store.h"
 #import <Vision/Vision.h>
 #import <mach/mach.h>
 #import <libproc.h>
@@ -98,10 +99,27 @@ static BOOL PerformVision(VNImageRequestHandler *handler, VNRequest *request, ui
   return current && success;
 }
 
+static BOOL PreferCPU(VNRequest *request) {
+  Class cpu = NSClassFromString(@"MLCPUComputeDevice");
+  NSDictionary *devices = [request supportedComputeStageDevicesAndReturnError:nil];
+  BOOL assigned = NO;
+  for (NSString *stage in devices) {
+    for (id device in devices[stage]) {
+      if (cpu && [device isKindOfClass:cpu]) {
+        [request setComputeDevice:device forComputeStage:stage];
+        assigned = YES;
+        break;
+      }
+    }
+  }
+  return assigned;
+}
+
 static NSDictionary *ReadCodes(NSDictionary *input, CIImage *picture, uint64_t generation, ShatterError error);
 
-static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generation, ShatterError error) {
-  VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
+static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generation,
+                              VNRecognizeTextRequest *request, NSProgress *work, ShatterError error) {
+  if (!request) request = [VNRecognizeTextRequest new];
   request.recognitionLevel = fast ? VNRequestTextRecognitionLevelFast : VNRequestTextRecognitionLevelAccurate;
   request.usesLanguageCorrection = NO;
   request.preferBackgroundProcessing = [input[@"background"] boolValue];
@@ -130,8 +148,12 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   }
   CIImage *picture = scale == 1 ? original : [original imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
 
+  if (work.cancelled) return ShatterFail(error, @"refused", @"The reading was canceled.");
   VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCIImage:picture options:@{}];
-  if (!PerformVision(handler, request, generation, error)) return nil;
+  if (!PerformVision(handler, request, generation, error)) {
+    if (fast || generation || work.cancelled || ![(*error).domain isEqual:@"TextRecognition.CRImageReaderError"] ||
+        !PreferCPU(request) || !PerformVision(handler, request, generation, error)) return nil;
+  }
   NSMutableArray *lines = [NSMutableArray array], *strings = [NSMutableArray array];
   for (VNRecognizedTextObservation *result in request.results) {
     VNRecognizedText *best = [result topCandidates:1].firstObject;
@@ -187,11 +209,11 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   return page;
 }
 
-static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterError error) {
+static NSDictionary *Recognize(NSDictionary *input, BOOL background, BOOL bounded, ShatterError error) {
   if ([input[@"list"] boolValue]) {
-    NSDictionary *accurate = ReadText(input, NO, 0, error);
+    NSDictionary *accurate = ReadText(input, NO, 0, nil, nil, error);
     if (!accurate) return nil;
-    NSDictionary *fast = ReadText(input, YES, 0, error);
+    NSDictionary *fast = ReadText(input, YES, 0, nil, nil, error);
     if (!fast) return nil;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     NSLocale *locale = NSLocale.currentLocale;
@@ -200,7 +222,7 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
   }
   BOOL fast = ![input[@"accurate"] boolValue];
   if (fast && [input[@"languages"] isKindOfClass:NSArray.class]) {
-    NSDictionary *available = ReadText(@{@"list": @YES}, YES, 0, error);
+    NSDictionary *available = ReadText(@{@"list": @YES}, YES, 0, nil, nil, error);
     if (!available) return nil;
     for (NSString *language in input[@"languages"]) {
       if (![available[@"languages"] containsObject:language]) fast = NO;
@@ -223,12 +245,14 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
     return ShatterFail(error, @"busy", @"Vision is reading other pictures. Try again shortly.");
   }
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  VNRecognizeTextRequest *request = bounded ? [VNRecognizeTextRequest new] : nil;
+  NSProgress *work = bounded ? [NSProgress discreteProgressWithTotalUnitCount:1] : nil;
   __block NSDictionary *answer = nil;
   __block NSError *failure = nil;
   dispatch_async(background ? indexQueue : dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
       @try {
-        answer = ReadText(input, fast, generation, &failure);
+        answer = ReadText(input, fast, generation, request, work, &failure);
       } @catch (NSException *exception) {
         failure = ShatterRefusal(@"failed", @"Vision could not read the picture.");
       }
@@ -236,7 +260,20 @@ static NSDictionary *Recognize(NSDictionary *input, BOOL background, ShatterErro
       dispatch_semaphore_signal(done);
     }
   });
-  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC))) {
+  if (bounded) {
+    uint64_t duration = input[@"wait_ms"] ? MIN([input[@"wait_ms"] unsignedLongLongValue], 40000) : 40000;
+    uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + duration * NSEC_PER_MSEC;
+    for (;;) {
+      uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      BOOL gone = ShatterFilmClientGone(input);
+      if (gone || now >= deadline) {
+        [work cancel];
+        [request cancel];
+        return ShatterFail(error, gone ? @"refused" : @"timeout", gone ? @"The reading was canceled." : @"The reading timed out.");
+      }
+      if (!dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, MIN(deadline - now, 20 * NSEC_PER_MSEC)))) break;
+    }
+  } else if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC))) {
     if (background) {
       [indexLock lock];
       VNRequest *cancel = generation == indexGeneration ? indexRequest : nil;
@@ -346,10 +383,13 @@ void ShatterOpenText(void) {
     return MakeCode(input, error);
   });
   ShatterRegister(@"text.read", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Recognize(input, NO, error);
+    return Recognize(input, NO, NO, error);
+  });
+  ShatterRegister(@"text.read-bounded", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return Recognize(input, NO, YES, error);
   });
   ShatterRegister(@"text.index", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return Recognize(input, YES, error);
+    return Recognize(input, YES, NO, error);
   });
   ShatterRegister(@"text.capacity", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     host_cpu_load_info_data_t load;

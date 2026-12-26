@@ -15,8 +15,8 @@ priv fn edit_snapshot(path: str, stack: str, history: bool) -> (str, str) needs 
     (saved, if history { optional_document(stack)? } else { "" })
 }
 
-priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}", client: i32 = -1) -> str needs { World } {
-    let fields = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"client\":$client"
+priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}", client: i32 = -1, strip_metadata: bool = false) -> str needs { World } {
+    let fields = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"client\":$client,\"strip_metadata\":$strip_metadata"
     shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${shatter.draw_document(doc)},$fields}", options))
 }
 

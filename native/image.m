@@ -853,6 +853,8 @@ static NSData *AtSize(CGImageRef image, size_t side, NSDictionary *options, doub
   return data;
 }
 
+static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError error);
+
 static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictionary *options, ShatterError error) {
   if (!image) return ShatterFail(error, @"failed", @"Could not read the picture pixels.");
   size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
@@ -933,6 +935,10 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
     }
   }
   NSString *out = options[@"path"];
+  if ([input[@"strip_metadata"] boolValue] && [format isEqual:@"png"]) {
+    bytes = StripPNG(bytes, 1, error);
+    if (!bytes) return nil;
+  }
   NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
   if (!ShatterWriteImageForRequest(bytes, out, mode, input, error)) return nil;
   double scale = side / (double)longest;

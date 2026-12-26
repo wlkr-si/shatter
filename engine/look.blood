@@ -67,12 +67,14 @@ priv fn look_preview(path: str, size: u64, reply: str) -> str needs { World } {
     shatter.put(reply, "preview", shatter.quote(out))
 }
 
-priv fn look_read(path: str, request: str, codes: bool = false) -> str needs { World } {
+priv fn look_read(path: str, request: str, codes: bool = false, client: i32 = -1, wait_ms: u64 = 0) -> str needs { World } {
     let query = "{\"path\":${shatter.quote(path)},\"accurate\":true}"
     let languages = shatter.field(request, "languages")
     if !languages.is_null() { query = shatter.put(query, "languages", languages.encode()) }
     if codes { query = shatter.put(query, "with_codes", "true") }
-    let raw = shatter.native.call("text.read", query)
+    if client >= 0 { query = shatter.put(query, "client", "$client") }
+    if wait_ms > 0 { query = shatter.put(query, "wait_ms", "$wait_ms") }
+    let raw = shatter.native.call(if client >= 0 || wait_ms > 0 { "text.read-bounded" } else { "text.read" }, query)
     if !shatter.reply_text(raw, "error").is_empty() { return raw }
     let reading = shatter.reading_order(raw)
     if codes { return shatter.put(reading, "codes", shatter.field(raw, "codes").encode()) }
@@ -289,7 +291,7 @@ priv fn compare_pictures(request: str) -> str needs { World } {
     look_preview(path, preview_size(request), reply.finish().encode())
 }
 
-priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, client: i32, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let target = shatter.text(request, mode)
     let words = mode == "until" || mode == "gone"
     let text_only = shatter.flag(request, "text_only")
@@ -337,7 +339,9 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
         frames += 1
         if words && next != digest {
             while timer.elapsed_ns() < limit && !disconnected() {
-                reading = look_read(path, request)
+                let left = limit - std.num.min(limit, timer.elapsed_ns())
+                if left == 0 { break }
+                reading = look_read(path, request, false, client, (left + 999_999) / 1_000_000)
                 if shatter.reply_text(reading, "code") != "busy" { break }
                 std.time.sleep(std.time.millis(60))
             }
@@ -367,7 +371,7 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
                     }
                 }
             }
-            if mode == "still" { matched = frames > 1 && timer.elapsed_ns() - quiet >= still }
+            if mode == "still" { matched = (named.is_null() || frames > 1) && timer.elapsed_ns() - quiet >= still }
         }
         if matched || timer.elapsed_ns() >= limit { break }
         digest = next.clone()
@@ -400,15 +404,16 @@ priv fn wait_frames(request: str, input: str, mode: str, size: u64, limit: u64, 
     look_preview(path, size, answer)
 }
 
-priv fn wait_picture_client(request: str, disconnected: || -> bool) -> str needs { World } {
+priv fn wait_picture_client(request: str, client: i32, disconnected: || -> bool) -> str needs { World } {
     let mode = shatter.wait_kind(request)
     if mode.is_empty() { return shatter.refuse("usage", "Choose one of --until WORDS, --gone WORDS, --change or --still SECONDS.") }
     let issue = look_options_issue(request)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let skip = skip_issue(request)
     if !skip.is_empty() { return shatter.refuse("usage", skip) }
-    if (!shatter.field(request, "skip").is_null() || !shatter.field(request, "areas").is_null()) && (mode == "until" || mode == "gone") {
-        return shatter.refuse("usage", "Use --area and --skip with --change or --still.")
+    if mode == "until" || mode == "gone" {
+        if !shatter.field(request, "areas").is_null() { return shatter.refuse("usage", "Use --area with --change or --still.") }
+        if !shatter.field(request, "skip").is_null() { return shatter.refuse("usage", "Use --skip with --change or --still.") }
     }
     let size = preview_size(request)
     if size == 0 || size > 2048 { return shatter.refuse("usage", "Give a maximum side from 1 to 2048 pixels.") }
@@ -417,7 +422,7 @@ priv fn wait_picture_client(request: str, disconnected: || -> bool) -> str needs
     let input = look_source(request)
     if !shatter.text(input, "error").is_empty() { return input }
     if shatter.flag(request, "dry") { return r#"{"dry":true,"changed":false}"# }
-    try { wait_frames(request, input, mode, size, limit, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    try { wait_frames(request, input, mode, size, limit, client, disconnected)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn crop_frame(path: str, crop: str) -> str needs { World } {

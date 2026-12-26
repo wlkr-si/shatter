@@ -27,6 +27,10 @@ pub struct PickStroke {
 
 @derive(std.Json)
 pub struct Selection {
+    pub mode: str = "capture"
+    pub format: str = "hex"
+    pub colors: Vec<str> = []
+    pub ruler: PickStroke = PickStroke {}
     pub tool: str = "select"
     pub strokes: Vec<PickStroke> = []
     pub draft: PickStroke = PickStroke {}
@@ -120,6 +124,23 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
     let prev_y = s.y
     s.x = std.num.clamp(x, b.x, b.x + b.w)
     s.y = std.num.clamp(y, b.y, b.y + b.h)
+    if s.mode == "picker" {
+        s.x = std.num.min(s.x, b.x + b.w - 1)
+        s.y = std.num.min(s.y, b.y + b.h - 1)
+        return
+    }
+    if s.mode == "ruler" {
+        if action == "down" {
+            s.ruler = PickStroke { kind: "ruler", x: s.x, y: s.y, x2: s.x, y2: s.y }
+            s.dragging = true
+        }
+        if s.dragging {
+            s.ruler.x2 = s.x
+            s.ruler.y2 = s.y
+            if action == "up" { s.dragging = false }
+        }
+        return
+    }
     if s.tool != "select" {
         let r = s.rect
         if action == "down" && r.contains(s.x, s.y) {
@@ -192,6 +213,12 @@ pub fn Selection.press(mut s: Selection, key: str, shift: bool) -> bool {
 
 pub fn pick_key(key: str) -> str {
     match key {
+        "m" => "ruler",
+        "i" => "picker",
+        "1" => "hex",
+        "2" => "rgb",
+        "3" => "hsl",
+        "4" => "oklch",
         "v" => "select",
         "r" => "arrow",
         "b" | "box" => "rect",
@@ -277,4 +304,45 @@ pub fn Selection.marks(s: Selection, r: PickBox, scale: i64) -> str {
     for m in s.strokes { marks.push(stroke_json(m, r, scale)) }
     if s.draft.visible() { marks.push(stroke_json(s.draft, r, scale)) }
     "[${std.text.join(marks, ",")}]"
+}
+
+priv fn pick_linear(channel: f64) -> f64 {
+    let v = channel / 255.0
+    if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+priv fn pick_oklch(rgb: Vec<f64>) -> str {
+    let r = pick_linear(rgb[0])
+    let g = pick_linear(rgb[1])
+    let b = pick_linear(rgb[2])
+    let l = std.f64.cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
+    let m = std.f64.cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
+    let s = std.f64.cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
+    let light = 0.2104542553*l + 0.793617785*m - 0.0040720468*s
+    let a = 1.9779984951*l - 2.428592205*m + 0.4505937099*s
+    let blue = 0.0259040371*l + 0.7827717662*m - 0.808675766*s
+    let chroma = (a*a + blue*blue).sqrt()
+    let hue = if chroma < 0.000001 { 0.0 } else { std.f64.atan2(blue,a) * 57.29577951308232 }
+    if hue < 0.0 { hue += 360.0 }
+    "oklch(${std.text.fmt_f64_fixed(light * 100.0, 2)}% ${std.text.fmt_f64_fixed(chroma, 4)} ${std.text.fmt_f64_fixed(hue, 2)})"
+}
+
+pub fn pick_color(sample: str, format: str) -> str {
+    let rgb = std.json.decode<Vec<f64>>(std.json.encode(field(sample, "rgb"))) ?? []
+    let hsl = std.json.decode<Vec<f64>>(std.json.encode(field(sample, "hsl"))) ?? []
+    if rgb.len() != 3 || hsl.len() != 3 { return refuse("failed", "Could not sample the frozen picture.") }
+    let hex = text(sample, "hex")
+    let red = "rgb(${rgb[0].to_i64()}, ${rgb[1].to_i64()}, ${rgb[2].to_i64()})"
+    let hue = "hsl(${std.text.fmt_f64_fixed(hsl[0], 2)}, ${std.text.fmt_f64_fixed(hsl[1], 2)}%, ${std.text.fmt_f64_fixed(hsl[2], 2)}%)"
+    let perceptual = pick_oklch(rgb)
+    let value = match format { "rgb" => red.clone(), "hsl" => hue.clone(), "oklch" => perceptual.clone(), _ => hex.clone() }
+    "{\"format\":${quote(format)},\"value\":${quote(value)},\"hex\":${quote(hex)},\"rgb\":${quote(red)},\"hsl\":${quote(hue)},\"oklch\":${quote(perceptual)}}"
+}
+
+pub fn Selection.remember_color(mut s: Selection, hex: str) {
+    let colors: Vec<str> = [hex.clone()]
+    for other in s.colors {
+        if other != hex && colors.len() < 8 { colors.push(other.clone()) }
+    }
+    s.colors = colors
 }

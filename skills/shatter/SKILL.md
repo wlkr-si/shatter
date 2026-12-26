@@ -42,6 +42,8 @@ Export writes fresh pixels. Check the result visually before sharing because OCR
 
 Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and `overlay drag 40 60 220 150`. Use `overlay undo` or `overlay shot FILE` before `overlay key return` keeps the original and editable marks. Use `overlay press copy --pasteboard NAME` for a private copy instead.
 
+Use `overlay mode ruler` then drag for size, distance and angle in points and pixels. Use `overlay mode picker`, `overlay format oklch` and `overlay pick 40 40 --pasteboard NAME` to copy a frozen pixel. Move without copying with `overlay move X Y`. Read `overlay state` or `overlay shot FILE` and switch back with `overlay mode capture`.
+
 ## Other common tasks
 
 - `record start --area X Y W H --duration 5 --no-controls --gif --width 320 --out clip.gif` records a short silent GIF. Use `--sample` instead of the area to try it without taking a screen recording.

@@ -17,7 +17,13 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let i = start
     while i < args.len() {
         match args[i] {
-            "--pasteboard" if action == "press" || action == "key" => {
+            "--scale" if action == "open" => {
+                i += 1
+                let scale = std.num.parse_u64(args.get(i) ?? "") ?? 0
+                if scale < 1 || scale > 8 { return usage("Choose an image scale from 1 to 8.") }
+                flags.push(",\"scale\":$scale")
+            }
+            "--pasteboard" if action == "press" || action == "key" || action == "pick" => {
                 i += 1
                 let board = args.get(i) ?? ""
                 if board.trim().is_empty() { return usage("Give the pasteboard name.") }
@@ -53,7 +59,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
     match action {
         "open" if values.len() <= 1 => {
             if values.is_empty() {
-                if windows != "[]" { return usage("Give a file with --windows.") }
+                if windows != "[]" || args.contains("--scale") { return usage("Give a file with --windows or --scale.") }
                 return ask("{\"ask\":\"overlay.open\",$flags}")
             }
             let file = absolute(values[0])
@@ -62,8 +68,8 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         "shot" if values.len() == 1 => ask("{\"ask\":\"overlay.shot\",\"out\":${shatter.quote(absolute(values[0]))},$flags}"),
         "state" | "close" if values.is_empty() => ask("{\"ask\":\"overlay.$action\",$flags}"),
-        "move" | "up" | "down" if values.len() == 2 => point_pick(action, values, 0, flags),
-        "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"tool\",\"tool\":${shatter.quote(values[0])},$flags}"),
+        "move" | "up" | "down" | "pick" if values.len() == 2 => point_pick(action, values, 0, flags),
+        "mode" | "format" | "tool" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"$action\",\"$action\":${shatter.quote(values[0])},$flags}"),
         "type" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"type\",\"text\":${shatter.quote(values[0])},$flags}"),
         "undo" if values.is_empty() => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":\"undo\",$flags}"),
         "key" | "press" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":${shatter.quote(values[0])},$flags}"),

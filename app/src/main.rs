@@ -17,7 +17,11 @@ use rune::{App, AppHandle, AppSpec, Cx, El, ImageCache, Key, KeyEvent, TextEdit,
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+    mpsc,
+};
 use ui::{Look, button};
 
 const PAGES: [&str; 5] = ["Library", "Editor", "Settings", "Workflows", "Uploaders"];
@@ -30,7 +34,7 @@ struct Window {
     error: bool,
     library: library::Library,
     editor: editor::Editor,
-    editor_generation: u64,
+    editor_generation: Arc<AtomicU64>,
     movie: Option<video::Movie>,
     waker: Option<rune::Waker>,
     settings: settings::Settings,
@@ -65,7 +69,7 @@ impl Window {
         };
         Self {
             editor: editor::Editor::default(),
-            editor_generation: 0,
+            editor_generation: Arc::default(),
             movie: None,
             waker: None,
             page: "Library",
@@ -108,10 +112,10 @@ impl Window {
                 handle.update(move |s, tx| {
                     let page = s.page;
                     let version = s.library.version();
-                    let generation = s.editor_generation;
+                    let generation = s.editor_generation();
                     let loading = s.movie.is_none() && s.editor.loading();
                     done(s, result);
-                    if page != s.page || generation != s.editor_generation || version != s.library.version() || loading {
+                    if page != s.page || generation != s.editor_generation() || version != s.library.version() || loading {
                         tx.animated();
                         tx.unclipped_flights();
                         if page != s.page && s.page == "Library" {
@@ -125,10 +129,12 @@ impl Window {
         }
     }
 
+    fn editor_generation(&self) -> u64 {
+        self.editor_generation.load(Ordering::Relaxed)
+    }
+
     fn go(&mut self, page: &'static str) {
-        if self.flush_editor(move |s| s.show_page(page)) {
-            return;
-        }
+        self.flush_on_leave();
         self.show_page(page)
     }
 
@@ -140,7 +146,7 @@ impl Window {
         self.library.leave_grid();
         self.movie = None;
         self.editor = editor::Editor::default();
-        self.editor_generation += 1;
+        self.editor_generation.fetch_add(1, Ordering::Relaxed);
         self.page = page;
         self.notice.clear();
         self.error = false;
@@ -168,7 +174,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             s.capture_menu = false;
             tx.focus("capture", true);
         }
-        Key::Escape if !s.notice.is_empty() => s.notice.clear(),
+        Key::Escape if !s.notice.is_empty() && !(s.page == "Editor" && s.editor.loading()) => s.notice.clear(),
         _ if tx.text_focused() && e.key != Key::Escape => return false,
         _ if s.page == "Library" => return library::key(s, e, tx),
         _ if s.movie.is_some() => return video::key(s, e, tx),
@@ -280,7 +286,12 @@ fn main() {
         ],
         families: ("Geist", "Geist Mono"),
         on_key: Some(keys),
-        poll: Some(|s, now, tx| s.library.poll() || editor::coast(s, now, tx) || video::poll(s, now, tx)),
+        poll: Some(|s, now, tx| {
+            let preview = s.library.poll();
+            let coast = editor::coast(s, now, tx);
+            let movie = video::poll(s, now, tx);
+            preview || coast || movie
+        }),
         setup: Some(|s, waker| {
             s.waker = Some(waker.clone());
             s.cache = Some(ImageCache::new(waker).with_default_limits(

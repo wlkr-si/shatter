@@ -274,6 +274,7 @@ pub struct Watch {
     id: String,
     revision: Option<u64>,
     source: Option<String>,
+    generation: u64,
 }
 pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
     let (send, receive) = mpsc::channel::<Option<Watch>>();
@@ -294,7 +295,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let Some(Watch { id, revision, source }) = active.clone() else { continue };
+                    let Some(Watch { id, revision, source, generation }) = active.clone() else { continue };
                     let entry = folder.join(&id);
                     let missing = !entry.is_dir() || source.as_ref().is_some_and(|path| !std::path::Path::new(path).is_file());
                     if source.is_some() && entry.is_dir() {
@@ -306,7 +307,10 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                             checked = Some(stamp);
                             let revision = reply["revision"].clone();
                             handle.update(move |s, _| {
-                                if s.page == "Editor" && s.editor.id == id && s.movie.as_ref().is_some_and(|v| missing || v.revision() != &revision) {
+                                if s.editor_generation() == generation
+                                    && s.editor.id == id
+                                    && s.movie.as_ref().is_some_and(|v| missing || v.revision() != &revision)
+                                {
                                     s.reload_movie();
                                 }
                             });
@@ -315,7 +319,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                     }
                     if missing {
                         handle.update(move |s, _| {
-                            if s.page == "Editor" && s.editor.id == id {
+                            if s.editor_generation() == generation && s.editor.id == id {
                                 s.check_open_capture(source.as_deref());
                             }
                         });
@@ -333,7 +337,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                         }
                         let warning = field(&reply, "earlier_copy").to_owned();
                         handle.update(move |s, _| {
-                            if s.page == "Editor" && s.editor.id == id && s.editor.revision == Some(revision) {
+                            if s.editor_generation() == generation && s.editor.id == id && s.editor.revision == Some(revision) {
                                 s.editor.earlier_copy = warning;
                             }
                         });
@@ -346,8 +350,11 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                     }
                     let tile = updated_tile(&reply);
                     handle.update(move |s, _| {
+                        if s.editor_generation() != generation {
+                            return;
+                        }
                         let editor = &mut s.editor;
-                        if s.page == "Editor" && editor.id == id && editor.revision == Some(revision) && s.pending == 0 && editor.drag.is_none() {
+                        if editor.id == id && editor.revision == Some(revision) && s.pending == 0 && editor.drag.is_none() {
                             let input = editor.input.take();
                             editor.load(&reply, picture);
                             if let (Some(cache), Some((meta, modified))) = (&s.cache, tile) {
@@ -390,38 +397,65 @@ impl Window {
         if let Some(watch) = &self.editor_watch {
             let _ = watch.send(Some(Watch {
                 id: self.editor.id.clone(),
+                generation: self.editor_generation(),
                 revision: self.editor.revision,
                 source: self.movie.as_ref().map(|movie| movie.path().to_owned()),
             }));
         }
     }
 
-    fn check_open_capture(&mut self, source: Option<&str>) {
+    fn check_open_capture(&mut self, source: Option<&str>) -> bool {
         let removed = !line::home().join("captures").join(&self.editor.id).is_dir();
-        if removed || source.is_some_and(|path| !std::path::Path::new(path).is_file()) {
+        let missing_video = source.is_some_and(|path| !std::path::Path::new(path).is_file());
+        if removed || missing_video {
             self.show_page("Library");
             self.fail(if removed { "This capture was removed." } else { "The video file is missing." }.into());
+        }
+        removed || missing_video
+    }
+
+    pub(super) fn retry_editor_after_restart(&mut self) {
+        if self.editor.image.is_none() && self.movie.is_none() {
+            self.editor_generation.fetch_add(1, Ordering::Relaxed);
+            self.open_editor();
         }
     }
 
     pub fn open_editor(&mut self) {
-        let generation = self.editor_generation;
+        let generation = self.editor_generation();
+        let active = self.editor_generation.clone();
         let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
         if let Some(meta) = self.library.picture() {
             self.editor.name = library::name(meta).into();
             self.editor.poster_size = [n(meta, "w").max(1.), n(meta, "h").max(1.)];
             self.editor.poster = self.cache.as_ref().and_then(|cache| self.library.poster(cache));
             self.editor.id = id.clone();
+            self.watch_editor();
         }
         self.library.end_preview();
         self.run(
             move || {
-                Ok((ask(json!({"ask":"history.show","id":id}))?, ask(json!({"ask":"effects.list"}))?, ask(json!({"ask":"effects.preset.list"}))?))
+                if active.load(Ordering::Relaxed) != generation {
+                    return Ok(None);
+                }
+                Ok(Some((|| -> Reply<_> {
+                    Ok((ask(json!({"ask":"history.show","id":id}))?, ask(json!({"ask":"effects.list"}))?, ask(json!({"ask":"effects.preset.list"}))?))
+                })()))
             },
-            move |s, (meta, catalog, presets)| {
-                if s.page != "Editor" || s.editor_generation != generation {
+            move |s, result| {
+                if s.editor_generation() != generation {
                     return;
                 }
+                let (meta, catalog, presets) = match result {
+                    Some(Ok(data)) => data,
+                    Some(Err(reason)) => {
+                        if s.editor.id.is_empty() || !s.check_open_capture(None) {
+                            s.fail(reason);
+                        }
+                        return;
+                    }
+                    None => return,
+                };
                 s.editor.id = field(&meta, "id").into();
                 if meta["kind"] == "video" {
                     return s.load_movie(meta);
@@ -441,7 +475,9 @@ impl Window {
             return;
         }
         let id = self.editor.id.clone();
-        let generation = self.editor_generation;
+        let generation = self.editor_generation();
+        let active = self.editor_generation.clone();
+        let opening = self.editor.revision.is_none();
         action["id"] = json!(id);
         if action["ask"] != "edit.show" {
             action["if_revision"] = json!(self.editor.revision);
@@ -459,6 +495,9 @@ impl Window {
         self.run(
             move || {
                 Ok((|| -> Reply<_> {
+                    if opening && active.load(Ordering::Relaxed) != generation {
+                        return Ok(None);
+                    }
                     let mut reply = if action["mark"]["path"].is_string() || rows(&action["edit"], "effects").iter().any(|x| x["path"].is_string()) {
                         if let Some(path) = action["mark"]["path"].as_str()
                             && !std::path::Path::new(path).is_absolute()
@@ -470,6 +509,9 @@ impl Window {
                     } else {
                         ask(action)?
                     };
+                    if opening && active.load(Ordering::Relaxed) != generation {
+                        return Ok(None);
+                    }
                     let mut picture = edit_picture(&reply)?;
                     let mut removed = removing && reply["changed"] != false;
                     let current = ask(json!({"ask":"edit.show","id":reply["id"],"if_revision":reply["revision"]}))?;
@@ -482,20 +524,29 @@ impl Window {
                         reply["earlier_copy"] = current["earlier_copy"].clone();
                     }
                     let tile = updated_tile(&reply);
-                    Ok((reply, picture, removed, same, tile))
+                    Ok(Some((reply, picture, removed, same, tile)))
                 })())
             },
             move |s, result| {
-                let e = &mut s.editor;
-                if s.page != "Editor" || s.editor_generation != generation || e.id != id {
+                if s.editor_generation() != generation || s.editor.id != id {
                     return;
                 }
-                let pending = e.pending_mark.take();
-                let retry = e.restyle.take();
+                let pending = s.editor.pending_mark.take();
+                let retry = s.editor.restyle.take();
                 let (reply, picture, removed, same, tile) = match result {
-                    Ok(data) => data,
-                    Err(reason) => return s.fail(reason),
+                    Ok(Some(data)) => data,
+                    Err(reason) => {
+                        if !s.check_open_capture(None) {
+                            s.fail(reason);
+                        }
+                        return;
+                    }
+                    _ => return,
                 };
+                if s.check_open_capture(None) {
+                    return;
+                }
+                let e = &mut s.editor;
                 e.load(&reply, picture);
                 e.removed = removed;
                 if let (Some(cache), Some((meta, modified))) = (&s.cache, tile) {
@@ -520,16 +571,34 @@ impl Window {
         )
     }
 
+    pub(super) fn flush_on_leave(&mut self) {
+        if self.page != "Editor" || self.editor.revision.is_none() {
+            return;
+        }
+        let id = self.editor.id.clone();
+        let destination = self.editor_generation() + 1;
+        self.run(
+            move || Ok(ask(json!({"ask":"edit.flush","id":id}))),
+            move |s, reply| {
+                if s.editor_generation() == destination
+                    && let Err(why) = reply
+                {
+                    s.fail(why);
+                }
+            },
+        );
+    }
+
     pub(crate) fn flush_editor(&mut self, then: impl FnOnce(&mut Window) + Send + 'static) -> bool {
         if self.page != "Editor" || self.editor.revision.is_none() {
             return false;
         }
         let id = self.editor.id.clone();
-        let generation = self.editor_generation;
+        let generation = self.editor_generation();
         self.run(
             move || Ok(ask(json!({"ask":"edit.flush","id":id}))),
             move |s, reply| {
-                if s.page == "Editor" && s.editor_generation == generation {
+                if s.page == "Editor" && s.editor_generation() == generation {
                     match reply {
                         Ok(reply) => {
                             s.editor.earlier_copy = field(&reply, "earlier_copy").into();
@@ -682,13 +751,22 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         _ if s.editor.loading() => return false,
-        Key::Command('z') => s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}})),
+        Key::Command('z') => {
+            if s.editor.drag.is_some() {
+                s.editor.cancel_drag();
+            } else {
+                s.edit(json!({"ask":if event.mods.shift{"edit.redo"}else{"edit.undo"}}));
+            }
+        }
         Key::Command('e') => s.export_field(tx),
         Key::Command('c') if !s.editor.picked.is_empty() => s.copy_words(),
         Key::Command('=' | '+') => s.editor.zoom_at_pointer(1.25, tx),
         Key::Command('-') => s.editor.zoom_at_pointer(0.8, tx),
         Key::Command('0') => s.editor.zoom(0.),
-        Key::Delete | Key::Backspace if s.editor.current().is_some() => s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected})),
+        Key::Delete | Key::Backspace if s.editor.current().is_some() => {
+            s.editor.cancel_drag();
+            s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected}));
+        }
         Key::Text(t) if t.chars().count() == 1 => {
             let Some((tool, _, _, _)) = TOOLS.iter().find(|item| t.starts_with(item.2)) else { return false };
             s.choose(tool, tx)

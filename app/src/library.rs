@@ -392,6 +392,8 @@ pub fn watch(handle: AppHandle<Window>) {
                         if shared {
                             s.shared()
                         }
+                    } else if s.page == "Editor" && restarted {
+                        s.retry_editor_after_restart();
                     } else if s.page == "Uploaders" && shared {
                         s.uploaders();
                     }

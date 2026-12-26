@@ -114,7 +114,7 @@ impl Window {
         let removed = action["action"] == "remove";
         action["ask"] = json!("video.edit");
         action["id"] = json!(id);
-        let generation = self.editor_generation;
+        let generation = self.editor_generation();
         self.run(
             move || {
                 Ok((|| -> Reply<_> {
@@ -130,7 +130,7 @@ impl Window {
                 })())
             },
             move |s, result| {
-                if s.page != "Editor" || s.editor_generation != generation {
+                if s.page != "Editor" || s.editor_generation() != generation {
                     return;
                 }
                 let (meta, state, info) = match result {

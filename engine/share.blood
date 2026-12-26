@@ -538,15 +538,18 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         shatter.SxcuError { field } => shatter.refuse("usage", "Check the $field."),
     } }
     if share_problem(reply) {
-        if !shatter.flag(reply, "unconfirmed") {
+        let sent = shatter.field(reply, "sent").as_u64() ?? 0
+        if !shatter.flag(reply, "unconfirmed") && sent == 0 {
             std.sys.Fs.remove(receipt_path) ?? ()
             return reply
         }
-        let unsure = std.json.encode(shatter.field(reply, "receipt"))
+        let detail = shatter.field(reply, "receipt")
+        let unsure = if detail.is_object() { detail.encode() } else { pending.clone() }
         let unsure = shatter.put(shatter.put(shatter.put(unsure, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
         let kept = keep_receipt(receipt_path, shatter.put(unsure, "transfer", shatter.quote(transfer)))
         let refusal = shatter.refuse(shatter.text(reply, "code"), "${shatter.text(reply, "error")} It may have finished. Check upload $generated in share history.")
-        return shatter.put(shatter.put(refusal, "id", shatter.quote(generated)), "warning", shatter.quote(shatter.text(kept, "warning")))
+        let result = shatter.put(shatter.put(refusal, "id", shatter.quote(generated)), "unconfirmed", "true")
+        return shatter.put_text(result, "warning", shatter.text(kept, "warning"))
     }
     let deletion = shatter.text(reply, "deletion")
     let receipt = shatter.put(reply, "deletion", shatter.quote(""))

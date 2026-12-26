@@ -22,4 +22,6 @@ Make the private uploaders directory read-only and share to a writable folder. P
 
 With `tools/mock-host`, a definite rejection removed the reservation. On the slow route, revoking directory writes after submission produced HTTP 200 and a receipt warning. The pending entry survived restart and the window excluded it from shared captures. A normal binary response returned HTTP 201 and a confirmed entry. A WebP folder share also matched its receipt.
 
+On a timed-out binary upload, the loopback server received the request body before it delayed its reply. Shatter keeps the reservation and returns its ID and `unconfirmed:true`. A definite HTTP rejection still drops the reservation.
+
 The placeholder records uncertainty. Check the destination before retrying. If a host took the bytes before the process exited, the local library cannot prove delivery. Receipt finalization, deletion-link storage and external delivery are separate operations. No public uploads were used.

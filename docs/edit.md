@@ -20,13 +20,17 @@ An overlay capture of an ellipse, freehand shape or joined areas sets `preserve_
 
 Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering, even if its image is missing. Saving a preset or edit still requires the image so it can be copied. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.
 
-With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. A file path processes that file directly.
+With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. An ordinary file path uses the file directly. Library paths follow the saved edit as described [below](#which-version-leaves-the-library).
 
-Use `effects add ID --preset NAME` to append a saved sequence in one undoable edit. Inline JSON works with `--effects`. When an effect reads an image through `path`, Shatter copies it into the capture for saved edits and into its effects folder for presets. Previews can use the original asset. Workflows can append effects with a step such as `{"ask":"effect.add","preset":"Finish"}` before saving or sharing.
+Use `effects add ID --preset NAME` to append a saved sequence in one undoable edit. When an effect reads an image through `path`, Shatter copies it into the capture for saved edits and into its effects folder for presets. Previews can use the original asset. Workflows can append effects with a step such as `{"ask":"effect.add","preset":"Finish"}` before saving or sharing.
 
-Sizes left out are chosen from the picture: `unit = max(2, round(min(w, h) / 200))`, line width `unit`, text size `7 * unit`. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels. A single remaining row or column joins the preceding block. Redact and pixelate replace the covered pixels at full strength regardless of mark opacity. Pixelation retains block averages. Use redact for secrets.
+The CLI accepts a JSON object for `edit ID apply` and `render ID --edit`, and a JSON array for `--effects`. Give the JSON inline, a file path, `@PATH` or `-` for standard input. File and standard input reads are limited to 8 MiB for documents and 256 KiB for effect arrays. Relative image paths in `marks` and `effects` start in the directory where you ran the command, even when the JSON came from another directory.
 
-Every mark has `id` and `kind`, and may have `color` (`#RRGGBB` or `#RRGGBBAA`, default `#FF3B30`), `opacity` 0 to 1, `rotate` degrees, `shadow` true or false (default true for arrow, line, shapes, text and step), `locked` and `hidden`.
+Marks, backdrops and effects use the same `hex_color` check in `core/edit.blood`. Use `#RRGGBB` or `#RRGGBBAA` in either case. The last pair sets opacity from `00` (transparent) to `FF` (opaque).
+
+The picture determines default sizes using `unit = max(2, round(min(w, h) / 200))`, line width `unit`, text size `7 * unit`. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels. A single remaining row or column joins the preceding block. Redact and pixelate replace the covered pixels at full strength regardless of mark opacity. Pixelation retains block averages. Use redact for secrets.
+
+Every mark has `id` and `kind`, and may have `color` (default `#FF3B30`), `opacity` 0 to 1, `rotate` degrees, `shadow` true or false (default true for arrow, line, shapes, text and step), `locked` and `hidden`.
 
 | Kind | Fields | Draws |
 | --- | --- | --- |

@@ -1,182 +1,836 @@
-# ShareX parity
+# ShareX parity on macOS
 
-This inventory follows the public ShareX documentation and changelog linked below. Run commands with `shatter` and use `shatter describe COMMAND --json` for the request name, arguments and options. Replace uppercase placeholders with your own values. Each row names the Mac command and any limits on what it covers.
+On 26 December 2026 this pass recorded **728 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
-Use examples and new output paths for file work. Ask before capturing the screen, replacing the clipboard, showing a live tool, printing or uploading. `--front` can show a window or cover a display. `--dry-run` previews changes. Only send finished exports when marks or redactions matter. Folder and URL uploads send the original bytes, including metadata.
+| Status | Rows | Evidence |
+| --- | ---: | --- |
+| Ran | 267 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Pending | 124 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 299 | A useful behavior or option is missing or incomplete. |
+| Windows | 19 | The exact Windows mechanism has no macOS counterpart. |
+| Access | 19 | A provider, potential charge, additional permission or control of another app is involved. |
 
-## Capture
+## Reproduce the file work
 
-| Ability | What it does | ShareX source | Shatter |
-| --- | --- | --- | --- |
-| Fullscreen | Capture the full desktop | [ShareX](https://getsharex.com/) | `capture screen --all` for the whole desktop |
-| Active window | Capture the active window | [ShareX](https://getsharex.com/) | `capture window` for the front window, or `capture window --app APP --title TEXT` |
-| Active monitor | Capture the monitor in use | [ShareX](https://getsharex.com/) | Use the display from `pointer` with `capture screen --display ID` |
-| Window menu | Pick a window to capture | [ShareX](https://getsharex.com/) | `windows` then `capture window --id ID` |
-| Monitor menu | Pick a display to capture | [ShareX](https://getsharex.com/) | `displays` then `capture screen --display ID` |
-| Region | Select and capture screen coordinates | [Region capture](https://getsharex.com/docs/region-capture) | `capture region X Y W H` or `overlay open --front` |
-| Last region | Repeat the previous selection | [Region capture](https://getsharex.com/docs/region-capture) | `capture last` or `overlay key l` during selection |
-| Custom region | Capture a saved or preset rectangle | [Region capture](https://getsharex.com/docs/region-capture) | `workflow set NAME FILE` with a region capture, then `workflow run NAME` |
-| Screen recording | Record screen, window or area to video | [ShareX](https://getsharex.com/) | `record start` with --display, --window or --area, then `record pause`, `record resume` and `record stop` |
-| GIF recording | Record screen to GIF | [ShareX](https://getsharex.com/) | `record start --gif --duration 5` or `video gif FILE --out clip.gif` |
-| Scrolling capture | Scroll and stitch a long page | [Scrolling screenshot](https://getsharex.com/docs/scrolling-screenshot) | `scroll start --area X Y W H`, `scroll status`, `scroll stop` or `stitch FILES` |
-| Auto capture | Repeated captures on a timer | [ShareX](https://getsharex.com/) | `capture screen --every 5 --limit 12 --skip-unchanged`, `capture status`, `capture stop` |
-| Drag-and-drop capture or upload | Drop files into ShareX to process or upload | [ShareX](https://getsharex.com/) | `import FILE --workflow NAME` processes a file. `system open FILE upload` runs the Finder upload action. `toast show FILE --front` gives a draggable output preview. |
+Use `tools/dev` before each command in this checkout or `shatter` for an installed command. Add `--json` for the recorded fields. Replace uppercase names with local paths, IDs or profile names. Choose fresh destinations. The source stills were [dashboard](../examples/dashboard.png), [receipt](../examples/receipt.png), [code](../examples/code.png) and [QR](../examples/qr.png). The mark fixture is [marks.json](../examples/marks.json). For the three-picture sheet, use `image thumb` on code, receipt and dashboard at maximum sizes 280, 220 and 260 respectively.
 
-## After-capture tasks
+Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools/mock-host) for upload fixtures. File and folder uploads send original bytes. Share a capture ID for the visible edit. See [output rules](edit.md#which-version-leaves-the-library). Live capture, real keyboard and mouse input, sound playback, printing and public uploads were excluded.
 
-| Ability | What it does | ShareX source | Shatter |
-| --- | --- | --- | --- |
-| Quick task menu | Choose the next action after capture | [ShareX](https://getsharex.com/) | `tray state`, `tray press NAME` or `workflow run NAME ID` |
-| After-capture window | Review or choose post-capture actions | [ShareX](https://getsharex.com/) | `toast show ID --front` then `toast press edit`, `toast press copy` or `toast press pin` |
-| Beautify image | Apply an image beautification treatment | [ShareX](https://getsharex.com/) | `beautify FILE --out framed.png` |
-| Add image effects | Apply an ordered effect preset | [Image effects](https://getsharex.com/docs/image-effects) | `effects add ID --preset NAME` or `effects apply FILE --preset NAME --out result.png` |
-| Open in image editor | Annotate and continue a capture workflow | [Image editor](https://getsharex.com/docs/image-editor) | `window show editor` or `edit ID add KIND` |
-| Open in photo editor | Open a photo editing tool | [ShareX](https://getsharex.com/) | `effects preview FILE --preset NAME --out preview.png` or `open FILE --front` in its default app |
-| Copy image to clipboard | Copy rendered pixels | [ShareX](https://getsharex.com/) | `clipboard write FILE` on a finished export |
-| Pin to screen | Keep an image above other windows | [Pin to screen](https://getsharex.com/docs/pin-to-screen) | `pin open ID` |
-| Print image | Send the image to a printer | [Image editor](https://getsharex.com/docs/image-editor) | `print FILE --yes` uses the default printer |
-| Save image to file | Save using configured path and naming | [ShareX](https://getsharex.com/) | `name preview PATTERN` then `save ID --pattern PATTERN` |
-| Save image as | Choose a destination path for the image | [ShareX](https://getsharex.com/) | `export ID --out FILE` |
-| Save thumbnail | Write a thumbnail image | [ShareX](https://getsharex.com/) | `image thumb FILE --max 400 --out thumb.png` |
-| Perform actions | Run a configured program with input/output paths | [Actions](https://getsharex.com/actions) | `workflow check NAME`, `workflow allow NAME --yes` after review, then `workflow run NAME ID` |
-| Copy file | Copy the capture file itself | [ShareX](https://getsharex.com/) | `clipboard write FILE` offers a freshly encoded PNG as a file and as pixels |
-| Copy file path | Copy the capture path | [ShareX](https://getsharex.com/) | `copy path FILE` |
-| Copy folder path | Copy the containing folder path | [ShareX](https://getsharex.com/) | `copy folder FILE` |
-| Show file in Explorer | Reveal a file in Windows Explorer | [ShareX](https://getsharex.com/) | Windows only. Explorer is the Windows shell. Use `reveal FILE --front` in Finder. |
-| Analyze image | Inspect image properties/content | [ShareX](https://getsharex.com/) | `image info FILE` and `metadata FILE` |
-| Scan QR code | Read a QR code in an image | [ShareX](https://getsharex.com/) | `codes read FILE` |
-| Recognize text | OCR text in an image | [OCR](https://getsharex.com/docs/ocr) | `text FILE --accurate` |
-| Before-upload window | Review or change upload destination and options | [ShareX](https://getsharex.com/) | Select a capture and set the default profile. Use `window show uploaders`, `window press share` to review the pair, and `window press send-share` to upload. |
-| Upload image | Upload the resulting image | [ShareX](https://getsharex.com/) | `share ID --uploader NAME` renders the capture before upload |
-| Delete locally | Remove the local capture file | [ShareX](https://getsharex.com/) | `history remove ID` moves the capture to trash. `restore ID` undoes it. |
+## Coverage boundaries
 
-## Upload and after-upload
+The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. Gallery captions identify screens but cannot establish every visible setting. Video-only interactions and the full historical option inventory remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
 
-| Ability | What it does | ShareX source | Shatter |
-| --- | --- | --- | --- |
-| Upload file | Upload a file to a configured destination | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME --file FILE` sends the original bytes. Use `share ID` for an edited capture. |
-| Upload folder | Upload files from a folder | [ShareX](https://getsharex.com/) | `share folder DIR --uploader NAME --dry-run` lists visible regular files. Use --yes to send them unchanged, without subfolders. |
-| Upload clipboard | Upload clipboard contents | [ShareX](https://getsharex.com/) | `clipboard read --out FILE` then `uploader test NAME --file FILE` for a picture |
-| Upload text | Send text to a text destination | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME --input-file FILE` with a TextUploader profile |
-| Upload from URL | Fetch a URL and upload its content | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `share fetch URL_FILE --uploader NAME --name sample.png --yes` for one direct HTTPS download up to 32 MiB, without redirects |
-| Shorten URL | Send a URL to a shortener | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME --input-file FILE` with a URLShortener profile |
-| Watch folder | Import new files as they arrive | [ShareX](https://getsharex.com/) | `watch add DIR WORKFLOW`, `watch list`, `watch remove DIR` |
-| After-upload window | Choose what to do with upload results | [ShareX](https://getsharex.com/) | `window show uploaders` lists recent uploads. Choose an action by receipt with `share link ID show`, `share link ID copy`, `share link ID open --front` or `share link ID qr --out code.png`. |
-| Share URL | Send a URL to a sharing service | [ShareX](https://getsharex.com/) | `uploader test NAME --input-file FILE` with a URLSharingService profile. For a capture, `system share ID` lists macOS sharing services and `system share ID --front` opens the sheet from the menu bar. |
-| Copy URL | Copy returned upload link | [ShareX](https://getsharex.com/) | `share link ID copy` or a `clipboard.write` workflow step using `%url` |
-| Open URL | Open returned link in a browser | [ShareX](https://getsharex.com/) | `share link ID open --front` for HTTP upload links |
-| Show QR code | Display a QR code for the returned URL | [ShareX](https://getsharex.com/) | `share link ID qr --out code.png` then `pin open code.png` |
+[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare,-convert-and-compare-pictures) · [Read, search and translate](#read,-search-and-translate) · [Pointer, color and pins](#pointer,-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload,-links-and-storage) · [Launch, automation and preferences](#launch,-automation-and-preferences)
 
-### Custom uploader fields and syntax
 
-| Ability | What it does | ShareX source | Shatter |
-| --- | --- | --- | --- |
-| Name and destination type | Name an uploader and choose image, text, file, shortener or URL-sharing type | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader import FILE --id NAME`, `uploader list`, `uploader show NAME` and `uploader set NAME` |
-| Version | Identify the `.sxcu` schema version | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader import FILE` reads the SXCU version. Inspect it with `uploader show NAME`. |
-| Request method and URL | Configure GET, POST, PUT, PATCH or DELETE and endpoint | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader import FILE` then `uploader test NAME --file FILE` for the configured request |
-| Parameters and headers | Add query values and HTTP headers | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader show NAME` displays the imported fields with protected references |
-| Body type and arguments | None, multipart, URL-encoded, JSON, XML or binary body | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader import FILE` then `uploader test NAME` with --file or --input-file as appropriate |
-| File form name | Select the multipart file field | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader show NAME` for FileFormName, `uploader test NAME --file FILE` for multipart |
-| Result URL, thumbnail, deletion and error | Parse success and failure values from the response | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME --file FILE` returns the parsed result. `share history` lists receipts. |
-| Response syntax | Resolve response, response URL, headers, JSON, XML and regex values | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME` supports response, header, JSON paths, XML and regex. JSONPath scripts, filters and slices are unsupported. |
-| Input and filename syntax | Pass source text, URL or file name into a request | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME --file FILE --input-file TEXT_FILE` provides the filename and text |
-| Random, select and inputbox | Choose values dynamically or ask for request input | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME --choice 0 --value-file FILE` supplies a selection and inputbox text. Random runs in the template. |
-| Outputbox and base64 | Show parsed output or encode text for a request | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader test NAME --input-file FILE` evaluates base64 and returns outputbox text in `output` |
-| Uploader deletion link | Return a link that deletes an uploaded item | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `share delete RECEIPT --yes` uses the protected deletion link |
+## Capture and selection
 
-## Annotation and image effects
+[Overview](https://getsharex.com/) · [Region capture](https://getsharex.com/docs/region-capture) · [Scrolling screenshot](https://getsharex.com/docs/scrolling-screenshot) · [Keybinds](https://getsharex.com/docs/keybinds)
 
-| Ability | What it does | ShareX source | Shatter |
-| --- | --- | --- | --- |
-| Select, move, resize and order marks | Edit existing annotations and layers | [Image editor](https://getsharex.com/docs/image-editor) | `edit ID move MARK DX DY`, `edit ID set MARK JSON` and `edit ID order MARK front` |
-| Rectangle, ellipse, line and arrow | Draw basic shapes and pointers | [Image editor](https://getsharex.com/docs/image-editor) | `edit ID add rect`, `edit ID add ellipse`, `edit ID add line` and `edit ID add arrow` with mark coordinates |
-| Freehand, text and speech balloon | Draw or place text annotations | [Image editor](https://getsharex.com/docs/image-editor) | `edit ID add pen`, `edit ID add text` and `edit ID add callout` with fields from the edit document |
-| Step, image, emoji and cursor | Add numbered steps, pictures, emoji or pointer | [Image editor](https://getsharex.com/docs/image-editor) | `edit ID add step`, `edit ID add image`, `edit ID add emoji` and `edit ID add cursor` |
-| Clone | Paint an area using pixels from another area | [ShareX](https://getsharex.com/) | `clone FILE X Y W H X2 Y2 --out copy.png` stamps a rectangle on a fresh image. No freehand clone brush. |
-| Highlight, smart eraser and blur | Emphasize or obscure image areas | [Image editor](https://getsharex.com/docs/image-editor) | `edit ID add marker`, `edit ID add erase` and `edit ID add blur` |
-| Pixelate, magnify and spotlight | Obscure, enlarge or isolate an area | [Image editor](https://getsharex.com/docs/image-editor) | `edit ID add pixelate`, `edit ID add magnify` and `edit ID add spotlight` |
-| Crop and cut out | Crop bounds or remove a strip | [Image editor](https://getsharex.com/docs/image-editor) | `edit ID crop X Y W H` and `edit ID add cut --x X --w W` |
-| Background and image effects | Set a backdrop or process the whole image | [Image effects](https://getsharex.com/docs/image-effects) | `edit ID apply FILE` with backdrop and `effects add ID --preset NAME` |
-| Presets | Save, order, duplicate and apply effect sequences | [Image effects](https://getsharex.com/docs/image-effects) | `effects preset save NAME --effects FILE`, `effects preset show NAME` and `effects preset save COPY --preset NAME` |
-| Preset packages | Import a `.sxie` preset with its images | [Image effects](https://getsharex.com/docs/image-effects) | `effects preset save NAME --effects FILE` reads ordered JSON. Direct .sxie import is unsupported because the public guide omits its package layout and settings schema. |
-| Drawings | Backgrounds, images, particles, text and borders | [Image effects](https://getsharex.com/docs/image-effects) | `effects apply FILE --effects JSON --out result.png` with background, background-image, checkerboard, particles, watermark-text, watermark-image or border |
-| Geometry | Auto crop, canvas, crop, flip, proportions, resize, rotate, corners, scale and skew | [Image effects](https://getsharex.com/docs/image-effects) | `effects list` and `effects apply FILE --effects JSON --out result.png` with auto-crop, canvas, crop, flip, force-proportions, resize, rotate, rounded-corners, scale or skew |
-| Color adjustments | Opacity, brightness, contrast, gamma, hue, saturation, grayscale, sepia and color changes | [Image effects](https://getsharex.com/docs/image-effects) | `effects apply FILE --effects JSON --out result.png` with opacity, brightness, contrast, gamma, hue, saturation, grayscale, sepia, invert or replace-color |
-| Filters | Blur, edge detection, emboss, glow, outline, pixelate, reflection, RGB split, shadow, sharpen, smooth and torn/wave edges | [Image effects](https://getsharex.com/docs/image-effects) | `effects sheet FILE --out catalogue.png` previews the filters. `effects apply FILE --preset NAME --out result.png` applies a sequence. |
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| All displays | Pending | `capture screen --all` needs the installed resident. |
+| Front window | Pending | `capture window` or `windows` then `capture window --id ID`. |
+| Window list | Pending | `capture window` or `windows` then `capture window --id ID`. |
+| Active display | Pending | `pointer` or `displays`, then `capture screen --display ID`. |
+| Display menu | Pending | `pointer` or `displays`, then `capture screen --display ID`. |
+| Previous region | Pending | `capture last`. |
+| Delayed grab | Pending | `capture screen --delay 3`. |
+| One-use delay | Pending | `capture screen --delay 3`. |
+| Pointer inclusion | Pending | See `describe capture` for target-specific options. |
+| Window shadow | Pending | See `describe capture` for target-specific options. |
+| Timed series | Pending | `capture screen --every 5 --limit 12 --skip-unchanged`, then `capture status` or `capture stop`. |
+| Skip unchanged | Pending | `capture screen --every 5 --limit 12 --skip-unchanged`, then `capture status` or `capture stop`. |
+| Count limit | Pending | `capture screen --every 5 --limit 12 --skip-unchanged`, then `capture status` or `capture stop`. |
+| Saved capture coordinates | Pending | `workflow set NAME FILE` with a region source. |
+| Exact rectangle | Ran | `capture region 10 20 400 300 --from examples/dashboard.png --no-copy --no-save` gave 400 × 300. |
+| Selection on a frozen picture | Ran | `overlay open FILE --after-select adjust`, then `overlay drag 30 40 330 240`. The session reported `front:false`. |
+| Fixed dimensions | Ran | `overlay size 300 200`, `overlay size save`, `overlay size off`. |
+| Remember dimensions | Ran | `overlay size 300 200`, `overlay size save`, `overlay size off`. |
+| Rectangle | Ran | `overlay shape ellipse` or `rectangle` before a drag. For `freehand` use down, move and up. |
+| Ellipse | Ran | `overlay shape ellipse` or `rectangle` before a drag. For `freehand` use down, move and up. |
+| Freehand | Ran | `overlay shape ellipse` or `rectangle` before a drag. For `freehand` use down, move and up. |
+| Multiple areas | Ran | `overlay area add`, draw again and set `overlay combine joined` or `separate`. Checked state only. |
+| Joined output choice | Ran | `overlay area add`, draw again and set `overlay combine joined` or `separate`. Checked state only. |
+| Separate output choice | Ran | `overlay area add`, draw again and set `overlay combine joined` or `separate`. Checked state only. |
+| Pre-capture arrow | Ran | `overlay tool arrow`, drag, `overlay shot FILE`, `overlay undo`. |
+| Undo last mark | Ran | `overlay tool arrow`, drag, `overlay shot FILE`, `overlay undo`. |
+| Dismiss selection | Ran | `overlay close`. |
+| Quick release | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
+| Invert release | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
+| Nudge region | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
+| Constrain proportions | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
+| Move during drag | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
+| Switch selection and markup | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
+| Pre-capture box | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
+| Text | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
+| Highlighter | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
+| Pixelation | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
+| Solid cover | Pending | `overlay tool box`, `text`, `highlight`, `pixelate` or `cover`. |
+| Pre-capture ellipse mark | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Line | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Pen | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Callout | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Step | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Picture stamp | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Clone | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Emoji | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Pointer stamp | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Smart eraser | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Blur | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Magnify | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Spotlight | Gap | Finish with the image editor. The selection tools cover a smaller set. |
+| Remap mouse buttons | Gap | No corresponding user setting in the checked schema. |
+| Reorder selection toolbar | Gap | No corresponding user setting in the checked schema. |
+| Compact toolbar | Gap | No corresponding user setting in the checked schema. |
+| Toolbar size | Gap | No corresponding user setting in the checked schema. |
+| Alternate tool shortcuts | Gap | No corresponding user setting in the checked schema. |
+| Scroll wheel action | Gap | No corresponding user setting in the checked schema. |
+| Live scroll | Pending | `scroll start --area X Y W H`, `scroll status`, `scroll stop --out FILE.png`. |
+| Stop scroll | Pending | `scroll start --area X Y W H`, `scroll status`, `scroll stop --out FILE.png`. |
+| Automatic scrolling | Access | `scroll start --window ID --auto` needs approval for control of another app. |
+| Join overlapping sections | Ran | `stitch A B --step 220 --out long.png` joined two 600 × 500 crops into 600 × 720. |
+| Per-frame scrolling success colors | Gap | The file run reports dimensions. It does not demonstrate live indicators. |
+| Interactive scroll troubleshooting | Gap | The file run reports dimensions. It does not demonstrate live indicators. |
 
-## Productivity tools
+## After a capture and history
 
-| Ability | What it does | ShareX source | Shatter |
-| --- | --- | --- | --- |
-| Color picker | Choose a color and convert color representations | [Color picker](https://getsharex.com/docs/color-picker) | `color pick FILE X Y`, `color convert '#087D3D'` or `color convert 8 125 61` for hex, RGB, HSL and HSV |
-| Mouse highlighter | Show pointer and click emphasis | [ShareX](https://getsharex.com/) | `highlight start --out preview.png` or `highlight start --front --seconds 60`, then `highlight status` or `highlight stop` |
-| Ruler | Measure screen pixels and rectangles | [Ruler](https://getsharex.com/docs/ruler) | `ruler X Y X2 Y2 --scale 2` for Retina points. Omit scale for pixels. |
-| Screen color picker | Sample and copy a screen pixel | [Screen color picker](https://getsharex.com/docs/screen-color-picker) | `color` at the pointer, `color X Y` or `color copy X Y`. Points outside the displays return not-found. The camera cutout and transparent pixels from ScreenCaptureKit return named refusals. |
-| Background remover | Remove image background | [ShareX](https://getsharex.com/) | `cutout FILE --out subject.png` uses Vision to keep foreground subjects. When Vision finds none, the command returns not-found and leaves the output path free. |
-| Icon converter | Convert image to icon formats | [ShareX](https://getsharex.com/) | `icon FILE --out app.icns` or `icon FILE --out app.ico` |
-| Image beautifier | Add presentation framing and polish | [ShareX](https://getsharex.com/) | `beautify FILE --out framed.png` adds a gradient, shadow and rounded corners |
-| Image combiner | Arrange multiple images in one image | [Image combiner](https://getsharex.com/docs/image-combiner) | `combine A B --direction horizontal --gap 8 --out strip.png`. Default stacking is vertical. |
-| Image comparer | Reveal or diff two images and report similarity | [Image comparer](https://getsharex.com/docs/image-comparer) | `compare LEFT RIGHT --out diff.png` marks changed pixels. Omit --out for counts, similarity, changed areas, text changes and a temporary preview. The bounding canvas must fit within 64 megapixels. |
-| Image converter | Convert image formats | [ShareX](https://getsharex.com/) | `image convert FILE --out result.jpg` |
-| Image resizer | Resize image files | [ShareX](https://getsharex.com/) | `resize FILES --max 600 --folder NEW_DIR` shrinks a batch proportionally. Use `effects apply` with resize for explicit dimensions. |
-| Image splitter | Split an image into tiles | [ShareX](https://getsharex.com/) | `split FILE --columns 3 --rows 2 --folder NEW_DIR` keeps every pixel, including odd edge sizes. |
-| Image thumbnailer | Create thumbnail files | [ShareX](https://getsharex.com/) | `image thumb FILE --max 400 --out thumb.jpg` |
-| Image viewer | View an image file | [ShareX](https://getsharex.com/) | `pin open FILE` or `open FILE --front` |
-| Image watermark | Place a text or image watermark | [ShareX](https://getsharex.com/) | `effects apply FILE --effects JSON --out result.png` with watermark-text or watermark-image |
-| Animated GIF maker and trimmer | Make or trim an animated GIF | [ShareX](https://getsharex.com/) | `video trim FILE --from 1 --to 4 --out clip.mp4` then `video gif clip.mp4 --out clip.gif` for video sources |
-| Video converter and trimmer | Convert video or trim its timeline | [ShareX](https://getsharex.com/) | `video trim FILE --out export.mp4` converts supported video to MP4. Set --from and --to to trim. |
-| Video player and thumbnailer | Play a video or extract a thumbnail | [ShareX](https://getsharex.com/) | `video frame FILE --out frame.png` or `video sheet FILE --out sheet.png` for thumbnails. Open the video in a Mac video player for playback. |
-| Hash checker | Calculate or compare file hashes | [Hash checker](https://getsharex.com/docs/hash-checker) | `hash FILE` and `hash FILE --check SHA256` |
-| Index folder | Build an index of files in a folder | [ShareX](https://getsharex.com/) | `index DIR --recursive` returns relative names and byte counts. It skips hidden entries and links, and refuses protected roots and paths through links. |
-| Metadata | Inspect file metadata | [ShareX](https://getsharex.com/) | `metadata FILE` for dates, size and image properties. `image convert FILE --out clean.png` writes fresh pixels. |
-| Remote storage browser | Browse remote storage | [ShareX](https://getsharex.com/) | `share browse NAME` or `share browse NAME SUBFOLDER` lists names at SFTP and folder destinations without changing their contents. Use `share history` to see S3 and WebDAV receipts. |
-| Borderless window | Remove window borders for presentation | [ShareX](https://getsharex.com/) | `pin open FILE --click-through`, `pin set ID --x X --y Y --zoom 1` and `pin close ID` control Shatter’s own borderless pictures. Windows-only style flags cannot restyle another Mac app. |
-| Clipboard viewer | Inspect clipboard contents | [ShareX](https://getsharex.com/) | `clipboard view` lists formats. `clipboard read` returns text or picture information. Add --out FILE to save pixels. |
-| Inspect window | Inspect a window and its controls | [ShareX](https://getsharex.com/) | `windows`, `inspect ID` and `window tree` for Shatter controls. Reading other apps’ controls requires Accessibility and is excluded. |
-| Monitor test | Display patterns for checking monitors | [ShareX](https://getsharex.com/) | `monitor test bars --out bars.png` previews a pattern. `monitor test grid --display ID --front`, `monitor status` and `monitor stop` control a timed test. |
-| Network monitor | Show network activity | [ShareX](https://getsharex.com/) | `network` returns received and sent bytes per active interface. Compare two readings for activity. |
+[Overview](https://getsharex.com/) · [Screenshots](https://getsharex.com/screenshots) · [Actions](https://getsharex.com/actions)
 
-## Settings groups
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Task menu listing | Ran | `tray state` and `tray shot FILE` listed 13 items. |
+| After-capture preview | Ran | `toast show FILE --out PNG --hover` renders offscreen. |
+| Hover buttons | Ran | `toast show FILE --out PNG --hover` renders offscreen. |
+| Quick task chooser | Pending | `toast press edit`, `copy`, `pin` or `close`. No live click was made. |
+| Preview click actions | Pending | `toast press edit`, `copy`, `pin` or `close`. No live click was made. |
+| Open an image for editing | Ran | `import FILE --tag demo` followed by `edit latest apply examples/marks.json`. |
+| Beautify | Ran | `beautify FILE --out framed.png`. |
+| Append preset | Ran | `effects add latest --preset FrameDemo` on a saved capture. |
+| Copy picture | Ran | `clipboard write latest --pasteboard NAME`. Used a private board. |
+| Copy file representation | Ran | `clipboard write latest --pasteboard NAME`. Used a private board. |
+| Pin output | Ran | `pin open FILE --hidden` and `pin close ID`. Hidden session only. |
+| Print | Pending | `print ID --yes` sends to a printer. |
+| Named save | Ran | `name preview '%pn-%t-%y-%mo-%d-%wy-%h-%mi-%s-%ms-%ra{10}-%id' --id latest`, `save latest --folder DIR --format jpeg --quality 88`. |
+| Application, title, time, random and ID tokens | Ran | `name preview '%pn-%t-%y-%mo-%d-%wy-%h-%mi-%s-%ms-%ra{10}-%id' --id latest`, `save latest --folder DIR --format jpeg --quality 88`. |
+| Save as | Ran | `export latest --out result.png` rendered a fresh copy. |
+| Thumbnail | Ran | `image thumb FILE --max 200 --out thumb.jpg`. |
+| Ordered tasks | Ran | `workflow set ReadDemo '{"steps":[{"ask":"text.read","id":"%id","single_line":true}]}'`, then `workflow check ReadDemo` and `workflow run ReadDemo FILE`. |
+| External executable | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
+| Argument list | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
+| Input path | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
+| Output extension | Pending | Review `workflow check NAME` before `workflow allow NAME --yes`. No external executable was authorized. |
+| Hide console window | Windows | Win32 process visibility flags apply to Windows executables. |
+| Copy file path | Pending | `copy path FILE` and `copy folder FILE` affect the general clipboard. |
+| Copy containing folder | Pending | `copy path FILE` and `copy folder FILE` affect the general clipboard. |
+| Explorer selection | Windows | Explorer is the Windows shell. The Finder command is `reveal FILE --front`. |
+| Before-upload confirmation | Pending | `window press share` previews the destination, then `window press send-share` sends it. |
+| Local sharing | Ran | `share latest --to DIR` wrote a rendered file and receipt. |
+| Recent captures | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
+| Capture details | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
+| Tags | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
+| Filter by tag | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
+| Search recognized words | Ran | `history list`, `history show latest`, `history tag latest sample`, `history search tag:demo` and `history search Total`. |
+| Remove local capture | Pending | `history remove ID`, `restore ID`. |
+| Restore from trash | Pending | `history remove ID`, `restore ID`. |
+| Preview retention | Ran | `keep --dry-run`. No retention policy enabled. |
+| Flattened backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
+| Inspect backup | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
+| Preview restore | Ran | `backup make FILE --captures --flattened`, `backup check FILE`, `backup restore FILE --dry-run`. |
+| Goal-based after-capture chooser | Gap | No equivalent per-user choices established. |
+| Animated thumbnails across all previews | Gap | No equivalent per-user choices established. |
+| Task display modes | Gap | No equivalent per-user choices established. |
+| Preview placement | Gap | No equivalent per-user choices established. |
+| History statistics | Gap | No equivalent per-user choices established. |
+| Scrollbar width | Gap | No equivalent per-user choices established. |
+| Toast monitor preference | Gap | No equivalent per-user choices established. |
 
-| Ability | What it configures | ShareX source | Shatter |
-| --- | --- | --- | --- |
-| Capture | Display/window/region behavior and capture options | [Region capture](https://getsharex.com/docs/region-capture), [changelog](https://getsharex.com/changelog) | `settings set default_workflow NAME`, `settings set save_after_capture true` and `settings set copy_after_capture false` |
-| Screen recorder | Format, frame rate, pointer, audio and recorder controls | [changelog](https://getsharex.com/changelog) | `record start --fps 30 --codec h264 --no-pointer` with optional --system-audio and --microphone. Recording options are per run. |
-| Image | Formats, quality, naming and image-effect options | [Image effects](https://getsharex.com/docs/image-effects) | `settings set save_folder DIR`, `name preview PATTERN` and `save ID --format jpeg --quality 90` |
-| Upload | Destination, upload naming and uploader configuration | [Custom uploader](https://getsharex.com/docs/custom-uploader) | `uploader import FILE`, `uploader set NAME` and `uploader show NAME` |
-| Tools | Tool-specific behavior and screen-color output formats | [Screen color picker](https://getsharex.com/docs/screen-color-picker) | `describe color`, `describe monitor` and `describe highlight` list per-command options. Color conversion returns all formats together. |
-| Region capture | Selection behavior, mouse actions, toolbar and quick capture | [Region capture](https://getsharex.com/docs/region-capture) | `settings set hotkey_region CHORD`, `overlay key s` and `overlay key a` |
-| Actions | External program path, arguments, output extension and visibility | [Actions](https://getsharex.com/actions) | `workflow set NAME FILE` and `workflow allow NAME --yes` for reviewed external actions |
-| General and notifications | Startup, task notifications and click actions | [Image editor](https://getsharex.com/docs/image-editor), [changelog](https://getsharex.com/changelog) | `settings set toast true` and `settings set sound false` |
-| Advanced | Integration, task behavior, history and application options | [changelog](https://getsharex.com/changelog) | `settings list`, `settings apply JSON` and `settings set history_limit 100` |
-| Theme | Theme, spacing, accent color and window presentation | [changelog](https://getsharex.com/changelog) | The live window follows macOS. Use `shot preview.png --theme dark` or --theme light for a preview. |
-| Hotkeys | Global shortcuts assigned to capture and tool actions | [Region capture](https://getsharex.com/docs/region-capture), [changelog](https://getsharex.com/changelog) | `keys list`, `keys set JSON` and `settings set hotkey_screen CHORD` |
-| Image editor | Toolbar contents, order and shortcuts | [Image editor](https://getsharex.com/docs/image-editor) | `window key CHORD` uses fixed editor bindings. `edit ID apply FILE` changes the document. No shortcut remapping. |
+## Editor and keyboard actions
 
-## Documented hotkey and interaction actions
+[Image editor](https://getsharex.com/docs/image-editor) · [Keybinds](https://getsharex.com/docs/keybinds) · [Image beautifier](https://getsharex.com/docs/image-beautifier)
 
-ShareX's command-line page says any hotkey action can be invoked, but points to its source enum for the full action list. That source is out of scope here; this table covers actions explicitly named in public documentation.
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Move | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
+| Change properties | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
+| Change stacking order | Ran | `edit latest move m2 20 10`, `edit latest set m2 --size 160`, `edit latest order m2 back`. |
+| Undo | Ran | `edit latest undo`, `edit latest redo`. |
+| Redo | Ran | `edit latest undo`, `edit latest redo`. |
+| Crop | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
+| Gradient | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
+| Padding | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
+| Corner rounding | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
+| Shadow | Ran | `edit latest apply examples/marks.json` then `export latest --out result.png` gave 1312 × 912. |
+| Clone rectangle | Ran | `clone FILE 25 25 50 50 95 95 --out clone.png` creates a separate file. |
+| Redact matching words | Ran | `edit latest add redact --on-pattern email`. Visually review OCR matches. |
+| Pan | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Cursor zoom | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Fit | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Tool selection | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Cancel | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Confirm crop | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Clear selection | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Delete mark | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Reset document | Pending | See `window tree`, `window key CHORD` and `edit ID remove MARK` or `reset`. Shortcut parity needs a window run. |
+| Smart padding | Gap | No matching setting found in the checked schema. |
+| Auto-grow canvas | Gap | No matching setting found in the checked schema. |
+| Draggable editor toolbar | Gap | No matching setting found in the checked schema. |
+| Compact layout | Gap | No matching setting found in the checked schema. |
+| Reset toolbar | Gap | No matching setting found in the checked schema. |
+| Custom grouping | Gap | No matching setting found in the checked schema. |
+| Secondary tool keys | Gap | No matching setting found in the checked schema. |
+| Right-click deletion preference | Gap | No matching setting found in the checked schema. |
+| Auto-fit window preference | Gap | No matching setting found in the checked schema. |
+| Freehand arrowhead | Gap | These options are absent from the reported mark fields. |
+| Arrow corner rounding | Gap | These options are absent from the reported mark fields. |
+| Magnifier border controls | Gap | These options are absent from the reported mark fields. |
+| Editable clone stamp | Gap | These options are absent from the reported mark fields. |
+| Automatic bubble bounds | Gap | These options are absent from the reported mark fields. |
+| Legacy annotation accelerators | Gap | Export a flattened copy. Originals stay intact. |
+| Context menu parity | Gap | Export a flattened copy. Originals stay intact. |
+| Flatten into source | Gap | Export a flattened copy. Originals stay intact. |
+| Rectangle | Ran | `edit latest apply examples/marks.json` → `m8` (x, y, w, h, width, radius). |
+| Ellipse | Ran | `edit latest apply examples/marks.json` → `m9` (x, y, w, h, width). |
+| Line | Ran | `edit latest apply examples/marks.json` → `m12` (x, y, x2, y2, width, color, shadow). |
+| Arrow | Ran | `edit latest apply examples/marks.json` → `m14` (x, y, x2, y2, bend, width). |
+| Pen | Ran | `edit latest apply examples/marks.json` → `m7` (points, width, color). |
+| Highlighter | Ran | `edit latest apply examples/marks.json` → `m6` (x, y, w, h). |
+| Text | Ran | `edit latest apply examples/marks.json` → `m11` (x, y, text, size, bold, color, shadow). |
+| Speech bubble | Ran | `edit latest apply examples/marks.json` → `m13` (x, y, w, h, text, tip, color, size, bold). |
+| Numbered step | Ran | `edit latest apply examples/marks.json` → `m10` (x, y, size). |
+| Opaque cover | Ran | `edit latest apply examples/marks.json` → `m2` (x, y, w, h). |
+| Pixelation | Ran | `edit latest apply examples/marks.json` → `m3` (x, y, w, h). |
+| Blur | Ran | `edit latest apply examples/marks.json` → `m4` (x, y, w, h, size). |
+| Spotlight | Ran | `edit latest apply examples/marks.json` → `m5` (x, y, w, h, radius, dim). |
+| Magnifier | Ran | `edit latest apply examples/marks.json` → `m15` (x, y, w, h, zoom, to, shadow). |
+| Smart erase | Ran | `edit latest apply examples/marks.json` → `m1` (x, y, w, h). |
+| Image stamp | Ran | `edit latest apply examples/marks.json` → `m16` (x, y, w, h, path, shadow). |
+| Cursor | Ran | `edit latest apply examples/marks.json` → `m17` (x, y, size). |
+| Emoji | Ran | `edit latest add emoji --x 260 --y 180 --text 🌲 --size 200`. |
+| Cut out | Ran | `edit latest add cut --y 270 --h 20 --edge straight`. Torn and waved boundaries are listed in [edit](edit.md). |
 
-| Ability | What it does | ShareX source | Shatter |
-| --- | --- | --- | --- |
-| Capture hotkey actions | Run fullscreen, window, monitor, region, last region, recording or scrolling capture from a shortcut | [ShareX](https://getsharex.com/), [command line](https://getsharex.com/docs/command-line-arguments) | `keys press screen`, `keys press region`, `keys press last` and `keys press record`. Bind a workflow for a chosen window or display. `tray press scroll` starts scrolling. |
-| Named CLI hotkey examples | Invoke `RectangleRegion`, `PrintScreen`, `ClipboardUpload` or `ScreenColorPicker` as a command-line task | [Command line](https://getsharex.com/docs/command-line-arguments) | `capture region X Y W H`, `capture screen`, `clipboard read --out FILE` followed by `uploader test NAME --file FILE`, and `color` |
-| Workflow hotkey | Run a named capture workflow | [Command line](https://getsharex.com/docs/command-line-arguments) | `workflow set NAME FILE` with hotkey and `workflow run NAME` |
-| File editor and utility actions | Open editor, OCR, QR, metadata, strip metadata, hash, image effects or video converter for a file | [Command line](https://getsharex.com/docs/command-line-arguments) | `import FILE`, `text FILE`, `codes read FILE`, `metadata FILE`, `image convert FILE --out clean.png`, `hash FILE`, `effects list` and `video trim FILE --out copy.mp4` |
-| Editor mark shortcuts | Select, draw marks, crop, cut out, undo, redo, move, reorder, copy and paste | [Image editor](https://getsharex.com/docs/image-editor) | `window key v`, `window key a`, `window key cmd+z`, `window key cmd+shift+z` and `edit ID order MARK front`. Mark clipboard shortcuts are limited. |
-| Editor finish shortcuts | Continue, cancel, copy, save, save as, pin, print and upload | [Image editor](https://getsharex.com/docs/image-editor) | `window key cmd+e` opens export, `window key escape` clears selection. Use `export ID --out FILE`, `pin open ID`, `print FILE --yes` and `share ID` for other finish actions. |
-| Region interaction | Select, move, resize, snap, confirm or cancel a region | [Region capture](https://getsharex.com/docs/region-capture) | `overlay open FILE`, `overlay drag X Y X2 Y2`, `overlay key return` and `overlay close` |
-| Pin interaction | Move, close, reset, minimize, scale, fade and copy a pinned image | [Changelog](https://getsharex.com/changelog) | `pin set ID --x X --y Y --zoom 1 --opacity 1 --click-through`, `pin set ID --hidden`, `pin shot ID --out FILE` and `pin close ID` |
-| Command-line workflow | Run workflows, upload files, open tools, import uploader/effect files and auto-close | [Command line](https://getsharex.com/docs/command-line-arguments) | `workflow run NAME FILE` and `FILE -task NAME` take a file. Use `-workflow NAME` with a configured capture source. Commands exit after the reply. Import SXCU with `uploader import FILE` and effect JSON with `effects preset save NAME --effects FILE`. |
-| CLI launch flags | Multiple instances, portable mode, silent tray start, sandbox settings and autoclose | [Command line](https://getsharex.com/docs/command-line-arguments) | `up`, `status` and `down` use a launchd resident. Windows-only portable and tray executable flags have no Mac process equivalent. |
-| Setup CLI switches | Silent install, very silent install, skip launch and update mode | [Command line](https://getsharex.com/docs/command-line-arguments) | Windows only. ShareX installer switches target a Windows setup executable. Shatter uses `tools/install`. |
-| Registry policy values | Disable update checks, uploads or logs, and set the personal path | [Command line](https://getsharex.com/docs/command-line-arguments) | Windows only. macOS has no Windows registry. Use `settings list` and `settings apply JSON` for Shatter settings. |
+## Image effects and watermarks
 
-## Limits by priority
+[Image effects](https://getsharex.com/docs/image-effects) · [Image effects](https://getsharex.com/image-effects) · [Image watermark](https://getsharex.com/docs/image-watermark)
 
-1. **Uploads.** Folder upload handles up to 100 visible files in one directory. Download and upload accepts a direct link up to 32 MiB. Recent receipts support follow-up actions. Use `system share ID` for macOS sharing options. The template reader supports JSON paths with keys and indices.
-2. **Tools.** Browse SFTP and folder destinations directly. For S3 and WebDAV, only Shatter receipts are listed. Clone copies one rectangle. Borderless windows belong to Shatter. Inspecting controls in other apps would require Accessibility access.
-3. **Capture automation.** Use the named shortcuts in `keys list`, timed captures and workflow hotkeys. The ShareX command-line guide points to a source enum for the full hotkey list. This inventory covers only public documentation.
-4. **File actions.** The Mac uses Finder, the default app and the default printer. The command accepts the workflow and task forms above. Windows installer and registry switches have no Mac equivalent.
-5. **Settings.** The settings schema is available through `settings list`. Region and editor bindings are fixed. Most recording and tool choices are per command.
-6. **Media.** Shatter exports supported videos to MP4 or GIF. The default Mac app handles playback. Effect presets use ordered JSON because the public guide does not specify the .sxie format.
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| List kinds and parameters | Ran | `effects list`, then `effects sheet FILE --out effects.png` drew 41 samples. |
+| Render catalog | Ran | `effects list`, then `effects sheet FILE --out effects.png` drew 41 samples. |
+| Save ordered preset | Ran | `effects preset save FrameDemo --effects '[{"kind":"border","size":3,"color":"#006699"},{"kind":"invert","enabled":false}]'`, then save Another with `--preset FrameDemo` and run `effects preset list`. |
+| Disable an effect | Ran | `effects preset save FrameDemo --effects '[{"kind":"border","size":3,"color":"#006699"},{"kind":"invert","enabled":false}]'`, then save Another with `--preset FrameDemo` and run `effects preset list`. |
+| Clone preset | Ran | `effects preset save FrameDemo --effects '[{"kind":"border","size":3,"color":"#006699"},{"kind":"invert","enabled":false}]'`, then save Another with `--preset FrameDemo` and run `effects preset list`. |
+| List presets | Ran | `effects preset save FrameDemo --effects '[{"kind":"border","size":3,"color":"#006699"},{"kind":"invert","enabled":false}]'`, then save Another with `--preset FrameDemo` and run `effects preset list`. |
+| Preview | Ran | `effects preview FILE --preset FrameDemo --out preview.png` and `effects apply FILE --preset FrameDemo --out applied.png` both produced 1206 × 806. |
+| Apply | Ran | `effects preview FILE --preset FrameDemo --out preview.png` and `effects apply FILE --preset FrameDemo --out applied.png` both produced 1206 × 806. |
+| Import SXIE | Gap | The public page describes a package, without a full schema. The gallery files and artwork stayed closed. Shatter accepts effect JSON. |
+| Package SXIE with images | Gap | The public page describes a package, without a full schema. The gallery files and artwork stayed closed. Shatter accepts effect JSON. |
+| Random preset | Gap | Choose an explicit preset and workflow per use. |
+| Region-only toggle | Gap | Choose an explicit preset and workflow per use. |
+| Preset sort order | Gap | Choose an explicit preset and workflow per use. |
+| Search ranking | Gap | Choose an explicit preset and workflow per use. |
+| Individual custom effect names | Gap | Choose an explicit preset and workflow per use. |
+| Watermark anchor grid | Gap | The current effects expose a subset of placement controls. |
+| Watermark rotation | Gap | The current effects expose a subset of placement controls. |
+| Batch watermark filename substitution | Gap | The current effects expose a subset of placement controls. |
+| Background | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color. |
+| Background image | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include opacity, path. |
+| Border | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, size. |
+| Checkerboard | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, opacity, other, size. |
+| Particles | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, count, seed, size. |
+| Watermark text | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, margin, size, text. |
+| Watermark image | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include margin, opacity, path, scale. |
+| Auto crop | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include tolerance, transparent. |
+| Canvas | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, height, pad, width. |
+| Crop | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include height, width, x, y. |
+| Flip | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include horizontal, vertical. |
+| Force proportions | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, height, width. |
+| Resize | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include height, width. |
+| Rotate | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include degrees. |
+| Rounded corners | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include radius. |
+| Scale | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include x, y. |
+| Skew | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include x, y. |
+| Opacity | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include amount. |
+| Brightness | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include amount. |
+| Contrast | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include amount. |
+| Gamma | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include amount. |
+| Hue | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include degrees. |
+| Saturation | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include amount. |
+| Grayscale | Ran | Sample in `effects sheet FILE --out effects.png`. Enable or disable. |
+| Sepia | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include amount. |
+| Invert | Ran | Sample in `effects sheet FILE --out effects.png`. Enable or disable. |
+| Replace color | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include source-color, target-color, tolerance. |
+| Blur | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include radius. |
+| Color depth | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include levels. |
+| Edge detection | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include intensity. |
+| Emboss | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include amount. |
+| Glow | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, radius. |
+| Outline | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, size. |
+| Pixelate | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include size. |
+| Reflection | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include fraction, gap, opacity. |
+| Rgb split | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include offset. |
+| Shadow | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include color, radius, x, y. |
+| Sharpen | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include amount. |
+| Smooth | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include noise, sharpness. |
+| Torn edge | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include depth, seed, spacing. |
+| Wave edge | Ran | Sample in `effects sheet FILE --out effects.png`. Settings from `effects list` include depth, spacing. |
+
+## Photo and pixel editors
+
+[Photo editor](https://getsharex.com/docs/photo-editor) · [Changelog#v22.5.0](https://getsharex.com/changelog#v22.5.0)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Blank layered document | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| Document tabs | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| Recent list | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| Artboards | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| Frames | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| Guides | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| Two-column tool palette | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| Custom tool placement | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| SXPE projects | Gap | A capture has an original and an edit document. No full photo project workspace. |
+| Row or column marquee | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Lasso | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Polygonal lasso | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Magnetic lasso | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Quick selection | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Magic wand | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Selection brush | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Select by color | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Edge refinement | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Selection transforms | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Grow and similar | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Feathering | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Quick mask | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Saved selection paths | Gap | Rectangle, ellipse and freehand capture areas do not provide editable photo selections. |
+| Perspective crop | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Slices | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Slice export | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Layers to files | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Editable layer groups | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Fill layers | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Adjustment layers | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Layer masks | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Clipping masks | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Smart objects | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Smart filters | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Layer styles | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Link and merge | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Align layers | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Spot healing | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Healing brush | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Patch | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Content-aware move and fill | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Red-eye repair | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Pattern stamp | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| History brushes | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Paint bucket | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Pencil | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Mixer brush | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Adjustment brush | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Background eraser | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Magic eraser | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Smudge | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Dodge | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Burn | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Sponge | Gap | Local rectangular erasing and cloning cover smaller repairs. |
+| Bézier handles | Gap | No equivalent editable paths or type masks. |
+| Curvature pen | Gap | No equivalent editable paths or type masks. |
+| Path selection | Gap | No equivalent editable paths or type masks. |
+| Vertical text | Gap | No equivalent editable paths or type masks. |
+| Type masks | Gap | No equivalent editable paths or type masks. |
+| Triangle | Gap | No equivalent editable paths or type masks. |
+| Custom shapes | Gap | No equivalent editable paths or type masks. |
+| Rotate view | Gap | No equivalent editable paths or type masks. |
+| Levels | Gap | See the effect samples above for supported adjustments. |
+| Curves | Gap | See the effect samples above for supported adjustments. |
+| Exposure | Gap | See the effect samples above for supported adjustments. |
+| Vibrance | Gap | See the effect samples above for supported adjustments. |
+| Color balance | Gap | See the effect samples above for supported adjustments. |
+| Photo filters | Gap | See the effect samples above for supported adjustments. |
+| Channel mixer | Gap | See the effect samples above for supported adjustments. |
+| Lookup tables | Gap | See the effect samples above for supported adjustments. |
+| Threshold | Gap | See the effect samples above for supported adjustments. |
+| Gradient map | Gap | See the effect samples above for supported adjustments. |
+| Selective color | Gap | See the effect samples above for supported adjustments. |
+| Shadows and highlights | Gap | See the effect samples above for supported adjustments. |
+| HDR toning | Gap | See the effect samples above for supported adjustments. |
+| Match color | Gap | See the effect samples above for supported adjustments. |
+| Equalize | Gap | See the effect samples above for supported adjustments. |
+| Auto tone | Gap | See the effect samples above for supported adjustments. |
+| Auto contrast | Gap | See the effect samples above for supported adjustments. |
+| Auto color | Gap | See the effect samples above for supported adjustments. |
+| Sprite timeline | Gap | Grid split and image combination work on flattened files only. |
+| Tilemaps | Gap | Grid split and image combination work on flattened files only. |
+| Sprite slices | Gap | Grid split and image combination work on flattened files only. |
+| Layered pixel painting | Gap | Grid split and image combination work on flattened files only. |
+| Sprite sheet import and export | Gap | Grid split and image combination work on flattened files only. |
+
+## Prepare, convert and compare pictures
+
+[Background remover](https://getsharex.com/docs/background-remover) · [Icon converter](https://getsharex.com/docs/icon-converter) · [Image combiner](https://getsharex.com/docs/image-combiner) · [Image comparer](https://getsharex.com/docs/image-comparer) · [Image converter](https://getsharex.com/docs/image-converter) · [Image resizer](https://getsharex.com/docs/image-resizer) · [Image splitter](https://getsharex.com/docs/image-splitter) · [Image thumbnailer](https://getsharex.com/docs/image-thumbnailer) · [Image viewer](https://getsharex.com/docs/image-viewer)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Local foreground extraction | Ran | `cutout FILE --out subject.png` found one subject on the edited fixture. A plain receipt returned `not-found`. |
+| Transparent PNG | Ran | `cutout FILE --out subject.png` found one subject on the edited fixture. A plain receipt returned `not-found`. |
+| ONNX model selection | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
+| Force CPU | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
+| Force GPU | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
+| Model refresh | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
+| Live foreground slider | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
+| DirectML | Windows | A Windows acceleration API. |
+| ICO export | Ran | `icon FILE --out icon.ico`. |
+| Pick ICO resolutions | Gap | No icon depth or custom size list in the command. |
+| 8-bit palette ICO | Gap | No icon depth or custom size list in the command. |
+| Order inputs | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
+| Vertical stack | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
+| Horizontal strip | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
+| Pixel spacing | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
+| Wrap into rows | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
+| Bottom alignment | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
+| Solid background | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
+| Wrap into columns | Ran | `image.combine` with `paths:[A,B,C]`, `wrap:2`, `align:"center"` and `out` produced 540 × 334. |
+| Center alignment | Ran | `image.combine` with `paths:[A,B,C]`, `wrap:2`, `align:"center"` and `out` produced 540 × 334. |
+| Transparent gaps | Ran | `image.combine` with `paths:[A,B,C]`, `wrap:2`, `align:"center"` and `out` produced 540 × 334. |
+| Right alignment | Ran | `combine A B --align right --out FILE` or use `--direction horizontal --align top`. |
+| Top alignment | Ran | `combine A B --align right --out FILE` or use `--direction horizontal --align top`. |
+| Preview combined size | Ran | Add `--dry-run`. Checked width and height against the actual file. |
+| Matching pixels | Ran | `compare A B --view mask --out mask.png` reported 957731 matching and 2269 changed out of 960000. Shatter counts the union of image pixels. |
+| Different pixels | Ran | `compare A B --view mask --out mask.png` reported 957731 matching and 2269 changed out of 960000. Shatter counts the union of image pixels. |
+| Similarity | Ran | `compare A B --view mask --out mask.png` reported 957731 matching and 2269 changed out of 960000. Shatter counts the union of image pixels. |
+| Exact black and white difference | Ran | `compare A B --view mask --out mask.png` reported 957731 matching and 2269 changed out of 960000. Shatter counts the union of image pixels. |
+| Reveal position | Ran | `compare A B --view reveal --divider 35 --out reveal.png`. Values are percentages. The direct request also ran at the default midpoint. |
+| Side by side | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
+| Overlay | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
+| Highlight differences | Ran | `compare A B --view side --out side.png`, repeat with `overlay` or `changes`. |
+| Live draggable comparison divider | Gap | The command writes a static view. |
+| PNG | Ran | `image convert FILE --out clean.png`, `--out converted.jpg --quality 80`, or `--out converted.webp --lossless`. |
+| JPEG quality | Ran | `image convert FILE --out clean.png`, `--out converted.jpg --quality 80`, or `--out converted.webp --lossless`. |
+| Lossless WebP | Ran | `image convert FILE --out clean.png`, `--out converted.jpg --quality 80`, or `--out converted.webp --lossless`. |
+| Batch fit | Ran | `resize A B --width 220 --height 220 --mode fit --fill '#C1DCFF' --folder DIR`. Omit fill to keep transparency. |
+| Exact canvas | Ran | `resize A B --width 220 --height 220 --mode fit --fill '#C1DCFF' --folder DIR`. Omit fill to keep transparency. |
+| Transparent or colored padding | Ran | `resize A B --width 220 --height 220 --mode fit --fill '#C1DCFF' --folder DIR`. Omit fill to keep transparency. |
+| Fill and center crop | Ran | `resize FILE --width 220 --height 220 --mode fill --format jpeg --quality 85 --folder DIR`. |
+| Fixed JPEG thumbnail | Ran | `resize FILE --width 220 --height 220 --mode fill --format jpeg --quality 85 --folder DIR`. |
+| Thumbnail quality | Ran | `resize FILE --width 220 --height 220 --mode fill --format jpeg --quality 85 --folder DIR`. |
+| Stretch | Ran | `image.resize` with `paths:[FILE]`, `mode:"stretch"`, `width:220`, `height:220`, `format:"webp"` and a new folder. |
+| Batch WebP encoder | Ran | `image.resize` with `paths:[FILE]`, `mode:"stretch"`, `width:220`, `height:220`, `format:"webp"` and a new folder. |
+| Shrink without enlarging | Ran | `resize FILE --max 250 --folder DIR` produced 250 × 167. |
+| Source-name output pattern | Gap | Numbered files go in a new directory. Names omit source titles. |
+| Live batch preview | Gap | Numbered files go in a new directory. Names omit source titles. |
+| Auto-select first output in Finder | Gap | Numbered files go in a new directory. Names omit source titles. |
+| Tile rows | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
+| Tile columns | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
+| Reading order | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
+| Odd-size grid | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
+| Full-screen folder viewer | Gap | Use history for imported captures. The default system viewer is separate. |
+| Adjacent file browsing | Gap | Use history for imported captures. The default system viewer is separate. |
+| Scroll to change picture | Gap | Use history for imported captures. The default system viewer is separate. |
+| Reset zoom on image change | Gap | Use history for imported captures. The default system viewer is separate. |
+
+## Read, search and translate
+
+[Ocr](https://getsharex.com/docs/ocr) · [Analyze image](https://getsharex.com/docs/analyze-image) · [Qr code](https://getsharex.com/docs/qr-code)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Read a file | Ran | `text examples/receipt.png --accurate --on-pattern email` returned matching boxes. |
+| Accurate recognition | Ran | `text examples/receipt.png --accurate --on-pattern email` returned matching boxes. |
+| Match sensitive patterns | Ran | `text examples/receipt.png --accurate --on-pattern email` returned matching boxes. |
+| Language list | Ran | `text languages` reports the available Vision recognizers. |
+| Single line | Ran | `text FILE --accurate --plain --single-line` or `--paragraphs`. Both returned 16 observations on the sample. Paragraph spacing is an estimate. |
+| Separate paragraphs | Ran | `text FILE --accurate --plain --single-line` or `--paragraphs`. Both returned 16 observations on the sample. Paragraph spacing is an estimate. |
+| Compact text without boxes | Ran | `text FILE --accurate --plain --single-line` or `--paragraphs`. Both returned 16 observations on the sample. Paragraph spacing is an estimate. |
+| Locate text | Ran | `look examples/receipt.png --find Total` returned a 77 × 33 box. `history search Total` returned one hit. |
+| Searchable capture history | Ran | `look examples/receipt.png --find Total` returned a 77 × 33 box. `history search Total` returned one hit. |
+| Explicit languages | Ran | `text FILE --languages en-US --accurate --plain` on the receipt. |
+| Background indexing switch | Pending | `text FILE --languages en-US`, `settings set index_text true`, `keys press text FILE`. No live shortcut registered. |
+| Silent OCR shortcut | Pending | `text FILE --languages en-US`, `settings set index_text true`, `keys press text FILE`. No live shortcut registered. |
+| Interactive correction | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| Click OCR regions to copy | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| OCR scale preference | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| Adjacent text file | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| Default OCR language | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| Auto-copy switch | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| Custom search and translation URL templates | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| Close after search | Gap | The guide describes earlier language and scaling options. The 22.5 release replaces that recognizer. Shatter returns Vision text and positions. |
+| Install OCR Windows language packs | Windows | Microsoft language feature packages are specific to Windows. |
+| OpenAI image analysis | Access | Requires a provider and approval to send images. API usage may cost money. Local OCR does not answer image questions. |
+| Gemini image analysis | Access | Requires a provider and approval to send images. API usage may cost money. Local OCR does not answer image questions. |
+| OpenRouter image analysis | Access | Requires a provider and approval to send images. API usage may cost money. Local OCR does not answer image questions. |
+| Custom compatibility endpoint | Access | Requires a provider and approval to send images. API usage may cost money. Local OCR does not answer image questions. |
+| Model listing and connection check | Access | Requires a provider and approval to send images. API usage may cost money. Local OCR does not answer image questions. |
+| Generate QR | Ran | `codes make Shatter --size 257 --out qr.png`, `codes read qr.png`. Also decoded a 513-pixel code. |
+| Exact QR dimensions | Ran | `codes make Shatter --size 257 --out qr.png`, `codes read qr.png`. Also decoded a 513-pixel code. |
+| Read a QR file | Ran | `codes make Shatter --size 257 --out qr.png`, `codes read qr.png`. Also decoded a 513-pixel code. |
+| Generate Aztec | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
+| Generate PDF417 | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
+| Code 128 round trip | Ran | `codes make Example --kind aztec --out FILE.png`, or use `pdf417` or `code128`. Read back Code 128 at scale 3. |
+| Scan desktop | Pending | Capture first, then `codes read ID`. No desktop scan or multi-code fixture. |
+| Scan selected region | Pending | Capture first, then `codes read ID`. No desktop scan or multi-code fixture. |
+| Multiple results | Pending | Capture first, then `codes read ID`. No desktop scan or multi-code fixture. |
+| Seed QR from clipboard | Gap | The command needs explicit text and leaves decoded links inert. |
+| Fit QR to live preview | Gap | The command needs explicit text and leaves decoded links inert. |
+| Click a decoded link | Gap | The command needs explicit text and leaves decoded links inert. |
+
+## Pointer, color and pins
+
+[Color picker](https://getsharex.com/docs/color-picker) · [Screen color picker](https://getsharex.com/docs/screen-color-picker) · [Ruler](https://getsharex.com/docs/ruler) · [Mouse highlighter](https://getsharex.com/docs/mouse-highlighter) · [Pin to screen](https://getsharex.com/docs/pin-to-screen)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Hex | Ran | `color convert '#0000FF80'` gave RGB 0,0,255, decimal 255 and CMYK 100,100,0,0. HSB is named hsv. Black gave 0,0,0,100. CMYK has no print profile. |
+| RGB | Ran | `color convert '#0000FF80'` gave RGB 0,0,255, decimal 255 and CMYK 100,100,0,0. HSB is named hsv. Black gave 0,0,0,100. CMYK has no print profile. |
+| HSB | Ran | `color convert '#0000FF80'` gave RGB 0,0,255, decimal 255 and CMYK 100,100,0,0. HSB is named hsv. Black gave 0,0,0,100. CMYK has no print profile. |
+| Alpha | Ran | `color convert '#0000FF80'` gave RGB 0,0,255, decimal 255 and CMYK 100,100,0,0. HSB is named hsv. Black gave 0,0,0,100. CMYK has no print profile. |
+| Decimal | Ran | `color convert '#0000FF80'` gave RGB 0,0,255, decimal 255 and CMYK 100,100,0,0. HSB is named hsv. Black gave 0,0,0,100. CMYK has no print profile. |
+| CMYK estimate | Ran | `color convert '#0000FF80'` gave RGB 0,0,255, decimal 255 and CMYK 100,100,0,0. HSB is named hsv. Black gave 0,0,0,100. CMYK has no print profile. |
+| Sample a pixel | Ran | `color pick FILE 500 308` returned #C1DCFF. `color copy 21 25 --path FILE --pasteboard NAME` used a private board. |
+| Copy hex | Ran | `color pick FILE 500 308` returned #C1DCFF. `color copy 21 25 --path FILE --pasteboard NAME` used a private board. |
+| Picker on frozen file | Ran | `overlay mode picker`, `overlay format oklch`, `overlay pick 20 20 --pasteboard NAME`. |
+| Choose copy format | Ran | `overlay mode picker`, `overlay format oklch`, `overlay pick 20 20 --pasteboard NAME`. |
+| Screen eyedropper | Pending | `color X Y` or `color` with permission. |
+| Cursor pixel | Pending | `color X Y` or `color` with permission. |
+| Palette history | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Standard swatches | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Previous color | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Color slider modes | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Paste a color | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Format template | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Alternate click format | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Info template | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Magnifier visibility setting | Gap | Only a subset of output formats is selectable in the file overlay. |
+| Two-point measurement | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
+| Angle | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
+| Area | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
+| Scale | Ran | `ruler 20 20 23 24 --scale 2` gave 6 × 8 pixels and distance 10. |
+| Measure overlay selection | Ran | `overlay mode ruler`, `overlay drag 20 20 120 70` on the file. |
+| Automatic horizontal run | Gap | Two endpoints must be provided for a measurement. |
+| Automatic vertical run | Gap | Two endpoints must be provided for a measurement. |
+| Edge tolerance | Gap | Two endpoints must be provided for a measurement. |
+| Retain multiple measurements | Gap | Two endpoints must be provided for a measurement. |
+| Nudge retained lines | Gap | Two endpoints must be provided for a measurement. |
+| Copy last measure | Gap | Two endpoints must be provided for a measurement. |
+| Pointer highlight preview | Ran | `highlight start --out highlight.png --pressed` wrote a file. |
+| Radius | Gap | No such per-user highlight controls in the current schema. |
+| Per-button colors | Gap | No such per-user highlight controls in the current schema. |
+| Follow during drag | Gap | No such per-user highlight controls in the current schema. |
+| Fade delay | Gap | No such per-user highlight controls in the current schema. |
+| Fade duration | Gap | No such per-user highlight controls in the current schema. |
+| Ripple size | Gap | No such per-user highlight controls in the current schema. |
+| Ripple intensity | Gap | No such per-user highlight controls in the current schema. |
+| Ripple duration | Gap | No such per-user highlight controls in the current schema. |
+| Start on login | Gap | No such per-user highlight controls in the current schema. |
+| Make a hidden pin | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
+| Initial position and size controls | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
+| Change zoom | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
+| Change opacity | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
+| Click through | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
+| Close | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
+| Picture a pin without showing it | Ran | `pin shot --file FILE --out pin.png`. |
+| On-screen dragging | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Double-click collapse | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Hover controls | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Mouse wheel zoom | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Reset | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Copy | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Zoom step | Gap | No matching user preference in the schema. |
+| Opacity step | Gap | No matching user preference in the schema. |
+| Smoothing choice | Gap | No matching user preference in the schema. |
+| Default anchor | Gap | No matching user preference in the schema. |
+| Edge inset | Gap | No matching user preference in the schema. |
+| Preserve center switch | Gap | No matching user preference in the schema. |
+| Shadow switch | Gap | No matching user preference in the schema. |
+| Border width | Gap | No matching user preference in the schema. |
+| Border color | Gap | No matching user preference in the schema. |
+| Background color | Gap | No matching user preference in the schema. |
+| Minimized dimensions | Gap | No matching user preference in the schema. |
+| Close-all shortcut | Gap | No matching user preference in the schema. |
+
+## Movies and animation
+
+[Animated gif maker](https://getsharex.com/docs/animated-gif-maker) · [Animated gif trimmer](https://getsharex.com/docs/animated-gif-trimmer) · [Video converter](https://getsharex.com/docs/video-converter) · [Video trimmer](https://getsharex.com/docs/video-trimmer) · [Video player](https://getsharex.com/docs/video-player) · [Video thumbnailer](https://getsharex.com/docs/video-thumbnailer)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Display recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Window recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Region recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Capture to GIF | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Pause | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Resume | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Stop | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Cursor visibility | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| Click effects | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| Capture duration | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| Recording controls | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| Capture rate | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| System audio | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| Microphone input | Access | `record start --microphone` needs separate consent. |
+| Recorder state | Ran | `record status` was idle. |
+| Generated AVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
+| Generated HEVC | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
+| Frame rate | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
+| Video properties | Ran | `video sample --out FILE.mp4 --duration 2 --fps 10`, also with `--codec hevc`. `video info FILE` read avc1 and hvc1, 640 × 360, no audio tracks. |
+| Silent MP4 conversion | Ran | `video render FILE --mute --width 320 --out export.mp4`. |
+| Width limit | Ran | `video render FILE --mute --width 320 --out export.mp4`. |
+| Trim video | Ran | `video trim FILE --from 0.5 --to 1.5 --out trim.mp4`. |
+| Sequence of stills | Ran | `video join A B --width 320 --height 200 --still 1 --out movie.mp4` produced a silent movie. |
+| Frame order | Ran | `video join A B --width 320 --height 200 --still 1 --out movie.mp4` produced a silent movie. |
+| Hold duration | Ran | `video join A B --width 320 --height 200 --still 1 --out movie.mp4` produced a silent movie. |
+| Animated GIF from video | Ran | `video gif FILE --from 0.5 --to 1.5 --fps 8 --width 260 --out short.gif`. |
+| Trim at GIF export | Ran | `video gif FILE --from 0.5 --to 1.5 --fps 8 --width 260 --out short.gif`. |
+| GIF frame rate | Ran | `video gif FILE --from 0.5 --to 1.5 --fps 8 --width 260 --out short.gif`. |
+| Animated WebP | Ran | `video webp FILE --fps 6 --width 280 --out short.webp`, or `video apng` with an APNG destination. |
+| APNG | Ran | `video webp FILE --fps 6 --width 280 --out short.webp`, or `video apng` with an APNG destination. |
+| Direct stills to GIF | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| Delay in milliseconds | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| Repeat count | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| Non-looping GIF | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| GIF frame stepping | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| Lossless GIF trim | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| Re-encoded GIF trim | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| GIF crop | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| VP8 | Gap | No matching encoder choice in `describe video`. |
+| VP9 | Gap | No matching encoder choice in `describe video`. |
+| AV1 | Gap | No matching encoder choice in `describe video`. |
+| MPEG-4 Part 2 | Gap | No matching encoder choice in `describe video`. |
+| WebM | Gap | No matching encoder choice in `describe video`. |
+| MKV | Gap | No matching encoder choice in `describe video`. |
+| AVI | Gap | No matching encoder choice in `describe video`. |
+| Manual GPU selection | Gap | No matching encoder choice in `describe video`. |
+| Target bitrate | Gap | No matching encoder choice in `describe video`. |
+| HDR tone-mapping control | Gap | No matching encoder choice in `describe video`. |
+| FFmpeg arguments | Gap | No matching encoder choice in `describe video`. |
+| Lossless trim selector | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
+| Keyframe seek | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
+| Twelve-frame scrub preview | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
+| Play | Pending | See [video edits](edit.md#videos) for the muted editor preview. |
+| Pause | Pending | See [video edits](edit.md#videos) for the muted editor preview. |
+| Seek | Pending | See [video edits](edit.md#videos) for the muted editor preview. |
+| Playback volume | Gap | The editor is a muted preview. |
+| Full-screen player | Gap | The editor is a muted preview. |
+| Frame-step keys | Gap | The editor is a muted preview. |
+| Frame by time | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
+| Frame width | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
+| Contact sheet grid | Ran | `video frame FILE --at 0.5 --width 280 --out still.png` and `video sheet FILE --columns 3 --rows 2 --width 180 --out sheet.png`. |
+| Random sampling | Gap | Frame and sheet exports are separate commands. |
+| Contact sheet margins | Gap | Frame and sheet exports are separate commands. |
+| Frame spacing | Gap | Frame and sheet exports are separate commands. |
+| Metadata header switch | Gap | Frame and sheet exports are separate commands. |
+| Timestamp switch | Gap | Frame and sheet exports are separate commands. |
+| Tile shadow | Gap | Frame and sheet exports are separate commands. |
+| Tile border | Gap | Frame and sheet exports are separate commands. |
+| Keep separate files switch | Gap | Frame and sheet exports are separate commands. |
+| Filename suffix | Gap | Frame and sheet exports are separate commands. |
+
+## Files and system tools
+
+[Hash checker](https://getsharex.com/docs/hash-checker) · [Index folder](https://getsharex.com/docs/index-folder) · [Metadata](https://getsharex.com/docs/metadata) · [Clipboard viewer](https://getsharex.com/docs/clipboard-viewer) · [Borderless window](https://getsharex.com/docs/borderless-window) · [Inspect window](https://getsharex.com/docs/inspect-window) · [Monitor test](https://getsharex.com/docs/monitor-test) · [Network monitor](https://getsharex.com/docs/network-monitor)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Hash one file | Ran | `hash FILE` then `hash FILE --check SHA256` against an independent digest. |
+| Check reference digest | Ran | `hash FILE` then `hash FILE --check SHA256` against an independent digest. |
+| Two-file hash comparison | Gap | Only SHA-256 with an optional reference is exposed. |
+| CRC-32 | Gap | Only SHA-256 with an optional reference is exposed. |
+| MD5 | Gap | Only SHA-256 with an optional reference is exposed. |
+| SHA-1 | Gap | Only SHA-256 with an optional reference is exposed. |
+| SHA-384 | Gap | Only SHA-256 with an optional reference is exposed. |
+| SHA-512 | Gap | Only SHA-256 with an optional reference is exposed. |
+| Hash progress | Gap | Only SHA-256 with an optional reference is exposed. |
+| Hash cancellation | Gap | Only SHA-256 with an optional reference is exposed. |
+| Recursive index | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
+| Relative names | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
+| File sizes | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
+| JSON | Ran | `index DIR --recursive` on a local output directory. Hidden entries and links are skipped. |
+| Depth limit | Gap | No matching index options. |
+| Folders only | Gap | No matching index options. |
+| Include hidden items | Gap | No matching index options. |
+| Aggregate folder sizes | Gap | No matching index options. |
+| Footer | Gap | No matching index options. |
+| Tree indentation | Gap | No matching index options. |
+| Blank lines | Gap | No matching index options. |
+| HTML | Gap | No matching index options. |
+| CSS | Gap | No matching index options. |
+| XML | Gap | No matching index options. |
+| Compact index | Gap | No matching index options. |
+| Metadata report | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
+| Freshly encoded PNG | Ran | `metadata FILE` and `image convert FILE --out clean.png`. Check the destination. This does not inspect visible content. |
+| Tag filter | Gap | No in-place modification of originals. |
+| Open metadata links | Gap | No in-place modification of originals. |
+| Lossless tag removal | Gap | No in-place modification of originals. |
+| Container-specific video tag removal | Gap | No in-place modification of originals. |
+| Clipboard formats | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
+| Read text | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
+| Read image | Ran | `clipboard view --pasteboard NAME`, `clipboard read --pasteboard NAME` and add `--out FILE` to save a picture. Named board only. |
+| Clipboard auto-refresh | Gap | Only explicit inspection and writes. |
+| Format-by-format viewer | Gap | Only explicit inspection and writes. |
+| Clear all clipboard formats | Gap | Only explicit inspection and writes. |
+| DIB and DIBV5 | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
+| Win32 class and handle | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
+| Window styles | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
+| Extended styles | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
+| Taskbar exclusion | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
+| Restyle third-party Win32 borders | Windows | These use Windows clipboard formats, HWND, Windows styles or the Windows shell. |
+| Top-level window bounds | Pending | `windows`, `inspect ID`. No inspection of the real desktop. |
+| Process and title | Pending | `windows`, `inspect ID`. No inspection of the real desktop. |
+| Pick a child control | Access | Would need Accessibility or the app’s cooperation. |
+| Manipulate another app’s window | Access | Would need Accessibility or the app’s cooperation. |
+| Color bars | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
+| Grid | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
+| Grayscale endpoints | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
+| Red | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
+| Green | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
+| Blue | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
+| Gradient | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
+| Arbitrary RGB and gray values | Gap | Fixed patterns only. |
+| Gradient endpoints and angle | Gap | Fixed patterns only. |
+| Line direction | Gap | Fixed patterns only. |
+| Adjustable checker size | Gap | Fixed patterns only. |
+| Motion speed | Gap | Fixed patterns only. |
+| Timed full-screen monitor test | Pending | `monitor test grid --display ID --seconds 10 --front`, `monitor status`, `monitor stop`. Excluded from proof. |
+| Automatic target | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Per-target ping | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Poll interval | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Time range | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Latency chart | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Availability | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Outage log | Gap | `network` supplies interface counters. These do not measure reachability. |
+| Reconnection events | Gap | `network` supplies interface counters. These do not measure reachability. |
+
+## Upload, links and storage
+
+[Overview](https://getsharex.com/) · [Custom uploader](https://getsharex.com/docs/custom-uploader) · [Remote storage browser](https://getsharex.com/docs/remote-storage-browser) · [Amazon s3](https://getsharex.com/docs/amazon-s3) · [Google cloud storage](https://getsharex.com/docs/google-cloud-storage) · [Cloudflare r2](https://getsharex.com/docs/cloudflare-r2)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Choose local destination | Ran | `uploader import FILE --id localfolder` using a folder profile, `share browse localfolder`, `uploader set localfolder`, `share latest`. |
+| Browse a folder profile | Ran | `uploader import FILE --id localfolder` using a folder profile, `share browse localfolder`, `uploader set localfolder`, `share latest`. |
+| Send to default | Ran | `uploader import FILE --id localfolder` using a folder profile, `share browse localfolder`, `uploader set localfolder`, `share latest`. |
+| Upload a file | Ran | `uploader test localdemo --file FILE` and `share latest --uploader localdemo` sent PNGs only to `tools/mock-host`. |
+| Upload a rendered capture | Ran | `uploader test localdemo --file FILE` and `share latest --uploader localdemo` sent PNGs only to `tools/mock-host`. |
+| Folder preview | Ran | `share folder DIR --uploader localdemo --dry-run`. Up to 100 visible regular files, no recursion. |
+| Upload folder | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
+| Upload clipboard image | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
+| Upload text | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
+| Upload from URL | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
+| Drag and drop | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
+| Watch directory | Pending | Use `share folder DIR --uploader ID --yes`, `clipboard read --out FILE` then file upload, `uploader test ID --input-file FILE`, `share fetch URL_FILE --uploader ID --name FILE --yes`, `system open FILE upload` or `watch add DIR WORKFLOW`. Review originals before sending. |
+| URL shortening | Pending | Use a configured URL profile, `system share ID` or `share link ID open --front`. |
+| Share URL | Pending | Use a configured URL profile, `system share ID` or `share link ID open --front`. |
+| Open result | Pending | Use a configured URL profile, `system share ID` or `share link ID open --front`. |
+| After-upload results | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
+| Link lookup | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
+| Copy URL | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
+| QR of URL | Ran | `share history`, `share link ID show`, `share link ID copy --pasteboard NAME`, `share link ID qr --out FILE`. QR requires a web link. A local file receipt was refused. |
+| Cancel transfer | Pending | `share status ID`, `share cancel ID`, `share delete ID --yes`. No deletion request made. |
+| Progress by transfer ID | Pending | `share status ID`, `share cancel ID`, `share delete ID --yes`. No deletion request made. |
+| Send deletion request | Pending | `share status ID`, `share cancel ID`, `share delete ID --yes`. No deletion request made. |
+| SXCU import | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
+| Profile name | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
+| Image destination | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
+| Endpoint | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
+| Show profile | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
+| List profiles | Ran | `uploader import FILE --id localdemo`, `uploader show localdemo`, `uploader list`. Fixture contained no credentials. |
+| PUT | Ran | `uploader test localdemo --file FILE` to the local binary route returned HTTP 201 and a Location URL. |
+| Binary body | Ran | `uploader test localdemo --file FILE` to the local binary route returned HTTP 201 and a Location URL. |
+| Header result | Ran | `uploader test localdemo --file FILE` to the local binary route returned HTTP 201 and a Location URL. |
+| POST | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
+| Multipart form | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
+| File field | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
+| Filename argument | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
+| JSON array path | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
+| Thumbnail URL | Ran | `uploader test localform --file sample.png` sent field file and title from filename. HTTP 200 returned image and thumbnail URLs. Received bytes matched. |
+| Version | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| Text destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| File destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| Shortener destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| Link destination | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| GET | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| PATCH | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| DELETE | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| Query parameters | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| Custom headers | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| No body | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| Form encoding | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| JSON body | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| XML body | Pending | See [uploader profiles](../skills/shatter/REFERENCE.md) and `uploader show ID`. No credentials or outside hosts in the run. |
+| Response text | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Response URL | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| XML lookup | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Regex | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Input text | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Random choice | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Selection | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Input prompt | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Output prompt | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Base64 | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Error mapping | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Deletion link | Pending | `uploader test ID --input-file FILE --choice 0 --value-file FILE` supplies explicit inputs. Inspect the returned output. Deletion links are protected. |
+| Full JSONPath queries | Gap | Use keys and array indices. Requests take explicit choices and return results. |
+| Interactive prompt windows | Gap | Use keys and array indices. Requests take explicit choices and return results. |
+| Recursive folder upload | Gap | Use keys and array indices. Requests take explicit choices and return results. |
+| Post-upload action chooser | Gap | Use keys and array indices. Requests take explicit choices and return results. |
+| Public profile catalog | Ran | `uploader presets` listed two profiles, both marked unverified. Neither was contacted. |
+| Amazon S3 | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
+| Custom bucket domain | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
+| Signed link lifetime | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
+| R2 endpoint and auto region | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
+| Google Cloud interoperability keys | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
+| WebDAV | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
+| SFTP | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
+| Imgur account | Access | Needs a separately approved provider account. No provider-specific success inferred from SXCU support. |
+| OAuth destinations | Access | Needs a separately approved provider account. No provider-specific success inferred from SXCU support. |
+| Commercial hosting | Access | Needs a separately approved provider account. No provider-specific success inferred from SXCU support. |
+| FTP | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+| FTPS | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+| S3 listing | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+| Remote search | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+| Sort controls | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+| Remote download | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+| Remote folder creation | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+| Rename | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+| Remote image preview | Gap | `share browse` covers local folders and configured SFTP. Receipts only cover Shatter’s own transfers. |
+
+## Launch, automation and preferences
+
+[Command line arguments](https://getsharex.com/docs/command-line-arguments) · [Dev builds](https://getsharex.com/docs/dev-builds) · [Actions](https://getsharex.com/actions) · [Screenshots](https://getsharex.com/screenshots)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Silent isolated development instance | Ran | `SHATTER_WINDOW=0 tools/dev up --built` and `tools/dev status --json`. Development registers no global shortcuts. |
+| Check status | Ran | `SHATTER_WINDOW=0 tools/dev up --built` and `tools/dev status --json`. Development registers no global shortcuts. |
+| Read shortcuts | Ran | `keys list` returned zero registered. `keys press region FILE` opened an offscreen file selection, closed with `overlay close`. |
+| File-backed shortcut | Ran | `keys list` returned zero registered. `keys press region FILE` opened an offscreen file selection, closed with `overlay close`. |
+| Settings schema | Ran | `settings list`, `settings get after_select`, `settings apply '{"save_after_capture":false,"copy_after_capture":false,"toast":false,"sound":false}'` in the development home. |
+| Read one key | Ran | `settings list`, `settings get after_select`, `settings apply '{"save_after_capture":false,"copy_after_capture":false,"toast":false,"sound":false}'` in the development home. |
+| Apply settings together | Ran | `settings list`, `settings get after_select`, `settings apply '{"save_after_capture":false,"copy_after_capture":false,"toast":false,"sound":false}'` in the development home. |
+| Hotkey assignment | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
+| Custom workflow binding | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
+| Task CLI alias | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
+| Workflow CLI alias | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
+| Startup | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
+| Notification sounds | Pending | See `keys set JSON`, `workflow set NAME FILE`, `FILE -task NAME`, `-workflow NAME`, `up`, `settings set sound true`. No system bindings or sound changes tested. |
+| Multiple simultaneous installed instances | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
+| Portable configuration precedence | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
+| Per-launch shortcut suppression | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
+| Install development build from preferences | Gap | Shatter has one signed resident per home. Development tools isolate a checkout. No in-app release channel switch. |
+| Registry policy for updates | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Registry upload policy | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Registry logging policy | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Registry personal path | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Explorer shell commands | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Silent installer | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Very silent installer | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Skip launch installer flag | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Installer update flag | Windows | Windows registry, Explorer and Windows setup switches are platform specific. Mac installation uses `tools/install`. |
+| Remappable editor shortcuts | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Theme icon packs | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Menu spacing | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Sidebar spacing | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Custom accent | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Full UI translations | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+| Cross-platform build selector | Gap | No matching keys in the checked schema. Shatter targets macOS. |

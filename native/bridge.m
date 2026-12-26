@@ -19,6 +19,7 @@ static void Open(void) {
     ShatterOpenHistory();
     ShatterOpenCapture();
     ShatterOpenImage();
+    ShatterOpenClipboard();
     ShatterOpenTools();
     ShatterOpenOverlay();
     ShatterOpenRender();

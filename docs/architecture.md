@@ -119,7 +119,8 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `history.m` | `history.changes` |
 | `capture.m` | `screen.desktop` `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.formats` `image.options` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.write` `name.offset` `name.folder` `archive.stage` |
-| `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `clipboard.clear` `file.metadata.links` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `link.open` |
+| `clipboard.m` | `clipboard.reserve` `clipboard.retract` `clipboard.view` `clipboard.clear`, shared pasteboard access and isolated writer |
+| `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `file.metadata.links` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
 | `render.m` | `render` `render.kinds` `render.measure` |
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |

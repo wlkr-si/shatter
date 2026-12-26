@@ -1385,87 +1385,6 @@ static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, ShatterE
   return SaveCanvas(c,input[@"out"],error);
 }
 
-static NSUInteger ClipboardLimit(NSUInteger count) {
-  return MIN(count, 128);
-}
-
-static NSArray *ClipboardTypes(NSArray<NSPasteboardType> *types) {
-  NSMutableArray *out = [NSMutableArray array];
-  for (NSString *type in types) {
-    if (out.count == 32) break;
-    if ([type lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 255) [out addObject:type];
-  }
-  return out;
-}
-
-static NSDictionary *ClipboardTool(NSDictionary *input, BOOL clear, ShatterError error) {
-  NSPasteboard *board = ShatterBoard(input);
-  NSInteger change = board.changeCount;
-  BOOL matched = [input[@"change"] isEqual:@(change)];
-  if (clear && input[@"change"] && !matched) {
-    return ShatterFail(error, @"conflict", @"The clipboard changed. Review it before clearing.");
-  }
-  NSString *type = ShatterPath(input[@"type"]) ? input[@"type"] : nil;
-  if (!clear && !type && matched) return @{@"change":@(change), @"unchanged":@YES};
-  NSArray *declared = board.types ?: @[];
-  if (clear) return @{@"changed":@NO, @"dry":@YES, @"would_change":(declared.count ? @YES : @NO)};
-  NSArray<NSPasteboardItem *> *items = board.pasteboardItems ?: @[];
-  if (ShatterPrivateBoard(board, items)) {
-    if (type) return ShatterFail(error, @"refused", @"This clipboard is private.");
-    return @{@"change":@(change), @"private":@YES, @"items":@[], @"types":@[]};
-  }
-  if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
-  if (type) {
-    NSUInteger at = [input[@"item"] unsignedIntegerValue];
-    if ((input[@"change"] && !matched) || board.changeCount != change) {
-      return ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
-    }
-    if (at >= items.count || ![items[at].types containsObject:type]) {
-      return ShatterFail(error, @"not-found", @"Choose a current item and format from clipboard view.");
-    }
-    NSData *data = [items[at] dataForType:type];
-    if (board.changeCount != change) {
-      return ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
-    }
-    if (!data) {
-      return ShatterFail(error, @"failed", @"The clipboard owner could not provide that format.");
-    }
-    NSUInteger size = MIN(data.length, 4096);
-    BOOL text = [[UTType typeWithIdentifier:type] conformsToType:UTTypeText];
-    NSString *preview = nil;
-    if (text) {
-      NSUInteger floor = size > 3 && size < data.length ? size - 3 : size;
-      for (; size >= floor; size--) {
-        preview = [[NSString alloc] initWithBytes:data.bytes length:size encoding:NSUTF8StringEncoding];
-        if (preview || size == 0) break;
-      }
-    }
-    if (!preview) {
-      size = MIN(data.length, 128);
-      const uint8_t *bytes = data.bytes;
-      NSMutableString *hex = [NSMutableString stringWithCapacity:size * 3];
-      for (NSUInteger i = 0; i < size; i++) [hex appendFormat:i ? @" %02X" : @"%02X", bytes[i]];
-      preview = hex;
-      text = NO;
-    }
-    return @{@"change":@(change), @"item":@(at), @"type":type, @"bytes":@(data.length),
-             @"encoding":text ? @"text" : @"hex", @"preview":preview, @"truncated":(size < data.length ? @YES : @NO)};
-  }
-  NSMutableArray *formats = [NSMutableArray array];
-  BOOL truncated = items.count > ClipboardLimit(items.count);
-  for (NSUInteger i = 0; i < ClipboardLimit(items.count); i++) {
-    NSArray *shown = ClipboardTypes(items[i].types);
-    if (shown.count < items[i].types.count) truncated = YES;
-    [formats addObject:@{@"item":@(i), @"types":shown}];
-  }
-  NSArray *shown = ClipboardTypes(declared);
-  if (shown.count < declared.count) truncated = YES;
-  if (change != board.changeCount) return ShatterFail(error, @"conflict", @"The clipboard changed. Read its formats again.");
-  BOOL automatic = NO;
-  if (@available(macOS 15.4, *)) automatic = board.accessBehavior == NSPasteboardAccessBehaviorAlwaysAllow;
-  return @{@"change":@(change), @"automatic":@(automatic), @"items":formats, @"types":shown, @"truncated":truncated ? @YES : @NO};
-}
-
 static BOOL MetadataAddress(NSURL *url) {
   return url.host.length && [@[@"http", @"https"] containsObject:url.scheme.lowercaseString] && !url.user && !url.password;
 }
@@ -1623,17 +1542,6 @@ void ShatterOpenTools(void) {
              @"created": @(attrs.fileCreationDate.timeIntervalSince1970), @"image": Printable(info ?: @{})};
   });
   ShatterRegister(@"file.metadata.links", PictureLinks);
-  ShatterRegister(@"clipboard.view", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return ShatterBoardAccess(YES, error, ^NSDictionary *(ShatterError failure) {
-      return ClipboardTool(input, NO, failure);
-    });
-  });
-  ShatterRegister(@"clipboard.clear", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    if (![input[@"dry"] boolValue]) return ShatterWriteBoard(input, nil, YES, error);
-    return ShatterBoardAccess(YES, error, ^NSDictionary *(ShatterError failure) {
-      return ClipboardTool(input, YES, failure);
-    });
-  });
   ShatterRegister(@"image.combine", Combine);
   ShatterRegister(@"image.split", Split);
   ShatterRegister(@"image.publish-folder", ^NSDictionary *(NSDictionary *input, ShatterError error) {

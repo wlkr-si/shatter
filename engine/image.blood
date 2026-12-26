@@ -220,6 +220,10 @@ priv fn archive_tool(format: str) -> str needs { std.sys.Fs } {
     ""
 }
 
+priv fn archive_capture(id: str, dry: bool) -> str needs { World } {
+    if dry { edit(shatter.put_text("{\"ask\":\"edit.show\"}", "id", id)) } else { outgoing(id, "{}") }
+}
+
 priv fn archive_receipt(request: str, disconnected: || -> bool) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request, "dry")
     let out = shatter.text(request, "out")
@@ -234,7 +238,7 @@ priv fn archive_receipt(request: str, disconnected: || -> bool) -> str needs { W
     let sources = std.json.decode<Vec<str>>(shatter.field(request, "sources").encode()) ?? []
     if !id.is_empty() {
         if !sources.is_empty() { return shatter.refuse("usage", "Choose an archive capture ID or file paths.") }
-        let result = if dry { edit(shatter.put_text("{\"ask\":\"edit.show\"}", "id", id)) } else { outgoing(id, "{}") }
+        let result = archive_capture(id, dry)
         if !shatter.text(result, "error").is_empty() { return result }
         sources.push(shatter.text(result, "path"))
     }
@@ -250,12 +254,22 @@ priv fn archive_receipt(request: str, disconnected: || -> bool) -> str needs { W
         let clean = std.path.normalize(source)
         let path = if clean.starts_with("/tmp/") || clean.starts_with("/var/") { "/private$clean" } else { clean.clone() }
         let match_path = if path.starts_with("/System/Volumes/Data/") { path[20..].clone() } else { path.clone() }
-        let name = std.path.file_name(path) ?? ""
-        if name.is_empty() || path == "/" { return shatter.refuse("refused", "Choose local archive inputs.") }
-        if shatter.guarded_path(match_path) { return shatter.refuse("refused", "Choose archive inputs outside protected folders.") }
-        if library == match_path || library.starts_with("$match_path/") || (id.is_empty() && match_path.starts_with("$library/")) {
-            return shatter.refuse("refused", "Archive exported files or a capture ID instead of Shatter’s private files.")
+        if path == "/" || shatter.guarded_path(match_path) { return shatter.refuse("refused", "Choose local archive inputs outside protected folders.") }
+        if library == match_path || library.starts_with("$match_path/") {
+            return shatter.refuse("refused", "Choose archive inputs outside the Shatter library.")
         }
+        if id.is_empty() && match_path.starts_with("$library/") {
+            let owner = library_owner(match_path)?
+            if owner.is_empty() || (std.path.parent(match_path) ?? "") != "$library/captures/$owner" ||
+               !(std.sys.Fs.lstat(match_path)?.kind is .File) {
+                return shatter.refuse("refused", "Choose a capture picture or export the file first.")
+            }
+            let result = archive_capture(owner, dry)
+            if !shatter.text(result, "error").is_empty() { return result }
+            path = shatter.text(result, "path")
+        }
+        let name = std.path.file_name(path) ?? ""
+        if name.is_empty() { return shatter.refuse("refused", "Choose local archive inputs.") }
         if !names.insert(std.text.lower(name)) { return shatter.refuse("conflict", "Choose archive inputs with distinct names.") }
         members.push("./$name")
         paths.push(path.clone())

@@ -1,5 +1,6 @@
 #import "bridge.h"
 #import <Accelerate/Accelerate.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -79,35 +80,43 @@ static int FixedEdge(const float *rows, int h, int count, BOOL bottom) {
   return detail >= 3 ? count : 0;
 }
 
-static int ScrollBar(Frame a, Frame b) {
-  int limit = MIN(Gutter, a.w / 12);
+static NSData *Margin(Frame f) {
+  int w = MIN(Gutter, f.w / 12);
+  NSMutableData *data = [NSMutableData dataWithLength:f.h * w * sizeof(uint32_t)];
+  uint32_t *columns = data.mutableBytes;
+  for (int y = 0; y < f.h; y++)
+    memcpy(columns + y*w, f.pixels + (y+1)*f.w - w, w * sizeof(uint32_t));
+  return data;
+}
+
+static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int dy) {
+  const uint32_t *a = one.bytes, *b = two.bytes;
+  int w = (int)(one.length / sizeof(uint32_t)) / h;
   int first = -1, last = -1;
-  for (int i = 0; i < limit; i++) {
-    int x = a.w - 1 - i, run = 0, longest = 0, transitions = 0;
-    for (int y = 1; y < a.h; y++) {
-      int at = y * a.w + x;
-      BOOL flat = a.pixels[at] == a.pixels[at-a.w] && b.pixels[at] == b.pixels[at-a.w];
+  for (int x = w-1; x >= 0; x--) {
+    int run = 0, longest = 0, transitions = 0, residual = 0;
+    for (int y = top+1; y < h-bottom; y++) {
+      int at = y*w + x;
+      BOOL flat = a[at] == a[at-w] && b[at] == b[at-w];
       transitions += !flat;
-      run = flat && a.pixels[at] != b.pixels[at] ? run + 1 : 0;
+      run = flat && a[at] != b[at] ? run + 1 : 0;
       longest = MAX(longest, run);
+      if (y + dy >= top && y + dy < h-bottom && a[at + dy*w] != b[at]) residual++;
     }
-    if (transitions <= 24 && longest >= 4) {
-      if (first < 0) first = i;
-      last = i;
+    if (transitions <= 24 && longest >= 4 && residual >= 4) {
+      if (first < 0) first = x;
+      last = x;
     } else if (last >= 0) break;
   }
-  if (first < 0 || first > 12 || last - first < 1 || last == limit - 1) return 0;
-  int trim = last + 1;
-  for (int i = 0; i < first && trim < limit; i++) {
+  int gap = w - first - 1;
+  if (first < 0 || gap > 12 || first - last < 1 || last == 0) return 0;
+  for (int i = 0; i < gap && last > 0; i++) {
     int same = 0;
-    for (int y = 0; y < a.h; y++) {
-      int x = (y + 1) * a.w - 1;
-      same += a.pixels[x - trim] == a.pixels[x];
-    }
-    if (same < a.h * 0.8) break;
-    trim++;
+    for (int y = 0; y < h; y++) same += a[y*w+last-1] == a[(y+1)*w-1];
+    if (same < h * 0.8) break;
+    last--;
   }
-  return trim;
+  return w - last;
 }
 
 static NSData *Gradients(NSData *signature, int top, int rows) {
@@ -148,19 +157,14 @@ static NSArray *Matches(NSData *one, NSData *two, int rows) {
 static NSDictionary *Measure(NSArray *files, NSError **error) {
   NSMutableArray<NSData *> *strips = [NSMutableArray array];
   int w = 0, h = 0, top = 0, bottom = 0, right = 0;
-  CGContextRef first = NULL;
+  NSMutableArray<NSData *> *margins = [NSMutableArray array];
   for (NSString *path in files) {
     CGContextRef context = ReadFrame(path, w, h, error);
-    if (!context) {
-      if (first) CGContextRelease(first);
-      return nil;
-    }
-    if (!first) {
-      first = CGContextRetain(context);
+    if (!context) return nil;
+    if (!w) {
       w = (int)CGBitmapContextGetWidth(context);
       h = (int)CGBitmapContextGetHeight(context);
       if ((uint64_t)files.count * h * h > 500000000 || (uint64_t)files.count * w * h > 536870912) {
-        CGContextRelease(first);
         CGContextRelease(context);
         *error = ShatterRefusal(@"refused", @"Use fewer frames or a smaller scroll area.");
         return nil;
@@ -176,13 +180,11 @@ static NSDictionary *Measure(NSArray *files, NSError **error) {
         int i = (h - 1 - n) * Columns;
         if (Different(a + i, b + i)) bottom = n;
       }
-      int bar = ScrollBar((Frame){w, h, CGBitmapContextGetData(first)}, current);
-      right = MAX(right, bar);
     }
+    [margins addObject:Margin(current)];
     [strips addObject:strip];
     CGContextRelease(context);
   }
-  CGContextRelease(first);
   top = FixedEdge(strips.firstObject.bytes, h, top, NO);
   bottom = FixedEdge(strips.firstObject.bytes, h, bottom, YES);
   int rows = h - top - bottom - 1;
@@ -191,7 +193,13 @@ static NSDictionary *Measure(NSArray *files, NSError **error) {
   for (NSData *strip in strips) {
     @autoreleasepool {
       NSData *current = Gradients(strip, top, rows);
-      if (previous) [pairs addObject:[lastStrip isEqualToData:strip] ? @[@{@"dy": @0, @"error": @0}] : Matches(previous, current, rows)];
+      if (previous) {
+        NSArray *matches = [lastStrip isEqualToData:strip] ? @[@{@"dy": @0, @"error": @0}] : Matches(previous, current, rows);
+        int dy = [matches.firstObject[@"dy"] intValue];
+        int bar = ScrollBar(margins[pairs.count], margins[pairs.count+1], h, top, bottom, dy);
+        right = MAX(right, bar);
+        [pairs addObject:matches];
+      }
       lastStrip = strip;
       previous = current;
     }
@@ -273,7 +281,81 @@ static NSDictionary *Join(NSDictionary *input, NSError **error) {
   return @{@"w": @(width), @"h": @(total), @"changed": @YES};
 }
 
+static NSNumber *activeSession;
+
+static BOOL CanScroll(void) {
+  return AXIsProcessTrusted() && CGPreflightPostEventAccess();
+}
+
+static BOOL Advance(NSDictionary *frame, NSError **error) {
+  if (!CanScroll()) {
+    *error = ShatterRefusal(@"permission", @"Automatic scrolling needs existing Accessibility access. Scroll by hand instead.");
+    return NO;
+  }
+  pid_t pid = [frame[@"pid"] intValue];
+  CGWindowID target = [frame[@"window"] unsignedIntValue];
+  NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+  if (pid > 0 && target && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid) {
+    for (NSDictionary *window in windows) {
+      if ([window[(__bridge NSString *)kCGWindowLayer] integerValue] != 0) continue;
+      if ([window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] != target ||
+          [window[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid) break;
+      CGRect bounds;
+      if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(__bridge NSString *)kCGWindowBounds], &bounds)) break;
+      int amount = (int)floor(bounds.size.height * 0.4);
+      if (amount <= 0) break;
+      CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -amount);
+      if (!wheel) break;
+      CGEventSetLocation(wheel, CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds)));
+      CGEventPostToPid(pid, wheel);
+      CFRelease(wheel);
+      return YES;
+    }
+  }
+  *error = ShatterRefusal(@"refused", @"Keep the chosen window in front for automatic scrolling.");
+  return NO;
+}
+
+static void RegisterScrolling(void) {
+  NSObject *gate = [NSObject new];
+  ShatterRegister(@"scroll.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    @synchronized (gate) {
+      if ([input[@"auto"] boolValue]) return @{@"active": @((BOOL)(activeSession != nil)), @"available": @(CanScroll())};
+      return @{@"active": @((BOOL)(activeSession != nil))};
+    }
+  });
+  ShatterRegister(@"scroll.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSNumber *session = input[@"session"];
+    if (!shatter_resident() || ![session isKindOfClass:NSNumber.class] || !session.unsignedLongLongValue) {
+      *error = ShatterRefusal(@"refused", @"Use scroll start in the signed resident.");
+      return nil;
+    }
+    @synchronized (gate) {
+      if (activeSession && ![activeSession isEqual:session]) {
+        *error = ShatterRefusal(@"busy", @"Finish the current scroll capture first.");
+        return nil;
+      }
+      if (input[@"advance"] && !Advance(input[@"advance"], error)) return nil;
+      activeSession = session;
+    }
+    int delay = input[@"advance"] ? 480 : 120;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      @synchronized (gate) {
+        if ([activeSession isEqual:session]) ShatterEmit(@"scroll.tick", @{@"session": session});
+      }
+    });
+    return @{@"active": @YES};
+  });
+  ShatterRegister(@"scroll.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    @synchronized (gate) {
+      if ([activeSession isEqual:input[@"session"]]) activeSession = nil;
+      return @{@"active": @((BOOL)(activeSession != nil))};
+    }
+  });
+}
+
 void ShatterOpenStitch(void) {
+  RegisterScrolling();
   ShatterRegister(@"stitch", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSArray *files = input[@"files"];
     if (![files isKindOfClass:NSArray.class] || !files.count || files.count > 256) {

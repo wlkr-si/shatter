@@ -14,6 +14,7 @@ pub fn answer(request: str) -> str needs { World } {
         "pin.open" | "pin.list" | "pin.set" | "pin.shot" | "pin.close" => pin(request),
         "codes.read" | "codes.make" => codes(request),
         "text.read" | "text.languages" => read_text(request),
+        "scroll.start" | "scroll.status" | "scroll.stop" => scroll(request),
         "stitch" => stitch(request),
         "capture" => capture_still(request),
         "capture.status" | "capture.stop" => timed_control(request),
@@ -57,6 +58,7 @@ pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
         "record.control" => { let _ = record(json) }
         "record.ended" => recorded(json),
+        "scroll.tick" => { let _ = scroll(json) }
         "capture.tick" => timed_tick(json),
         "desk.ready" | "key" | "tray" | "toast" => desk_event(json),
         "pin.input" => pin_input(json),

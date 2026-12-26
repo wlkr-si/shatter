@@ -66,3 +66,198 @@ pub fn stitch(request: str) -> str needs { World } {
     }
     joined(files, request, r#"{"source":"stitch","name":"stitch.png"}"#)
 }
+
+@derive(std.Json)
+priv struct ScrollRun {
+    session: u64 = 0
+    state: str = "idle"
+    target: str = ""
+    metadata: str = ""
+    auto: bool = false
+    samples: u64 = 0
+    frames: u64 = 0
+    limit: u64 = 256
+    stationary: u64 = 0
+    id: str = ""
+    reason: str = ""
+}
+
+priv fn scroll_file() -> str needs { std.sys.Env } { "${home()}/run/inbox/transfer-scroll.json" }
+
+priv fn frame_folder(session: u64) -> str needs { std.sys.Env } { "${home()}/run/inbox/transfer-scroll-$session" }
+
+priv fn scroll_read() -> ScrollRun needs { World } {
+    std.json.decode<ScrollRun>(read_json(scroll_file()) ?? "") ?? ScrollRun {}
+}
+
+priv fn scroll_view(run: ScrollRun) -> str {
+    let active = run.state == "watching" || run.state == "joining"
+    "{\"active\":$active,\"state\":${shatter.quote(run.state)},\"auto\":${run.auto},\"samples\":${run.samples},\"frames\":${run.frames},\"limit\":${run.limit},\"id\":${shatter.quote(run.id)},\"reason\":${shatter.quote(run.reason)}}"
+}
+
+priv fn scroll_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open("${home()}/run/scroll.lock", .ReadWriteCreateNoFollow)?
+    errdefer { std.sys.Fs.close(move lock) ?? () }
+    let until = std.sys.Clock.now() + 11_000_000_000
+    loop {
+        try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) || std.sys.Clock.now() >= until { fail std.sys.IoError { kind, path } }
+                std.time.sleep(std.time.millis(10))
+                continue
+            }
+        }
+        return lock
+    }
+}
+
+priv fn scroll_target(request: str) -> str {
+    let options = scroll_options(request, ["window", "x", "y", "w", "h", "auto"])
+    if !options.is_empty() { return options }
+    if !shatter.field(request, "auto").is_null() && !shatter.field(request, "auto").is_bool() {
+        return shatter.refuse("usage", "Give a boolean for auto.")
+    }
+    let window = shatter.field(request, "window")
+    if !window.is_null() {
+        for key in ["x", "y", "w", "h"] {
+            if !shatter.field(request, key).is_null() { return shatter.refuse("usage", "Choose a window or an area.") }
+        }
+        let id = window.as_u64() ?? 0
+        if id == 0 || id > 4294967295 { return shatter.refuse("usage", "Give a window ID from windows.") }
+        return "{\"kind\":\"window\",\"window\":$id}"
+    }
+    if shatter.flag(request, "auto") { return shatter.refuse("usage", "Choose --window ID for automatic scrolling.") }
+    for key in ["x", "y", "w", "h"] {
+        let n = shatter.field(request, key).as_i64() ?? 1000001
+        if n < -1000000 || n > 1000000 || ((key == "w" || key == "h") && n <= 0) {
+            return shatter.refuse("usage", "Give scroll start --area X Y W H or --window ID.")
+        }
+    }
+    shatter.put(request, "kind", shatter.quote("region"))
+}
+
+priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys.IoError } {
+    let folder = frame_folder(run.session)
+    let path = "$folder/${run.frames}.png"
+    let frame = shatter.native.call("screen.capture", shatter.put(run.target, "out", shatter.quote(path)))
+    if !shatter.text(frame, "code").is_empty() { return frame }
+    let w = shatter.field(frame, "w").as_u64() ?? 0
+    let h = shatter.field(frame, "h").as_u64() ?? 0
+    if run.frames == 0 {
+        if w < 32 || h < 32 || w > 16384 || h > 8192 || w * h > 16777216 {
+            return shatter.refuse("refused", "Choose a scroll area at least 32 pixels wide and tall, up to 16 megapixels and 8192 rows.")
+        }
+        run.limit = std.num.min(256, std.num.min(500000000 / (h*h), 536870912 / (w*h)))
+        run.metadata = shatter.put(shatter.put(frame, "source", shatter.quote("scroll")), "name", shatter.quote("scroll.png"))
+        if shatter.text(run.target, "kind") == "window" {
+            let pid = shatter.field(frame, "pid").as_u64() ?? 0
+            if pid == 0 { return shatter.refuse("refused", "Choose a window with a running owner.") }
+            run.target = shatter.put(run.target, "pid", "$pid")
+        }
+    } else if w != (shatter.field(run.metadata, "w").as_u64() ?? 0) || h != (shatter.field(run.metadata, "h").as_u64() ?? 0) {
+        return shatter.refuse("refused", "The scroll area changed size. Keep it the same size while scrolling.")
+    }
+    run.samples += 1
+    if run.frames > 0 && same_picture(path, "$folder/${run.frames - 1}.png")? {
+        run.stationary += 1
+        std.sys.Fs.remove(path)?
+    } else {
+        run.frames += 1
+        run.stationary = 0
+    }
+    ""
+}
+
+priv fn release_scroll(session: u64) needs { World } {
+    let _ = shatter.native.call("scroll.stop", "{\"session\":$session}")
+    std.sys.Fs.remove_tree(frame_folder(session)) ?? ()
+}
+
+priv fn finish_scroll(mut run: ScrollRun, request: str) -> str needs { World } fails { std.sys.IoError } {
+    defer { release_scroll(run.session) }
+    run.state = "joining"
+    std.sys.Fs.write_atomic(scroll_file(), std.json.encode(run))?
+    let files: Vec<str> = []
+    for i in 0..run.frames { files.push("${frame_folder(run.session)}/$i.png") }
+    let result = joined(files, request, run.metadata)
+    run.id = shatter.text(result, "id")
+    run.state = if run.id.is_empty() { "failed" } else { "done" }
+    if run.state == "failed" { run.reason = shatter.text(result, "error") }
+    run.metadata = ""
+    run.target = ""
+    std.sys.Fs.write_atomic(scroll_file(), std.json.encode(run))?
+    shatter.put(result, "scroll", scroll_view(run))
+}
+
+priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let op = shatter.text(request, "ask")
+    let start = op == "scroll.start"
+    let stop = op == "scroll.stop"
+    let lock = scroll_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let run = scroll_read()
+    if start {
+        if run.state == "watching" { return shatter.refuse("busy", "Use scroll stop before starting another scroll capture.") }
+        let target = scroll_target(request)
+        if !shatter.text(target, "code").is_empty() { return target }
+        let auto = shatter.flag(request, "auto")
+        if shatter.flag(request, "dry") { return shatter.put(shatter.put(target, "changed", "false"), "dry", "true") }
+        if auto && !shatter.flag(shatter.native.call("scroll.state", r#"{"auto":true}"#), "available") {
+            return shatter.refuse("permission", "Automatic scrolling needs existing Accessibility access. Scroll by hand instead.")
+        }
+        run = ScrollRun { session: std.sys.Clock.now(), target, auto, state: "watching" }
+        std.sys.Fs.create_dir_mode(frame_folder(run.session), 448)?
+    } else {
+        if stop {
+            let options = scroll_options(request, ["out"])
+            if !options.is_empty() { return options }
+            let issue = stitch_destination(request)
+            if !issue.is_empty() { return issue }
+            if run.state != "watching" && !shatter.text(request, "out").is_empty() {
+                if run.id.is_empty() { return shatter.refuse("not-found", "Start a scroll capture before saving it.") }
+                let export = shatter.put(shatter.put(request, "ask", shatter.quote("export")), "id", shatter.quote(run.id))
+                return shatter.put(edit(export), "scroll", scroll_view(run))
+            }
+            if shatter.flag(request, "dry") || run.state != "watching" {
+                return shatter.put(scroll_view(run), "changed", "false")
+            }
+        } else if run.state != "watching" || run.session != (shatter.field(request, "session").as_u64() ?? 0) {
+            return ""
+        }
+    }
+    errdefer {
+        release_scroll(run.session)
+        std.sys.Fs.remove(scroll_file()) ?? ()
+    }
+    let failure = sample_scroll(mut run)?
+    if !failure.is_empty() {
+        if start {
+            release_scroll(run.session)
+            return failure
+        }
+        run.reason = shatter.text(failure, "error")
+    } else if run.frames >= run.limit || std.sys.Clock.now() - run.session >= 120_000_000_000 {
+        run.reason = "Capture limit reached."
+    } else if run.auto && run.stationary >= 2 {
+        run.reason = "The page stopped moving."
+    }
+    if stop || !run.reason.is_empty() { return finish_scroll(mut run, request)? }
+    let timer = "{\"session\":${run.session}}"
+    if run.auto { timer = shatter.put(timer, "advance", run.target) }
+    let next = shatter.native.call("scroll.start", timer)
+    if !shatter.text(next, "code").is_empty() {
+        if start {
+            release_scroll(run.session)
+            return next
+        }
+        run.reason = shatter.text(next, "error")
+        return finish_scroll(mut run, request)?
+    }
+    std.sys.Fs.write_atomic(scroll_file(), std.json.encode(run))?
+    shatter.put(scroll_view(run), "changed", "true")
+}
+
+pub fn scroll(request: str) -> str needs { World } {
+    if shatter.text(request, "ask") == "scroll.status" { return scroll_view(scroll_read()) }
+    try { scroll_change(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

@@ -39,6 +39,8 @@ Use `capture screen` for the main display, `--display ID` for one or `--all` for
 
 Add `--pointer` to include the cursor or `--delay SECONDS` to wait up to 30 seconds. Capture keeps an original in history. By default it also saves and copies. Choose actions explicitly with `--save`, `--out FILE` or `--copy [--pasteboard NAME]`. Use `--no-save --no-copy` for history alone.
 
+Use `scroll start --area X Y W H` in screen points or `scroll start --window ID`, scroll slowly by hand, check `scroll status` and finish with `scroll stop [--out page.png]`. Shatter stores just the joined page. With existing Accessibility access, `--window ID --auto` scrolls the front window until the page stops moving. Capture ends after two minutes or the reported frame limit. Read the finished ID with `scroll status`.
+
 Join overlapping, equal-sized frames with `stitch a.png b.png c.png --out page.png`. It keeps the page in history. Use `--dry-run` to check dimensions, cropped edges and offsets first. When every frame repeats the same rows, give the expected signed distance with `--step PIXELS`.
 
 For a bounded series use `capture region 0 0 400 300 --every 5 --limit 12 --skip-unchanged`. The resident takes the first picture after any `--delay`, counts attempts including unchanged pictures, and keeps only changes in history when requested. Timed captures use history alone unless you add `--save` or `--copy`. For a custom save folder protected by macOS, keep the series in history and export afterward. A window stays bound to its original ID and process. Check `capture status` and end early with `capture stop`.

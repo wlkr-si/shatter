@@ -308,6 +308,9 @@ priv fn preset_package(request: str, import: bool) -> str needs { World } fails 
         let .Ok(pack) = try std.json.decode<EffectPackage>(data.to_str() ?? "") else {
             return shatter.refuse("usage", "Choose a version 1 Shatter effect package.")
         }
+        for effect in pack.effects {
+            if effect.contains("folder") { return shatter.refuse("usage", "A package must carry picture assets instead of a local folder.") }
+        }
         let refs = package_references(pack.effects)
         if pack.version != 1 || pack.effects.len() > 32 || refs.len() != pack.assets.len() || refs.len() > 32 {
             return shatter.refuse("usage", "Use a version 1 package with up to 32 effects and 32 referenced assets.")
@@ -332,6 +335,8 @@ priv fn preset_package(request: str, import: bool) -> str needs { World } fails 
         let .Some(list) = package_effects(shatter.parse_json(std.json.encode(pack.effects)), stage, stage, false)? else {
             return shatter.refuse("usage", "The package contains an invalid asset reference.")
         }
+        let problem = effect_assets(mut list, dir, .Check)?
+        if !problem.is_empty() { return problem }
         return preset_save(shatter.put(request, "effects", std.json.encode(list)), true)?
     }
     let out = shatter.text(request, "out")

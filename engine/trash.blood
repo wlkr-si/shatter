@@ -118,7 +118,7 @@ priv fn backup_trash_workflow(name: str) -> bool {
     split < tail.len() && (std.num.parse_u64(tail[0..split]) ?? 0) > 0 && shatter.workflow_name(tail[split + 1..tail.len()])
 }
 
-priv fn account_files(path: str, skip: str, trash: bool, mut accounts: Set<str>) needs { World } fails { std.sys.IoError } {
+priv fn account_files(path: str, skip: str, trash: bool, mut accounts: Set<str>, kept: bool = false) needs { World } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(path)? { return }
     if !(std.sys.Fs.lstat(path)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
     for item in std.sys.Fs.list(path)? {
@@ -128,7 +128,12 @@ priv fn account_files(path: str, skip: str, trash: bool, mut accounts: Set<str>)
         if trash && item.kind is .Dir && backup_trash_name(name) {
             account_files("$file/uploaders", skip, false, mut accounts)?
         } else if item.kind is .File && (name.ends_with(".sxcu") || name.ends_with(".json") && (name.starts_with("share-") || name.starts_with("journal-"))) {
-            let record = read_json(file)?
+            let record = read_json(file) catch {
+                std.sys.IoError { kind, path: at } => {
+                    if kept { continue }
+                    fail std.sys.IoError { kind, path: at }
+                },
+            }
             let values = if name.starts_with("journal-") {
                 std.json.decode<Vec<str>>(record) ?? []
             } else { credential_references(record) }
@@ -143,6 +148,14 @@ pub fn library_accounts(root: str, skip: str) -> Vec<str> needs { World } fails 
     let accounts: Set<str> = Set.new()
     account_files("$root/uploaders", skip, false, mut accounts)?
     account_files("$root/trash", skip, true, mut accounts)?
+    let folders: Vec<str> = ["$root/run/restore", "$root/run/restore/previous"]
+    for item in std.sys.Fs.list("$root/trash")? {
+        if !item.name.starts_with("interrupted-") { continue }
+        folders.push("$root/trash/${item.name}")
+        folders.push("$root/trash/${item.name}/previous")
+    }
+    for item in std.sys.Fs.list("$root/recovery") ?? [] { folders.push("$root/recovery/${item.name}") }
+    for folder in folders { account_files("$folder/uploaders", skip, false, mut accounts, true) ?? () }
     let names: Vec<str> = []
     for id in accounts.items_view() { names.push(id.clone()) }
     names.sort()

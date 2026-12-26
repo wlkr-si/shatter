@@ -1031,6 +1031,8 @@ priv fn restore_stage(root: str, token: u64) -> str { "$root/run/inbox/transfer-
 
 priv fn restore_journal() -> str needs { std.sys.Env } { "${home()}/run/restore" }
 
+priv fn restore_opened() -> str needs { std.sys.Env } { "${home()}/run/restore.opened" }
+
 priv fn restore_places(root: str, active: str, item: BackupMove) -> (str, str, str) {
     let name = item.name
     ("$root/$name", "$active/$name", "$active/previous/$name")
@@ -1079,9 +1081,13 @@ priv fn retire_restore(root: str, active: str, plan: BackupRestore) needs { std.
     std.sys.Fs.rename(active, restore_stage(root, plan.token))?
 }
 
-priv fn undo_restore(root: str, active: str, plan: BackupRestore) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn undo_restore(root: str, active: str, plan: BackupRestore) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     for i in 0..plan.moves.len() {
         undo_restore_entry(root, active, plan.moves[plan.moves.len() - i - 1])?
+    }
+    if backup_has(restore_opened())? {
+        std.sys.Fs.rename(active, "$root/trash/interrupted-${watch_key(std.sys.Fs.lstat(active)?)}")?
+        return
     }
     retire_restore(root, active, plan)?
 }

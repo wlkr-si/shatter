@@ -167,13 +167,23 @@ pub fn start_library(mut kept: StartupFiles) -> std.sys.EnvMap needs { World } f
         check_folder(name, mut kept)?
     }
     library()?
+    let interrupted = (journal_key() ?? .None) ?? ""
     if (try recover_restore()).is_err() {
         let path = restore_journal()
         let .Some(identity) = journal_key()? else { fail std.sys.IoError { kind: .Invalid, path } }
         env = env.set("SHATTER_INTERRUPTED_RESTORE", identity) ?? { fail std.sys.IoError { kind: .Invalid, path } }
+        if !backup_has(restore_opened())? {
+            let mark = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(restore_opened()), .CreateNew, 384)?
+            std.sys.Fs.close(move mark)?
+        }
         return startup_report(move env, kept)?
     }
+    if backup_has(restore_opened())? {
+        if backup_has("${home()}/trash/interrupted-$interrupted")? { note("restore", "trash/interrupted-$interrupted") }
+        std.sys.Fs.remove(restore_opened())?
+    }
     check_documents(mut kept)?
+    if !kept.names.is_empty() { note("startup", "recovery/${std.path.file_name(kept.folder) ?? ""}") }
     sweep_transfers()?
     sweep_credentials()
     finish_copies()

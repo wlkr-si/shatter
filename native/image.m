@@ -792,7 +792,7 @@ static NSData *StripPNG(NSData *source, NSUInteger orientation, ShatterError err
       }
       if (!memcmp(tag, "iCCP", 4)) {
         if (profile || !AppendProfile(output, tag + 4, length)) {
-          return ShatterFail(error, @"refused", @"This color profile cannot be kept without risking private tags.");
+          return ShatterFail(error, @"refused", @"This color profile can hold private tags. Use shatter image convert FILE --out NEW.png for a clean copy in standard colors.");
         }
         profile = YES;
       } else {
@@ -836,7 +836,7 @@ static NSData *StripJPEG(NSData *source, NSUInteger orientation, ShatterError er
     if (marker == 0xe2 && length >= 16 && !memcmp(payload, "ICC_PROFILE\0", 12)) {
       if (profile || payload[12] != 1 || payload[13] != 1 ||
           !StandardProfile([NSData dataWithBytes:payload + 14 length:length - 16])) {
-        return ShatterFail(error, @"refused", @"This color profile cannot be kept without risking private tags.");
+        return ShatterFail(error, @"refused", @"This color profile can hold private tags. Use shatter image convert FILE --out NEW.png for a clean copy in standard colors.");
       }
       profile = YES;
       [output appendBytes:bytes + pos - 2 length:length + 2];

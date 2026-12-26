@@ -410,6 +410,7 @@ static CVPixelBufferRef DrawVideoFrame(ShatterWriter *writer, double t, SHFrame 
 }
 
 static SHFrame DrawSample = ^(CGContextRef ctx, double t) {
+  CGContextScaleCTM(ctx, CGBitmapContextGetWidth(ctx) / 640., CGBitmapContextGetHeight(ctx) / 360.);
   CGContextSetRGBFillColor(ctx, .055, .102, .188, 1);
   CGContextFillRect(ctx, CGRectMake(0, 0, 640, 360));
   for (int i = 0; i < 36; i++) {

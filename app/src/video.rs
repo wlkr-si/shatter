@@ -23,6 +23,7 @@ const PALETTES: [(&str, &str, &str); 6] = [
 
 pub struct Movie {
     path: String,
+    original: String,
     state: Value,
     output: [f64; 2],
     selected: String,
@@ -49,6 +50,11 @@ pub struct Movie {
     at: f64,
     export: Option<export::Form>,
     gif: Gif,
+}
+impl Drop for Movie {
+    fn drop(&mut self) {
+        self.player.pause();
+    }
 }
 impl Movie {
     pub fn path(&self) -> &str {
@@ -202,19 +208,22 @@ impl Window {
                         if let Some(v) = &mut s.movie {
                             return v.warn(why);
                         }
-                        return s.fail(why);
+                        s.movie_error = Some(why);
+                        return;
                     }
                 };
                 let length = info["duration"].as_f64().unwrap_or_default();
                 let path = field(&info, "path").to_owned();
                 if length <= 0. || !std::path::Path::new(&path).is_file() {
-                    return s.fail("The video file is missing.".into());
+                    s.movie_error = Some("The video file is missing.".into());
+                    return;
                 }
                 let step = (1. / state["fps"].as_f64().filter(|n| *n > 0.).unwrap_or(30.)).min(length);
                 let at = s.movie.as_ref().map_or(0., |v| v.at.min((length - step).max(0.)));
                 let output = [info["w"].as_f64().unwrap_or(1.), info["h"].as_f64().unwrap_or(1.)];
                 let selected = s.movie.as_ref().map_or(String::new(), |v| v.selected.clone());
                 s.library.selected = Some(meta.clone());
+                s.movie_error = None;
                 let source = MediaSource::File(path.clone().into());
                 let player = Player::new(source.clone());
                 let prior = s.movie.as_ref().filter(|v| v.state["id"] == state["id"]);
@@ -233,6 +242,7 @@ impl Window {
                 let left = prior.map_or(0., |v| v.left.min(length - span));
                 s.movie = Some(Movie {
                     path,
+                    original: field(&meta, "original").to_owned(),
                     player,
                     volume,
                     unmuted,
@@ -305,13 +315,29 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     true
 }
-pub fn view(s: &Window, k: Look, width: f32) -> El {
+pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     let v = s.movie.as_ref().unwrap();
-    let page = timeline::page(s, v, k, width);
+    let page = timeline::page(s, v, k, width, height);
     if let Some(form) = &v.export {
         let page = page.child(export::view(v, form, k));
         if form.saving.is_some() || v.updating { page.inert() } else { page }
     } else {
         page
     }
+}
+
+pub fn unavailable(s: &Window, k: Look, width: f32) -> El {
+    let name = s.library.selected.as_ref().map_or("", |meta| field(meta, "name"));
+    let name = editor::caption(if name.is_empty() { "Video" } else { name });
+    let reason = editor::caption(s.movie_error.as_deref().unwrap_or_default());
+    col().grow(1.).min_h(0.).w_full().center().child(
+        col().key("video-unavailable").w((width - 48.).min(420. * k.scale)).center().gap(10.)
+            .child(k.label(&name, k.ink, 16., 600.).w_full().truncate_middle().help_when_truncated(name))
+            .child(k.label(&reason, k.danger, 13., 500.).key("error").role("status").wrap_anywhere().help(reason))
+            .child(button(k, "back", "Library", false, |s, tx| {
+                tx.unclipped_flights();
+                s.library.restore_scroll(tx);
+                s.go("Library");
+            }))
+    )
 }

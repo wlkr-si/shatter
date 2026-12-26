@@ -40,7 +40,7 @@ fn seconds(raw: &str) -> Option<f64> {
     let parts = raw.strip_suffix('s').unwrap_or(raw).trim().split(':');
     let mut total: f64 = 0.;
     for (count, part) in parts.enumerate() {
-        let value = part.parse::<f64>().ok()?;
+        let value = part.trim().replace(',', ".").parse::<f64>().ok()?;
         if !value.is_finite() || value < 0. || count >= 3 || (count > 0 && value >= 60.) || total.fract() != 0. {
             return None;
         }

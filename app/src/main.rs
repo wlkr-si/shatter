@@ -38,6 +38,7 @@ struct Window {
     editor: editor::Editor,
     editor_generation: Arc<AtomicU64>,
     movie: Option<video::Movie>,
+    movie_error: Option<String>,
     waker: Option<rune::Waker>,
     settings: settings::Settings,
     tools: tools::Tools,
@@ -75,6 +76,7 @@ impl Window {
             editor: editor::Editor::default(),
             editor_generation: Arc::default(),
             movie: None,
+            movie_error: None,
             waker: None,
             page: "Library",
             notice: String::new(),
@@ -173,6 +175,7 @@ impl Window {
         self.tools = tools::Tools::default();
         self.library.leave_grid();
         self.movie = None;
+        self.movie_error = None;
         self.words = None;
         self.editor = editor::Editor::default();
         self.editor_generation.fetch_add(1, Ordering::Relaxed);
@@ -367,7 +370,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let page = match s.page {
         _ if s.words.is_some() => words::view(s, s.words.as_ref().unwrap(), k, width, editor_height),
         "Library" => library::view(s, k, width, leading, cx.system_increased_contrast()),
-        "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
+        "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width(), editor_height),
+        "Editor" if s.movie_error.is_some() => video::unavailable(s, k, width),
         "Editor" => editor::view(s, k, width, editor_height),
         _ => {
             let span = (width - leading - 24.).min(860.);

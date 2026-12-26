@@ -8,7 +8,7 @@ pub(super) struct Form {
     input: TextEdit,
     purpose: usize,
     lossless: bool,
-    cut: Option<Reply<String>>,
+    cut: Option<Reply<Cut>>,
     detail: Option<Reply<String>>,
     error: String,
     pub(super) saving: Option<Instant>,
@@ -29,8 +29,13 @@ impl Form {
     }
 }
 
+struct Cut {
+    label: String,
+    bounds: Option<[f64; 2]>,
+}
+
 struct Clip {
-    path: String,
+    original: String,
     id: String,
     revision: String,
     from: String,
@@ -43,7 +48,7 @@ struct Clip {
 impl Clip {
     fn new(v: &Movie) -> Self {
         Self {
-            path: v.path.clone(),
+            original: v.original.clone(),
             id: field(&v.state, "id").to_owned(),
             revision: v.revision().to_string(),
             from: v.from.to_string(),
@@ -53,10 +58,13 @@ impl Clip {
             gif: v.gif,
         }
     }
-    fn render(&self, purpose: usize, out: &str, lossless: bool, dry: bool) -> Reply<Value> {
+    fn render(&self, purpose: usize, out: &str, lossless: bool, dry: bool, bounds: Option<[f64; 2]>) -> Reply<Value> {
         let mut args = vec!["video", "render", &self.id, "--if-revision", &self.revision, "--out", out];
-        if !self.whole {
-            args.extend(["--from", &self.from, "--to", &self.to])
+        let rounded = bounds.map(|range| range.map(|t| t.to_string()));
+        if let Some([from, to]) = rounded.as_ref() {
+            args.extend(["--from", from, "--to", to]);
+        } else if !self.whole {
+            args.extend(["--from", &self.from, "--to", &self.to]);
         }
         if lossless {
             args.push("--lossless")
@@ -68,28 +76,20 @@ impl Clip {
         }
         file_command(&args)
     }
-    fn trim(&self, out: &str, lossless: bool, dry: bool) -> Reply<Value> {
-        let mut args = vec!["video", "trim", &self.path, "--from", &self.from, "--to", &self.to, "--out", out];
-        if lossless {
-            args.push("--lossless")
-        }
-        if dry {
-            args.push("--dry-run")
-        }
-        file_command(&args)
-    }
-    fn keyframe(&self) -> Reply<String> {
+    fn keyframe(&self) -> Reply<Cut> {
         let output = line::temporary("mp4");
         let out = output.to_string_lossy();
         if let Some(starts) = &self.starts {
-            self.render(0, &out, true, true).map_err(|why| why.split_once(". ").map_or(why.as_str(), |(first, _)| first).to_owned())?;
+            self.render(0, &out, true, true, None).map_err(|why| why.split_once(". ").map_or(why.as_str(), |(first, _)| first).to_owned())?;
             let times = starts.iter().map(|t| format!("{t:.2} s")).collect::<Vec<_>>().join(", ");
             let label = if starts.len() == 1 { "Source keyframe" } else { "Source keyframes" };
-            return Ok(format!("{label} {times}"));
+            return Ok(Cut { label: format!("{label} {times}"), bounds: None });
         }
-        let data = self.trim(&out, true, true)?;
+        let data = file_command(&["video", "trim", &self.original, "--from", &self.from, "--to", &self.to, "--out", &out, "--lossless", "--dry-run"])?;
         let (Some(a), Some(b)) = (data["from"].as_f64(), data["to"].as_f64()) else { return Err("Keyframe unavailable".into()) };
-        Ok(format!("Keyframe {a:.2} s to {b:.2} s"))
+        let bounds = (!self.whole).then_some([a, b]);
+        self.render(0, &out, true, true, bounds)?;
+        Ok(Cut { label: format!("Keyframe {a:.2} s to {b:.2} s"), bounds })
     }
 }
 
@@ -138,7 +138,7 @@ impl Window {
                 let out = output.to_string_lossy();
                 let cut = check.then(|| clip.keyframe());
                 let detail = if op == "gif" {
-                    let result = encode(&clip.path, from, to, &out, clip.gif).and_then(|_| {
+                    let result = encode(&clip.original, from, to, &out, clip.gif).and_then(|_| {
                         output.metadata().map(|m| format!("GIF  {:.1} KB", m.len() as f64 / 1000.)).map_err(|_| "Cannot measure GIF.".to_owned())
                     });
                     let _ = std::fs::remove_file(output);
@@ -146,7 +146,7 @@ impl Window {
                 } else if purpose == 0 {
                     Ok(String::new())
                 } else {
-                    clip.render(purpose, &out, false, true).map(|reply| field(&reply, "explanation").to_owned())
+                    clip.render(purpose, &out, false, true, None).map(|reply| field(&reply, "explanation").to_owned())
                 };
                 Ok((cut, detail))
             },
@@ -180,6 +180,9 @@ impl Window {
             return;
         }
         let (op, purpose, lossless) = (form.op, form.purpose, form.lossless);
+        let bounds = form.cut.as_ref().and_then(|result| result.as_ref().ok()).and_then(|cut| cut.bounds);
+        let path = v.path.clone();
+        let v_revision = v.state["revision"].clone();
         let (from, to, at) = (v.from, v.to, v.at);
         v.player.pause();
         tx.instant();
@@ -189,12 +192,19 @@ impl Window {
         form.error.clear();
         self.run(
             move || {
-                let result = match op {
-                    "gif" => encode(&clip.path, from, to, &out, clip.gif),
-                    "frame" => file_command(&["video", "frame", &clip.path, "--at", &at.to_string(), "--out", &out]),
-                    _ if clip.starts.is_none() && purpose == 0 && (lossless || !clip.whole) => clip.trim(&out, lossless, false),
-                    _ => clip.render(purpose, &out, lossless, false),
-                };
+                let result = (|| -> Reply<Value> {
+                    match op {
+                        "gif" | "frame" => {
+                            ask(json!({"ask":"video.edit","id":clip.id,"action":"show","if_revision":v_revision}))?;
+                            if op == "gif" {
+                                encode(&clip.original, from, to, &out, clip.gif)
+                            } else {
+                                file_command(&["video", "frame", &path, "--at", &at.to_string(), "--out", &out])
+                            }
+                        }
+                        _ => clip.render(purpose, &out, lossless, false, if lossless { bounds } else { None }),
+                    }
+                })();
                 Ok(result.map(|_| out))
             },
             move |s, result| {
@@ -258,21 +268,29 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
                 .px(4.),
             );
     } else if f.op == "trim" {
-        settings = settings.child(
-            button(k, "video-purpose", PURPOSES[f.purpose].0, false, |s, tx| {
-                if let Some(form) = s.movie.as_mut().and_then(|v| v.export.as_mut()) {
-                    let old = form.extension();
-                    form.purpose = (form.purpose + 1) % PURPOSES.len();
-                    let path = std::path::Path::new(&form.input.text);
-                    if old != form.extension() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(old)) {
-                        form.input = TextEdit::new(path.with_extension(form.extension()).to_string_lossy().into_owned())
+        let mut choices = row().key("video-purpose").label("Export preset").role("group").gap(2.).radius(6.).fill(k.mat);
+        for (purpose, (label, key)) in PURPOSES.into_iter().enumerate() {
+            let selected = f.purpose == purpose;
+            let key = if key.is_empty() { "default" } else { key };
+            choices = choices.child(
+                button(k, &format!("video-purpose-{key}"), label, false, move |s, tx| {
+                    if let Some(form) = s.movie.as_mut().and_then(|v| v.export.as_mut()).filter(|form| form.purpose != purpose) {
+                        let old = form.extension();
+                        form.purpose = purpose;
+                        let path = std::path::Path::new(&form.input.text);
+                        if old != form.extension() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(old)) {
+                            form.input = TextEdit::new(path.with_extension(form.extension()).to_string_lossy().into_owned())
+                        }
+                        s.prepare_export(tx)
                     }
-                    s.prepare_export(tx)
-                }
-            })
-            .help("Export for sharing, editing or archiving")
-            .w(100. * k.scale),
-        );
+                })
+                .px(8.)
+                .fill(if selected { k.focus.alpha(0.14) } else { rune::Color::TRANSPARENT })
+                .border(1., if selected { k.focus } else { rune::Color::TRANSPARENT })
+                .a11y_selected(selected),
+            );
+        }
+        settings = settings.child(choices.shrink_by(0.));
         if f.purpose == 0 {
             let available = matches!(f.cut, Some(Ok(_)));
             settings = settings.child(
@@ -286,7 +304,7 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
                 .disabled(!available)
                 .opacity(if available { 1. } else { 0.5 })
                 .a11y_selected(f.lossless)
-                .help("Use the keyframe range without encoding again"),
+                .help(if available { "Use the keyframe range without encoding again" } else { "Lossless is unavailable for this range" }),
             )
         }
     }
@@ -302,7 +320,7 @@ pub(super) fn view(v: &Movie, f: &Form, k: Look) -> El {
             Some(Ok(text)) if f.purpose != 0 => status(k, text, false),
             _ if f.op == "frame" => status(k, &format!("Frame at {:.2} s", v.at), false),
             _ => match &f.cut {
-                Some(Ok(range)) => status(k, &format!("{} · {range}", if f.lossless { "No re-encoding" } else { "Lossless available" }), false),
+                Some(Ok(cut)) => status(k, &format!("{} · {}", if f.lossless { "No re-encoding" } else { "Lossless available" }, cut.label), false),
                 Some(Err(why)) => status(k, &format!("Encoding required · {why}"), false),
                 None => status(k, "Checking keyframes…", false),
             },

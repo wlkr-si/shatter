@@ -180,8 +180,12 @@ pub(super) fn select(s: &mut Window, id: &str, tx: &mut Tx) {
     }
 }
 
-fn tools(v: &Movie, k: Look) -> El {
-    let mut panel = scroll("movie-tools").grow(0.).gap(4.).pt(4.).w(32.).min_w(32.).max_w(32.);
+fn tools(v: &Movie, k: Look, horizontal: bool) -> El {
+    let mut panel = if horizontal {
+        row().key("movie-tools").center_y().h(32.).shrink_by(0.)
+    } else {
+        scroll("movie-tools").grow(0.).pt(4.).w(32.).min_w(32.).max_w(32.)
+    }.gap(4.);
     for (kind, name, icon) in TOOLS {
         let active = v.tool == kind;
         panel = panel.child(
@@ -578,7 +582,7 @@ fn volume(v: &Movie, k: Look) -> El {
     row().center_y().gap(4.).child(sound).child(slider)
 }
 
-pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
+pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32, height: f32) -> El {
     let small = width < 900. * k.scale;
     let side = (if small { 204. } else { 216. }) * k.scale.min(1.55);
     let w = width - 40.;
@@ -589,7 +593,13 @@ pub(super) fn page(s: &Window, v: &Movie, k: Look, width: f32) -> El {
         body = body.child(frame);
     } else {
         page = page.child(title_bar(s, v, k, small));
-        body = body.child(tools(v, k)).child(frame).child(inspector(v, k, side));
+        let horizontal = height < if v.has_form() { 580. * k.scale } else { 500. * k.scale };
+        if horizontal {
+            page = page.child(tools(v, k, true));
+        } else {
+            body = body.child(tools(v, k, false));
+        }
+        body = body.child(frame).child(inspector(v, k, side));
     }
     page = page.child(body);
     if let Some((_, input)) = &v.label {

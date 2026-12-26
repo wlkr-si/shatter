@@ -1,11 +1,7 @@
 #import "store.h"
+#import "support.h"
 #import <CommonCrypto/CommonCrypto.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-
-static NSDictionary *Fail(NSError **error, NSString *code, NSString *message) {
-  if (error) *error = ShatterRefusal(code, message);
-  return nil;
-}
 
 static BOOL Plain(NSString *text) {
   return [text isKindOfClass:NSString.class] && text.length <= 2048 &&
@@ -47,11 +43,11 @@ static NSDictionary *HTTPProfile(NSMutableDictionary *spec, NSDictionary *source
   if (!ShatterOrigin(url.URL) || url.query || url.fragment || !path ||
       !PublicPath(path) ||
       [path containsString:@"//"] || !Plain(path) || [url.percentEncodedPath.lowercaseString containsString:@"%2f"]) {
-    return Fail(error, @"usage", @"Use a fixed HTTPS Endpoint without credentials, query or fragment.");
+    return ShatterFail(error, @"usage", @"Use a fixed HTTPS Endpoint without credentials, query or fragment.");
   }
   url.scheme = url.scheme.lowercaseString;
   url.host = url.host.lowercaseString;
-  if (url.port && (url.port.integerValue < 1 || url.port.integerValue > 65535)) return Fail(error, @"usage", @"Check the endpoint port.");
+  if (url.port && (url.port.integerValue < 1 || url.port.integerValue > 65535)) return ShatterFail(error, @"usage", @"Check the endpoint port.");
   if ([url.port isEqual:@443] && [url.scheme isEqual:@"https"]) url.port = nil;
   if ([url.port isEqual:@80] && [url.scheme isEqual:@"http"]) url.port = nil;
   if ([path hasSuffix:@"/"]) path = [path substringToIndex:path.length - 1];
@@ -60,7 +56,7 @@ static NSDictionary *HTTPProfile(NSMutableDictionary *spec, NSDictionary *source
   NSString *type = source[@"ContentType"];
   if (type) {
     if (!Plain(type) || [type rangeOfString:@"^[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+$" options:NSRegularExpressionSearch].location == NSNotFound) {
-      return Fail(error, @"usage", @"Give a ContentType such as image/png.");
+      return ShatterFail(error, @"usage", @"Give a ContentType such as image/png.");
     }
     spec[@"ContentType"] = type;
   }
@@ -71,28 +67,28 @@ static NSDictionary *HTTPProfile(NSMutableDictionary *spec, NSDictionary *source
     if (!Plain(region) || [region rangeOfString:@"^[a-z0-9-]{1,64}$" options:NSRegularExpressionSearch].location == NSNotFound ||
         ![expires isKindOfClass:NSNumber.class] || expires.doubleValue != expires.integerValue ||
         expires.integerValue < 0 || expires.integerValue > 604800 || (expires.integerValue && spec[@"Link"])) {
-      return Fail(error, @"usage", @"Check Region and choose a public Link or Expires from 1 to 604800 seconds.");
+      return ShatterFail(error, @"usage", @"Check Region and choose a public Link or Expires from 1 to 604800 seconds.");
     }
     spec[@"Region"] = region;
     spec[@"Expires"] = expires;
     NSString *access = source[@"AccessKey"], *secret = source[@"SecretKey"];
     if (!Plain(access) || [access rangeOfString:@"^[A-Za-z0-9_.-]{1,256}$" options:NSRegularExpressionSearch].location == NSNotFound ||
-        !Plain(secret) || !secret.length) return Fail(error, @"usage", @"Pipe an S3 AccessKey and SecretKey with the profile.");
+        !Plain(secret) || !secret.length) return ShatterFail(error, @"usage", @"Pipe an S3 AccessKey and SecretKey with the profile.");
     values = @{@"AccessKey":access, @"SecretKey":secret};
   } else if (source[@"Authorization"]) {
     NSString *auth = source[@"Authorization"];
-    if (!Plain(auth) || !auth.length) return Fail(error, @"usage", @"Pipe a WebDAV Authorization value on one line.");
+    if (!Plain(auth) || !auth.length) return ShatterFail(error, @"usage", @"Pipe a WebDAV Authorization value on one line.");
     values = @{@"Authorization":auth};
   }
   if (values) {
-    if (![input[@"source"] length]) return Fail(error, @"usage", @"Pipe credentials through uploader import - --id ID.");
+    if (![input[@"source"] length]) return ShatterFail(error, @"usage", @"Pipe credentials through uploader import - --id ID.");
     NSMutableArray *privateValues = [values.allValues mutableCopy];
     if (values[@"Authorization"]) [privateValues addObject:[values[@"Authorization"] componentsSeparatedByString:@" "].lastObject];
     for (NSString *value in privateValues) {
       if (value.length < 8) continue;
       for (id field in spec.allValues) {
         if ([field isKindOfClass:NSString.class] && ([field containsString:value] || [field containsString:ShatterEncode(value)])) {
-          return Fail(error, @"refused", @"Remove credentials from the public storage settings.");
+          return ShatterFail(error, @"refused", @"Remove credentials from the public storage settings.");
         }
       }
     }
@@ -182,7 +178,7 @@ static NSDictionary *HTTPStore(NSDictionary *input, NSError **error) {
   NSString *target = [spec[@"Endpoint"] stringByAppendingFormat:@"/%@", EncodePath(key)];
   NSURL *url = [NSURL URLWithString:target encodingInvalidCharacters:NO];
   if (!ShatterOrigin(url) || ![ShatterOrigin(url) isEqual:ShatterOrigin([NSURL URLWithString:spec[@"Endpoint"]])]) {
-    return Fail(error, @"permission", @"Check the storage endpoint.");
+    return ShatterFail(error, @"permission", @"Check the storage endpoint.");
   }
   NSDictionary *values = nil;
   if (s3 || spec[@"Credential"]) {
@@ -195,7 +191,7 @@ static NSDictionary *HTTPStore(NSDictionary *input, NSError **error) {
     NSString *stamp = input[@"stamp"];
     if (![spec[@"Expires"] integerValue] || stamp.length != 16 ||
         [stamp rangeOfString:@"^[0-9]{8}T[0-9]{6}Z$" options:NSRegularExpressionSearch].location == NSNotFound) {
-      return Fail(error, @"usage", @"Check the signed link expiry and timestamp.");
+      return ShatterFail(error, @"usage", @"Check the signed link expiry and timestamp.");
     }
     Sign(request, nil, spec, values, stamp);
     return @{@"url":request.URL.absoluteString};
@@ -205,21 +201,21 @@ static NSDictionary *HTTPStore(NSDictionary *input, NSError **error) {
     NSString *file = input[@"file"];
     NSDictionary *info = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
     if (!file.isAbsolutePath || ![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > 128*1024*1024) {
-      return Fail(error, @"refused", @"Choose a regular storage upload up to 128 MB.");
+      return ShatterFail(error, @"refused", @"Choose a regular storage upload up to 128 MB.");
     }
     body = [NSData dataWithContentsOfFile:file options:NSDataReadingUncached error:nil];
-    if (!body || body.length > 128*1024*1024) return Fail(error, @"failed", @"Could not read the storage upload.");
+    if (!body || body.length > 128*1024*1024) return ShatterFail(error, @"failed", @"Could not read the storage upload.");
     NSString *type = spec[@"ContentType"] ?: [UTType typeWithFilenameExtension:key.pathExtension].preferredMIMEType ?: @"application/octet-stream";
     [request setValue:type forHTTPHeaderField:@"Content-Type"];
     [request setValue:@"*" forHTTPHeaderField:@"If-None-Match"];
   } else if (![method isEqual:@"DELETE"] && (s3 || ![method isEqual:@"MKCOL"])) {
-    return Fail(error, @"usage", @"Unknown storage method.");
+    return ShatterFail(error, @"usage", @"Unknown storage method.");
   }
   NSString *stamp = Timestamp();
   if (s3) Sign(request, body, spec, values, stamp);
   else if (values) [request setValue:values[@"Authorization"] forHTTPHeaderField:@"Authorization"];
   double seconds = [input[@"timeout"] doubleValue];
-  if (!isfinite(seconds) || seconds <= 0 || seconds > 120) return Fail(error, @"timeout", @"Storage request timed out.");
+  if (!isfinite(seconds) || seconds <= 0 || seconds > 120) return ShatterFail(error, @"timeout", @"Storage request timed out.");
   NSDictionary *reply = ShatterStorageHTTP(request, body, input[@"transfer"], seconds, error);
   if (!reply || ![method isEqual:@"PUT"]) return reply;
   NSMutableDictionary *result = [reply mutableCopy];
@@ -232,30 +228,30 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSE
   NSString *kind = source[@"Storage"];
   BOOL sftp = [kind isEqual:@"sftp"];
   BOOL http = [kind isEqual:@"s3"] || [kind isEqual:@"webdav"];
-  if (!sftp && !http && ![kind isEqual:@"folder"]) return Fail(error, @"usage", @"Choose folder, sftp, s3 or webdav storage.");
+  if (!sftp && !http && ![kind isEqual:@"folder"]) return ShatterFail(error, @"usage", @"Choose folder, sftp, s3 or webdav storage.");
   NSMutableSet *allowed = [NSMutableSet setWithArray:@[@"Storage", @"Endpoint", @"Folder", @"Link"]];
   if (sftp) [allowed addObjectsFromArray:@[@"Host", @"Port"]];
   if (http) [allowed addObject:@"ContentType"];
   if ([kind isEqual:@"webdav"]) [allowed addObject:@"Authorization"];
   if ([kind isEqual:@"s3"]) [allowed addObjectsFromArray:@[@"Region", @"Expires", @"AccessKey", @"SecretKey"]];
   for (NSString *field in source) {
-    if (![allowed containsObject:field]) return Fail(error, @"usage", @"Unknown storage field. Check the profile format in shatter skill.");
+    if (![allowed containsObject:field]) return ShatterFail(error, @"usage", @"Unknown storage field. Check the profile format in shatter skill.");
   }
   NSMutableDictionary *profile = [NSMutableDictionary dictionary];
   for (NSString *key in @[@"Storage", @"Endpoint", @"Folder", @"Link", @"Host"]) {
     if (!source[key]) continue;
-    if (!Plain(source[key])) return Fail(error, @"usage", @"Use plain storage settings without control characters or Keychain references.");
+    if (!Plain(source[key])) return ShatterFail(error, @"usage", @"Use plain storage settings without control characters or Keychain references.");
     profile[key] = source[key];
   }
   profile[@"StoreID"] = NSUUID.UUID.UUIDString;
-  if (profile[@"Link"] && !Link(profile[@"Link"])) return Fail(error, @"usage", @"Use an HTTPS Link with {key} in its path and no credentials or query.");
+  if (profile[@"Link"] && !Link(profile[@"Link"])) return ShatterFail(error, @"usage", @"Use an HTTPS Link with {key} in its path and no credentials or query.");
   if (http) {
-    if (!PublicPath(profile[@"Folder"])) return Fail(error, @"refused", @"Remove credentials from the storage folder.");
+    if (!PublicPath(profile[@"Folder"])) return ShatterFail(error, @"refused", @"Remove credentials from the storage folder.");
     return HTTPProfile(profile, source, input, error);
   }
   NSString *base = profile[@"Endpoint"];
   if (![base hasPrefix:@"/"] || [base.pathComponents containsObject:@".."] || [base.pathComponents containsObject:@"."]) {
-    return Fail(error, @"usage", @"Give an absolute destination folder in Endpoint.");
+    return ShatterFail(error, @"usage", @"Give an absolute destination folder in Endpoint.");
   }
   if (sftp) {
     NSString *host = profile[@"Host"];
@@ -263,7 +259,7 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSE
     NSNumber *port = source[@"Port"] ?: @22;
     if (!host.length || host.length > 253 || [host rangeOfString:pattern options:NSRegularExpressionSearch].location == NSNotFound ||
         ![port isKindOfClass:NSNumber.class] || port.integerValue < 1 || port.integerValue > 65535 || port.doubleValue != port.integerValue) {
-      return Fail(error, @"usage", @"Give an SFTP Host such as user@server and a valid Port.");
+      return ShatterFail(error, @"usage", @"Give an SFTP Host such as user@server and a valid Port.");
     }
     profile[@"Port"] = port;
   }
@@ -273,12 +269,12 @@ NSDictionary *ShatterStoreProfile(NSDictionary *source, NSDictionary *input, NSE
 void ShatterOpenStore(void) {
   ShatterRegister(@"secret.store-http", ^NSDictionary *(NSDictionary *input, NSError **error) {
     @try { return HTTPStore(input, error); }
-    @catch (NSException *exception) { return Fail(error, @"failed", @"Could not prepare the storage request."); }
+    @catch (NSException *exception) { return ShatterFail(error, @"failed", @"Could not prepare the storage request."); }
   });
   ShatterRegister(@"secret.store-trash", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSString *path = input[@"path"];
     if (!Plain(path) || !path.isAbsolutePath || ![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:path] resultingItemURL:nil error:nil]) {
-      return Fail(error, @"failed", @"Shatter could not move the shared file to Trash.");
+      return ShatterFail(error, @"failed", @"Shatter could not move the shared file to Trash.");
     }
     return @{@"changed":@YES};
   });

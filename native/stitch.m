@@ -1,4 +1,5 @@
 #import "image.h"
+#import "motion.h"
 #import <Accelerate/Accelerate.h>
 #import <ApplicationServices/ApplicationServices.h>
 
@@ -276,8 +277,8 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
 
 enum { PreviewWidth = 306, PreviewHeight = 380, PreviewHeader = 54, PreviewFooter = 48 };
 
-static NSRect PreviewViewport(void) {
-  return NSMakeRect(12, PreviewHeader, PreviewWidth-24, PreviewHeight-PreviewHeader-PreviewFooter);
+static NSRect PreviewViewport(BOOL done) {
+  return NSMakeRect(12, PreviewHeader, PreviewWidth-24, PreviewHeight-PreviewHeader-(done ? 12 : PreviewFooter));
 }
 
 static NSImage *ScrollThumbnail(NSString *path) {
@@ -302,7 +303,7 @@ static NSColor *FrameColor(NSString *state) {
   return [NSColor colorWithWhite:.68 alpha:1];
 }
 
-@interface ShatterScrollPreview : NSView
+@interface ShatterScrollPreview : NSView <NSTextFieldDelegate>
 @property(copy) NSDictionary *model;
 @property NSMutableDictionary<NSString *, NSImage *> *pictures;
 @property NSArray<NSNumber *> *positions;
@@ -314,6 +315,7 @@ static NSColor *FrameColor(NSString *state) {
 @property CGFloat dragY;
 @property BOOL follow;
 @property NSTextField *stepField;
+@property BOOL invalidStep;
 @property NSArray<NSButton *> *buttons;
 - (void)update:(NSDictionary *)input;
 - (NSDictionary *)status;
@@ -345,7 +347,9 @@ static NSColor *FrameColor(NSString *state) {
     }
     self.buttons = buttons;
     self.stepField = [NSTextField textFieldWithString:@""];
-    self.stepField.placeholderString = @"Step in px";
+    self.stepField.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"Step in px"
+      attributes:@{NSForegroundColorAttributeName:[NSColor colorWithWhite:.75 alpha:1]}];
+    self.stepField.delegate = self;
     self.stepField.accessibilityLabel = @"Step in pixels";
     self.stepField.accessibilityIdentifier = @"step";
     self.stepField.frame = NSMakeRect(12, PreviewHeight-36, 94, 24);
@@ -363,19 +367,27 @@ static NSColor *FrameColor(NSString *state) {
     NSScanner *scanner = [NSScanner scannerWithString:self.stepField.stringValue];
     NSInteger step;
     if (![scanner scanInteger:&step] || !scanner.isAtEnd || !step || step < -8192 || step > 8192) {
-      self.stepField.placeholderString = @"1–8192 px";
+      self.invalidStep = YES;
+      self.needsDisplay = YES;
+      [self.window makeFirstResponder:self.stepField];
+      [self.stepField selectText:nil];
       return;
     }
     args[@"step"] = @(step);
   }
   ShatterEmit(@"scroll.control", args);
 }
+- (void)controlTextDidChange:(NSNotification *)notification {
+  self.invalidStep = NO;
+  self.needsDisplay = YES;
+}
 - (void)update:(NSDictionary *)input {
   BOOL firstFailure = ![self.model[@"state"] isEqual:@"failed"] && [input[@"state"] isEqual:@"failed"];
   self.model = input;
   NSArray<NSNumber *> *deltas = input[@"deltas"];
   NSArray<NSString *> *paths = input[@"paths"];
-  NSRect viewport = PreviewViewport();
+  BOOL done = [input[@"state"] isEqual:@"done"];
+  NSRect viewport = PreviewViewport(done);
   CGFloat w = [input[@"w"] doubleValue], h = [input[@"h"] doubleValue];
   CGFloat scale = w ? MIN(1, (viewport.size.width - 44) / w) : 1;
   self.pictureWidth = MIN(w * scale, viewport.size.width - 44);
@@ -398,6 +410,7 @@ static NSColor *FrameColor(NSString *state) {
   self.positions = positions;
   self.markers = markers;
   self.maxPan = MAX(0, MAX(high - low + self.imageHeight, last + 18) - viewport.size.height);
+  if (done) self.maxPan = MAX(0, [input[@"states"] count]*28.0+12-NSHeight(viewport));
   if (firstFailure && self.follow) {
     NSArray *states = input[@"states"];
     NSUInteger first = [states indexOfObject:@"failed"];
@@ -418,6 +431,9 @@ static NSColor *FrameColor(NSString *state) {
     }
   }
   BOOL failed = [input[@"state"] isEqual:@"failed"];
+  self.invalidStep = NO;
+  self.toolTip = failed ? input[@"reason"] : nil;
+  self.accessibilityHelp = self.toolTip;
   self.buttons[0].hidden = ![input[@"state"] isEqual:@"watching"];
   self.buttons[1].hidden = !failed;
   self.buttons[2].hidden = !failed;
@@ -427,29 +443,50 @@ static NSColor *FrameColor(NSString *state) {
 - (void)drawRect:(NSRect)dirty {
   [[NSColor colorWithWhite:.045 alpha:1] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
-  [[NSColor colorWithWhite:.25 alpha:1] setStroke];
+  [[NSColor colorWithWhite:SHContrast() ? 1 : .38 alpha:1] setStroke];
   [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:8 yRadius:8] stroke];
   NSString *state = self.model[@"state"];
   BOOL failed = [state isEqual:@"failed"], done = [state isEqual:@"done"];
   NSString *title = failed ? @"Join needs repair" : done ? @"Page saved" :
                     [state isEqual:@"joining"] ? @"Joining frames" : @"Scrolling capture";
-  [title drawAtPoint:NSMakePoint(12, 10) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium],
-                                                        NSForegroundColorAttributeName:NSColor.whiteColor}];
+  [title drawAtPoint:NSMakePoint(12, 9) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium],
+                                                       NSForegroundColorAttributeName:failed ? FrameColor(@"failed") : NSColor.whiteColor}];
   NSArray *states = self.model[@"states"];
   NSString *count = [NSString stringWithFormat:@"%lu %@", states.count, states.count == 1 ? @"frame" : @"frames"];
   NSParagraphStyle *style = [NSParagraphStyle defaultParagraphStyle];
   NSMutableParagraphStyle *line = [style mutableCopy];
   line.lineBreakMode = NSLineBreakByTruncatingTail;
-  NSString *subtitle = failed && [self.model[@"reason"] length] ? self.model[@"reason"] : count;
-  [subtitle drawInRect:NSMakeRect(12, 30, PreviewWidth-24, 17) withAttributes:@{
-    NSFontAttributeName:[NSFont systemFontOfSize:11], NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1],
+  NSString *subtitle = !states.count ? @"Waiting for the first frame" : count;
+  if (failed && [self.model[@"reason"] length]) {
+    subtitle = [[self.model[@"reason"] componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+  }
+  if (self.invalidStep) subtitle = @"Use a nonzero step from −8192 to 8192 px";
+  [subtitle drawInRect:NSMakeRect(12, 29, PreviewWidth-24, 19) withAttributes:@{
+    NSFontAttributeName:[NSFont systemFontOfSize:12], NSForegroundColorAttributeName:[NSColor colorWithWhite:.8 alpha:1],
     NSParagraphStyleAttributeName:line}];
-  NSRect viewport = PreviewViewport();
+  NSRect viewport = PreviewViewport(done);
   [[NSColor colorWithWhite:.10 alpha:1] setFill];
   NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect:viewport xRadius:6 yRadius:6];
   [edge fill];
   [NSGraphicsContext saveGraphicsState];
   [edge addClip];
+  if (done) {
+    NSDictionary *names = @{@"joined":@"Joined", @"guessed":@"Estimated", @"skipped":@"Skipped", @"failed":@"Failed"};
+    NSDictionary *labelStyle = @{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium],
+                                  NSForegroundColorAttributeName:NSColor.whiteColor};
+    for (NSUInteger i = 0; i < states.count; i++) {
+      CGFloat y = NSMinY(viewport)+12+i*28-self.pan;
+      if (y < NSMinY(viewport) || y+16 > NSMaxY(viewport)) continue;
+      NSString *label = [NSString stringWithFormat:@"Frame %lu",i+1];
+      [label drawAtPoint:NSMakePoint(NSMinX(viewport)+12,y) withAttributes:labelStyle];
+      NSString *result = names[states[i]] ?: @"Pending";
+      NSDictionary *attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+                                    NSForegroundColorAttributeName:FrameColor(states[i])};
+      [result drawAtPoint:NSMakePoint(NSMaxX(viewport)-12-ceil([result sizeWithAttributes:attributes].width),y) withAttributes:attributes];
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    return;
+  }
   NSArray *paths = self.model[@"paths"];
   CGFloat x = NSMinX(viewport) + (viewport.size.width - 40 - self.pictureWidth) / 2;
   for (NSUInteger i = 0; i < self.positions.count; i++) {
@@ -466,7 +503,7 @@ static NSColor *FrameColor(NSString *state) {
   }
   for (NSUInteger i = 0; i < states.count && i < self.markers.count; i++) {
     CGFloat y = NSMinY(viewport) + [self.markers[i] doubleValue] - self.pan;
-    if (y + 18 < NSMinY(viewport) || y > NSMaxY(viewport)) continue;
+    if (y < NSMinY(viewport) || y+16 > NSMaxY(viewport)) continue;
     NSColor *color = FrameColor(states[i]);
     NSString *mark = @{@"joined":@"✓", @"guessed":@"~", @"failed":@"×"}[states[i]] ?: @"–";
     [mark drawAtPoint:NSMakePoint(NSMaxX(viewport)-39,y-1)
@@ -578,6 +615,7 @@ static void RegisterScrollPreview(void) {
         scrollPanel.backgroundColor = NSColor.clearColor;
         scrollPanel.hasShadow = YES;
         scrollPanel.hidesOnDeactivate = NO;
+        scrollPanel.allowsToolTipsWhenApplicationIsInactive = YES;
         scrollPanel.becomesKeyOnlyIfNeeded = YES;
         scrollPanel.level = NSFloatingWindowLevel;
       }

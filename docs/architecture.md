@@ -31,11 +31,15 @@ A failed scroll join keeps one private set of up to 256 frames and 256 MiB under
 
 The scroll preview shows a check for a joined frame, a tilde for an estimated join and a cross for a failed join. Drag or scroll the preview to pan it. `scroll pan POINTS` moves down for positive points and up for negative points. `scroll shot FILE.png` pictures that view. File samples include their picture pixels. Shots of live runs show frame positions and states while the actual live pixels stay in Shatter. The failed preview accepts a signed step in pixels and offers Retry and Discard.
 
+After saving, the preview lists each frame and its join result. The list still pans after the frame images are released. Hover over a truncated failure reason for its full text.
+
 `scroll_top_first` defaults to false. Override it for one run with `--top` or `--no-top`. Shatter sets a supported vertical scrollbar to its minimum only with existing Accessibility access. A missing permission or unsupported target leaves the page where it is. File samples report `top:"file"`.
 
 Click the picture on a pin opened from the capture preview to use Command-C, Escape, Command-Plus, Command-Minus or Command-0. The pin returns keyboard focus as soon as it handles an action. Command pins remain non-key and expose Copy, Close and zoom through the corresponding `pin` commands.
 
 Record Area and Record Screen start directly after area selection or the menu action. `record setup --front` opens the floating setup bar before starting. `record setup --sample` holds the same controls offscreen. `record shot FILE.png` lists the controls and the current plan. Use `record press KEY` on keys from the picture. Area switches a selection to the screen or opens the area picker. In the sample it chooses a 448 × 270 area. The format button cycles MP4, GIF and M4A. GIF shows the animation rate (`gif_fps`) and has no audio controls. M4A selects one sound source. The setup ID guards presses until Record or Cancel. No stream or writer opens during setup.
+
+The recording bar keeps Stop anchored at the right and leaves the timer visible on pause when enabled. Its shot reports disabled keys in `disabled`. During saving the bar has no actions.
 
 The defaults are `record_area` (an empty array or four display coordinates), `record_system_audio`, `record_microphone`, `record_countdown`, `record_fps`, `record_format`, `record_highlight`, `record_timer` and `record_labels`. Per-take options override them. With automatic countdown (−1), interactive recording counts down three seconds before starting. Command starts default to zero. During an optional `--countdown 0..30`, the recorder reserves its ID and reports `countdown` with seconds remaining. Stop cancels it without creating a capture. While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
 
@@ -82,6 +86,8 @@ The settings schema includes named choices for fixed values. The window adds con
 The menu lists connected displays under Capture Screen and utilities under Tools. `tray state` reports the menu tree, playable actions and available settings choices. Active Stop actions stay at the top even if a saved menu list tries to hide them. `tray shot FILE --menu screen|tools` draws a submenu offscreen. `tray_hidden` takes menu keys, and `ui_spacing` and `appearance` set its spacing and appearance.
 
 Use `toast_corner`, `toast_display`, `toast_size`, `toast_seconds`, `toast_fade_ms`, `toast_buttons` and `toast_clicks` to configure the corner preview. `toast show FILE --out PNG --layout` draws the preview against a plain sample display. `toast press --button right` exercises the assigned action. Omit `--front` for offscreen work and pass a named pasteboard to test Copy.
+
+For picture previews, `toast shot FILE.png --hover` includes the action strip in the reported rectangle. The strip opens toward the center of the display and keeps the picture fixed.
 
 `sound import ACTION FILE` validates the file and stores a mono WAV of up to five seconds in Shatter’s home. For capture, copy, share and error, choose None, a built-in cue or the imported file. `sound render --action ACTION WAV` writes the configured cue at the configured volume. Commands to copy or share stay silent unless given `--sound`. Development residents mute cue playback.
 

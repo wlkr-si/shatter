@@ -20,14 +20,14 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if option == "--text-only" { options = shatter.put(options, "text_only", "true"); continue }
         let special = if waiting { option == "--until" || option == "--gone" || option == "--change" || option == "--still" || option == "--timeout" } else { option == "--find" }
         if !special && option != "--max" && option != "--languages" {
-            if !live { return usage("Unexpected argument $option.") }
+            if !live { return usage("Check the source and options with shatter describe look.") }
             source.push(option.clone())
             continue
         }
         let key = option[2..option.len()]
-        if !shatter.field(options, key).is_null() { return usage("Use $option only once.") }
+        if !shatter.field(options, key).is_null() { return usage("Give each option only once.") }
         if option == "--change" { options = shatter.put(options, "change", "true"); continue }
-        if i >= args.len() || args[i].starts_with("--") { return usage("Give a value for $option.") }
+        if i >= args.len() || args[i].starts_with("--") { return usage("Give the option a value.") }
         let value = match option {
             "--languages" => std.json.encode(args[i].split(",")),
             "--max" => "${std.num.parse_u64(args[i]) ?? 0}",
@@ -122,10 +122,10 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
             request = shatter.put(request, "check", "true")
             continue
         }
-        if i >= args.len() || !option.starts_with("--") || args[i].starts_with("--") { return usage("Give a value for $option.") }
+        if i >= args.len() || !option.starts_with("--") || args[i].starts_with("--") { return usage("Give the comparison option a value.") }
         let value = args[i]
         let key = option[2..option.len()]
-        if !shatter.field(request, key).is_null() { return usage("Use $option only once.") }
+        if !shatter.field(request, key).is_null() { return usage("Give each comparison option only once.") }
         match option {
             "--area" | "--skip" => {
                 let issue = comparison_box(args, mut i, option, mut areas, mut skip)
@@ -139,7 +139,7 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
                 let number = std.num.parse_u64(value) ?? return usage("Give a whole number for $option.")
                 request = shatter.put(request, key, "$number")
             }
-            _ => return usage("Unknown comparison option $option."),
+            _ => return usage("Check the options with shatter describe compare."),
         }
         i += 1
     }

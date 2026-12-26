@@ -10,7 +10,13 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
             "--absolute" | "--hidden-files" | "--hidden-folders" | "--footer" | "--blank-lines" => true,
             _ => false,
         }
-        if !allowed.contains(key) { return usage("Check the option $key in describe.") }
+        if !allowed.contains(key) {
+            let op = shatter.text(request, "ask")
+            if allowed.contains("--yes") || op == "clipboard.clear" {
+                return usage("Check the options for this command with shatter describe.")
+            }
+            return option_usage(key, allowed, "Check the options with shatter describe $op.")
+        }
         if toggle {
             request = shatter.put(request, option_key(key), "true")
             i += 1

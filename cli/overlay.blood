@@ -76,7 +76,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 values.push(args[i].clone())
             }
             _ => {
-                if args[i].starts_with("--") { return usage("Unknown overlay flag ${args[i]}.") }
+                if args[i].starts_with("--") { return usage("Check the options with shatter describe overlay.") }
                 values.push(args[i].clone())
             }
         }
@@ -153,6 +153,9 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
             index += 1
             if index == args.len() { return usage("Give a submenu or pointer button.") }
             request = shatter.put_text(request, if value == "--menu" { "menu" } else { "button" }, args[index])
+        }
+        else if op == "tray.shot" && value.starts_with("--") && value != "--front" {
+            return option_usage(value, ["--menu"], "Use tray shot FILE [--menu SUBMENU].")
         }
         else if value == "--failed-copy" && op == "toast.show" { request = shatter.put(request, "failed_copy", "true") }
         else if value == "--failed-save" && op == "toast.show" { request = shatter.put(request, "failed_save", "true") }

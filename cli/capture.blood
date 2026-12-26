@@ -33,7 +33,7 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
             input = shatter.put(input, flag, "true")
             continue
         }
-        if i >= args.len() { return usage("Give a value after $option.") }
+        if i >= args.len() { return usage("Give the picture option a value.") }
         let value = args[i]
         match option {
             "--out" if op == "image.thumb" || op == "image.convert" || op == "clipboard.read" => {
@@ -65,7 +65,7 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 input = picture_option(input, option, value)
                 if !shatter.text(input, "code").is_empty() { return input }
             }
-            _ => return usage("Unknown $op option $option."),
+            _ => return usage("Check this command’s options with shatter describe."),
         }
         i += 1
     }
@@ -112,7 +112,7 @@ priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put(request, "window", "${std.num.parse_u64(option) ?? 0}")
             continue
         }
-        if !option.starts_with("--") { return usage("Unexpected capture argument $option.") }
+        if !option.starts_with("--") { return usage("Check the arguments with shatter describe capture.") }
         let key = option[2..option.len()]
         if key == "skip-unchanged" {
             request = shatter.put(request, "skip_unchanged", "true")
@@ -128,7 +128,7 @@ priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put(request, if key == "no-cursor" { "pointer" } else { key[3..key.len()] }, "false")
             continue
         }
-        if i >= args.len() || args[i].starts_with("--") { return usage("Give a value for $option.") }
+        if i >= args.len() || args[i].starts_with("--") { return usage("Give the capture option a value.") }
         let value = args[i]
         i += 1
         match key {
@@ -142,7 +142,7 @@ priv fn capture_input(args: Vec<str>, dry: bool) -> str needs { World } {
                 request = shatter.put(request, if key == "id" { "window" } else { key.clone() }, "$id")
             }
             "rect" => { for part in value.split(",") { coordinates.push(part.clone()) } }
-            _ => return usage("Unknown capture option $option."),
+            _ => return usage("Check the options with shatter describe capture."),
         }
     }
     if kind == "region" || !coordinates.is_empty() {

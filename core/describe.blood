@@ -40,9 +40,9 @@ pub fn commands() -> Vec<Command> {
         entry("stickers list", "stickers.list", "List reusable pictures in the sticker folder", false),
         entry("stickers add NAME PATH|ID", "stickers.add", "Keep a picture as a sticker up to 512 pixels per side", true),
         entry("effects list", "effects.list", "List effects and each setting's type, choices, range and default", false),
-        entry("effects preview PATH|ID (--effects JSON|FILE|- | --preset NAME | --random SEED) --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N]", "effects.preview", "Preview an ordered effect sequence as a new picture", true),
-        entry("effects apply PATH|ID (--effects JSON|FILE|- | --preset NAME | --random SEED) --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N]", "effects.apply", "Apply an ordered effect sequence to a new picture", true),
-        entry("effects batch PATH|ID ... --folder DIR (--effects JSON|FILE|- | --preset NAME | --random SEED) [--pattern NAME] [--format png|jpeg|webp] [--quality 0-100] [--fill COLOR] [--preview FILE | --reveal --front]", "effects.batch", "Apply a sequence to up to 128 pictures in a new folder", true),
+        entry("effects preview PATH|ID (--effects JSON|FILE|- | --preset NAME | --random SEED) --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--png-colors N] [--png-level 0-9] [--png-filter FILTER] [--dither]", "effects.preview", "Preview an ordered effect sequence as a new picture", true),
+        entry("effects apply PATH|ID (--effects JSON|FILE|- | --preset NAME | --random SEED) --out FILE [--format FORMAT] [--quality 0-100] [--lossless] [--max-kb N] [--png-colors N] [--png-level 0-9] [--png-filter FILTER] [--dither]", "effects.apply", "Apply an ordered effect sequence to a new picture", true),
+        entry("effects batch PATH|ID ... --folder DIR (--effects JSON|FILE|- | --preset NAME | --random SEED) [--pattern NAME] [--format png|jpeg|webp] [--quality 0-100] [--fill COLOR] [--preview FILE | --reveal --front] [--png-colors N] [--png-level 0-9] [--png-filter FILTER] [--dither]", "effects.batch", "Apply a sequence to up to 128 pictures in a new folder", true),
         entry("effects add ID (--effects JSON|FILE|- | --preset NAME | --random SEED)", "effect.add", "Add effects to an edit as one undoable change", true),
         entry("effects preset list [--query WORDS] [--sort name|recent|favorite] [--favorites]", "effects.preset.list", "List saved effect sequences", false),
         entry("effects preset random SEED [--favorites]", "effects.preset.random", "Choose a preset by seed", false),
@@ -52,7 +52,7 @@ pub fn commands() -> Vec<Command> {
         entry("effects preset unpack NAME FILE", "effects.preset.unpack", "Import a package under a new preset name", true),
         entry("effects preset show NAME", "effects.preset.show", "Read the ordered effects in a preset", false),
         entry("effects preset save NAME (--effects JSON|FILE|- | --preset SOURCE)", "effects.preset.save", "Save, update or duplicate an effect preset", true),
-        entry("effects sheet PATH|ID --out FILE [--format FORMAT] [--max-kb N]", "effects.sheet", "Make a labeled contact sheet of every effect on one picture", true),
+        entry("effects sheet PATH|ID --out FILE [--format FORMAT] [--max-kb N] [--png-colors N] [--png-level 0-9] [--png-filter FILTER] [--dither]", "effects.sheet", "Make a labeled contact sheet of every effect on one picture", true),
         entry("edit kinds", "edit.kinds", "List mark kinds and their accepted fields", false),
         entry("edit ID [show]", "edit.show", "Read the document and undo and redo counts", false),
         entry("edit ID add KIND|JSON [--field VALUE] [--on-text WORDS [--match N|all] | --on-pattern KIND[,KIND]|private]", "edit.add", "Place a mark at pixels or on words. Text uses the first match and reports matches per kind. Covers default to all. Redact private words with --on-pattern private. Check warning and review for uncertain areas. Weak Blur and Pixelate marks appear by name in weak_filters. Arrow, line, rect and ellipse accept --note TEXT.", true),
@@ -295,7 +295,7 @@ pub fn commands() -> Vec<Command> {
         entry("pin close ID|--all", "pin.close", "Close a pin or all pins. Option-double-click closes all", true),
         entry("codes read PATH|ID", "codes.read", "Read barcodes with their pixel boxes", false),
         entry("codes make (TEXT | --clipboard [--pasteboard NAME]) --out PNG [--kind qr|code128|aztec|pdf417] [--scale 1-16 | --size 64-2048]", "codes.make", "Make a barcode as a new PNG. Size sets an exact QR canvas with whole pixels per module.", true),
-        entry("text view PATH|ID", "text.view", "Read lines and codes with positions for the Words view. A capture gets a reading token for copying and correction.", true),
+        entry("text view PATH|ID", "text.view", "Read lines and codes with positions. Count the lines array from one for copy and correction. A capture returns its ID and a reading token for those calls.", true),
         entry("text copy ID [--first LINE --last LINE | --lines N,N] [--reading TOKEN] [--pasteboard NAME]", "text.copy", "Copy all words, a line range or specific one-based line numbers from the current reading.", true),
         entry("text correct ID LINE TEXT|--restore [--reading TOKEN]", "text.correct", "Save a corrected line for this picture revision or restore the recognized words. An empty string removes the line's words.", true),
         entry("text link search|translate|code TEXT [--front --url ADDRESS]", "text.link", "Preview the full address. Confirm that address with --front to open it. MCP can preview addresses.", true),
@@ -343,7 +343,6 @@ priv fn matches_command(item: Command, topic: str) -> bool {
 
 priv fn nearest_word(word: str, choices: Vec<str>) -> str {
     if word.len() < 2 || word.len() > 64 || choices.contains(word) { return "" }
-    if word == "--output" && choices.contains("--out") { return "--out" }
     let best: u64 = 3
     let answer = ""
     for candidate in choices {
@@ -352,55 +351,55 @@ priv fn nearest_word(word: str, choices: Vec<str>) -> str {
         if distance < best {
             answer = candidate.clone()
             best = distance
+        } else if distance == best {
+            answer = ""
         }
     }
     answer
 }
 
+pub fn option_hint(option: str, allowed: Vec<str>) -> str {
+    if !option.starts_with("--") || allowed.contains(option) { return "" }
+    let choices = allowed.filter { flag => flag != "--yes" && flag != "--remove" && flag != "--method" }
+    if option == "--output" && choices.contains("--out") { return "--out" }
+    if (option == "--out" || option == "--output") && choices.contains("--folder") && !choices.contains("--out") {
+        return "--folder"
+    }
+    nearest_word(option, choices)
+}
+
+priv fn action_word(command: str) -> str {
+    let words = command.split(" ")
+    let word = words.get(1) ?? ""
+    if !word.is_empty() && word.byte(0) >= 'a' && word.byte(0) <= 'z' && !word.contains("|") { word } else { "" }
+}
+
 pub fn command_hint(args: Vec<str>) -> str {
     if args.is_empty() { return "" }
-    let verbs: Vec<str> = []
-    let actions: Vec<str> = []
-    let options: Vec<str> = ["--json", "--dry-run"]
-    let second = args.get(1) ?? ""
     let catalog = commands()
+    let verbs: Vec<str> = []
     for item in catalog {
-        let words = item.command.split(" ")
-        if !verbs.contains(words[0]) { verbs.push(words[0].clone()) }
-        if words[0] != args[0] || words.len() < 2 { continue }
-        let action = words[1]
-        if action.is_empty() || action.byte(0) < 'a' || action.byte(0) > 'z' { continue }
-        for choice in action.split("|") {
-            if !actions.contains(choice) { actions.push(choice.clone()) }
+        let verb = item.command.split(" ")[0]
+        if !verbs.contains(verb) { verbs.push(verb.clone()) }
+    }
+    let typed = args[0]
+    let verb = if verbs.contains(typed) { typed.clone() } else { nearest_word(typed, verbs) }
+    if verb.is_empty() { return "" }
+    let entries = catalog.filter { item => item.command == verb || item.command.starts_with("$verb ") }
+    let actions: Vec<str> = []
+    for item in entries {
+        let choice = action_word(item.command)
+        if !choice.is_empty() && !actions.contains(choice) { actions.push(choice) }
+    }
+    let second = args.get(1) ?? ""
+    let action = if actions.contains(second) { second.clone() } else { nearest_word(second, actions) }
+    if typed == verb && (action.is_empty() || action == second) { return "" }
+    if !actions.is_empty() && action.is_empty() { return "" }
+    for item in entries {
+        if action_word(item.command) != action { continue }
+        if !item.changes || ["codes.make", "image.convert", "image.split", "import", "export"].any({ ask => ask == item.ask }) {
+            return if action.is_empty() { "shatter $verb" } else { "shatter $verb $action" }
         }
-    }
-    if !verbs.contains(args[0]) {
-        let verb = nearest_word(args[0], verbs)
-        if !verb.is_empty() { return "shatter $verb" }
-        return ""
-    }
-    let topic = if actions.contains(second) { "${args[0]} $second" } else { args[0].clone() }
-    if topic == args[0] && !second.starts_with("-") {
-        let action = nearest_word(second, actions)
-        if !action.is_empty() { return "shatter $topic $action" }
-    }
-    for item in catalog {
-        if !item.command.starts_with("$topic ") { continue }
-        let parts = item.command.split("--")
-        for i in 1..parts.len() {
-            let part = parts[i]
-            let n: u64 = 0
-            while n < part.len() {
-                let c = part.byte(n)
-                if c != '-' && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') { break }
-                n += 1
-            }
-            if n > 0 { options.push("--${part[0..n]}") }
-        }
-    }
-    for arg in args {
-        if !arg.starts_with("--") || options.contains(arg) { continue }
-        return nearest_word(arg, options)
     }
     ""
 }

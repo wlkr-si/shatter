@@ -17,7 +17,7 @@ pub fn prepare_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--file" => "path",
             "--area" => "rect",
             "--app" | "--redact" | "--redact-text" | "--arrow" | "--step" | "--match" | "--out" => option_key(option),
-            _ => return usage("Unknown prepare option $option. See shatter describe prepare."),
+            _ => return usage("Check the options with shatter describe prepare."),
         }
         if !shatter.field(request, key).is_null() { return usage("Give $option once.") }
         i += 1

@@ -17,7 +17,7 @@ pub fn film_command(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put(request, "reduce_motion", "true")
             continue
         }
-        if i >= args.len() { return usage("Give a value after $key.") }
+        if i >= args.len() { return usage("Give the motion option a value.") }
         let value = args[i]
         request = match key {
             "--out" => shatter.put_text(request, "out", absolute(value)),

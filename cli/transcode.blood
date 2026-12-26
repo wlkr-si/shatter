@@ -16,7 +16,7 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
             i += 1
             continue
         }
-        if i + 1 >= args.len() { return usage("Give a value after $option.") }
+        if i + 1 >= args.len() { return usage("Give the video option a value.") }
         let value = args[i + 1]
         match option {
             "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
@@ -36,7 +36,7 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 if !shatter.parse_json(value).is_number() { return usage("Give a number after $option.") }
                 request = shatter.put(request, option[2..].clone(), value)
             }
-            _ => return usage("Unknown video option $option."),
+            _ => return usage("Check the options with shatter describe video."),
         }
         i += 2
     }

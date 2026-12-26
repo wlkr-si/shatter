@@ -16,7 +16,18 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
             i += 1
             continue
         }
-        if i + 1 >= args.len() { return usage("Give ${args[i]} a value.") }
+        let option = args[i]
+        let allowed: Vec<str> = if allow_out {
+            ["--format", "--quality", "--max-kb", "--max-bytes", "--png-colors", "--png-level", "--png-filter", "--jpeg-chroma", "--bmp-depth", "--dither", "--lossless", "--optimize-png"]
+        } else { [] }
+        if batch { for key in ["--preview", "--folder", "--pattern", "--fill"] { allowed.push(key.clone()) } }
+        else if allow_out { allowed.push("--out") }
+        if allow_effects { for key in ["--effects", "--random", "--preset"] { allowed.push(key.clone()) } }
+        if !allowed.contains(option) {
+            let topic = if shatter.text(base, "ask") == "effect.add" { "effects add" } else { shatter.text(base, "ask").replace(".", " ") }
+            return option_usage(option, allowed, "Check the options with shatter describe $topic.")
+        }
+        if i + 1 >= args.len() { return usage("Give $option a value.") }
         let value = args[i + 1]
         match args[i] {
             "--preview" if batch => { req = shatter.put_text(req, "out", absolute(value)) }
@@ -25,7 +36,7 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
             "--fill" if batch => { req = shatter.put_text(req, "fill", value) }
             "--out" if allow_out && !batch => { req = shatter.put_text(req, "out", absolute(value)) }
             "--format" if allow_out => { req = shatter.put_text(req, "format", value) }
-            "--max-kb" | "--max-bytes" | "--quality" if allow_out => {
+            "--max-kb" | "--max-bytes" | "--quality" | "--png-colors" | "--png-level" | "--png-filter" | "--jpeg-chroma" | "--bmp-depth" if allow_out => {
                 req = picture_option(req, args[i], value)
                 if !shatter.text(req, "code").is_empty() { return req }
             }

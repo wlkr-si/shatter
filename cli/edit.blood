@@ -25,7 +25,7 @@ priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
             mark = shatter.put(mark, key, "true")
             continue
         }
-        if i == args.len() { return usage("Give $flag a value.") }
+        if i == args.len() { return usage("Give the mark field a value.") }
         let value = args[i]
         if key == "match" {
             if !selector.is_null() { return usage("Give --match once.") }
@@ -73,9 +73,13 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
             i += 1
             continue
         }
-        if i + 1 == args.len() { return usage("Give ${args[i]} a value.") }
+        let option = args[i]
+        let allowed: Vec<str> = ["--out", "--format", "--max-kb", "--max-bytes", "--quality", "--png-colors",
+            "--png-level", "--png-filter", "--jpeg-chroma", "--bmp-depth", "--edit", "--dither", "--lossless", "--optimize-png"]
+        if !allowed.contains(option) { return option_usage(option, allowed, "Use --out PATH, --format FORMAT, --quality NUMBER or --edit JSON.") }
+        if i + 1 == args.len() { return usage("Give $option a value.") }
         let value = args[i + 1]
-        match args[i] {
+        match option {
             "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
             "--format" => { request = shatter.put_text(request, "format", value) }
             "--max-kb" | "--max-bytes" | "--quality" |

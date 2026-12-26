@@ -8,6 +8,16 @@ pub fn door() -> str needs { std.sys.Env } { "${home()}/run/shatter.sock" }
 
 pub fn usage(message: str) -> str { shatter.refuse("usage", message) }
 
+pub fn command_usage(args: Vec<str>, message: str) -> str {
+    let hint = shatter.command_hint(args)
+    usage(if hint.is_empty() { message.clone() } else { "Did you mean $hint?" })
+}
+
+pub fn option_usage(option: str, allowed: Vec<str>, message: str) -> str {
+    let hint = shatter.option_hint(option, allowed)
+    usage(if hint.is_empty() { message.clone() } else { "Did you mean $hint?" })
+}
+
 pub fn ask(request: str) -> str needs { World } {
     ask_client(request, { => false }, false)
 }
@@ -136,18 +146,14 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
         "--help" | "help" if args.len() == 1 => "{\"help\":${shatter.quote(QUICK_HELP)}}",
         "--help" | "help" | "describe" => shatter.describe_topic(std.text.join(args.slice(1, args.len()), " ")),
         "--version" if args.len() == 1 => "{\"version\":\"${shatter.VERSION}\"}",
-        _ => usage("Run shatter --help for commands."),
+        _ => command_usage(args, "Run shatter --help for commands."),
     }
 }
 
-priv fn print_reply(reply: str, json: bool, args: Vec<str> = []) -> u8 needs { std.sys.Stdio } {
+priv fn print_reply(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
     let message = shatter.reply_text(reply, "error")
     if !message.is_empty() {
         let code = shatter.reply_text(reply, "code")
-        if code == "usage" {
-            let hint = shatter.command_hint(args)
-            if !hint.is_empty() { return print_reply(shatter.put_text(reply, "error", "Did you mean $hint?"), json) }
-        }
         if json { std.sys.Stdio.write_out("${shatter.visible(reply)}\n") ?? () } else { std.sys.Stdio.eprintln("shatter: ${shatter.visible(message)} ($code)") }
         return shatter.exit_code(code)
     }
@@ -241,7 +247,7 @@ priv fn dispatch(input: Vec<str>) -> u8 needs { World } {
             std.sys.Stdio.write_out(shatter.visible(shatter.text(reply, "outline"))) ?? ()
             return 0
         }
-        return print_reply(reply, json, args)
+        return print_reply(reply, json)
     }
-    print_reply(command(args, dry), json, args)
+    print_reply(command(args, dry), json)
 }

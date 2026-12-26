@@ -36,7 +36,7 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             index += 1
             continue
         }
-        if index + 1 >= args.len() { return usage("Give a value for $option.") }
+        if index + 1 >= args.len() { return usage("Give the upload option a value.") }
         let value = args[index + 1]
         if (option == "--max-kb" || option == "--max-bytes" || option == "--quality") && op == "share" {
             request = picture_option(request, option, value)

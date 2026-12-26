@@ -12,7 +12,7 @@ pub fn file_command(args: Vec<str>, dry: bool) -> str needs { World } {
             i += 1
             continue
         }
-        if i + 1 == args.len() { return usage("Give a value for ${args[i]}.") }
+        if i + 1 == args.len() { return usage("Give the file option a value.") }
         let value = args[i+1]
         match args[i] {
             "--folder" => { request = shatter.put_text(request, "folder", absolute(value)) }
@@ -55,7 +55,7 @@ pub fn workflow_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "run" if args.len() == 3 => {}
         "run" if args.len() == 4 => { request = with_source(request, args[3]) }
         "run" if args.len() == 5 && args[3] == "--file" => { request = shatter.put_text(request, "path", absolute(args[4])) }
-        _ => return usage("Use workflow list, show NAME, set|check NAME JSON|FILE, run NAME [ID|FILE], runs [RUN], next|skip|stop RUN, goal [ID|FILE], choose RUN GOAL, allow NAME --yes or remove NAME."),
+        _ => return command_usage(args, "Run shatter describe workflow for commands."),
     }
     ask(request)
 }

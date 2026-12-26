@@ -35,7 +35,7 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if !option.starts_with("--") { return usage("Give options as --field VALUE.") }
         let key = option_key(option)
         if key == "mute" || key == "zooms" || (!edit && key == "lossless") { request = shatter.put(request,key,"true"); continue }
-        if i >= args.len() { return usage("Give $option a value.") }
+        if i >= args.len() { return usage("Give the video option a value.") }
         let value = args[i]
         i += 1
         match key {
@@ -50,7 +50,7 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 marks.push(value.clone())
             }
             _ if action == "add" || action == "set" => { fields.push(option.clone()); fields.push(value.clone()) }
-            _ => return usage("Unknown video option $option."),
+            _ => return usage("Check the options with shatter describe video."),
         }
     }
     if initial != "{}" || !fields.is_empty() {

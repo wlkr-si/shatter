@@ -27,7 +27,7 @@ priv fn window_command(args: Vec<str>, dry: bool, json: bool) -> str needs { Wor
                 else if a == "--out" { words.push(args[i].clone()) }
                 else { request = shatter.put_text(request, a[2..a.len()], args[i]) }
             }
-            _ if a.starts_with("--") => return usage("Unknown window option $a."),
+            _ if a.starts_with("--") => return usage("Check the options with shatter describe window."),
             _ => words.push(a),
         }
         i += 1

@@ -6,12 +6,15 @@ pub fn import_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let tags: Vec<str> = []
     let i: u64 = 2
     while i < args.len() {
-        if i + 1 == args.len() { return usage("Give a value for ${args[i]}.") }
-        match args[i] {
+        let option = args[i]
+        let allowed: Vec<str> = ["--workflow", "--name", "--tag"]
+        if !allowed.contains(option) { return option_usage(option, allowed, "Use import FILE [--name NAME] [--tag TAG] [--workflow NAME].") }
+        if i + 1 == args.len() { return usage("Give a value for $option.") }
+        match option {
             "--workflow" => { request = shatter.put_text(request, "workflow", args[i + 1]) }
             "--name" => { request = shatter.put_text(request, "name", args[i + 1]) }
             "--tag" => tags.push(args[i + 1].clone()),
-            _ => return usage("Use import FILE [--name NAME] [--tag TAG]."),
+            _ => {},
         }
         i += 2
     }
@@ -75,7 +78,7 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let limit = false
             let before = false
             while at < args.len() {
-                if at + 1 == args.len() { return usage("Give a value for ${args[at]}.") }
+                if at + 1 == args.len() { return usage("Give the history option a value.") }
                 match args[at] {
                     "--limit" if !limit => {
                         limit = true
@@ -105,7 +108,7 @@ pub fn history_command(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put_text(request, "tag", args[3])
             request = shatter.put(request, "remove", "$remove")
         }
-        _ => return usage("Use history list, search, stats, show, tag or remove."),
+        _ => return command_usage(args, "Run shatter describe history for commands."),
     }
     ask(request)
 }

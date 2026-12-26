@@ -52,7 +52,7 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
         } else if option == "--hidden" || option == "--show" {
             req = shatter.put(req, "hidden", std.json.encode(option == "--hidden"))
         } else {
-            if i + 1 >= args.len() { return usage("Give a value for $option.") }
+            if i + 1 >= args.len() { return usage("Give the pin option a value.") }
             i += 1
             match option {
                 "--out" if action == "shot" => { req = shatter.put_text(req, "out", absolute(args[i])) }

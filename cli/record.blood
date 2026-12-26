@@ -33,7 +33,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         if !option.starts_with("--") || i + 1 >= args.len() { return usage("Give a value after each video option.") }
         let key = option_key(option)
-        if key == "ask" || key == "dry" || key == "path" || key == "paths" { return usage("Unknown option $option.") }
+        if key == "ask" || key == "dry" || key == "path" || key == "paths" { return usage("Check the options with shatter describe record.") }
         let value = args[i + 1].clone()
         if option == "--max-kb" {
             request = picture_option(request, option, value)
@@ -120,7 +120,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 i += 4
             }
             "--format" | "--colors" | "--palette" | "--dither" | "--countdown" | "--microphone-id" | "--quality" | "--bitrate" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
-                if i >= args.len() { return usage("Give a value after $option.") }
+                if i >= args.len() { return usage("Give the recording option a value.") }
                 let value = args[i].clone()
                 let key = option_key(option)
                 let encoded = match key {
@@ -130,7 +130,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 request = shatter.put(request, key, encoded)
                 i += 1
             }
-            _ => return usage("Unknown recording option $option."),
+            _ => return usage("Check the options with shatter describe record."),
         }
     }
     if !out.is_empty() {

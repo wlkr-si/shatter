@@ -155,7 +155,7 @@ pub fn commands() -> Vec<Command> {
         entry("backup make FILE [--captures [--originals]]", "backup.make", "Back up settings and optionally flattened captures. --originals includes private sources and edit history", true),
         entry("backup check FILE", "backup.check", "Check a backup and list uploader credentials to enter again", false),
         entry("backup restore FILE", "backup.restore", "Restore a backup and keep replaced files in trash", true),
-        entry("system open FILE [import|edit|text|pin|upload]", "system.open", "Open a file as Finder or Services would", true),
+        entry("system open FILE [open|import|edit|text|pin|upload]", "system.open", "Open a file as Finder or Services would", true),
         entry("system link URL", "system.link", "Open an allowed shatter:// link", true),
         entry("system share ID [--front]", "system.share", "Read system sharing options or show the share sheet", true),
         entry("share ID [--uploader ID] [--value-file FILE] [--choice N] [--timeout SEC] [--transfer ID]", "share", "Render and upload a capture", true),

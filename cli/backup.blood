@@ -11,10 +11,10 @@ pub fn system_command(args: Vec<str>, dry: bool) -> str needs { World } {
         return ask("{\"ask\":\"system.share\",\"id\":${shatter.quote(args[2])},\"dry\":$dry,\"front\":${option == "--front"}}")
     }
     if args.len() >= 3 && args.len() <= 4 && action == "open" {
-        let chosen = args.get(3) ?? "import"
+        let chosen = args.get(3) ?? "open"
         return ask("{\"ask\":\"system.open\",\"path\":${shatter.quote(absolute(args[2]))},\"action\":${shatter.quote(chosen)},\"dry\":$dry}")
     }
-    usage("Use system open FILE [import|edit|text|pin|upload], system link URL or system share ID [--front].")
+    usage("Use system open FILE [open|import|edit|text|pin|upload], system link URL or system share ID [--front].")
 }
 
 pub fn backup_command(args: Vec<str>, dry: bool) -> str needs { World } {

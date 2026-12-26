@@ -108,12 +108,12 @@ void ShatterSystemTray(NSView *view) {
     if (url.isFileURL) [files addObject:url];
     else ShatterEmit(@"system.link", @{@"url":url.absoluteString ?: @""});
   }
-  QueueFiles(files, @"import");
+  QueueFiles(files, @"open");
 }
 - (void)application:(NSApplication *)app openFiles:(NSArray<NSString *> *)paths {
   NSMutableArray *urls = [NSMutableArray array];
   for (NSString *path in paths) [urls addObject:[NSURL fileURLWithPath:path]];
-  [app replyToOpenOrPrint:QueueFiles(urls, @"import") ? NSApplicationDelegateReplySuccess : NSApplicationDelegateReplyFailure];
+  [app replyToOpenOrPrint:QueueFiles(urls, @"open") ? NSApplicationDelegateReplySuccess : NSApplicationDelegateReplyFailure];
 }
 - (void)shatterService:(NSPasteboard *)board userData:(NSString *)action error:(NSString **)error {
   NSString *chosen = action ?: @"import";

@@ -77,7 +77,7 @@ Use `look window --app APP --find 'Save changes'` for just the matching boxes. R
 
 `capture window ID --around 'Save changes' --no-save --no-copy` keeps a padded crop around the first matching row and nearby lines. `since ID` repeats the same live target and crop, applying the saved edits to both pictures. A changed size requires a fresh capture if edited. For a region captured from a file, use `since ID --from NEW_FILE`. It accepts the same options as compare. MCP uses `around` on `capture` or `{"ask":"since","id":"latest"}`.
 
-Use `system open FILE [import|edit|text|pin|upload]` for Finder actions, `system link URL` for supported `shatter://` links and `system share ID [--front]` for the macOS sharing options.
+Use `system open FILE [open|import|edit|text|pin|upload]` for Finder actions, `system link URL` for supported `shatter://` links and `system share ID [--front]` for the macOS sharing options.
 
 Use `backup make FILE [--captures [--originals]]`, `backup check FILE` and `backup restore FILE --dry-run` to move a library. Use `--captures` for flattened copies. Only add `--originals` when asked to include private original files, OCR and undo history. Restore reports the trash path and the uploader IDs that need credentials re-entered.
 

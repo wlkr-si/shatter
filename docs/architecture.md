@@ -35,6 +35,8 @@ Agent connections use the calling command's home and run in process. Shatter add
 
 MCP uses one stdio connection for up to eight concurrent tool calls. Cancelling a wait closes its request socket so the resident stops waiting. A cancelled call sends no MCP reply. Closing stdin cancels outstanding calls. A capture already underway may finish in history. Shatter publishes the requested output only after the capture completes and while the caller is still waiting.
 
+`video render` and MP4 `record export` stop at the next processing step when the requesting socket closes. The server stages the movie and publishes only a completed export.
+
 ## The native door
 
 `native/bridge.h` is the contract. Blood calls `shatter_call(op, json)` from any thread and gets JSON back. Events that start on the Apple side (hotkey, menu, overlay, pin, recording) queue up and Blood takes them with `shatter_event(seconds)`. A zero timeout waits for the next event. The watch worker waits for a configuration change. It wakes every 1.5 seconds with watched folders, or every minute for enabled retention or a failed size recount. With none of those, it waits indefinitely. No Blood callbacks, no pointers in Blood. Pixels never cross the door. Operations read and write files by path. For the live overlay, ScreenCaptureKit passes its frozen image directly to AppKit inside the native call.

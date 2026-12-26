@@ -12,11 +12,11 @@ priv fn film_current(item: FilmSnapshot) -> bool needs { std.sys.Fs } fails { st
     item.id.is_empty() || (std.sys.Fs.lstat(item.dir)?.kind is .Dir && optional_document("${item.dir}/edit.json")? == item.saved && optional_document("${item.dir}/edit-history.json")? == item.stack)
 }
 
-priv fn film_draw(op: str, item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, stage: str, bitrate: u64) -> str needs { World } {
+priv fn film_draw(op: str, item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, stage: str, bitrate: u64, client: i32) -> str needs { World } {
     let events = if plan.pointer { std.json.encode(source.events) } else { "[]" }
     let input = shatter.put(std.json.encode(plan),"marks",std.json.encode(doc.marks))
     let paths = "\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)}"
-    shatter.native.call(op,"{${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events}")
+    shatter.native.call(op,"{${input[1..input.len()-1]},$paths,\"bitrate\":$bitrate,\"events\":$events,\"client\":$client}")
 }
 
 priv fn film_save(item: FilmSnapshot, after: str, history: shatter.EditHistory, poster: str) -> str needs { World } fails { std.sys.IoError } {
@@ -37,7 +37,7 @@ priv fn film_save(item: FilmSnapshot, after: str, history: shatter.EditHistory, 
     ""
 }
 
-priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, request: str, revision: u64, audio: bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter.FilmPlan, source: shatter.FilmSource, request: str, revision: u64, audio: bool, client: i32) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request,"dry")
     let out = shatter.text(request,"out")
     let cached = out.is_empty()
@@ -61,9 +61,9 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     defer { std.sys.Fs.remove(stage) ?? () }
     let paths = "\"path\":${shatter.quote(item.path)},\"out\":${shatter.quote(stage)}"
     let result = if !edited && shatter.text(request,"ask") != "video.render" {
-        shatter.native.call("video.trim","{$paths}")
+        shatter.native.call("video.trim","{$paths,\"client\":$client}")
     } else {
-        film_draw("film.render",item,doc,plan,source,stage,bitrate)
+        film_draw("film.render",item,doc,plan,source,stage,bitrate,client)
     }
     if !shatter.text(result,"error").is_empty() { return result }
     if bytes > 0 && std.sys.Fs.lstat(stage)?.len > bytes {
@@ -71,6 +71,10 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     }
     if !shatter.field(request,"max_duration").is_null() && (shatter.field(result,"duration").as_f64() ?? 0.0) > (shatter.field(request,"max_duration").as_f64() ?? 0.0) {
         return shatter.refuse("refused","The encoded movie exceeds the duration limit. Try a shorter trim.")
+    }
+    if client >= 0 {
+        let waiting = shatter.native.call("film.check-client","{\"client\":$client}")
+        if !shatter.text(waiting,"code").is_empty() { return waiting }
     }
     if !item.id.is_empty() {
         let lock = state_lock()?
@@ -86,7 +90,7 @@ priv fn film_output(item: FilmSnapshot, doc: shatter.EditDocument, plan: shatter
     shatter.put(reply,"changed","true")
 }
 
-priv fn film_work(meta: str, request: str) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
+priv fn film_work(meta: str, request: str, client: i32) -> str needs { World } fails { std.sys.IoError, shatter.EditError } {
     let id = shatter.text(meta,"id")
     let dir = "${home()}/captures/$id"
     let path = shatter.text(meta,"original")
@@ -118,14 +122,14 @@ priv fn film_work(meta: str, request: str) -> str needs { World } fails { std.sy
     let editing = op == "video.edit"
     let action = shatter.text(request,"action")
     if (editing && action == "add") || op == "video.render" {
-        let still = if shatter.film_idle(request).is_empty() { "{}" } else { shatter.native.call("film.still",input) }
+        let still = if shatter.film_idle(request).is_empty() { "{}" } else { shatter.native.call("film.still",shatter.put(input,"client","$client")) }
         if !shatter.text(still,"error").is_empty() { return still }
         shatter.film_extend(mut doc,source,request,still)?
     } else if editing && action != "show" {
         shatter.edit_action(mut doc,mut history,action,request)?
     }
     let plan = shatter.film_plan(mut doc,mut history,source,request)?
-    if !editing { return film_output(item,doc,plan,source,request,history.revision,(shatter.field(info,"audio_tracks").as_u64() ?? 0)>0)? }
+    if !editing { return film_output(item,doc,plan,source,request,history.revision,(shatter.field(info,"audio_tracks").as_u64() ?? 0)>0,client)? }
     let after = std.json.encode(doc)
     let dry = shatter.flag(request,"dry")
     let changed = !dry && before != after
@@ -134,7 +138,7 @@ priv fn film_work(meta: str, request: str) -> str needs { World } fails { std.sy
         history.revision += 1
         let poster = "${home()}/run/outbox/transfer-film-${std.sys.Clock.now()}.png"
         defer { std.sys.Fs.remove(poster) ?? () }
-        let shown = film_draw("film.poster",item,doc,plan,source,poster,0)
+        let shown = film_draw("film.poster",item,doc,plan,source,poster,0,-1)
         if !shatter.text(shown,"error").is_empty() { return shown }
         let refused = film_save(item,after,history,poster)?
         if !refused.is_empty() { return refused }
@@ -150,14 +154,14 @@ priv fn film_work(meta: str, request: str) -> str needs { World } fails { std.sy
     "{\"id\":\"$id\",\"w\":${source.w},\"h\":${source.h},\"duration\":${source.duration},\"plan\":${std.json.encode(plan)},\"edit\":$after,$summary,$state,\"changed\":$changed,\"dry\":$dry}"
 }
 
-priv fn film_result(meta: str, request: str) -> str needs { World } {
-    try { film_work(meta,request)? } catch {
+priv fn film_result(meta: str, request: str, client: i32) -> str needs { World } {
+    try { film_work(meta,request,client)? } catch {
         std.sys.IoError { kind, .. } => file_error(kind),
         shatter.EditError { code,message } => shatter.refuse(code,message),
     }
 }
 
-pub fn video_edit(request: str) -> str needs { World } {
+pub fn video_edit(request: str, client: i32) -> str needs { World } {
     let id = shatter.text(request,"id")
     let op = shatter.text(request,"ask")
     let action = shatter.text(request,"action")
@@ -195,11 +199,10 @@ pub fn video_edit(request: str) -> str needs { World } {
         }
     }
     let input = shatter.text(request,"path")
-    if !input.is_empty() && id.is_empty() { return film_result(shatter.put_text("{}","original",input),request) }
+    if !input.is_empty() && id.is_empty() { return film_result(shatter.put_text("{}","original",input),request,client) }
     if !input.is_empty() || id.is_empty() { return shatter.refuse("usage","Choose one movie ID or file.") }
     let item = capture(id)
     if !shatter.text(item,"error").is_empty() { return item }
     if shatter.text(item,"kind") != "video" { return shatter.refuse("usage","Choose a movie in history.") }
-    if op == "video.render" { return render_outgoing(item,request) }
-    film_result(item,request)
+    film_result(item,request,if op == "video.render" { client } else { -1 })
 }

@@ -1,5 +1,7 @@
 #import "image.h"
 #import <AVFoundation/AVFoundation.h>
+#include <poll.h>
+#include <sys/socket.h>
 
 extern AVURLAsset *ShatterReadMovie(NSDictionary *input, NSError **error);
 extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha);
@@ -12,6 +14,31 @@ static double Presentation(CMSampleBufferRef sample) {
   return CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
 }
 
+BOOL ShatterFilmClientGone(NSDictionary *input) {
+  int client = [input[@"client"] ?: @(-1) intValue];
+  if (client < 0) return NO;
+  struct pollfd fd = {.fd = client, .events = POLLIN};
+  if (poll(&fd, 1, 0) <= 0) return NO;
+  if (fd.revents & (POLLHUP | POLLERR | POLLNVAL)) return YES;
+  char byte;
+  return (fd.revents & POLLIN) && recv(client, &byte, 1, MSG_DONTWAIT | MSG_PEEK) == 0;
+}
+
+static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seconds, NSError **error) {
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+  while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
+    if (ShatterFilmClientGone(input)) {
+      ShatterFail(error, @"refused", @"The movie export was cancelled.");
+      return NO;
+    }
+    if (until.timeIntervalSinceNow <= 0) {
+      ShatterFail(error, @"timeout", @"The movie took too long to finish.");
+      return NO;
+    }
+  }
+  return YES;
+}
+
 static AVAssetReaderTrackOutput *Frames(AVAssetReader *reader, AVAssetTrack *track, OSType type, NSError **error) {
   NSDictionary *format = @{(id)kCVPixelBufferPixelFormatTypeKey:@(type), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
   AVAssetReaderTrackOutput *frames = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:format];
@@ -22,7 +49,7 @@ static AVAssetReaderTrackOutput *Frames(AVAssetReader *reader, AVAssetTrack *tra
   return frames;
 }
 
-static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSError **error) {
+static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *input, NSError **error) {
   AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
   if (!reader) return nil;
   AVAssetReaderTrackOutput *frames = Frames(reader, video, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, error);
@@ -32,6 +59,10 @@ static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSError **error)
   uint8_t previous[72][128] = {};
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:60];
   while (reader.status == AVAssetReaderStatusReading) @autoreleasepool {
+    if (ShatterFilmClientGone(input)) {
+      [reader cancelReading];
+      return ShatterFail(error, @"refused", @"The movie export was cancelled.");
+    }
     if (until.timeIntervalSinceNow < 0) {
       [reader cancelReading];
       return ShatterFail(error, @"timeout", @"Try a shorter clip to find still parts.");
@@ -154,13 +185,14 @@ static CIColor *Color(NSString *hex) {
   CGFloat pad = back ? round([back[@"pad"] ?: @64 doubleValue]) : 0;
   CGFloat w = _crop.size.width + 2*pad, h = _crop.size.height + 2*pad;
   CGFloat scale = MIN(1, MIN(MIN([plan[@"width"] doubleValue]/w, 4096./h), sqrt(9437184./(w*h))));
-  _canvas = CGRectMake(0, 0, MAX(2, 2*floor(w*scale/2)), MAX(2, 2*floor(h*scale/2)));
   if (CGRectIsEmpty(_crop)) {
     ShatterFail(error, @"refused", @"Choose a different crop or a smaller output width.");
     return NO;
   }
-  CGFloat padX = MIN(round(pad*scale), floor((_canvas.size.width-1)/2));
-  CGFloat padY = MIN(round(pad*scale), floor((_canvas.size.height-1)/2));
+  CGFloat width = MAX(2, 2*floor(w*scale/2)), height = MAX(2, 2*floor(h*scale/2));
+  _canvas = CGRectMake(0, 0, MAX(16, width), MAX(16, height));
+  CGFloat padX = (_canvas.size.width-width)/2 + MIN(round(pad*scale), width/2-1);
+  CGFloat padY = (_canvas.size.height-height)/2 + MIN(round(pad*scale), height/2-1);
   _inset = CGRectInset(_canvas, padX, padY);
   if (!back) return YES;
   CGContextRef c = Canvas(_canvas.size);
@@ -265,6 +297,7 @@ static CIColor *Color(NSString *hex) {
   image = [[[image imageByCroppingToRect:_crop] imageByClampingToExtent] imageByApplyingTransform:
       CGAffineTransformMake(sx,0,0,sy,_inset.origin.x-view.origin.x*sx,_inset.origin.y-view.origin.y*sy)];
   if (_mask) image = [image imageByApplyingFilter:@"CIBlendWithAlphaMask" withInputParameters:@{kCIInputMaskImageKey:_mask,kCIInputBackgroundImageKey:_background}];
+  else if (!CGRectEqualToRect(_canvas,_inset)) image = [[image imageByCroppingToRect:_inset] imageByCompositingOverImage:[CIImage imageWithColor:CIColor.blackColor]];
   return [image imageByCroppingToRect:_canvas];
 }
 @end
@@ -358,6 +391,22 @@ static NSArray<NSNumber *> *VisualEdges(NSArray *marks) {
   return [edges.allObjects sortedArrayUsingSelector:@selector(compare:)];
 }
 
+static BOOL WriteFrame(AVAssetWriterInput *input, CVPixelBufferRef frame, CMTime at, CMTime until, NSError **error) {
+  CMVideoFormatDescriptionRef format = NULL;
+  CMSampleBufferRef sample = NULL;
+  CMSampleTimingInfo timing = {CMTimeSubtract(until,at), at, kCMTimeInvalid};
+  OSStatus status = CMVideoFormatDescriptionCreateForImageBuffer(NULL,frame,&format);
+  if (status == noErr) status = CMSampleBufferCreateReadyWithImageBuffer(NULL,frame,format,&timing,&sample);
+  if (format) CFRelease(format);
+  if (status != noErr) {
+    ShatterFail(error, @"failed", @"Cannot assign the frame's time in the exported movie.");
+    return NO;
+  }
+  BOOL written = [input appendSampleBuffer:sample];
+  CFRelease(sample);
+  return written;
+}
+
 static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, NSError **error) {
   ShatterFilm *film = [ShatterFilm new];
   if (![film prepare:plan track:track error:error]) return nil;
@@ -367,6 +416,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   NSURL *out = [NSURL fileURLWithPath:plan[@"out"]];
   AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:out fileType:AVFileTypeMPEG4 error:error];
   if (!writer) return nil;
+  writer.movieTimeScale = FilmTimeScale;
   CGSize size = film.canvas.size;
   int fps = MIN(120,MAX(1,lround(track.nominalFrameRate)));
   NSMutableDictionary *compression = [@{AVVideoExpectedSourceFrameRateKey:@(fps),AVVideoAllowFrameReorderingKey:@NO,
@@ -379,7 +429,6 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   video.mediaTimeScale = FilmTimeScale;
   NSDictionary *attrs = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
       (id)kCVPixelBufferWidthKey:@(size.width),(id)kCVPixelBufferHeightKey:@(size.height),(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
-  AVAssetWriterInputPixelBufferAdaptor *pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:video sourcePixelBufferAttributes:nil];
   if (![writer canAddInput:video]) return ShatterFail(error, @"refused", @"Choose a smaller output width.");
   [writer addInput:video];
   AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
@@ -409,12 +458,14 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   double boundary = [spans.firstObject[@"from"] doubleValue];
   BOOL exhausted = NO;
   CMSampleBufferRef held = NULL, pending = NULL;
+  CVPixelBufferRef previous = NULL;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
   CVPixelBufferPoolRef pool = NULL;
   @try {
     if (CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &pool) != kCVReturnSuccess)
       return ShatterFail(error, @"failed", @"Cannot allocate video frames. Try a smaller movie.");
     while (!ended || !silent) @autoreleasepool {
+      if (ShatterFilmClientGone(plan)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
       if (until.timeIntervalSinceNow < 0) return ShatterFail(error, @"timeout", @"Try a shorter movie.");
       if (writer.status != AVAssetWriterStatusWriting) { *error = writer.error; return nil; }
       BOOL advanced = NO;
@@ -434,6 +485,10 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
       if (!ended && video.readyForMoreMediaData) {
         advanced = YES;
         if (index == spans.count) {
+          if (previous && !WriteFrame(video,previous,last,end,error)) {
+            if (!*error) *error = writer.error;
+            return nil;
+          }
           [video markAsFinished];
           ended = YES;
           continue;
@@ -467,16 +522,18 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
         if (CMTimeCompare(stamp, end) >= 0 || (count && CMTimeCompare(stamp, last) <= 0)) continue;
         if (!forced && (CMTimeCompare(stamp, Stamp(at + (boundary-from)/rate)) >= 0 ||
                         (rate > 1 && count && CMTimeGetSeconds(CMTimeSubtract(stamp, last)) < .95/MAX(30,fps)))) continue;
-        CVPixelBufferRef pixel = NULL;
+        if (previous) {
+          if (!WriteFrame(video,previous,last,stamp,error)) {
+            if (!*error) *error = writer.error;
+            return nil;
+          }
+          CVPixelBufferRelease(previous);
+          previous = NULL;
+        }
         CIImage *image = [film frame:held ? CMSampleBufferGetImageBuffer(held) : NULL time:t];
-        if (!image || CVPixelBufferPoolCreatePixelBuffer(NULL,pool,&pixel) != kCVReturnSuccess)
+        if (!image || CVPixelBufferPoolCreatePixelBuffer(NULL,pool,&previous) != kCVReturnSuccess)
           return ShatterFail(error, @"failed", @"Cannot draw this frame. Try a smaller movie.");
-        BOOL ok;
-        @try {
-          [film.context render:image toCVPixelBuffer:pixel bounds:film.canvas colorSpace:NULL];
-          ok = [pixels appendPixelBuffer:pixel withPresentationTime:stamp];
-        } @finally { CVPixelBufferRelease(pixel); }
-        if (!ok) { *error = writer.error; return nil; }
+        [film.context render:image toCVPixelBuffer:previous bounds:film.canvas colorSpace:NULL];
         last = stamp;
         count++;
       }
@@ -486,8 +543,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     [writer endSessionAtSourceTime:end];
     dispatch_semaphore_t finished = dispatch_semaphore_create(0);
     [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(finished); }];
-    if (dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC)))
-      return ShatterFail(error, @"timeout", @"The movie took too long to finish.");
+    if (!FilmWait(finished,plan,15,error)) return nil;
     if (writer.status != AVAssetWriterStatusCompleted) { *error = writer.error; return nil; }
   } @finally {
     if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
@@ -495,16 +551,21 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     if (audioReader.status == AVAssetReaderStatusReading) [audioReader cancelReading];
     if (held) CFRelease(held);
     if (pending) CFRelease(pending);
+    if (previous) CVPixelBufferRelease(previous);
     if (pool) CVPixelBufferPoolRelease(pool);
   }
   NSNumber *bytes = nil;
   if (![out getResourceValue:&bytes forKey:NSURLFileSizeKey error:error]) return nil;
-  AVAsset *render = [AVURLAsset URLAssetWithURL:out options:nil];
+  AVAsset *render = [AVURLAsset URLAssetWithURL:out options:@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES}];
   return @{@"w":@(size.width),@"h":@(size.height),@"bytes":bytes,@"duration":@(CMTimeGetSeconds(render.duration)),
            @"audio_tracks":@(Tracks(render,AVMediaTypeAudio).count),@"frames":@(count)};
 }
 
 void ShatterOpenFilm(void) {
+  ShatterRegister(@"film.check-client", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The movie export was cancelled.");
+    return @{};
+  });
   for (NSString *op in @[@"film.still", @"film.render", @"film.poster"]) {
     ShatterRegister(op, ^NSDictionary *(NSDictionary *input, NSError **error) {
       AVURLAsset *movie = ShatterReadMovie(input,error);
@@ -512,7 +573,7 @@ void ShatterOpenFilm(void) {
       AVAssetTrack *video = Tracks(movie,AVMediaTypeVideo).firstObject;
       if (!video) return ShatterFail(error, @"refused", @"Choose a readable movie.");
       if ([op isEqual:@"film.poster"]) return Poster(movie,video,input,error);
-      return [op isEqual:@"film.still"] ? Still(movie,video,error) : Compose(movie,video,input,error);
+      return [op isEqual:@"film.still"] ? Still(movie,video,input,error) : Compose(movie,video,input,error);
     });
   }
 }

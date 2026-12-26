@@ -5,6 +5,8 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <errno.h>
 
+extern BOOL ShatterFilmClientGone(NSDictionary *input);
+
 static NSError *ScreenPermission(void) {
   return ShatterRefusal(@"permission", @"Allow Shatter in System Settings > Privacy & Security > Screen & System Audio Recording.");
 }
@@ -182,9 +184,14 @@ static NSDictionary *Trim(NSDictionary *input, NSError **error) {
   session.metadata = @[tool];
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   [session exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
-  if (!Wait(done, 120, error)) {
-    [session cancelExport];
-    return nil;
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
+    BOOL cancelled = ShatterFilmClientGone(input);
+    if (cancelled || until.timeIntervalSinceNow <= 0) {
+      [session cancelExport];
+      return ShatterFail(error, cancelled ? @"refused" : @"timeout",
+                         cancelled ? @"The movie export was cancelled." : @"The video operation took too long. Try a shorter clip.");
+    }
   }
   if (session.status != AVAssetExportSessionStatusCompleted) {
     *error = session.error;

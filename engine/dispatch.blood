@@ -9,6 +9,10 @@ pub fn home() -> str needs { std.sys.Env } {
 pub fn dev() -> bool needs { std.sys.Env } { (std.sys.Env.var("SHATTER_DEV") ?? "") == "1" }
 
 pub fn answer(input: str) -> str needs { World } {
+    answer_client(input, -1)
+}
+
+pub fn answer_client(input: str, client: i32) -> str needs { World } {
     let request = visible_request(input) catch { HeldBack { reply } => return reply }
     let name = shatter.text(request, "ask")
     match name {
@@ -58,8 +62,9 @@ pub fn answer(input: str) -> str needs { World } {
         "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),
         "bench" => shatter.native.call("bench.sample", "{}"),
         "status" => with_timed_status(resident_status()),
+        "record.export" => export_recording(request, client),
         _ if name.starts_with("record.") => record(request),
-        "video.edit" | "video.render" => video_edit(request),
+        "video.edit" | "video.render" => video_edit(request, client),
         _ if name.starts_with("video.") => video(request),
         "native" => {
             if !dev() { return shatter.refuse("refused", "Use tools/dev for native operations.") }

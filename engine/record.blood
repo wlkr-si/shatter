@@ -107,7 +107,6 @@ pub fn record(request: str) -> str needs { World } {
     }
     if op == "record.start" { return begin_recording(request) }
     if shatter.guarded_path(shatter.text(request, "out")) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }
-    if op == "record.export" { return export_recording(request) }
     if op == "record.shot" {
         let path = shatter.text(request, "out")
         if !path.starts_with("/") { return shatter.refuse("usage", "Give an output path for the recording control.") }
@@ -159,8 +158,9 @@ pub fn recorded(event: str) needs { World } {
     let _ = shatter.native.call("record.saved", result)
 }
 
-priv fn export_recording(request: str) -> str needs { World } {
+priv fn export_recording(request: str, client: i32) -> str needs { World } {
     let out = shatter.text(request, "out")
+    if shatter.guarded_path(out) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }
     if !out.starts_with("/") { return shatter.refuse("usage", "Give a new path with --out FILE.") }
     let item = capture(shatter.text(request, "id"))
     if !shatter.text(item, "code").is_empty() { return item }
@@ -173,7 +173,7 @@ priv fn export_recording(request: str) -> str needs { World } {
     }
     if !std.text.lower(out).ends_with(".$ext") { return shatter.refuse("usage", "Choose a .$ext file for this recording.") }
     let dry = shatter.flag(request, "dry")
-    if ext == "mp4" { return outgoing(id, request) }
+    if ext == "mp4" { return film_result(item, request, client) }
     try {
         if has_edit("${home()}/captures/$id") { return shatter.refuse("refused", "Export the edited picture as PNG.") }
         if !(std.sys.Fs.lstat(original)?.kind is .File) { return shatter.refuse("refused", "The original is not a regular file.") }

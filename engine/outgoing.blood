@@ -18,7 +18,7 @@ priv fn render_outgoing(meta: str, options: str) -> str needs { World } {
         if !shatter.field(options, "edit").is_null() || !shatter.field(options, "append_effects").is_null() || shatter.flag(options, "picture") {
             return shatter.refuse("usage", "Choose a picture or extract a movie frame.")
         }
-        return film_result(meta, options)
+        return film_result(meta, options, -1)
     }
     let request = shatter.put(options, "id", shatter.quote(key))
     if op != "render" && !shatter.field(options, "edit").is_null() {

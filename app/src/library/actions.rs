@@ -258,7 +258,12 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             if pos.is_none() {
                 l.pick(l.visible[0], false, false)
             }
-            if l.large { l.close_preview(tx) } else { l.large = true }
+            if l.large {
+                l.close_preview(tx)
+            } else {
+                tx.blur();
+                l.large = true;
+            }
         }
         Key::Command('a') => l.picks = l.visible.iter().map(|&i| l.items[i].id().into()).collect(),
         Key::Command('c') if l.picks.len() == 1 => s.library_action("copy", tx),

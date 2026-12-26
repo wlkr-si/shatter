@@ -2,7 +2,7 @@
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The [parity tables](parity.md) give examples, fixtures and remaining options. The [release index](parity.md#changelog-index) summarizes each release. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **320** · Pending **585** · Gap **550** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
+Ran **321** · Pending **585** · Gap **549** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -1679,7 +1679,7 @@ Ran **320** · Pending **585** · Gap **550** · Out of scope **7** · Access **
 | 1 | Windows | Windows framework dependency |
 | 2 | Note | Community invite |
 | 3 | Gap | Auto-size editor preference |
-| 4 | Gap | Sticker library |
+| 4 | Ran | Picture tool sticker browser and `stickers add` and `stickers list` |
 | 5 | Note | Retired sticker collection |
 | 6 | Note | Editor actions |
 | 7 | Gap | Blank canvas command |

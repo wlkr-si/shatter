@@ -1,14 +1,14 @@
 use super::*;
 use rune::el;
 
-fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
+fn form(e: &Editor, cache: Option<&ImageCache>, k: Look, input: &Field, emoji: bool) -> El {
     let (title, hint, verb) = match input.key {
         "text" if emoji => ("Emoji", "Emoji", "Place"),
         "path" => ("Picture", "Picture path", "Place"),
         "out" => ("Export", "File path", "Export"),
         _ => ("Text", "Text", "Apply"),
     };
-    let field = k
+    let text_input = k
         .input(&input.edit, 13.)
         .key(format!("edit-{}", input.key))
         .label(hint)
@@ -34,6 +34,32 @@ fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
         }
         body = body.child(choices)
     }
+    if input.key == "path" && !e.stickers.is_empty() {
+        body = body.child(k.label("Stickers", k.soft, 12., 500.));
+        for line in e.stickers.chunks(2) {
+            let mut choices = row().gap(4.).w_full();
+            for item in line {
+                let name = field(item, "name");
+                let path = field(item, "path").to_owned();
+                let thumb = cache.map(|c| c.file_scaled(std::path::Path::new(&path), 50., 2.));
+                let image = el().size(34., 32.);
+                let image = if let Some(thumb) = thumb { image.pixels_fit(thumb.pixels(), rune::SurfaceFit::Fit) } else { image };
+                choices = choices.child(
+                    control(k, &format!("sticker-{name}"), name, move |s, tx| {
+                        if let Some(input) = &mut s.editor.input {
+                            input.edit = TextEdit::new(path.clone());
+                            s.submit(tx);
+                        }
+                    })
+                    .grow(1.)
+                    .min_w(0.)
+                    .help(name.to_owned())
+                    .child(col().center().gap(3.).min_w(0.).child(image).child(k.label(name, k.ink, 11., 400.).truncate().min_w(0.))),
+                );
+            }
+            body = body.child(choices);
+        }
+    }
     if input.key == "out" {
         for line in e.export_formats.chunks(3) {
             let mut choices = row().gap(4.);
@@ -54,12 +80,17 @@ fn form(e: &Editor, k: Look, input: &Field, emoji: bool) -> El {
             body = body.child(choices);
         }
     }
-    body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(6.).child(field)).child(
+    let body = body.w_full().child(row().fill(k.mat).border(1., k.line).w_full().h(k.field_height()).px(8.).center_y().radius(6.).child(text_input)).child(
         row().gap(6.).child(button(k, "apply", verb, true, |s, tx| s.submit(tx))).child(button(k, "cancel", "Cancel", false, |s, tx| {
             tx.blur();
             s.editor.input = None
         })),
-    )
+    );
+    if input.key == "path" && !input.edit.text.trim().is_empty() {
+        body.child(button(k, "save-sticker", "Save sticker", false, |s, tx| s.save_sticker(tx)))
+    } else {
+        body
+    }
 }
 
 fn colors(e: &Editor, k: Look) -> El {
@@ -234,13 +265,13 @@ fn options(e: &Editor, k: Look) -> El {
     box_
 }
 
-pub fn view(e: &Editor, k: Look, pane: f32) -> El {
+pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32) -> El {
     let mut body = ui::scroll("inspector").w(pane).min_w(pane).max_w(pane).pl(16.).pr(24.).pt(12.).pb(16.).gap(24.);
     if e.removed && e.undo {
         body = body.child(ui::undo(k, "undo-remove", |s, _| s.edit(json!({"ask":"edit.undo"}))));
     }
     if let Some(input) = &e.input {
-        body = body.child(form(e, k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))
+        body = body.child(form(e, cache, k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))
     } else if e.current().is_some() || e.tool != "select" {
         body = body.child(options(e, k).key("mark-options"))
     } else {

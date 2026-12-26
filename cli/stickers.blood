@@ -1,0 +1,7 @@
+namespace shatter.cli
+
+pub fn stickers_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() == 2 && args[1] == "list" { return ask(r#"{"ask":"stickers.list"}"#) }
+    if args.len() != 4 || args[1] != "add" { return usage("Use stickers list or stickers add NAME PATH|ID.") }
+    ask("{\"ask\":\"stickers.add\",\"name\":${shatter.quote(args[2])},\"path\":${shatter.quote(picture_source(args[3]))},\"dry\":$dry}")
+}

@@ -1212,7 +1212,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Favorite effects | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Classic arrow selector | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Shadow per-mark offsets | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Sticker browser | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Sticker browser | Ran | `stickers add NAME FILE` and `stickers list` share a folder with the editor’s Picture tool. Saving and selecting a sticker offscreen produced an editable picture mark. |
 | Individual gradient stop positions | Gap | None is a dedicated parameter in the effect catalog. |
 | Reverse stops | Gap | None is a dedicated parameter in the effect catalog. |
 | Interpolation choice | Gap | None is a dedicated parameter in the effect catalog. |

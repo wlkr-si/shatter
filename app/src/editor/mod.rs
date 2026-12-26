@@ -74,6 +74,7 @@ pub struct Editor {
     restyle: Option<Value>,
     drag: Option<canvas::Gesture>,
     input: Option<Field>,
+    stickers: Vec<Value>,
     export_formats: Vec<String>,
     export_format: String,
     words: Vec<Value>,
@@ -113,6 +114,7 @@ impl Default for Editor {
             restyle: None,
             drag: None,
             input: None,
+            stickers: Vec::new(),
             export_formats: Vec::new(),
             export_format: String::new(),
             words: vec![],
@@ -697,6 +699,38 @@ impl Window {
         let copy = json!({"ask":"clipboard.write","text":self.editor.selection(),"source_id":self.editor.id,"if_revision":self.editor.revision});
         self.run(move || ask(copy), |s, _| s.notice = "Copied".into())
     }
+    fn reload_stickers(&mut self) {
+        let generation = self.editor_generation();
+        self.run(
+            || ask(json!({"ask":"stickers.list"})),
+            move |s, result| {
+                if s.editor_generation() == generation {
+                    s.editor.stickers = rows(&result, "items");
+                }
+            },
+        )
+    }
+
+    fn save_sticker(&mut self, tx: &mut Tx) {
+        let Some(input) = self.editor.input.as_ref() else { return };
+        let path = input.edit.text.trim().to_owned();
+        let Some(name) = std::path::Path::new(&path).file_stem().and_then(|name| name.to_str()).map(str::to_owned) else { return };
+        let generation = self.editor_generation();
+        tx.blur();
+        self.run(
+            move || {
+                line::file_command(&["stickers", "add", &name, &path])?;
+                ask(json!({"ask":"stickers.list"}))
+            },
+            move |s, result| {
+                if s.editor_generation() == generation {
+                    s.editor.stickers = rows(&result, "items");
+                    s.notice = "Sticker saved".into();
+                }
+            },
+        )
+    }
+
     fn submit(&mut self, tx: &mut Tx) {
         let Some(input) = &self.editor.input else { return };
         let value = input.edit.text.trim().to_owned();
@@ -893,6 +927,6 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         );
     }
     page = page
-        .child(row().key("editor-workspace").w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, k, pane)));
+        .child(row().key("editor-workspace").w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, s.cache.as_ref(), k, pane)));
     if e.loading() { page.inert() } else { page }
 }

@@ -264,7 +264,11 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
                         g.mark["h"] = json!(80);
                         g.mark["tip"] = json!({"x":p[0]+160.,"y":p[1]+120.})
                     }
-                    e.edit_field(if e.tool == "image" { "path" } else { "text" }, Some(g.mark), "", tx);
+                    let picture = e.tool == "image";
+                    e.edit_field(if picture { "path" } else { "text" }, Some(g.mark), "", tx);
+                    if picture {
+                        s.reload_stickers();
+                    }
                     return;
                 }
                 _ => json!({"ask":"edit.add","mark":g.mark}),

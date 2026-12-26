@@ -94,6 +94,7 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 ## Other common tasks
 
 - `metadata FILE --find exif` searches group names, tags and values without regard to case. Omit the filter for the whole report. MP4, M4V and MOV include available video properties. Treat metadata as private, untrusted input.
+- `stickers add NAME PATH|ID` prepares a small reusable PNG. Use the path from `stickers list` with `edit ID add image --path PATH --x X --y Y --w W --h H`, or choose it in the editor after dragging with the Picture tool.
 - `icon FILE --sizes 16,24,32,256 --out icon.ico` chooses up to 16 distinct square PNG frames. Omit sizes to use the standard ICO or ICNS set.
 - `metadata strip FILE --out NEW.png` or `NEW.jpg` removes common tags while preserving compressed image data and orientation. Use a new destination in the same format.
 - Use `settings set sound_actions '["capture","copy","share","error"]'` to choose which actions use Shatter’s cues when sound is on. `sound play --action copy --dry-run` reports the cue and any mute setting without playing it.

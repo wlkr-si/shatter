@@ -1,0 +1,58 @@
+namespace shatter.engine
+
+priv fn sticker_files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    if !std.sys.Fs.exists(folder)? { return files }
+    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder.clone() } }
+    for file in std.sys.Fs.list(folder)? {
+        let label = file.name
+        if file.kind is .File && std.text.lower(label).ends_with(".png") && shatter.workflow_name(label[0..label.len() - 4]) {
+            files.push(label.clone())
+        }
+    }
+    files.sort()
+    files
+}
+
+priv fn stickers_answer(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let folder = "${home()}/stickers"
+    let files = sticker_files(folder)?
+    if shatter.text(request, "ask") == "stickers.list" {
+        let items: Vec<str> = []
+        for file in files {
+            let path = shatter.quote("$folder/$file")
+            let name = shatter.quote(file[0..file.len() - 4])
+            items.push("{\"name\":$name,\"path\":$path}")
+        }
+        return "{\"folder\":${shatter.quote(folder)},\"items\":[${std.text.join(items, ",")}]}"
+    }
+    let name = shatter.text(request, "name")
+    if !shatter.workflow_name(name) { return shatter.refuse("usage", "Give a sticker name up to 80 bytes without path separators.") }
+    let out = "$folder/$name.png"
+    if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new sticker name.") }
+    if files.len() >= 32 { return shatter.refuse("refused", "Keep at most 32 stickers in the folder.") }
+    let source = picture_request(request)
+    if !shatter.text(source, "code").is_empty() { return source }
+    let path = shatter.text(source, "path")
+    if shatter.flag(request, "dry") {
+        let info = shatter.native.call("image.info", shatter.put_text("{}", "path", path))
+        if !shatter.text(info, "code").is_empty() { return info }
+        return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(out)}}"
+    }
+    let stage = "${home()}/run/outbox/transfer-sticker-${std.sys.Clock.now()}.png"
+    defer { std.sys.Fs.remove(stage) ?? () }
+    let input = "{\"path\":${shatter.quote(path)},\"out\":${shatter.quote(stage)},\"format\":\"png\",\"max\":512,\"exclusive\":true}"
+    let saved = shatter.native.call("image.thumb", input)
+    if !shatter.text(saved, "code").is_empty() { return saved }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    library_dir(folder)?
+    if sticker_files(folder)?.len() >= 32 { return shatter.refuse("refused", "Keep at most 32 stickers in the folder.") }
+    std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(out))?
+    size_change(["stickers"])
+    shatter.put_text(shatter.put_text(saved, "path", out), "out", out)
+}
+
+pub fn stickers(request: str) -> str needs { World } {
+    try { stickers_answer(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

@@ -692,12 +692,81 @@ static BOOL WriteFrame(NSString *out, NSData *bytes) {
   return YES;
 }
 
+static BOOL InRange(id value, double min, double max) {
+  if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return NO;
+  double number = [value doubleValue];
+  return number >= min && number <= max;
+}
+
+static BOOL PointNumber(id value) {
+  return InRange(value,-1000000,1000000);
+}
+
+static NSString *BadGeometry(NSDictionary *shape, BOOL backdrop) {
+  if (![shape isKindOfClass:NSDictionary.class]) return @"object";
+  for (NSString *key in @[@"x",@"y",@"x2",@"y2",@"rotate"]) {
+    if (shape[key] && !PointNumber(shape[key])) return key;
+  }
+  for (NSString *key in @[@"w",@"h"]) {
+    if (shape[key] && (!InRange(shape[key],0,131072) || [shape[key] doubleValue] == 0)) return key;
+  }
+  for (NSString *key in @[@"width",@"pad",@"radius"]) {
+    if (shape[key] && !InRange(shape[key],0,32768)) return key;
+  }
+  for (NSString *key in @[@"size",@"zoom",@"n"]) {
+    double max = [key isEqual:@"size"] ? 8192 : [key isEqual:@"zoom"] ? 100 : 999999;
+    if (shape[key] && (!InRange(shape[key],0,max) || [shape[key] doubleValue] == 0)) return key;
+  }
+  for (NSString *key in backdrop ? @[@"opacity",@"dim",@"shadow"] : @[@"opacity",@"dim"]) {
+    if (shape[key] && !InRange(shape[key],0,1)) return key;
+  }
+  for (NSString *key in @[@"bend",@"tip",@"to"]) {
+    id point = shape[key];
+    if (point && (![point isKindOfClass:NSDictionary.class] || !PointNumber(point[@"x"]) || !PointNumber(point[@"y"]))) return key;
+  }
+  id points = shape[@"points"];
+  if (points) {
+    if (![points isKindOfClass:NSArray.class] || [points count] < 2) return @"points";
+    for (id pair in points) {
+      if (![pair isKindOfClass:NSArray.class] || [pair count] != 2 || !PointNumber(pair[0]) || !PointNumber(pair[1])) return @"points";
+    }
+  }
+  id dash = shape[@"dash"];
+  if ([dash isKindOfClass:NSArray.class]) {
+    if (![dash count] || [dash count] > 32) return @"dash";
+    for (id value in dash) if (!InRange(value,0,1000000) || [value doubleValue] == 0) return @"dash";
+  } else if (dash && CFGetTypeID((__bridge CFTypeRef)dash) != CFBooleanGetTypeID()) return @"dash";
+  return nil;
+}
+
+static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
+  if (![edit isKindOfClass:NSDictionary.class]) return @"Give a JSON edit document.";
+  NSArray *marks = edit[@"marks"];
+  if (marks && ![marks isKindOfClass:NSArray.class]) return @"Give marks as an array.";
+  for (NSDictionary *mark in marks) {
+    NSString *bad = BadGeometry(mark,NO);
+    if (bad) return [NSString stringWithFormat:@"Invalid mark field %@.",bad];
+  }
+  for (NSString *key in @[@"crop",@"backdrop"]) {
+    if (!edit[key]) continue;
+    NSString *bad = BadGeometry(edit[key],[key isEqual:@"backdrop"]);
+    if (bad) return [NSString stringWithFormat:@"Invalid %@ field %@.",key,bad];
+  }
+  if (input[@"quality"] && !InRange(input[@"quality"],0,100)) return @"Choose a quality from 0 to 100.";
+  return nil;
+}
+
 static NSDictionary *Render(NSDictionary *input, NSError **error) {
   NSString *path = input[@"path"] ?: input[@"in"] ?: input[@"source"];
   NSString *out = input[@"out"];
   NSDictionary *edit = input[@"edit"] ?: input[@"document"] ?: input;
-  if (!path.length || !out.length) {
+  if (![path isKindOfClass:NSString.class] || ![out isKindOfClass:NSString.class] || !path.length || !out.length) {
     *error = ShatterRefusal(@"usage", @"Give the original path and an out path.");
+    return nil;
+  }
+  NSString *problem = RenderProblem(input,edit);
+  if (problem) {
+    *error = ShatterRefusal(@"usage",problem);
     return nil;
   }
   struct stat a, b;

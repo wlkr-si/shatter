@@ -83,8 +83,9 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     if format == "jpg" { format = "jpeg" }
     let formats: Vec<str> = ["png", "bgra", "jpeg", "heic", "tiff"]
     if !formats.contains(format) { return shatter.refuse("usage", "Choose png, jpeg, tiff, heic or bgra.") }
-    let quality = shatter.field(request, "quality").as_f64() ?? 0.94
-    if quality < 0.0 || quality > 100.0 { return shatter.refuse("usage", "Choose a quality from 0 to 100.") }
+    let quality_field = shatter.field(request, "quality")
+    let quality = if quality_field.is_null() { 0.94 } else { quality_field.as_f64() ?? -1.0 }
+    if !(quality >= 0.0 && quality <= 100.0) { return shatter.refuse("usage", "Choose a quality from 0 to 100.") }
     if !external {
         let name = if shatter.field(request, "edit").is_object() { "preview" } else { "render" }
         out = "$dir/$name.$format"

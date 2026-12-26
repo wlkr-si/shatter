@@ -65,7 +65,7 @@ priv fn change_one(mut doc: EditDocument, action: str, request: str) fails { Edi
         "move" => {
             let dx = field(request, "dx")
             let dy = field(request, "dy")
-            if !dx.is_number() || !dy.is_number() { fail EditError { message: "Give move a numeric dx and dy." } }
+            if !coordinate(dx) || !coordinate(dy) { fail EditError { message: "Give move a finite dx and dy within 1000000 pixels." } }
             shift_mark(mut m, dx.as_f64() ?? 0.0, dy.as_f64() ?? 0.0)
         }
         "order" => {

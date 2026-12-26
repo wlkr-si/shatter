@@ -79,6 +79,7 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--format" => { request = shatter.put(request, "format", shatter.quote(value)) }
             "--quality" => {
                 let quality = std.num.parse_f64(value) ?? -1.0
+                if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
                 request = shatter.put(request, "quality", std.json.encode(quality))
             }
             "--edit" => {
@@ -127,6 +128,9 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put(request, "mark", mark)
         }
         "move" if count == 6 => {
+            if !(std.json.Value.parse(args[4]) ?? .Null).is_number() || !(std.json.Value.parse(args[5]) ?? .Null).is_number() {
+                return usage("Give move a numeric dx and dy.")
+            }
             request = shatter.put(shatter.put(request, "dx", args[4]), "dy", args[5])
         }
         "order" if count == 5 => {
@@ -136,7 +140,11 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "crop" if count == 7 => {
             let crop = "{}"
             let keys: Vec<str> = ["x", "y", "w", "h"]
-            for i in 0..4 { crop = shatter.put(crop, keys[i], args[3 + i]) }
+            for i in 0..4 {
+                let coordinate = std.json.Value.parse(args[3 + i]) ?? .Null
+                if !coordinate.is_number() { return usage("Give a numeric value for ${keys[i]}.") }
+                crop = shatter.put(crop, keys[i], args[3 + i])
+            }
             request = shatter.put(request, "crop", crop)
         }
         "crop" if count == 4 && args[3] == "clear" => { request = shatter.put(request, "crop", "null") }

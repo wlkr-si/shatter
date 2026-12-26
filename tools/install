@@ -19,6 +19,7 @@ if [ -e "$link" ] || [ -L "$link" ]; then
 fi
 mkdir -p "$HOME/.local/bin"
 requirement() { codesign -d -r- "$1" 2>&1 | grep '^designated =>'; }
+plutil -extract CFBundleURLTypes json -o /dev/null build/Shatter.app/Contents/Info.plist >/dev/null || { echo "This is a development bundle. Run tools/install without --built." >&2; exit 1; }
 before=$(requirement "$app")
 after=$(requirement build/Shatter.app)
 printf 'Installed %s\nCandidate %s\n' "$before" "$after"

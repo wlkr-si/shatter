@@ -29,3 +29,164 @@ pub fn screen_query(request: str) -> str needs { World } {
     let op = if name == "screen.permission" { name.clone() } else { "screen.$name" }
     shatter.native.call(op, request)
 }
+
+priv fn capture_issue(request: str, kind: str) -> str {
+    let kinds: Vec<str> = ["screen", "window", "region", "last"]
+    if !kinds.contains(kind) { return "Choose a capture kind of screen, window, region or last." }
+    if (std.json.decode<std.json.Value>(request) ?? .Null) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            let v = values[i]
+            let valid = match key {
+                "ask" | "kind" => true,
+                "dry" | "copy" | "save" | "pointer" | "cursor" => v.is_bool(),
+                "all" => kind == "screen" && v.is_bool(),
+                "shadow" => kind == "window" && v.is_bool(),
+                "window" | "id" | "display" => {
+                    let number = v.as_u64() ?? 0
+                    let right = if key == "display" { kind == "screen" } else { kind == "window" }
+                    right && ((number > 0 && number <= 4294967295) || (key == "display" && (v.as_str() ?? "") == "all"))
+                }
+                "title" | "app" => kind == "window" && !(v.as_str() ?? "").trim().is_empty(),
+                "x" | "y" | "w" | "h" => kind == "region" && v.as_i64().is_some(),
+                "rect" => kind == "region" && v.is_object(),
+                "delay" => (v.as_f64() ?? -1.0) >= 0.0 && (v.as_f64() ?? -1.0) <= 30.0,
+                "pasteboard" => !(v.as_str() ?? "").is_empty(),
+                "out" => (v.as_str() ?? "").starts_with("/"),
+                "from" => (kind == "region" || kind == "last") && (v.as_str() ?? "").starts_with("/"),
+                _ => return "Unknown capture option $key.",
+            }
+            if !valid { return "Invalid $key for capture $kind." }
+        }
+    }
+    if shatter.flag(request, "all") && shatter.field(request, "display").is_number() { return "Choose either one display or all displays." }
+    if !shatter.text(request, "from").is_empty() && (shatter.flag(request, "pointer") || shatter.flag(request, "cursor")) {
+        return "A file region cannot include the live pointer."
+    }
+    ""
+}
+
+priv fn selected_window(request: str) -> str needs { World } {
+    let id = shatter.field(request, "window").as_u64() ?? shatter.field(request, "id").as_u64() ?? 0
+    let app = std.text.lower(shatter.text(request, "app").trim())
+    let title = std.text.lower(shatter.text(request, "title").trim())
+    let list = shatter.native.call("screen.windows", "{}")
+    if !shatter.text(list, "error").is_empty() { return list }
+    if shatter.field(list, "windows") is .List { items } {
+        for index in 0..items.len() {
+            let item = items[index]
+            let number = (item.get("id") ?? .Null).as_u64() ?? 0
+            if number == 0 || (id != 0 && id != number) { continue }
+            if id == 0 && app.is_empty() && title.is_empty() && !((item.get("onscreen") ?? .Null).as_bool() ?? false) { continue }
+            let owner = (item.get("app") ?? .Null).as_str() ?? ""
+            let bundle = (item.get("bundle") ?? .Null).as_str() ?? ""
+            if !app.is_empty() && std.text.lower(owner) != app && std.text.lower(bundle) != app { continue }
+            if !title.is_empty() && !std.text.lower((item.get("title") ?? .Null).as_str() ?? "").contains(title) { continue }
+            let pid = (item.get("pid") ?? .Null).as_u64() ?? 0
+            return shatter.put(shatter.put(request, "window", "$number"), "pid", "$pid")
+        }
+    }
+    shatter.refuse("not-found", "No window matches. Check windows or restore the window first.")
+}
+
+priv fn capture_area(request: str, kind: str) -> str needs { World } {
+    let rect = if kind == "last" { std.sys.Fs.read_text("${home()}/run/overlay-last.json") ?? "" }
+        else if shatter.field(request, "rect").is_object() { std.json.encode(shatter.field(request, "rect")) }
+        else { request.clone() }
+    if kind == "last" && rect.is_empty() { return shatter.refuse("not-found", "Capture a region or confirm an overlay selection first.") }
+    for key in ["x", "y", "w", "h"] {
+        if shatter.field(rect, key).as_i64().is_none() { return shatter.refuse("usage", "Give x, y, w and h in global points.") }
+    }
+    let box = std.json.decode<shatter.PickBox>(rect) ?? shatter.PickBox {}
+    if !box.valid() { return shatter.refuse("usage", "Give a positive region width and height.") }
+    shatter.put(shatter.put(request, "kind", "\"region\""), "rect", std.json.encode(box))
+}
+
+priv fn take_picture(request: str, path: str) -> str needs { World } {
+    let kind = shatter.text(request, "kind")
+    let from = shatter.text(request, "from")
+    let input = if kind == "window" { selected_window(request) } else { request.clone() }
+    if !shatter.text(input, "error").is_empty() { return input }
+    if from.is_empty() { return shatter.native.call("screen.capture", shatter.put(input, "out", shatter.quote(path))) }
+    let rect = std.json.encode(shatter.field(request, "rect"))
+    let result = shatter.native.call("render", "{\"path\":${shatter.quote(from)},\"out\":${shatter.quote(path)},\"edit\":{\"crop\":$rect}}")
+    if !shatter.text(result, "error").is_empty() { return result }
+    shatter.put(rect, "scale", "1")
+}
+
+priv fn capture_destination(id: str) -> str needs { World } fails { std.sys.IoError } {
+    let folder = setting_value("save_folder").as_str() ?? "~/Pictures/Shatter"
+    if dev() && folder == "~/Pictures/Shatter" { folder = "${home()}/saved" }
+    if folder.starts_with("~/") { folder = "${std.sys.Env.var("HOME") ?? ""}/${folder[2..folder.len()]}" }
+    std.sys.Fs.make_dir_all(folder)?
+    std.path.join(folder, "Shatter-$id.png")
+}
+
+priv fn record_saved(id: str, out: str) needs { World } fails { std.sys.IoError } {
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let path = "${home()}/captures/$id/meta.json"
+    let meta = read_json(path)?
+    std.sys.Fs.write_atomic(path, shatter.put(meta, "saved", shatter.quote(out)))?
+}
+
+priv fn finish_still(record: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let id = shatter.text(record, "id")
+    let original = shatter.quote(shatter.text(record, "original"))
+    let out = shatter.text(request, "out")
+    let defaults = out.is_empty() && !shatter.flag(request, "copy") && !shatter.flag(request, "save")
+    let save = shatter.field(request, "save").as_bool() ?? defaults
+    let copy = shatter.field(request, "copy").as_bool() ?? defaults
+    let result = record.clone()
+    if !out.is_empty() || save {
+        if out.is_empty() { out = capture_destination(id)? }
+        let export = shatter.native.call("image.convert", "{\"path\":$original,\"out\":${shatter.quote(out)},\"exclusive\":true}")
+        if !shatter.text(export, "error").is_empty() { return export }
+        record_saved(id, out)?
+        result = shatter.put(result, "saved", shatter.quote(out))
+    }
+    if copy {
+        let board = shatter.quote(shatter.text(request, "pasteboard"))
+        let receipt = shatter.native.call("clipboard.write", "{\"path\":$original,\"pasteboard\":$board}")
+        if !shatter.text(receipt, "error").is_empty() { return receipt }
+    }
+    shatter.put(result, "copied", "$copy")
+}
+
+pub fn capture_still(request: str) -> str needs { World } {
+    let kind = shatter.text(request, "kind")
+    let issue = capture_issue(request, kind)
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    let is_area = kind == "region" || kind == "last"
+    let input = if is_area { capture_area(request, kind) } else { request.clone() }
+    if !shatter.text(input, "error").is_empty() { return input }
+    let from = shatter.text(input, "from")
+    let out = shatter.text(input, "out")
+    if !out.is_empty() && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
+    if !from.is_empty() && !(std.sys.Fs.exists(from) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
+    if shatter.flag(input, "dry") { return shatter.put(input, "changed", "false") }
+    let delay = shatter.field(request, "delay").as_f64() ?? 0.0
+    if delay > 0.0 { std.time.sleep(std.time.millis((delay * 1000.0).to_i64())) }
+    let path = "${home()}/run/still-${std.sys.Clock.now()}.png"
+    let frame = take_picture(input, path)
+    if !shatter.text(frame, "error").is_empty() { return frame }
+    defer { std.sys.Fs.remove(path) ?? () }
+    let source = if !from.is_empty() { "file-region" } else if is_area { "region" } else { kind.clone() }
+    let meta = shatter.put(shatter.put(frame, "source", shatter.quote(source)), "name", shatter.quote("$source.png"))
+    let record = ingest(path, meta)
+    if !shatter.text(record, "error").is_empty() { return record }
+    if is_area {
+        let rect = std.json.encode(shatter.field(input, "rect"))
+        std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", rect) ?? ()
+        record = shatter.put(record, "rect", rect)
+    }
+    for key in ["window", "pointer", "shadow"] {
+        let value = shatter.field(frame, key)
+        if !value.is_null() { record = shatter.put(record, key, std.json.encode(value)) }
+    }
+    let result = try { finish_still(record, input)? } catch { std.sys.IoError { kind: reason, .. } => file_error(reason) }
+    if !shatter.text(result, "error").is_empty() {
+        return shatter.put(shatter.put(result, "changed", "true"), "id", shatter.quote(shatter.text(record, "id")))
+    }
+    result
+}

@@ -57,7 +57,7 @@ static SCShareableContent *Content(BOOL fresh, NSError **error) {
   dispatch_group_t group;
   @synchronized (SCShareableContent.class) {
     NSTimeInterval age = NSProcessInfo.processInfo.systemUptime - updated;
-    if (snapshot && !fresh) {
+    if (snapshot && (!fresh || age < 0.20)) {
       if (age > 1) Refresh();
       return snapshot;
     }
@@ -320,9 +320,9 @@ static NSDictionary *FrontWindow(CGRect bounds) {
   return @{};
 }
 
-static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, NSMutableDictionary *meta, NSError **error) {
+static ShatterTile *WindowTile(SCShareableContent *content, CGWindowID number, pid_t pid, NSMutableDictionary *meta, NSError **error) {
   for (SCWindow *window in content.windows) {
-    if (window.windowID != number || !Selectable(window)) continue;
+    if (window.windowID != number || !Selectable(window) || (pid && window.owningApplication.processID != pid)) continue;
     ShatterTile *tile = [ShatterTile new];
     tile.window = YES;
     tile.filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
@@ -403,7 +403,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, NSError **error) {
   NSMutableDictionary *meta = [@{@"kind": kind, @"app": @"", @"bundle": @"", @"title": @""} mutableCopy];
   NSArray<ShatterTile *> *tiles;
   if (window) {
-    ShatterTile *tile = WindowTile(content, [(input[@"window"] ?: input[@"id"]) intValue], meta, error);
+    ShatterTile *tile = WindowTile(content, [(input[@"window"] ?: input[@"id"]) intValue], [input[@"pid"] intValue], meta, error);
     if (!tile) return nil;
     tiles = @[tile];
     bounds = tile.frame;

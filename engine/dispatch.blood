@@ -13,6 +13,7 @@ pub fn answer(request: str) -> str needs { World } {
     match name {
         "codes.read" | "codes.make" => codes(request),
         "text.read" | "text.languages" => read_text(request),
+        "capture" => capture_still(request),
         "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
         "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),
         _ if name.starts_with("overlay.") => overlay(name, request),

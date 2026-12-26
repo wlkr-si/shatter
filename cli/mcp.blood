@@ -1,0 +1,75 @@
+namespace shatter.cli
+
+priv const MCP_TOOLS: str = """
+{"tools":[
+{"name":"shatter_status","description":"Read resident state, permissions, active work, settings and recent errors.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
+{"name":"shatter_describe","description":"List Shatter commands, request names, side effects and refusal codes.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
+{"name":"shatter_ask","description":"Send one public Shatter request. Use absolute paths. Set dry to true to preview changes. Ask before screen or audio capture, clipboard changes and sharing.","inputSchema":{"type":"object","properties":{"ask":{"type":"string"},"dry":{"type":"boolean"}},"required":["ask"],"additionalProperties":true}}
+]}
+"""
+
+priv fn rpc_result(id: str, result: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}"
+}
+
+priv fn rpc_error(id: str, code: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${shatter.quote(message)}}}"
+}
+
+priv fn mcp_call(id: str, params: std.json.Value) -> str needs { World } {
+    let name = (params.get("name") ?? .Null).as_str() ?? ""
+    let args = params.get("arguments") ?? .Null
+    let reply = match name {
+        "shatter_status" => ask("{\"ask\":\"status\"}"),
+        "shatter_describe" => shatter.describe(),
+        "shatter_ask" => {
+            let op = (args.get("ask") ?? .Null).as_str() ?? ""
+            if op.is_empty() || !shatter.commands().any({ entry => entry.ask == op }) {
+                return rpc_error(id, -32602, "Give a public ask listed by shatter_describe.")
+            }
+            ask(args.encode())
+        }
+        _ => return rpc_error(id, -32602, "Use a tool from tools/list."),
+    }
+    let failed = !shatter.text(reply, "error").is_empty()
+    rpc_result(id, "{\"content\":[{\"type\":\"text\",\"text\":${shatter.quote(reply)}}],\"isError\":$failed}")
+}
+
+priv fn mcp_line(line: str) -> str needs { World } {
+    let call = std.json.Value.parse(line) ?? { return rpc_error("null", -32700, "Invalid JSON.") }
+    let method = (call.get("method") ?? .Null).as_str() ?? ""
+    if (call.get("jsonrpc") ?? .Null).as_str() != .Some("2.0") || method.is_empty() { return rpc_error("null", -32600, "Send a JSON-RPC 2.0 request.") }
+    let .Some(raw) = call.get_view("id") else { return "" }
+    if !raw.is_str() && !raw.is_number() { return rpc_error("null", -32600, "Use a string or numeric ID.") }
+    let id = raw.encode()
+    let params = call.get("params") ?? .Null
+    match method {
+        "initialize" => {
+            let requested = (params.get("protocolVersion") ?? .Null).as_str() ?? ""
+            let version = match requested {
+                "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25" => requested,
+                _ => "2025-11-25",
+            }
+            rpc_result(id, "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"shatter\",\"version\":\"${shatter.VERSION}\"}}")
+        }
+        "ping" => rpc_result(id, "{}"),
+        "tools/list" => rpc_result(id, MCP_TOOLS.replace("\n", "")),
+        "tools/call" => mcp_call(id, params),
+        _ => rpc_error(id, -32601, "Unknown method."),
+    }
+}
+
+pub fn mcp() -> u8 needs { World } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    loop {
+        while (for i in 0..b.len() { if b.view_of()[i] == '\n' { break Option.Some(i) } } else { Option<u64>.None }) is .Some(end) {
+            let line = std.text.from_utf8_lossy(b.view_of()[0..end])
+            b.consume(end + 1)
+            if line.trim().is_empty() { continue }
+            let reply = mcp_line(line)
+            if !reply.is_empty() { std.sys.Stdio.write_out("$reply\n")? }
+        }
+        if b.len() > 8_388_608 { return shatter.exit_code("usage") }
+        if std.sys.Stdio.read_in(mut b)? == 0 { return 0 }
+    }
+}

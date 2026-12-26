@@ -90,6 +90,7 @@ pub fn main() -> u8 {
             else if a == "--json" { json = true }
             else { args.push(a.clone()) }
         }
+        if args.len() == 1 && args[0] == "mcp" && !dry { return mcp() ?? 1 }
         if input.is_empty() || (args.len() == 1 && args[0] == "serve") {
             return try { serve()? } catch { std.sys.IoError { kind, .. } => print_reply(shatter.refuse("failed", "Cannot start Shatter: ${std.text.show(kind)}."), json) }
         }

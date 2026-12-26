@@ -93,6 +93,7 @@ pub fn commands() -> Vec<Command> {
         entry("codes make TEXT --out PNG [--kind qr|code128|aztec|pdf417] [--scale 1-16]", "codes.make", "Make a barcode as a new PNG", true),
         entry("text PATH|ID [--languages en-US,fr-FR] [--on-text WORDS | --on-pattern KIND]", "text.read", "Read words and boxes, indexing text for a capture ID", true),
         entry("text languages", "text.languages", "List supported recognition languages", false),
+        entry("mcp", "", "Serve tools over standard input and output", false),
         entry("up", "", "Start now and at login", true),
         entry("down", "", "Stop and remove the login item", true),
         entry("restart", "", "Restart through launchd", true),

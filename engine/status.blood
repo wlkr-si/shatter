@@ -65,7 +65,10 @@ pub fn resident_status() -> str needs { World } {
     let screen = shatter.flag(permission, "granted")
     let missing: Vec<str> = if screen { [] } else { ["screen"] }
     let login = !dev() && (std.sys.Fs.exists("${std.sys.Env.var("HOME") ?? ""}/Library/LaunchAgents/si.wlkr.shatter.plist") ?? false)
-    let window = std.sys.Fs.exists("$root/run/window.sock") ?? false
+    let window = if std.sys.Fs.exists("$root/run/window.sock") ?? false {
+        let state = window_request(r#"{"ask":"window.status"}"#)
+        "{\"open\":${shatter.flag(state, "open")},\"page\":${shatter.quote(shatter.text(state, "page"))}}"
+    } else { r#"{"open":false,"page":""}"# }
     let unreadable: Vec<str> = []
     let settings_file = "$root/settings.json"
     if std.sys.Fs.exists(settings_file) ?? false {
@@ -77,5 +80,5 @@ pub fn resident_status() -> str needs { World } {
     let overlay = shatter.flag(shatter.native.call("overlay.state", "{}"), "open")
     let recording = shatter.native.call("record.state", "{}")
     let busy = overlay || shatter.flag(recording, "recording") || shatter.flag(recording, "active")
-    "{\"running\":true,\"version\":\"${shatter.VERSION}\",\"pid\":${std.sys.Process.pid()},\"home\":${shatter.quote(root)},\"dev\":${dev()},\"login\":$login,\"busy\":$busy,\"overlay\":$overlay,\"window\":{\"open\":$window},\"permissions\":{\"screen\":$screen},\"missing\":${std.json.encode(missing)},\"settings\":${std.json.encode(options.finish())},\"unreadable\":${std.json.encode(unreadable)},\"errors\":${std.json.encode(recent(5, true))}}"
+    "{\"running\":true,\"version\":\"${shatter.VERSION}\",\"pid\":${std.sys.Process.pid()},\"home\":${shatter.quote(root)},\"dev\":${dev()},\"login\":$login,\"busy\":$busy,\"overlay\":$overlay,\"window\":$window,\"recording\":${shatter.quote(shatter.text(recording, "state"))},\"permissions\":{\"screen\":$screen},\"missing\":${std.json.encode(missing)},\"settings\":${std.json.encode(options.finish())},\"unreadable\":${std.json.encode(unreadable)},\"errors\":${std.json.encode(recent(5, true))}}"
 }

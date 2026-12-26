@@ -5,6 +5,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef NSError * _Nullable __strong * _Nonnull ShatterError;
 typedef NSDictionary *_Nullable (^ShatterOp)(NSDictionary *input, ShatterError error);
+BOOL ShatterBeginCapturePublication(NSDictionary *source, int *lock, BOOL wait, ShatterError error);
+void ShatterEndCapturePublication(int *lock);
 
 void ShatterRegister(NSString *name, ShatterOp op);
 void ShatterRegisterMain(NSString *name, ShatterOp op);

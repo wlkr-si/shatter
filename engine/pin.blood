@@ -92,9 +92,8 @@ priv fn copy_pin(request: str, id: str, source: str) -> str needs { World } {
     picture(shatter.put_text(write, "path", path))
 }
 
-priv fn pin_shot(request: str) -> str needs { World } {
-    let source = source_revision(shatter.text(request, "path"))
-    try { write_picture("pin.shot", request, [source])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+priv fn pin_shot(request: str, source: SourceRevision) -> str needs { World } {
+    try { write_picture("pin.shot", request, [source.clone()])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 pub fn pin(raw: str, interactive: bool = false) -> str needs { World } {
@@ -113,13 +112,18 @@ pub fn pin(raw: str, interactive: bool = false) -> str needs { World } {
         if !output.is_empty() { return output }
     }
     if op == "pin.open" || (op == "pin.shot" && id.is_empty()) {
-        let input = picture_request(request)
+        let guard = if op == "pin.open" { panel_snapshot(request) } else { "{}" }
+        if !shatter.text(guard, "error").is_empty() { return guard }
+        let wanted = if op == "pin.open" { shatter.text(guard, "id") } else { word_capture(request) }
+        let revision = if op == "pin.shot" && !shatter.flag(request, "dry") { source_revision(wanted) } else { SourceRevision {} }
+        let input = picture_request(if wanted.is_empty() { request.clone() } else { shatter.put_text(request, "id", wanted) })
         if !shatter.text(input, "error").is_empty() { return input }
         let capture_id = shatter.text(input, "id")
         if capture_id.is_empty() { return shatter.native.call(op, input) }
         let args = shatter.put(request, "path", shatter.field(input, "path").encode())
-        if op == "pin.shot" { return pin_shot(args) }
-        return shatter.native.call(op, shatter.put_text(args, "source_id", capture_id))
+        if op == "pin.shot" { return pin_shot(args, revision) }
+        let native = shatter.put_text(args, "source_id", capture_id)
+        return shatter.native.call(op, shatter.put(native, "source_guard", guard))
     }
     if op == "pin.shot" || op == "pin.copy" {
         let list = shatter.native.call("pin.list", "{}")
@@ -137,9 +141,10 @@ pub fn pin(raw: str, interactive: bool = false) -> str needs { World } {
             let opacity = (item.get("opacity") ?? .Null).encode()
             let style = "\"border\":${(item.get("border") ?? .Null).encode()},\"border_color\":${(item.get("border_color") ?? .Null).encode()},\"background\":${(item.get("background") ?? .Null).encode()}"
             let dry = shatter.flag(request, "dry")
+            let revision = if dry { SourceRevision {} } else { source_revision(source) }
             let file = picture_request("{\"id\":${shatter.quote(source)},\"dry\":$dry}")
             if !shatter.text(file, "error").is_empty() { return file }
-            return pin_shot("{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,$style,\"zoom\":$zoom,\"opacity\":$opacity,\"hover\":${shatter.flag(request, "hover")},\"smooth\":$smooth,\"collapsed\":$collapsed,\"collapsed_size\":$size,\"dry\":$dry}")
+            return pin_shot("{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,$style,\"zoom\":$zoom,\"opacity\":$opacity,\"hover\":${shatter.flag(request, "hover")},\"smooth\":$smooth,\"collapsed\":$collapsed,\"collapsed_size\":$size,\"dry\":$dry}", revision)
         }
     }
     if op == "pin.copy" { return shatter.refuse("not-found", "Use an open ID from pin list.") }

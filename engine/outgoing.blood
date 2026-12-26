@@ -100,6 +100,26 @@ priv fn has_edit(folder: str) -> bool needs { std.sys.Fs } {
 
 pub struct HeldBack { reply: str }
 
+priv fn capture_snapshot(id: str) -> str needs { World } fails { std.sys.IoError } {
+    let meta = capture(id)
+    if share_problem(meta) { return meta }
+    let key = shatter.text(meta, "id")
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let current = capture(key)
+    if share_problem(current) { return current }
+    let root = home()
+    let args = shatter.put_text(shatter.put_text(shatter.put_text(shatter.put_text("{}", "id", key), "home", root), "dir", "$root/captures/$key"), "original", shatter.text(current, "original"))
+    shatter.native.call("capture.snapshot", args)
+}
+
+priv fn panel_snapshot(request: str) -> str needs { World } {
+    if shatter.flag(request, "dry") { return "{}" }
+    let id = word_capture(request)
+    if id.is_empty() { return "{}" }
+    try { capture_snapshot(id)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
 priv fn library_picture(name: str) -> bool {
     name.starts_with("original.") || name.starts_with("render.") || name.starts_with("preview.") || name == "thumb.jpg"
 }

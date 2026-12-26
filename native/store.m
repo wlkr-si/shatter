@@ -350,7 +350,7 @@ static NSDictionary *FTPCurl(NSDictionary *input, NSDictionary *values, NSArray 
   NSString *login = [NSString stringWithFormat:@"%@:%@", values[@"Username"], values[@"Password"]];
   NSData *data = Bytes([NSString stringWithFormat:@"user = \"%@\"\n", [login stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]);
   int lock = -1;
-  if (!ShatterBeginUpload(input[@"upload_source"], &lock, error)) return nil;
+  if (!ShatterBeginCapturePublication(input[@"upload_source"], &lock, YES, error)) return nil;
   if (![task launchAndReturnError:nil]) {
     if (lock >= 0) close(lock);
     return ShatterFail(error, @"failed", @"Could not start system curl.");

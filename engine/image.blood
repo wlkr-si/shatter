@@ -233,9 +233,12 @@ priv fn archive_receipt(request: str, disconnected: || -> bool) -> str needs { W
     if program.is_empty() { return shatter.refuse("not-found", "Choose ZIP or make 7z, 7zz or 7za available in a standard executable folder.") }
     let id = shatter.text(request, "id")
     let sources = std.json.decode<Vec<str>>(shatter.field(request, "sources").encode()) ?? []
+    let revisions: Vec<SourceRevision> = []
     if !id.is_empty() {
         if !sources.is_empty() { return shatter.refuse("usage", "Choose an archive capture ID or file paths.") }
-        let result = archive_capture(id, dry)
+        let revision = if dry { SourceRevision {} } else { source_revision(id) }
+        if !revision.id.is_empty() { revisions.push(revision.clone()) }
+        let result = archive_capture(if revision.id.is_empty() { id } else { revision.id }, dry)
         if !shatter.text(result, "error").is_empty() { return result }
         sources.push(shatter.text(result, "path"))
     }
@@ -261,6 +264,7 @@ priv fn archive_receipt(request: str, disconnected: || -> bool) -> str needs { W
                !(std.sys.Fs.lstat(match_path)?.kind is .File) {
                 return shatter.refuse("refused", "Choose a capture picture or export the file first.")
             }
+            if !dry { revisions.push(source_revision(owner)) }
             let result = archive_capture(owner, dry)
             if !shatter.text(result, "error").is_empty() { return result }
             path = shatter.text(result, "path")
@@ -290,7 +294,16 @@ priv fn archive_receipt(request: str, disconnected: || -> bool) -> str needs { W
     let result = process_file(program, move args, 40, files)
     if !shatter.text(result, "error").is_empty() { return result }
     if disconnected() { return shatter.refuse("refused", "The archive request was canceled.") }
-    publish_copy(packed, out)?
+    if revisions.is_empty() { publish_copy(packed, out)? }
+    else {
+        let destination = stage_folder(out)?
+        defer { std.sys.Fs.remove_tree(destination) ?? () }
+        let staged = "$destination/archive.$format"
+        publish_copy(packed, staged)?
+        if disconnected() { return shatter.refuse("refused", "The archive request was canceled.") }
+        let moved = publish_pictures(revisions, staged, out)?
+        if !shatter.text(moved, "error").is_empty() { return moved }
+    }
     shatter.put(reply, "changed", "true")
 }
 

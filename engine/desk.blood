@@ -204,13 +204,24 @@ priv fn toast_media(request: str) -> str needs { World } {
     picture_request(media)
 }
 
+priv fn toast_publish(input: str, revision: SourceRevision) -> str needs { World } {
+    if revision.id.is_empty() || shatter.text(input, "out").is_empty() { return show_toast(input) }
+    try { write_picture("toast.show", input, [revision.clone()])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
 priv fn preview_capture(request: str) -> str needs { World } {
-    let input = toast_media(request)
+    let guard = panel_snapshot(request)
+    if !shatter.text(guard, "error").is_empty() { return guard }
+    let id = shatter.text(guard, "id")
+    let revision = source_revision(id)
+    let source = if id.is_empty() { request.clone() } else { shatter.put_text(request, "id", id) }
+    let input = toast_media(source)
     if !shatter.text(input, "error").is_empty() { return input }
+    input = shatter.put(input, "source_guard", guard)
     let dry = shatter.flag(request, "dry")
     if shatter.flag(input, "failed_save") || shatter.flag(input, "failed_copy") {
         if dry { return r#"{"changed":false,"dry":true}"# }
-        return show_toast(input)
+        return toast_publish(input, revision)
     }
     let file = shatter.text(input, "path")
     let video = shatter.video_path(file)
@@ -219,13 +230,13 @@ priv fn preview_capture(request: str) -> str needs { World } {
     let info = shatter.native.call(if video { "video.info" } else { "image.info" }, source)
     if !shatter.text(info, "error").is_empty() { return info }
     if dry { return r#"{"changed":false,"dry":true}"# }
-    if !video { return show_toast(input) }
+    if !video { return toast_publish(input, revision) }
     let poster = "${home()}/run/outbox/transfer-toast-${std.sys.Clock.now()}.png"
     defer { std.sys.Fs.remove(poster) ?? () }
     let frame = shatter.native.call("video.frame", shatter.put_text(shatter.put(source, "width", "416"), "out", poster))
     if !shatter.text(frame, "error").is_empty() { return frame }
     let preview = shatter.put_text(shatter.put(input, "duration", shatter.field(info, "duration").encode()), "poster", poster)
-    show_toast(preview)
+    toast_publish(preview, revision)
 }
 
 pub fn desk(name: str, request: str) -> str needs { World } {
@@ -279,7 +290,12 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             let kind = if name == "tray.press" { "tray" } else { "key" }
             shatter.native.call("desk.press", shatter.put(shatter.put_text(input, "kind", kind), "synthetic", "true"))
         }
-        "tray.shot" | "toast.shot" => shatter.native.call(name, request),
+        "tray.shot" => shatter.native.call(name, request),
+        "toast.shot" => {
+            let state = shatter.native.call("toast.state", "{}")
+            let revision = source_revision(shatter.text(state, "id"))
+            try { write_picture(name, request, [revision])? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        },
         "toast.press" => {
             let source = shatter.native.call(name, request)
             let picked = if button.is_empty() { action.clone() } else { shatter.text(source, "action") }

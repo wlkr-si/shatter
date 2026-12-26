@@ -538,6 +538,7 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 @property NSImage *image;
 @property NSURL *file;
 @property NSString *captureID;
+@property(copy) NSDictionary *sourceGuard;
 @property BOOL dragging;
 @property BOOL draggedPress;
 @property NSString *dropToken;
@@ -1028,6 +1029,7 @@ static ShatterOp const ShowToast = ^NSDictionary *(NSDictionary *input, ShatterE
   view.unconfirmed = failedCopy && [input[@"unconfirmed"] isEqual:@YES];
   if (poster && [input[@"duration"] isKindOfClass:NSNumber.class]) view.duration = input[@"duration"];
   view.captureID = input[@"id"] ?: @"";
+  view.sourceGuard = input[@"source_guard"];
   if (!failure) view.file = [NSURL fileURLWithPath:path];
   NSString *home = NSProcessInfo.processInfo.environment[@"SHATTER_HOME"];
   view.ephemeral = [input[@"ephemeral"] isEqual:@YES] && home.length &&
@@ -1056,6 +1058,8 @@ static ShatterOp const ShowToast = ^NSDictionary *(NSDictionary *input, ShatterE
   view.target = ToastLocation(view.displayFrame,size,deskOptions[@"toast_corner"] ?: @"bottom-right");
   NSString *out = [input[@"out"] isKindOfClass:NSString.class] ? input[@"out"] : nil;
   if (out.length && !ToastShot(view,out,[input[@"hover"] boolValue],[input[@"layout"] boolValue],error)) return nil;
+  int publication __attribute__((cleanup(ShatterEndCapturePublication))) = -1;
+  if (!ShatterBeginCapturePublication(view.sourceGuard, &publication, NO, error)) return nil;
   BOOL animated = visible && !SHReduceMotion();
   NSString *session = input[@"lift"];
   if (visible && session.length) {
@@ -1074,7 +1078,18 @@ static ShatterOp const ShowToast = ^NSDictionary *(NSDictionary *input, ShatterE
       NSRect target = view.target;
       NSPanel *panel = ToastPanel(view,target);
       toast = panel;
-      if (image && !NSIsEmptyRect(start)) SHFly(image,start,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
+      if (image && !NSIsEmptyRect(start)) {
+        __block BOOL starting = YES;
+        SHFly(image,start,target,NO,^{
+          if (toast != panel) return;
+          if (starting) { [panel orderFrontRegardless]; return; }
+          int lock __attribute__((cleanup(ShatterEndCapturePublication))) = -1;
+          NSError *failure = nil;
+          if (!ShatterBeginCapturePublication(view.sourceGuard, &lock, NO, &failure)) { InterruptToast(); return; }
+          [panel orderFrontRegardless];
+        });
+        starting = NO;
+      }
       else {
         SHAnimate(view,SHEnter,SHRest);
         [panel orderFrontRegardless];
@@ -1228,6 +1243,11 @@ void ShatterOpenDesk(void) {
     if (!preview) return ShatterFail(error, @"not-running",@"Show a capture preview first.");
     NSString *out = input[@"out"];
     if (!ToastShot(preview,out,[input[@"hover"] boolValue] || preview.hovered,[input[@"layout"] boolValue],error)) return nil;
+    int publication __attribute__((cleanup(ShatterEndCapturePublication))) = -1;
+    if (!ShatterBeginCapturePublication(preview.sourceGuard, &publication, NO, error)) {
+      [NSFileManager.defaultManager removeItemAtPath:out error:nil];
+      return nil;
+    }
     NSMutableDictionary *result = [[preview details:[input[@"hover"] boolValue] || preview.hovered] mutableCopy];
     [result addEntriesFromDictionary:@{@"path":out,@"changed":@YES}];
     return result;

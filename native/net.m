@@ -784,7 +784,7 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
   return body;
 }
 
-static BOOL UploadCurrent(NSDictionary *source, ShatterError error);
+static BOOL CaptureCurrent(NSDictionary *source, ShatterError error);
 
 @interface ShatterTransfer : NSObject <NSURLSessionDataDelegate, NSURLSessionTaskDelegate>
 @property(nonatomic) NSMutableData *reply;
@@ -809,7 +809,7 @@ static BOOL UploadCurrent(NSDictionary *source, ShatterError error);
      (!self.sensitive && [request.HTTPMethod isEqual:@"GET"] && [request.URL.scheme isEqual:@"https"]));
   int lock = -1;
   NSError *failure = nil;
-  if (allowed && !ShatterBeginUpload(self.uploadSource, &lock, &failure)) {
+  if (allowed && !ShatterBeginCapturePublication(self.uploadSource, &lock, YES, &failure)) {
     self.failure = failure;
     allowed = NO;
   }
@@ -859,7 +859,7 @@ static BOOL TransferBusy(NSString *identifier) {
   return Transfers.count + Pipes.count >= 8 || Transfers[identifier] || Pipes[identifier];
 }
 
-static NSArray *UploadIdentity(NSString *path, BOOL directory) {
+static NSArray *CaptureIdentity(NSString *path, BOOL directory) {
   struct stat info;
   if (lstat(path.fileSystemRepresentation, &info)) return errno == ENOENT ? @[] : nil;
   if (directory) return S_ISDIR(info.st_mode) ? @[@(info.st_dev), @(info.st_ino)] : nil;
@@ -868,29 +868,29 @@ static NSArray *UploadIdentity(NSString *path, BOOL directory) {
     @(info.st_ctimespec.tv_sec), @(info.st_ctimespec.tv_nsec)];
 }
 
-static NSArray *UploadIdentities(NSDictionary *source) {
+static NSArray *CaptureIdentities(NSDictionary *source) {
   NSString *dir = String(source[@"dir"]);
   NSString *original = String(source[@"original"]);
   if (!dir.length || !original.length) return nil;
-  NSArray *folder = UploadIdentity(dir, YES);
-  NSArray *media = UploadIdentity(original, NO);
+  NSArray *folder = CaptureIdentity(dir, YES);
+  NSArray *media = CaptureIdentity(original, NO);
   if (!folder.count || !media.count) return nil;
-  NSArray *edit = UploadIdentity([dir stringByAppendingPathComponent:@"edit.json"], NO);
-  NSArray *history = UploadIdentity([dir stringByAppendingPathComponent:@"edit-history.json"], NO);
-  NSArray *moved = UploadIdentity([dir stringByAppendingPathComponent:@"move-revision"], NO);
+  NSArray *edit = CaptureIdentity([dir stringByAppendingPathComponent:@"edit.json"], NO);
+  NSArray *history = CaptureIdentity([dir stringByAppendingPathComponent:@"edit-history.json"], NO);
+  NSArray *moved = CaptureIdentity([dir stringByAppendingPathComponent:@"move-revision"], NO);
   return edit && history && moved ? @[folder, media, edit, history, moved] : nil;
 }
 
-static BOOL UploadCurrent(NSDictionary *source, ShatterError error) {
+static BOOL CaptureCurrent(NSDictionary *source, ShatterError error) {
   if (!source.count) return YES;
-  NSArray *current = UploadIdentities(source);
+  NSArray *current = CaptureIdentities(source);
   if ([current isEqual:source[@"identities"]]) return YES;
   NSString *message = [NSString stringWithFormat:@"Capture %@ changed. Start again with the current picture.", source[@"id"]];
   ShatterFail(error, @"conflict", message);
   return NO;
 }
 
-BOOL ShatterBeginUpload(NSDictionary *source, int *lock, ShatterError error) {
+BOOL ShatterBeginCapturePublication(NSDictionary *source, int *lock, BOOL wait, ShatterError error) {
   *lock = -1;
   if (![source isKindOfClass:NSDictionary.class] || !source.count) return YES;
   NSString *root = String(source[@"home"]);
@@ -901,7 +901,7 @@ BOOL ShatterBeginUpload(NSDictionary *source, int *lock, ShatterError error) {
   if (fd >= 0) {
     for (;;) {
       if (!flock(fd, LOCK_EX | LOCK_NB)) { held = YES; break; }
-      if (errno != EWOULDBLOCK || NSProcessInfo.processInfo.systemUptime >= until) break;
+      if (!wait || errno != EWOULDBLOCK || NSProcessInfo.processInfo.systemUptime >= until) break;
       usleep(2000);
     }
   }
@@ -912,12 +912,16 @@ BOOL ShatterBeginUpload(NSDictionary *source, int *lock, ShatterError error) {
     ShatterFail(error, @"busy", @"Shatter is updating the library. Try again.");
     return NO;
   }
-  if (!UploadCurrent(source, error)) {
+  if (!CaptureCurrent(source, error)) {
     close(fd);
     return NO;
   }
   *lock = fd;
   return YES;
+}
+
+void ShatterEndCapturePublication(int *lock) {
+  if (*lock >= 0) close(*lock);
 }
 
 static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *identifier, double seconds, double deadline, NSSet *used, NSDictionary *source, ShatterError error);
@@ -1022,7 +1026,7 @@ static NSDictionary *PerformHTTP(NSURLRequest *request, NSData *body, NSString *
     return ShatterFail(error, @"busy", @"The transfer is already running or all upload slots are in use.");
   }
   int lock = -1;
-  if (!ShatterBeginUpload(source, &lock, error)) {
+  if (!ShatterBeginCapturePublication(source, &lock, YES, error)) {
     [session invalidateAndCancel];
     [TransferLock lock];
     [Transfers removeObjectForKey:transfer.identifier];
@@ -1231,15 +1235,15 @@ void ShatterOpenNet(void) {
     if (source >= 0) close(source);
     return ok ? @{} : ShatterFail(error, @"conflict", @"Choose regular files without links and check the folder again.");
   });
-  ShatterRegister(@"net.upload-snapshot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    NSArray *identities = UploadIdentities(input);
+  ShatterRegister(@"capture.snapshot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    NSArray *identities = CaptureIdentities(input);
     if (!identities) return ShatterFail(error, @"conflict", @"The capture changed. Start again with the current picture.");
     NSMutableDictionary *snapshot = input.mutableCopy;
     snapshot[@"identities"] = identities;
     return snapshot;
   });
-  ShatterRegister(@"net.upload-current", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    return UploadCurrent(input, error) ? @{} : nil;
+  ShatterRegister(@"capture.current", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    return CaptureCurrent(input, error) ? @{} : nil;
   });
   ShatterRegister(@"net.send", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     @try { return Send(input, error); }

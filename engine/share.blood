@@ -475,20 +475,11 @@ priv fn upload_source(action: str, request: str) -> str needs { World } fails { 
         library_owner(std.sys.Fs.resolve(path) ?? path) ?? ""
     }
     if id.is_empty() && action != "share" { return "{}" }
-    let meta = capture(id)
-    if share_problem(meta) { return meta }
-    let key = shatter.text(meta, "id")
-    let lock = state_lock()?
-    defer { std.sys.Fs.close(move lock) ?? () }
-    let current = capture(key)
-    if share_problem(current) { return current }
-    let root = home()
-    let args = shatter.put_text(shatter.put_text(shatter.put_text(shatter.put_text("{}", "id", key), "home", root), "dir", "$root/captures/$key"), "original", shatter.text(current, "original"))
-    shatter.native.call("net.upload-snapshot", args)
+    capture_snapshot(id)?
 }
 
 priv fn upload_check(source: str) -> str needs { shatter.native.Apple } {
-    if source == "{}" { "{}" } else { shatter.native.call("net.upload-current", source) }
+    if source == "{}" { "{}" } else { shatter.native.call("capture.current", source) }
 }
 
 priv fn upload_changed(receipt: str, source: str, can_delete: bool) -> str {

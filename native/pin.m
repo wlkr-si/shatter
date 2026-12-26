@@ -406,6 +406,8 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
   BOOL hidden = [input[@"hidden"] ?: before[@"hidden"] boolValue];
   BOOL through = [input[@"click_through"] ?: before[@"click_through"] boolValue];
   if ([input[@"dry"] boolValue]) return @{@"dry": @YES, @"changed": @NO, @"w": @(size.width), @"h": @(size.height)};
+  int publication __attribute__((cleanup(ShatterEndCapturePublication))) = -1;
+  if (opening && !ShatterBeginCapturePublication(input[@"source_guard"], &publication, NO, error)) return nil;
   if (!pin) {
     pin = [[ShatterPin alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     pin.identifierKey = NSUUID.UUID.UUIDString;

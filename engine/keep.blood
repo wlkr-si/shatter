@@ -30,7 +30,7 @@ pub fn size_recount() -> bool needs { World } {
     for entry in (std.sys.Fs.list(root) ?? []) {
         let folder = entry.name
         if folder == "run" { continue }
-        if folder == "captures" || folder == "trash" {
+        if folder == "captures" || folder == "trash" || folder == "watch-seen" || folder == "uploaders" {
             if !((try std.sys.Fs.lstat("$root/$folder")) is .Ok(std.sys.Stat { kind: .Dir, .. })) { continue }
             for child in (std.sys.Fs.list("$root/$folder") ?? []) {
                 let key = "$folder/${child.name}"

@@ -295,7 +295,12 @@ priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std
         return shatter.refuse("conflict", "This uploader ID is already in use.")
     }
     let journal = "${profile_dir()}/journal-uploader-$id.json"
-    defer { if !dry { let _ = recover_journal(journal, profile(id), "") ?? "" } }
+    defer {
+        if !dry {
+            let _ = recover_journal(journal, profile(id), "") ?? ""
+            size_change(["uploaders/$id.sxcu", "uploaders/journal-uploader-$id.json"])
+        }
+    }
     let saved = shatter.native.call("secret.import", "{\"source\":${shatter.quote(shatter.text(request, "source"))},\"path\":${shatter.quote(path)},\"journal\":${shatter.quote(journal)},\"dry\":$dry}")
     if share_problem(saved) { return saved }
     let protected = std.json.encode(shatter.field(saved, "spec"))
@@ -339,12 +344,18 @@ priv fn edit_uploader(action: str, id: str, dry: bool) -> str needs { World } fa
     if action == "uploader.set" {
         if !(std.sys.Fs.lstat(path)?.kind is .File) { return shatter.refuse("refused", "Choose a stored uploader.") }
         changed = active_uploader() != id
-        if changed && !dry { std.sys.Fs.write_atomic("${profile_dir()}/active.json", id)? }
+        if changed && !dry {
+            std.sys.Fs.write_atomic("${profile_dir()}/active.json", id)?
+            size_change(["uploaders/active.json"])
+        }
     } else {
         if std.sys.Fs.exists(source)? {
             if std.sys.Fs.exists(target)? { return shatter.refuse("conflict", "The destination already has this uploader.") }
             changed = true
-            if !dry { std.sys.Fs.rename(source, target)? }
+            if !dry {
+                std.sys.Fs.rename(source, target)?
+                size_change(["uploaders/$id.sxcu", "trash/uploader-$id.sxcu"])
+            }
         } else if !std.sys.Fs.exists(target)? { return shatter.refuse("not-found", "No uploader has this ID.") }
     }
     "{\"id\":${shatter.quote(id)},\"changed\":${changed && !dry},\"dry\":$dry}"
@@ -518,6 +529,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     std.sys.Fs.write_atomic(stage, pending)?
     defer { std.sys.Fs.remove(stage) ?? () }
     std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(receipt_path))?
+    defer { size_change(["uploaders/share-$generated.json", "uploaders/journal-share-$generated.json"]) }
     let reply = if storage {
         store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer))) catch {
             std.sys.IoError { kind, .. } => file_error(kind),
@@ -593,6 +605,7 @@ priv fn share_delete(id: str, request: str) -> str needs { World } fails { std.s
     std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
     let path = "${profile_dir()}/share-$id.json"
     let item = read_json(path)?
+    defer { if !shatter.flag(request, "dry") { size_change(["uploaders/share-$id.json"]) } }
     let deletion = shatter.text(item, "deletion")
     if shatter.flag(item, "deleted") {
         if !deletion.is_empty() && !shatter.flag(request, "dry") {

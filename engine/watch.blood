@@ -116,6 +116,7 @@ priv fn watch_update(request: str) -> str needs { World } fails { std.sys.IoErro
     if changed && !dry {
         library_dir("${home()}/watch-seen")?
         std.sys.Fs.write_atomic(watch_file(), std.json.encode(next))?
+        size_change(["watch.json"])
         shatter.native.Apple.watch_changed()
     }
     "{\"changed\":${changed && !dry},\"dry\":$dry}"
@@ -152,7 +153,11 @@ priv fn watch_once(w: WatchFolder, previous: Map<str, std.sys.Stat>, mut next: M
                 if task != "save" && task != "export" && task != "image.convert" && task != "image.thumb" { continue }
                 let output = (step.get("path") ?? .Null).as_str() ?? ""
                 if !output.is_empty() {
-                    if (try std.sys.Fs.lstat(output)) is .Ok(saved) { std.sys.Fs.write_atomic(watch_marker(watch_key(saved)), id)? }
+                    if (try std.sys.Fs.lstat(output)) is .Ok(saved) {
+                        let written = watch_key(saved)
+                        std.sys.Fs.write_atomic(watch_marker(written), id)?
+                        size_change(["watch-seen/$written"])
+                    }
                 }
             }
         }
@@ -162,6 +167,7 @@ priv fn watch_once(w: WatchFolder, previous: Map<str, std.sys.Stat>, mut next: M
         if !code.is_empty() {
             std.sys.Fs.write_atomic(failure, "{\"code\":${shatter.quote(code)},\"name\":$label,\"size\":${info.len},\"mtime\":${info.modified.ns}}")?
         } else if std.sys.Fs.exists(failure)? { std.sys.Fs.remove(failure)? }
+        size_change(["watch-seen/$key.failed"])
         let receipt = "{\"id\":${shatter.quote(id)},\"code\":${shatter.quote(code)},\"name\":$label}"
         if (read_json(status) ?? "") != receipt {
             std.sys.Fs.write_atomic(status, receipt)?

@@ -37,7 +37,7 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str 
                 return rpc_error(id, -32602, "Ask the person to open the link. Return its address instead.")
             }
             let request = args.encode()
-            if op == "shot" || op.starts_with("window.") { request = shatter.put(request, "agent", "true") }
+            if op == "shot" || op.starts_with("window.") || op == "uploader.import" { request = shatter.put(request, "agent", "true") }
             ask_client(request, cancelled, true)
         }
         _ => return rpc_error(id, -32602, "Use a tool from tools/list."),

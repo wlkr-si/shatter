@@ -317,6 +317,9 @@ priv fn store_uploader(id: str, request: str) -> str needs { World } fails { std
     let saved = shatter.native.call("secret.import", "{\"source\":${shatter.quote(shatter.text(request, "source"))},\"path\":${shatter.quote(path)},\"journal\":${shatter.quote(journal)},\"dry\":$dry}")
     if share_problem(saved) { return saved }
     let protected = std.json.encode(shatter.field(saved, "spec"))
+    if shatter.flag(request, "agent") && !shatter.text(protected, "Storage").is_empty() {
+        return shatter.refuse("refused", "Ask the person to add this storage in the Shatter window or a terminal.")
+    }
     if replacing && share_place(previous) != share_place(protected) {
         return shatter.refuse("conflict", "The uploader ${shatter.quote(id)} sends to ${shatter.brief(share_place(previous), 200)}. This file sends to ${shatter.brief(share_place(protected), 200)}.")
     }

@@ -318,6 +318,9 @@ fn clipboard_clear(s: &mut Window) {
     if !clipboard_visible(s) || !s.tools.clipboard.confirming {
         return;
     }
+    if !rune::is_headless() && words::driven() {
+        return s.fail("Confirm the clear in the Shatter window.".to_owned());
+    }
     s.tools.clipboard.confirming = false;
     let req = clipboard_request(&s.tools.clipboard, "clipboard.clear");
     s.tool_job(move || ask(req), |s, _| clipboard_read(s));
@@ -536,7 +539,7 @@ fn metadata_read(s: &mut Window) {
 }
 
 fn metadata_open(s: &mut Window) {
-    if rune::is_headless() {
+    if rune::is_headless() || !s.focused || words::driven() {
         return s.fail("Open the installed window to visit this address.".to_owned());
     }
     let path = s.tools.metadata_path.text.trim().to_owned();

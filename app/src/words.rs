@@ -108,7 +108,7 @@ pub fn open(s: &mut Window, tx: &mut Tx, name: String, source: Source) {
     read(s);
 }
 
-fn driven() -> bool {
+pub(super) fn driven() -> bool {
     match std::fs::File::open(line::home().join("run/window-input.lock")) {
         Ok(file) => file.try_lock().is_err(),
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,

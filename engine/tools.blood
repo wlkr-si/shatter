@@ -411,7 +411,7 @@ priv fn run_tool(op: str, req: str, disconnected: || -> bool) -> str needs { Wor
         let links = std.json.decode<Vec<str>>(shatter.field(result, "links").encode()) ?? []
         if !links.contains(url) { return shatter.refuse("not-found", "Choose an address from metadata links.") }
         if !shatter.flag(req, "front") { return shatter.refuse("refused", "Review the full address and use --front to open it.") }
-        let checked = shatter.native.call("link.open", shatter.put_text(r#"{"preview":true}"#, "url", url))
+        let checked = link_preview(url)
         if !shatter.text(checked, "code").is_empty() { return checked }
         if shatter.text(checked, "url") != url { return shatter.refuse("refused", "The address changed. Read the links again.") }
         if shatter.flag(req, "dry") { return "{\"changed\":false,\"dry\":true}" }

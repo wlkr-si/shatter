@@ -209,7 +209,7 @@ priv fn words_corrected(id: str, stamp: str) -> str needs { World } fails { std.
 
 priv fn words_conflict() -> str { shatter.refuse("conflict", "The picture or reading changed. Open Words again.") }
 
-priv fn link_preview(url: str) -> str needs { World } {
+pub fn link_preview(url: str) -> str needs { World } {
     let checked = shatter.native.call("link.open", "{\"url\":${shatter.quote(url)},\"preview\":true}")
     let exact = shatter.text(checked, "url")
     if exact.is_empty() { return checked }

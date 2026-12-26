@@ -147,7 +147,15 @@ pub fn hit(m: &Value, p: Point, margin: f32, f: Frame) -> bool {
         return false;
     }
     let b = f.bounds(m);
-    let p = Rotation::new(m, b).inverse(p);
+    let rotation = Rotation::new(m, b);
+    let p = rotation.inverse(p);
+    if kind(m) == "magnify" {
+        let zoom = m["zoom"].as_f64().unwrap_or(2.) as f32;
+        let [x, y] = rotation.center;
+        if (p[0] - x).abs() <= n(m, "w") * zoom / 2. + margin && (p[1] - y).abs() <= n(m, "h") * zoom / 2. + margin {
+            return true;
+        }
+    }
     let threshold = margin + n(m, "width") / 2.;
     if m["points"].is_array() {
         return points(m).windows(2).any(|pair| distance(p, pair[0], pair[1]) < threshold);

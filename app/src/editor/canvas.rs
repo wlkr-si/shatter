@@ -84,7 +84,7 @@ fn snap(e: &Editor, f: Frame, source: Bounds, skip: &str) -> (Point, [Option<f32
     (shift, guide)
 }
 
-fn mark(e: &Editor, g: &Gesture) -> Value {
+fn mark(e: &Editor, g: &Gesture, frame: Frame) -> Value {
     let [x, y] = g.start;
     let [x2, y2] = g.end;
     let mut m = match e.tool {
@@ -115,8 +115,18 @@ fn mark(e: &Editor, g: &Gesture) -> Value {
             v
         }
         "magnify" => {
-            let mut v = Bounds(g.start, g.end).patch();
-            v["to"] = json!({"x":x2+48.,"y":y2});
+            let source = Bounds(g.start, g.end).ordered();
+            let Bounds([left, top], [right, bottom]) = frame.crop;
+            let [a, b] = source.0;
+            let [u, v] = source.1;
+            let w = u.ceil() - a.floor();
+            let h = v.ceil() - b.floor();
+            let x = if right - u >= 2. * w + 16. || right - u >= a - left { u + w + 16. } else { a - w - 16. };
+            let fit = |p: f32, lo: f32, hi: f32, half: f32| {
+                if hi - lo <= 2. * half { (lo + hi) / 2. } else { p.clamp(lo + half, hi - half) }
+            };
+            let mut v = source.patch();
+            v["to"] = json!({"x":fit(x, left, right, w),"y":fit(source.center()[1], top, bottom, h)});
             v
         }
         _ => Bounds(g.start, g.end).patch(),
@@ -220,7 +230,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
             if matches!(e.tool, "pen" | "marker") && g.path.last() != Some(&p) {
                 g.path.push(p)
             }
-            mark(e, &g)
+            mark(e, &g, frame)
         }
         Operation::Pan(pan) => {
             e.pan = frame.clamp_pan([pan[0] + d.dx, pan[1] + d.dy]);

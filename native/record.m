@@ -829,7 +829,88 @@ static BOOL AppendDelta(NSMutableData *gif, CGImageRef image, int x, int y, int 
   return YES;
 }
 
-static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL first) {
+typedef struct { uint8_t rgb[3]; } GIFColor;
+typedef struct { int start, count, axis, range; } GIFBox;
+
+static GIFBox ColorBox(GIFColor *samples, int start, int count) {
+  GIFBox box = {start, count, 0, 0};
+  for (int channel=0; channel<3; channel++) {
+    int low = 255, high = 0;
+    for (int i=start; i<start+count; i++) {
+      int value = samples[i].rgb[channel];
+      low = MIN(low,value);
+      high = MAX(high,value);
+    }
+    if (high-low > box.range) { box.axis = channel; box.range = high-low; }
+  }
+  return box;
+}
+
+static NSData *GIFColorLookup(AVAsset *movie, double from, double duration, int count, int colors, NSDictionary *input, ShatterError error) {
+  AVAssetImageGenerator *generator = Frames(movie);
+  generator.maximumSize = CGSizeMake(192,192);
+  int frames = MIN(8,count);
+  NSMutableData *storage = [NSMutableData dataWithLength:frames*96*96*sizeof(GIFColor)];
+  GIFColor *samples = storage.mutableBytes;
+  for (int i=0; i<frames; i++) {
+    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
+    int index = frames == 1 ? 0 : i*(count-1)/(frames-1);
+    CGImageRef picture = CopyFrame(generator, CMTimeMakeWithSeconds(from + duration*index/count,600000), error);
+    if (!picture) return nil;
+    CGContextRef ctx = Bitmap(NULL,96,96,96*4);
+    if (!ctx) { CGImageRelease(picture); return ShatterFail(error, @"failed", @"Could not sample the GIF colors."); }
+    CGContextSetInterpolationQuality(ctx,kCGInterpolationNone);
+    CGContextDrawImage(ctx, CGRectMake(0,0,96,96), picture);
+    const uint8_t *pixel = CGBitmapContextGetData(ctx);
+    for (int j=0; j<96*96; j++) memcpy(samples[i*96*96+j].rgb,pixel+j*4,3);
+    CGContextRelease(ctx);
+    CGImageRelease(picture);
+  }
+  GIFBox boxes[256] = {ColorBox(samples,0,frames*96*96)};
+  int used = 1;
+  while (used < colors) {
+    int pick = 0;
+    for (int i=1; i<used; i++)
+      if (boxes[i].range > boxes[pick].range || (boxes[i].range == boxes[pick].range && boxes[i].count > boxes[pick].count)) pick = i;
+    GIFBox box = boxes[pick];
+    if (!box.range) break;
+    qsort_b(samples+box.start,box.count,sizeof(GIFColor),^(const void *a,const void *b) {
+      return ((const GIFColor *)a)->rgb[box.axis] - ((const GIFColor *)b)->rgb[box.axis];
+    });
+    int mid = box.count/2;
+    int cut = samples[box.start+mid].rgb[box.axis];
+    while (mid && samples[box.start+mid-1].rgb[box.axis] == cut) mid--;
+    if (!mid) while (mid < box.count && samples[box.start+mid].rgb[box.axis] == cut) mid++;
+    boxes[pick] = ColorBox(samples,box.start,mid);
+    boxes[used++] = ColorBox(samples,box.start+mid,box.count-mid);
+  }
+  GIFColor palette[256];
+  for (int i=0; i<used; i++) {
+    GIFBox box = boxes[i];
+    for (int c=0; c<3; c++) {
+      int sum = 0;
+      for (int j=0; j<box.count; j++) sum += samples[box.start+j].rgb[c];
+      palette[i].rgb[c] = (sum + box.count/2)/box.count;
+    }
+  }
+  NSMutableData *data = [NSMutableData dataWithLength:32768*sizeof(GIFColor)];
+  GIFColor *table = data.mutableBytes;
+  for (int i=0; i<32768; i++) {
+    int best = INT_MAX;
+    for (int j=0; j<used; j++) {
+      int distance = 0;
+      for (int c=0; c<3; c++) {
+        int delta = ((i >> (5*c)) & 31)*8 + 4 - palette[j].rgb[c];
+        distance += delta*delta;
+      }
+      if (distance < best) { best = distance; table[i] = palette[j]; }
+    }
+  }
+  return data;
+}
+
+static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL first,
+                         const GIFColor *table, int gray, BOOL ordered) {
   static const int bayer[] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
   int left = w, right = -1, top = h, bottom = -1;
   for (int y = 0; y < h; y++) {
@@ -844,8 +925,19 @@ static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL 
       right = MAX(right, x);
       top = MIN(top, y);
       bottom = MAX(bottom, y);
-      int noise = (bayer[(y & 3) * 4 + (x & 3)] * 5 / 16) - 2;
-      for (int c = 0; c < 3; c++) pixels[c] = MIN(255, MAX(0, pixels[c] + noise));
+      int threshold = bayer[(y & 3) * 4 + (x & 3)];
+      if (gray) {
+        int light = (19*pixels[0] + 183*pixels[1] + 54*pixels[2] + 128) / 256;
+        int shade = (light*(gray-1) + (ordered ? threshold*16+7 : 127))/255;
+        memset(pixels,(shade*255+(gray-1)/2)/(gray-1),3);
+      } else {
+        int noise = !ordered ? 0 : table ? threshold*2-15 : threshold*5/16-2;
+        for (int c=0; c<3; c++) pixels[c] = MIN(255,MAX(0,pixels[c]+noise));
+        if (table) {
+          int index = (pixels[0] >> 3) | ((pixels[1] >> 3) << 5) | ((pixels[2] >> 3) << 10);
+          memcpy(pixels,table[index].rgb,3);
+        }
+      }
       pixels[3] = 255;
     }
   }
@@ -853,7 +945,7 @@ static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL 
 }
 
 static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, double from, double duration,
-                         NSUInteger limit, NSDictionary *input, int *written, NSDate *until, ShatterError error) {
+                         NSUInteger limit, NSDictionary *input, NSData *table, int *written, NSDate *until, ShatterError error) {
   uint8_t header[] = {'G','I','F','8','9','a', w, w >> 8, h, h >> 8, 0x70, 0, 0,
       0x21, 0xff, 11, 'N','E','T','S','C','A','P','E','2','.','0', 3, 1, 0, 0, 0};
   NSMutableData *gif = [NSMutableData dataWithBytes:header length:sizeof(header)];
@@ -861,6 +953,9 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, dou
   frames.maximumSize = CGSizeMake(w, h);
   NSMutableData *previous = [NSMutableData dataWithLength:w * h * 4];
   NSMutableData *pixels = [NSMutableData dataWithLength:w * h * 4];
+  int colors = [input[@"colors"] ?: @256 intValue];
+  BOOL ordered = ![input[@"dither"] isEqual:@"none"];
+  BOOL gray = [input[@"palette"] isEqual:@"gray"];
   NSUInteger delayAt = 0;
   int last = 0;
   *written = 0;
@@ -880,7 +975,7 @@ static NSData *Animation(AVAsset *movie, int w, int h, int count, int ticks, dou
     CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), frame);
     CGContextRelease(ctx);
     CGImageRelease(frame);
-    CGRect rect = Difference(pixels.mutableBytes, previous.mutableBytes, w, h, i == 0);
+    CGRect rect = Difference(pixels.mutableBytes, previous.mutableBytes, w, h, i == 0, table.bytes, gray ? MIN(255,colors) : 0, ordered);
     if (CGRectIsEmpty(rect) && end - last <= 65535) {
       uint8_t *delay = (uint8_t *)gif.mutableBytes + delayAt;
       delay[0] = end - last;
@@ -932,17 +1027,27 @@ static NSDictionary *GIF(NSDictionary *input, ShatterError error) {
   NSUInteger limit = MIN(budget, 134217728);
   BOOL fixed = [input[@"fixed_fps"] boolValue];
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  int colors = [input[@"colors"] ?: @256 intValue];
+  if (colors < 2 || colors > 256) return ShatterFail(error, @"usage", @"Choose 2 to 256 GIF colors.");
+  BOOL gray = [input[@"palette"] isEqual:@"gray"];
+  NSData *table = nil;
+  if (!gray && (input[@"colors"] || input[@"palette"] || input[@"dither"])) {
+    table = GIFColorLookup(movie,from,duration,count,MIN(255,colors),input,error);
+    if (!table) return nil;
+  }
   for (;;) {
     int h = MAX(1, (int)llround((double)w * height / original));
     if (h > 8192 || w * h > 12000000) return ShatterFail(error, @"refused", @"Choose a smaller GIF width.");
     int written;
     NSData *data;
     NSError *failure = nil;
-    @autoreleasepool { data = Animation(movie, w, h, count, ticks, from, duration, limit, input, &written, until, &failure); }
+    @autoreleasepool { data = Animation(movie, w, h, count, ticks, from, duration, limit, input, table, &written, until, &failure); }
     if (data) {
       NSError *cause = nil;
       if (![data writeToURL:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
       return @{@"changed":@YES, @"path":out.path, @"bytes":@(data.length), @"w":@(w), @"h":@(h),
+               @"colors":input[@"colors"] ?: @256, @"dither":input[@"dither"] ?: @"ordered",
+               @"palette":input[@"palette"] ?: (input[@"colors"] || input[@"dither"] ? @"adaptive" : @"system"),
                @"frames":@(written), @"duration":@(ticks / 100.), @"fps":@(count * 100. / ticks)};
     }
     if (failure) {

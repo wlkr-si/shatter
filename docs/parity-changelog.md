@@ -2,7 +2,7 @@
 
 The tables below cover all 2,135 HTML list entries in 121 releases. Numbers follow the [public changelog](https://getsharex.com/changelog) in reading order within each release. Count a parent bullet before its children. A note marks a heading, dependency, retirement or other historical context. A row about a tool covers the named action only. Command names here are shorthand. The [parity tables](parity.md) give examples, fixtures and remaining options. The [release index](parity.md#changelog-index) summarizes each release. For complete arguments run `shatter describe COMMAND`. An entry containing several clauses has a single primary disposition. The same capability can recur across releases, so these counts are separate.
 
-Ran **317** · Pending **585** · Gap **553** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
+Ran **319** · Pending **585** · Gap **551** · Out of scope **7** · Access **204** · Windows **80** · Note **389**
 
 <details>
 <summary>22.5.0 · 52 entries</summary>
@@ -261,7 +261,7 @@ Ran **317** · Pending **585** · Gap **553** · Out of scope **7** · Access **
 | 97 | Gap | PNG compression level |
 | 98 | Gap | PNG filter selector |
 | 99 | Gap | JPEG sampling |
-| 100 | Gap | GIF quantizer |
+| 100 | Ran | GIF quantizer via `video gif FILE --palette adaptive --colors 16` |
 | 101 | Gap | BMP depth |
 
 </details>
@@ -724,7 +724,7 @@ Ran **317** · Pending **585** · Gap **553** · Out of scope **7** · Access **
 | 8 | Windows | NVIDIA tuning on unsupported Mac hardware |
 | 9 | Windows | AMF usage on Windows |
 | 10 | Windows | AMF bitrate on Windows |
-| 11 | Gap | GIF palette and dither selectors |
+| 11 | Ran | GIF palette and dither selectors via `gif-colors` and `gif-dither` in Export GIF |
 | 12 | Gap | Reset recording choices |
 | 13 | Pending | Actual frame-rate ceiling |
 | 14 | Note | Scrolling rewrite |

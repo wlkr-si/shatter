@@ -4,6 +4,20 @@ use line::{ask, field, file_command};
 use rune::{Drag, MediaSource, Phase, Player, SurfaceFit, Thumbnails, el};
 use std::time::Duration;
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Gif {
+    palette: usize,
+    no_dither: bool,
+}
+const PALETTES: [(&str, &str, &str); 6] = [
+    ("Auto color", "adaptive", "256"),
+    ("128 colors", "adaptive", "128"),
+    ("64 colors", "adaptive", "64"),
+    ("16 colors", "adaptive", "16"),
+    ("16 grays", "gray", "16"),
+    ("Black and white", "gray", "2"),
+];
+
 pub struct Movie {
     path: String,
     state: Value,
@@ -24,6 +38,7 @@ pub struct Movie {
     at: f64,
     export: Option<(&'static str, TextEdit)>,
     bytes: Option<u64>,
+    gif: Gif,
     poster: Option<rune::Image>,
     still: Option<Thumbnails>,
 }
@@ -87,8 +102,17 @@ pub fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     }
     playing || update
 }
-fn encode(path: &str, from: f64, to: f64, out: &str) -> Reply<Value> {
-    file_command(&["video", "gif", path, "--from", &from.to_string(), "--to", &to.to_string(), "--width", "640", "--fps", "12", "--out", out])
+fn encode(path: &str, from: f64, to: f64, out: &str, gif: Gif) -> Reply<Value> {
+    let (from, to) = (from.to_string(), to.to_string());
+    let mut args = vec!["video", "gif", path, "--from", &from, "--to", &to, "--width", "640", "--fps", "12", "--out", out];
+    if gif.palette != 0 {
+        let (_, palette, colors) = PALETTES[gif.palette];
+        args.extend(["--palette", palette, "--colors", colors])
+    }
+    if gif.no_dither {
+        args.extend(["--dither", "none"])
+    }
+    file_command(&args)
 }
 impl Window {
     pub fn load_movie(&mut self, meta: Value) {
@@ -185,6 +209,7 @@ impl Window {
                     updating: false,
                     export: None,
                     bytes: None,
+                    gif: Gif::default(),
                     poster,
                     still: None,
                 });
@@ -211,12 +236,17 @@ impl Window {
         if op != "gif" || v.bytes.is_some() {
             return;
         }
-        let (path, from, to) = (v.path.clone(), v.from, v.to);
+        self.measure_gif()
+    }
+    fn measure_gif(&mut self) {
+        let Some(v) = self.movie.as_mut() else { return };
+        v.bytes = None;
+        let (path, from, to, gif) = (v.path.clone(), v.from, v.to, v.gif);
         let original = path.clone();
         self.run(
             move || {
                 let output = line::temporary("gif");
-                let result = encode(&path, from, to, &output.to_string_lossy())
+                let result = encode(&path, from, to, &output.to_string_lossy(), gif)
                     .and_then(|_| output.metadata().map(|m| m.len()).map_err(|_| "Cannot measure GIF.".to_string()));
                 let _ = std::fs::remove_file(output);
                 result
@@ -226,6 +256,7 @@ impl Window {
                     && v.path == original
                     && v.from == from
                     && v.to == to
+                    && v.gif == gif
                 {
                     v.bytes = Some(bytes)
                 }
@@ -243,6 +274,7 @@ impl Window {
             return self.fail("Choose an absolute output path.".into());
         }
         let (path, from, to, at) = (v.path.clone(), v.from, v.to, v.at);
+        let gif = v.gif;
         let whole = from == 0. && to == v.length;
         let id = field(&v.state, "id").to_owned();
         let revision = v.revision().to_string();
@@ -250,7 +282,7 @@ impl Window {
         self.run(
             move || {
                 match op {
-                    "gif" => encode(&path, from, to, &out),
+                    "gif" => encode(&path, from, to, &out, gif),
                     "frame" => file_command(&["video", "frame", &path, "--at", &at.to_string(), "--out", &out]),
                     _ if whole => file_command(&["video", "render", &id, "--if-revision", &revision, "--out", &out]),
                     _ => file_command(&["video", "trim", &path, "--from", &from.to_string(), "--to", &to.to_string(), "--out", &out]),
@@ -376,7 +408,20 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         let mut form = row().key("movie-export-form").panel(k, 1., 0.).gap(8.).center_y().w_full();
         if *op == "gif" {
             let size = v.bytes.map_or_else(|| "Measuring…".into(), |n| format!("GIF  {:.1} KB", n as f64 / 1000.));
-            form = form.child(k.label(&size, k.soft, 13., 500.).key("gif-size"))
+            form = form
+                .child(k.label(&size, k.soft, 13., 500.).key("gif-size"))
+                .child(button(k, "gif-colors", PALETTES[v.gif.palette].0, false, |s, _| {
+                    if let Some(v) = &mut s.movie {
+                        v.gif.palette = (v.gif.palette + 1) % PALETTES.len();
+                        s.measure_gif()
+                    }
+                }))
+                .child(button(k, "gif-dither", if v.gif.no_dither { "Dither off" } else { "Dither on" }, false, |s, _| {
+                    if let Some(v) = &mut s.movie {
+                        v.gif.no_dither = !v.gif.no_dither;
+                        s.measure_gif()
+                    }
+                }))
         }
         form = form.child(
             row().grow(1.).min_w(0.).h(32.).center_y().px(10.).fill(k.mat).radius(6.).child(

@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 552 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
+| Ran | 555 | A Shatter command ran on the signed installed app, a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Each row describes the behavior exercised. |
 | Pending | 73 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 271 | A useful behavior or option is missing or incomplete. |
+| Gap | 268 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -1179,8 +1179,8 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Timer visibility switch | Gap | Recording is session-based with a limited set of per-run controls. |
 | Button label switch | Gap | Recording is session-based with a limited set of per-run controls. |
 | Automatic codec fallback | Gap | Recording is session-based with a limited set of per-run controls. |
-| GIF palette selection | Gap | Recording is session-based with a limited set of per-run controls. |
-| Dither mode | Gap | Recording is session-based with a limited set of per-run controls. |
+| GIF palette selection | Ran | `video gif FILE --colors 16 --palette adaptive --out FILE.gif` limited colors across the animation. Gray palettes of two, four and eight colors decoded as requested. `record start --sample --gif --colors 32` also ran. |
+| Dither mode | Ran | `video gif FILE --colors 16 --dither none` wrote 69,203 bytes versus 82,662 with `ordered`. The Export GIF bar also switches dithering. |
 | Two-pass recording | Gap | Recording is session-based with a limited set of per-run controls. |
 | Audio-only capture | Gap | Recording is session-based with a limited set of per-run controls. |
 | Opus audio | Gap | Recording is session-based with a limited set of per-run controls. |
@@ -1228,7 +1228,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | PNG filter picker | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
 | BMP bit depth | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
 | Auto-switch PNG to JPEG | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
-| GIF quantizer control | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
+| GIF quantizer control | Ran | Movie GIF export and generated GIF recording accept `--palette adaptive` for sampled median cut or `gray` for grayscale with `--colors 2..256`. No still GIF encoder controls claimed. |
 | Column widths | Gap | The CLI supports search, tagging and capture details. |
 | Dedicated favorite button | Gap | The CLI supports search, tagging and capture details. |
 | Rename source file | Gap | The CLI supports search, tagging and capture details. |

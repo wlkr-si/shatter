@@ -26,6 +26,9 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "at" | "from" | "to" => (value.as_f64() ?? -1.0) >= 0.0,
                 "plays" => (value.as_u64() ?? 65537) <= 65536,
                 "paths" => value is .List { .. },
+                "palette" => (value.as_str() ?? "") == "adaptive" || (value.as_str() ?? "") == "gray",
+                "dither" => (value.as_str() ?? "") == "ordered" || (value.as_str() ?? "") == "none",
+                "colors" => (value.as_u64() ?? 0) >= 2 && (value.as_u64() ?? 257) <= 256,
                 "countdown" => (value.as_u64() ?? 31) <= 30,
                 "duration" | "still" => (value.as_f64() ?? 0.0) > 0.0,
                 _ => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 2147483647,
@@ -126,7 +129,7 @@ pub fn video(request: str) -> str needs { World } {
         "video.frame" => ["path", "out", "width", "at", "quality", "index"],
         "video.sheet" => ["path", "out", "width", "columns", "rows", "quality", "margin", "gap", "border", "shadow", "header", "no_times", "random", "seed"],
         "video.trim" => ["path", "out", "from", "to", "first", "last", "crop", "width", "height"],
-        "video.gif" => ["path", "out", "width", "fps", "max_bytes", "from", "to"],
+        "video.gif" => ["path", "out", "width", "fps", "max_bytes", "from", "to", "colors", "palette", "dither"],
         "video.apng" => ["path", "out", "width", "fps", "max_bytes"],
         "video.webp" => ["path", "out", "width", "fps", "max_bytes", "quality", "lossless"],
         _ => return shatter.refuse("usage", "Choose video info, sample, frame, sheet, trim, gif, webp or apng."),
@@ -173,7 +176,7 @@ pub fn video(request: str) -> str needs { World } {
 }
 
 priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs { World } {
-    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes"])
+    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes", "colors", "palette", "dither"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let sample = shatter.text(request, "source") == "sample"
     let sound = shatter.flag(request, "system_audio") || shatter.flag(request, "microphone")
@@ -189,6 +192,9 @@ priv fn begin_recording(request: str, prior: str, discarded: str) -> str needs {
     }
     let gif = shatter.text(request, "format") == "gif"
     if gif && sound { return shatter.refuse("usage", "Record an MP4 for audio.") }
+    if !gif && (!shatter.field(request, "colors").is_null() || !shatter.field(request, "palette").is_null() || !shatter.field(request, "dither").is_null()) {
+        return shatter.refuse("usage", "Use --gif with --palette, --colors or --dither.")
+    }
     if !gif && (!shatter.field(request, "max_bytes").is_null() || !shatter.field(request, "gif_fps").is_null() || !sample && !shatter.field(request, "width").is_null()) {
         return shatter.refuse("usage", "Use --gif with --width, --gif-fps or --max-bytes.")
     }

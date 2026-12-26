@@ -53,7 +53,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         let encoded = match key {
             "out" => shatter.quote(absolute(value)),
-            "codec" => shatter.quote(value),
+            "codec" | "palette" | "dither" => shatter.quote(value),
             "quality" => {
                 let quality = std.num.parse_f64(value) ?? -1.0
                 if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
@@ -111,12 +111,12 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 request = area_arguments(request, args, i, false) ?? { return usage("Use --area X Y W H in display points.") }
                 i += 4
             }
-            "--countdown" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
+            "--colors" | "--palette" | "--dither" | "--countdown" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
                 if i >= args.len() { return usage("Give a value after $option.") }
                 let value = args[i].clone()
                 let key = option[2..].clone().replace("-", "_")
                 let encoded = match key {
-                    "codec" => shatter.quote(value),
+                    "codec" | "palette" | "dither" => shatter.quote(value),
                     _ => value.clone(),
                 }
                 request = shatter.put(request, key, encoded)

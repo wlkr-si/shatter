@@ -67,6 +67,10 @@ priv fn film_gif(item: FilmSnapshot, mut doc: shatter.EditDocument, plan: shatte
     if !shatter.text(rendered,"code").is_empty() { return rendered }
     let max = shatter.field(request,"max_bytes").as_u64() ?? 134217728
     let options = "{\"path\":${shatter.quote(movie)},\"out\":${shatter.quote(gif)},\"fps\":$fps,\"width\":$width,\"max_bytes\":$max,\"fixed_fps\":$fixed,\"client\":$client}"
+    for key in ["palette", "colors", "dither"] {
+        let value = shatter.field(request, key)
+        if !value.is_null() { options = shatter.put(options, key, value.encode()) }
+    }
     let result = shatter.native.call("video.gif",options)
     if !shatter.text(result,"code").is_empty() { return result }
     let refused = film_publish(item,gif,out,false,client)?
@@ -199,7 +203,7 @@ priv fn edited_gif(request: str, client: i32) -> Option<str> needs { World } {
     if id.is_empty() || !has_edit("${home()}/captures/$id") { return .None }
     let item = capture(id)
     if shatter.text(item,"kind") != "video" { return .None }
-    let issue = media_options(request,["path","out","width","fps","max_bytes","from","to"])
+    let issue = media_options(request,["path","out","width","fps","max_bytes","from","to","colors","palette","dither"])
     if !issue.is_empty() { return .Some(shatter.refuse("usage",issue)) }
     .Some(film_result(item,request,client))
 }

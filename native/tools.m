@@ -182,11 +182,9 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   size_t aw = CGImageGetWidth(a), ah = CGImageGetHeight(a), bw = CGImageGetWidth(b), bh = CGImageGetHeight(b);
   size_t w = MAX(aw,bw), h = MAX(ah,bh);
   CGContextRef left = Canvas(w,h,error), right = left ? Canvas(w,h,error) : NULL;
-  if (right) {
-    CGContextDrawImage(left, CGRectMake(0,h-ah,aw,ah), a);
-    CGContextDrawImage(right, CGRectMake(0,h-bh,bw,bh), b);
-  }
+  if (right) CGContextDrawImage(left, CGRectMake(0,h-ah,aw,ah), a);
   CGImageRelease(a);
+  if (right) CGContextDrawImage(right, CGRectMake(0,h-bh,bw,bh), b);
   CGImageRelease(b);
   if (!right) { if (left) CGContextRelease(left); return nil; }
   uint8_t *p = CGBitmapContextGetData(left), *q = CGBitmapContextGetData(right);
@@ -223,13 +221,24 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
   size_t cols = (w+step-1)/step;
   NSMutableData *cells = [NSMutableData dataWithLength:sizeof(Extent)*cols*((h+step-1)/step)];
   Extent *bounds = cells.mutableBytes;
+  BOOL draw = input[@"out"] != nil;
+  BOOL wholeRows = !draw && !excluded && aw == bw && ah == bh && tolerance >= 0;
   for (size_t y = 0; y < h; y++) for (size_t x = 0; x < w; x++, p += 4, q += 4) {
+    if (!x && wholeRows && !memcmp(p, q, w * 4)) {
+      count += w;
+      p += w * 4;
+      q += w * 4;
+      break;
+    }
     BOOL inA = x < aw && y < ah, inB = x < bw && y < bh;
     BOOL diff = NO;
     if ((inA || inB) && (!excluded || !excluded[y*w+x])) {
       count++;
-      diff = inA != inB;
-      for (int k = 0; k < 4; k++) if (abs(p[k]-q[k]) > tolerance) diff = YES;
+      if (!tolerance) diff = inA != inB || memcmp(p, q, 4) != 0;
+      else {
+        diff = inA != inB;
+        for (int k = 0; k < 4; k++) if (abs(p[k]-q[k]) > tolerance) diff = YES;
+      }
     }
     if (diff) {
       changed++;
@@ -245,6 +254,7 @@ static NSDictionary *Compare(NSDictionary *input, ShatterError error) {
         cell->bottom = y+1;
       }
     }
+    if (!draw) continue;
     if (reveal) {
       if (x >= divider) memcpy(p, q, 4);
     } else if (monochrome) {

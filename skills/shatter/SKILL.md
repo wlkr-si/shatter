@@ -49,7 +49,11 @@ Use the returned IDs. `latest` follows the newest capture. OCR can miss words. T
 
 Picture commands use the visible edit for library IDs and paths. History search also uses visible words. `history search 'kind:image tag:work today'` can combine text with filters. `earlier_copy` in an edit reply names a saved file that may still show covered pixels. Use `edit ID flush` to finish pending updates. Use `clipboard write finished.png --pasteboard NAME` and `clipboard read --pasteboard NAME` for a private round trip.
 
-`share ID --to FOLDER` writes to an existing folder and returns a receipt. Recursive shares list up to 100 visible regular files. Check the destinations before repeating with `--yes`. An explicit uploader overrides `upload_routes`, a map of lowercase extensions to uploader IDs. Otherwise unmatched extensions use the default. Only request fallback with permission for the second destination. Connection failures and HTTP 429 can retry with increasing waits. Check any unconfirmed delivery at the host before trying again.
+`share ID --to FOLDER` writes to an existing folder and returns a receipt. Use `uploader inputs ID` before sharing. Pipe a JSON object of public answers into `share ID --answers-stdin` or `uploader test ID --answers-stdin`. Choices start at zero. For credentials, use only `uploader import - --id ID`. Edit a copy with `uploader export ID --out NEW.sxcu`. Replace REPLACE_CREDENTIAL before importing. Pipe a public JSON or XML draft into `uploader format -` to indent it.
+
+`--after` overrides `after_upload` for a share. Use none, copy, markdown, html, qr, ask or open. Opening requires `--front`. Ask returns choices for `share finish RECEIPT --after ACTION` without another upload. QR returns a temporary PNG. Use `--pasteboard NAME` for private copies. `--pre-copy` needs an SXCU URL made from fixed text, dates and the filename. Failure retracts it only if the clipboard still belongs to that copy.
+
+Recursive shares list up to 100 visible regular files. Check the destinations before repeating with `--yes`. An explicit uploader overrides `upload_routes`, a map of lowercase extensions to uploader IDs. Otherwise unmatched extensions use the default. Only request fallback with permission for the second destination. Connection failures and HTTP 429 can retry with increasing waits. Check any unconfirmed delivery at the host before trying again.
 
 Use `share delete RECEIPT --yes` with approval to move that copy to Trash.
 

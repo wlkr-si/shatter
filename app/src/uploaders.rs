@@ -8,11 +8,17 @@ pub struct Uploaders {
     path: TextEdit,
     profiles: Vec<String>,
     active: String,
+    picture: String,
+    movie: String,
     recent: Vec<Receipt>,
     confirm: bool,
     profile: Option<Profile>,
     test: Option<(String, TextEdit)>,
     deleting: Option<String>,
+    draft: Option<(TextEdit, TextEdit)>,
+    prompts: Vec<Prompt>,
+    choose: Option<String>,
+    qr: Option<Image>,
 }
 
 struct Receipt {
@@ -54,17 +60,24 @@ impl Uploaders {
             path: TextEdit::new(""),
             profiles: Vec::new(),
             active: String::new(),
+            picture: String::new(),
+            movie: String::new(),
             recent: Vec::new(),
             confirm: false,
             profile: None,
             test: None,
             deleting: None,
+            draft: None,
+            prompts: vec![],
+            choose: None,
+            qr: None,
         }
     }
 }
 
 impl Window {
     pub fn uploaders(&mut self) {
+        self.uploaders.prompts.clear();
         self.uploaders.confirm = false;
         self.uploaders.deleting = None;
         self.uploaders.test = None;
@@ -88,6 +101,8 @@ impl Window {
             |s, (profiles, recent, records)| {
                 s.uploaders.profiles = rows(&profiles, "items").into_iter().filter_map(|p| p.as_str().map(str::to_owned)).collect();
                 s.uploaders.active = field(&profiles, "active").into();
+                s.uploaders.picture = field(&profiles, "picture").into();
+                s.uploaders.movie = field(&profiles, "movie").into();
                 s.uploaders.recent = recent
                     .into_iter()
                     .map(|receipt| {
@@ -120,14 +135,47 @@ impl Window {
         self.uploaders.confirm = false;
         let Some(entry) = &self.library.selected else { return };
         let id = field(entry, "id").to_owned();
-        let profile = self.uploaders.active.clone();
-        self.run(move || line::file_command(&["share", &id, "--uploader", &profile]), |s, _| s.uploaders());
+        let profile = self.uploaders.destination(entry).to_owned();
+        let answers = self.uploaders.answers();
+        self.run(move || send(&["share", &id, "--uploader", &profile], answers), Window::uploaded);
+    }
+    fn uploaded(&mut self, result: Value) {
+        self.uploaders();
+        self.uploaders.qr = None;
+        self.uploaders.choose = None;
+        let after = &result["after"];
+        if matches!(field(after, "action"), "ask" | "qr") {
+            self.uploaders.choose = Some(field(&result, "id").to_owned());
+            self.show_code(after);
+        }
+        self.notice = field(&result, "warning").to_owned();
+    }
+    fn show_code(&mut self, result: &Value) {
+        let path = field(result, "out");
+        if !path.is_empty() {
+            self.uploaders.qr = self.cache.as_ref().map(|cache| cache.file_scaled(path, 312., 2.));
+        }
+    }
+    fn prepare_upload(&mut self, id: String, test: bool) {
+        let profile = id.clone();
+        self.run(
+            move || ask(json!({"ask":"uploader.inputs","id":profile})),
+            move |s, v| {
+                s.uploaders.prompts =
+                    rows(&v, "items").into_iter().map(|item| Prompt { edit: TextEdit::new(field(&item, "initial")), choice: 0, item }).collect();
+                s.uploaders.test = test.then(|| (id, TextEdit::new("")));
+                s.uploaders.confirm = !test;
+            },
+        );
     }
 }
 
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let u = &s.uploaders;
     let w = (width - 72.).min(740.);
+    if let Some((name, source)) = &u.draft {
+        return draft_view(k, width, name, source);
+    }
     if let Some(profile) = &u.profile {
         return storage(profile, k, width);
     }
@@ -161,25 +209,48 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             tx.focus_when_shown("storage-name", true)
         }))
     }
-    let mut list = col().w_full().gap(12.).child(import).child(kinds).child(k.label("Your uploaders", k.ink, 16., 600.).role("heading").mt(14.));
+    let mut list = col().w_full().gap(12.).child(import).child(kinds);
+    if let Some(id) = &u.choose {
+        list = list.child(chooser(k, id, u));
+    }
+    list = list.child(row().w_full().center_y().justify_between().mt(14.).child(k.label("Your uploaders", k.ink, 16., 600.).role("heading")).child(
+        button(k, "new-sxcu", "New SXCU", false, |s, _| {
+            s.uploaders.draft =
+                Some((TextEdit::new(""), TextEdit::new("{\n  \"RequestURL\": \"https://\",\n  \"Body\": \"Binary\",\n  \"URL\": \"{response}\"\n}")));
+        }),
+    ));
     for id in &u.profiles {
         let name = id.clone();
         let test = id.clone();
+        let edit = id.clone();
         let active = u.active == *id;
         let action = if active {
             k.label("Default", k.focus, 13., 500.).mr(12.).key(format!("active-{id}")).role("status")
         } else {
             button(k, &format!("use-{id}"), "Set as default", false, move |s, _| s.use_profile(name.clone()))
         };
-        list =
-            list.child(
-                row().h(36.).w_full().gap(8.).center_y().child(k.label(id, k.ink, 14., 500.).min_w(0.).grow(1.).truncate()).child(action).child(
-                    button(k, &format!("test-{id}"), "Test…", false, move |s, tx| {
-                        s.uploaders.test = Some((test.clone(), TextEdit::new("")));
-                        tx.focus_when_shown("test-file", true)
-                    }),
-                ),
-            );
+        list = list.child(
+            row()
+                .h(36.)
+                .w_full()
+                .gap(8.)
+                .center_y()
+                .child(k.label(id, k.ink, 14., 500.).min_w(0.).grow(1.).truncate())
+                .child(action)
+                .child(button(k, &format!("edit-{id}"), "Edit copy", false, move |s, _| {
+                    let id = edit.clone();
+                    s.run(
+                        move || ask(json!({"ask":"uploader.export","id":id})),
+                        |s, v| {
+                            s.uploaders.draft = Some((TextEdit::new(""), TextEdit::new(field(&v, "source"))));
+                        },
+                    )
+                }))
+                .child(button(k, &format!("test-{id}"), "Test…", false, move |s, tx| {
+                    s.prepare_upload(test.clone(), true);
+                    tx.focus_when_shown("test-file", true)
+                })),
+        );
         if let Some((target, edit)) = &u.test
             && target == id
         {
@@ -190,7 +261,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .w_full()
                 .placeholder("File to upload", k.soft)
                 .on_edit_opt(|s: &mut Window| s.uploaders.test.as_mut().map(|(_, f)| f));
-            list = list.child(
+            list = list.child(prompt_view(k, u)).child(
                 row()
                     .center_y()
                     .gap(8.)
@@ -214,13 +285,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                             return tx.focus("test-file", false);
                         }
                         tx.blur();
-                        s.run(
-                            move || line::file_command(&["uploader", "test", &id, "--file", &path]),
-                            |s, _| {
-                                s.uploaders();
-                                s.notice = "Test uploaded".into()
-                            },
-                        )
+                        let answers = s.uploaders.answers();
+                        s.run(move || send(&["uploader", "test", &id, "--file", &path], answers), Window::uploaded)
                     })),
             )
         }
@@ -228,10 +294,14 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     if u.profiles.is_empty() {
         list = list.child(k.label("No uploaders", k.soft, 14., 400.).mt(16.))
     }
-    if !u.active.is_empty()
-        && let Some(entry) = &s.library.selected
+    if let Some(entry) = &s.library.selected
+        && !u.destination(entry).is_empty()
     {
-        let title = format!("{} → {}", field(entry, "name"), u.active);
+        let target = u.destination(entry).to_owned();
+        let title = format!("{} → {}", field(entry, "name"), target);
+        if u.confirm {
+            list = list.child(prompt_view(k, u));
+        }
         let actions = if u.confirm {
             row().gap(8.).child(button(k, "cancel-share", "Cancel", false, |s, _| s.uploaders.confirm = false)).child(button(
                 k,
@@ -241,7 +311,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 |s, _| s.share_picture(),
             ))
         } else {
-            button(k, "share", "Share…", false, |s, _| s.uploaders.confirm = true)
+            button(k, "share", "Share…", false, move |s, _| s.prepare_upload(target.clone(), false))
         };
         list = list.child(
             row().mt(12.).gap(12.).w_full().center_y().justify_between().child(k.label(&title, k.ink, 14., 400.).min_w(0.).truncate()).child(actions),
@@ -267,6 +337,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             );
             if item["deleted"] == true {
                 record = record.child(k.label("Deleted", k.soft, 13., 400.))
+            } else if item["unconfirmed"] == true {
+                record = record.child(k.label("Unconfirmed", k.danger, 13., 500.).role("status"));
             } else if u.deleting.as_ref() == Some(&id) {
                 record = record.child(button(k, "cancel-delete", "Cancel", false, |s, _| s.uploaders.deleting = None)).child(button(
                     k,
@@ -280,6 +352,13 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 ))
             } else {
                 if !url.is_empty() {
+                    let show = id.clone();
+                    if url.starts_with("https://") || url.starts_with("http://") {
+                        record = record.child(button(k, &format!("actions-{id}"), "Actions…", false, move |s, _| {
+                            s.uploaders.qr = None;
+                            s.uploaders.choose = Some(show.clone());
+                        }));
+                    }
                     let copy = url.to_string();
                     record = record.child(glyph(k, &format!("copy-{id}"), "Copy link", &icons::COPY, move |_, tx| tx.copy(copy.clone())))
                 }
@@ -426,4 +505,219 @@ fn storage(p: &Profile, k: Look, width: f32) -> El {
         },
     ));
     page(width, k, p.title, actions, form)
+}
+
+struct Prompt {
+    item: Value,
+    edit: TextEdit,
+    choice: usize,
+}
+
+impl Uploaders {
+    fn destination(&self, entry: &Value) -> &str {
+        if field(entry, "kind") == "video" { &self.movie } else { &self.picture }
+    }
+    fn answers(&self) -> Value {
+        let mut answers = json!({});
+        for prompt in &self.prompts {
+            answers[field(&prompt.item, "name")] =
+                if rows(&prompt.item, "choices").is_empty() { json!(prompt.edit.text) } else { json!(prompt.choice) };
+        }
+        answers
+    }
+}
+
+fn send(args: &[&str], answers: Value) -> Reply<Value> {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    if answers == json!({}) {
+        return line::file_command(args);
+    }
+    let exe = std::env::current_exe().map_err(|_| "Cannot locate Shatter.")?;
+    let app = exe.ancestors().nth(5).ok_or("Cannot locate Shatter.")?;
+    let mut child = Command::new(app.join("MacOS/Shatter"))
+        .args(args)
+        .args(["--answers-stdin", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| "Cannot run Shatter.")?;
+    let sent = child.stdin.take().unwrap().write_all(answers.to_string().as_bytes());
+    let result = child.wait_with_output().map_err(|_| "Check share history before trying again.")?;
+    sent.map_err(|_| "Could not send answers.")?;
+    let reply: Value = serde_json::from_slice(&result.stdout).map_err(|_| "Check share history before trying again.")?;
+    if let Some(message) = reply["error"].as_str() {
+        return Err(message.to_owned());
+    }
+    Ok(reply)
+}
+
+fn prompt_view(k: Look, u: &Uploaders) -> El {
+    let mut form = col().w_full().gap(8.).key("upload-prompts");
+    for (i, prompt) in u.prompts.iter().enumerate() {
+        let label = field(&prompt.item, "label");
+        let choices = rows(&prompt.item, "choices");
+        let mut line = row().w_full().center_y().gap(8.).child(k.label(label, k.ink, 13., 500.).w(136.).truncate());
+        if choices.is_empty() {
+            let input = k
+                .input(&prompt.edit, 13.)
+                .key(format!("answer-{i}"))
+                .label(label.to_owned())
+                .w_full()
+                .on_edit_opt(move |s: &mut Window| s.uploaders.prompts.get_mut(i).map(|p| &mut p.edit));
+            line = line.child(field_box(k, 0., input).min_w(0.).grow(1.));
+        } else {
+            let mut options = col().gap(4.).min_w(0.).grow(1.);
+            for (j, choice) in choices.iter().enumerate() {
+                let name = choice.as_str().unwrap_or_default();
+                options = options.child(
+                    ui::control(k, &format!("answer-{i}-{j}"), name, move |s, _| {
+                        if let Some(p) = s.uploaders.prompts.get_mut(i) {
+                            p.choice = j;
+                        }
+                    })
+                    .w_full()
+                    .px(10.)
+                    .fill(if prompt.choice == j { k.focus.alpha(0.12) } else { k.mat })
+                    .child(k.label(name, if prompt.choice == j { k.focus } else { k.ink }, 13., 500.).truncate().min_w(0.)),
+                );
+            }
+            line = line.child(options);
+        }
+        form = form.child(line);
+    }
+    form
+}
+
+fn chooser(k: Look, id: &str, u: &Uploaders) -> El {
+    let mut actions = row().w_full().center_y().gap(5.);
+    for (action, title) in [("copy", "Copy link"), ("markdown", "Markdown"), ("html", "HTML"), ("qr", "QR code"), ("open", "Open")] {
+        let target = id.to_owned();
+        actions = actions.child(button(k, &format!("after-{action}"), title, false, move |s, _| {
+            let request = json!({"ask":"share.finish","id":target,"after":action,"front":action=="open"});
+            s.run(
+                move || ask(request),
+                move |s, v| {
+                    if action == "qr" {
+                        s.show_code(&v);
+                    } else {
+                        s.uploaders.choose = None;
+                        s.uploaders.qr = None;
+                    }
+                },
+            );
+        }));
+    }
+    let mut pane = col()
+        .w_full()
+        .gap(10.)
+        .key("after-upload")
+        .child(row().w_full().center_y().justify_between().child(k.label("After sending", k.ink, 16., 600.).role("heading")).child(button(
+            k,
+            "after-done",
+            "Done",
+            false,
+            |s, _| {
+                s.uploaders.choose = None;
+                s.uploaders.qr = None;
+            },
+        )))
+        .child(actions);
+    if let Some(image) = &u.qr {
+        pane = pane.child(rune::el().size(230., 230.).pixels_fit(image.pixels(), SurfaceFit::Fit).label("Upload QR code"));
+    }
+    pane
+}
+
+fn syntax(text: &str, k: Look) -> Vec<rune::Span> {
+    let mut spans = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    let xml = text.trim_start().starts_with('<');
+    while let Some((start, ch)) = chars.next() {
+        if spans.len() >= 12000 {
+            break;
+        }
+        if ch == '"' || (xml && ch == '<') {
+            let end_char = if xml { '>' } else { '"' };
+            let mut end = text.len();
+            while let Some((i, c)) = chars.next() {
+                if c == '\\' && !xml {
+                    chars.next();
+                    continue;
+                }
+                if c == end_char {
+                    end = i + 1;
+                    break;
+                }
+            }
+            let key = xml || text[end..].trim_start().starts_with(':');
+            spans.push(rune::Span::new(start, end).color(if key { k.focus } else { k.ink }).mono());
+        } else if !xml && !ch.is_whitespace() {
+            spans.push(rune::Span::new(start, start + ch.len_utf8()).color(k.soft).mono());
+        }
+    }
+    spans
+}
+
+fn draft_view(k: Look, width: f32, name: &TextEdit, source: &TextEdit) -> El {
+    let actions = row()
+        .center_y()
+        .gap(8.)
+        .child(button(k, "cancel-sxcu", "Cancel", false, |s, _| s.uploaders.draft = None))
+        .child(button(k, "format-sxcu", "Format", false, |s, _| {
+            let Some((_, source)) = &s.uploaders.draft else { return };
+            let text = source.text.clone();
+            let req = json!({"ask":"uploader.format","source":text});
+            s.run(
+                move || ask(req),
+                move |s, v| {
+                    if let Some((_, edit)) = &mut s.uploaders.draft
+                        && edit.text == text
+                    {
+                        *edit = TextEdit::new(field(&v, "source"));
+                    }
+                },
+            );
+        }))
+        .child(button(k, "save-sxcu", "Save copy", true, |s, tx| {
+            let Some((name, source)) = &s.uploaders.draft else { return };
+            if name.text.trim().is_empty() {
+                return tx.focus("sxcu-name", true);
+            }
+            let req = json!({"ask":"uploader.import","id":name.text.trim(),"source":source.text});
+            tx.blur();
+            s.run(
+                move || ask(req),
+                |s, _| {
+                    s.uploaders.draft = None;
+                    s.uploaders()
+                },
+            );
+        }));
+    let name = k
+        .input(name, 13.)
+        .w_full()
+        .key("sxcu-name")
+        .label("Uploader ID")
+        .placeholder("New uploader ID", k.soft)
+        .on_edit_opt(|s: &mut Window| s.uploaders.draft.as_mut().map(|d| &mut d.0));
+    let code = rune::text_input(source, k.text(13., 400.))
+        .key("sxcu-source")
+        .label("Uploader source")
+        .w_full()
+        .min_h(380.)
+        .spellcheck(false)
+        .color(k.ink)
+        .spans(syntax(&source.text, k))
+        .focus_ring(2., 2., k.focus)
+        .on_edit_opt(|s: &mut Window| s.uploaders.draft.as_mut().map(|d| &mut d.1));
+    page(
+        width,
+        k,
+        "SXCU editor",
+        actions,
+        col().w_full().gap(12.).child(field_box(k, 280., name)).child(col().w_full().radius(6.).fill(k.mat).px(12.).py(12.).child(code)),
+    )
 }

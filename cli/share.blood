@@ -7,12 +7,25 @@ priv fn share_basename(path: str) -> str {
     name
 }
 
-priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { std.sys.Env } {
+priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { World } {
     let request = initial.clone()
     let index = start
     while index < args.len() {
         let option = args[index]
+        if option == "--answers-stdin" {
+            if std.sys.Stdio.is_tty(0) { return usage("Pipe a JSON object of public prompt answers.") }
+            let .Some(answers) = stdin_text(65536) else { return usage("Keep answers under 64 KB.") }
+            if !shatter.parse_json(answers).is_object() { return usage("Pipe a JSON object of public prompt answers.") }
+            request = shatter.put(request,"answers",answers)
+            index += 1
+            continue
+        }
         if option == "--recursive" && shatter.text(initial, "ask") == "share.folder" {
+            index += 1
+            continue
+        }
+        if option == "--pre-copy" || option == "--front" {
+            request = shatter.put(request, if option == "--front" { "front" } else { "pre_copy" }, "true")
             index += 1
             continue
         }
@@ -45,6 +58,8 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             "--file" => "path",
             "--input-file" => "input_path",
             "--value-file" => "value_path",
+            "--after" => "after",
+            "--pasteboard" => "pasteboard",
             "--retries" => "retries",
             "--fallback" => "fallback",
             "--transfer" => "transfer",
@@ -89,6 +104,11 @@ pub fn uploader_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let action = args.get(1) ?? ""
     let id = args.get(2) ?? ""
     match action {
+        "format" if args.len() == 3 && id == "-" => {
+            if std.sys.Stdio.is_tty(0) { return usage("Pipe a draft to format.") }
+            let .Some(source) = stdin_text(262144) else { return usage("Keep the draft under 256 KB.") }
+            ask(shatter.put_text(r#"{"ask":"uploader.format"}"#,"source",source))
+        }
         "presets" if args.len() == 2 => upload_ask("uploader.presets", "", args, 2, dry),
         "import" if id == "-" => import_pipe(args, dry),
         "list" if args.len() == 2 => upload_ask("uploader.list", "", args, 2, dry),
@@ -97,7 +117,11 @@ pub fn uploader_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let request = "{\"ask\":\"uploader.import\",\"id\":${shatter.quote(share_basename(path))},\"path\":${shatter.quote(path)},\"dry\":$dry}"
             upload_request(args, 3, request)
         }
-        "show" | "set" | "remove" | "restore" if args.len() == 3 => upload_ask("uploader.$action", id, args, 3, dry),
+        "export" if args.len() == 5 && args[3] == "--out" => {
+            let request = shatter.put_text("{\"ask\":\"uploader.export\",\"dry\":$dry}","id",id)
+            ask(shatter.put_text(request,"out",absolute(args[4])))
+        }
+        "inputs" | "export" | "show" | "set" | "remove" | "restore" if args.len() == 3 => upload_ask("uploader.$action", id, args, 3, dry),
         "test" if args.len() >= 3 => upload_ask("uploader.test", id, args, 3, dry),
         _ => usage("Use uploader import, list, show, set, test, remove or restore."),
     }
@@ -112,6 +136,7 @@ pub fn share_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let request = "{\"ask\":\"share.folder\",\"folder\":${shatter.quote(absolute(id))},\"recursive\":true,\"dry\":$dry}"
             upload_request(args, 3, request)
         }
+        "finish" if args.len() >= 4 => upload_ask("share.finish", id, args, 3, dry),
         "history" => upload_ask("share.history", "", args, 2, dry),
         "cancel" | "status" if args.len() == 3 => upload_ask("share.$action", id, args, 3, dry),
         "delete" if args.len() >= 3 => upload_ask("share.delete", id, args, 3, dry),

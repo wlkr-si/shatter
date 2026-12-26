@@ -835,10 +835,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Base64 | Ran | `uploader test choice34 --input-file FILE --choice 1 --value-file VALUE` on `/form` returned output with the supplied value, second option, random option and encoded demo. No interactive prompts. |
 | Error mapping | Ran | `uploader test error34 --file sample.png` on `/error` surfaced the mock refusal from JSON and HTTP 422. |
 | Deletion link | Access | The loopback receipts did not include a deletion link. Verifying a provider's deletion endpoint needs an approved receipt and host. |
-| Full JSONPath queries | Gap | Use keys and array indices. Requests take explicit choices and return results. |
-| Interactive prompt windows | Gap | Use keys and array indices. Requests take explicit choices and return results. |
+| Full JSONPath queries | Ran | `uploader test query0` selected `/files/path.png` with a compound filter. Reverse and forward slices, descendants, root comparisons, length, count, match and OR returned the same link. A 25000-item query stopped with a warning. |
+| Interactive prompt windows | Ran | `shot --page Uploaders --do 'press test-prompt'` showed Title and two choices. Selecting blue and entering example sent a test with HTTP 200. `uploader inputs prompt` returned Title and select1. |
 | Recursive folder upload | Ran | `share folder DIR --recursive --dry-run` listed 2 pictures, 187700 bytes, skipping a link and a cycle. `--yes` returned 2 receipts. |
-| Post-upload action chooser | Gap | Use keys and array indices. Requests take explicit choices and return results. |
+| Post-upload action chooser | Ran | `uploader test binary --file examples/code.png --after ask` returned five choices. `shot --page Uploaders` opened Actions and displayed the QR code. |
 | Public profile catalog | Ran | `uploader presets` listed two profiles, both marked unverified. Neither was contacted. |
 | Amazon S3 | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
 | Custom bucket domain | Access | Requires a configured destination and authorization. See [storage profiles](../skills/shatter/REFERENCE.md). No provider account, DNS or access policy was changed. |
@@ -993,7 +993,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 11 Effects panel | Ran | `effects sheet FILE --out effects.png` rendered the samples. |
 | 12 Sheet composer | Ran | `combine A B C --direction horizontal --wrap 2 --out rows.png` exercised the layout. |
 | 13 Follow-up tasks | Ran | `workflow check ReadDemo` then `workflow run ReadDemo FILE` executed a read step. |
-| 14 After sending | Gap | Receipt commands exist. No equivalent configurable post-upload menu. |
+| 14 After sending | Ran | `share finish ID --after markdown --pasteboard shatter40` copied a Markdown link. HTML and plain copies read back correctly. QR produced a 312 × 312 PNG. Open refused without explicit focus. |
 | 15 Imgur profile | Access | Provider setup requires account access. No credentials used. |
 | 16 S3 profile | Access | Provider setup requires account access. No credentials used. |
 | 17 Uploader profile | Ran | `uploader show json34` and `uploader test json34 --file sample.png` used loopback. |
@@ -1261,13 +1261,13 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Hidden tools in menu | Gap | No equivalent options in the app settings returned by the resident. |
 | Secondary uploader | Ran | `uploader test dead --file examples/code.png --fallback binary` returned HTTP 201 on attempt 2. A timeout on /slow stayed unconfirmed after one request. |
 | Route by extension | Ran | `settings set upload_routes '{"png":"binary"}'` routed both .png and nested .PNG to binary in a recursive share. |
-| Pre-copy predicted URL | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Pre-copy predicted URL | Ran | `uploader test predict-slow --file examples/code.png --pre-copy --pasteboard shatter40 --timeout 2` copied the predicted URL, then retracted it on timeout. A newer copy survived. |
 | Regex rewrite of final link | Ran | `share ID --uploader NAME --link-pattern REGEX --link-replacement TEXT` rewrote the loopback URL. Receipt readback and its decoded QR gave the same result. An invalid replacement kept the original link. |
 | Built-in transfer retries | Ran | `uploader test flaky --file examples/code.png --retries 2` received 429 twice then 201 on loopback with attempts 3. |
-| Uploader export | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
-| SXCU editor with syntax highlighting | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
-| XML and JSON pretty printing | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
-| Old template migration | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Uploader export | Ran | `uploader export omit` replaced two protected values with placeholders. Neither the synthetic credential nor any Keychain reference appeared. `uploader export prompt --out NEW.sxcu` wrote a formatted copy. |
+| SXCU editor with syntax highlighting | Ran | `shot --page Uploaders --do 'press edit-prompt' --do 'wait SXCU editor'` showed color-coded fields, Format and Save copy. XML tags were colored in dark mode. |
+| XML and JSON pretty printing | Ran | `uploader format -` indented piped XML and JSON. `shot --page Uploaders --do 'press new-sxcu'` and Format showed the indented XML in place. |
+| Old template migration | Ran | `uploader import - --id prompt` migrated dollar-style prompt, select and response templates. `uploader test prompt --answers-stdin` received HTTP 200 and `/files/prompt.png`. |
 | Desktop Duplication | Windows | Specific to Windows APIs, shell behavior or packaging. |
 | Windows taskbar progress | Windows | Specific to Windows APIs, shell behavior or packaging. |
 | Print Screen takeover | Windows | Specific to Windows APIs, shell behavior or packaging. |

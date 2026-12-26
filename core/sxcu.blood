@@ -191,6 +191,11 @@ priv fn sxcu_parts(s: str, mut at: u64, end: u8, depth: u64) -> Vec<SxcuPart> fa
     let text = ""
     while at < s.len() {
         let byte = s.byte(at)
+        if byte == '|' && at + 1 < s.len() && s.byte(at+1) == '|' && text.contains("[?") {
+            text.push("||")
+            at += 2
+            continue
+        }
         if end != 0 && (byte == end || byte == '|') { break }
         if byte == '\\' && at + 1 < s.len() && sxcu_escape(s.byte(at + 1)) {
             at += 1
@@ -212,120 +217,6 @@ pub fn sxcu_template(text: str) -> Vec<SxcuPart> fails { SxcuError } {
     sxcu_parts(text, mut at, 0, 0)?
 }
 
-priv struct SxcuPath {
-    pub keys: Vec<str>
-    pub deep: bool = false
-}
-
-priv fn sxcu_path_children(value: std.json.Value) -> Vec<std.json.Value> {
-    let children: Vec<std.json.Value> = []
-    if value is .List { items } {
-        for i in 0..items.len() { children.push(items[i].clone()) }
-    } else if value is .Object { values, .. } {
-        for i in 0..values.len() { children.push(values[i].clone()) }
-    }
-    children
-}
-
-priv fn sxcu_pick(value: std.json.Value, key: str) -> std.json.Value {
-    if value.is_object() { return value.get(key) ?? .Null }
-    if value.is_array() {
-        let index = std.num.parse_i64(key) ?? std.i64.MIN
-        let at = if index < 0 { value.len().to_i64() + index } else { index }
-        if at >= 0 { return value.at(at.to_u64()) ?? .Null }
-    }
-    std.json.Value.Null
-}
-
-priv fn sxcu_path_step(pattern: str, mut at: u64) -> SxcuPath fails { SxcuError } {
-    let deep = false
-    if pattern.byte(at) == '.' {
-        at += 1
-        if at < pattern.len() && pattern.byte(at) == '.' { deep = true; at += 1 }
-    }
-    if at == pattern.len() { fail SxcuError { field: "JSONPath" } }
-    let keys: Vec<str> = []
-    if pattern.byte(at) != '[' {
-        let start = at
-        while at < pattern.len() && pattern.byte(at) != '.' && pattern.byte(at) != '[' { at += 1 }
-        keys.push(pattern[start..at].clone())
-        return SxcuPath { keys: move keys, deep }
-    }
-    at += 1
-    while at < pattern.len() {
-        while at < pattern.len() && pattern.byte(at) == ' ' { at += 1 }
-        if at == pattern.len() { break }
-        let quote = pattern.byte(at)
-        let key = ""
-        if quote == 39 || quote == '"' {
-            at += 1
-            while at < pattern.len() && pattern.byte(at) != quote {
-                if pattern.byte(at) == '\\' && at + 1 < pattern.len() { at += 1 }
-                sxcu_push_char(pattern, mut at, mut key)
-            }
-            if at == pattern.len() { break }
-            at += 1
-            while at < pattern.len() && pattern.byte(at) == ' ' { at += 1 }
-        } else {
-            let begin = at
-            while at < pattern.len() && pattern.byte(at) != ']' && pattern.byte(at) != ',' { at += 1 }
-            key = pattern[begin..at].trim()
-            if key != "*" {
-                let number = std.num.parse_i64(key) ?? std.i64.MIN
-                if number == std.i64.MIN { fail SxcuError { field: "JSONPath selector" } }
-            }
-        }
-        keys.push(move key)
-        if at == pattern.len() { break }
-        let delimiter = pattern.byte(at)
-        at += 1
-        if delimiter == ']' { return SxcuPath { keys: move keys, deep } }
-        if delimiter != ',' { break }
-    }
-    fail SxcuError { field: "JSONPath" }
-}
-
-priv fn sxcu_walk(value: std.json.Value, steps: Vec<SxcuPath>, at: u64, mut budget: u64) -> std.json.Value {
-    if budget == 0 || value.is_null() { return .Null }
-    budget -= 1
-    if at >= steps.len() { return value.clone() }
-    let step = steps[at]
-    for key in step.keys {
-        if key == "*" {
-            for child in sxcu_path_children(value) {
-                let result = sxcu_walk(child, steps, at + 1, mut budget)
-                if !result.is_null() { return result }
-            }
-        } else {
-            let result = sxcu_walk(sxcu_pick(value, key), steps, at + 1, mut budget)
-            if !result.is_null() { return result }
-        }
-    }
-    if step.deep {
-        for child in sxcu_path_children(value) {
-            let result = sxcu_walk(child, steps, at, mut budget)
-            if !result.is_null() { return result }
-        }
-    }
-    .Null
-}
-
-pub fn sxcu_json_path(input: str, pattern: str) -> str fails { SxcuError } {
-    let item = std.json.Value.parse(input) catch { std.json.Bad { .. } => return "" }
-    let steps: Vec<SxcuPath> = []
-    let at: u64 = if pattern.starts_with(r"$") { 1 } else { 0 }
-    while at < pattern.len() {
-        if steps.len() >= 64 { fail SxcuError { field: "JSONPath depth" } }
-        let step = sxcu_path_step(pattern, mut at)?
-        steps.push(move step)
-    }
-    let budget: u64 = 50000
-    let result = sxcu_walk(item, steps, 0, mut budget)
-    if result.is_null() { return "" }
-    if result is .Str { value } { return value.clone() }
-    result.encode()
-}
-
 pub fn uploader_id(id: str) -> bool {
     if id.is_empty() || id.len() > 80 || id.starts_with(".") { return false }
     for at in 0..id.len() {
@@ -334,4 +225,222 @@ pub fn uploader_id(id: str) -> bool {
            !(byte >= '0' && byte <= '9') && byte != '-' && byte != '_' && byte != '.' { return false }
     }
     true
+}
+
+pub fn upload_action(action: str) -> bool {
+    sxcu_one_of(["none","ask","open","qr","copy","markdown","html"],action)
+}
+
+pub fn upload_link(url: str, action: str) -> str {
+    if action == "html" {
+        let href = url.replace("&","&amp;").replace("\"","&quot;").replace("<","&lt;").replace(">","&gt;")
+        return "<a href=\"$href\">Link</a>"
+    }
+    if action == "markdown" {
+        let href = url.replace("\\","%5C").replace("<","%3C").replace(">","%3E").replace(" ","%20").replace("(","%28").replace(")","%29")
+        return "[Link]($href)"
+    }
+    url.clone()
+}
+
+priv fn template_escape(text: str) -> str {
+    text.replace("\\","\\\\").replace("{","\\{").replace("}","\\}").replace("|","\\|").replace(r"$",r"\$")
+}
+
+priv fn modern_parts(parts: Vec<SxcuPart>, spec: Sxcu) -> str fails { SxcuError } {
+    let output = ""
+    for part in parts {
+        if part.name.is_empty() { output.push(template_escape(part.text)); continue }
+        let args: Vec<str> = []
+        for arg in part.args { args.push(modern_parts(arg,spec)?) }
+        let op = part.name
+        if op == "legacy-regex" {
+            let fields = (args.get(0) ?? "").split(",")
+            let n = std.num.parse_u64(fields[0]) ?? 0
+            if n == 0 || n > spec.regex_list.len() { fail SxcuError { field:"RegexList" } }
+            let group = fields.get(1) ?? args.get(1) ?? "0"
+            output.push("{regex:${template_escape(spec.regex_list[n-1])}|$group}")
+        } else {
+            output.push("{$op")
+            if !args.is_empty() { output.push(":${std.text.join(args,"|")}") }
+            output.push("}")
+        }
+    }
+    output
+}
+
+priv fn modern_template(text: str, spec: Sxcu) -> str {
+    if !text.contains(r"$") && !text.contains("{prompt") { return text.clone() }
+    let parts = sxcu_template(text) ?? { return text.clone() }
+    modern_parts(parts,spec) ?? text.clone()
+}
+
+pub fn modern_profile(spec: Sxcu) -> str {
+    let profile = sxcu_write(spec)
+    for key in ["RequestURL","Data","URL","ThumbnailURL","DeletionURL","ErrorMessage"] {
+        profile = put_text(profile,key,modern_template(text(profile,key),spec))
+    }
+    for key in ["Headers","Parameters","Arguments"] {
+        let map: Map<str,str> = Map.new()
+        let fields = std.json.decode<Map<str,str>>(field(profile,key).encode()) ?? Map.new()
+        for (name,value) in fields.entries() {
+            map.insert(name.clone(),modern_template(value,spec))
+        }
+        profile = put(profile,key,std.json.encode(map))
+    }
+    profile
+}
+
+@derive(std.Json)
+pub struct UploadInput {
+    pub name: str
+    pub label: str
+    pub choices: Vec<str>
+    pub initial: str
+}
+
+priv fn input_caption(parts: Vec<SxcuPart>) -> str {
+    if parts.len() != 1 || !parts[0].name.is_empty() { return "" }
+    brief(parts[0].text,100)
+}
+
+priv fn collect_inputs(parts: Vec<SxcuPart>, mut names: Map<str,str>, mut inputs: Vec<UploadInput>) fails { SxcuError } {
+    for part in parts {
+        if (part.name == "select" || part.name == "inputbox") && !names.contains(part.text) {
+            if inputs.len() >= 32 || part.args.len() > 64 { fail SxcuError { field:"prompt count" } }
+            let choices: Vec<str> = []
+            let label = ""
+            let initial = ""
+            if part.name == "select" {
+                for i in 0..part.args.len() {
+                    let title = input_caption(part.args[i])
+                    choices.push(if title.is_empty() { "Option ${i+1}" } else { title })
+                }
+                if choices.is_empty() { fail SxcuError { field:"select" } }
+            } else {
+                if !part.args.is_empty() { label = input_caption(part.args[0]) }
+                if part.args.len() > 1 { initial = input_caption(part.args[1]) }
+            }
+            let name = if label.is_empty() { "${part.name}${inputs.len()+1}" } else { label.clone() }
+            if label.is_empty() { label = if choices.is_empty() { "Value" } else { "Choose" } }
+            names.insert(part.text.clone(),name.clone())
+            inputs.push(UploadInput { name, label, choices, initial })
+        }
+        for arg in part.args { collect_inputs(arg,mut names,mut inputs)? }
+    }
+}
+
+pub fn uploader_inputs(spec: Sxcu, mut names: Map<str,str>) -> Vec<UploadInput> fails { SxcuError } {
+    let inputs: Vec<UploadInput> = []
+    let values: Vec<str> = [spec.request_url.clone(),spec.data.clone(),spec.url.clone(),spec.thumbnail.clone(),spec.deletion.clone(),spec.error.clone()]
+    for fields in [spec.arguments.clone(),spec.parameters.clone(),spec.headers.clone()] {
+        let keys: Vec<str> = []
+        for (key,_) in fields.entries() { keys.push(key.clone()) }
+        keys.sort()
+        for key in keys { values.push(fields.get(key) ?? "") }
+    }
+    for value in values {
+        if value.contains("select") || value.contains("inputbox") || value.contains("prompt") {
+            collect_inputs(sxcu_template(value)?,mut names,mut inputs)?
+        }
+    }
+    inputs
+}
+
+pub struct SxcuPath {
+    pub keys: Vec<str>
+    pub deep: bool
+}
+
+pub fn path_delimiter(s: str, start: u64, delimiters: str) -> u64 fails { SxcuError } {
+    let quote: u8 = 0
+    let stack: Vec<u8> = []
+    let i = start
+    while i < s.len() {
+        let c = s.byte(i)
+        if quote != 0 {
+            if c == '\\' { i += 1 } else if quote == c { quote = 0 }
+        } else if c == 39 || c == '"' { quote = c }
+        else if stack.is_empty() && c < 128 && delimiters.contains(s[i..i+1]) { return i }
+        else if c == '[' || c == '(' {
+            if stack.len() >= 32 { fail SxcuError { field:"JSONPath depth" } }
+            stack.push(if c == '[' { ']' } else { ')' })
+        } else if c == ']' || c == ')' {
+            if (stack.pop() ?? 0) != c { fail SxcuError { field:"JSONPath delimiter" } }
+        }
+        i += 1
+    }
+    if quote != 0 || !stack.is_empty() { fail SxcuError { field:"JSONPath delimiter" } }
+    s.len()
+}
+
+pub fn path_string(s: str) -> str fails { SxcuError } {
+    let raw = s.clone()
+    if s.len() >= 2 && s.starts_with("'") && s.ends_with("'") {
+        let body = s[1..s.len()-1].clone().replace("\\'","'").replace("\"","\\\"")
+        raw = "\"$body\""
+    }
+    std.json.decode<str>(raw) catch { std.json.Bad { .. } => fail SxcuError { field:"JSONPath string" } }
+}
+
+pub fn path_steps(pattern: str) -> Vec<SxcuPath> fails { SxcuError } {
+    let steps: Vec<SxcuPath> = []
+    if pattern.len() > 4096 { fail SxcuError { field:"JSONPath length" } }
+    let at: u64 = if pattern.starts_with(r"$") || pattern.starts_with("@") { 1 } else { 0 }
+    while at < pattern.len() {
+        if steps.len() >= 64 { fail SxcuError { field:"JSONPath depth" } }
+        let deep = false
+        if pattern.byte(at) == '.' {
+            at += 1
+            if at < pattern.len() && pattern.byte(at) == '.' { at += 1; deep = true }
+        }
+        let keys: Vec<str> = []
+        if at == pattern.len() { fail SxcuError { field:"JSONPath member" } }
+        if pattern.byte(at) == '[' {
+            loop {
+                at += 1
+                let end = path_delimiter(pattern,at,",]")?
+                if end == pattern.len() { fail SxcuError { field:"JSONPath bracket" } }
+                let key = pattern[at..end].trim()
+                if key.starts_with("'") || key.starts_with("\"") { key = "=${path_string(key)?}" }
+                else if key.is_empty() { fail SxcuError { field:"JSONPath selector" } }
+                keys.push(move key)
+                at = end
+                if pattern.byte(at) == ']' { at += 1; break }
+            }
+        } else {
+            let begin = at
+            while at < pattern.len() && pattern.byte(at) != '.' && pattern.byte(at) != '[' { at += 1 }
+            if at == begin { fail SxcuError { field:"JSONPath key" } }
+            let key = pattern[begin..at].clone()
+            keys.push(if key == "*" { "*" } else { "=$key" })
+        }
+        steps.push(SxcuPath { keys, deep })
+    }
+    steps
+}
+
+priv fn path_index(s: str, size: i64, fallback: i64, minimum: i64) -> i64 fails { SxcuError } {
+    if s.trim().is_empty() { return fallback }
+    let n = std.num.parse_i64(s.trim()) ?? std.i64.MIN
+    if n == std.i64.MIN { fail SxcuError { field:"JSONPath index" } }
+    std.num.clamp(if n < 0 { n + size } else { n },minimum,size+minimum)
+}
+
+pub fn path_range(key: str, size: i64) -> (i64,i64,i64) fails { SxcuError } {
+    let terms = key.split(":")
+    if terms.len() == 1 {
+        let n = std.num.parse_i64(key) ?? std.i64.MIN
+        if n == std.i64.MIN { fail SxcuError { field:"JSONPath index" } }
+        let i = if n < 0 { size + n } else { n }
+        if i < 0 || i >= size { return (0,0,1) }
+        return (i,i+1,1)
+    }
+    let step = if terms.len() < 3 || terms[2].trim().is_empty() { 1 } else { std.num.parse_i64(terms[2].trim()) ?? std.i64.MIN }
+    if terms.len() > 3 || step == std.i64.MIN { fail SxcuError { field:"JSONPath slice" } }
+    if step == 0 { return (0,0,1) }
+    let lo = if step < 0 { -1 } else { 0 }
+    let start = path_index(terms[0],size,if step < 0 { size-1 } else { 0 },lo)?
+    let end = path_index(terms[1],size,if step < 0 { -1 } else { size },lo)?
+    (start,end,std.num.clamp(step,-size-1,size+1))
 }

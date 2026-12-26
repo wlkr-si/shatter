@@ -429,6 +429,8 @@ static NSDictionary *ImportUploader(NSDictionary *input, ShatterError error) {
   }
   id source = bytes && bytes.length <= 256 * 1024 ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
   if (![source isKindOfClass:NSDictionary.class]) return Reject(error, @"usage", @"The uploader file must contain one JSON object.");
+  if ([[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] containsString:@"REPLACE_CREDENTIAL"])
+    return Reject(error, @"permission", @"Replace the omitted credentials before importing.");
   if (source[@"Storage"]) return ShatterStoreProfile(source, input, error);
   ShatterSeals *seals = [ShatterSeals new];
   seals.pending = [NSMutableDictionary dictionary];
@@ -999,7 +1001,7 @@ static NSDictionary *Extract(NSDictionary *input, ShatterError error) {
   } else {
     range = [found rangeWithName:group];
   }
-  return @{@"value": range.location == NSNotFound ? @"" : [text substringWithRange:range]};
+  return @{@"matched":@YES, @"value": range.location == NSNotFound ? @"" : [text substringWithRange:range]};
 }
 
 static NSDictionary *RewriteLink(NSDictionary *input, ShatterError error) {
@@ -1063,6 +1065,14 @@ void ShatterOpenNet(void) {
     [Pipes removeObjectForKey:input[@"id"]];
     [TransferLock unlock];
     return @{};
+  });
+  ShatterRegister(@"net.xml", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    NSString *source = String(input[@"source"]);
+    if (!source.length || source.length > 262144 || [source containsString:@"<!DOCTYPE"] || [source containsString:@"<!ENTITY"])
+      return Reject(error, @"usage", @"Use XML without a document type or entities.");
+    NSXMLDocument *doc = [[NSXMLDocument alloc] initWithXMLString:source options:NSXMLNodeLoadExternalEntitiesNever error:nil];
+    if (!doc.rootElement || doc.DTD) return Reject(error, @"usage", @"Check the XML.");
+    return @{@"source":[doc XMLStringWithOptions:NSXMLNodePrettyPrint]};
   });
   ShatterRegister(@"net.snapshot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     int source = open([String(input[@"path"]) fileSystemRepresentation], O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC);

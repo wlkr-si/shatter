@@ -3,6 +3,8 @@ namespace shatter.engine
 priv struct ShareContext {
     pub input: str = ""
     pub filename: str = ""
+    pub names: Map<str,str> = Map.new()
+    pub answers: str = "{}"
     pub choice: u64 = 0
     pub prompt: str = ""
     pub reply: str = ""
@@ -83,14 +85,17 @@ priv fn share_expr(part: shatter.SxcuPart, spec: shatter.Sxcu, context: ShareCon
     if op == "shatter-keychain" { return part.text.clone() }
     if op == "input" { return share_literal(context.input, context) }
     if op == "filename" { return share_literal(context.filename, context) }
+    let name = context.names.get(part.text) ?? ""
+    let answer = shatter.field(context.answers,name)
     if op == "random" || op == "select" {
         if part.args.is_empty() { fail shatter.SxcuError { field: "uploader choice" } }
         let rng = std.rand.seeded(context.stamp)
-        let choice = if op == "random" { rng.below(part.args.len()) } else { context.choice }
+        let choice = if op == "random" { rng.below(part.args.len()) } else if !answer.is_null() { answer.as_u64() ?? std.u64.MAX } else { context.choice }
         if choice >= part.args.len() { fail shatter.SxcuError { field: "uploader choice index" } }
         return share_expand(part.args[choice], spec, context)?
     }
     if op == "inputbox" {
+        if answer is .Str { value } { return share_literal(value,context) }
         if !context.prompt.is_empty() { return share_literal(context.prompt, context) }
         if part.args.len() > 1 { return share_expand(part.args[1], spec, context)? }
         fail shatter.SxcuError { field: "missing template value file" }
@@ -111,8 +116,8 @@ priv fn share_expr(part: shatter.SxcuPart, spec: shatter.Sxcu, context: ShareCon
         "response" => response,
         "responseurl" => shatter.text(context.reply, "url"),
         "header" => shatter.text(std.json.encode(shatter.field(context.reply, "headers")), std.text.lower(arg0)),
-        "json" if args.len() == 1 => shatter.sxcu_json_path(response, arg0)?,
-        "json" if args.len() == 2 => shatter.sxcu_json_path(arg0, arg1)?,
+        "json" if args.len() == 1 => response_path(response, arg0)?,
+        "json" if args.len() == 2 => response_path(arg0, arg1)?,
         "xml" if args.len() == 1 => response_extract(op, ShareExtraction { text: response, pattern: arg0 })?,
         "xml" if args.len() == 2 => response_extract(op, ShareExtraction { text: arg0, pattern: arg1 })?,
         "regex" if args.len() == 1 => response_extract(op, ShareExtraction { text: response, pattern: arg0 })?,
@@ -175,7 +180,7 @@ priv fn share_context(request: str, filename: str) -> ShareContext needs { World
 }
 
 priv fn write_uploader(id: str, spec: shatter.Sxcu) needs { World } fails { std.sys.IoError } {
-    std.sys.Fs.write_atomic(profile(id), shatter.sxcu_write(spec))?
+    std.sys.Fs.write_atomic(profile(id), shatter.modern_profile(spec))?
 }
 
 priv fn remove_credentials(accounts: Vec<str>) -> str needs { World } {
@@ -322,7 +327,9 @@ priv fn uploader_list() -> str needs { World } fails { std.sys.IoError } {
         }
     }
     items.sort()
-    "{\"items\":${std.json.encode(items)},\"active\":${shatter.quote(active_uploader())}}"
+    let active = active_uploader()
+    let list = "{\"items\":${std.json.encode(items)},\"active\":${shatter.quote(active)}}"
+    shatter.put_text(shatter.put_text(list,"picture", upload_route("png",active)), "movie",upload_route("mp4",active))
 }
 
 priv fn edit_uploader(action: str, id: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {
@@ -377,7 +384,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     let status = shatter.field(result, "status").as_u64() ?? 0
     let response = ShareContext {
         input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
-        prompt: context.prompt.clone(), reply: result.clone(), response: true, stamp: context.stamp,
+        names: context.names.clone(), answers: context.answers.clone(), prompt: context.prompt.clone(), reply: result.clone(), response: true, stamp: context.stamp,
     }
     if status < 200 || status >= 300 {
         let reason = if spec.error.is_empty() { "" } else { share_template(spec.error, spec, response) ?? "" }
@@ -421,7 +428,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     }
     let private_response = ShareContext {
         input: context.input.clone(), filename: context.filename.clone(), choice: context.choice,
-        prompt: context.prompt.clone(), reply: result.clone(), response: true, deletion: true, stamp: context.stamp,
+        names: context.names.clone(), answers: context.answers.clone(), prompt: context.prompt.clone(), reply: result.clone(), response: true, deletion: true, stamp: context.stamp,
     }
     let deletion = share_template(spec.deletion, spec, private_response) catch {
         shatter.SxcuError { .. } => { warnings.push("The deletion link expression failed."); "" },
@@ -467,6 +474,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         folder_store(spec)?
     }
     if share_problem(raw) { return raw }
+    if raw.contains("REPLACE_CREDENTIAL") { return shatter.refuse("permission","Replace the omitted credentials before sending.") }
     if raw.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission", "Reimport this uploader with its credentials using uploader import --id.") }
     let storage = !shatter.text(raw, "Storage").is_empty()
     let spec = if storage { shatter.Sxcu {} } else { shatter.sxcu_read(raw) catch {
@@ -515,14 +523,42 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     }
     let filename = if stored && !raw_name.ends_with(".$ext") { "$raw_name.$ext" } else { raw_name.clone() }
     let context = share_context(request, filename)?
+    let inputs = shatter.uploader_inputs(spec,mut context.names) catch { shatter.SxcuError { .. } => return shatter.refuse("usage","Check the uploader prompts.") }
+    let answers = shatter.field(request,"answers")
+    if !answers.is_null() && !answers.is_object() { return shatter.refuse("usage","Give named answers as a JSON object.") }
+    if answers.is_object() { context.answers = answers.encode() }
+    for input in inputs {
+        let value = shatter.field(context.answers,input.name)
+        if input.choices.is_empty() {
+            if !value.is_null() && !value.is_str() { return shatter.refuse("usage","Give a text answer.") }
+            if value.is_null() && input.initial.is_empty() && context.prompt.is_empty() {
+                return shatter.refuse("usage","Supply the named input ${shatter.quote(input.name)} with --answers-stdin.")
+            }
+        } else if option_count(context.answers,input.name,context.choice) >= input.choices.len() {
+            return shatter.refuse("usage","Choose a valid zero-based index for ${shatter.quote(input.name)}.")
+        }
+    }
     let folder = expand_dates(shatter.text(raw, "Folder"), context.stamp)
     let key = if folder.is_empty() { "$generated-$filename" } else { "$folder/$generated-$filename" }
     if storage && (!shatter.store_path_valid(key) || filename.contains("/") || (!stored && file.is_empty())) {
         return shatter.refuse("usage", "Give storage a file with a plain name.")
     }
+    let prediction = ""
+    if shatter.flag(request, "pre_copy") {
+        let parts = shatter.sxcu_template(spec.url) ?? []
+        let valid = !parts.is_empty() && pattern.is_null() && !storage
+        for part in parts {
+            if !part.name.is_empty() && part.name != "filename" { valid = false }
+        }
+        if valid { prediction = share_expand(parts, spec, context) ?? "" }
+        if prediction.is_empty() || !same_reach(spec.request_url,prediction) || share_problem(shatter.native.call("net.public-link",shatter.put_text("{}","url",prediction))) {
+            return shatter.refuse("usage", "Pre-copy needs a public URL made from text, dates and the filename.")
+        }
+    }
     let dry = shatter.flag(request, "dry")
     if dry {
         let preview = "{\"uploader\":${shatter.quote(id)},\"transfer\":${shatter.quote(transfer)},\"changed\":false,\"dry\":true}"
+        if !prediction.is_empty() { preview = shatter.put_text(preview,"predicted",prediction) }
         if destination.is_empty() { return preview }
         return shatter.put_text(preview, "to", store_base(raw))
     }
@@ -545,6 +581,14 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     defer { std.sys.Fs.remove(stage) ?? () }
     std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(receipt_path))?
     defer { size_change(["uploaders/share-$generated.json", "uploaders/journal-share-$generated.json"]) }
+    let early = "{}"
+    if !prediction.is_empty() {
+        early = share_copy(request, prediction, "")
+        if share_problem(early) {
+            std.sys.Fs.remove(receipt_path) ?? ()
+            return early
+        }
+    }
     let reply = if storage {
         store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer))) catch {
             std.sys.IoError { kind, .. } => file_error(kind),
@@ -552,6 +596,10 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     } else { send_uploader(spec, context, source, transfer, request) catch {
         shatter.SxcuError { field } => shatter.refuse("usage", "Check the $field."),
     } }
+    if !prediction.is_empty() && (share_problem(reply) || shatter.text(reply, "url") != prediction) {
+        let cleared = share_copy(request, "", shatter.field(early, "change").encode())
+        reply = shatter.put(reply, "retracted", std.json.encode(shatter.flag(cleared, "changed")))
+    }
     if share_problem(reply) {
         let sent = shatter.field(reply, "sent").as_u64() ?? 0
         if !shatter.flag(reply, "unconfirmed") && sent == 0 {
@@ -564,6 +612,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         let kept = keep_receipt(receipt_path, shatter.put(unsure, "transfer", shatter.quote(transfer)))
         let refusal = shatter.refuse(shatter.text(reply, "code"), "${shatter.text(reply, "error")} It may have finished. Check upload $generated in share history.")
         let result = shatter.put(shatter.put(refusal, "id", shatter.quote(generated)), "unconfirmed", "true")
+        if !prediction.is_empty() { result = shatter.put(result, "retracted", shatter.field(reply,"retracted").encode()) }
         return shatter.put_text(result, "warning", shatter.text(kept, "warning"))
     }
     let deletion = shatter.text(reply, "deletion")
@@ -652,6 +701,15 @@ priv fn share_delete(id: str, request: str) -> str needs { World } fails { std.s
 
 priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoError } {
     let action = shatter.text(request, "ask")
+    if action == "uploader.format" {
+        let source = shatter.text(request,"source").trim()
+        if source.len() > 262144 { return shatter.refuse("usage","Keep the draft under 256 KB.") }
+        let result = if source.starts_with("<") { shatter.native.call("net.xml",request) } else {
+            let formatted = std.json.format_pretty(source) catch { std.json.Bad { .. } => return shatter.refuse("usage","Check the JSON.") }
+            shatter.put_text("{}","source",formatted)
+        }
+        return shatter.put_text(result,"outside",shatter.OUTSIDE)
+    }
     if action == "uploader.presets" { return shatter.uploader_presets() }
     if action == "share.cancel" || action == "share.status" {
         let id = shatter.text(request, "id")
@@ -661,17 +719,23 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
     }
     library()?
     if action == "uploader.list" { return uploader_list()? }
+    if action == "share.finish" { return finish_share(request)? }
     if action == "share.history" { return share_history(request)? }
     if !shatter.field(request, "to").is_null() {
+        if !shatter.field(request,"after").is_null() || !shatter.field(request,"fallback").is_null() || shatter.flag(request,"pre_copy") || !shatter.field(request,"retries").is_null() {
+            return shatter.refuse("usage","Choose an uploader for link actions or retry options.")
+        }
         if action != "share" || !shatter.field(request, "uploader").is_null() || !shatter.text(request, "to").starts_with("/") {
             return shatter.refuse("usage", "Use share ID --to FOLDER or choose an uploader.")
         }
         return share_run("folder", request, true)?
     }
     let id = shatter.text(request, if action == "share" { "uploader" } else { "id" })
+    let selected = request.clone()
     if action == "share" && id.is_empty() {
         let meta = capture(shatter.text(request, "id"))
         if share_problem(meta) { return meta }
+        selected = shatter.put_text(request, "id", shatter.text(meta,"id"))
         let ext = picture_format(shatter.field(request, "format").as_str() ?? if shatter.text(meta, "kind") == "video" { "mp4" } else { "png" })
         id = upload_route(if ext == "jpeg" { "jpg" } else { ext }, active_uploader())
         if id.is_empty() { return shatter.refuse("not-found", "Choose an uploader with uploader set ID.") }
@@ -679,9 +743,10 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
     if !share_id_valid(id) { return shatter.refuse("usage", "Use a valid uploader or upload ID.") }
     match action {
         "uploader.import" => store_uploader(id, request)?,
+        "uploader.export" | "uploader.inputs" => profile_output(id,request)?,
         "uploader.show" => read_json(profile(id))?,
         "uploader.set" | "uploader.remove" | "uploader.restore" => edit_uploader(action, id, shatter.flag(request, "dry"))?,
-        "uploader.test" | "share" => deliver(id, request, action == "share", std.sys.Clock.now() + 115_000_000_000)?,
+        "uploader.test" | "share" => deliver(id, selected, action == "share", std.sys.Clock.now() + 115_000_000_000)?,
         "share.delete" => share_delete(id, request)?,
         _ => shatter.refuse("usage", "Choose a share or uploader command from describe."),
     }
@@ -697,11 +762,16 @@ priv fn upload_route(ext: str, fallback: str) -> str needs { World } {
 }
 
 priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { World } fails { std.sys.IoError } {
+    let after = shatter.field(request, "after").as_str() ?? if stored { setting_value("after_upload").as_str() ?? "none" } else { "none" }
+    let issue = after_issue(request,after)
+    if !issue.is_empty() { return issue }
     let retries = option_count(request, "retries", 0)
     let timeout = option_count(request, "timeout", 30)
     if retries > 3 || timeout < 1 || timeout > 120 { return shatter.refuse("usage", "Choose 0 to 3 retries and a timeout of 1 to 120 seconds.") }
     let fallback = shatter.text(request, "fallback")
     let input = request.clone()
+    let original = read_json(profile(id))?
+    let secondary = if fallback.is_empty() || !share_id_valid(fallback) { "" } else { read_json(profile(fallback))? }
     if stored {
         let meta = capture(shatter.text(input, "id"))
         if share_problem(meta) { return meta }
@@ -721,15 +791,17 @@ priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { 
         let now = std.sys.Clock.now()
         if now + 1_000_000_000 >= until { return shatter.refuse("timeout", "The upload reached its time limit.") }
         let seconds = std.num.min(timeout, (until - now) / 1_000_000_000)
+        if attempts > 0 && ((target == id && read_json(profile(target))? != original) || (target != id && read_json(profile(target))? != secondary)) { return shatter.refuse("conflict","The uploader changed. Review it before sending again.") }
         result = share_run(target, shatter.put(input, "timeout", "$seconds"), stored)?
         if dry {
             if !fallback.is_empty() { result = shatter.put_text(result, "fallback", fallback) }
-            return shatter.put(result, "retries", "$retries")
+            return shatter.put_text(shatter.put(result, "retries", "$retries"), "after", after)
         }
         attempts += 1
         if !share_problem(result) || shatter.flag(result, "unconfirmed") { break }
         let offline = shatter.flag(result, "not_connected")
         if !offline && !shatter.flag(result, "rejected") { break }
+        if shatter.flag(input,"pre_copy") && !shatter.flag(result,"retracted") { input = shatter.put(input,"pre_copy","false") }
         if attempts <= retries && (offline || option_count(result, "status", 0) == 429) {
             std.time.sleep(std.time.millis(wait))
             wait *= 2
@@ -738,6 +810,12 @@ priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { 
         } else { break }
     }
     if target != id { result = shatter.put_text(result, "fallback_from", id) }
+    if !share_problem(result) && after != "none" {
+        let finish = shatter.put_text(shatter.put_text(input,"id",shatter.text(result,"id")),"after",after)
+        let done = finish_share(finish) catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        if share_problem(done) { result = receipt_warning(result, shatter.text(done, "error")) }
+        result = shatter.put(result, "after", done)
+    }
     shatter.put(result, "attempts", "$attempts")
 }
 
@@ -771,7 +849,7 @@ priv fn send_tree(req: str, disconnected: || -> bool) -> str needs { World } fai
         if share_problem(check) { return check }
         stats.push(std.sys.Fs.lstat(path)?)
         let input = "{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(path)},\"dry\":true}"
-        for key in ["retries","fallback","timeout"] {
+        for key in ["retries","fallback","timeout","answers"] {
             let value = shatter.field(req, key)
             if !value.is_null() { input = shatter.put(input, key, value.encode()) }
         }
@@ -816,4 +894,245 @@ priv fn send_tree(req: str, disconnected: || -> bool) -> str needs { World } fai
         receipts.push(move item)
     }
     "{\"changed\":true,\"count\":${receipts.len()},\"items\":[${std.text.join(receipts,",")}]}"
+}
+
+priv fn after_issue(request: str, after: str) -> str {
+    if !shatter.upload_action(after) { return shatter.refuse("usage", "Choose none, copy, markdown, html, qr, open or ask.") }
+    if after == "open" && !shatter.flag(request,"front") { return shatter.refuse("refused", "Use --front to open the link.") }
+    if !shatter.field(request,"pasteboard").is_null() && shatter.text(request,"pasteboard").trim().is_empty() {
+        return shatter.refuse("usage","Give a private pasteboard name or omit it.")
+    }
+    ""
+}
+
+priv fn share_copy(request: str, value: str, change: str) -> str needs { World } {
+    let copy = "{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(value)},\"dry\":${shatter.flag(request,"dry")}}"
+    if !change.is_empty() && change != "null" { copy = shatter.put(copy,"if_change",change) }
+    if !shatter.field(request,"pasteboard").is_null() { copy = shatter.put_text(copy,"pasteboard",shatter.text(request,"pasteboard")) }
+    picture(copy)
+}
+
+priv fn finish_share(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let id = shatter.text(request,"id")
+    let after = shatter.text(request,"after")
+    let issue = after_issue(request,after)
+    if !issue.is_empty() { return issue }
+    if !share_id_valid(id) { return shatter.refuse("usage","Choose an upload receipt.") }
+    let receipt = read_json("${profile_dir()}/share-$id.json")?
+    if shatter.flag(receipt,"unconfirmed") || shatter.flag(receipt,"deleted") { return shatter.refuse("refused","Choose a confirmed upload.") }
+    let link = receipt_action(shatter.put_text(request,"action","show"))?
+    if share_problem(link) { return link }
+    let url = shatter.text(link,"url")
+    let done = match after {
+        "ask" => r#"{"changed":false,"choices":["copy","markdown","html","qr","open"]}"#,
+        "none" => r#"{"changed":false}"#,
+        "qr" => {
+            let path = "${home()}/run/outbox/transfer-qr-${share_id()}.png"
+            let result = receipt_action(shatter.put_text(shatter.put_text(request,"action","qr"),"out",path))?
+            shatter.put_text(result,"out",path)
+        }
+        "open" => receipt_action(shatter.put_text(request,"action","open"))?,
+        _ => share_copy(request,shatter.upload_link(url,after),""),
+    }
+    if shatter.flag(request,"dry") { done = shatter.put(done,"dry","true") }
+    shatter.put_text(done,"action",after)
+}
+
+priv fn profile_output(id: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let raw = read_json(profile(id))?
+    let kind = shatter.text(raw,"Storage")
+    let spec = if !kind.is_empty() { shatter.Sxcu {} } else {
+        shatter.sxcu_read(raw) catch { shatter.SxcuError { .. } => return shatter.refuse("usage","Choose a valid SXCU profile.") }
+    }
+    if shatter.text(request,"ask") == "uploader.inputs" {
+        let names: Map<str,str> = Map.new()
+        let inputs = shatter.uploader_inputs(spec,mut names) catch { shatter.SxcuError { .. } => return shatter.refuse("usage","Check the uploader prompts.") }
+        return "{\"items\":${std.json.encode(inputs)},\"outside\":${shatter.quote(shatter.OUTSIDE)}}"
+    }
+    let portable = "{}"
+    if kind.is_empty() {
+        portable = shatter.backup_profile(shatter.modern_profile(spec)).replace(shatter.BACKUP_REQUIRED,"REPLACE_CREDENTIAL")
+    } else {
+        for key in ["Storage","Endpoint","Folder","Link","Host","Port","ContentType","Region","Expires"] {
+            let value = shatter.field(raw,key)
+            if !value.is_null() { portable = shatter.put(portable,key,value.encode()) }
+        }
+        if kind == "s3" {
+            portable = shatter.put_text(shatter.put_text(portable,"AccessKey","REPLACE_CREDENTIAL"),"SecretKey","REPLACE_CREDENTIAL")
+        } else if !shatter.text(raw,"Credential").is_empty() {
+            portable = shatter.put_text(portable,"Authorization","REPLACE_CREDENTIAL")
+        }
+    }
+    let source = std.json.format_pretty(portable) ?? ""
+    if source.is_empty() { return shatter.refuse("failed","Could not format the profile.") }
+    let out = shatter.text(request,"out")
+    if out.is_empty() { return "{\"source\":${shatter.quote(source)},\"outside\":${shatter.quote(shatter.OUTSIDE)}}" }
+    let issue = report_problem(out,".sxcu")
+    if !issue.is_empty() { return issue }
+    report_result("{}",out,source,shatter.flag(request,"dry"))
+}
+
+@derive(Copy)
+priv struct QueryLimit {
+    pub until: u64
+    pub remaining: u64 = 50000
+}
+
+priv struct QueryMatch {
+    pub count: u64 = 0
+    pub first: std.json.Value = .Null
+    pub all: bool = false
+}
+
+priv fn query_tick(mut limit: QueryLimit, depth:u64) needs { std.sys.Clock } fails { shatter.SxcuError } {
+    if depth > 100 || limit.remaining == 0 || std.sys.Clock.now() >= limit.until { fail shatter.SxcuError { field:"JSONPath limit" } }
+    limit.remaining -= 1
+}
+
+priv fn query_walk(root: std.json.Value, node: std.json.Value, steps: Vec<shatter.SxcuPath>, at:u64, depth:u64, mut limit:QueryLimit, mut found:QueryMatch) needs { World } fails { shatter.SxcuError } {
+    query_tick(mut limit,depth)?
+    if at == steps.len() {
+        if found.count == 0 { found.first = node.clone() }
+        found.count += 1
+        return
+    }
+    let step = steps[at]
+    for key in step.keys {
+        if key.starts_with("=") {
+            if node.get_view(key[1..key.len()]) is .Some(child) {
+                query_walk(root,child,steps,at+1,depth+1,mut limit,mut found)?
+            }
+        } else if key == "*" || key.starts_with("?") {
+            let condition = key[1..key.len()].trim()
+            if node is .List { items } {
+                for i in 0..items.len() {
+                    if key == "*" || query_filter(root,items[i],condition,depth+1,mut limit)? {
+                        query_walk(root,items[i],steps,at+1,depth+1,mut limit,mut found)?
+                        if found.count > 0 && !found.all { return }
+                    }
+                }
+            } else if node is .Object { values,.. } {
+                for i in 0..values.len() {
+                    if key == "*" || query_filter(root,values[i],condition,depth+1,mut limit)? {
+                        query_walk(root,values[i],steps,at+1,depth+1,mut limit,mut found)?
+                        if found.count > 0 && !found.all { return }
+                    }
+                }
+            }
+        } else if node is .List { items } {
+            let (i,end,stride) = shatter.path_range(key,items.len().to_i64())?
+            while (stride > 0 && i < end) || (stride < 0 && i > end) {
+                query_walk(root,items[i.to_u64()],steps,at+1,depth+1,mut limit,mut found)?
+                if found.count > 0 && !found.all { return }
+                i += stride
+            }
+        }
+        if found.count > 0 && !found.all { return }
+    }
+    if step.deep {
+        if node is .List { items } {
+            for i in 0..items.len() {
+                query_walk(root,items[i],steps,at,depth+1,mut limit,mut found)?
+                if found.count > 0 && !found.all { return }
+            }
+        } else if node is .Object { values,.. } {
+            for i in 0..values.len() {
+                query_walk(root,values[i],steps,at,depth+1,mut limit,mut found)?
+                if found.count > 0 && !found.all { return }
+            }
+        }
+    }
+}
+
+priv fn query_operand(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mut limit:QueryLimit) -> QueryMatch needs { World } fails { shatter.SxcuError } {
+    query_tick(mut limit,depth)?
+    if s.starts_with("@") || s.starts_with(r"$") {
+        let found = QueryMatch { all:true }
+        let steps = shatter.path_steps(s)?
+        if s.starts_with("@") { query_walk(root,node,steps,0,depth+1,mut limit,mut found)? }
+        else { query_walk(root,root,steps,0,depth+1,mut limit,mut found)? }
+        return found
+    }
+    if s.ends_with(")") && (s.starts_with("length(") || s.starts_with("count(") || s.starts_with("value(")) {
+        let start = (s.find("(") ?? 0)+1
+        let arg = query_operand(root,node,s[start..s.len()-1].trim(),depth+1,mut limit)?
+        if s.starts_with("count(") { return QueryMatch { count:1,first:std.json.Value.from_u64(arg.count) } }
+        if arg.count != 1 { return QueryMatch {} }
+        if s.starts_with("value(") { return arg }
+        let size = arg.first.len()
+        if arg.first is .Str { value } { size = 0; for _ in value.chars() { size += 1 } }
+        else if !arg.first.is_array() && !arg.first.is_object() { return QueryMatch {} }
+        return QueryMatch { count:1,first:std.json.Value.from_u64(size) }
+    }
+    if s.starts_with("'") { return QueryMatch { count:1,first:.Str { value:shatter.path_string(s)? } } }
+    let literal = std.json.Value.parse(s) catch { std.json.Bad { .. } => fail shatter.SxcuError { field:"JSONPath filter" } }
+    QueryMatch { count:1,first:literal }
+}
+
+priv fn query_filter(root:std.json.Value,node:std.json.Value,s:str,depth:u64,mut limit:QueryLimit) -> bool needs { World } fails { shatter.SxcuError } {
+    query_tick(mut limit,depth)?
+    for token in ["||","&&"] {
+        let split = shatter.path_delimiter(s,0,token)?
+        if split < s.len() {
+            if !s[split..s.len()].starts_with(token) { fail shatter.SxcuError { field:"JSONPath logic" } }
+            let left = query_filter(root,node,s[0..split].trim(),depth+1,mut limit)?
+            if left == (token == "||") { return left }
+            return query_filter(root,node,s[split+2..s.len()].trim(),depth+1,mut limit)?
+        }
+    }
+    if s.starts_with("(") && s.ends_with(")") { return query_filter(root,node,s[1..s.len()-1].trim(),depth+1,mut limit)? }
+    if s.starts_with("!") { return !query_filter(root,node,s[1..s.len()].trim(),depth+1,mut limit)? }
+    if (s.starts_with("match(") || s.starts_with("search(")) && s.ends_with(")") {
+        let start = (s.find("(") ?? 0)+1
+        let args = s[start..s.len()-1].clone()
+        let comma = shatter.path_delimiter(args,0,",")?
+        if comma == args.len() { fail shatter.SxcuError { field:"JSONPath regex" } }
+        let value = query_operand(root,node,args[0..comma].trim(),depth+1,mut limit)?
+        let pattern = query_operand(root,node,args[comma+1..args.len()].trim(),depth+1,mut limit)?
+        if !value.first.is_str() || !pattern.first.is_str() { return false }
+        let raw = pattern.first.as_str() ?? ""
+        let regex = if s.starts_with("match(") { "\\A(?:$raw)\\z" } else { "(?:$raw)" }
+        let result = shatter.native.call("net.regex","{\"pattern\":${shatter.quote(regex)},\"text\":${value.first.encode()}}")
+        if share_problem(result) { fail shatter.SxcuError { field:"JSONPath regex" } }
+        return shatter.flag(result,"matched")
+    }
+    let split = shatter.path_delimiter(s,0,"<>=!")?
+    let a = query_operand(root,node,s[0..split].trim(),depth+1,mut limit)?
+    if split == s.len() { return a.count > 0 }
+    let end = split + 1
+    if end < s.len() && s.byte(end) == '=' { end += 1 }
+    let op = s[split..end].clone()
+    let b = query_operand(root,node,s[end..s.len()].trim(),depth+1,mut limit)?
+    let equal = a.count == b.count && (a.count == 0 || a.first == b.first)
+    let less = false
+    let more = false
+    if a.count == 1 && b.count == 1 {
+        if a.first.is_number() && b.first.is_number() {
+            let x = a.first.as_f64() ?? 0.0
+            let y = b.first.as_f64() ?? 0.0
+            equal = x == y
+            less = x < y
+            more = x > y
+        } else if a.first.is_str() && b.first.is_str() {
+            let x = a.first.as_str() ?? ""
+            let y = b.first.as_str() ?? ""
+            less = x < y
+            more = x > y
+        }
+    }
+    match op {
+        "==" => equal, "!=" => !equal, "<" => less, ">" => more, "<=" => equal || less, ">=" => equal || more,
+        _ => fail shatter.SxcuError { field:"JSONPath comparison" },
+    }
+}
+
+priv fn response_path(input:str,pattern:str) -> str needs { World } fails { shatter.SxcuError } {
+    let limit = QueryLimit { until:std.sys.Clock.now()+250_000_000 }
+    let steps = shatter.path_steps(pattern)?
+    let root = std.json.Value.parse(input) ?? { return "" }
+    let found = QueryMatch {}
+    query_walk(root,root,steps,0,0,mut limit,mut found)?
+    query_tick(mut limit,0)?
+    if found.first.is_null() { return "" }
+    found.first.as_str() ?? found.first.encode()
 }

@@ -63,6 +63,7 @@ priv fn worker(listener: std.os.Fd) needs { shatter.engine.World } {
             let line = receive(fd, 3_000_000_000)?
             if line.is_empty() { continue }
             let reply = shatter.engine.answer(line)
+            shatter.engine.log_reply(line, reply)
             let _ = send(fd, reply)?
         } catch { std.sys.IoError { .. } => std.time.sleep(std.time.millis(10)) }
     }
@@ -91,7 +92,7 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
     let listener = std.sys.Unix.listen_with_mode(path, 64, 384)?
     defer std.sys.Net.close_quiet(move listener)
-    std.sys.Stdio.eprintln("Shatter ${shatter.VERSION} started")
+    shatter.engine.note("start", "ok")
     let env = std.sys.Env.snapshot()
     provide { std.sys.Env.Fixed(move env) } { scope {
         let queue = fork { events() }

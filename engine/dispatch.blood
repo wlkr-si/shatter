@@ -19,7 +19,9 @@ pub fn answer(request: str) -> str needs { World } {
         "import" => ingest(shatter.text(request, "path"), request),
         "history" | "history.list" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),
         "settings.list" | "settings.get" | "settings.set" | "settings.apply" => settings(request),
-        "status" => "{\"running\":true,\"version\":\"${shatter.VERSION}\",\"home\":${shatter.quote(home())},\"dev\":${dev()}}",
+        "skill" => skill(),
+        "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),
+        "status" => resident_status(),
         _ if name.starts_with("video.") => video(request),
         "native" => {
             if !dev() { return shatter.refuse("refused", "Use tools/dev for native operations.") }

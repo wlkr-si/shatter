@@ -29,7 +29,7 @@ if [ "$label" != si.wlkr.shatter ]; then plutil -insert EnvironmentVariables.SHA
 plutil -insert RunAtLoad -bool YES "$tmp"
 plutil -insert ProcessType -string Interactive "$tmp"
 plutil -insert Umask -integer 63 "$tmp"
-plutil -insert StandardErrorPath -string "$root/run/shatter.log" "$tmp"
+plutil -insert StandardErrorPath -string "$root/run/resident.stderr" "$tmp"
 mv -f "$tmp" "$plist"
 launchctl bootstrap "$domain" "$plist"
 for i in {1..80}; do
@@ -39,5 +39,5 @@ for i in {1..80}; do
   fi
   sleep 0.1
 done
-echo "Shatter did not start. See $root/run/shatter.log" >&2
+echo "Shatter did not start. See $root/run/resident.stderr" >&2
 exit 1

@@ -1,0 +1,81 @@
+namespace shatter.engine
+
+priv fn log_path() -> str needs { std.sys.Env } { "${home()}/run/shatter.log" }
+
+pub fn note(action: str, outcome: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let path = log_path()
+    let line = "${std.time.format_rfc3339(std.sys.Clock.wall())} $action $outcome\n"
+    try {
+        if std.sys.Fs.exists(path)? {
+            let file = std.sys.Fs.lstat(path)?
+            if !(file.kind is .File) { return }
+            if file.len > 1_048_576 { std.sys.Fs.rename(path, "$path.previous")? }
+        }
+        let fd = std.sys.Fs.open(path, .Append)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        std.sys.Fs.write_all(fd, line)?
+    } catch { std.sys.IoError { .. } => return }
+}
+
+pub fn log_reply(request: str, reply: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let name = shatter.text(request, "ask")
+    if name == "status" || name == "logs" { return }
+    let action = "request"
+    for item in shatter.commands() {
+        if !item.ask.is_empty() && item.ask == name { action = item.ask.clone(); break }
+    }
+    let code = shatter.text(reply, "code")
+    let outcome = match code {
+        "usage" | "not-found" | "permission" | "busy" | "conflict" | "refused" | "failed" | "not-running" | "timeout" => code,
+        _ => if shatter.flag(request, "dry") { "dry" } else { "ok" },
+    }
+    note(action, outcome)
+}
+
+priv fn recent(count: u64, errors: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let lines = (read_json(log_path()) ?? "").lines()
+    let result: Vec<str> = []
+    for i in 0..lines.len() {
+        let line = lines[lines.len() - i - 1]
+        if line.is_empty() || (errors && (line.ends_with(" ok") || line.ends_with(" dry"))) { continue }
+        result.push(line.clone())
+        if result.len() == count { break }
+    }
+    result.reverse()
+    result
+}
+
+pub fn logs(count: u64) -> str needs { std.sys.Env, std.sys.Fs } {
+    if count == 0 || count > 1000 { return shatter.refuse("usage", "Use logs [--limit 1-1000].") }
+    "{\"lines\":${std.json.encode(recent(count, false))}}"
+}
+
+pub fn skill() -> str needs { std.sys.Fs, std.sys.Process } {
+    let program = std.sys.Fs.resolve(std.sys.Process.self_path() ?? "") ?? ""
+    let mac = std.path.parent(program) ?? ""
+    let contents = std.path.parent(mac) ?? ""
+    let guide = read_json("$contents/Resources/SKILL.md") ?? (read_json("$contents/skills/shatter/SKILL.md") ?? "")
+    if guide.is_empty() { return shatter.refuse("failed", "Rebuild Shatter with the bundled guide.") }
+    "{\"skill\":${shatter.quote(guide)}}"
+}
+
+pub fn resident_status() -> str needs { World } {
+    let root = home()
+    let permission = shatter.native.call("screen.permission", "{}")
+    let screen = shatter.flag(permission, "granted")
+    let missing: Vec<str> = if screen { [] } else { ["screen"] }
+    let login = !dev() && (std.sys.Fs.exists("${std.sys.Env.var("HOME") ?? ""}/Library/LaunchAgents/si.wlkr.shatter.plist") ?? false)
+    let window = std.sys.Fs.exists("$root/run/window.sock") ?? false
+    let unreadable: Vec<str> = []
+    let settings_file = "$root/settings.json"
+    if std.sys.Fs.exists(settings_file) ?? false {
+        let stored = std.json.decode<std.json.Value>(read_json(settings_file) ?? "") ?? .Null
+        if !stored.is_object() { unreadable.push("settings.json") }
+    }
+    let options = std.json.object()
+    for def in shatter.schema() { options.push(def.key, setting_value(def.key)) }
+    let overlay = shatter.flag(shatter.native.call("overlay.state", "{}"), "open")
+    let recording = shatter.native.call("record.state", "{}")
+    let busy = overlay || shatter.flag(recording, "recording") || shatter.flag(recording, "active")
+    "{\"running\":true,\"version\":\"${shatter.VERSION}\",\"pid\":${std.sys.Process.pid()},\"home\":${shatter.quote(root)},\"dev\":${dev()},\"login\":$login,\"busy\":$busy,\"overlay\":$overlay,\"window\":{\"open\":$window},\"permissions\":{\"screen\":$screen},\"missing\":${std.json.encode(missing)},\"settings\":${std.json.encode(options.finish())},\"unreadable\":${std.json.encode(unreadable)},\"errors\":${std.json.encode(recent(5, true))}}"
+}

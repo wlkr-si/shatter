@@ -309,11 +309,25 @@ static void Frame(NSRect r, CGFloat width, NSColor *color) {
   CGContextEOFillPath(c);
 }
 
+static NSPoint DisplayPointer(SHFrozen *f) {
+  NSPoint p = f.livePointer ? f.livePointer.pointValue :
+    NSMakePoint([f.selection[@"x"] doubleValue],[f.selection[@"y"] doubleValue]);
+  NSPoint edge = NSMakePoint(MIN(p.x,NSMaxX(f.bounds)-1),MIN(p.y,NSMaxY(f.bounds)-1));
+  for (NSDictionary *display in f.displays) {
+    NSRect rect = Box(display[@"rect"]);
+    if (NSPointInRect(p,rect)) return p;
+    if (p.x >= NSMinX(rect) && p.x <= NSMaxX(rect) && p.y >= NSMinY(rect) && p.y <= NSMaxY(rect)) {
+      edge = NSMakePoint(MIN(p.x,NSMaxX(rect)-1),MIN(p.y,NSMaxY(rect)-1));
+    }
+  }
+  return edge;
+}
+
 static NSArray *Buttons(SHFrozen *f, NSRect screen) {
   NSDictionary *s = f.selection;
   if (!f || [s[@"dragging"] boolValue] || [s[@"hidden"] boolValue]) return @[];
   BOOL follow = [f.options[@"overlay_follow_pointer"] boolValue];
-  NSPoint pointer = f.livePointer ? f.livePointer.pointValue : NSMakePoint([s[@"x"] doubleValue],[s[@"y"] doubleValue]);
+  NSPoint pointer = DisplayPointer(f);
   if (follow && !NSPointInRect(pointer,screen)) return @[];
   BOOL actionOnly = f.purpose.length && ![f.purpose isEqual:@"region"];
   if (actionOnly && (!f.afterSelect.length || ![s[@"fixed"] boolValue])) return @[];
@@ -781,9 +795,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSArray *buttons = Buttons(f,screen);
   NSRect bar = BarBounds(buttons);
   BOOL measuring = [s[@"mode"] isEqual:@"ruler"], picking = [s[@"mode"] isEqual:@"picker"];
-  NSPoint p = f.livePointer ? f.livePointer.pointValue : NSMakePoint([s[@"x"] doubleValue], [s[@"y"] doubleValue]);
-  if (p.x == NSMaxX(f.bounds)) p.x--;
-  if (p.y == NSMaxY(f.bounds)) p.y--;
+  NSPoint p = DisplayPointer(f);
   NSRect badge = measuring ? DrawRuler(f,screen,accent,bar) : NSZeroRect;
   NSString *size = nil;
   if (picking && buttons.count) DrawSample(f,screen,bar);

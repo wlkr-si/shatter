@@ -57,10 +57,10 @@ static NSArray *TrayItems(void) {
   NSArray *hidden = deskOptions[@"tray_hidden"];
   for (__strong NSDictionary *item in menuItems) {
     NSString *name = item[@"name"];
-    if (name && ![item[@"stop"] boolValue] && [hidden containsObject:name]) continue;
+    if (name && ![item[@"required"] boolValue] && [hidden containsObject:name]) continue;
     NSArray *children = item[@"displays"] ? DisplayMenu() : item[@"children"];
     if (children) {
-      children = MenuChildren(children,hidden);
+      if (!item[@"displays"] || children.count > 1) children = MenuChildren(children,hidden);
       if (!children.count) continue;
       NSMutableDictionary *parent = [item mutableCopy];
       parent[@"children"] = children;
@@ -336,6 +336,7 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
   _clock = nil;
 }
 - (void)choose:(NSMenuItem *)sender {
+  if ([sender.identifier isEqual:@"quit"]) { [NSApp terminate:sender]; return; }
   NSMutableDictionary *event = [sender.representedObject mutableCopy];
   event[@"front"] = @YES;
   event[@"after_select"] = @"setting";
@@ -361,7 +362,7 @@ static NSDictionary *TrayState(void) {
   }
   NSMutableArray *choices = [NSMutableArray array];
   for (NSDictionary *item in menuItems) {
-    if (!item[@"name"] || [item[@"stop"] boolValue]) continue;
+    if (!item[@"name"] || [item[@"required"] boolValue]) continue;
     [choices addObject:@{@"name":item[@"name"],@"title":item[@"title"]}];
     NSArray *children = item[@"displays"] ? DisplayMenu() : item[@"children"];
     if (item[@"displays"] && children.count < 2) continue;
@@ -947,6 +948,10 @@ void ShatterOpenDesk(void) {
     if (![@[@"key",@"tray",@"toast"] containsObject:event]) {
       *error = ShatterRefusal(@"usage",@"Choose a key, menu item or toast.");
       return nil;
+    }
+    if ([event isEqual:@"tray"] && [input[@"name"] isEqual:@"quit"]) {
+      ShatterAfter(DISPATCH_TIME_NOW, ^{ [NSApp terminate:nil]; });
+      return @{@"queued":@YES,@"changed":@YES,@"event":event,@"name":@"quit"};
     }
     if ([event isEqual:@"key"] && [input[@"front"] isEqual:@YES]) InterruptToast();
     if ([event isEqual:@"key"] && [input[@"measure"] isEqual:@YES] && ![input[@"front"] boolValue]) {

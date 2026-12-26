@@ -16,7 +16,7 @@ priv fn base_keys(stored: std.json.Value) -> str {
 
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
-    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "edit-last", "share-last", "library", "settings"] {
+    for name in ["record-stop", "scroll-stop", "region", "screen", "last", "", "record", "record-screen", "record-audio", "scroll", "", "tools-menu", "edit-last", "share-last", "library", "settings", "quit"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
@@ -35,6 +35,7 @@ priv fn menu_for(table: str) -> str needs { World } {
             "edit-last" => "Edit Last Capture",
             "share-last" => "Share Last Capture…",
             "library" => "Library",
+            "quit" => "Quit Shatter",
             _ => "Settings…",
         }
         let item = std.json.object()
@@ -44,6 +45,7 @@ priv fn menu_for(table: str) -> str needs { World } {
         if name == "tools-menu" {
             item.push("children", shatter.parse_json(r#"[{"name":"tools","title":"Open Tools…"},{"name":"text","title":"Read Text from Area"},{"name":"highlight","title":"Highlight Pointer"},{"name":"monitor","title":"Test Display"}]"#))
         }
+        if name == "settings" || name == "quit" || name.ends_with("-stop") { item.push("required", .Bool { value: true }) }
         if name == "screen" { item.push("displays", .Bool { value: true }) }
         if name == "record" || name.starts_with("record-") { item.push("activity", .Str { value: "recording" }) }
         if name == "scroll" || name == "scroll-stop" { item.push("activity", .Str { value: "session" }) }

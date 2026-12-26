@@ -139,8 +139,13 @@ static NSDictionary *WritePicture(CGImageSourceRef source, NSDictionary *input, 
   NSData *bytes = EncodePicture(pixels, type, quality, keep, error);
   size_t w = CGImageGetWidth(pixels), h = CGImageGetHeight(pixels);
   CGImageRelease(pixels);
-  if (!bytes || ![bytes writeToFile:out options:NSDataWritingAtomic error:error]) return nil;
-  return @{@"path": out, @"out": out, @"format": format, @"w": @(w), @"h": @(h), @"bytes": @(bytes.length)};
+  if (!bytes) return nil;
+  NSDataWritingOptions mode = [input[@"exclusive"] boolValue] ? NSDataWritingWithoutOverwriting : NSDataWritingAtomic;
+  if (![bytes writeToFile:out options:mode error:error]) {
+    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
+    return nil;
+  }
+  return @{@"changed": @YES, @"path": out, @"out": out, @"format": format, @"w": @(w), @"h": @(h), @"bytes": @(bytes.length)};
 }
 
 static NSDictionary *Convert(NSDictionary *input, BOOL thumb, NSError **error) {
@@ -159,7 +164,11 @@ static NSDictionary *Convert(NSDictionary *input, BOOL thumb, NSError **error) {
 
 static NSPasteboard *Board(NSDictionary *input) {
   NSString *name = input[@"pasteboard"];
-  return name.length ? [NSPasteboard pasteboardWithName:name] : NSPasteboard.generalPasteboard;
+  if (name.length && ![name isEqual:NSPasteboardNameGeneral]) return [NSPasteboard pasteboardWithName:name];
+  if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"]) {
+    return [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"si.wlkr.shatter.dev.%d", getpid()]];
+  }
+  return NSPasteboard.generalPasteboard;
 }
 
 static NSDictionary *Copy(NSDictionary *input, NSError **error) {
@@ -203,7 +212,7 @@ static NSDictionary *Paste(NSDictionary *input, NSError **error) {
     return answer;
   }
   NSString *text = [board stringForType:NSPasteboardTypeString];
-  if (text && ![input[@"kind"] isEqual:@"image"]) return @{@"text": text, @"kind": @"text"};
+  if (text && !input[@"out"] && ![input[@"kind"] isEqual:@"image"]) return @{@"text": text, @"kind": @"text"};
   *error = ShatterRefusal(@"not-found", @"The clipboard has no matching picture or text.");
   return nil;
 }

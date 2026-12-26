@@ -12,6 +12,8 @@ pub fn answer(request: str) -> str needs { World } {
     let name = shatter.text(request, "ask")
     match name {
         "text.read" | "text.languages" => read_text(request),
+        "displays" | "windows" | "pointer" | "color" | "screen.permission" => screen_query(request),
+        "image.info" | "image.convert" | "image.thumb" | "clipboard.read" | "clipboard.write" => picture(request),
         "describe" => shatter.describe(),
         "import" => ingest(shatter.text(request, "path"), request),
         "history" | "history.list" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),

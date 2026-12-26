@@ -4,7 +4,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static BOOL Resident(void) {
-  return NSApp && [NSBundle.mainBundle.bundleIdentifier isEqual:@"si.wlkr.shatter"];
+  return NSApp && shatter_resident();
 }
 
 static BOOL Allowed(void) {
@@ -103,7 +103,7 @@ static NSDictionary *Displays(void) {
     CGDirectDisplayID display = number.unsignedIntValue;
     CGRect frame = CGDisplayBounds(display);
     CGFloat scale = screen.backingScaleFactor;
-    [displays addObject:@{@"id": number, @"main": @(display == CGMainDisplayID()), @"name": screen.localizedName,
+    [displays addObject:@{@"id": number, @"main": @((BOOL)(display == CGMainDisplayID())), @"name": screen.localizedName,
                           @"x": @(frame.origin.x), @"y": @(frame.origin.y), @"w": @(frame.size.width), @"h": @(frame.size.height),
                           @"scale": @(scale), @"pixel_w": @(lround(frame.size.width * scale)), @"pixel_h": @(lround(frame.size.height * scale))}];
   }

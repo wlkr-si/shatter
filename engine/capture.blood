@@ -1,0 +1,31 @@
+namespace shatter.engine
+
+pub fn picture(request: str) -> str needs { World } {
+    let op = shatter.text(request, "ask")
+    let out = shatter.text(request, "out")
+    let writes = op == "image.convert" || op == "image.thumb" || (op == "clipboard.read" && !out.is_empty())
+    if writes && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
+    if op.starts_with("image.") || (op == "clipboard.write" && !shatter.field(request, "text").is_str()) {
+        let path = shatter.text(request, "path")
+        if !path.starts_with("/") { return shatter.refuse("usage", "Give the absolute path of a picture.") }
+        if !(std.sys.Fs.exists(path) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
+    }
+    if writes && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
+    if shatter.flag(request, "dry") && (writes || op == "clipboard.write") {
+        return r#"{"changed":false,"dry":true}"#
+    }
+    shatter.native.call(op, shatter.put(request, "exclusive", "true"))
+}
+
+pub fn screen_query(request: str) -> str needs { World } {
+    let name = shatter.text(request, "ask")
+    if name == "color" {
+        let x = shatter.field(request, "x")
+        let y = shatter.field(request, "y")
+        if !(x.is_null() && y.is_null()) && !(x.is_number() && y.is_number()) {
+            return shatter.refuse("usage", "Give both x and y in global points, or neither to use the pointer.")
+        }
+    }
+    let op = if name == "screen.permission" { name.clone() } else { "screen.$name" }
+    shatter.native.call(op, request)
+}

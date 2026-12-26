@@ -16,3 +16,7 @@ Use `video sample --out /path/sample.mp4` for ten seconds of motion without scre
 Read a picture with `shatter text /absolute/path.png --json`. Each line and each of its words has text, confidence and x, y, w, h in pixels from the top left. Use `text languages` to choose a list for `--languages en-US,fr-FR`.
 
 Use `history list`, `history search QUERY` and `history show ID` to find a capture. `history tag ID TAG` accepts --remove. `history remove ID` moves the whole capture into `trash`. Use `restore ID` to bring it back. Use latest for the newest ID in either collection.
+
+Check `screen permission`, `displays`, `windows` and `pointer` before capture. `color [X Y]` samples sRGB at global points, defaulting to the pointer. Coordinates start at the top left of the main display and can be negative.
+
+Use `image info PATH`, `image convert PATH --out FILE` or `image thumb PATH --out FILE --max 320` with a fresh output path. Export formats are PNG, JPEG, HEIC, TIFF, GIF and WebP where supported. For a private round trip use `clipboard write PATH --pasteboard NAME` and `clipboard read --out FILE --pasteboard NAME`. Development builds use a private pasteboard by default.

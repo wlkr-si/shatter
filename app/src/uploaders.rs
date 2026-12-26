@@ -403,9 +403,12 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                             .help_when_truncated(library_text(&entry.host)),
                     ),
             );
+            if item["source_changed"] == true && item["deleted"] != true {
+                record = record.child(k.failure("Capture changed"));
+            }
             if item["deleted"] == true {
                 record = record.child(k.label("Deleted", k.soft, 13., 400.))
-            } else if item["unconfirmed"] == true {
+            } else if item["unconfirmed"] == true && item["source_changed"] != true {
                 record = record.child(k.failure("Unconfirmed"));
             } else if u.deleting.as_ref() == Some(&id) {
                 record = record.child(button(k, "cancel-delete", "Cancel", false, |s, _| s.uploaders.deleting = None)).child(button(

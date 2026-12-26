@@ -94,6 +94,7 @@ priv fn move_capture(folder: str, target: str, id: str, dry: bool) -> str needs 
     let meta = capture_record(folder, id)?
     if !shatter.text(meta, "error").is_empty() { return meta }
     if !dry {
+        std.sys.Fs.write_atomic("$folder/$id/move-revision", "${std.sys.Clock.now()}")?
         std.sys.Fs.rename("$folder/$id", "$target/$id")?
         size_change(["captures/$id", "trash/$id"])
         if target.ends_with("/captures") { Search.schedule(id) }

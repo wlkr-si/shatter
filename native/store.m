@@ -225,7 +225,7 @@ static NSDictionary *HTTPStore(NSDictionary *input, ShatterError error) {
   else if (values) [request setValue:values[@"Authorization"] forHTTPHeaderField:@"Authorization"];
   double seconds = [input[@"timeout"] doubleValue];
   if (!isfinite(seconds) || seconds <= 0 || seconds > 120) return ShatterFail(error, @"timeout", @"Storage request timed out.");
-  NSDictionary *reply = ShatterStorageHTTP(request, body, input[@"transfer"], seconds, error);
+  NSDictionary *reply = ShatterStorageHTTP(request, body, input[@"transfer"], seconds, input[@"upload_source"], error);
   if (!reply || ![method isEqual:@"PUT"]) return reply;
   NSMutableDictionary *result = [reply mutableCopy];
   if ([spec[@"Expires"] integerValue]) [result addEntriesFromDictionary:@{@"stamp":stamp, @"expires":spec[@"Expires"]}];
@@ -349,9 +349,15 @@ static NSDictionary *FTPCurl(NSDictionary *input, NSDictionary *values, NSArray 
   task.standardError = info;
   NSString *login = [NSString stringWithFormat:@"%@:%@", values[@"Username"], values[@"Password"]];
   NSData *data = Bytes([NSString stringWithFormat:@"user = \"%@\"\n", [login stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]);
-  if (![task launchAndReturnError:nil]) return ShatterFail(error, @"failed", @"Could not start system curl.");
+  int lock = -1;
+  if (!ShatterBeginUpload(input[@"upload_source"], &lock, error)) return nil;
+  if (![task launchAndReturnError:nil]) {
+    if (lock >= 0) close(lock);
+    return ShatterFail(error, @"failed", @"Could not start system curl.");
+  }
   BOOL wrote = [config.fileHandleForWriting writeData:data error:nil];
   [config.fileHandleForWriting closeFile];
+  if (lock >= 0) close(lock);
   __block NSData *reply = nil;
   dispatch_semaphore_t ended = dispatch_semaphore_create(0);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{

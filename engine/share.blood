@@ -468,7 +468,36 @@ priv fn without_answers(text: str, answers: Vec<str>) -> str {
     clean
 }
 
-priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, transfer: str, request: str, until: u64) -> str needs { World } fails { shatter.SxcuError } {
+priv fn upload_source(action: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    if shatter.flag(request, "dry") { return "{}" }
+    let id = if action == "share" { shatter.text(request, "id") } else {
+        let path = shatter.text(request, "path")
+        library_owner(std.sys.Fs.resolve(path) ?? path) ?? ""
+    }
+    if id.is_empty() && action != "share" { return "{}" }
+    let meta = capture(id)
+    if share_problem(meta) { return meta }
+    let key = shatter.text(meta, "id")
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    let current = capture(key)
+    if share_problem(current) { return current }
+    let root = home()
+    let args = shatter.put_text(shatter.put_text(shatter.put_text(shatter.put_text("{}", "id", key), "home", root), "dir", "$root/captures/$key"), "original", shatter.text(current, "original"))
+    shatter.native.call("net.upload-snapshot", args)
+}
+
+priv fn upload_check(source: str) -> str needs { shatter.native.Apple } {
+    if source == "{}" { "{}" } else { shatter.native.call("net.upload-current", source) }
+}
+
+priv fn upload_changed(receipt: str, source: str, can_delete: bool) -> str {
+    let id = shatter.text(source, "id")
+    let remedy = if can_delete { "Use share delete to remove that upload from the host." } else { "Check the upload on its host and remove it there." }
+    receipt_warning(shatter.put(shatter.without_fields(receipt, ["url", "thumbnail", "output"]), "source_changed", "true"), "Capture $id changed during the upload. The host may have the earlier picture. $remedy")
+}
+
+priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, transfer: str, request: str, until: u64, snapshot: str) -> str needs { World } fails { shatter.SxcuError } {
     let url = share_template(spec.request_url, spec, context)?
     let headers = request_fields(spec.headers, spec, context)?
     let parameters = request_fields(spec.parameters, spec, context)?
@@ -498,7 +527,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
     let now = std.sys.Clock.now()
     if now >= until { return shatter.refuse("timeout", "The upload reached its time limit.") }
     if until != std.u64.MAX { args = shatter.put(args, "wait_ns", "${until - now}") }
-    let result = shatter.native.call("net.send", args)
+    let result = shatter.native.call("net.send", shatter.put(args, "upload_source", snapshot))
     if share_problem(result) { return result }
     let status = shatter.field(result, "status").as_u64() ?? 0
     let warnings: Vec<str> = []
@@ -584,7 +613,7 @@ priv fn receipt_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
     }
 }
 
-priv fn share_run(id: str, request: str, stored: bool, until: u64 = std.u64.MAX) -> str needs { World } fails { std.sys.IoError } {
+priv fn share_run(id: str, request: str, stored: bool, until: u64 = std.u64.MAX, snapshot: str = "{}") -> str needs { World } fails { std.sys.IoError } {
     let destination = shatter.text(request, "to")
     let raw = if destination.is_empty() { read_json(profile(id))? } else {
         let spec = "{\"Storage\":\"folder\",\"Endpoint\":${shatter.quote(destination)},\"StoreID\":\"folder\"}"
@@ -685,6 +714,8 @@ priv fn share_run(id: str, request: str, stored: bool, until: u64 = std.u64.MAX)
         if destination.is_empty() { return preview }
         return shatter.put_text(preview, "to", store_base(raw))
     }
+    let before = upload_check(snapshot)
+    if share_problem(before) { return before }
     defer { if stored { std.sys.Fs.remove(out) ?? () } }
     let encoding = "{}"
     let revision = "null"
@@ -714,20 +745,32 @@ priv fn share_run(id: str, request: str, stored: bool, until: u64 = std.u64.MAX)
     defer { if !prediction.is_empty() { std.sys.Fs.remove(index) ?? () } }
     if !prediction.is_empty() {
         std.sys.Fs.write_atomic(index,"{}")?
-        let early = share_copy(request, prediction, shatter.text(ticket,"marker"))
+        let early = try {
+            let lock = state_lock()?
+            defer { std.sys.Fs.close(move lock) ?? () }
+            let issue = upload_check(snapshot)
+            if share_problem(issue) { issue } else { share_copy(request, prediction, shatter.text(ticket,"marker")) }
+        } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if share_problem(early) {
             std.sys.Fs.remove(receipt_path) ?? ()
             return early
         }
     }
     let reply = if storage {
-        store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put_text(request, "transfer", transfer)) catch {
+        store_upload(StoreJob { spec: raw.clone(), key, file: source, upload_source: snapshot.clone() }, shatter.put_text(request, "transfer", transfer)) catch {
             std.sys.IoError { kind, .. } => file_error(kind),
         }
-    } else { send_uploader(spec, context, source, transfer, request, until) catch {
+    } else { send_uploader(spec, context, source, transfer, request, until, snapshot) catch {
         shatter.SxcuError { field } => shatter.refuse("usage", "Check the $field."),
     } }
-    if !prediction.is_empty() && (share_problem(reply) || shatter.text(reply, "url") != prediction) {
+    let stale = if snapshot == "{}" { false } else {
+        try {
+            let lock = state_lock()?
+            defer { std.sys.Fs.close(move lock) ?? () }
+            share_problem(upload_check(snapshot))
+        } catch { std.sys.IoError { .. } => true }
+    }
+    if !prediction.is_empty() && (stale || share_problem(reply) || shatter.text(reply, "url") != prediction) {
         let cleared = shatter.native.call("clipboard.retract",ticket)
         reply = shatter.put(reply, "retracted", std.json.encode(shatter.flag(cleared, "changed")))
     }
@@ -740,16 +783,19 @@ priv fn share_run(id: str, request: str, stored: bool, until: u64 = std.u64.MAX)
         }
         let detail = shatter.field(reply, "receipt")
         let unsure = if detail.is_object() { detail.encode() } else { share_receipt(pending) }
-        let kept = keep_receipt(receipt_path, shatter.copy_fields(unsure, pending, receipt_keys))
+        let record = shatter.copy_fields(unsure, pending, receipt_keys)
+        let kept = keep_receipt(receipt_path, if stale { upload_changed(record, snapshot, storage) } else { record })
         let refusal = shatter.refuse(shatter.text(reply, "code"), "${shatter.text(reply, "error")} It may have finished. Check upload $generated in share history.")
         let result = shatter.put(shatter.put_text(refusal, "id", generated), "unconfirmed", "true")
         if !prediction.is_empty() { result = shatter.put(result, "retracted", shatter.field(reply,"retracted").encode()) }
+        if stale { result = shatter.put(result, "source_changed", "true") }
         return shatter.put_text(result, "warning", shatter.text(kept, "warning"))
     }
     let deletion = shatter.text(reply, "deletion")
     let receipt = shatter.put_text(reply, "deletion", "")
     if stored { receipt = shatter.put(shatter.put(receipt, "encoding", encoding), "revision", revision) }
     let receipt = shatter.put(shatter.copy_fields(receipt, pending, receipt_keys), "changed", "true")
+    if stale { receipt = upload_changed(receipt, snapshot, storage || !deletion.is_empty()) }
     if !destination.is_empty() {
         let local_receipt = shatter.put(receipt, "folder_store", raw)
         return share_receipt(keep_receipt(receipt_path, local_receipt))
@@ -846,7 +892,7 @@ priv fn share_delete(id: str, request: str) -> str needs { World } fails { std.s
     "{\"http\":$status,\"changed\":true}"
 }
 
-priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn share_answer(request: str, snapshot: str) -> str needs { World } fails { std.sys.IoError } {
     let action = shatter.text(request, "ask")
     if action == "uploader.format" {
         let source = shatter.text(request,"source").trim()
@@ -875,12 +921,15 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
         if action != "share" || !shatter.field(request, "uploader").is_null() || !shatter.text(request, "to").starts_with("/") {
             return shatter.refuse("usage", "Use share ID --to FOLDER or choose an uploader.")
         }
-        return share_run("folder", request, true)?
+        let key = shatter.text(snapshot, "id")
+        let input = if key.is_empty() { request.clone() } else { shatter.put_text(request, "id", key) }
+        return share_run("folder", input, true, std.u64.MAX, snapshot)?
     }
     let id = shatter.text(request, if action == "share" { "uploader" } else { "id" })
-    let selected = request.clone()
+    let key = shatter.text(snapshot, "id")
+    let selected = if action == "share" && !key.is_empty() { shatter.put_text(request, "id", key) } else { request.clone() }
     if action == "share" && id.is_empty() {
-        let meta = capture(shatter.text(request, "id"))
+        let meta = capture(shatter.text(selected, "id"))
         if share_problem(meta) { return meta }
         selected = shatter.put_text(request, "id", shatter.text(meta,"id"))
         let ext = picture_format(shatter.field(request, "format").as_str() ?? if shatter.text(meta, "kind") == "video" { "mp4" } else { "png" })
@@ -894,14 +943,20 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
         "uploader.export" | "uploader.inputs" => profile_output(id,request)?,
         "uploader.show" => read_json(profile(id))?,
         "uploader.set" | "uploader.remove" | "uploader.restore" => edit_uploader(action, id, shatter.flag(request, "dry"))?,
-        "uploader.test" | "share" => deliver(id, selected, action == "share", std.sys.Clock.now() + 115_000_000_000)?,
+        "uploader.test" | "share" => deliver(id, selected, action == "share", std.sys.Clock.now() + 115_000_000_000, snapshot)?,
         "share.delete" => share_delete(id, request)?,
         _ => shatter.refuse("usage", "Choose a share or uploader command from describe."),
     }
 }
 
-pub fn uploader_request(request: str) -> str needs { World } {
-    try { share_answer(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+pub fn uploader_request(request: str, snapshot: str = "") -> str needs { World } {
+    try {
+        let action = shatter.text(request, "ask")
+        let source = if snapshot.is_empty() && (action == "share" || action == "uploader.test") { upload_source(action, request)? }
+            else if snapshot.is_empty() { "{}" } else { snapshot.clone() }
+        if share_problem(source) { return source }
+        share_answer(request, source)?
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn upload_route(ext: str, fallback: str) -> str needs { World } {
@@ -909,7 +964,7 @@ priv fn upload_route(ext: str, fallback: str) -> str needs { World } {
     if target.is_empty() { fallback.clone() } else { target }
 }
 
-priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { World } fails { std.sys.IoError } {
+priv fn deliver(id: str, request: str, stored: bool, until: u64, snapshot: str = "{}") -> str needs { World } fails { std.sys.IoError } {
     let after = shatter.field(request, "after").as_str() ?? if stored { setting_value("after_upload").as_str() ?? "none" } else { "none" }
     let issue = after_issue(request,after)
     if !issue.is_empty() { return issue }
@@ -943,7 +998,7 @@ priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { 
         let seconds = std.num.min(timeout, (until - now) / 1_000_000_000)
         if attempts > 0 && ((target == id && read_json(profile(target))? != original) || (target != id && read_json(profile(target))? != secondary)) { return shatter.refuse("conflict","The uploader changed. Review it before sending again.") }
         let deadline = if shatter.field(request, "timeout").is_null() { std.u64.MAX } else { now + seconds * 1_000_000_000 }
-        result = share_run(target, shatter.put(input, "timeout", "$seconds"), stored, deadline)?
+        result = share_run(target, shatter.put(input, "timeout", "$seconds"), stored, deadline, snapshot)?
         if dry {
             if !fallback.is_empty() { result = shatter.put_text(result, "fallback", fallback) }
             return shatter.put_text(shatter.put(result, "retries", "$retries"), "after", after)
@@ -961,7 +1016,7 @@ priv fn deliver(id: str, request: str, stored: bool, until: u64) -> str needs { 
         } else { break }
     }
     if target != id { result = shatter.put_text(result, "fallback_from", id) }
-    if !share_problem(result) && after != "none" {
+    if !share_problem(result) && !shatter.flag(result, "source_changed") && after != "none" {
         let finish = shatter.put_text(shatter.put_text(input,"id",shatter.text(result,"id")),"after",after)
         let done = finish_share(finish) catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if share_problem(done) { result = receipt_warning(result, shatter.text(done, "error")) }
@@ -1112,6 +1167,7 @@ priv fn finish_share(request: str) -> str needs { World } fails { std.sys.IoErro
     if !shatter.text(receipt,"rename_target").is_empty() && !shatter.flag(request,"dry") {
         receipt = recheck_rename(id,std.sys.Clock.now()+5_000_000_000) ?? receipt.clone()
     }
+    if shatter.flag(receipt, "source_changed") { return shatter.refuse("conflict", shatter.text(receipt, "warning")) }
     if shatter.flag(receipt,"unconfirmed") || shatter.flag(receipt,"deleted") { return shatter.refuse("refused","Choose a confirmed upload.") }
     let link = receipt_action(shatter.put_text(request,"action","show"))?
     if share_problem(link) { return link }

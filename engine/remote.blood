@@ -20,7 +20,7 @@ priv fn ftp_request(job: StoreJob, action: str, target: str, seconds: u64, trans
     if dev() && shatter.text(spec,"Host") == "127.0.0.1" && (std.sys.Fs.exists(ca) ?? false) {
         args = shatter.put_text(args, "ca", ca)
     }
-    shatter.native.call("secret.store-ftp", args)
+    shatter.native.call("secret.store-ftp", if action == "put" { shatter.put(args, "upload_source", job.upload_source) } else { args })
 }
 
 priv fn remote_sftp(job: StoreJob, action: str, target: str, until: u64) -> str needs { World } fails { std.sys.IoError } {

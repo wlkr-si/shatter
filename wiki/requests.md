@@ -9,6 +9,8 @@
 - Socket backlog 64. One poller holds 64 incomplete lines and 32 MiB total, evicting the oldest at capacity. One JSON line per connection, 8 MiB including newline, 3 s per read or write. Two ready queues take eight each, then return `busy`. One worker serves `status` up to 4 KiB. Ten serve other requests. After eight active, only controls get through.
 - CLI reply limits exclude staging and publication. Default 60 s, status 3 s, wait its limit plus 1 s, sharing and uploaders 125 s, video 180 s, multi-file prepare 300 s, backup and folder import 30 min. [Rough](rough.md) and [bench](speed.md) have separate drivers.
 
+The final revision check decides a reply before it is sent, and a reply queued behind a slow reader checks again when it reaches the writer.
+
 ## What can wait for what
 
 Arrows show nesting. File locks release on close, including error returns. Limits below bound acquisition. Disk, Keychain, AppKit and GPU calls can take longer.

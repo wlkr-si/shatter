@@ -27,6 +27,12 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         return shatter.refuse("refused", "Scroll frames are private. Use scroll retry to save the joined picture.")
     }
     if shatter.text(input,"ask") == "video.gif" && edited_gif(input,client) is .Some(reply) { return reply }
+    let action = shatter.text(input, "ask")
+    let upload = if action == "share" || action == "uploader.test" {
+        let source = try { upload_source(action, input)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+        if share_problem(source) { return source }
+        source
+    } else { "{}" }
     let request = visible_request(input, client) catch { HeldBack { reply } => return reply }
     let name = shatter.text(request, "ask")
     if (name == "backup.restore" || name == "uploader.restore" || name == "restore" || name == "trash.empty" || name == "history.remove" || name == "keep.apply") && pending_restore() {
@@ -77,8 +83,8 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "backup.make" | "backup.check" => backup_request(request),
         "backup.restore" => desktop_filter(backup_request(request)),
         "system.open" | "system.link" | "system.share" => system_request(request),
-        "share" => cue_result(request, uploader_request(request)),
-        _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request),
+        "share" => cue_result(request, uploader_request(request, upload)),
+        _ if name.starts_with("uploader.") || name.starts_with("share.") => uploader_request(request, upload),
         "window.film" => window_film(request, client),
         _ if name == "shot" || name.starts_with("window.") => window_request(request),
         "connect.add" | "connect.remove" | "connect.status" => shatter.refuse("refused", "Use the Shatter command in a terminal to manage agent settings."),

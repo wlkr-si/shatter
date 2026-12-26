@@ -52,6 +52,7 @@ priv struct StoreJob {
     previous: str = ""
     client: i32 = -1
     limit: u64 = 0
+    upload_source: str = "{}"
 }
 
 priv fn local_store(job: StoreJob) -> str needs { World } fails { std.sys.IoError } {
@@ -71,7 +72,19 @@ priv fn local_store(job: StoreJob) -> str needs { World } fails { std.sys.IoErro
     }
     let path = "$root/$key"
     if previous.is_empty() {
-        publish_copy(file, path)?
+        if job.upload_source == "{}" { publish_copy(file, path)? }
+        else {
+            let stage = stage_folder(path)?
+            defer { std.sys.Fs.remove_tree(stage) ?? () }
+            let staged = "$stage/upload"
+            publish_copy(file, staged)?
+            let lock = state_lock()?
+            defer { std.sys.Fs.close(move lock) ?? () }
+            let issue = upload_check(job.upload_source)
+            if share_problem(issue) { return issue }
+            let published = move_copy(staged, path)
+            if share_problem(published) { return published }
+        }
     }
     let info = std.sys.Fs.lstat(path) catch {
         std.sys.IoError { kind, .. } => {
@@ -168,9 +181,9 @@ priv fn sftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
         return "{\"changed\":true}"
     }
     let partial = "$dir/.shatter-${share_id()}.part"
-    let reply = sftp_batch(job, "@put \"$file\" \"$partial\"\n@rename -l \"$partial\" \"$root/$key\"\n", tag, until)?
+    let reply = sftp_batch(job, "@put \"$file\" \"$partial\"\n@rename -l \"$partial\" \"$root/$key\"\n", tag, until, true)?
     if !share_problem(reply) { return "{\"changed\":true}" }
-    if !shatter.text(reply, "reason").is_empty() { return reply }
+    if !shatter.text(reply, "reason").is_empty() || shatter.text(reply, "code") == "conflict" || shatter.text(reply, "code") == "busy" { return reply }
     let cleanup = sftp_batch(job, "@rm \"$partial\"\n", "", std.sys.Clock.now() + 10_000_000_000) ?? ""
     if shatter.flag(cleanup, "done") { return reply }
     let landed = sftp_batch(job, "@ls -1 \"$root/$key\"\n", "", std.sys.Clock.now() + 10_000_000_000) ?? ""
@@ -195,19 +208,33 @@ priv fn ftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { Worl
     ftp_request(job, if job.file.is_empty() { "delete" } else { "put" }, "", seconds, transfer)
 }
 
-priv fn sftp_batch(job: StoreJob, commands: str, tag: str, until: u64) -> str needs { World } fails { std.sys.IoError } {
+priv fn sftp_batch(job: StoreJob, commands: str, tag: str, until: u64, upload: bool = false) -> str needs { World } fails { std.sys.IoError } {
     let spec = job.spec
     let started = std.sys.Clock.now()
     if started >= until { return shatter.refuse("timeout", "The SFTP transfer timed out.") }
     let command = std.sys.Command { program: "/usr/bin/env", args: sftp_args(spec, "-"), cwd: "/", stdout: .Capture, stderr: .Capture, timeout_ns: until - started }
     let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
-    child.write_all(std.bytes.of_str(commands)) catch {
-        std.sys.IoError { .. } => {
-            std.sys.IoChild.abort(move child)
-            return shatter.refuse("failed", "Could not send the batch to SFTP.")
-        },
+    let submitted = try {
+        if upload && job.upload_source != "{}" {
+            let lock = state_lock()?
+            defer { std.sys.Fs.close(move lock) ?? () }
+            let issue = upload_check(job.upload_source)
+            if share_problem(issue) {
+                std.sys.IoChild.abort(move child)
+                return issue
+            }
+            child.write_all(std.bytes.of_str(commands))?
+            child.close_stdin()
+        } else {
+            child.write_all(std.bytes.of_str(commands))?
+            child.close_stdin()
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !submitted {
+        std.sys.IoChild.abort(move child)
+        return shatter.refuse("failed", "Could not send the batch to SFTP.")
     }
-    child.close_stdin()
     loop {
         let exit = child.wait_within(50_000_000) catch {
             std.sys.IoError { kind, .. } => {
@@ -320,7 +347,7 @@ priv fn http_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
         if now >= until { return shatter.refuse("timeout", "The storage transfer timed out.") }
         let remaining = std.json.encode((until-now).to_f64() / 1_000_000_000.0)
         let args = shatter.put(shatter.put_text(shatter.put_text(base, "key", key), "method", method), "timeout", remaining)
-        let reply = shatter.native.call("secret.store-http", args)
+        let reply = shatter.native.call("secret.store-http", if method == "PUT" { shatter.put(args, "upload_source", job.upload_source) } else { args })
         if share_problem(reply) { return reply }
         let status = shatter.field(reply, "status").as_u64() ?? 0
         if !final && status == 405 { continue }
@@ -342,6 +369,7 @@ priv fn http_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
 
 priv fn store_link(receipt: str, until: u64 = 0) -> str needs { World } {
     let item = receipt.clone()
+    if shatter.flag(item, "source_changed") { return shatter.without_fields(item, ["url", "thumbnail", "output"]) }
     if !shatter.text(item,"rename_target").is_empty() {
         let deadline = if until == 0 { std.sys.Clock.now()+5_000_000_000 } else { until }
         item = recheck_rename(shatter.text(item,"id"),deadline) ?? item.clone()

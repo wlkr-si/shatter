@@ -28,6 +28,7 @@ struct Window {
     error: bool,
     library: library::Library,
     editor: editor::Editor,
+    editor_generation: u64,
     movie: Option<video::Movie>,
     waker: Option<rune::Waker>,
     settings: settings::Settings,
@@ -35,7 +36,7 @@ struct Window {
     workflows: workflows::Workflows,
     cache: Option<ImageCache>,
     worker: Option<(AppHandle<Window>, mpsc::Sender<Job>)>,
-    editor_watch: Option<mpsc::Sender<Option<(String, u64)>>>,
+    editor_watch: Option<mpsc::Sender<Option<editor::Watch>>>,
     pending: usize,
     capture_menu: bool,
     capture_keys: BTreeMap<String, String>,
@@ -61,6 +62,7 @@ impl Window {
         };
         Self {
             editor: editor::Editor::default(),
+            editor_generation: 0,
             movie: None,
             waker: None,
             page: "Library",
@@ -108,11 +110,20 @@ impl Window {
     }
 
     fn go(&mut self, page: &'static str) {
+        if self.flush_editor(move |s| s.show_page(page)) {
+            return;
+        }
+        self.show_page(page)
+    }
+
+    fn show_page(&mut self, page: &'static str) {
         if let Some(watch) = &self.editor_watch {
             let _ = watch.send(None);
         }
         self.capture_menu = false;
         self.movie = None;
+        self.editor = editor::Editor::default();
+        self.editor_generation += 1;
         self.page = page;
         self.notice.clear();
         self.error = false;
@@ -136,7 +147,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match e.key {
         Key::Command(n @ '1'..='5') => s.go(PAGES[n as usize - '1' as usize]),
-        Key::Command('w') => tx.close_window(),
+        Key::Command('w') => tx.request_user_close(),
         Key::Command('f') if s.page == "Library" => tx.focus("search", true),
         Key::Command('r') => s.go(s.page),
         Key::Escape if s.capture_menu => {
@@ -144,6 +155,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus("capture", true);
         }
         Key::Escape if !s.notice.is_empty() => s.notice.clear(),
+        _ if tx.text_focused() && e.key != Key::Escape => return false,
         _ if s.page == "Library" => return library::key(s, e, tx),
         _ if s.movie.is_some() => return video::key(s, e, tx),
         _ if s.page == "Editor" => return editor::key(s, e, tx),
@@ -165,6 +177,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .role("tab")
                 .a11y_selected(on)
                 .focusable(true)
+                .press_on_return()
                 .h(30.)
                 .center()
                 .radius(4.)
@@ -188,6 +201,10 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .child(capture::button_bar(s, k));
     let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(bar).on_window_focus(|s: &mut Window, on, _| {
         s.focused = on;
+        if !on {
+            s.capture_menu = false;
+            s.editor.cancel_drag();
+        }
         if on && s.page == "Library" {
             s.library()
         }
@@ -255,7 +272,16 @@ fn main() {
     })
     .args(args)
     .titlebar(Titlebar::new(52.))
-    .open_inactive();
+    .open_inactive()
+    .on_close_request(|s, _| {
+        if let Some((handle, _)) = &s.worker {
+            let handle = handle.clone();
+            if s.flush_editor(move |_| handle.close()) {
+                return rune::CloseResponse::Defer;
+            }
+        }
+        rune::CloseResponse::Close
+    });
     let handle = app.handle();
     app.init(move || Window::new(handle)).run();
 }

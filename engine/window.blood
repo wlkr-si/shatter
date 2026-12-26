@@ -395,6 +395,23 @@ priv fn gone_from(door: str) needs { World } {
     std.time.sleep(std.time.millis(200))
 }
 
+priv fn window_lock() -> std.os.Fd needs { World } fails { std.sys.IoError, WindowError } {
+    let lock = std.sys.Fs.open("${home()}/run/window.lock", .ReadWriteCreateNoFollow)?
+    errdefer { std.sys.Fs.close(move lock) ?? () }
+    let until = std.sys.Clock.now() + 12_000_000_000
+    loop {
+        try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) { fail std.sys.IoError { kind, path } }
+                if std.sys.Clock.now() >= until { fail WindowError { code: "timeout", why: "Shatter is still opening or closing its window." } }
+                std.time.sleep(std.time.millis(25))
+                continue
+            }
+        }
+        return lock
+    }
+}
+
 priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World } fails { WindowError, std.sys.IoError } {
     let wanted = if page.is_empty() { "" } else { page_named(page)? }
     let app = window_bundle()?
@@ -425,6 +442,8 @@ pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
     if !shatter.text(item, "error").is_empty() { return item }
     let key = shatter.text(item, "id")
     try {
+        let lock = window_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
         let now = open_window("library", false, look_at_window())?
         let tile = "capture-$key"
         if (try screen(now.door)?.seek(tile)).is_err() {
@@ -530,6 +549,8 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
         "window.show" => {
             if !page.is_empty() { let _ = page_named(page)? }
             if dry { return unchanged }
+            let lock = window_lock()?
+            defer { std.sys.Fs.close(move lock) ?? () }
             let old = look_at_window()
             let now = open_window(page, front, old)?
             now.changed = !old.open || old.page != now.page || front
@@ -537,6 +558,8 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
         }
         "window.hide" | "window.close" => {
             if dry { return unchanged }
+            let lock = window_lock()?
+            defer { std.sys.Fs.close(move lock) ?? () }
             finish_copies()
             let before = look_at_window()
             if before.running {

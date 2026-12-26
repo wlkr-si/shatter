@@ -6,8 +6,13 @@ use rune::{DragItem, Image, Mods, SurfaceFit, TextStyle, Transition, el, icon, t
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, VecDeque},
-    path::PathBuf,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use ui::{glyph, scroll};
@@ -73,7 +78,7 @@ pub struct Library {
     layout_version: u64,
     images: RefCell<VecDeque<(PathBuf, Image)>>,
     latest: String,
-    generation: u64,
+    generation: Arc<AtomicU64>,
 }
 impl Library {
     pub fn picture(&self) -> Option<&Value> {
@@ -102,7 +107,7 @@ impl Library {
             layout_version: 0,
             images: RefCell::default(),
             latest: String::new(),
-            generation: 0,
+            generation: Arc::default(),
         }
     }
     fn layout(&self, cols: usize) -> Grid {
@@ -200,33 +205,74 @@ impl Library {
     }
 }
 
+pub fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = path.metadata().ok()?;
+    Some((meta.ino(), meta.modified().ok()?))
+}
+
 pub fn watch(handle: AppHandle<Window>) {
+    use notify::{Event, RecursiveMode, Watcher};
     std::thread::spawn(move || {
-        let dir = line::home().join("captures");
-        let edits = line::home().join("run/library-edits");
-        let uploads = line::home().join("uploaders");
-        let modified = || [&dir, &edits, &uploads].map(|path| path.metadata().and_then(|m| m.modified()).ok());
+        let root = line::home();
+        let dir = root.join("captures");
+        let edits = root.join("run/library-edits");
+        let uploads = root.join("uploaders");
+        let socket = root.join("run/shatter.sock");
+        let (send, events) = mpsc::channel::<()>();
+        let captures = dir.clone();
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+            let relevant = event.map_or(true, |event| {
+                !event.kind.is_access()
+                    && (event.need_rescan()
+                        || event.paths.iter().any(|path| {
+                            let Ok(path) = path.strip_prefix(&captures) else { return false };
+                            path.components().count() <= 1
+                                || path
+                                    .file_name()
+                                    .is_some_and(|name| matches!(name.to_str(), Some("meta.json" | "original.mp4" | "original.png" | "text.json")))
+                        }))
+            });
+            if relevant {
+                let _ = send.send(());
+            }
+        })
+        .ok();
+        if let Some(watcher) = &mut watcher {
+            let _ = watcher.watch(&dir, RecursiveMode::Recursive);
+        }
+        let modified = || [&dir, &edits, &uploads].map(|path| stamp(path));
         let mut last = modified();
+        let mut resident = stamp(&socket);
         let mut minute = Local::now().timestamp() / 60;
         loop {
             std::thread::sleep(Duration::from_millis(550));
+            let rescanned = events.try_iter().count() != 0;
             let next = modified();
+            let next_resident = stamp(&socket);
+            let restarted = next_resident.is_some() && resident != next_resident;
+            resident = next_resident;
             let now = Local::now().timestamp() / 60;
-            if next != last || minute != now {
-                let changed = next[..2] != last[..2];
+            if rescanned || restarted || next != last || minute != now {
+                let changed = rescanned || next[..2] != last[..2];
                 let shared = next[2] != last[2];
                 last = next;
                 minute = now;
                 handle.update(move |s, _| {
                     if s.page == "Library" {
+                        if restarted {
+                            s.library();
+                            return;
+                        }
                         if changed {
-                            s.search()
+                            s.search();
                         } else {
-                            s.library.dates()
+                            s.library.dates();
                         }
                         if shared {
                             s.shared()
                         }
+                    } else if s.page == "Uploaders" && shared {
+                        s.uploaders();
                     }
                 });
             }
@@ -258,11 +304,14 @@ impl Window {
     }
     pub fn search(&mut self) {
         let query = self.library.query.text.clone();
-        self.library.generation += 1;
-        let generation = self.library.generation;
+        let current = self.library.generation.clone();
+        let generation = current.fetch_add(1, Ordering::Relaxed) + 1;
         let request = json!({"ask":if query.trim().is_empty(){"history.list"}else{"history.search"},"query":query.trim(),"limit":1000});
         self.run(
             move || {
+                if generation != current.load(Ordering::Relaxed) {
+                    return Ok(Vec::new());
+                }
                 let mut answer = ask(request)?;
                 let Value::Array(entries) = answer["captures"].take() else { return Err("Cannot read the capture list.".into()) };
                 let root = line::home().join("captures");
@@ -277,12 +326,15 @@ impl Window {
                         }
                         let path = if edited { render } else { dir.join("thumb.jpg") };
                         let duration = if meta["kind"] == "video" {
-                            let seconds = ask(json!({"ask":"video.info","path":meta["original"]}))
-                                .ok()
-                                .and_then(|v| v["duration"].as_f64())
-                                .unwrap_or_default()
-                                .round() as u64;
-                            format!("▶ {}:{:02}", seconds / 60, seconds % 60)
+                            let path = field(&meta, "original");
+                            if !Path::new(path).is_file() {
+                                "Missing video".into()
+                            } else if let Some(seconds) = ask(json!({"ask":"video.info","path":path})).ok().and_then(|v| v["duration"].as_f64()) {
+                                let seconds = seconds.round() as u64;
+                                format!("▶ {}:{:02}", seconds / 60, seconds % 60)
+                            } else {
+                                "Video".into()
+                            }
                         } else {
                             String::new()
                         };
@@ -291,7 +343,7 @@ impl Window {
                     .collect())
             },
             move |s, items| {
-                if generation == s.library.generation {
+                if generation == s.library.generation.load(Ordering::Relaxed) && s.page == "Library" {
                     s.library.update(items)
                 }
             },
@@ -400,12 +452,22 @@ fn tile(s: &Window, k: Look, i: usize, w: f32) -> El {
         .role("button")
         .a11y_selected(selected)
         .focusable(true)
+        .press_on_return()
         .w(w)
         .padding(3.)
         .radius(7.)
         .border(2., if selected { k.focus } else { rune::Color::TRANSPARENT })
         .hover(k.ink.alpha(0.055))
         .on_press(move |s: &mut Window| s.open_capture(i))
+        .on_key(move |s: &mut Window, event, tx| {
+            if matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down) {
+                if s.library.selected.as_ref().is_none_or(|meta| meta["id"] != s.library.items[i].meta["id"]) {
+                    s.library.pick(i, false, false);
+                }
+                return actions::key(s, event, tx);
+            }
+            false
+        })
         .on_press_with(Mods::CMD, move |s: &mut Window| s.library.pick(i, false, true))
         .on_press_with(Mods::SHIFT, move |s: &mut Window| s.library.pick(i, true, false))
         .on_secondary_press(move |s: &mut Window, p, tx| actions::menu(s, i, p, tx))
@@ -554,6 +616,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .key("search")
         .label("Search captures")
         .single_line()
+        .min_h(24.)
+        .center_y()
         .min_w(0.)
         .grow(1.)
         .color(k.ink)

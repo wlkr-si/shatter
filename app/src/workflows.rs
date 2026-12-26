@@ -309,6 +309,7 @@ fn input(edit: &TextEdit, k: Look, key: &str, title: &str) -> El {
         .key(key.to_owned())
         .label(title.to_owned())
         .single_line()
+        .min_h(24.)
         .w_full()
         .color(k.ink)
         .placeholder(title.to_owned(), k.soft)

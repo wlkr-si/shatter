@@ -47,8 +47,8 @@ pub struct Editor {
     name: String,
     doc: Value,
     revision: Option<u64>,
-    image: Option<Pixels>,
-    before_effects: Option<Pixels>,
+    image: Option<Picture>,
+    before_effects: Option<Picture>,
     editing: bool,
     selected: String,
     tool: &'static str,
@@ -65,6 +65,7 @@ pub struct Editor {
     finish: finish::Finish,
     undo: bool,
     redo: bool,
+    earlier_copy: String,
 }
 impl Default for Editor {
     fn default() -> Self {
@@ -91,6 +92,7 @@ impl Default for Editor {
             finish: Default::default(),
             undo: false,
             redo: false,
+            earlier_copy: String::new(),
         }
     }
 }
@@ -98,12 +100,14 @@ impl Editor {
     fn editing_marks(&self) -> bool {
         self.before_effects.is_some() && (self.editing || self.current().is_some() || !matches!(self.tool, "select" | "hand" | "words"))
     }
-    fn displayed(&self) -> Option<&Pixels> {
+    fn displayed(&self) -> Option<&Picture> {
         if self.editing_marks() { self.before_effects.as_ref() } else { self.image.as_ref() }
     }
     fn size(&self) -> Point {
-        let (w, h) = self.displayed().map(Pixels::size).unwrap_or((1, 1));
-        [w as f32, h as f32]
+        self.displayed().map_or([1., 1.], |picture| picture.size)
+    }
+    pub fn cancel_drag(&mut self) {
+        self.drag = None;
     }
     fn marks(&self) -> &[Value] {
         self.doc["marks"].as_array().map_or(&[], Vec::as_slice)
@@ -112,6 +116,7 @@ impl Editor {
         self.marks().iter().find(|v| field(v, "id") == self.selected)
     }
     fn select(&mut self, id: &str) {
+        self.cancel_drag();
         self.tool = "select";
         self.input = None;
         self.selected = id.into();
@@ -119,10 +124,10 @@ impl Editor {
     }
     fn edit_field(&mut self, key: &'static str, draft: Option<Value>, text: &str, tx: &mut Tx) {
         self.input = Some(Field { key, draft, edit: TextEdit::new(text.to_owned()) });
-        tx.focus_when_shown(format!("edit-{key}"), false)
+        tx.focus_when_shown(format!("edit-{key}"), true)
     }
     fn zoom(&mut self, factor: f32) {
-        self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.25, 8.) };
+        self.zoom = if factor == 0. { 1. } else { (self.zoom * factor).clamp(0.25, (self.size()[1] / 350.).max(8.)) };
         if self.zoom <= 1. {
             self.pan = [0., 0.]
         }
@@ -132,7 +137,36 @@ impl Editor {
     }
 }
 
-fn edit_picture(reply: &Value) -> Reply<(Pixels, Option<Pixels>)> {
+struct Picture {
+    size: Point,
+    tiles: Vec<(Point, Pixels)>,
+}
+impl Picture {
+    fn new(w: u32, h: u32, rgba: Vec<u8>) -> Self {
+        const TILE: usize = 2048;
+        let size = [w as f32, h as f32];
+        if w <= TILE as u32 && h <= TILE as u32 {
+            return Self { size, tiles: vec![([0., 0.], Pixels::from_rgba(w, h, rgba))] };
+        }
+        let (w, h) = (w as usize, h as usize);
+        let mut tiles = Vec::new();
+        for y in (0..h).step_by(TILE) {
+            for x in (0..w).step_by(TILE) {
+                let tw = (w - x).min(TILE);
+                let th = (h - y).min(TILE);
+                let mut bytes = Vec::with_capacity(tw * th * 4);
+                for row in y..y + th {
+                    let start = (row * w + x) * 4;
+                    bytes.extend_from_slice(&rgba[start..start + tw * 4]);
+                }
+                tiles.push(([x as f32, y as f32], Pixels::from_rgba(tw as u32, th as u32, bytes)));
+            }
+        }
+        Self { size, tiles }
+    }
+}
+
+fn edit_picture(reply: &Value) -> Reply<(Picture, Option<Picture>)> {
     let finished = read_picture(reply)?;
     let mut doc = reply["edit"].clone();
     let cuts = rows(&doc, "marks").iter().any(|m| kind(m) == "cut" && m["hidden"] != true);
@@ -172,7 +206,7 @@ fn edit_picture(reply: &Value) -> Reply<(Pixels, Option<Pixels>)> {
     let _ = std::fs::remove_file(path);
     Ok((finished, Some(rendered?)))
 }
-fn read_picture(reply: &Value) -> Reply<Pixels> {
+fn read_picture(reply: &Value) -> Reply<Picture> {
     let shown = field(reply, "path");
     let path = if shown.ends_with(".png") && std::path::Path::new(shown).is_file() {
         shown.to_owned()
@@ -181,13 +215,21 @@ fn read_picture(reply: &Value) -> Reply<Pixels> {
     };
     let bytes = std::fs::read(path).map_err(|_| "Could not open the render.")?;
     let (w, h, pixels) = rune::image::png_rgba_bytes_srgb(&bytes).ok_or("Could not decode the render.")?;
-    Ok(Pixels::from_rgba(w, h, pixels))
+    Ok(Picture::new(w, h, pixels))
 }
 
-pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<(String, u64)>> {
-    let (send, receive) = mpsc::channel::<Option<(String, u64)>>();
+#[derive(Clone)]
+pub struct Watch {
+    id: String,
+    revision: Option<u64>,
+    source: Option<String>,
+}
+pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
+    let (send, receive) = mpsc::channel::<Option<Watch>>();
     std::thread::spawn(move || {
         let mut active = None;
+        let mut checked = None;
+        let folder = line::home().join("captures");
         loop {
             let update = if active.is_some() {
                 receive.recv_timeout(Duration::from_millis(850))
@@ -195,12 +237,39 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<(String, u
                 receive.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
             };
             match update {
-                Ok(next) => active = next,
+                Ok(next) => {
+                    active = next;
+                    checked = None;
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let Some((id, revision)) = active.clone() else { continue };
+                    let Some(Watch { id, revision, source }) = active.clone() else { continue };
+                    let entry = folder.join(&id);
+                    let missing = !entry.is_dir() || source.as_ref().is_some_and(|path| !std::path::Path::new(path).is_file());
+                    if missing {
+                        handle.update(move |s, _| {
+                            if s.page == "Editor" && s.editor.id == id {
+                                s.check_open_capture(source.as_deref());
+                            }
+                        });
+                        continue;
+                    }
+                    let Some(revision) = revision else { continue };
+                    let stamp = ["edit-history.json", "meta.json"].map(|name| library::stamp(&entry.join(name)));
+                    if checked == Some(stamp) {
+                        continue;
+                    }
                     let Ok(reply) = ask(json!({"ask":"edit.show","id":id,"if_revision":revision})) else { continue };
                     if reply["unchanged"] == true {
+                        if reply["saved_pending"] != true {
+                            checked = Some(stamp);
+                        }
+                        let warning = field(&reply, "earlier_copy").to_owned();
+                        handle.update(move |s, _| {
+                            if s.page == "Editor" && s.editor.id == id && s.editor.revision == Some(revision) {
+                                s.editor.earlier_copy = warning;
+                            }
+                        });
                         continue;
                     }
                     let Ok(picture) = edit_picture(&reply) else { continue };
@@ -229,13 +298,14 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<(String, u
 }
 
 impl Editor {
-    fn load(&mut self, reply: &Value, (picture, plain): (Pixels, Option<Pixels>)) {
+    fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>)) {
         self.doc = reply["edit"].clone();
         self.revision = reply["revision"].as_u64();
         self.before_effects = plain;
         self.image = Some(picture);
         self.undo = n(reply, "undo") > 0.;
         self.redo = n(reply, "redo") > 0.;
+        self.earlier_copy = field(reply, "earlier_copy").into();
         self.words.clear();
         self.picked.clear();
         self.input = None;
@@ -243,30 +313,42 @@ impl Editor {
 }
 
 impl Window {
-    fn watch_editor(&self) {
-        if let (Some(watch), Some(revision)) = (&self.editor_watch, self.editor.revision) {
-            let _ = watch.send(Some((self.editor.id.clone(), revision)));
+    pub(crate) fn watch_editor(&self) {
+        if let Some(watch) = &self.editor_watch {
+            let _ = watch.send(Some(Watch {
+                id: self.editor.id.clone(),
+                revision: self.editor.revision,
+                source: self.movie.as_ref().map(|movie| movie.path().to_owned()),
+            }));
+        }
+    }
+
+    fn check_open_capture(&mut self, source: Option<&str>) {
+        let removed = !line::home().join("captures").join(&self.editor.id).is_dir();
+        if removed || source.is_some_and(|path| !std::path::Path::new(path).is_file()) {
+            self.show_page("Library");
+            self.fail(if removed { "This capture was removed." } else { "The video file is missing." }.into());
         }
     }
 
     pub fn open_editor(&mut self) {
+        let generation = self.editor_generation;
         let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
-        self.editor = Editor::default();
         self.run(
             move || {
                 Ok((ask(json!({"ask":"history.show","id":id}))?, ask(json!({"ask":"effects.list"}))?, ask(json!({"ask":"effects.preset.list"}))?))
             },
-            |s, (meta, catalog, presets)| {
-                if s.page != "Editor" {
+            move |s, (meta, catalog, presets)| {
+                if s.page != "Editor" || s.editor_generation != generation {
                     return;
                 }
+                s.editor.id = field(&meta, "id").into();
                 if meta["kind"] == "video" {
                     return s.load_movie(meta);
                 }
                 s.editor.finish.catalog = rows(&catalog, "items");
                 s.editor.finish.presets = rows(&presets, "items");
                 s.editor.name = library::name(&meta).into();
-                s.editor.id = field(&meta, "id").into();
                 s.editor.width = (n(&meta, "w").min(n(&meta, "h")) / 200.).round().max(2.);
                 s.library.selected = Some(meta);
                 s.edit(json!({"ask":"edit.show"}))
@@ -279,6 +361,7 @@ impl Window {
             return;
         }
         let id = self.editor.id.clone();
+        let generation = self.editor_generation;
         action["id"] = json!(id);
         if action["ask"] != "edit.show" {
             action["if_revision"] = json!(self.editor.revision);
@@ -306,12 +389,14 @@ impl Window {
                 if current["unchanged"] != true {
                     reply = current;
                     picture = edit_picture(&reply)?;
+                } else {
+                    reply["earlier_copy"] = current["earlier_copy"].clone();
                 }
                 Ok((reply, picture))
             },
             move |s, (reply, picture)| {
                 let e = &mut s.editor;
-                if s.page != "Editor" || e.id != id {
+                if s.page != "Editor" || s.editor_generation != generation || e.id != id {
                     return;
                 }
                 e.load(&reply, picture);
@@ -327,6 +412,44 @@ impl Window {
                 s.watch_editor();
             },
         )
+    }
+
+    pub(crate) fn flush_editor(&mut self, then: impl FnOnce(&mut Window) + Send + 'static) -> bool {
+        if self.page != "Editor" || self.editor.revision.is_none() {
+            return false;
+        }
+        let id = self.editor.id.clone();
+        let generation = self.editor_generation;
+        self.run(
+            move || Ok(ask(json!({"ask":"edit.flush","id":id}))),
+            move |s, reply| {
+                if s.page == "Editor" && s.editor_generation == generation {
+                    match reply {
+                        Ok(reply) => {
+                            s.editor.earlier_copy = field(&reply, "earlier_copy").into();
+                            then(s)
+                        }
+                        Err(why) => s.fail(why),
+                    }
+                }
+            },
+        );
+        true
+    }
+
+    fn reveal_earlier_copy(&mut self) {
+        if !self.focused {
+            self.fail("Bring Shatter forward to reveal the saved copy.".into());
+            return;
+        }
+        let path = std::path::PathBuf::from(&self.editor.earlier_copy);
+        self.run(
+            move || {
+                let target = if path.is_file() { &path } else { path.parent().ok_or("The saved folder is missing.")? };
+                ask(json!({"ask":"reveal","path":target,"front":true}))
+            },
+            |_, _| {},
+        );
     }
 
     fn patch_mark(&mut self, changes: Value) {
@@ -403,9 +526,6 @@ impl Window {
 }
 
 pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if matches!(tx.focused(), Some("effect-search" | "effect-value" | "effect-path" | "backdrop-path" | "preset-name")) && event.key != Key::Escape {
-        return false;
-    }
     match &event.key {
         Key::Escape => {
             tx.blur();
@@ -465,7 +585,8 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
     }
     let pane = if width >= 950. { 222. } else { 194. };
     let w = width - 82. - pane;
-    let h = (height - 52. - 46. - 16. - if s.notice.is_empty() { 0. } else { 30. }).max(160.);
+    let warning_height = if e.earlier_copy.is_empty() { 0. } else { 36. };
+    let h = (height - 52. - 46. - 16. - warning_height - if s.notice.is_empty() { 0. } else { 30. }).max(160.);
     let mut actions = row()
         .center_y()
         .gap(4.)
@@ -501,9 +622,20 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
         )
         .child(label(&format!("{} × {}", e.size()[0], e.size()[1]), k.soft, 12., 400.));
     let toolbar = row().px(20.).center_y().justify_between().w_full().h(46.).child(title).child(actions);
-    col()
-        .w_full()
-        .grow(1.)
-        .child(toolbar)
-        .child(row().w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, k, pane)))
+    let mut page = col().w_full().grow(1.).child(toolbar);
+    if !e.earlier_copy.is_empty() {
+        page = page.child(
+            row()
+                .key("saved-copy-warning")
+                .w_full()
+                .h(warning_height)
+                .px(20.)
+                .gap(8.)
+                .center_y()
+                .justify_between()
+                .child(label("The saved copy may still show what you covered.", k.ink, 13., 500.).min_w(0.).wrap().role("status"))
+                .child(button(k, "reveal-saved-copy", "Reveal", false, |s, _| s.reveal_earlier_copy())),
+        );
+    }
+    page.child(row().w_full().h(h).child(palette(e, k)).child(canvas::view(e, k, w, h)).child(inspector::view(e, k, pane)))
 }

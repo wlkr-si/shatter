@@ -34,6 +34,7 @@ pub fn control(k: Look, key: &str, name: &str, act: impl Fn(&mut Window, &mut Tx
         .label(name.to_owned())
         .role("button")
         .focusable(true)
+        .press_on_return()
         .h(30.)
         .center()
         .radius(6.)

@@ -95,7 +95,7 @@ fn backdrop(e: &Editor, k: Look) -> El {
                 }
                 set_background(s, v)
             })
-            .size(23., 23.)
+            .size(24., 24.)
             .radius(6.)
             .a11y_selected(active)
             .help(title)
@@ -130,6 +130,7 @@ fn backdrop(e: &Editor, k: Look) -> El {
     if let Some(path) = &e.finish.picture {
         let input = text_input(path, TextStyle::new(13., 400.))
             .single_line()
+            .min_h(24.)
             .w_full()
             .key("backdrop-path")
             .label("Picture path")
@@ -200,6 +201,7 @@ fn properties(e: &Editor, k: Look, i: usize, effect: &Value) -> El {
                     .w_full()
                     .color(k.ink)
                     .single_line()
+                    .min_h(24.)
                     .on_edit_opt(|s: &mut Window| s.editor.finish.field.as_mut().map(|(_, f)| f))
                     .on_submit(move |s: &mut Window, tx| save_field(s, i, &kind, tx)),
             ));
@@ -276,6 +278,7 @@ fn effects(e: &Editor, k: Look) -> El {
         .label("Search effects")
         .placeholder("Find an effect", k.soft)
         .single_line()
+        .min_h(24.)
         .w_full()
         .color(k.ink)
         .on_edit(|s: &mut Window| &mut s.editor.finish.query);
@@ -338,6 +341,7 @@ fn effects(e: &Editor, k: Look) -> El {
             k,
             text_input(path, TextStyle::new(13., 400.))
                 .single_line()
+                .min_h(24.)
                 .w_full()
                 .key("effect-path")
                 .label("Picture path")
@@ -397,6 +401,7 @@ fn presets(e: &Editor, k: Look) -> El {
         .key("preset-name")
         .label("Preset name")
         .single_line()
+        .min_h(24.)
         .w_full()
         .color(k.ink)
         .placeholder("Preset name", k.soft)

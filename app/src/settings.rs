@@ -38,6 +38,8 @@ fn title(key: &str) -> String {
         "keep_bytes" => return "Keep up to".into(),
         "toast" => return "Preview after capture".into(),
         "sound" => return "Shutter sound".into(),
+        "sound_volume" => return "Shutter volume (%)".into(),
+        "update_saved_copy" => return "Update saved copies after editing".into(),
         _ => {}
     }
     let mut name = key.replace('_', " ");
@@ -205,7 +207,13 @@ fn group(key: &str) -> &'static str {
         "Shortcuts"
     } else if key.contains("record") || key.starts_with("gif_") {
         "Recording"
-    } else if key.starts_with("keep_") || key.contains("folder") || key.contains("history") || key.contains("format") || key.contains("pattern") {
+    } else if key.starts_with("keep_")
+        || key == "update_saved_copy"
+        || key.contains("folder")
+        || key.contains("history")
+        || key.contains("format")
+        || key.contains("pattern")
+    {
         "Files"
     } else if key.contains("upload") || key.contains("share") {
         "Sharing"
@@ -339,7 +347,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             tail = tail.child(label(why, k.danger, 12., 500.).key(format!("clash-{}", item.key)).max_w(240.).truncate().help(why.clone()))
         }
         tail = tail.child(
-            control(k, &key, &item.title, move |s, tx| {
+            control(k, &key, &format!("{}, {text}", item.title), move |s, tx| {
                 tx.blur();
                 s.settings.clash = None;
                 s.settings.recording = if armed { None } else { Some(i) }
@@ -366,7 +374,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
         let short = path.trim_end_matches('/').rsplit('/').next().unwrap_or(&path);
         tail = tail
             .child(
-                control(k, &key, "Choose folder", move |_, tx| {
+                control(k, &key, &format!("{short} Choose…"), move |_, tx| {
                     tx.open_folder(rune::FileDialogOptions::new(), move |s: &mut Window, choice, tx| {
                         if let Ok(Some(folder)) = choice
                             && let Some(item) = s.settings.fields.get_mut(i)
@@ -394,6 +402,7 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
             .label(item.title.clone())
             .help(item.meaning.clone())
             .single_line()
+            .min_h(24.)
             .w_full()
             .spellcheck(false)
             .color(k.ink)

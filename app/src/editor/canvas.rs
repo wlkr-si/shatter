@@ -129,7 +129,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame) {
         }
         Operation::Pan(pan) => {
             e.pan = std::array::from_fn(|i| {
-                let bound = frame.size[i] * 0.48;
+                let bound = ((frame.size[i] - frame.viewport[i]) / 2. + 16.).max(0.);
                 (pan[i] + [d.dx, d.dy][i]).clamp(-bound, bound)
             });
             Value::Null
@@ -262,8 +262,15 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
     let frame = Frame::new(e, w, h);
     let mut mat = el().key("canvas").role("image").label(format!("{} canvas", e.name)).size(w, h).fill(k.mat).clip_rounded(4.);
     if let Some(image) = e.displayed() {
+        for (i, &(offset, ref tile)) in image.tiles.iter().enumerate() {
+            let [x, y] = std::array::from_fn(|axis| frame.offset[axis] + offset[axis] * frame.scale);
+            let (tw, th) = tile.size();
+            let (tw, th) = (tw as f32 * frame.scale, th as f32 * frame.scale);
+            if x < w && y < h && x + tw > 0. && y + th > 0. {
+                mat = mat.child(el().key(format!("render-{i}")).absolute(x, y).size(tw, th).pixels(tile).a11y_hidden());
+            }
+        }
         mat = mat
-            .child(el().key("render").absolute(frame.offset[0], frame.offset[1]).size(frame.size[0], frame.size[1]).pixels(image))
             .child(canvas(overlay(e, frame, k)).absolute(0., 0.).size(w, h).a11y_hidden())
             .on_drag(move |s: &mut Window, d, tx| gesture(s, d, tx, frame));
     }

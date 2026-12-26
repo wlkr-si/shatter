@@ -135,6 +135,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         .color(k.ink)
         .w_full()
         .single_line()
+        .min_h(24.)
         .spellcheck(false)
         .placeholder("Uploader file (.sxcu)", k.soft)
         .on_edit(|s: &mut Window| &mut s.uploaders.path)
@@ -187,6 +188,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .label("Test file path")
                 .w_full()
                 .single_line()
+                .min_h(24.)
                 .color(k.ink)
                 .placeholder("File to upload", k.soft)
                 .on_edit_opt(|s: &mut Window| s.uploaders.test.as_mut().map(|(_, f)| f));
@@ -369,6 +371,7 @@ fn storage(p: &Profile, k: Look, width: f32, w: f32) -> El {
     for (i, (key, title, edit)) in p.fields.iter().enumerate() {
         let input = text_input(edit, TextStyle::new(13., 400.))
             .single_line()
+            .min_h(24.)
             .spellcheck(false)
             .color(k.ink)
             .w_full()

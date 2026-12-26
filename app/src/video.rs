@@ -18,6 +18,9 @@ pub struct Movie {
     poster: Option<rune::Image>,
 }
 impl Movie {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
     fn toggle(&mut self) {
         if self.player.is_playing() {
             self.player.pause()
@@ -74,10 +77,15 @@ impl Window {
     pub fn load_movie(&mut self, meta: Value) {
         let path = field(&meta, "original").to_owned();
         self.library.selected = Some(meta.clone());
+        if !std::path::Path::new(&path).is_file() {
+            self.fail("The video file is missing.".into());
+            return;
+        }
+        let generation = self.editor_generation;
         self.run(
             move || ask(json!({"ask":"video.info","path":path})),
             move |s, info| {
-                if s.page != "Editor" || s.library.selected.as_ref() != Some(&meta) {
+                if s.page != "Editor" || s.editor_generation != generation {
                     return;
                 }
                 let length = info["duration"].as_f64().unwrap_or_default();
@@ -109,6 +117,7 @@ impl Window {
                     bytes: None,
                     poster,
                 });
+                s.watch_editor();
             },
         )
     }
@@ -173,9 +182,6 @@ impl Window {
 }
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(v) = &mut s.movie else { return false };
-    if tx.focused() == Some("video-out") && e.key != Key::Escape {
-        return false;
-    }
     match &e.key {
         Key::Text(t) if t == " " => v.toggle(),
         Key::Left => v.seek(v.at - v.step),
@@ -204,19 +210,32 @@ fn track(v: &Movie, k: Look, w: f32) -> El {
         .child(el().size((w - x(v.to)).max(0.), 48.).absolute(x(v.to), 4.).fill(k.page.alpha(0.75)))
         .child(el().size(x(v.to - v.from), 52.).absolute(x(v.from), 2.).border(2., k.focus).radius(4.))
         .child(el().size(3., 54.).absolute(x(v.at), 1.).fill(rune::Color::WHITE).border(0.5, rune::Color::BLACK))
-        .child(el().key("scrub").label("Playhead").role("slider").range_value(v.at, 0., v.length).size(w, 56.).on_drag(
-            move |s: &mut Window, d: &mut Drag, tx| {
-                tx.instant();
-                if let Some(v) = &mut s.movie {
-                    v.seek((d.x / scale) as f64)
-                }
-            },
-        ));
+        .child(
+            el().key("scrub")
+                .label("Playhead")
+                .role("slider")
+                .focusable(true)
+                .range_value(v.at, 0., v.length)
+                .range_step(v.step)
+                .size(w, 56.)
+                .on_step(|s: &mut Window, steps, _| {
+                    if let Some(v) = &mut s.movie {
+                        v.seek(v.at + v.step * steps as f64)
+                    }
+                })
+                .on_drag(move |s: &mut Window, d: &mut Drag, tx| {
+                    tx.instant();
+                    if let Some(v) = &mut s.movie {
+                        v.seek((d.x / scale) as f64)
+                    }
+                }),
+        );
     for (start, key, title, at) in [(true, "trim-start", "Start", v.from), (false, "trim-end", "End", v.to)] {
         let handle = el()
             .key(key)
             .label(title)
             .role("slider")
+            .focusable(true)
             .range_value(at, 0., v.length)
             .range_step(v.step)
             .on_step(move |s: &mut Window, steps, _| {
@@ -233,8 +252,8 @@ fn track(v: &Movie, k: Look, w: f32) -> El {
                     v.set_end(start, (d.data + if d.cancelled() { 0. } else { d.dx / scale }) as f64)
                 }
             })
-            .size(16., 56.)
-            .absolute(x(at) - 8., 0.)
+            .size(24., 56.)
+            .absolute((x(at) - 12.).clamp(0., w - 24.), 0.)
             .radius(5.)
             .fill(k.focus)
             .center()
@@ -309,6 +328,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                     .placeholder(hint, k.soft)
                     .w_full()
                     .single_line()
+                    .min_h(24.)
                     .on_edit_opt(|s: &mut Window| s.movie.as_mut()?.export.as_mut().map(|(_, e)| e))
                     .on_submit(Window::save_movie),
             ),

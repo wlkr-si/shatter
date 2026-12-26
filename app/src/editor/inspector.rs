@@ -13,6 +13,7 @@ fn form(k: Look, input: &Field, emoji: bool) -> El {
         .label(hint)
         .w_full()
         .single_line()
+        .min_h(24.)
         .color(k.ink)
         .spellcheck(false)
         .placeholder(hint, k.soft)
@@ -61,7 +62,7 @@ fn colors(e: &Editor, k: Look) -> El {
                 if s.editor.current().is_some() { s.patch_mark(json!({"color":value})) } else { s.editor.color = value.into() }
             })
             .help(name)
-            .size(21., 21.)
+            .size(24., 24.)
             .radius(11.)
             .a11y_selected(on)
             .border(1.5, if on { k.ink } else { rune::Color::TRANSPARENT })

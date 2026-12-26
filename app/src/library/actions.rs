@@ -147,6 +147,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
                     .key("tag-name")
                     .label("Tag name")
                     .single_line()
+                    .min_h(24.)
                     .placeholder("Tag name", k.soft)
                     .on_edit(|s: &mut Window| s.library.tag.as_mut().unwrap())
                     .on_submit(|s: &mut Window, tx| s.library_action("history.tag", tx)),
@@ -189,9 +190,6 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if matches!(tx.focused(), Some("search" | "tag-name")) {
-        return false;
-    }
     if e.key == Key::Command('z') && !l.undo.is_empty() {
         s.library_action("restore", tx);
         return true;
@@ -219,6 +217,7 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             });
             let i = l.visible[to];
             l.pick(i, e.mods.shift, false);
+            tx.focus_when_shown(format!("capture-{}", l.items[i].id()), true);
             tx.scroll_into_view(format!("capture-rows/{}", l.items[l.visible[layout[row(to)].0]].id()));
         }
         Key::Enter => {

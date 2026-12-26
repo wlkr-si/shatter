@@ -182,17 +182,18 @@ pub struct Frame {
     pub offset: Point,
     pub origin: Point,
     pub size: Point,
+    pub viewport: Point,
     crop: Bounds,
 }
 impl Frame {
     pub fn new(e: &Editor, w: f32, h: f32) -> Self {
-        let scale = ((w - 32.) / e.size()[0]).min((h - 32.) / e.size()[1]).max(0.01) * e.zoom;
+        let scale = ((w - 32.) / e.size()[0]).min((h - 32.) / e.size()[1]).max(0.00001) * e.zoom;
         let crop = &e.doc["crop"];
         let pad = if e.doc["backdrop"].is_object() { e.doc["backdrop"]["pad"].as_f64().unwrap_or(64.) as f32 } else { 0. };
         let size = [e.size()[0] * scale, e.size()[1] * scale];
         let offset = [(w - size[0]) / 2. + e.pan[0], (h - size[1]) / 2. + e.pan[1]];
         let crop = Bounds([n(crop, "x"), n(crop, "y")], [n(crop, "x") + e.size()[0] - pad * 2., n(crop, "y") + e.size()[1] - pad * 2.]);
-        Self { scale, size, offset, crop, origin: [crop.0[0] - pad, crop.0[1] - pad] }
+        Self { scale, size, offset, viewport: [w, h], crop, origin: [crop.0[0] - pad, crop.0[1] - pad] }
     }
     pub fn bounds(self, m: &Value) -> Bounds {
         let mut b = bounds(m);

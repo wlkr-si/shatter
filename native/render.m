@@ -331,7 +331,7 @@ static void Gradient(CGContextRef c, NSArray *colors, CGPoint start, CGPoint end
   CGColorSpaceRelease(rgb);
 }
 
-static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
+static CGRect Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
   BOOL bubble = [m[@"kind"] isEqual:@"callout"];
   NSFont *font = m[@"font"] ? [NSFont fontWithName:m[@"font"] size:size] : nil;
   if (!font) font = [NSFont systemFontOfSize:size weight:[m[@"bold"] boolValue] ? NSFontWeightBold : NSFontWeightMedium];
@@ -370,6 +370,7 @@ static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
   NSRect fit = [text boundingRectWithSize:NSMakeSize(max, 100000) options:options];
   if (!r.size.width) r.size.width = ceil(fit.size.width + 2 * pad + 1);
   if (!r.size.height) r.size.height = ceil(fit.size.height + pad * 1.5);
+  if (!c) return r;
   if (plate) {
     CGRect bounds = bubble ? CGRectUnion(r, (CGRect){ReadPoint(m[@"tip"]),{1,1}}) : r;
     CGContextBeginTransparencyLayerWithRect(c, CGRectInset(bounds, -size, -size), NULL);
@@ -411,6 +412,7 @@ static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
     CGContextEndTransparencyLayer(c);
   }
   if (plate) CGContextEndTransparencyLayer(c);
+  return r;
 }
 
 static CGContextRef Canvas(size_t w, size_t h) {
@@ -773,7 +775,53 @@ void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
   }
 }
 
+static CGContextRef SmartPadding(CGImageRef image, NSDictionary *back, ShatterError error) {
+  size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  CGContextRef source = Canvas(w,h);
+  if (!source) {
+    *error = ShatterRefusal(@"refused", @"The picture is too large to measure.");
+    return NULL;
+  }
+  Draw(source,image,CGRectMake(0,0,w,h));
+  const uint32_t *pixels = CGBitmapContextGetData(source);
+  uint32_t corners[] = {pixels[0], pixels[w-1], pixels[(h-1)*w], pixels[h*w-1]};
+  uint32_t color = 0;
+  int best = 1;
+  for (int i = 0; i < 4; i++) {
+    int matches = 0;
+    for (int j = 0; j < 4; j++) matches += corners[i] == corners[j];
+    if (matches > best) { best = matches; color = corners[i]; }
+  }
+  size_t left = w, top = h, right = w, bottom = h;
+  for (size_t y = 0; y < h; y++) {
+    for (size_t x = 0; x < w; x++) {
+      if (pixels[y*w+x] == color) continue;
+      left = MIN(left,x);
+      right = MIN(right,w-1-x);
+      top = MIN(top,y);
+      bottom = MIN(bottom,h-1-y);
+    }
+  }
+  if (left == w) left = top = right = bottom = 0;
+  size_t pad = round(Number(back,@"pad",MAX(MAX(left,right),MAX(top,bottom))));
+  left = pad > left ? pad-left : 0;
+  right = pad > right ? pad-right : 0;
+  top = pad > top ? pad-top : 0;
+  bottom = pad > bottom ? pad-bottom : 0;
+  if (!left && !right && !top && !bottom) return source;
+  size_t width = w+left+right, height = h+top+bottom;
+  CGContextRef result = Canvas(width,height);
+  if (result) {
+    uint32_t *dst = CGBitmapContextGetData(result);
+    for (size_t i = 0; i < width*height; i++) dst[i] = color;
+    for (size_t y = 0; y < h; y++) memcpy(dst+(y+top)*width+left,pixels+y*w,w*4);
+  } else *error = ShatterRefusal(@"refused", @"The padded picture is too large.");
+  CGContextRelease(source);
+  return result;
+}
+
 static CGContextRef Backdrop(CGImageRef image, NSDictionary *back, ShatterError error) {
+  if ([back[@"kind"] isEqual:@"smart"]) return SmartPadding(image, back, error);
   CGFloat pad = round(Number(back, @"pad", 64));
   CGFloat radius = Number(back, @"radius", 12);
   CGRect outer = CGRectMake(0, 0, CGImageGetWidth(image) + pad * 2, CGImageGetHeight(image) + pad * 2);
@@ -897,9 +945,32 @@ static CGRect Inside(CGRect r) {
   return whole.size.width > 0 && whole.size.height > 0 ? whole : CGRectNull;
 }
 
+static CGImageRef Perspective(CGImageRef image, NSArray *points, ShatterError error) {
+  CGFloat height = CGImageGetHeight(image);
+  NSMutableDictionary *params = [NSMutableDictionary dictionary];
+  NSArray *names = @[@"inputTopLeft",@"inputTopRight",@"inputBottomRight",@"inputBottomLeft"];
+  for (NSUInteger i = 0; i < 4; i++) {
+    CGPoint point = Pair(points[i]);
+    params[names[i]] = [CIVector vectorWithX:point.x Y:height-point.y];
+  }
+  CIImage *source = [CIImage imageWithCGImage:image];
+  CIImage *corrected = [source imageByApplyingFilter:@"CIPerspectiveCorrection" withInputParameters:params];
+  CGRect rect = CGRectIntegral(corrected.extent);
+  if (!corrected || !isfinite(rect.size.width) || !isfinite(rect.size.height) || CGRectIsEmpty(rect) ||
+      rect.size.width * rect.size.height > 134217728) {
+    *error = ShatterRefusal(@"refused", @"Choose a perspective crop within 128 megapixels.");
+    return NULL;
+  }
+  CIContext *context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
+  CGImageRef result = [context createCGImage:corrected fromRect:rect];
+  if (!result) *error = ShatterRefusal(@"failed", @"Could not straighten the crop.");
+  return result;
+}
+
 static CGContextRef Finish(CGContextRef c, NSDictionary *edit, ShatterError error) {
   CGRect bounds = CGRectMake(0, 0, CGBitmapContextGetWidth(c), CGBitmapContextGetHeight(c));
-  CGRect crop = edit[@"crop"] ? Inside(Box(edit[@"crop"])) : bounds;
+  NSArray *corners = edit[@"crop"][@"points"];
+  CGRect crop = edit[@"crop"] && !corners ? Inside(Box(edit[@"crop"])) : bounds;
   NSArray *effects = edit[@"effects"];
   NSDictionary *back = edit[@"backdrop"];
   if (effects && ![effects isKindOfClass:NSArray.class]) {
@@ -913,7 +984,7 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, ShatterError erro
   NSMutableArray *cuts = [NSMutableArray array];
   for (NSDictionary *m in edit[@"marks"])
     if ([m[@"kind"] isEqual:@"cut"] && ![m[@"hidden"] boolValue]) [cuts addObject:m];
-  if (!cuts.count && !back && !effects.count && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
+  if (!corners && !cuts.count && !back && !effects.count && CGRectEqualToRect(crop, bounds)) return CGContextRetain(c);
   CGImageRef image = CGBitmapContextCreateImage(c);
   if (image && !CGRectEqualToRect(crop, bounds)) {
     CGImageRef cropped = CGImageCreateWithImageInRect(image, crop);
@@ -923,6 +994,12 @@ static CGContextRef Finish(CGContextRef c, NSDictionary *edit, ShatterError erro
   if (!image) {
     *error = ShatterRefusal(@"failed", @"Could not read the composite pixels.");
     return NULL;
+  }
+  if (corners) {
+    CGImageRef corrected = Perspective(image, corners, error);
+    CGImageRelease(image);
+    if (!corrected) return NULL;
+    image = corrected;
   }
   if (cuts.count) {
     for (int axis = 0; axis < 2; axis++) {
@@ -1189,6 +1266,7 @@ static NSString *RenderProblem(NSDictionary *input, NSDictionary *edit) {
     NSString *bad = BadGeometry(edit[key],[key isEqual:@"backdrop"]);
     if (bad) return [NSString stringWithFormat:@"Invalid %@ field %@.",key,bad];
   }
+  if (edit[@"crop"][@"points"] && [edit[@"crop"][@"points"] count] != 4) return @"Give four crop corners.";
   NSDictionary *outset = edit[@"outset"];
   if (outset && ![outset isKindOfClass:NSDictionary.class]) return @"Give a canvas margin object.";
   for (NSString *key in outset) {
@@ -1322,6 +1400,22 @@ static NSDictionary *Render(NSDictionary *input, ShatterError error) {
 }
 
 void ShatterOpenRender(void) {
+  ShatterRegister(@"render.measure", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    NSMutableDictionary *sizes = [NSMutableDictionary dictionary];
+    for (NSDictionary *mark in input[@"marks"]) {
+      if (![mark[@"kind"] isEqual:@"text"] && ![mark[@"kind"] isEqual:@"callout"]) continue;
+      CGRect bounds = Label(NULL, mark, [mark[@"size"] doubleValue], Color(mark[@"color"]));
+      if (mark[@"tip"] && ![mark[@"tail"] isEqual:@NO])
+        bounds = CGRectUnion(bounds, (CGRect){ReadPoint(mark[@"tip"]), {1,1}});
+      CGRect r = Box(mark);
+      CGFloat x = CGRectGetMidX(r), y = CGRectGetMidY(r);
+      CGAffineTransform t = CGAffineTransformMakeTranslation(x, y);
+      t = CGAffineTransformRotate(t, [mark[@"rotate"] doubleValue] * M_PI / 180);
+      bounds = CGRectApplyAffineTransform(bounds, CGAffineTransformTranslate(t, -x, -y));
+      sizes[mark[@"id"]] = @{@"x":@(bounds.origin.x), @"y":@(bounds.origin.y), @"w":@(bounds.size.width), @"h":@(bounds.size.height)};
+    }
+    return sizes;
+  });
   ShatterRegister(@"render.kinds", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     return @{@"kinds":Kinds()};
   });

@@ -112,6 +112,13 @@ pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str,
             if old.is_empty() { fail EditError { code: "conflict", message: "Nothing to $action." } }
             doc = edit_decode(old)?
         }
+        "pad" => {
+            let back = Map.new<str, std.json.Value>()
+            back.insert("kind", .Str { value: "smart" })
+            let pixels = field(request, "pad")
+            if !pixels.is_null() { back.insert("pad", pixels) }
+            doc.backdrop = .Some(back)
+        }
         "crop" => {
             let v = field(request, "crop")
             doc.crop = if v.is_null() { .None } else { .Some(fields_from(v, "crop")?) }
@@ -198,6 +205,9 @@ priv struct TargetMark {
 }
 
 pub fn edit_place(mut doc: EditDocument, reading: str) -> EditPlacement fails { EditError } {
+    if doc.crop is .Some(crop) && crop.contains("points") {
+        fail EditError { message: "Place marks on words before applying the perspective crop." }
+    }
     let sorted = reading_order(reading)
     let .Ok(page) = try std.json.decode<Reading>(sorted) else {
         fail EditError { code: "failed", message: "Could not read the word boxes." }

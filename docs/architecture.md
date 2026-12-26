@@ -62,7 +62,7 @@ Rectangles for the screen are global points with the origin at the top left of t
 | `image.m` | `image.info` `image.formats` `image.convert` `image.thumb` `file.metadata.strip` `clipboard.read` `clipboard.write` |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `file.hash.status` `file.hash.cancel` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
 | `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, events `overlay.input` `overlay.done` |
-| `render.m` | `render` `render.kinds` |
+| `render.m` | `render` `render.kinds` `render.measure` |
 | `effects.m` | `history.chart` `effects.apply` `effects.list` `effects.sheet` `effects.cube.check` |
 | `text.m` | `text.read` `text.index` `text.index-set` `text.capacity` `codes.read` `codes.make` |
 | `pin.m` | `pin.open` `pin.list` `pin.set` `pin.refresh` `pin.shot` `pin.close`, events `pin.input` `pin.closed` |

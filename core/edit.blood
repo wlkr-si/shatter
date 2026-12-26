@@ -265,6 +265,30 @@ priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, ste
     }
 }
 
+priv fn check_corners(crop: Map<str, std.json.Value>, w: u64, h: u64) fails { EditError } {
+    check_fields(crop, "crop", "points", "points")?
+    let points = crop.get("points") ?? std.json.Value.Null
+    if points.len() != 4 { fail EditError { message: "Give the four crop corners starting at the top left." } }
+    let corners: Vec<MarkPoint> = []
+    for i in 0..4 {
+        let p = points.at(i) ?? .Null
+        let x = (p.at(0) ?? .Null).as_f64() ?? -1.0
+        let y = (p.at(1) ?? .Null).as_f64() ?? -1.0
+        if x < 0.0 || y < 0.0 || x > w.to_f64() || y > h.to_f64() {
+            fail EditError { message: "Keep each corner inside the original picture." }
+        }
+        corners.push(MarkPoint { x, y })
+    }
+    for i in 0..4 {
+        let a = corners[i]
+        let b = corners[(i + 1) % 4]
+        let c = corners[(i + 2) % 4]
+        if (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) < 1.0 {
+            fail EditError { message: "Choose four distinct corners clockwise around a convex area." }
+        }
+    }
+}
+
 pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h: u64) fails { EditError } {
     let unit = std.num.max<u64>(2, (std.num.min(w, h) + 100) / 200)
     if doc.outset is .Some(outset) {
@@ -277,7 +301,12 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
             fail EditError { code: "refused", message: "The expanded picture is too large." }
         }
     }
-    if doc.crop is .Some(crop) {
+    if doc.crop is .Some(crop) && crop.contains("points") {
+        check_corners(crop, w, h)?
+        if (doc.marks.any { m => mark_text(m, "kind") == "cut" && !((m.get("hidden") ?? .Null).as_bool() ?? false) }) {
+            fail EditError { message: "Hide or remove strip cuts before a perspective crop." }
+        }
+    } else if doc.crop is .Some(crop) {
         check_fields(crop, "crop", "x y w h", "x y w h")?
         let x = (crop.get("x") ?? std.json.Value.Null).as_f64() ?? -1.0
         let y = (crop.get("y") ?? std.json.Value.Null).as_f64() ?? -1.0
@@ -290,7 +319,9 @@ pub fn edit_validate(mut doc: EditDocument, mut history: EditHistory, w: u64, h:
     if doc.backdrop is .Some(back) {
         check_fields(back, "backdrop", "kind color colors pad radius shadow", "kind")?
         let kind = mark_text(back, "kind")
-        if kind != "gradient" && kind != "solid" { fail EditError { message: "Unknown backdrop kind '$kind'." } }
+        if kind == "smart" {
+            check_fields(back, "smart padding", "kind pad", "kind")?
+        } else if kind != "gradient" && kind != "solid" { fail EditError { message: "Unknown backdrop kind '$kind'." } }
     }
     let seen: Set<str> = Set.new()
     for m in doc.marks {

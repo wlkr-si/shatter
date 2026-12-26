@@ -121,7 +121,11 @@ priv fn step_sides() -> Vec<MarkSide> {
 }
 
 priv fn shadows(mark: Map<str, std.json.Value>, unit: f64, fallback: bool = false) -> f64 {
-    if (mark.get("shadow") ?? .Null).as_bool() ?? fallback { std.num.max(3.0, unit * 2.5) } else { 0.0 }
+    let custom = mark.contains("shadow-x") || mark.contains("shadow-y") || mark.contains("shadow-blur") || mark.contains("shadow-color")
+    if !((mark.get("shadow") ?? .Null).as_bool() ?? (fallback || custom)) { return 0.0 }
+    if !custom { return std.num.max(3.0, unit * 2.5) }
+    let offset = std.num.max(number(mark, "shadow-x").abs(), number(mark, "shadow-y", unit * 0.51).abs())
+    offset + 2.0 * number(mark, "shadow-blur", unit * 1.15)
 }
 
 priv fn reserve_path(mut place: Placement, a: MarkPoint, mid: MarkPoint, b: MarkPoint, pad: f64) {
@@ -141,7 +145,8 @@ priv fn reserve_mark(mut place: Placement, mark: Map<str, std.json.Value>) {
     let b = mark_box(mark)
     let width = number(mark, "width", place.unit)
     let p = MarkPoint { x: b.left, y: b.top }
-    let basic = kind == "rect" || kind == "ellipse" || kind == "arrow" || kind == "line" || kind == "step" || kind == "callout" || kind == "text" || kind == "cursor"
+    let shape = kind == "rect" || kind == "ellipse" || kind == "triangle" || kind == "star" || kind == "polygon" || kind == "freeform"
+    let basic = shape || kind == "arrow" || kind == "line" || kind == "step" || kind == "callout" || kind == "text" || kind == "cursor"
     let shade = shadows(mark, place.unit, basic)
     if kind == "arrow" || kind == "line" {
         let end = MarkPoint { x: number(mark, "x2"), y: number(mark, "y2") }
@@ -169,17 +174,33 @@ priv fn reserve_mark(mut place: Placement, mark: Map<str, std.json.Value>) {
     let points = mark.get("points") ?? .Null
     if points.is_array() {
         let previous: Option<MarkPoint> = .None
+        let rotated = number(mark, "rotate") != 0.0
+        let bounds = segment_box(p, p)
         for i in 0..points.len() {
             let pair = points.at(i) ?? .Null
             let point = MarkPoint { x: (pair.at(0) ?? .Null).as_f64() ?? 0.0, y: (pair.at(1) ?? .Null).as_f64() ?? 0.0 }
-            if previous is .Some(last) { place.ink.push(margin(segment_box(last, point), width + shade)) }
+            if rotated {
+                bounds = if i == 0 { segment_box(point, point) } else { placement_union(bounds, segment_box(point, point)) }
+            } else if previous is .Some(last) { place.ink.push(margin(segment_box(last, point), width + shade)) }
             previous = .Some(point)
+        }
+        if rotated {
+            let center = MarkPoint { x: (bounds.left + bounds.right)/2.0, y: (bounds.top + bounds.bottom)/2.0 }
+            let radius = length(center, MarkPoint { x: bounds.left, y: bounds.top })
+            place.ink.push(margin(segment_box(center, center), radius + width + shade))
         }
         return
     }
     let size = number(mark, "size", place.unit * (if kind == "step" { 11.0 } else { 7.0 }))
     let box = match kind {
-        "step" => margin(segment_box(p, p), size / 2.0 + shade),
+        "step" => {
+            let disc = margin(segment_box(p, p), size / 2.0 + shade + std.num.max(1.0, size * 0.023))
+            let tip = mark.get("tip") ?? .Null
+            if !tip.is_object() || (mark.get("tail") ?? .Null).as_bool() == .Some(false) { disc } else {
+                let end = MarkPoint { x: (tip.get("x") ?? .Null).as_f64() ?? p.x, y: (tip.get("y") ?? .Null).as_f64() ?? p.y }
+                placement_union(disc, margin(segment_box(p, end), shade + size * 0.05))
+            }
+        }
         "cursor" | "emoji" => MarkBox { left: p.x - shade, top: p.y - shade, right: p.x + size + shade, bottom: p.y + size + shade },
         "text" | "callout" => {
             let width = number(mark, "w", size * 0.7 * mark_text(mark, "text").len().to_f64())
@@ -202,12 +223,16 @@ priv fn reserve_mark(mut place: Placement, mark: Map<str, std.json.Value>) {
             MarkBox { left: x - w, top: y - h, right: x + w, bottom: y + h }
         }
         "spotlight" | "cut" => return,
-        _ => margin(b, shade + if kind == "rect" || kind == "ellipse" { width / 2.0 } else { 0.0 }),
+        _ => margin(b, shade + if shape { width / 2.0 } else { 0.0 }),
     }
     if number(mark, "rotate") != 0.0 {
         let center = MarkPoint { x: (box.left + box.right) / 2.0, y: (box.top + box.bottom) / 2.0 }
-        let corner = MarkPoint { x: box.left, y: box.top }
-        box = margin(segment_box(center, center), length(center, corner))
+        if kind == "step" || kind == "cursor" { center = p }
+        let corner = MarkPoint {
+            x: std.num.max((box.left-center.x).abs(), (box.right-center.x).abs()),
+            y: std.num.max((box.top-center.y).abs(), (box.bottom-center.y).abs())
+        }
+        box = margin(segment_box(center, center), length(MarkPoint { x: 0.0, y: 0.0 }, corner))
     }
     place.ink.push(box)
 }
@@ -441,4 +466,46 @@ priv fn place_visual(mut place: Placement, mut mark: Map<str, std.json.Value>, b
         }
         _ => place_box(mut mark, clipped(margin(word, std.num.max(2.0, (word.bottom - word.top) / 6.0)), place.frame)),
     }
+}
+
+pub fn insert_picture(mut doc: EditDocument, w: u64, h: u64, side: str, path: str, info: str) fails { EditError } {
+    if side != "below" && side != "right" { fail EditError { message: "Insert below or right." } }
+    if doc.crop.is_some() { fail EditError { message: "Clear the crop before extending the canvas." } }
+    let width = field(info, "w").as_u64() ?? 0
+    let height = field(info, "h").as_u64() ?? 0
+    let edge = doc.outset ?? EditOutset {}
+    let x = if side == "right" { (w + edge.right).to_f64() } else { -edge.left.to_f64() }
+    let y = if side == "below" { (h + edge.bottom).to_f64() } else { -edge.top.to_f64() }
+    let mark = Map.new<str, std.json.Value>()
+    mark.insert("kind", .Str { value: "image" })
+    mark.insert("path", .Str { value: path.clone() })
+    place_number(mut mark, "x", x)
+    place_number(mut mark, "y", y)
+    place_number(mut mark, "w", width.to_f64())
+    place_number(mut mark, "h", height.to_f64())
+    doc.marks.push(mark)
+    edge.right = std.num.max(edge.right, std.num.max<f64>(0.0, x + width.to_f64() - w.to_f64()).ceil().to_u64())
+    edge.bottom = std.num.max(edge.bottom, std.num.max<f64>(0.0, y + height.to_f64() - h.to_f64()).ceil().to_u64())
+    doc.outset = .Some(edge)
+}
+
+pub fn expand_canvas(mut doc: EditDocument, w: u64, h: u64, labels: str) fails { EditError } {
+    let page = Reading { w: w.to_i64(), h: h.to_i64(), text: "", lines: [] }
+    let place = placement(page, doc)
+    let sizes = parse_json(labels)
+    for m in doc.marks {
+        if (m.get("hidden") ?? .Null).as_bool() ?? false { continue }
+        let kind = mark_text(m, "kind")
+        if kind == "text" || kind == "callout" {
+            let size = sizes.get(mark_text(m,"id")) ?? .Null
+            if !size.is_object() { fail EditError { code: "failed", message: "Could not measure the label." } }
+            let label = fields_from(size, "label")?
+            place.ink.push(margin(mark_box(label), shadows(m, place.unit, true)))
+        } else {
+            reserve_mark(mut place, m)
+        }
+        for box in place.ink { place.frame = placement_union(place.frame, box) }
+        place.ink.clear()
+    }
+    doc.outset = outset(place.frame, page)
 }

@@ -192,8 +192,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Cancel | Ran | Escape with Pan selected kept the editor open and canceled the tool. A second Escape returned to Library. |
 | Confirm crop | Ran | `window press tool-crop` and a virtual drag saved a 229.6 × 168.4 pixel crop. `window key cmd+z` removed it. |
 | Clear selection | Ran | After `window press layer-m1`, the Remove action and mark options were visible. `window key escape` hid both while leaving the rectangle in Layers. |
-| Smart padding | Gap | No matching setting found in the checked schema. |
-| Auto-grow canvas | Gap | No matching setting found in the checked schema. |
+| Smart padding | Ran | `edit latest pad` on a 300 × 200 graphic with 20/10/40/30 px margins gave 320 × 240 with 40 px on every side. |
+| Auto-grow canvas | Ran | `settings set auto_grow_canvas true`, then `edit latest add triangle --x -45 --y -20 --w 120 --h 120 --width 6 --shadow false` added 48 px left and 23 above. Undo restored the canvas. |
 | Draggable editor toolbar | Gap | No matching setting found in the checked schema. |
 | Compact layout | Gap | No matching setting found in the checked schema. |
 | Reset toolbar | Gap | No matching setting found in the checked schema. |
@@ -332,7 +332,7 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Feathering | Out of scope | Shatter is a capture app. |
 | Quick mask | Out of scope | Shatter is a capture app. |
 | Saved selection paths | Out of scope | Shatter is a capture app. |
-| Perspective crop | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
+| Perspective crop | Ran | `edit latest crop '{"points":[[80,30],[400,30],[460,310],[20,310]]}'` straightened a 480 × 340 trapezoid to 440 × 394. Crossed corners returned usage. |
 | Slices | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
 | Slice export | Gap | Mark order, image stamps and ordered filters cover simpler composition. |
 | Layers to files | Out of scope | Shatter is a capture app. |
@@ -1203,8 +1203,8 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Ignored bottom edge setting | Ran | `stitch A B --ignore-bottom 35` excluded different footers and produced a pixel-exact 600 × 685 page. The same flag on `scroll start --file` gave 1200 × 765. |
 | Live preview panning | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
 | Toolbar lock | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Insert picture below | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
-| Insert picture to the right | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Insert picture below | Ran | `edit latest insert below skew.png` added a 480 × 340 image at (0,200) and grew a 300 × 200 canvas to 480 × 540. |
+| Insert picture to the right | Ran | `edit latest insert right margins.png` placed a 300 × 200 image at (480,0). Export gave 780 × 540. |
 | Font search | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
 | Step tail | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m10 pointed from (127,629) to (228,547). |
 | Gradient lettering | Ran | `edit latest apply MARKS.json` on the [#38 sample](https://github.com/wlkr-si/shatter/issues/38) → m3 used three colors across the title and m4 shaded down the column. |

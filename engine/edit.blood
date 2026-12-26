@@ -20,7 +20,7 @@ priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: 
     shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${shatter.draw_document(doc)},$fields}", options))
 }
 
-priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
+priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHistory, item: shatter.Capture, grow: bool = false) -> shatter.EditPlacement needs { World } fails { shatter.EditError } {
     let report = shatter.EditPlacement {}
     if (doc.marks.any { mark => mark.contains("on") }) {
         let input = "{\"path\":${shatter.quote(item.original)},\"accurate\":true}"
@@ -31,7 +31,21 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
         report = shatter.edit_place(mut doc, raw)?
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
+    if grow && doc.crop.is_none() && (setting_value("auto_grow_canvas").as_bool() ?? false) {
+        let labels = shatter.native.call("render.measure", std.json.encode(doc))
+        shatter.expand_canvas(mut doc, item.w, item.h, labels)?
+        shatter.edit_validate(mut doc, mut history, item.w, item.h)?
+    }
     report
+}
+
+priv fn image_source(source: str) -> str needs { World } fails { std.sys.IoError } {
+    if !source.starts_with("/") { return shatter.refuse("usage", "Give the image mark an absolute path.") }
+    if shatter.guarded_path(source) || shatter.guarded_path(std.sys.Fs.resolve(source)?) {
+        return shatter.refuse("refused", "Use shatter edit to bring this image into the library.")
+    }
+    if !(std.sys.Fs.lstat(source)?.kind is .File) { return shatter.refuse("refused", "Choose a regular file for the image mark.") }
+    ""
 }
 
 priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode) -> str needs { World } fails { std.sys.IoError } {
@@ -40,12 +54,9 @@ priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode) ->
     for m in mut doc.marks {
         if shatter.mark_text(m, "kind") != "image" { continue }
         let source = shatter.mark_text(m, "path")
-        if !source.starts_with("/") { return shatter.refuse("usage", "Give the image mark an absolute path.") }
         source = std.path.normalize(source)
-        if shatter.guarded_path(source) || shatter.guarded_path(std.sys.Fs.resolve(source)?) {
-            return shatter.refuse("refused", "Use shatter edit to bring this image into the library.")
-        }
-        if !(std.sys.Fs.lstat(source)?.kind is .File) { return shatter.refuse("refused", "Choose a regular file for the image mark.") }
+        let problem = image_source(source)?
+        if !problem.is_empty() { return problem }
         if !source.starts_with("$dir/asset-") {
             let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
             if !shatter.text(info, "error").is_empty() { return info }
@@ -66,7 +77,7 @@ priv fn initial_selection_edit(stage: str, dir: str, original: str, item: shatte
     try {
         let doc = shatter.edit_decode(document)?
         let history = shatter.EditHistory {}
-        let _ = prepare_edit(mut doc, mut history, item)?
+        let _ = prepare_edit(mut doc, mut history, item, true)?
         let issue = edit_assets(mut doc, stage, .Save)?
         if !issue.is_empty() { return issue }
         let render = "$stage/render.png"
@@ -228,7 +239,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
             }
             doc.effects.append_move(move effects)
         }
-        let _ = prepare_edit(mut doc, mut history, item)?
+        let _ = prepare_edit(mut doc, mut history, item, preview)?
         let problem = edit_assets(mut doc, dir, .Render)?
         if !problem.is_empty() { return problem }
         let result = edit_output(item, dir, request, doc, saved)?
@@ -242,7 +253,14 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     let before = std.json.encode(doc)
     let report = shatter.EditPlacement {}
     if action != "show" {
-        if action == "effects" {
+        if action == "insert" {
+            let source = std.path.normalize(shatter.text(request, "path"))
+            let problem = image_source(source)?
+            if !problem.is_empty() { return problem }
+            let info = shatter.native.call("image.info", shatter.put_text("{}", "path", source))
+            if !shatter.text(info, "error").is_empty() { return info }
+            shatter.insert_picture(mut doc, item.w, item.h, shatter.text(request, "side"), source, info)?
+        } else if action == "effects" {
             let .Ok(added) = try std.json.decode<Vec<Map<str, std.json.Value>>>(std.json.encode(shatter.field(request, "effects"))) else {
                 return shatter.refuse("usage", "Give a JSON array of effects.")
             }
@@ -250,7 +268,8 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
         } else {
             shatter.edit_action(mut doc, mut history, action, request)?
         }
-        report = prepare_edit(mut doc, mut history, item)?
+        let grow = action == "add" || action == "apply" || action == "duplicate" || action == "move" || action == "set"
+        report = prepare_edit(mut doc, mut history, item, grow)?
         let problem = edit_assets(mut doc, dir, if dry { .Check } else { .Save })?
         if !problem.is_empty() { return problem }
     }

@@ -16,6 +16,16 @@
 
 All positions are pixels of the original, origin at the top left, so cropping never moves a mark. When automatic placement needs extra room, the optional `outset` object records how many transparent pixels were added on each side (`left`, `top`, `right`, `bottom`). Marks still use the original origin and may have negative coordinates in that margin. A crop between pixels keeps only the whole pixels inside it. `marks` draw in order, first at the bottom. Then `crop`, then visible `cut` strips, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
 
+### Canvas and crop
+
+`settings set auto_grow_canvas true` lets new, moved, duplicated or changed marks extend an uncropped picture. The default is off. Shatter records the resulting margins in `outset` so reopening, sharing and undoing keep the same canvas. Each side can grow by up to 8192 pixels within the 128 megapixel limit. Moving back or clearing marks keeps that space. Undo restores the earlier size.
+
+`edit ID insert below FILE` or `edit ID insert right FILE` takes a picture at its natural size and adds it along the current bottom or right edge, aligned left or top. This is an ordinary image mark with its own copy of the file. Clear a crop first. The request is `edit.insert` with `side` and `path`.
+
+`edit ID pad` replaces the backdrop with `{"kind":"smart"}`. Shatter samples the most common corner color, measures uninterrupted margins in that color and extends each to match the widest. If no corners agree it uses transparency. `edit ID pad 40` (`edit.pad` with `pad:40`) brings each side up to at least 40 pixels. No pixels are removed.
+
+`edit ID crop '{"points":[[80,30],[400,30],[460,310],[20,310]]}'` straightens a four-sided area. Supply original pixel corners clockwise from the top left. Marks are painted before correction. Place text-targeted marks first and hide or remove strip cuts before applying this crop. Use `edit ID crop clear` to return to the full picture.
+
 An overlay capture of an ellipse, freehand shape or joined areas sets `preserve_alpha: true`. After drawing the marks, render limits opacity within the original picture to its original opacity. This keeps transparent corners and gaps through editing. Cuts, effects and the backdrop run after this step, so a background can still fill them. Older edit documents may omit the field.
 
 Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering, even if its image is missing. Saving a preset or edit still requires the image so it can be copied. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.

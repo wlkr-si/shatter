@@ -112,7 +112,7 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
 pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if args[0] != "edit" { return export_command(args, dry) }
     if args.len() == 2 && args[1] == "kinds" { return ask("{\"ask\":\"edit.kinds\"}") }
-    if args.len() < 2 { return usage("Use edit ID [show|add|set|move|duplicate|remove|clear|order|crop|apply|undo|redo|reset|flush].") }
+    if args.len() < 2 { return usage("Use edit ID [show|add|set|move|duplicate|remove|clear|order|crop|insert|pad|apply|undo|redo|reset|flush].") }
     let action = args.get(2) ?? "show"
     let request = "{\"ask\":${shatter.quote("edit.$action")},\"id\":${shatter.quote(args[1])},\"dry\":$dry}"
     let count = args.len()
@@ -151,6 +151,16 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "order" if count == 5 => {
             let value = if shatter.parse_json(args[4]).is_number() { args[4].clone() } else { shatter.quote(args[4]) }
             request = shatter.put(request, "index", value)
+        }
+        "insert" if count == 5 => {
+            request = shatter.put_text(request, "side", args[3])
+            request = shatter.put_text(request, "path", absolute(args[4]))
+        }
+        "pad" if count == 3 || count == 4 => {
+            if count == 4 {
+                let .Some(pad) = shatter.parse_json(args[3]).as_u64() else { return usage("Give pad a whole number of pixels.") }
+                request = shatter.put(request, "pad", "$pad")
+            }
         }
         "crop" if count == 7 => {
             let crop = "{}"

@@ -6,22 +6,12 @@ pub struct EffectSpec {
     pub settings: Map<str, std.json.Value>
 }
 
-priv fn effect_color(value: str) -> bool {
-    if (value.len() != 7 && value.len() != 9) || !value.starts_with("#") { return false }
-    let hex = "0123456789abcdefABCDEF"
-    for i in 1..value.len() {
-        let byte = value.byte(i)
-        if byte >= 128 || !hex.contains(value[i..i + 1]) { return false }
-    }
-    true
-}
-
 priv fn effect_setting(value: std.json.Value, rule: std.json.Value) -> bool {
     let kind = (rule.get("kind") ?? .Null).as_str() ?? ""
     let max = rule.get("max") ?? .Null
     match kind {
         "boolean" => value.is_bool(),
-        "color" => effect_color(value.as_str() ?? ""),
+        "color" => hex_color(value.as_str() ?? ""),
         "path" => {
             let path = value.as_str() ?? ""
             path.starts_with("/") && !path.contains("\0")

@@ -29,7 +29,7 @@ priv fn coordinate(v: std.json.Value) -> bool {
     n >= -1_000_000.0 && n <= 1_000_000.0
 }
 
-priv fn edit_color(s: str) -> bool {
+priv fn hex_color(s: str) -> bool {
     if (s.len() != 7 && s.len() != 9) || !s.starts_with("#") { return false }
     for i in 1..s.len() {
         let b = s.byte(i)
@@ -51,8 +51,8 @@ priv fn edit_field(key: str, v: std.json.Value) -> bool {
         "opacity" | "dim" => n >= 0.0 && n <= 1.0,
         "locked" | "hidden" | "bold" | "italic" | "shadow" => v.is_bool(),
         "id" | "text" | "font" | "path" | "kind" => !s.trim().is_empty(),
-        "fill" | "color" => edit_color(s),
-        "outline" => v.is_bool() || edit_color(s),
+        "fill" | "color" => hex_color(s),
+        "outline" => v.is_bool() || hex_color(s),
         "edge" => s == "straight" || s == "torn" || s == "waved",
         "heads" => s == "start" || s == "end" || s == "both",
         "shape" => s == "rect" || s == "ellipse",
@@ -73,7 +73,7 @@ priv fn edit_field(key: str, v: std.json.Value) -> bool {
             if items.len() == 0 || items.len() > 32 { return false }
             for i in 0..items.len() {
                 if key == "colors" {
-                    if !edit_color(items[i].as_str() ?? "") { return false }
+                    if !hex_color(items[i].as_str() ?? "") { return false }
                 } else if (items[i].as_f64() ?? 0.0) <= 0.0 || !coordinate(items[i]) { return false }
             }
             true

@@ -126,6 +126,16 @@ static CGFloat Fit(CGFloat p, CGFloat size, CGFloat low, CGFloat high) {
   return MAX(low, MIN(high-size, p));
 }
 
+static void Frame(NSRect r, CGFloat width, NSColor *color) {
+  CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+  CGContextSetFillColorWithColor(c, color.CGColor);
+  CGContextBeginPath(c);
+  CGContextAddRect(c, r);
+  NSRect middle = NSInsetRect(r, width, width);
+  if (!NSIsEmptyRect(middle)) CGContextAddRect(c, middle);
+  CGContextEOFillPath(c);
+}
+
 static void DrawSelection(SHFrozen *f, NSRect screen) {
   NSDictionary *s = f.selection;
   NSRect r = Box(s[@"rect"]);
@@ -137,10 +147,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
   [shade fill];
   NSPoint p = NSMakePoint([s[@"x"] doubleValue], [s[@"y"] doubleValue]);
   if (!NSIsEmptyRect(r)) {
-    [[NSColor colorWithWhite:0 alpha:0.48] setFill];
-    NSFrameRectWithWidth(NSInsetRect(r,-2,-2),2);
-    [accent setFill];
-    NSFrameRectWithWidth(NSInsetRect(r,-1,-1),1);
+    Frame(NSInsetRect(r,-1,-1),1,[NSColor colorWithWhite:0 alpha:0.60]);
+    Frame(r,1,accent);
     if ([s[@"fixed"] boolValue]) {
       for (int i=0; i<3; i++) for (int j=0; j<3; j++) {
         if (i == 1 && j == 1) continue;
@@ -194,10 +202,8 @@ static void DrawSelection(SHFrozen *f, NSRect screen) {
   [[NSColor colorWithWhite:0 alpha:0.14] setFill];
   for (int i=1; i<13; i++) NSRectFillUsingOperation(NSMakeRect(lx+4+10*i,ly+4,1,110),NSCompositingOperationSourceOver);
   for (int i=1; i<11; i++) NSRectFillUsingOperation(NSMakeRect(lx+4,ly+4+10*i,130,1),NSCompositingOperationSourceOver);
-  [NSColor.blackColor setFill];
-  NSFrameRectWithWidth(NSMakeRect(lx+62,ly+52,14,14),2);
-  [accent setFill];
-  NSFrameRectWithWidth(NSMakeRect(lx+63,ly+53,12,12),1);
+  Frame(NSMakeRect(lx+62,ly+52,14,14),2,NSColor.blackColor);
+  Frame(NSMakeRect(lx+63,ly+53,12,12),1,accent);
   [NSGraphicsContext restoreGraphicsState];
   NSString *position = [NSString stringWithFormat:@"%.0f, %.0f",p.x,p.y];
   [position drawAtPoint:NSMakePoint(lx+10,ly+118) withAttributes:Type(12)];

@@ -146,7 +146,7 @@ priv fn mark_defaults(mut m: Map<str, std.json.Value>, kind: str, unit: u64, ste
         m.insert("width", std.json.Value.from_u64(if kind == "marker" { unit * 4 } else { unit }))
     }
     if !m.contains("size") {
-        let factor: u64 = match kind { "text" | "callout" => 7, "step" => 11, "cursor" => 9, "pixelate" | "blur" => 4, _ => 0 }
+        let factor: u64 = match kind { "text" | "callout" => 7, "step" => 11, "cursor" => 9, "blur" => 4, _ => 0 }
         if factor > 0 { m.insert("size", std.json.Value.from_u64(unit * factor)) }
     }
     if kind == "step" && !m.contains("n") { m.insert("n", std.json.Value.from_u64(step)) }

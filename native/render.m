@@ -359,7 +359,7 @@ static BOOL Filter(CGContextRef c, NSDictionary *m, CGRect r, CGFloat size) {
   CGImageRelease(image);
   uint8_t *data = CGBitmapContextGetData(patch);
   if ([kind isEqual:@"pixelate"]) {
-    Pixels(data, w, h, MAX(2, MIN(32768, round(size))));
+    Pixels(data, w, h, MAX(2, round(size)));
   } else if ([kind isEqual:@"blur"]) {
     vImage_Buffer a = {data, h, w, w * 4}, b = {malloc(w * h * 4), h, w, w * 4};
     if (!b.data) { CGContextRelease(patch); return NO; }
@@ -431,7 +431,9 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error
   BOOL cursor = [kind isEqual:@"cursor"];
   BOOL shadow = m[@"shadow"] ? [m[@"shadow"] boolValue] : connector || shape || step || label || cursor;
   CGFloat width = Number(m, @"width", unit * (marker ? 4 : 1));
-  CGFloat size = Number(m, @"size", unit * (step ? 11 : cursor ? 9 : label ? 7 : 4));
+  CGFloat defaultSize = [kind isEqual:@"pixelate"] ? MAX(8, ceil(r.size.height / 3)) :
+                        unit * (step ? 11 : cursor ? 9 : label ? 7 : 4);
+  CGFloat size = Number(m, @"size", defaultSize);
   if (connector) center = Mix(r.origin, CGPointMake([m[@"x2"] doubleValue], [m[@"y2"] doubleValue]), 0.5);
   if (m[@"points"]) {
     CGRect bounds = CGRectNull;

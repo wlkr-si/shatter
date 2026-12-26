@@ -434,9 +434,9 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
   }
   if (opening && input[@"interactive_keyboard"]) {
     pin.keyboardEligible = [input[@"interactive_keyboard"] isEqual:@YES] && !ShatterLiveRestriction();
-    if (!pin.keyboardEligible) [pin releaseKeyboard];
   }
-  if (through && !hidden) [pin releaseKeyboard];
+  if (hidden) [pin disarmKeyboard];
+  else if (through || !pin.keyboardEligible) [pin releaseKeyboard];
   pin.hasShadow = [input[@"shadow"] ?: before[@"shadow"] ?: @YES boolValue];
   pin.smooth = [input[@"smooth"] ?: before[@"smooth"] ?: @YES boolValue];
   pin.centered = centered;
@@ -546,6 +546,7 @@ void ShatterOpenPin(void) {
       NSDictionary *updated = PlacePin(input, YES, error);
       if (!updated) {
         [pins removeObjectForKey:pin.identifierKey];
+        [pin disarmKeyboard];
         [pin close];
         ShatterEmit(@"pin.closed", @{@"id": pin.identifierKey});
       }

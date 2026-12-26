@@ -1525,9 +1525,17 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
       return ShatterFail(error, @"not-found",@"No display matches the frozen picture.");
     }
   }
-  NSMutableDictionary *reply = [[f state:@{}] mutableCopy];
+  __block NSMutableDictionary *reply;
+  if (!ShatterMain(^{ reply = [[f state:@{}] mutableCopy]; })) {
+    End(NO);
+    return ShatterFail(error, @"failed",@"Could not read the selection.");
+  }
   reply[@"changed"] = @YES;
   return reply;
+}
+
+static void ClosePanel(NSPanel *panel) {
+  if (!ShatterCallback(^{ [panel close]; })) ShatterCallback(^{ [panel orderOut:nil]; });
 }
 
 static NSDictionary *End(BOOL confirmed) {
@@ -1542,13 +1550,15 @@ static NSDictionary *End(BOOL confirmed) {
     @"open":@NO,@"changed":@YES,@"front":(ending.panels.count ? @YES : @NO),@"scale":@(confirmed ? [ending scaleFor:rect] : ending.scale)};
   NSPanel *key = nil;
   for (NSPanel *panel in ending.panels) {
-    SHPickView *view = (SHPickView *)panel.contentView.subviews.lastObject;
-    [view removeTextEditor];
-    view.frameSource = nil;
+    ShatterCallback(^{
+      SHPickView *view = (SHPickView *)panel.contentView.subviews.lastObject;
+      view.frameSource = nil;
+      [view removeTextEditor];
+    });
     if (panel.isKeyWindow) key = panel;
-    else [panel close];
+    else ClosePanel(panel);
   }
-  [key close];
+  if (key) ClosePanel(key);
   if (ending.panels.count && NSApp.active) {
     [NSCursor.arrowCursor set];
     if (ending.previousApp && !ending.previousApp.terminated) [ending.previousApp activateWithOptions:0];
@@ -1635,7 +1645,7 @@ static NSDictionary *SavePick(NSDictionary *input, NSDictionary *group, ShatterE
   __block NSError *failure;
   if (!ShatterMain(^{
     if (!Current(input,&failure)) return;
-    NSDictionary *part = input[@"confirm"] && !input[@"rect"] ? @{@"rect":frozen.selection[@"rect"]} : group;
+    NSDictionary *part = group && input[@"confirm"] && !input[@"rect"] ? @{@"rect":frozen.selection[@"rect"]} : group;
     picture = PickPicture(out,part,&bitmap,&failure);
   })) return ShatterFail(error, @"failed", @"Could not draw the selection.");
   if (!picture) { *error = failure; return nil; }

@@ -763,12 +763,12 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   self.needsDisplay = YES;
 }
 - (void)performAction:(NSString *)name {
-  if ([name isEqual:@"none"]) return;
+  if (self != preview || [name isEqual:@"none"]) return;
   if ([name isEqual:@"close"]) {
-    if (preview == self) CloseToast();
+    CloseToast();
     return;
   }
-  if (_failedCopy && [name isEqual:@"copy"] && preview == self) {
+  if (_failedCopy && [name isEqual:@"copy"]) {
     self.retrying = YES;
     CancelExpiry();
   }

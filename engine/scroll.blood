@@ -235,7 +235,7 @@ priv fn scroll_value(request: str, key: str, fallback: u64) -> u64 {
     value.as_u64() ?? 30001
 }
 
-priv fn scroll_target(request: str) -> str needs { World } {
+priv fn scroll_target(request: str, stage: str) -> str needs { World } fails { std.sys.IoError } {
     let options = scroll_options(request, ["window", "x", "y", "w", "h", "auto", "delay_ms", "interval_ms", "amount", "ignore_bottom", "path", "height", "files", "top"])
     if !options.is_empty() { return options }
     if !shatter.field(request, "top").is_null() && !shatter.field(request, "top").is_bool() {
@@ -271,7 +271,9 @@ priv fn scroll_target(request: str) -> str needs { World } {
         let path = shatter.text(request, "path")
         if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute path to a tall picture.") }
         if shatter.guarded_path(path) { return shatter.refuse("refused", "Send protected paths through the Shatter command.") }
-        let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
+        let snapshot = stage_media(path, "$stage/source", 268435456)?
+        if !shatter.text(snapshot, "code").is_empty() { return snapshot }
+        let info = shatter.native.call("image.info", shatter.put_text("{}", "path", "$stage/source"))
         if !shatter.text(info, "code").is_empty() { return info }
         let w = shatter.field(info, "w").as_u64() ?? 0
         let full = shatter.field(info, "h").as_u64() ?? 0
@@ -568,7 +570,10 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
     let previous_session = run.session
     if start {
         if run.state == "watching" { return shatter.refuse("busy", "Use scroll stop before starting another scroll capture.") }
-        let target = scroll_target(request)
+        let stage = if shatter.field(request, "path").is_null() { "" } else { "${home()}/run/inbox/transfer-scroll-${std.sys.Clock.now()}" }
+        if !stage.is_empty() { std.sys.Fs.create_dir_mode(stage, 448)? }
+        defer { if !stage.is_empty() { std.sys.Fs.remove_tree(stage) ?? () } }
+        let target = scroll_target(request, stage)?
         if !shatter.text(target, "code").is_empty() { return target }
         let auto = shatter.flag(request, "auto")
         let delay_ms = scroll_value(request, "delay_ms", 0)
@@ -596,7 +601,9 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
         }
         run = ScrollRun { sequence, preview_sample: file || sequence > 0, session: std.sys.Clock.now(), target, auto, delay_ms, interval_ms, ignore_bottom, amount, state: "watching" }
         if !replacing { std.sys.Fs.create_dir_mode(frame_root(), 448)? }
+        errdefer { clear_scroll(run, replacing) ?? () }
         std.sys.Fs.create_dir_mode(frame_folder(run.session), 448)?
+        if file { std.sys.Fs.rename("$stage/source", "${frame_folder(run.session)}/source")? }
         if top {
             run.top = if file || sequence > 0 { "file" } else { shatter.text(shatter.native.call("scroll.top", run.target), "top") }
             if run.top == "moved" { run.delay_ms = std.num.max(run.delay_ms, 160) }
@@ -627,14 +634,6 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
     if stop && run.samples == 0 {
         clear_scroll(run)?
         return shatter.put(scroll_view(ScrollRun {}), "changed", "true")
-    }
-    if start && shatter.text(run.target, "kind") == "file" {
-        let source = std.sys.Fs.resolve(shatter.text(request, "path"))?
-        let snapshot = stage_media(source, "${frame_folder(run.session)}/source", 268435456)?
-        if !shatter.text(snapshot, "code").is_empty() {
-            clear_scroll(run, replacing)?
-            return snapshot
-        }
     }
     if start && run.sequence > 0 {
         let problem = stage_sequence(request, frame_folder(run.session))?

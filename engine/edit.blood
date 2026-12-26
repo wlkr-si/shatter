@@ -64,7 +64,7 @@ priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, mode: AssetMode, ac
         }
         let problem = image_source(source)?
         if !problem.is_empty() { return problem }
-        if !local && !(mode is .Render) {
+        if !local && !(mode is .Render) && !(action == "insert" && supplied && mode is .Check) {
             let result = store_asset(source, storage, false, mode, 536_870_912)?
             if !shatter.text(result, "code").is_empty() { return result }
             source = shatter.text(result, "path")

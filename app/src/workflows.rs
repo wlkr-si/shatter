@@ -52,6 +52,7 @@ impl Workflows {
     }
 }
 struct Draft {
+    trigger: String,
     name: TextEdit,
     shortcut: TextEdit,
     settings: Value,
@@ -267,6 +268,7 @@ impl Draft {
     fn new(reply: Value, catalog: &[Value]) -> Self {
         let settings = reply["workflow"].clone();
         Self {
+            trigger: reply["name"].as_str().map_or_else(|| "new-workflow".into(), |name| format!("edit-{name}")),
             name: TextEdit::new(field(&reply, "name")),
             shortcut: TextEdit::new(settings["hotkey"].as_str().filter(|v| !v.is_empty()).map(symbols).unwrap_or_default()),
             steps: rows(&settings, "steps").into_iter().map(|spec| Step::new(spec, catalog, false)).collect(),
@@ -370,7 +372,9 @@ impl Window {
             Ok(v) => v,
             Err(why) => return self.fail(why),
         };
-        tx.blur();
+        if !check {
+            tx.focus_when_shown(format!("edit-{name}"), true);
+        }
         self.run(
             move || ask(json!({"ask":if check{"workflow.check"}else{"workflow.set"},"name":name,"workflow":doc})),
             move |s, _| {
@@ -492,6 +496,7 @@ fn recent() -> Reply<Vec<Value>> {
         && run["goals"].is_array()
         && let Ok(meta) = ask(json!({"ask":"history.show","id":run["capture"]}))
     {
+        run["title"] = json!(library_text(library::name(&meta)));
         let path = field(&meta, "thumb");
         if meta["edited"] == true && !std::path::Path::new(path).is_file() {
             let _ = ask(json!({"ask":"render","id":run["capture"]}));
@@ -530,23 +535,31 @@ pub(super) fn poll(s: &mut Window, now: f64, tx: &mut Tx) -> bool {
 pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.page != "Workflows" { return false }
     if s.capture_menu { return false; }
-    if waiting(&s.workflows).is_none() && e.key == Key::Escape {
+    if e.key == Key::Escape {
         let w = &mut s.workflows;
-        if let Some(d) = &mut w.draft {
-            if !d.choosing { return false; }
-            d.choosing = false;
-            tx.focus_when_shown("add-step", true);
-        } else if let Some(name) = w.confirm.take() {
+        if let Some(name) = w.confirm.take() {
             tx.focus_when_shown(format!("run-{name}"), true);
-        } else if let Some(entry) = w.allow.take() {
-            tx.focus_when_shown(format!("allow-{}", field(&entry, "name")), true);
-        } else {
-            return false;
+            return true;
         }
-        return true;
+        if let Some(entry) = w.allow.take() {
+            tx.focus_when_shown(format!("allow-{}", field(&entry, "name")), true);
+            return true;
+        }
+        if waiting(w).is_none() {
+            if let Some(d) = &mut w.draft {
+                if !d.choosing { return false; }
+                d.choosing = false;
+                tx.focus_when_shown("add-step", true);
+            } else if w.reading.take().is_some() {
+                tx.focus_when_shown("new-workflow", true);
+            } else {
+                return false;
+            }
+            return true;
+        }
     }
     let Some(run) = waiting(&s.workflows) else { return false };
-    if e.key != Key::Escape && tx.focused().is_some() { return false; }
+    if e.key != Key::Escape && !matches!(tx.focused(), None | Some("tab-workflows")) { return false; }
     let goal = run["goals"].is_array();
     let action = match &e.key {
         Key::Escape => "stop",
@@ -577,7 +590,8 @@ fn run_prompt(k: Look, run: &Value, thumbnail: Option<&rune::Image>) -> El {
         let Some(image) = thumbnail else { return panel };
         let preview = rune::el()
             .key("workflow-thumbnail")
-            .label("Capture preview")
+            .role("image")
+            .label(format!("Capture preview, {}", field(run, "title")))
             .size(108., 76.)
             .min_w(108.)
             .clip_rounded(4.)
@@ -855,8 +869,9 @@ fn edit(d: &Draft, commands: &[Value], k: Look, width: f32) -> El {
     let actions = row()
         .gap(8.)
         .child(button(k, "workflow-cancel", "Cancel", false, |s, tx| {
-            tx.focus_when_shown("new-workflow", true);
-            s.workflows.draft = None;
+            if let Some(d) = s.workflows.draft.take() {
+                tx.focus_when_shown(d.trigger, true);
+            }
             s.notice.clear()
         }))
         .child(button(k, "workflow-check", "Check", false, |s, tx| s.save_workflow(tx, true)))
@@ -879,7 +894,10 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         list = list.child(run_prompt(k, prompt, w.thumbnail.as_ref().map(|(_, _, image)| image)).padding(12.).radius(6.).fill(k.mat));
     }
     if let Some(text) = &w.reading {
-        let done = button(k, "workflow-read-done", "Done", false, |s, _| s.workflows.reading = None);
+        let done = button(k, "workflow-read-done", "Done", false, |s, tx| {
+            tx.focus_when_shown("new-workflow", true);
+            s.workflows.reading = None;
+        });
         let words = k.label(text, k.ink, 14., 400.).wrap_anywhere();
         list = list.child(ui::choice_panel(k, "workflow-read", "Text in capture", words, done));
     }
@@ -938,8 +956,15 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             }
         } else if w.confirm.as_deref() == Some(title) {
             let target = s.library.selected.as_ref().map_or("latest", library::name);
-            item = item.child(button(k, "cancel-run", "Cancel", false, |s, _| s.workflows.confirm = None)).child(
-                control(k, "confirm-run", &format!("Run on {}", library_text(target)), move |s, _| s.run_workflow(run.clone()))
+            item = item.child(button(k, "cancel-run", "Cancel", false, |s, tx| {
+                if let Some(name) = s.workflows.confirm.take() {
+                    tx.focus_when_shown(format!("run-{name}"), true);
+                }
+            })).child(
+                control(k, "confirm-run", &format!("Run on {}, {title}", library_text(target)), move |s, tx| {
+                    tx.focus_when_shown(format!("run-{run}"), true);
+                    s.run_workflow(run.clone())
+                })
                     .max_w(200.)
                     .px(12.)
                     .fill(k.ink)
@@ -952,11 +977,12 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             );
         } else {
             let edit = title.to_owned();
-            item = item.child(button(k, &format!("edit-{title}"), "Edit", false, move |s, _| {
+            item = item.child(button(k, &format!("edit-{title}"), "Edit", false, move |s, tx| {
                 if let Some(entry) = s.workflows.list.iter().find(|v| v["name"] == edit && v["workflow"].is_object()) {
                     s.workflows.draft = Some(Draft::new(entry.clone(), &s.workflows.catalog));
+                    tx.focus_when_shown("workflow-name", true);
                 }
-            }));
+            }).label(format!("Edit {title}")));
             if allowed {
                 item = item.child(button(k, &format!("run-{title}"), "Run…", false, move |s, tx| {
                     s.workflows.confirm = Some(run.clone());
@@ -998,7 +1024,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 review = review.child(k.label(&step.to_string(), k.ink, 13., 400.).wrap_anywhere())
             }
             list = list.child(review.child(
-                row().gap(6.).child(button(k, "cancel-allow", "Cancel", false, |s, _| s.workflows.allow = None)).child(button(
+                row().gap(6.).child(button(k, "cancel-allow", "Cancel", false, |s, tx| {
+                    if let Some(entry) = s.workflows.allow.take() {
+                        tx.focus_when_shown(format!("allow-{}", field(&entry, "name")), true);
+                    }
+                })).child(button(
                     k,
                     "confirm-allow",
                     "Allow this version",

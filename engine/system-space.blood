@@ -1,0 +1,22 @@
+namespace shatter.engine
+
+priv fn startup_padding() -> str {
+    let block = "Shatter startup\n"
+    for _ in 0..13u64 { block.push(block.clone()) }
+    block
+}
+
+priv fn startup_space() needs { World } fails { std.sys.IoError } {
+    let root = home()
+    let path = "$root/run/startup.reserve"
+    let disk = shatter.native.call("system.space", shatter.put_text("{}", "path", root))
+    let available = shatter.field(disk, "bytes").as_u64() ?? { return }
+    if available < 65536 {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, 131072) ?? { return }
+        if (data.to_str() ?? "") == startup_padding() { std.sys.Fs.remove(path)? }
+    } else if available >= 8388608 && !std.sys.Fs.exists(path)? {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 384)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        std.sys.Fs.write_all(fd, startup_padding())?
+    }
+}

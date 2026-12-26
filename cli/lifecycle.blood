@@ -102,7 +102,19 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
             if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
             if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { return shatter.refuse("permission", "Use real directories for Shatter.") }
         }
-        std.sys.Fs.write_atomic(path, agent_plist(label, exe, root, dev))?
+        let plist = agent_plist(label, exe, root, dev)
+        if !present || !(std.sys.Fs.lstat(path)?.kind is .File) || shatter.engine.read_json(path)? != plist {
+            try { std.sys.Fs.write_atomic(path, plist)? } catch {
+                std.sys.IoError { kind: .Other { code }, .. } => {
+                    if code != std.os.ENOSPC { fail std.sys.IoError { kind: .Other { code }, path } }
+                    let disabled = "$root/run/disabled.plist"
+                    let saved = std.sys.Fs.read_regular_bounded_nofollow(disabled, 8192) ?? std.bytes.Bytes.new()
+                    if present || (saved.to_str() ?? "") != plist { fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path } }
+                    std.sys.Fs.rename(disabled, path)?
+                }
+                e => fail e,
+            }
+        }
     }
     if loaded {
         if !launchctl(["bootout", job.clone()])? { return shatter.refuse("failed", "launchd could not stop Shatter.") }

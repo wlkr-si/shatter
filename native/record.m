@@ -80,6 +80,79 @@ static NSDictionary *Info(AVURLAsset *movie) {
            @"audio_tracks":@(audio), @"codec":codec ?: @"unknown", @"bytes":bytes ?: @0};
 }
 
+@interface ShatterGIF : NSObject
+@property NSURL *url;
+@property(nonatomic) CGImageSourceRef source;
+@property NSArray<NSNumber *> *starts;
+@property double duration;
+@property size_t width;
+@property size_t height;
+@end
+
+@implementation ShatterGIF
+- (void)dealloc { if (_source) CFRelease(_source); }
+@end
+
+static BOOL GIFPath(NSDictionary *input) {
+  return [input[@"path"] isKindOfClass:NSString.class] && [((NSString *)input[@"path"]).pathExtension.lowercaseString isEqual:@"gif"];
+}
+
+static ShatterGIF *ReadGIF(NSDictionary *input, NSError **error) {
+  NSURL *url = VideoURL(input, @"path", error);
+  if (!url) return nil;
+  ShatterGIF *gif = [ShatterGIF new];
+  gif.url = url;
+  gif.source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+  size_t count = gif.source ? CGImageSourceGetCount(gif.source) : 0;
+  if (!count || ![(__bridge NSString *)CGImageSourceGetType(gif.source) isEqual:UTTypeGIF.identifier])
+    return ShatterFail(error, @"refused", @"Choose a readable GIF.");
+  if (count > 20000) return ShatterFail(error, @"refused", @"Choose a GIF with at most 20,000 frames.");
+  NSDictionary *first = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(gif.source, 0, NULL));
+  gif.width = [first[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue];
+  gif.height = [first[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
+  if (!gif.width || !gif.height || (double)gif.width * gif.height > 32000000)
+    return ShatterFail(error, @"refused", @"Choose a GIF with smaller frames.");
+  NSMutableArray *starts = [NSMutableArray arrayWithCapacity:count];
+  double elapsed = 0;
+  for (size_t i = 0; i < count; i++) {
+    @autoreleasepool {
+      NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(gif.source, i, NULL));
+      NSDictionary *timing = props[(__bridge NSString *)kCGImagePropertyGIFDictionary];
+      double delay = [timing[(__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime] doubleValue];
+      if (!(delay > 0)) delay = [timing[(__bridge NSString *)kCGImagePropertyGIFDelayTime] doubleValue];
+      [starts addObject:@(elapsed)];
+      elapsed += delay > 0 ? delay : .1;
+    }
+  }
+  gif.duration = elapsed;
+  gif.starts = starts;
+  return gif;
+}
+
+static size_t GIFIndex(ShatterGIF *gif, double at) {
+  size_t start = 0, end = gif.starts.count;
+  while (end - start > 1) {
+    size_t middle = start + (end - start) / 2;
+    if (gif.starts[middle].doubleValue <= at + 1e-9) start = middle;
+    else end = middle;
+  }
+  return start;
+}
+
+static CGImageRef GIFImage(ShatterGIF *gif, size_t index, NSError **error) {
+  CGImageRef image = CGImageSourceCreateImageAtIndex(gif.source, index, NULL);
+  if (!image) ShatterFail(error, @"failed", @"The GIF frame could not be decoded.");
+  return image;
+}
+
+static NSDictionary *GIFInfo(ShatterGIF *gif) {
+  NSNumber *bytes = nil;
+  [gif.url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
+  return @{@"path":gif.url.path, @"w":@(gif.width), @"h":@(gif.height), @"duration":@(gif.duration),
+           @"fps":@(gif.starts.count / gif.duration), @"frames":@(gif.starts.count), @"audio_tracks":@0,
+           @"codec":@"gif", @"bytes":bytes ?: @0};
+}
+
 static NSDictionary *Written(NSURL *out, NSError **error) {
   AVURLAsset *movie = ShatterReadMovie(@{@"path":out.path}, error);
   if (!movie) return nil;
@@ -167,12 +240,15 @@ static void Label(CGContextRef ctx, NSString *value, CGFloat x, CGFloat y, CGFlo
 }
 
 static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) {
-  AVURLAsset *movie = ShatterReadMovie(input, error);
-  if (!movie) return nil;
+  BOOL animation = GIFPath(input);
+  ShatterGIF *gif = animation ? ReadGIF(input, error) : nil;
+  AVURLAsset *movie = animation ? nil : ShatterReadMovie(input, error);
+  if (!gif && !movie) return nil;
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
-  AVAssetImageGenerator *frames = Frames(movie);
-  double duration = CMTimeGetSeconds(movie.duration), at = [input[@"at"] doubleValue];
+  AVAssetImageGenerator *frames = movie ? Frames(movie) : nil;
+  double duration = gif ? gif.duration : CMTimeGetSeconds(movie.duration);
+  double at = [input[@"at"] doubleValue];
   if (!(at >= 0 && at < duration)) return ShatterFail(error, @"usage", @"Choose a frame time inside the video, in seconds.");
   int columns = sheet ? [input[@"columns"] ?: @4 intValue] : 1;
   int rows = sheet ? [input[@"rows"] ?: @3 intValue] : 1;
@@ -185,7 +261,16 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
   int w = 0, h = 0, count = rows * columns;
   for (int i = 0; i < count; i++) {
     double t = sheet ? duration * (i + .5) / count : at;
-    CGImageRef frame = CopyFrame(frames, Seconds(t), error);
+    CGImageRef frame = gif ? GIFImage(gif, GIFIndex(gif, t), error) : CopyFrame(frames, Seconds(t), error);
+    if (gif && frame && width > 0 && CGImageGetWidth(frame) > (size_t)width) {
+      size_t height = MAX(1, lround((double)CGImageGetHeight(frame) * width / CGImageGetWidth(frame)));
+      CGContextRef scaled = Bitmap(NULL, width, height, 0);
+      if (scaled) CGContextDrawImage(scaled, CGRectMake(0, 0, width, height), frame);
+      CGImageRelease(frame);
+      if (!scaled) return ShatterFail(error, @"failed", @"Could not resize the GIF frame.");
+      frame = CGBitmapContextCreateImage(scaled);
+      CGContextRelease(scaled);
+    }
     if (!frame) {
       if (ctx) CGContextRelease(ctx);
       return nil;
@@ -357,6 +442,52 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, NSError **
     }
   }
   if (![writer finish:Seconds(duration) error:error]) return nil;
+  return Written(out, error);
+}
+
+static NSDictionary *TrimGIF(NSDictionary *input, NSError **error) {
+  ShatterGIF *gif = ReadGIF(input, error);
+  if (!gif) return nil;
+  NSURL *out = VideoURL(input, @"out", error);
+  if (!out) return nil;
+  if (![out.pathExtension.lowercaseString isEqual:@"mp4"])
+    return ShatterFail(error, @"usage", @"Give video trim a new MP4 path.");
+  double start = [input[@"from"] doubleValue];
+  double end = input[@"to"] ? [input[@"to"] doubleValue] : gif.duration;
+  if (!(start >= 0 && start < end && end <= gif.duration + 1e-9 &&
+        CMTimeCompare(Seconds(end - start), kCMTimeZero) > 0))
+    return ShatterFail(error, @"usage", @"Choose start and end times inside the GIF, in seconds.");
+  end = MIN(end, gif.duration);
+  ShatterWriter *writer = [ShatterWriter new];
+  int w = (int)((gif.width + 1) & ~1), h = (int)((gif.height + 1) & ~1);
+  int fps = MAX(1, MIN(100, lround(gif.starts.count / gif.duration)));
+  if (![writer open:out width:w height:h fps:fps options:@{} live:NO error:error]) return nil;
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  for (size_t i = GIFIndex(gif, start); i < gif.starts.count && gif.starts[i].doubleValue < end - 1e-9; i++) {
+    while (!writer.video.readyForMoreMediaData && writer.file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0)
+      [NSThread sleepForTimeInterval:.002];
+    if (!writer.video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) {
+      *error = writer.file.error ?: ShatterRefusal(@"timeout", @"Try a shorter GIF segment.");
+      [writer.file cancelWriting];
+      return nil;
+    }
+    @autoreleasepool {
+      CGImageRef image = GIFImage(gif, i, error);
+      CVPixelBufferRef frame = image ? DrawVideoFrame(writer, 0, ^(CGContextRef ctx, double t) {
+        CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
+        CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+        CGContextDrawImage(ctx, CGRectMake(0, h - gif.height, gif.width, gif.height), image);
+      }) : NULL;
+      if (image) CGImageRelease(image);
+      BOOL ok = frame && [writer append:frame time:Seconds(MAX(0, gif.starts[i].doubleValue - start)) error:error];
+      if (frame) CVPixelBufferRelease(frame);
+      if (!ok) {
+        [writer.file cancelWriting];
+        return nil;
+      }
+    }
+  }
+  if (![writer finish:Seconds(end - start) error:error]) return nil;
   return Written(out, error);
 }
 
@@ -1278,11 +1409,15 @@ void ShatterOpenRecord(void) {
   OpenRecorder();
   ShatterRegister(@"video.gif", ^NSDictionary *(NSDictionary *input, NSError **error) { return GIF(input, error); });
   ShatterRegister(@"video.info", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (GIFPath(input)) {
+      ShatterGIF *gif = ReadGIF(input, error);
+      return gif ? GIFInfo(gif) : nil;
+    }
     AVURLAsset *movie = ShatterReadMovie(input, error);
     return movie ? Info(movie) : nil;
   });
   ShatterRegister(@"video.frame", ^NSDictionary *(NSDictionary *input, NSError **error) { return Pictures(input, NO, error); });
   ShatterRegister(@"video.sheet", ^NSDictionary *(NSDictionary *input, NSError **error) { return Pictures(input, YES, error); });
-  ShatterRegister(@"video.trim", ^NSDictionary *(NSDictionary *input, NSError **error) { return Trim(input, error); });
+  ShatterRegister(@"video.trim", ^NSDictionary *(NSDictionary *input, NSError **error) { return GIFPath(input) ? TrimGIF(input, error) : Trim(input, error); });
   ShatterRegister(@"video.sample", ^NSDictionary *(NSDictionary *input, NSError **error) { return Sample(input, error); });
 }

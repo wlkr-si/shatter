@@ -212,12 +212,13 @@ pub(super) fn zoom_controls(v: &Movie, k: Look) -> El {
     let more = v.span <= v.min_span();
     let factor = v.length / v.span;
     let label = if factor.fract() == 0. || factor >= 100. { format!("{factor:.0}×") } else { format!("{factor:.1}×") };
-    let reset = control(k, "timeline-fit", "Fit timeline", |s, _| {
+    let reset = control(k, "timeline-fit", &format!("Fit timeline, {label}"), |s, _| {
         if let Some(v) = &mut s.movie {
             v.zoom(f64::INFINITY)
         }
     })
     .help("Fit timeline · 0")
+    .a11y_value(label.clone())
     .w(58. * k.scale)
     .child(k.label(&label, k.ink, 12., 500.).font(k.text(12., 500.).mono()));
     row()
@@ -253,7 +254,7 @@ pub(super) fn track(v: &Movie, k: Look, width: f32) -> El {
     let x = |t: f64| v.position(t, w).clamp(0., w);
     let a = x(v.from);
     let b = x(v.to);
-    let mut strip = row().key("filmstrip").size(w, 48.).clip_rounded(4.).fill(k.mat);
+    let mut strip = row().key("filmstrip").a11y_hidden().size(w, 48.).clip_rounded(4.).fill(k.mat);
     for thumb in v.strip.frames() {
         let tile = el().size(w / 12., 48.);
         strip = strip.child(if thumb.is_ready() { tile.pixels_fit(thumb.pixels(), SurfaceFit::Fill) } else { tile })

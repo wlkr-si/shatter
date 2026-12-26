@@ -64,9 +64,9 @@ impl Movie {
     fn range(&self) -> Value {
         json!({"from":self.original(self.from,false),"to":self.original(self.to,true)})
     }
-    fn point(&self, d: &Drag, x: f32, y: f32) -> [f64; 2] {
+    fn point(&self, [width, height]: [f32; 2], [x, y]: [f32; 2]) -> [f64; 2] {
         let [w, h] = self.output;
-        let scale = (d.w as f64 / w).min(d.h as f64 / h);
+        let scale = (width as f64 / w).min(height as f64 / h);
         let mut area = [0., 0., number(&self.state, "w"), number(&self.state, "h")];
         if let Some(m) = self.find("crop") {
             area = ["x", "y", "w", "h"].map(|key| number(m, key))
@@ -87,7 +87,7 @@ impl Movie {
             };
             (offset + extent * pos).round().clamp(offset, offset + extent)
         };
-        [map(x, d.w, w, left, cw, "x"), map(y, d.h, h, top, ch, "y")]
+        [map(x, width, w, left, cw, "x"), map(y, height, h, top, ch, "y")]
     }
 }
 
@@ -106,8 +106,42 @@ fn draw(s: &mut Window, d: &mut Drag, tx: &mut Tx) {
         v.drawing = Some([d.start_x, d.start_y, d.x, d.y]);
         return;
     }
-    let [x, y] = v.point(d, d.start_x, d.start_y);
-    let [x2, y2] = v.point(d, d.x, d.y);
+    place(s, [d.w, d.h], [d.start_x, d.start_y], [d.x, d.y], tx)
+}
+
+fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(v) = &mut s.movie else { return false };
+    let Some(cursor) = &mut v.cursor else { return false };
+    if event.key == Key::Escape && cursor.start.take().is_some() {
+        v.drawing = None;
+        return true;
+    }
+    if event.key == Key::Enter {
+        if tx.key_repeat() {
+            return true;
+        }
+        if let Some(start) = cursor.start.take() {
+            let at = cursor.at;
+            let size = v.viewport;
+            v.drawing = None;
+            place(s, size, start, at, tx);
+            return true;
+        }
+        cursor.start = Some(cursor.at);
+    } else if !cursor.move_by_key(event, [0.; 2], v.viewport) {
+        return false;
+    }
+    tx.instant();
+    if let Some([x, y]) = cursor.start {
+        v.drawing = Some([x, y, cursor.at[0], cursor.at[1]]);
+    }
+    true
+}
+
+fn place(s: &mut Window, size: [f32; 2], start: [f32; 2], end: [f32; 2], tx: &mut Tx) {
+    let Some(v) = &mut s.movie else { return };
+    let [x, y] = v.point(size, start);
+    let [x2, y2] = v.point(size, end);
     let kind = v.tool;
     let mut mark = if kind == "crop" { json!({}) } else { v.range() };
     mark["kind"] = json!(kind);
@@ -156,6 +190,9 @@ fn draw(s: &mut Window, d: &mut Drag, tx: &mut Tx) {
         mark.as_object_mut().unwrap().remove("kind");
         return s.movie_request(json!({"action":"set","mark_id":id,"mark":mark}));
     }
+    if tx.by_keys() {
+        tx.focus_when_shown(format!("movie-{kind}"), true);
+    }
     s.movie_request(json!({"action":"add","mark":mark}))
 }
 
@@ -189,7 +226,7 @@ fn tools(v: &Movie, k: Look, horizontal: bool) -> El {
     for (kind, name, icon) in TOOLS {
         let active = v.tool == kind;
         panel = panel.child(
-            glyph(k, &format!("movie-{kind}"), name, icon, move |s, _| {
+            glyph(k, &format!("movie-{kind}"), name, icon, move |s, tx| {
                 if let Some(v) = &mut s.movie {
                     v.player.pause();
                     v.selected.clear();
@@ -197,9 +234,13 @@ fn tools(v: &Movie, k: Look, horizontal: bool) -> El {
                     v.export = None;
                     v.message = None;
                     v.tool = if active { "" } else { kind };
+                    if !active && tx.by_keys() {
+                        tx.focus_when_shown("movie", true);
+                    }
                 }
             })
             .a11y_selected(active)
+            .border(if active { 1.5 } else { 0. }, k.focus)
             .fill(if active { k.focus.alpha(0.14) } else { rune::Color::TRANSPARENT }),
         )
     }
@@ -286,7 +327,10 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
     let title = |name: &str| k.label(name, k.ink, 13., 600.);
     let mut pane = scroll("movie-edits").grow(0.).w(width).min_w(width).max_w(width).gap(7.).pt(6.).pb(12.);
     if v.removed {
-        pane = pane.child(ui::undo(k, "undo-remove-edit", |s, _| s.movie_request(json!({"action":"undo"}))));
+        pane = pane.child(ui::undo(k, "undo-remove-edit", |s, tx| {
+            tx.focus_when_shown("movie-redo", true);
+            s.movie_request(json!({"action":"undo"}))
+        }));
     }
     pane = pane.child(title("Presets")).child(
         row().gap(6.).child(apply(k, "movie-demo", "Demo", json!({"action":"add","preset":"demo"}))).child(apply(
@@ -390,6 +434,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
         let remove = json!({"action":"remove","mark_id":id});
         pane = pane.child(edit.child(actions.child(glyph(k, "remove-edit", "Remove edit", &TRASH2, move |s, tx| {
             tx.scroll_to_y("movie-edits", 0.);
+            tx.focus_when_shown("undo-remove-edit", true);
             s.movie_request(remove.clone())
         }))))
     }
@@ -406,6 +451,7 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
                 .w_full()
                 .justify_between()
                 .a11y_selected(on)
+                .border(if on { 1.5 } else { 0. }, k.focus)
                 .fill(if on { k.focus.alpha(0.12) } else { rune::Color::TRANSPARENT })
                 .child(k.label(name, k.ink, 13., 500.))
                 .child(k.label(&when, k.soft, 12., 400.)),
@@ -473,7 +519,33 @@ fn stage(v: &Movie, k: Look, id: &str, name: String) -> El {
         };
         stage = stage.child(canvas(shape).absolute(0., 0.).w_full().h_full().a11y_hidden())
     }
-    if v.full { stage } else { stage.on_drag(draw) }
+    if v.full {
+        return stage;
+    }
+    stage = stage.on_drag(draw);
+    if v.tool.is_empty() {
+        return stage;
+    }
+    ui::KeyCursor::view(stage, k, v.cursor, |p| v.point(v.viewport, p).map(|x| x as f32), key)
+        .on_layout(|s: &mut Window, [_, _, w, h]| {
+            if let Some(v) = &mut s.movie
+                && v.viewport != [w, h]
+            {
+                v.viewport = [w, h];
+                if v.cursor.is_some() {
+                    v.cursor = Some(ui::KeyCursor::center(v.viewport));
+                    v.drawing = None;
+                }
+            }
+        })
+        .on_focus_change(|s: &mut Window, on, _| {
+            if let Some(v) = &mut s.movie {
+                v.cursor = on.then(|| ui::KeyCursor::center(v.viewport));
+                if !on {
+                    v.drawing = None;
+                }
+            }
+        })
 }
 
 fn lanes(v: &Movie, k: Look, w: f32) -> El {

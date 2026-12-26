@@ -27,6 +27,8 @@ pub struct Movie {
     output: [f64; 2],
     selected: String,
     tool: &'static str,
+    cursor: Option<ui::KeyCursor>,
+    viewport: [f32; 2],
     drawing: Option<[f32; 4]>,
     label: Option<(Value, TextEdit)>,
     removed: bool,
@@ -262,6 +264,8 @@ impl Window {
                     selected,
                     output,
                     tool: "",
+                    cursor: None,
+                    viewport: [0.; 2],
                     drawing: None,
                     label: None,
                     removed,
@@ -308,12 +312,18 @@ pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
             s.go("Library")
         }
         Key::Escape => {
+            let target = match v.tool {
+                "" => "play".to_owned(),
+                "move" => "move-zoom".to_owned(),
+                tool => format!("movie-{tool}"),
+            };
             v.tool = "";
+            v.cursor = None;
             v.label = None;
             v.drawing = None;
             v.selected.clear();
             v.export = None;
-            tx.blur()
+            tx.focus_when_shown(target, true)
         }
         _ => return false,
     }

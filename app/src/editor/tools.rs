@@ -248,6 +248,9 @@ impl Window {
         if TOOLS.iter().any(|t| t.0 == id) {
             return self.choose(id, tx);
         }
+        if matches!(id, "remove" | "clear") {
+            tx.focus_when_shown("undo-remove", true);
+        }
         let selected = e.selected.clone();
         let locked = e.current().is_some_and(|m| m["locked"] == true);
         if e.drag.is_some() {

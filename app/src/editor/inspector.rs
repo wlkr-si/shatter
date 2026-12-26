@@ -543,7 +543,10 @@ fn options(e: &Editor, k: Look) -> El {
                 glyph(k, "duplicate", "Duplicate", &COPY, |s, _| s.edit(json!({"ask":"edit.duplicate","mark_id":s.editor.selected})))
                     .help(e.palette.help("duplicate", "Duplicate")),
             )
-            .child(glyph(k, "remove", "Remove", &TRASH2, |s, _| s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected}))));
+            .child(glyph(k, "remove", "Remove", &TRASH2, |s, tx| {
+                tx.focus_when_shown("undo-remove", true);
+                s.edit(json!({"ask":"edit.remove","mark_id":s.editor.selected}))
+            }));
         box_ = box_.child(actions)
     }
     box_
@@ -606,7 +609,10 @@ pub fn view(e: &Editor, cache: Option<&ImageCache>, k: Look, pane: f32, height: 
         return body.grow(1.).child(font_list(edit, k));
     }
     if e.removed && e.undo {
-        body = body.child(ui::undo(k, "undo-remove", |s, _| s.edit(json!({"ask":"edit.undo"}))));
+        body = body.child(ui::undo(k, "undo-remove", |s, tx| {
+            tx.focus_when_shown("redo", true);
+            s.edit(json!({"ask":"edit.undo"}))
+        }));
     }
     if let Some(input) = &e.input {
         body = body.child(form(e, cache, k, input, input.draft.as_ref().or_else(|| e.current()).is_some_and(|m| kind(m) == "emoji")))

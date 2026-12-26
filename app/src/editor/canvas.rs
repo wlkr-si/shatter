@@ -183,6 +183,7 @@ fn start(e: &mut Editor, p: Point, d: &Drag, frame: Frame, tx: &mut Tx) -> Optio
     if tx.button() == rune::PointerButton::Middle {
         return Some(Operation::Pan(frame.clamp_pan(e.pan)));
     }
+    e.cursor = None;
     tx.blur();
     e.palette.dismiss();
     e.font = None;
@@ -249,15 +250,22 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
         }
         e.drag = Some(Gesture { op, guides: [None; 2], start: p, end: p, mark: Value::Null, path: vec![p] });
     }
-    let Some(mut g) = e.drag.take() else { return };
     if d.cancelled() {
+        e.drag = None;
         return;
     }
+    let velocity = if reduced { [0.; 2] } else { d.velocity() };
+    advance(s, frame, p, [d.dx, d.dy], velocity, snapping, d.phase == Phase::Up, tx);
+}
+
+fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, velocity: Point, snapping: bool, finish: bool, tx: &mut Tx) {
+    let e = &mut s.editor;
+    let Some(mut g) = e.drag.take() else { return };
     if let Operation::Resize(_, _, origin) = &g.op {
-        p = frame.unmap([origin[0] + d.dx, origin[1] + d.dy]);
+        p = frame.unmap([origin[0] + dx, origin[1] + dy]);
     }
     let mut delta = [p[0] - g.start[0], p[1] - g.start[1]];
-    let moved = d.dx.hypot(d.dy) > 2.;
+    let moved = dx.hypot(dy) > 2.;
     g.guides = [None; 2];
     if moved && snapping {
         let target = match &g.op {
@@ -295,9 +303,8 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
             mark(e, &g, frame)
         }
         Operation::Pan(pan) => {
-            e.pan = frame.clamp_pan([pan[0] + d.dx, pan[1] + d.dy]);
-            let velocity = d.velocity();
-            if !reduced && moved && d.phase == Phase::Up && velocity[0].hypot(velocity[1]) > 30. {
+            e.pan = frame.clamp_pan([pan[0] + dx, pan[1] + dy]);
+            if moved && finish && velocity[0].hypot(velocity[1]) > 30. {
                 e.coast = Some(Coast { from: e.pan, velocity, start: tx.clock(), viewport: frame.viewport });
                 tx.wake_after(Duration::from_millis(8))
             }
@@ -317,7 +324,7 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
             Value::Null
         }
     };
-    if d.phase != Phase::Up {
+    if !finish {
         e.drag = Some(g);
         return;
     }
@@ -355,6 +362,45 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
         e.pending_mark = Some(g.mark)
     }
     s.edit(action)
+}
+
+fn key(s: &mut Window, frame: Frame, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let e = &mut s.editor;
+    let Some(cursor) = &mut e.cursor else { return false };
+    let low = frame.offset.map(|x| x.max(0.));
+    let high = std::array::from_fn(|i| (frame.offset[i] + frame.size[i]).min(frame.viewport[i]));
+    let finish = event.key == Key::Enter && cursor.start.is_some();
+    if event.key == Key::Escape && cursor.start.take().is_some() {
+        e.cancel_drag();
+        return true;
+    }
+    if event.key == Key::Enter {
+        if tx.key_repeat() {
+            return true;
+        }
+        if !finish {
+            let p = frame.unmap(cursor.at);
+            let op = match e.tool {
+                "hand" => Operation::Pan(frame.clamp_pan(e.pan)),
+                "words" => Operation::Words,
+                _ => Operation::Draw,
+            };
+            cursor.start = Some(cursor.at);
+            e.drag = Some(Gesture { op, guides: [None; 2], start: p, end: p, mark: Value::Null, path: vec![p] });
+        }
+    } else if !cursor.move_by_key(event, low, high) {
+        return false;
+    }
+    tx.instant();
+    if let Some(start) = cursor.start {
+        let at = cursor.at;
+        if finish {
+            cursor.start = None;
+        }
+        let delta = std::array::from_fn(|i| at[i] - start[i]);
+        advance(s, frame, frame.unmap(at), delta, [0.; 2], false, finish, tx);
+    }
+    true
 }
 
 fn stroke(mut shape: Shape, m: &Value, f: Frame, k: Look) -> Shape {
@@ -566,6 +612,18 @@ pub fn view(e: &Editor, k: Look, w: f32, h: f32) -> El {
                 e.pan = frame.clamp_pan([x + wheel.dx, y + wheel.dy]);
                 true
             });
+        if e.tool != "select" {
+            mat = ui::KeyCursor::view(mat, k, e.cursor, |at| frame.unmap(at), move |s, event, tx| key(s, frame, event, tx)).on_focus_change(
+                move |s: &mut Window, on, _| {
+                    let e = &mut s.editor;
+                    if on {
+                        e.cursor = Some(ui::KeyCursor::center(frame.viewport));
+                    } else if e.cursor.take().is_some() {
+                        e.cancel_drag();
+                    }
+                },
+            );
+        }
     } else if let Some(poster) = &e.poster {
         mat = mat.child(picture.pixels_fit(poster.pixels(), rune::SurfaceFit::Fit));
     }

@@ -93,6 +93,7 @@ pub struct Editor {
     pointer: Option<(Point, Point)>,
     pending_mark: Option<Value>,
     restyle: Option<Value>,
+    cursor: Option<ui::KeyCursor>,
     drag: Option<canvas::Gesture>,
     input: Option<Field>,
     stickers: Vec<Value>,
@@ -134,6 +135,9 @@ impl Editor {
     pub fn cancel_drag(&mut self) {
         self.coast = None;
         self.drag = None;
+        if let Some(cursor) = &mut self.cursor {
+            cursor.start = None;
+        }
     }
     fn marks(&self) -> &[Value] {
         self.doc["marks"].as_array().map_or(&[], Vec::as_slice)
@@ -688,6 +692,9 @@ impl Window {
         e.editing = tool == "select";
         tx.scroll_to_instant("inspector", 0., 0.);
         e.tool = tool;
+        if tx.by_keys() && tool != "select" {
+            tx.focus_when_shown("canvas", true);
+        }
         e.color = match tool {
             "marker" => "#FFE600",
             "redact" | "cursor" => "#000000",
@@ -846,7 +853,8 @@ pub fn key(s: &mut Window, event: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
             if s.editor.drag.is_some() || s.editor.tool != "select" || !s.editor.selected.is_empty() {
-                s.editor.select("")
+                s.editor.select("");
+                tx.focus_when_shown("editor-menu", true);
             } else if s.editor.palette.hidden {
                 s.editor.palette.hidden = false;
                 tx.focus_when_shown("editor-menu", true);

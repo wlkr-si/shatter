@@ -1,6 +1,61 @@
 use super::*;
 use rune::{Align, Color, ScrollSpec, TextStyle, text, text_input};
 
+#[derive(Clone, Copy)]
+pub struct KeyCursor {
+    pub at: [f32; 2],
+    pub start: Option<[f32; 2]>,
+}
+
+impl KeyCursor {
+    pub fn center(size: [f32; 2]) -> Self {
+        Self { at: size.map(|x| x / 2.), start: None }
+    }
+
+    pub fn move_by_key(&mut self, event: &KeyEvent, low: [f32; 2], high: [f32; 2]) -> bool {
+        let step = if event.mods.shift { 10. } else { 1. };
+        let delta = match event.key {
+            Key::Left => [-step, 0.],
+            Key::Right => [step, 0.],
+            Key::Up => [0., -step],
+            Key::Down => [0., step],
+            _ => return false,
+        };
+        self.at = std::array::from_fn(|i| (self.at[i] + delta[i]).clamp(low[i], high[i].max(low[i])));
+        true
+    }
+
+    pub fn view(
+        stage: El,
+        k: Look,
+        cursor: Option<Self>,
+        position: impl FnOnce([f32; 2]) -> [f32; 2],
+        key: impl Fn(&mut Window, &KeyEvent, &mut Tx) -> bool + Copy + 'static,
+    ) -> El {
+        let stage = stage
+            .role("button")
+            .focusable(true)
+            .focus_ring(2., -2., k.focus)
+            .help("Arrows move, Shift moves ten, Return starts or finishes, Escape cancels")
+            .on_key(key)
+            .on_press(move |s: &mut Window, tx: &mut Tx| {
+                if cursor.is_some() {
+                    key(s, &KeyEvent { key: Key::Enter, mods: Default::default() }, tx);
+                }
+            });
+        let Some(cursor) = cursor else { return stage };
+        let [x, y] = position(cursor.at);
+        let action = if cursor.start.is_some() { "finish" } else { "start" };
+        let mut shape = rune::Shape::new();
+        for (width, color) in [(3., Color::BLACK), (1., Color::WHITE)] {
+            shape = shape.stroke([[0., 10.], [20., 10.]], width, color).stroke([[10., 0.], [10., 20.]], width, color);
+        }
+        stage
+            .a11y_value(format!("X {x:.0}, Y {y:.0}, Return to {action}"))
+            .child(rune::canvas(shape).absolute(cursor.at[0] - 10., cursor.at[1] - 10.).size(20., 20.).inert().a11y_hidden())
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Appearance {
     dark: Option<bool>,

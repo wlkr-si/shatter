@@ -29,6 +29,26 @@ priv fn stitch_destination(request: str, allowed: Vec<str>) -> str needs { World
 priv fn checked_step(request: str, repair: bool) -> str {
     let step = shatter.field(request, "step")
     let overlap = shatter.field(request, "overlap")
+    let partial = shatter.field(request, "partial")
+    let steps = shatter.field(request, "steps")
+    if !partial.is_null() {
+        let mode = partial.as_str() ?? ""
+        if mode != "longest" && mode != "gaps" && mode != "separate" {
+            return shatter.refuse("usage", "Choose longest, gaps or separate for a partial capture.")
+        }
+        if mode == "separate" && !shatter.field(request, "out").is_null() {
+            return shatter.refuse("usage", "Separate captures go to the Library. Omit --out.")
+        }
+        if !step.is_null() || !overlap.is_null() || !steps.is_null() {
+            return shatter.refuse("usage", "Choose either proven stretches or estimated distances.")
+        }
+    }
+    if !steps.is_null() {
+        let values = std.json.decode<Vec<i64>>(steps.encode()) ?? []
+        if !step.is_null() || !overlap.is_null() || values.is_empty() || values.len() > 255 {
+            return shatter.refuse("usage", "Give a list of distances, one per failed pair.")
+        }
+    }
     let pixels = step.as_i64() ?? 0
     if !step.is_null() && (!overlap.is_null() || pixels == 0 || pixels < -8192 || pixels > 8192) {
         let hint = if repair { ", or give an overlap" } else { "" }
@@ -48,9 +68,44 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, 
     let measured = shatter.native.call("stitch", "{\"files\":$input,\"ignore_bottom\":$ignored,\"client\":$client}")
     if !shatter.text(measured, "code").is_empty() { return measured }
     let step = shatter.field(request, "step").as_i64() ?? 0
-    let plan = shatter.stitch_plan(measured, step, numbers, scroll_value(request, "overlap", 0).to_i64())
+    let steps = std.json.decode<Vec<i64>>(shatter.field(request, "steps").encode()) ?? []
+    let plan = shatter.stitch_plan(measured, step, numbers, scroll_value(request, "overlap", 0).to_i64(), shatter.text(request, "partial"), steps)
     if !shatter.text(plan, "code").is_empty() { return plan }
     if shatter.flag(request, "dry") { return shatter.put(shatter.put(plan, "dry", "true"), "changed", "false") }
+    let mode = shatter.text(plan, "partial")
+    let details = metadata.clone()
+    if !mode.is_empty() {
+        let missing = std.json.decode<Vec<str>>(shatter.field(plan, "missing").encode()) ?? []
+        details = shatter.put_text(details, "title", std.text.join(missing, ". "))
+        details = shatter.put(details, "tags", r#"["partial"]"#)
+        let first = missing.get(0) ?? "Missing rows"
+        details = shatter.put_text(details, "name", "Partial - $first.png")
+        if mode == "separate" {
+            let parts = std.json.decode<Vec<shatter.StitchStretch>>(shatter.field(plan, "stretches").encode()) ?? []
+            let ids: Vec<str> = []
+            let first_record = ""
+            for i in 0..parts.len() {
+                let part = parts[i]
+                let single = shatter.put(plan, "stretches", "[${std.json.encode(part)}]")
+                let name = "Part ${i+1} of ${parts.len()} - $first.png"
+                let record = save_stretch(single, input, client, shatter.put_text(details, "name", name), "")
+                if !shatter.text(record, "code").is_empty() {
+                    return shatter.put(shatter.put(record, "ids", std.json.encode(ids)), "changed", "${!ids.is_empty()}")
+                }
+                ids.push(shatter.text(record, "id"))
+                if i == 0 { first_record = record }
+            }
+            return shatter.put(shatter.put(first_record, "ids", std.json.encode(ids)), "stitch", plan)
+        }
+    } else if (shatter.field(plan, "ambiguous").as_u64() ?? 0) > 0 {
+        details = shatter.put_text(details, "name", "Estimated - ${shatter.text(metadata, "name")}")
+        details = shatter.put(details, "tags", r#"["estimated"]"#)
+    }
+    let record = save_stretch(plan, input, client, details, shatter.text(request, "out"))
+    shatter.put(record, "stitch", plan)
+}
+
+priv fn save_stretch(plan: str, input: str, client: i32, metadata: str, out: str) -> str needs { World } {
     let path = "${home()}/run/outbox/transfer-stitch-${std.sys.Clock.now()}.png"
     let render = shatter.put(shatter.put_text(shatter.put(plan, "files", input), "out", path), "client", "$client")
     let result = shatter.native.call("stitch", render)
@@ -59,14 +114,13 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str, 
     if scroll_client_gone(client) { return scroll_canceled() }
     let record = ingest(path, metadata)
     if !shatter.text(record, "code").is_empty() { return record }
-    let out = shatter.text(request, "out")
     if !out.is_empty() {
         try { publish_copy(path, out)? } catch {
             std.sys.IoError { kind, .. } => return shatter.put(shatter.put_text(file_error(kind), "id", shatter.text(record, "id")), "changed", "true")
         }
         record = shatter.put_text(record, "out", out)
     }
-    shatter.put(record, "stitch", plan)
+    record
 }
 
 priv fn scroll_client_gone(client: i32) -> bool needs { World } {
@@ -78,7 +132,7 @@ priv fn scroll_canceled() -> str {
 }
 
 pub fn stitch(request: str, client: i32) -> str needs { World } {
-    let issue = stitch_destination(request, ["files", "step", "out", "ignore_bottom"])
+    let issue = stitch_destination(request, ["files", "step", "out", "ignore_bottom", "partial"])
     if !issue.is_empty() { return issue }
     let files = std.json.decode<Vec<str>>(std.json.encode(shatter.field(request, "files"))) ?? []
     if files.len() < 2 || files.len() > 256 { return shatter.refuse("usage", "Give 2 to 256 pictures in scroll order.") }
@@ -120,6 +174,12 @@ priv struct ScrollRun {
     preview_deltas: Vec<i64> = []
     preview_sample: bool = false
     failed_pairs: Vec<Vec<u64>> = []
+    suggestions: Vec<Vec<i64>> = []
+    usable_height: i64 = 0
+    missing: Vec<str> = []
+    partial: str = ""
+    ids: Vec<str> = []
+    skipped: Vec<u64> = []
     frames: u64 = 0
     limit: u64 = 256
     stationary: u64 = 0
@@ -161,8 +221,8 @@ priv fn scroll_read() -> ScrollRun needs { std.sys.Fs, std.sys.Env } {
 
 priv fn scroll_view(run: ScrollRun) -> str {
     let active = run.state == "watching" || run.state == "joining"
-    let retry = if run.state == "failed" && run.frames >= 2 { shatter.quote("scroll retry --step PIXELS, --overlap PIXELS or --skip FRAME") } else { "null" }
-    "{\"session\":${run.session},\"frame_states\":${std.json.encode(run.frame_states)},\"failed_pairs\":${std.json.encode(run.failed_pairs)},\"retry\":$retry,\"active\":$active,\"state\":${shatter.quote(run.state)},\"auto\":${run.auto},\"top\":${shatter.quote(run.top)},\"delay_ms\":${run.delay_ms},\"interval_ms\":${run.interval_ms},\"amount\":${run.amount},\"ignore_bottom\":${run.ignore_bottom},\"samples\":${run.samples},\"frames\":${run.frames},\"limit\":${run.limit},\"id\":${shatter.quote(run.id)},\"reason\":${shatter.quote(run.reason)}}"
+    let retry = if run.state == "failed" && run.frames >= 2 { shatter.quote("scroll retry --partial longest|gaps|separate, --step PIXELS, --overlap PIXELS or --skip FRAME") } else { "null" }
+    "{\"session\":${run.session},\"missing\":${std.json.encode(run.missing)},\"partial\":${shatter.quote(run.partial)},\"ids\":${std.json.encode(run.ids)},\"frame_states\":${std.json.encode(run.frame_states)},\"failed_pairs\":${std.json.encode(run.failed_pairs)},\"retry\":$retry,\"active\":$active,\"state\":${shatter.quote(run.state)},\"auto\":${run.auto},\"top\":${shatter.quote(run.top)},\"delay_ms\":${run.delay_ms},\"interval_ms\":${run.interval_ms},\"amount\":${run.amount},\"ignore_bottom\":${run.ignore_bottom},\"samples\":${run.samples},\"frames\":${run.frames},\"limit\":${run.limit},\"id\":${shatter.quote(run.id)},\"reason\":${shatter.quote(run.reason)}}"
 }
 
 priv fn scroll_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
@@ -253,6 +313,11 @@ priv fn preview_scroll(run: ScrollRun, show: bool) needs { World } {
     let w = shatter.field(run.metadata, "w").as_u64() ?? 0
     let h = shatter.field(run.metadata, "h").as_u64() ?? 0
     let payload = "{\"session\":${run.session},\"paths\":${std.json.encode(paths)},\"states\":${std.json.encode(run.frame_states)},\"deltas\":${std.json.encode(run.preview_deltas)},\"w\":$w,\"h\":$h,\"state\":${shatter.quote(run.state)},\"reason\":${shatter.quote(run.reason)},\"sample\":${run.preview_sample},\"visible\":${show && !run.preview_sample && !dev() && run.state != "done"}}"
+    payload = shatter.put(payload, "failed_pairs", std.json.encode(run.failed_pairs))
+    payload = shatter.put(payload, "suggestions", std.json.encode(run.suggestions))
+    payload = shatter.put(payload, "usable_height", "${run.usable_height}")
+    payload = shatter.put_text(payload, "partial", run.partial)
+    payload = shatter.put(payload, "missing", std.json.encode(run.missing))
     let _ = shatter.native.call("scroll.preview", payload)
 }
 
@@ -409,6 +474,12 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>, client: 
     let states = std.json.decode<Vec<str>>(shatter.field(plan, "frame_states").encode()) ?? []
     if states.len() == numbers.len() {
         run.failed_pairs = std.json.decode<Vec<Vec<u64>>>(shatter.field(plan, "failed_pairs").encode()) ?? []
+        run.suggestions = std.json.decode<Vec<Vec<i64>>>(shatter.field(plan, "suggestions").encode()) ?? []
+        run.skipped = skip.clone()
+        run.usable_height = shatter.field(plan, "usable_height").as_i64() ?? 0
+        run.missing = std.json.decode<Vec<str>>(shatter.field(plan, "missing").encode()) ?? []
+        run.partial = shatter.text(plan, "partial")
+        run.ids = std.json.decode<Vec<str>>(shatter.field(result, "ids").encode()) ?? []
         run.frame_states = []
         let at: u64 = 0
         for i in 0..run.frames {
@@ -437,7 +508,7 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>, client: 
 }
 
 priv fn retry_scroll(mut run: ScrollRun, request: str, client: i32) -> str needs { World } fails { std.sys.IoError } {
-    let issue = stitch_destination(request, ["out", "session", "step", "overlap", "skip"])
+    let issue = stitch_destination(request, ["out", "session", "step", "overlap", "skip", "partial", "steps"])
     if !issue.is_empty() { return issue }
     let step_issue = checked_step(request, true)
     if !step_issue.is_empty() { return step_issue }

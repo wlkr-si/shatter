@@ -154,6 +154,8 @@ Use `remote list ID [FOLDER]` to browse a storage server and `remote download ID
 
 Use `stitch FIRST.png SECOND.png --dry-run --json` to inspect the offsets and frame states before saving. When rows repeat, give a known `--step PX`. Check `ambiguous` for estimates. Fixed edges appear once. Use `--ignore-bottom PX` to cut rows from the bottom.
 
+If the page will not join, `stitch FILES --partial longest|gaps|separate` and `scroll retry --partial longest|gaps|separate` save the longest proven stretch, one PNG with visible gaps, or separate Library captures in order. Check `missing` and `stretches` in the dry run or final `stitch` plan. Separate captures return `ids` and take no `--out`. The default keeps asking. Look for the `partial` or `estimated` tag in history.
+
 For a failed scrolling capture, use `scroll status` to find the bad pairs. Preview a repair with `scroll retry --skip FRAME --dry-run`, or supply a known `--step PX` or `--overlap PX`. Rerun to save the joined page, or use `scroll discard` to clear the private frames.
 
 Use `scroll shot FILE.png` to see join states and `scroll pan POINTS` to move through the preview. `scroll start --top` uses a supported scrollbar when Accessibility is already allowed. Use `--no-top` to override `scroll_top_first` for one run.

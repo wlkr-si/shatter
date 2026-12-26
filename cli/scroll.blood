@@ -10,6 +10,7 @@ pub fn stitch_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if !arg.starts_with("--") { files.push(absolute(arg)); continue }
         if i >= args.len() || args[i].starts_with("--") { return usage("Give a value after $arg.") }
         match arg {
+            "--partial" => { request = shatter.put_text(request, "partial", args[i]) }
             "--out" => { request = shatter.put_text(request, "out", absolute(args[i])) }
             "--ignore-bottom" => { request = shatter.put(request, "ignore_bottom", "${std.num.parse_u64(args[i]) ?? 8193}") }
             "--step" => { request = shatter.put(request, "step", "${std.num.parse_i64(args[i]) ?? 0}") }
@@ -30,6 +31,7 @@ priv fn scroll_repair(args: Vec<str>, request: str) -> str needs { World } {
         let value = args[i+1]
         match args[i] {
             "--session" => { next = shatter.put(next, "session", "${std.num.parse_u64(value) ?? 0}") }
+            "--partial" if retry => { next = shatter.put_text(next, "partial", value) }
             "--out" if retry => { next = shatter.put_text(next, "out", absolute(value)) }
             "--step" if retry => { next = shatter.put(next, "step", "${std.num.parse_i64(value) ?? 0}") }
             "--overlap" if retry => { next = shatter.put(next, "overlap", "${std.num.parse_u64(value) ?? 0}") }

@@ -1,6 +1,7 @@
 #import "image.h"
 #import "motion.h"
 #import <Accelerate/Accelerate.h>
+#import <CoreText/CoreText.h>
 #import <ApplicationServices/ApplicationServices.h>
 
 enum { Columns = 64, Gutter = 40 };
@@ -155,7 +156,7 @@ static int FixedWidth(Frame frame, int top, int bottom, int x, int count, NSArra
   return 0;
 }
 
-static void DrawSidebar(Frame frame, int top, int height, uint32_t *output, int width, int rows, int x, int count) {
+static void DrawSidebar(Frame frame, int top, int height, uint32_t *output, int width, int rows, int x, int count, int begin, int end) {
   if (!count) return;
   const uint32_t *fill = NULL;
   int fewest = count;
@@ -169,9 +170,9 @@ static void DrawSidebar(Frame frame, int top, int height, uint32_t *output, int 
     }
     if (!fewest) break;
   }
-  for (int y = 0; y < rows; y++) {
+  for (int y = MAX(0,begin-top); y < MIN(rows,end-top); y++) {
     const uint32_t *row = y < height ? frame.pixels + (top+y) * frame.w + x : fill;
-    memcpy(output + (top+y) * width + x, row, count * sizeof(uint32_t));
+    memcpy(output + (top+y-begin) * width + x, row, count * sizeof(uint32_t));
   }
 }
 
@@ -405,11 +406,11 @@ static BOOL CheckIntermediate(NSArray *files, NSUInteger middle, int w, int h, i
   return valid;
 }
 
-static BOOL PinnedPatch(NSData *first, NSData *second, int top, int end, int dy) {
-  if (!dy) return NO;
+static NSRange PinnedPatch(NSData *first, NSData *second, int top, int end, int dy, int inset) {
+  if (!dy) return NSMakeRange(0,0);
   const float *a = first.bytes, *b = second.bytes;
   int firstEdge[2] = {-1, -1};
-  for (int y = top+1; y < end; y++) {
+  for (int y = top+inset+1; y < end-inset; y++) {
     int run[2] = {0, 0};
     for (int x = 0; x < Columns; x++) {
       int at = y*Columns+x;
@@ -422,11 +423,20 @@ static BOOL PinnedPatch(NSData *first, NSData *second, int top, int end, int dy)
         run[side] = moves ? run[side]+1 : 0;
         if (run[side] < Columns/8) continue;
         if (firstEdge[side] < 0) firstEdge[side] = y;
-        if (y - firstEdge[side] >= 8) return YES;
+        if (y - firstEdge[side] < 8) continue;
+        const float *here = side ? b : a, *away = side ? a : b;
+        int begin = firstEdge[side], stop = y;
+        while (begin > top && begin+shift > top &&
+               Different(here+(begin-1)*Columns, away+(begin+shift-1)*Columns, 2, 1)) begin--;
+        while (stop < end && stop+shift < end &&
+               Different(here+stop*Columns, away+(stop+shift)*Columns, 2, 1)) stop++;
+        if (begin+shift == top) begin = top;
+        if (stop+shift == end) stop = end;
+        return NSMakeRange(begin, stop-begin);
       }
     }
   }
-  return NO;
+  return NSMakeRange(0,0);
 }
 
 static BOOL OnlyBlankOutside(NSData *one, NSData *two, NSData *three, int top, int end, int dy) {
@@ -590,7 +600,7 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     int dy = [pair.firstObject[@"dy"] intValue];
     if ([pair.firstObject[@"error"] doubleValue] <= .005) direction += (dy > 0) - (dy < 0);
   }
-  NSMutableIndexSet *patches = [NSMutableIndexSet indexSet];
+  NSRange patches[256] = {0};
   for (NSUInteger i = 0; i < pairs.count; i++) @autoreleasepool {
     NSArray *pair = pairs[i];
     NSDictionary *best = pair.firstObject;
@@ -614,14 +624,52 @@ static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, S
     if (!dy || [best[@"between"] boolValue]) continue;
     int bar = ScrollBar(margins[first], margins[i+1], h, top, bottom, dy);
     right = MAX(right, bar);
-    if ((distance > 0 || [best[@"masked"] boolValue]) && PinnedPatch(strips[first], strips[i+1], top, h-bottom, dy)) [patches addIndex:i];
+    if (distance > 0 || [best[@"masked"] boolValue]) {
+      NSRange patch = PinnedPatch(strips[first], strips[i+1], top, h-bottom, dy, inset);
+      if (patch.length) {
+        patches[first] = patches[first].length ? NSUnionRange(patches[first], patch) : patch;
+        patches[i+1] = patch;
+      }
+    }
   }
-  if (patches.count >= 2) [patches enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) { pairs[i] = @[]; }];
+  NSMutableArray *covered = [NSMutableArray arrayWithCapacity:files.count];
+  for (NSUInteger i = 0; i < files.count; i++) {
+    NSRange band = patches[i];
+    if (band.length) {
+      for (NSUInteger j = 0; j < files.count; j++)
+        if (patches[j].location == band.location && patches[j].length < band.length) band = patches[j];
+    }
+    [covered addObject:band.length ? @[@(band.location), @(NSMaxRange(band))] : @[]];
+  }
   if (changingSidebar) pairs[0] = @[];
   leading = FixedWidth(first, top, bottom, 0, leading, pairs);
   trailing = FixedWidth(first, top, bottom, w-trailing, MAX(0, trailing-right), pairs);
   return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"ignored": @(ignored),
-           @"left_sidebar": @(leading), @"right_sidebar": @(trailing), @"pairs": pairs};
+           @"left_sidebar": @(leading), @"right_sidebar": @(trailing), @"pairs": pairs, @"covered":covered};
+}
+
+static void DrawGap(CGContextRef canvas, int y, int width, int total, NSString *label) {
+  CGFloat middle = total-y-18;
+  CGContextSetRGBFillColor(canvas, .09, .09, .09, 1);
+  CGContextFillRect(canvas, CGRectMake(0,total-y-36,width,36));
+  CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, NULL);
+  CGColorRef ink = CGColorCreateGenericRGB(1, .79, .4, 1);
+  NSDictionary *attrs = @{(__bridge NSString *)kCTFontAttributeName:(__bridge id)font,
+                          (__bridge NSString *)kCTForegroundColorAttributeName:(__bridge id)ink};
+  for (NSString *text in @[label, @"Gap"]) {
+    NSAttributedString *string = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)string);
+    CGFloat size = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    if (size <= width-4) {
+      CGContextSetTextPosition(canvas, floor((width-size)/2), middle-5);
+      CTLineDraw(line, canvas);
+      CFRelease(line);
+      break;
+    }
+    CFRelease(line);
+  }
+  CGColorRelease(ink);
+  CFRelease(font);
 }
 
 static NSDictionary *Join(NSDictionary *input, ShatterError error) {
@@ -642,50 +690,84 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   NSArray *states = input[@"frame_states"];
   if (states && (![states isKindOfClass:NSArray.class] || states.count != files.count))
     return ShatterFail(error, @"usage", @"Give one state per scroll frame.");
-  NSInteger low = 0, high = 0;
-  for (NSUInteger i = 0; i < offsets.count; i++) {
-    if (i && i+1 < offsets.count && [states[i] isEqual:@"skipped"]) continue;
-    NSInteger y = [offsets[i] integerValue];
-    if (y < -131072 || y > 131072 || y > high + height || y < low - height) {
-      return ShatterFail(error, @"refused", @"Choose a shorter series of overlapping pictures.");
+  NSArray *bands = input[@"covered"];
+  NSArray *parts = input[@"stretches"] ?: @[@{@"start":@0, @"count":@(files.count)}];
+  if ((bands && (![bands isKindOfClass:NSArray.class] || bands.count != files.count)) ||
+      ![parts isKindOfClass:NSArray.class] || !parts.count || parts.count > 768)
+    return ShatterFail(error, @"usage", @"Give the measured stretches of the page.");
+  NSInteger total = 36*(parts.count-1);
+  typedef struct { NSInteger start, stop, low, high, begin, end; } Stretch;
+  NSMutableData *storage = [NSMutableData dataWithLength:parts.count*sizeof(Stretch)];
+  Stretch *spans = storage.mutableBytes;
+  for (NSUInteger n = 0; n < parts.count; n++) {
+    NSDictionary *part = parts[n];
+    NSInteger start = [part[@"start"] integerValue], count = [part[@"count"] integerValue];
+    if (start < 0 || start >= (NSInteger)files.count || count < 1 || count > (NSInteger)files.count-start)
+      return ShatterFail(error, @"usage", @"Choose consecutive frames from the page.");
+    NSInteger low = 0, high = 0;
+    for (NSInteger i = start; i < start+count; i++) {
+      if ([states[i] isEqual:@"skipped"]) continue;
+      NSInteger y = [offsets[i] integerValue];
+      if (y < -131072 || y > 131072 || y > high+height || y < low-height)
+        return ShatterFail(error, @"refused", @"Choose a shorter series of overlapping pictures.");
+      low = MIN(low, y);
+      high = MAX(high, y);
     }
-    low = MIN(low, y);
-    high = MAX(high, y);
+    NSInteger begin = [part[@"begin"] integerValue], end = part[@"end"] ? [part[@"end"] integerValue] : high-low+h-ignored;
+    if (begin < 0 || end <= begin || end > high-low+h-ignored)
+      return ShatterFail(error, @"usage", @"Choose rows within the joined picture.");
+    spans[n] = (Stretch){start,start+count,low,high,begin,end};
+    total += end-begin;
   }
-  NSInteger total = high - low + h - ignored;
-  if (total > 131072 || width * total > 134217728 || (uint64_t)files.count * w * h > 536870912) return ShatterFail(error, @"refused", @"Choose a smaller area or a shorter page.");
+  if (total > 131072 || width * total > 134217728 || (uint64_t)files.count * w * h > 536870912)
+    return ShatterFail(error, @"refused", @"Choose a smaller area or a shorter page.");
   CGContextRef canvas = Bitmap((int)width, (int)total);
   if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the scroll picture.");
-  uint32_t *output = CGBitmapContextGetData(canvas);
-  for (NSUInteger i = 0; i < files.count; i++) @autoreleasepool {
-    if (ShatterFilmClientGone(input)) {
-      CGContextRelease(canvas);
-      return ShatterFail(error, @"refused", @"The scroll join was canceled.");
+  NSInteger base = 0;
+  for (NSUInteger n = 0; n < parts.count; n++) {
+    Stretch span = spans[n];
+    if (n) {
+      NSString *label = span.start == spans[n-1].start ?
+        [NSString stringWithFormat:@"Covered rows %ld–%ld",spans[n-1].end+1,span.begin] :
+        [NSString stringWithFormat:@"Gap between frames %@ and %@",parts[n-1][@"last"],parts[n][@"first"]];
+      DrawGap(canvas, (int)base, (int)width, (int)total, label);
+      base += 36;
     }
-    if (i && i+1 < files.count && [states[i] isEqual:@"skipped"]) continue;
-    NSInteger y = [offsets[i] integerValue];
-    CGContextRef context = ReadFrame(files[i], (int)w, (int)h, error);
-    if (!context) {
-      CGContextRelease(canvas);
-      return nil;
+    uint32_t *output = (uint32_t *)CGBitmapContextGetData(canvas) + base*width;
+    NSInteger begin = span.begin, end = span.end, low = span.low, high = span.high;
+    for (NSInteger i = span.start; i < span.stop; i++) @autoreleasepool {
+      if (ShatterFilmClientGone(input)) {
+        CGContextRelease(canvas);
+        return ShatterFail(error, @"refused", @"The scroll join was canceled.");
+      }
+      if ([states[i] isEqual:@"skipped"]) continue;
+      NSInteger y = [offsets[i] integerValue];
+      if ((y-low >= end || y-low+h <= begin) && !(y == low && (leading || trailing))) continue;
+      CGContextRef context = ReadFrame(files[i], (int)w, (int)h, error);
+      if (!context) { CGContextRelease(canvas); return nil; }
+      const uint32_t *pixels = CGBitmapContextGetData(context);
+      if (y == low) {
+        Frame source = {(int)w, (int)h, pixels};
+        int bodyRows = (int)(height + high - low);
+        DrawSidebar(source, top, height, output, width, bodyRows, 0, leading, begin, end);
+        DrawSidebar(source, top, height, output, width, bodyRows, width-trailing, trailing, begin, end);
+        for (NSInteger r = begin; r < MIN(top,end); r++)
+          memcpy(output + (r-begin) * width, pixels + r * w, width * sizeof(uint32_t));
+      }
+      if (y == high) {
+        for (NSInteger r = h-bottom; r < h-ignored; r++) {
+          NSInteger at = r+high-low;
+          if (at >= begin && at < end) memcpy(output+(at-begin)*width, pixels+r*w, width*sizeof(uint32_t));
+        }
+      }
+      NSArray *band = bands[i];
+      for (NSInteger r = MAX(top,begin-y+low); r < MIN(h-bottom,end-y+low); r++) {
+        if (band.count == 2 && r >= [band[0] integerValue] && r < [band[1] integerValue]) continue;
+        memcpy(output+(r+y-low-begin)*width+leading, pixels+r*w+leading, (width-leading-trailing)*sizeof(uint32_t));
+      }
+      CGContextRelease(context);
     }
-    const uint32_t *pixels = CGBitmapContextGetData(context);
-    if (y == low) {
-      Frame source = {(int)w, (int)h, pixels};
-      int bodyRows = (int)(height + high - low);
-      DrawSidebar(source, top, height, output, width, bodyRows, 0, leading);
-      DrawSidebar(source, top, height, output, width, bodyRows, width-trailing, trailing);
-      for (NSInteger r = 0; r < top; r++)
-        memcpy(output + r * width, pixels + r * w, width * sizeof(uint32_t));
-    }
-    if (y == high) {
-      for (NSInteger r = h - bottom; r < h - ignored; r++)
-        memcpy(output + (r+high-low) * width, pixels + r * w, width * sizeof(uint32_t));
-    }
-    for (NSInteger r = y; r < y + height; r++)
-      memcpy(output + (top+r-low) * width + leading, pixels + (top+r-y) * w + leading,
-             (width-leading-trailing) * sizeof(uint32_t));
-    CGContextRelease(context);
+    base += end-begin;
   }
   CGImageRef image = CGBitmapContextCreateImage(canvas);
   CGContextRelease(canvas);

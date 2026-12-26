@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **728 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **732 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 267 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 276 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 124 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 299 | A useful behavior or option is missing or incomplete. |
+| Gap | 294 | A useful behavior or option is missing or incomplete. |
 | Windows | 19 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 19 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -585,14 +585,18 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | GIF frame rate | Ran | `video gif FILE --from 0.5 --to 1.5 --fps 8 --width 260 --out short.gif`. |
 | Animated WebP | Ran | `video webp FILE --fps 6 --width 280 --out short.webp`, or `video apng` with an APNG destination. |
 | APNG | Ran | `video webp FILE --fps 6 --width 280 --out short.webp`, or `video apng` with an APNG destination. |
-| Direct stills to GIF | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
-| Delay in milliseconds | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
-| Repeat count | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
-| Non-looping GIF | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
-| GIF frame stepping | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
-| Lossless GIF trim | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
-| Re-encoded GIF trim | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
-| GIF crop | Gap | Movie inputs work. Standalone animated GIF editing needs a separate path. |
+| Direct stills to GIF | Ran | `video join A B C --delay-ms 350 --plays 3 --out three.gif` wrote three frames. `video info three.gif` and independent decoding agreed on timing and playback count. |
+| Delay in milliseconds | Ran | `video join A B C --delay-ms 350 --plays 3 --out three.gif` wrote three frames. `video info three.gif` and independent decoding agreed on timing and playback count. |
+| Repeat count | Ran | `video join A B C --delay-ms 350 --plays 3 --out three.gif` wrote three frames. `video info three.gif` and independent decoding agreed on timing and playback count. |
+| Non-looping GIF | Ran | `video.join` with `plays:1`, `width:245`, `height:193` and two stills. Use `--plays 0` for continuous looping. |
+| Custom dimensions | Ran | `video.join` with `plays:1`, `width:245`, `height:193` and two stills. Use `--plays 0` for continuous looping. |
+| Re-encoded GIF trim | Ran | `video trim three.gif --from 0.35 --to 1.05 --out two.gif` kept two 350 ms frames with three plays. Whole overlapping frames are retained. Colors can change. |
+| Seek a GIF | Ran | `video frame two.gif --at 0.15 --out frame.png`, `video sheet three.gif --columns 3 --rows 1 --out sheet.png` and `video trim three.gif --out movie.mp4`. |
+| GIF contact sheet | Ran | `video frame two.gif --at 0.15 --out frame.png`, `video sheet three.gif --columns 3 --rows 1 --out sheet.png` and `video trim three.gif --out movie.mp4`. |
+| GIF to MP4 | Ran | `video frame two.gif --at 0.15 --out frame.png`, `video sheet three.gif --columns 3 --rows 1 --out sheet.png` and `video trim three.gif --out movie.mp4`. |
+| GIF frame stepping | Gap | The CLI can seek by time. A trimmed GIF is re-encoded. |
+| Lossless GIF trim | Gap | The CLI can seek by time. A trimmed GIF is re-encoded. |
+| GIF crop | Gap | The CLI can seek by time. A trimmed GIF is re-encoded. |
 | VP8 | Gap | No matching encoder choice in `describe video`. |
 | VP9 | Gap | No matching encoder choice in `describe video`. |
 | AV1 | Gap | No matching encoder choice in `describe video`. |

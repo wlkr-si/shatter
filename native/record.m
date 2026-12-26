@@ -148,12 +148,95 @@ static CGImageRef GIFImage(ShatterGIF *gif, size_t index, ShatterError error) {
   return image;
 }
 
+static NSNumber *GIFPlays(ShatterGIF *gif) {
+  NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyProperties(gif.source, NULL));
+  NSNumber *loops = properties[(__bridge NSString *)kCGImagePropertyGIFDictionary][(__bridge NSString *)kCGImagePropertyGIFLoopCount];
+  return loops ?: @1;
+}
+
+static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterError error) {
+  NSURL *out = VideoURL(input, @"out", error);
+  if (!out) return nil;
+  NSArray *paths = input[@"paths"];
+  NSUInteger first = 0, stop = paths.count;
+  size_t w = [input[@"width"] unsignedIntegerValue], h = [input[@"height"] unsignedIntegerValue];
+  NSNumber *plays = gif ? GIFPlays(gif) : input[@"plays"];
+  double delay = [input[@"delay_ms"] doubleValue] / 1000;
+  if (gif) {
+    double start = [input[@"from"] doubleValue], end = input[@"to"] ? [input[@"to"] doubleValue] : gif.duration;
+    if (!(start >= 0 && start < end && end <= gif.duration + 1e-9))
+      return ShatterFail(error, @"usage", @"Choose start and end times inside the GIF, in seconds.");
+    first = GIFIndex(gif, start);
+    stop = first + 1;
+    while (stop < gif.starts.count && gif.starts[stop].doubleValue < end - 1e-9) stop++;
+    w = gif.width;
+    h = gif.height;
+  }
+  BOOL dry = [input[@"dry"] boolValue];
+  NSMutableData *data = [NSMutableData data];
+  CGImageDestinationRef dest = dry ? NULL : CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypeGIF.identifier, stop-first, NULL);
+  if (!dry && !dest) return ShatterFail(error, @"failed", @"Cannot start GIF encoding.");
+  CIContext *context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:100];
+  double duration = 0;
+  @try {
+    if (dest && plays.integerValue != 1) {
+      NSDictionary *options = @{(__bridge NSString *)kCGImagePropertyGIFDictionary:
+          @{(__bridge NSString *)kCGImagePropertyGIFLoopCount:plays}};
+      CGImageDestinationSetProperties(dest, (__bridge CFDictionaryRef)options);
+    }
+    for (NSUInteger i = first; i < stop; i++) @autoreleasepool {
+      if (until.timeIntervalSinceNow <= 0 || ShatterFilmClientGone(input))
+        return ShatterFail(error, @"timeout", @"Try a shorter GIF.");
+      CIImage *picture = nil;
+      if (gif) {
+        double next = i+1 < gif.starts.count ? gif.starts[i+1].doubleValue : gif.duration;
+        delay = next - gif.starts[i].doubleValue;
+      } else {
+        picture = ShatterReadImage(paths[i], @"refused", @"Choose readable still pictures for the GIF.", error);
+        if (!picture) return nil;
+        if (!w) w = picture.extent.size.width;
+        if (!h) h = picture.extent.size.height;
+      }
+      if (!w || !h || w > 16384 || h > 16384 || w*h > 16777216 || w*h > 67108864 / (stop-first))
+        return ShatterFail(error, @"refused", @"Use smaller frames or fewer than 64 megapixels in total.");
+      duration += delay;
+      if (dry) continue;
+      CGImageRef frame = NULL;
+      if (gif) {
+        frame = GIFImage(gif, i, error);
+        if (!frame) return nil;
+      } else {
+        CGRect extent = picture.extent;
+        if (!(extent.size.width > 0 && extent.size.height > 0)) return ShatterFail(error, @"refused", @"Choose a nonempty picture.");
+        double scale = MIN(w / extent.size.width, h / extent.size.height);
+        CGAffineTransform transform = CGAffineTransformMake(scale, 0, 0, scale,
+            w/2.0 - scale*CGRectGetMidX(extent), h/2.0 - scale*CGRectGetMidY(extent));
+        frame = [context createCGImage:[picture imageByApplyingTransform:transform] fromRect:CGRectMake(0,0,w,h)];
+        if (!frame) return ShatterFail(error, @"failed", @"Cannot fit a picture to this GIF.");
+      }
+      NSDictionary *timing = @{(__bridge NSString *)kCGImagePropertyGIFDictionary:
+          @{(__bridge NSString *)kCGImagePropertyGIFDelayTime:@(delay), (__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime:@(delay)}};
+      CGImageDestinationAddImage(dest, frame, (__bridge CFDictionaryRef)timing);
+      CGImageRelease(frame);
+    }
+    if (dest) {
+      if (!CGImageDestinationFinalize(dest)) return ShatterFail(error, @"failed", @"The GIF could not be encoded.");
+      if (!ShatterWriteImage(data, out.path, NSDataWritingWithoutOverwriting, error)) return nil;
+    }
+    return @{@"changed":@((BOOL)!dry), @"dry":@(dry), @"path":out.path, @"frames":@(stop-first), @"w":@(w), @"h":@(h),
+             @"duration":@(duration), @"plays":plays, @"bytes":@(data.length)};
+  } @finally {
+    if (dest) CFRelease(dest);
+  }
+}
+
 static NSDictionary *GIFInfo(ShatterGIF *gif) {
   NSNumber *bytes = nil;
   [gif.url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
   return @{@"path":gif.url.path, @"w":@(gif.width), @"h":@(gif.height), @"duration":@(gif.duration),
            @"fps":@(gif.starts.count / gif.duration), @"frames":@(gif.starts.count), @"audio_tracks":@0,
-           @"codec":@"gif", @"bytes":bytes ?: @0};
+           @"codec":@"gif", @"plays":GIFPlays(gif), @"bytes":bytes ?: @0};
 }
 
 static NSDictionary *Written(NSURL *out, ShatterError error) {
@@ -460,6 +543,7 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
 }
 
 static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
+  if ([input[@"format"] isEqual:@"gif"]) return GIFSequence(input, nil, error);
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
   int w = [input[@"width"] intValue], h = [input[@"height"] intValue];
@@ -574,6 +658,7 @@ static NSDictionary *JoinVideo(NSDictionary *input, ShatterError error) {
 static NSDictionary *TrimGIF(NSDictionary *input, ShatterError error) {
   ShatterGIF *gif = ReadGIF(input, error);
   if (!gif) return nil;
+  if ([input[@"format"] isEqual:@"gif"]) return GIFSequence(input, gif, error);
   NSURL *out = VideoURL(input, @"out", error);
   if (!out) return nil;
   if (![out.pathExtension.lowercaseString isEqual:@"mp4"])

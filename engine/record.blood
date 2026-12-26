@@ -18,6 +18,7 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "quality" => (value.as_f64() ?? -1.0) >= 0.0 && (value.as_f64() ?? 101.0) <= 100.0,
                 "lossless" => value.is_bool(),
                 "at" | "from" | "to" => (value.as_f64() ?? -1.0) >= 0.0,
+                "plays" => (value.as_u64() ?? 65537) <= 65536,
                 "paths" => value is .List { .. },
                 "duration" | "still" => (value.as_f64() ?? 0.0) > 0.0,
                 _ => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 2147483647,
@@ -29,17 +30,26 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
 }
 
 pub fn join_video(request: str, client: i32) -> str needs { World } {
-    let issue = media_options(request, ["paths", "out", "width", "height", "still"])
+    let gif = std.text.lower(shatter.text(request, "out")).ends_with(".gif")
+    let allowed: Vec<str> = if gif { ["paths", "out", "width", "height", "delay_ms", "plays"] } else { ["paths", "out", "width", "height", "still"] }
+    let issue = media_options(request, allowed)
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let files = std.json.decode<Vec<str>>(shatter.field(request, "paths").encode()) ?? []
     let out = shatter.text(request, "out")
-    if files.is_empty() || files.len() > 128 || !std.text.lower(out).ends_with(".mp4") {
+    if gif && (files.len() < 2 || files.len() > 128) { return shatter.refuse("usage", "Give 2 to 128 pictures for an animated GIF.") }
+    if !gif && (files.is_empty() || files.len() > 128 || !std.text.lower(out).ends_with(".mp4")) {
         return shatter.refuse("usage", "Give 1 to 128 pictures or videos and --out FILE.mp4.")
     }
-    let w = shatter.field(request, "width").as_u64() ?? 1280
-    let h = shatter.field(request, "height").as_u64() ?? 720
+    let w = shatter.field(request, "width").as_u64() ?? (if gif { 0 } else { 1280 })
+    let h = shatter.field(request, "height").as_u64() ?? (if gif { 0 } else { 720 })
+    let delay = shatter.field(request, "delay_ms").as_u64() ?? 500
+    let plays = shatter.field(request, "plays").as_u64() ?? 0
     let still = shatter.field(request, "still").as_f64() ?? 3.0
-    if w < 16 || w > 4096 || h < 16 || h > 4096 || w % 2 != 0 || h % 2 != 0 || w * h > 9437184 || still < 0.01 || still > 600.0 {
+    if gif {
+        if (w == 0) != (h == 0) || w > 16384 || h > 16384 || delay < 10 || delay > 600000 || delay % 10 != 0 {
+            return shatter.refuse("usage", "Give both GIF dimensions or neither, and a delay from 10 to 600000 ms in steps of 10.")
+        }
+    } else if w < 16 || w > 4096 || h < 16 || h > 4096 || w % 2 != 0 || h % 2 != 0 || w * h > 9437184 || still < 0.01 || still > 600.0 {
         return shatter.refuse("usage", "Use even sides from 16 to 4096, up to 9 megapixels, and hold each picture for 0.01 to 600 seconds.")
     }
     try {
@@ -49,10 +59,14 @@ pub fn join_video(request: str, client: i32) -> str needs { World } {
         }
         if shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?) { return shatter.refuse("refused", "Use the CLI to write to that folder.") }
         if std.sys.Fs.exists(out)? { return shatter.refuse("conflict", "Choose a new output file.") }
-        let stage = "${home()}/run/outbox/transfer-join-${std.sys.Clock.now()}.mp4"
+        let ext = if gif { "gif" } else { "mp4" }
+        let stage = "${home()}/run/outbox/transfer-join-${std.sys.Clock.now()}.$ext"
         defer { std.sys.Fs.remove(stage) ?? () }
         let dry = shatter.flag(request, "dry")
         let plan = "{\"paths\":${std.json.encode(files)},\"width\":$w,\"height\":$h,\"still\":$still,\"client\":$client,\"dry\":$dry,\"out\":${shatter.quote(stage)}}"
+        if gif {
+            plan = shatter.put_text(shatter.put(shatter.put(plan, "plays", "$plays"), "delay_ms", "$delay"), "format", "gif")
+        }
         let reply = shatter.native.call("video.join", plan)
         if !shatter.text(reply, "code").is_empty() { return reply }
         if !dry {
@@ -89,6 +103,10 @@ pub fn video(request: str) -> str needs { World } {
         if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output file.") }
         if (op == "video.webp" || op == "video.apng") && !std.text.lower(out).ends_with(if op == "video.webp" { ".webp" } else { ".apng" }) {
             return shatter.refuse("usage", "Match the output extension to the animation format.")
+        }
+        if op == "video.trim" && std.text.lower(out).ends_with(".gif") {
+            if !std.text.lower(shatter.text(request, "path")).ends_with(".gif") { return shatter.refuse("usage", "For movie input use video gif to create a GIF.") }
+            return shatter.native.call(op, shatter.put_text(request, "format", "gif"))
         }
         if shatter.flag(request, "dry") && op != "video.webp" && op != "video.apng" {
             if op != "video.sample" {

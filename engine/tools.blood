@@ -102,5 +102,115 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
 
 pub fn tool_request(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
-    try { picture_tools(op, request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    try { if op.starts_with("image.") { picture_tools(op, request)? } else { read_tool(op, request)? } } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn measure(req: str) -> str {
+    let points: Vec<f64> = []
+    for key in ["x", "y", "x2", "y2"] {
+        let .Some(n) = shatter.field(req, key).as_f64() else { return shatter.refuse("usage", "Give two points.") }
+        if n.abs() > 10000000.0 { return shatter.refuse("usage", "Choose points within ten million units.") }
+        points.push(n)
+    }
+    let scale = option_count(req, "scale", 1)
+    if scale < 1 || scale > 8 { return shatter.refuse("usage", "Choose a pixel scale from 1 to 8.") }
+    let dx = (points[2] - points[0]) * scale.to_f64()
+    let dy = (points[3] - points[1]) * scale.to_f64()
+    let distance = (dx*dx + dy*dy).sqrt()
+    let angle = std.f64.atan2(dy, dx) * 57.29577951308232
+    "{\"dx\":$dx,\"dy\":$dy,\"w\":${dx.abs()},\"h\":${dy.abs()},\"area\":${(dx*dy).abs()},\"distance\":$distance,\"degrees\":$angle,\"scale\":$scale}"
+}
+
+priv fn folder_index(req: str) -> str needs { World } fails { std.sys.IoError } {
+    let folder = shatter.text(req, "folder")
+    let problem = check_tool_path(folder, false)?
+    if !problem.is_empty() { return problem }
+    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { return shatter.refuse("usage", "Choose a folder.") }
+    let root = std.sys.Fs.resolve(folder)?
+    let items: Vec<str> = []
+    let pending: Vec<str> = [""]
+    let bytes: u64 = 0
+    let i: u64 = 0
+    let size: u64 = 0
+    while i < pending.len() {
+        let prefix = pending[i].clone()
+        i += 1
+        let dir = std.path.join(root, prefix)
+        if shatter.guarded_path(dir) || std.sys.Fs.resolve(dir)? != std.path.normalize(dir) { continue }
+        for entry in std.sys.Fs.list(dir)? {
+            if entry.name.starts_with(".") { continue }
+            let name = "$prefix${entry.name}"
+            if entry.kind is .Dir && shatter.flag(req, "recursive") {
+                pending.push("$name/")
+            } else if entry.kind is .File {
+                let info = std.sys.Fs.lstat(std.path.join(root, name))?
+                if !(info.kind is .File) { continue }
+                bytes += info.len
+                let row = "{\"name\":${shatter.quote(name)},\"bytes\":${info.len}}"
+                size += row.len()
+                items.push(row)
+            }
+            if pending.len() + items.len() > 10001 || size > 4000000 {
+                return shatter.refuse("refused", "Choose a smaller folder with up to 10000 entries.")
+            }
+        }
+    }
+    items.sort()
+    "{\"count\":${items.len()},\"bytes\":$bytes,\"items\":[${std.text.join(items, ",")}]}"
+}
+
+priv fn inspect_window(request: str) -> str needs { World } {
+    let id = option_count(request, "id", 0)
+    if id == 0 || id > 4294967295 { return shatter.refuse("usage", "Choose an ID from windows.") }
+    let result = screen_query(r#"{"ask":"windows"}"#)
+    if !shatter.text(result, "error").is_empty() { return result }
+    if shatter.field(result, "windows") is .List { items } {
+        for i in 0..items.len() {
+            let item = items[i]
+            if (item.get("id") ?? .Null).as_u64() == .Some(id) { return item.encode() }
+        }
+    }
+    shatter.refuse("not-found", "Choose an open window ID from windows.")
+}
+
+priv fn read_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
+    if op == "ruler" { return measure(req) }
+    if op == "window.inspect" { return inspect_window(req) }
+    if op == "index" { return folder_index(req)? }
+    if op == "network" || op == "clipboard.view" {
+        if !shatter.field(req, "pasteboard").is_null() && shatter.text(req, "pasteboard").trim().is_empty() {
+            return shatter.refuse("usage", "Choose a named pasteboard or omit it.")
+        }
+        return shatter.native.call(op, req)
+    }
+    if op == "color.convert" {
+        if !shatter.field(req, "path").is_null() {
+            for k in ["x", "y"] {
+                if shatter.field(req, k).as_u64().is_none() { return shatter.refuse("usage", "Choose a pixel from the top left.") }
+            }
+        } else {
+            if shatter.field(req, "hex").is_null() {
+                for k in ["r", "g", "b"] {
+                    if option_count(req, k, 256) > 255 { return shatter.refuse("usage", "Choose a hex colour or RGB components from 0 to 255.") }
+                }
+            }
+            if !shatter.field(req, "hex").is_null() && !shatter.field(req, "hex").is_str() { return shatter.refuse("usage", "Give hex as text.") }
+            return shatter.native.call(op, req)
+        }
+    }
+    let path = shatter.text(req, "path")
+    let issue = check_tool_path(path, true)?
+    if !issue.is_empty() { return issue }
+    let expected = std.text.lower(shatter.text(req, "check"))
+    if op == "file.hash" && !shatter.field(req, "check").is_null() {
+        if expected.len() != 64 { return shatter.refuse("usage", "Give a 64-digit SHA-256 digest.") }
+        for c in expected.chars() {
+            if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return shatter.refuse("usage", "Give a hexadecimal digest.") }
+        }
+    }
+    let reply = shatter.native.call(op, req)
+    if op == "file.hash" && !expected.is_empty() && shatter.text(reply, "error").is_empty() {
+        return shatter.put(reply, "match", std.json.encode(expected == shatter.text(reply, "sha256")))
+    }
+    reply
 }

@@ -1,4 +1,8 @@
 #import "bridge.h"
+#import <CommonCrypto/CommonDigest.h>
+#import <ifaddrs.h>
+#import <net/if.h>
+#import <net/if_dl.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -130,7 +134,137 @@ static NSDictionary *Compare(NSDictionary *input, NSError **error) {
   return result;
 }
 
+static NSDictionary *Digest(NSString *path, NSError **error) {
+  NSInputStream *stream = [NSInputStream inputStreamWithFileAtPath:path];
+  [stream open];
+  CC_SHA256_CTX ctx;
+  CC_SHA256_Init(&ctx);
+  uint8_t block[32768], digest[CC_SHA256_DIGEST_LENGTH];
+  NSInteger n;
+  uint64_t bytes = 0;
+  while ((n = [stream read:block maxLength:sizeof(block)]) > 0) {
+    CC_SHA256_Update(&ctx, block, (CC_LONG)n);
+    bytes += n;
+  }
+  [stream close];
+  if (n < 0 || !stream) {
+    *error = ShatterRefusal(@"failed", @"Could not read the file to the end.");
+    return nil;
+  }
+  CC_SHA256_Final(digest, &ctx);
+  NSMutableString *hex = [NSMutableString string];
+  for (size_t i = 0; i < sizeof(digest); i++) [hex appendFormat:@"%02x", digest[i]];
+  return @{@"sha256": hex, @"bytes": @(bytes)};
+}
+
+static NSDictionary *Colour(NSDictionary *input, NSError **error) {
+  CGFloat r, g, b, a = 1;
+  if (input[@"path"]) {
+    CGImageRef image = Pixels(input[@"path"], error);
+    if (!image) return nil;
+    NSUInteger x = [input[@"x"] unsignedIntegerValue], y = [input[@"y"] unsignedIntegerValue];
+    if (x >= CGImageGetWidth(image) || y >= CGImageGetHeight(image)) {
+      CGImageRelease(image);
+      *error = ShatterRefusal(@"usage", @"Choose a pixel inside the picture.");
+      return nil;
+    }
+    CGImageRef sample = CGImageCreateWithImageInRect(image, CGRectMake(x,y,1,1));
+    CGImageRelease(image);
+    CGContextRef c = Canvas(1,1,error);
+    if (!sample || !c) { CGImageRelease(sample); CGContextRelease(c); return nil; }
+    CGContextDrawImage(c, CGRectMake(0,0,1,1), sample);
+    CGImageRelease(sample);
+    uint8_t *p = CGBitmapContextGetData(c);
+    a = p[3] / 255.;
+    r = p[0] / (double)MAX(p[3],1);
+    g = p[1] / (double)MAX(p[3],1);
+    b = p[2] / (double)MAX(p[3],1);
+    CGContextRelease(c);
+  } else if (input[@"hex"]) {
+    NSString *s = input[@"hex"];
+    if ([s hasPrefix:@"#"]) s = [s substringFromIndex:1];
+    NSCharacterSet *other = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
+    if ((s.length != 6 && s.length != 8) || [s rangeOfCharacterFromSet:other].location != NSNotFound) {
+      *error = ShatterRefusal(@"usage", @"Give a colour like #12AB34 or #12AB34FF.");
+      return nil;
+    }
+    uint32_t n = (uint32_t)strtoul(s.UTF8String, NULL, 16);
+    if (s.length == 8) { a = (n & 255)/255.; n >>= 8; }
+    r = (n >> 16)/255.;
+    g = ((n >> 8) & 255)/255.;
+    b = (n & 255)/255.;
+  } else {
+    r = [input[@"r"] doubleValue]/255.;
+    g = [input[@"g"] doubleValue]/255.;
+    b = [input[@"b"] doubleValue]/255.;
+  }
+  NSColor *color = [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
+  CGFloat hue, sat, value;
+  [color getHue:&hue saturation:&sat brightness:&value alpha:NULL];
+  CGFloat light = value * (1-sat/2);
+  CGFloat saturation = light <= 0 || light >= 1 ? 0 : (value-light)/MIN(light,1-light);
+  NSString *hex = [NSString stringWithFormat:@"#%02lX%02lX%02lX", lround(r*255), lround(g*255), lround(b*255)];
+  if (a < 1) hex = [hex stringByAppendingFormat:@"%02lX", lround(a*255)];
+  return @{@"hex": hex, @"rgb": @[@(lround(r*255)), @(lround(g*255)), @(lround(b*255))], @"alpha": @(a),
+           @"hsl": @[@(hue*360), @(saturation*100), @(light*100)], @"hsv": @[@(hue*360), @(sat*100), @(value*100)]};
+}
+
+static NSDictionary *Counters(NSError **error) {
+  struct ifaddrs *addresses;
+  if (getifaddrs(&addresses)) {
+    *error = ShatterRefusal(@"failed", @"Could not read network counters.");
+    return nil;
+  }
+  NSMutableArray *items = [NSMutableArray array];
+  for (struct ifaddrs *it = addresses; it; it = it->ifa_next) {
+    if (!it->ifa_addr || it->ifa_addr->sa_family != AF_LINK || !it->ifa_data || !(it->ifa_flags & IFF_UP)) continue;
+    struct if_data *stats = it->ifa_data;
+    [items addObject:@{@"interface": @(it->ifa_name), @"received": @(stats->ifi_ibytes), @"sent": @(stats->ifi_obytes)}];
+  }
+  freeifaddrs(addresses);
+  return @{@"interfaces": items};
+}
+
+static id Printable(id value) {
+  if ([value isKindOfClass:NSDictionary.class]) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    for (id key in value) d[[key description]] = Printable(value[key]);
+    return d;
+  }
+  if ([value isKindOfClass:NSArray.class]) {
+    NSMutableArray *a = [NSMutableArray array];
+    for (id v in value) [a addObject:Printable(v)];
+    return a;
+  }
+  if ([value isKindOfClass:NSData.class]) return @{@"bytes": @([value length])};
+  if ([value isKindOfClass:NSNumber.class] && isfinite([value doubleValue])) return value;
+  return [value description];
+}
+
+
 void ShatterOpenTools(void) {
+  ShatterRegister(@"file.hash", ^NSDictionary *(NSDictionary *input, NSError **error) { return Digest(input[@"path"], error); });
+  ShatterRegister(@"color.convert", ^NSDictionary *(NSDictionary *input, NSError **error) { return Colour(input, error); });
+  ShatterRegister(@"network", ^NSDictionary *(NSDictionary *input, NSError **error) { return Counters(error); });
+  ShatterRegister(@"file.metadata", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *path = input[@"path"];
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:error];
+    if (!attrs) return nil;
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    NSDictionary *info = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
+    if (source) CFRelease(source);
+    return @{@"bytes": @(attrs.fileSize), @"modified": @(attrs.fileModificationDate.timeIntervalSince1970),
+             @"created": @(attrs.fileCreationDate.timeIntervalSince1970), @"image": Printable(info ?: @{})};
+  });
+  ShatterRegisterMain(@"clipboard.view", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *name = input[@"pasteboard"];
+    NSPasteboard *board;
+    if (name.length && ![name isEqual:NSPasteboardNameGeneral]) board = [NSPasteboard pasteboardWithName:name];
+    else if (!shatter_resident() || [NSProcessInfo.processInfo.environment[@"SHATTER_DEV"] isEqual:@"1"])
+      board = [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"si.wlkr.shatter.dev.%d", getpid()]];
+    else board = NSPasteboard.generalPasteboard;
+    return @{@"change": @(board.changeCount), @"types": board.types ?: @[]};
+  });
   ShatterRegister(@"image.combine", ^NSDictionary *(NSDictionary *input, NSError **error) { return Combine(input, error); });
   ShatterRegister(@"image.split", ^NSDictionary *(NSDictionary *input, NSError **error) { return Split(input, error); });
   ShatterRegister(@"image.compare", ^NSDictionary *(NSDictionary *input, NSError **error) { return Compare(input, error); });

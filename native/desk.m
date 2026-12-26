@@ -500,6 +500,8 @@ static NSString *ToastClick(NSDictionary *clicks, NSString *button) {
 @property BOOL dragging;
 @property BOOL failure;
 @property BOOL failedCopy;
+@property BOOL retrying;
+@property BOOL unconfirmed;
 @property NSNumber *duration;
 @property BOOL hovered;
 @property BOOL mirrorButtons;
@@ -606,7 +608,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   details[@"fade_ms"] = _options[@"toast_fade_ms"] ?: @100;
   details[@"rect"] = @{@"x":@(NSMinX(_target)-NSMinX(_displayFrame)),@"y":@(NSMaxY(_displayFrame)-NSMaxY(_target)),
     @"w":@(NSWidth(_target)),@"h":@(NSHeight(_target))};
-  if (_failure) details[@"message"] = _failedCopy ? @"Not copied" : @"Couldn’t save capture.";
+  if (_failure) details[@"message"] = _unconfirmed ? @"Copy unconfirmed" : _failedCopy ? @"Not copied" : @"Couldn’t save capture.";
   else details[@"drag"] = @"copy";
   return details;
 }
@@ -649,7 +651,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
   CancelExpiry();
   NSUInteger seconds = [_options[@"toast_seconds"] unsignedIntegerValue];
   if (!_options[@"toast_seconds"]) seconds = 4;
-  if (!seconds || self.hovered || self.dragging) return;
+  if (!seconds || self.hovered || self.dragging || self.retrying) return;
   expiry = [NSTimer scheduledTimerWithTimeInterval:(_failure && seconds == 4 ? 8 : seconds) repeats:NO block:^(NSTimer *timer) {
     ShatterCallback(^{ if (timer == expiry) CloseToast(); });
   }];
@@ -673,8 +675,12 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
     if (preview == self) CloseToast();
     return;
   }
+  if (_failedCopy && [name isEqual:@"copy"] && preview == self) {
+    self.retrying = YES;
+    CancelExpiry();
+  }
   ShatterEmit(@"toast",@{@"name":name,@"id":_captureID,@"path":_file.path ?: @"",@"front":@YES,@"session":_token,
-    @"kind":_duration ? @"video" : @"picture"});
+    @"kind":_failedCopy ? @"failed-copy" : _duration ? @"video" : @"picture"});
 }
 - (void)choose:(NSButton *)button { [self performAction:button.identifier]; }
 - (void)drawRect:(NSRect)dirty {
@@ -695,7 +701,7 @@ static NSImage *ToastIcon(NSDictionary *control, CGFloat scale) {
     [title drawAtPoint:NSMakePoint(NSMidX(action)-[title sizeWithAttributes:text].width/2,NSMinY(action)+6) withAttributes:text];
     NSDictionary *danger = @{NSForegroundColorAttributeName:[NSColor colorWithSRGBRed:1 green:.58 blue:.54 alpha:1],
       NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]};
-    [(_failedCopy ? @"Not copied" : @"Couldn’t save capture.") drawAtPoint:NSMakePoint(12,15) withAttributes:danger];
+    [(_unconfirmed ? @"Copy unconfirmed" : _failedCopy ? @"Not copied" : @"Couldn’t save capture.") drawAtPoint:NSMakePoint(12,15) withAttributes:danger];
     return;
   }
   [NSGraphicsContext saveGraphicsState];
@@ -857,13 +863,14 @@ static NSDictionary *ShowToast(NSDictionary *input, ShatterError error) {
   } else if (path.length) image = [[NSImage alloc] initWithContentsOfFile:path];
   if (!failure && (!image || image.size.width <= 0 || image.size.height <= 0))
     return ShatterFail(error,@"not-found",@"Give the path of a readable picture or video.");
-  NSSize size = failure ? NSMakeSize(failedCopy ? 174 : 272,46) : ToastSize(image);
+  NSSize size = failure ? NSMakeSize(failedCopy ? ([input[@"unconfirmed"] boolValue] ? 222 : 174) : 272,46) : ToastSize(image);
   SHToastView *view = [[SHToastView alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
   view.image = image;
   view.options = deskOptions;
   view.controlScale = ToastScale();
   view.failure = failure;
   view.failedCopy = failedCopy;
+  view.unconfirmed = failedCopy && [input[@"unconfirmed"] isEqual:@YES];
   if (poster && [input[@"duration"] isKindOfClass:NSNumber.class]) view.duration = input[@"duration"];
   view.captureID = input[@"id"] ?: @"";
   if (!failure) view.file = [NSURL fileURLWithPath:path];
@@ -1050,6 +1057,13 @@ void ShatterOpenDesk(void) {
     [result addEntriesFromDictionary:@{@"path":out,@"changed":@YES}];
     return result;
   });
+  ShatterRegisterMain(@"toast.copied", ^NSDictionary *(NSDictionary *input, ShatterError error) {
+    if (!preview.failedCopy || ![preview.token isEqual:input[@"session"]]) return @{@"changed":@NO};
+    preview.retrying = NO;
+    if ([input[@"copied"] isEqual:@YES]) return @{@"changed":@(CloseToast())};
+    [preview expireLater];
+    return @{@"changed":@NO};
+  });
   ShatterRegisterMain(@"toast.press", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if ([input[@"name"] isEqual:@"close"]) return @{@"changed":@(CloseToast()),@"open":@NO};
     if (!preview) {
@@ -1068,7 +1082,10 @@ void ShatterOpenDesk(void) {
     }
     for (NSDictionary *control in [preview controls]) {
       if ([control[@"key"] isEqual:input[@"name"]]) {
-        [preview expireLater];
+        if (preview.failedCopy && [input[@"name"] isEqual:@"copy"]) {
+          preview.retrying = YES;
+          CancelExpiry();
+        } else [preview expireLater];
         return ToastState();
       }
     }

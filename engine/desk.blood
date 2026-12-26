@@ -135,7 +135,12 @@ priv fn toast_action(action: str, source: str, request: str) -> str needs { Worl
     let cue = shatter.text(request, "event") == "toast" || shatter.flag(request, "sound")
     let board = shatter.field(request, "pasteboard")
     if !board.is_null() { args = shatter.put(args, "pasteboard", board.encode()) }
-    answer(shatter.put(args, "sound", "$cue"))
+    let reply = answer(shatter.put(args, "sound", "$cue"))
+    if shatter.text(source, "kind") == "failed-copy" {
+        let copied = shatter.flag(reply, "changed") && shatter.text(reply, "error").is_empty()
+        let _ = shatter.native.call("toast.copied", shatter.put("{\"copied\":$copied}", "session", shatter.field(source, "session").encode()))
+    }
+    reply
 }
 
 priv fn show_toast(input: str) -> str needs { World } {
@@ -288,7 +293,8 @@ pub fn announce_capture(receipt: str, rect: str, lift: str, human: bool = true) 
     let id = shatter.text(receipt, "id")
     if id.is_empty() { return }
     let failed_save = shatter.flag(receipt, "save_failed")
-    let failed_copy = shatter.flag(receipt, "copy_failed")
+    let uncertain = shatter.flag(receipt, "copy_unconfirmed")
+    let failed_copy = shatter.flag(receipt, "copy_failed") || uncertain
     let failed = failed_save || failed_copy
     if !shatter.text(receipt, "run").is_empty() { return }
     if !failed && !shatter.text(receipt, "error").is_empty() { return }
@@ -296,7 +302,7 @@ pub fn announce_capture(receipt: str, rect: str, lift: str, human: bool = true) 
     if setting_value("toast").as_bool() ?? true {
         let transition = if failed { "" } else { lift.clone() }
         let display = shatter.field(receipt, "display").encode()
-        let input = "{\"id\":${shatter.quote(id)},\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(transition)},\"failed_save\":$failed_save,\"failed_copy\":$failed_copy,\"capture_display\":$display}"
+        let input = "{\"id\":${shatter.quote(id)},\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(transition)},\"failed_save\":$failed_save,\"failed_copy\":$failed_copy,\"unconfirmed\":$uncertain,\"capture_display\":$display}"
         let _ = preview_capture(input)
     }
 }

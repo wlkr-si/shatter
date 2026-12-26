@@ -1013,37 +1013,71 @@ static NSDictionary *Convert(NSDictionary *input, BOOL thumb, ShatterError error
   return result;
 }
 
-static atomic_uint pendingWriters;
-static atomic_bool slowOwner;
-
-static dispatch_semaphore_t BoardSlot(void) {
-  static dispatch_semaphore_t slot;
+static NSObject *BoardGate(void) {
+  static NSObject *gate;
   static dispatch_once_t once;
-  dispatch_once(&once, ^{ slot = dispatch_semaphore_create(1); });
-  return slot;
+  dispatch_once(&once, ^{ gate = [NSObject new]; });
+  return gate;
+}
+
+static atomic_bool slowOwner;
+static BOOL boardHeld;
+static NSMutableArray *boardReaders, *boardWriters;
+
+static BOOL TakeBoard(BOOL writer, dispatch_time_t deadline) {
+  dispatch_semaphore_t turn = dispatch_semaphore_create(0);
+  NSMutableArray *line;
+  @synchronized (BoardGate()) {
+    if (!boardHeld) {
+      boardHeld = YES;
+      return YES;
+    }
+    if (!boardReaders) {
+      boardReaders = [NSMutableArray array];
+      boardWriters = [NSMutableArray array];
+    }
+    line = writer ? boardWriters : boardReaders;
+    [line addObject:turn];
+  }
+  if (!dispatch_semaphore_wait(turn, deadline)) return YES;
+  @synchronized (BoardGate()) {
+    if ([line indexOfObjectIdenticalTo:turn] == NSNotFound) return YES;
+    [line removeObjectIdenticalTo:turn];
+    return NO;
+  }
+}
+
+static void ReleaseBoard(BOOL writer) {
+  @synchronized (BoardGate()) {
+    NSMutableArray *line = writer ? boardReaders : boardWriters;
+    if (!line.count) line = writer ? boardWriters : boardReaders;
+    if (line.count) {
+      dispatch_semaphore_t turn = line.firstObject;
+      [line removeObjectAtIndex:0];
+      dispatch_semaphore_signal(turn);
+    } else {
+      boardHeld = NO;
+    }
+  }
 }
 
 BOOL ShatterBoardEvent(dispatch_block_t work) {
-  if (dispatch_semaphore_wait(BoardSlot(), dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_MSEC))) return NO;
+  if (!TakeBoard(NO, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_MSEC))) return NO;
   @try {
     return ShatterCallback(work);
   } @finally {
-    dispatch_semaphore_signal(BoardSlot());
+    ReleaseBoard(NO);
   }
 }
 
 NSDictionary *ShatterBoardAccess(BOOL read, ShatterError error, NSDictionary *(^work)(ShatterError)) {
-  dispatch_time_t until = NSThread.isMainThread ? DISPATCH_TIME_NOW : dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC);
-  if ((read && atomic_load(&pendingWriters)) || dispatch_semaphore_wait(BoardSlot(), until)) return ShatterFail(error, @"busy", @"Waiting for the clipboard owner.");
-  if (read && atomic_load(&pendingWriters)) {
-    dispatch_semaphore_signal(BoardSlot());
-    return ShatterFail(error, @"busy", @"Waiting for the clipboard writer.");
-  }
+  dispatch_time_t until = dispatch_time(DISPATCH_TIME_NOW, (read ? 750 : 150) * NSEC_PER_MSEC);
+  if (!TakeBoard(!read, until)) return ShatterFail(error, @"busy", @"Waiting for the clipboard owner.");
   if (!read) {
     @try {
       return work(error);
     } @finally {
-      dispatch_semaphore_signal(BoardSlot());
+      ReleaseBoard(YES);
     }
   }
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -1055,10 +1089,10 @@ NSDictionary *ShatterBoardAccess(BOOL read, ShatterError error, NSDictionary *(^
         failure = ShatterRefusal(@"conflict", @"The clipboard is no longer available.");
     }
     atomic_store(&slowOwner, false);
-    dispatch_semaphore_signal(BoardSlot());
+    ReleaseBoard(NO);
     dispatch_semaphore_signal(done);
   });
-  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 750 * NSEC_PER_MSEC)))
+  if (dispatch_semaphore_wait(done, until))
     return ShatterFail(error, @"timeout", @"The clipboard owner did not answer.");
   *error = failure;
   return reply;
@@ -1102,10 +1136,8 @@ static NSURL *ClipboardFolder(NSString *root, NSString *board) {
   return [[NSURL fileURLWithPath:root isDirectory:YES] URLByAppendingPathComponent:key isDirectory:YES];
 }
 
-static NSString *const PredictionType = @"si.wlkr.shatter.prediction";
-
-static NSString *PredictionTag(NSString *marker, NSInteger change) {
-  return [NSString stringWithFormat:@"%@:%ld", marker, (long)change];
+static NSString *PredictionType(NSString *marker, NSInteger change) {
+  return [NSString stringWithFormat:@"si.wlkr.shatter.prediction.%@.%ld", marker, (long)change];
 }
 
 static NSDictionary *RetractPrediction(NSDictionary *input, ShatterError error) {
@@ -1117,31 +1149,31 @@ static NSDictionary *RetractPrediction(NSDictionary *input, ShatterError error) 
     return ShatterFail(error, @"usage", @"Invalid predicted link receipt.");
   NSPasteboard *board = ShatterBoard(input);
   NSInteger change = board.changeCount;
-  if (![board.types containsObject:PredictionType] ||
-      ![[board stringForType:PredictionType] isEqual:PredictionTag(marker, change)] ||
-      ![[board stringForType:NSPasteboardTypeString] isEqual:text] || board.changeCount != change)
+  if (![board.types containsObject:PredictionType(marker, change)] || board.changeCount != change)
     return @{@"changed": @NO};
   [board clearContents];
   return @{@"changed": @YES};
 }
 
-static NSDictionary *PublishClipboard(NSDictionary *plan, ShatterError error) {
+static NSDictionary *PublishClipboard(NSDictionary *plan, NSNumber *initial, ShatterError error) {
   NSString *name = plan[@"pasteboard"];
   NSPasteboard *board = [name isEqual:NSPasteboardNameGeneral] ? NSPasteboard.generalPasteboard : [NSPasteboard pasteboardWithName:name];
-  if (plan[@"clear"]) {
-    if (![plan[@"change"] isEqual:@(board.changeCount)])
-      return ShatterFail(error, @"conflict", @"The clipboard changed. Review it before clearing.");
-    return @{@"changed":@YES, @"change":@([board clearContents])};
-  }
+  BOOL clear = [plan[@"clear"] boolValue];
   NSPasteboardItem *item = [NSPasteboardItem new];
   NSData *png = plan[@"png"];
-  BOOL ready = png ? [item setData:png forType:NSPasteboardTypePNG] : [item setString:plan[@"text"] forType:NSPasteboardTypeString];
+  BOOL ready = clear || (png ? [item setData:png forType:NSPasteboardTypePNG] : [item setString:plan[@"text"] forType:NSPasteboardTypeString]);
   if (!ready || (plan[@"url"] && ![item setString:plan[@"url"] forType:NSPasteboardTypeFileURL]))
     return ShatterFail(error, @"failed", @"Could not prepare the clipboard item.");
-  if (plan[@"if_change"] && board.changeCount != [plan[@"if_change"] integerValue]) return @{@"changed":@NO};
+  NSInteger current = board.changeCount;
+  if (initial && clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) >= [plan[@"deadline"] unsignedLongLongValue])
+    return ShatterFail(error, @"timeout", @"The clipboard writer expired before copying.");
+  if ((initial && initial.integerValue != current) || (clear && ![plan[@"change"] isEqual:@(current)]))
+    return ShatterFail(error, @"conflict", @"The clipboard changed. The newer copy was kept.");
+  if (plan[@"if_change"] && current != [plan[@"if_change"] integerValue]) return @{@"changed":@NO};
   NSInteger change = [board clearContents];
+  if (clear) return @{@"changed":@YES, @"change":@(change)};
   NSString *marker = plan[@"prediction_marker"];
-  if (marker && ![item setString:PredictionTag(marker, change) forType:PredictionType])
+  if (marker && ![item setString:@"1" forType:PredictionType(marker, change)])
     return ShatterFail(error, @"failed", @"Could not mark the predicted link.");
   if (![board writeObjects:@[item]]) return ShatterFail(error, @"busy", @"The clipboard changed. Try copying again.");
   return @{@"changed":@YES, @"kind":png ? @"image" : @"text", @"change":@(change)};
@@ -1158,6 +1190,10 @@ uint8_t shatter_board_writer(void) {
         proc_pidpath(getpid(), self, sizeof self) <= 0 || strcmp(resident, self) != 0 ||
         fstat(STDIN_FILENO, &in) || fstat(STDOUT_FILENO, &out) || !S_ISFIFO(in.st_mode) || !S_ISFIFO(out.st_mode)) return 1;
     alarm(3);
+    NSString *name = NSProcessInfo.processInfo.environment[@"SHATTER_WRITE_BOARD"];
+    if (!name.length || (shatter_development() && [name isEqual:NSPasteboardNameGeneral])) return 1;
+    NSPasteboard *board = [name isEqual:NSPasteboardNameGeneral] ? NSPasteboard.generalPasteboard : [NSPasteboard pasteboardWithName:name];
+    NSNumber *initial = @(board.changeCount);
     NSMutableData *bytes = [NSMutableData data];
     while (bytes.length <= BoardLimit) {
       @autoreleasepool {
@@ -1168,9 +1204,10 @@ uint8_t shatter_board_writer(void) {
     }
     if (bytes.length > BoardLimit) return 1;
     NSDictionary *plan = [NSPropertyListSerialization propertyListWithData:bytes options:NSPropertyListImmutable format:nil error:nil];
-    if (![plan isKindOfClass:NSDictionary.class] || ![plan[@"parent"] isEqual:@(parent)] || getppid() != parent) return 1;
+    if (![plan isKindOfClass:NSDictionary.class] || ![plan[@"pasteboard"] isEqual:name] ||
+        ![plan[@"parent"] isEqual:@(parent)] || getppid() != parent) return 1;
     NSError *error = nil;
-    NSDictionary *answer = PublishClipboard(plan, &error);
+    NSDictionary *answer = PublishClipboard(plan, initial, &error);
     if (!answer) answer = @{@"code":error.domain ?: @"failed", @"error":error.localizedDescription ?: @"Could not copy."};
     NSData *reply = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];
     if (!reply.length || reply.length > 4096 || ![NSFileHandle.fileHandleWithStandardOutput writeData:reply error:nil]) return 1;
@@ -1178,7 +1215,13 @@ uint8_t shatter_board_writer(void) {
   }
 }
 
-static NSDictionary *IsolatedWrite(NSDictionary *plan, ShatterError error) {
+static NSDictionary *UnconfirmedClipboard(void) {
+  return @{@"code":@"timeout", @"unconfirmed":@YES, @"error":@"The clipboard writer did not confirm the change. Check before trying again."};
+}
+
+static NSDictionary *IsolatedWrite(NSMutableDictionary *plan, ShatterError error) {
+  dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC);
+  plan[@"deadline"] = @(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) + 1500 * NSEC_PER_MSEC);
   char exe[PROC_PIDPATHINFO_MAXSIZE];
   if (proc_pidpath(getpid(), exe, sizeof exe) <= 0) return ShatterFail(error, @"failed", @"Could not start the clipboard writer.");
   NSData *data = [NSPropertyListSerialization dataWithPropertyList:plan format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
@@ -1187,7 +1230,7 @@ static NSDictionary *IsolatedWrite(NSDictionary *plan, ShatterError error) {
   task.executableURL = [NSURL fileURLWithPath:@(exe)];
   task.arguments = @[@"--pasteboard-writer"];
   NSString *home = NSProcessInfo.processInfo.environment[@"SHATTER_HOME"];
-  task.environment = @{@"SHATTER_HOME":home ?: @"", @"BLOOD_THREADS":@"1"};
+  task.environment = @{@"SHATTER_HOME":home ?: @"", @"BLOOD_THREADS":@"1", @"SHATTER_WRITE_BOARD":plan[@"pasteboard"]};
   NSPipe *input = NSPipe.pipe, *output = NSPipe.pipe;
   task.standardInput = input;
   task.standardOutput = output;
@@ -1201,15 +1244,15 @@ static NSDictionary *IsolatedWrite(NSDictionary *plan, ShatterError error) {
       [input.fileHandleForWriting closeAndReturnError:nil];
     }
   });
-  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC))) {
+  if (dispatch_semaphore_wait(done, limit)) {
     if (task.running) kill(task.processIdentifier, SIGKILL);
     [task waitUntilExit];
-    return ShatterFail(error, @"timeout", @"The clipboard writer took too long. Try copying again.");
+    return UnconfirmedClipboard();
   }
   NSData *bytes = [output.fileHandleForReading readDataOfLength:4096];
   NSDictionary *reply = bytes.length ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
   if (task.terminationStatus || ![reply isKindOfClass:NSDictionary.class])
-    return ShatterFail(error, @"failed", @"The clipboard writer stopped. Try copying again.");
+    return UnconfirmedClipboard();
   if (reply[@"error"]) return ShatterFail(error, reply[@"code"], reply[@"error"]);
   return reply;
 }
@@ -1230,20 +1273,20 @@ static NSDictionary *CommitClipboard(NSMutableDictionary *plan, NSString *root, 
   }
   NSDictionary *reply = nil;
   @try {
-    dispatch_time_t deadline = atomic_load(&slowOwner) ? DISPATCH_TIME_NOW : dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC);
-    if (dispatch_semaphore_wait(BoardSlot(), deadline)) {
+    dispatch_time_t deadline = atomic_load(&slowOwner) ? DISPATCH_TIME_NOW : dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC);
+    if (!TakeBoard(YES, deadline)) {
       atomic_store(&slowOwner, true);
       reply = IsolatedWrite(plan, error);
     } else {
       @try {
-        reply = PublishClipboard(plan, error);
+        reply = PublishClipboard(plan, nil, error);
       } @finally {
         atomic_store(&slowOwner, false);
-        dispatch_semaphore_signal(BoardSlot());
+        ReleaseBoard(YES);
       }
     }
   } @finally {
-    if (file && ![reply[@"changed"] boolValue]) [files removeItemAtURL:file error:nil];
+    if (file && ![reply[@"changed"] boolValue] && ![reply[@"unconfirmed"] boolValue]) [files removeItemAtURL:file error:nil];
   }
   if (folder && [reply[@"changed"] boolValue]) {
     for (NSURL *old in [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil]) {
@@ -1269,17 +1312,12 @@ NSDictionary *ShatterWriteBoard(NSDictionary *input, NSData *png, BOOL clear, Sh
     if ([input[@"prediction_marker"] isKindOfClass:NSString.class]) plan[@"prediction_marker"] = input[@"prediction_marker"];
     if (input[@"if_change"]) plan[@"if_change"] = input[@"if_change"];
   }
-  atomic_fetch_add(&pendingWriters, 1);
+  if (dispatch_semaphore_wait(writer, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)))
+    return ShatterFail(error, @"busy", @"The clipboard is busy. Try copying again.");
   @try {
-    if (dispatch_semaphore_wait(writer, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)))
-      return ShatterFail(error, @"busy", @"The clipboard is busy. Try copying again.");
-    @try {
-      return CommitClipboard(plan, clear ? nil : input[@"file_cache"], error);
-    } @finally {
-      dispatch_semaphore_signal(writer);
-    }
+    return CommitClipboard(plan, clear ? nil : input[@"file_cache"], error);
   } @finally {
-    atomic_fetch_sub(&pendingWriters, 1);
+    dispatch_semaphore_signal(writer);
   }
 }
 

@@ -83,7 +83,7 @@ static BOOL QueueServiceImage(NSPasteboard *board, NSString *action) {
 @implementation ShatterFileDrop
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
   __block BOOL files = NO;
-  ShatterBoardEvent(^{ files = PastedFiles(sender.draggingPasteboard).count > 0; });
+  ShatterBoardEvent(^{ files = [sender.draggingPasteboard.types containsObject:NSPasteboardTypeFileURL]; });
   return files ? NSDragOperationCopy : NSDragOperationNone;
 }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {

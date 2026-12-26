@@ -247,6 +247,9 @@ priv fn finish_still(record: str, request: str, front: bool = false) -> str need
         if !shatter.text(receipt, "error").is_empty() {
             result = shatter.put_text(result, "error", shatter.text(receipt, "error"))
             result = shatter.put_text(result, "code", shatter.text(receipt, "code"))
+            if shatter.flag(receipt, "unconfirmed") {
+                return shatter.put(shatter.put(shatter.put(result, "unconfirmed", "true"), "copy_unconfirmed", "true"), "copied", "null")
+            }
             return shatter.put(shatter.put(result, "copy_failed", "true"), "copied", "false")
         }
     }

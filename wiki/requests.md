@@ -30,3 +30,11 @@ The review found no reverse acquisition of the named locks. State waits up to on
 - Wait has a 300-second ceiling. Closing a file wait released its slot after the in-flight read. Scroll stops at 120 seconds or its frame cap of at most 256. Timed capture requires a positive count. Workflows allow 64 steps and check a 50-second budget between steps. An in-flight step can finish later.
 - Listener, event and watch loops intentionally live with the resident. The bridge waits on a condition, and the watch thread sleeps until due or signalled. A client timeout alone gives no guarantee a write stopped.
 - Socket deadlines, lock waits and timer intervals use elapsed time. The [library](library.md) uses wall time for names and retention. No system clock was changed.
+
+## Pasteboard waits
+
+A format preview or content read gets 750 ms including its wait for a slot. The worker can outlive that deadline if an application promises data and then stops responding. The caller gets a timeout. A waiting reader gets the next turn after a writer. A writer waiting behind a read switches to a write-only process after 150 ms, or immediately if the previous writer already hit that limit.
+
+The child checks its parent and notes the pasteboard change number before reading the pipe. It compares again immediately before clearing and refuses a stale copy or an expired deadline. AppKit offers no atomic compare and clear. Another application can still copy in the small gap between these calls, or before the child gets its initial count. When a child stops without a reply, keep the PNG because its file address may already be on the pasteboard. The next confirmed copy retires earlier files for that board.
+
+Dragging over the menu bar checks types only. On an actual drop or a Services press, Shatter accepts the sender’s board on the main thread. It waits at most 40 ms for Shatter’s slot. A sender that hangs while supplying a file address or a Services image can then hold the main thread as long as AppKit waits. The sender’s board and file access belong to the receiving application and may expire with the callback, so Shatter keeps that handoff in the receiving process.

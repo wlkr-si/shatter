@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+dir=$(mktemp -d "${TMPDIR:-/tmp}/shatter-icon.XXXXXX")
+trap 'rm -rf "$dir"' EXIT
+setdir="$dir/Shatter.iconset"
+mkdir "$setdir"
+sed '/<g filter=/,/<\/g>/d' assets/Shatter.svg >"$dir/base.svg"
+sed '/fill="url(#base)"/d' assets/Shatter.svg >"$dir/mark.svg"
+for part in base mark; do
+  sips -s format png "$dir/$part.svg" --out "$dir/$part.png" >/dev/null
+  magick "$dir/$part.png" -background black -shadow 30x15+0+13 -set page 1024x1024-30-17 "$dir/$part.png" -background none -layers flatten -strip "$dir/$part.png"
+done
+magick "$dir/base.png" "$dir/mark.png" -composite "$dir/source.png"
+for side in 16 32 128 256 512; do
+  for scale in 1 2; do
+    suffix=
+    if [ "$scale" = 2 ]; then suffix=@2x; fi
+    magick "$dir/source.png" -filter Lanczos -resize "$((side * scale))x$((side * scale))!" -strip "PNG32:$setdir/icon_${side}x${side}${suffix}.png"
+  done
+done
+iconutil -c icns -o "$dir/Shatter.icns" "$setdir"
+mv "$dir/Shatter.icns" assets/

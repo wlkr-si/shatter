@@ -761,11 +761,13 @@ static ShatterRecording *current;
 - (NSDictionary *)state:(BOOL)changed {
   if (_starting) {
     return @{@"active":@YES, @"state":_stopRequested ? @"stopping" : @"starting", @"changed":@(changed),
-        @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path, @"frames":@0, @"duration":@0};
+        @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path, @"frames":@0, @"duration":@0,
+        @"target":_options[@"target"] ?: @{}};
   }
   return @{@"active":@YES, @"state":_finishing ? @"finishing" : _paused ? @"paused" : @"recording", @"changed":@(changed),
       @"controls":@(_canShow), @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path,
       @"source":_stream ? @"screen" : @"sample", @"duration":@([self elapsed]), @"limit":@(_limit),
+      @"target":_options[@"target"] ?: @{},
       @"fps":@(_fps), @"frames":@(_frames), @"system_audio":@((BOOL)(_writer.sound != nil)), @"microphone":@((BOOL)(_writer.microphone != nil))};
 }
 

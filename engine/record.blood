@@ -84,8 +84,14 @@ priv fn begin_recording(request: str) -> str needs { World } {
     let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S-%N")
     let stage = "${home()}/run/record-$stamp"
     let path = "$stage.$ext"
-    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)}}" }
-    let options = shatter.put(request, "temporary", "true")
+    let kind = if sample { "sample" } else if window { "window" } else if coords > 0 { "region" } else { "display" }
+    let target = "{\"kind\":${shatter.quote(kind)}}"
+    for key in ["window", "display", "x", "y", "w", "h"] {
+        let value = shatter.field(request, key)
+        if !value.is_null() { target = shatter.put(target, key, value.encode()) }
+    }
+    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target}" }
+    let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
     if gif { options = shatter.put(options, "gif_out", shatter.quote(path)) }
     options = shatter.put(options, "out", shatter.quote("$stage.mp4"))
     shatter.native.call("record.start", options)

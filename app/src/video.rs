@@ -125,6 +125,7 @@ impl Window {
             }
         }
         let removed = action["action"] == "remove";
+        let cut_stills = action["idle"] == "cut";
         action["ask"] = json!("video.edit");
         action["id"] = json!(id);
         let generation = self.editor_generation();
@@ -132,6 +133,9 @@ impl Window {
             move || {
                 Ok((|| -> Reply<_> {
                     let state = ask(action)?;
+                    if cut_stills && state["changed"] == false {
+                        return Ok(None);
+                    }
                     let meta = ask(json!({"ask":"history.show","id":id}))?;
                     let info = if meta["edited"] == true {
                         ask(json!({"ask":"render","id":id,"if_revision":state["revision"]}))?
@@ -139,19 +143,23 @@ impl Window {
                         let path = field(&meta, "original");
                         json!({"path":path,"w":state["w"],"h":state["h"],"duration":state["duration"]})
                     };
-                    Ok((meta, state, info))
+                    Ok(Some((meta, state, info)))
                 })())
             },
             move |s, result| {
                 if s.page != "Editor" || s.editor_generation() != generation {
                     return;
                 }
+                if let Some(v) = &mut s.movie {
+                    v.updating = false;
+                }
                 let (meta, state, info) = match result {
-                    Ok(value) => value,
+                    Ok(Some(value)) => value,
+                    Ok(None) => {
+                        s.notice = "No still sections to cut".into();
+                        return;
+                    }
                     Err(why) => {
-                        if let Some(v) = &mut s.movie {
-                            v.updating = false;
-                        }
                         s.watch_editor();
                         return s.fail(why);
                     }

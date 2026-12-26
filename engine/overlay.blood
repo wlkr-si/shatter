@@ -383,6 +383,59 @@ priv fn change_size(mut s: shatter.Selection, key: str, request: str, mut saved:
     if issue.is_empty() { "" } else { shatter.refuse("usage", issue) }
 }
 
+priv fn change_picker(action: str, key: str, mut s: shatter.Selection, current: str, request: str, mut copy: bool) -> str needs { World } {
+    let format = shatter.color_formats().contains(key)
+    let keyboard = action == "key"
+    if action == "format" || keyboard && format {
+        if !format { return shatter.refuse("usage", "Choose a color format from describe overlay.") }
+        s.format = key.clone()
+    } else if action == "sliders" || keyboard && key == "sliders" {
+        let modes = shatter.slider_modes()
+        let mode = if keyboard {
+            for i in 0..modes.len() {
+                if modes[i] == s.sliders { break modes[(i + 1) % modes.len()].clone() }
+            } else { "off" }
+        } else { shatter.text(request, "sliders") }
+        if !modes.contains(mode) { return shatter.refuse("usage", "Choose off, rgb, hsl, hsv or cmyk.") }
+        if s.sliders != mode { s.levels.clear() }
+        s.sliders = mode
+    } else if action == "slide" {
+        let picker = shatter.field(current, "picker").encode()
+        let value = shatter.field(request, "value").as_u64() ?? 361
+        let input = s.adjust_color(picker, shatter.text(request, "channel"), value)
+        if !shatter.text(input, "error").is_empty() { return input }
+        let converted = shatter.native.call("color.convert", input)
+        if !shatter.text(converted, "error").is_empty() { return converted }
+        let before = shatter.text(picker, "hex")
+        let hex = shatter.text(converted, "hex")
+        if before.len() == 9 { hex.push(before[7..9]) }
+        s.chosen = hex
+    } else if keyboard && (key == "palette" || key == "5") {
+        s.palette = !s.palette
+    } else if keyboard && (key == "paste" || key == "cmd+v") {
+        let board = shatter.field(request, "pasteboard").encode()
+        let clip = picture("{\"ask\":\"clipboard.read\",\"pasteboard\":$board}")
+        if !shatter.text(clip, "code").is_empty() { return clip }
+        let hex = shatter.text(clip, "text").trim()
+        if !shatter.hex_color(hex) { return shatter.refuse("usage", "Paste a color in #RRGGBB or #RRGGBBAA.") }
+        s.levels.clear()
+        s.chosen = hex.clone()
+    } else if keyboard && (key == "previous" || key == "backspace") {
+        let last = s.colors
+        let active = shatter.text(shatter.field(current, "picker").encode(), "hex")
+        let i: u64 = if (last.get(0) ?? "") == active { 1 } else { 0 }
+        s.levels.clear()
+        s.chosen = last.get(i) ?? { return shatter.refuse("not-found", "Pick another color first.") }
+    } else if keyboard && key.starts_with("swatch-") {
+        let i = std.num.parse_u64(key[7..key.len()]) ?? 0
+        if i < 1 || i > 8 { return shatter.refuse("usage", "Choose swatch-1 through swatch-8.") }
+        s.levels.clear()
+        s.chosen = s.swatches().get(i - 1) ?? { return shatter.refuse("not-found", "Choose a visible swatch.") }
+        copy = true
+    } else { return shatter.refuse("usage", "Switch back to capture mode to edit the area.") }
+    ""
+}
+
 priv fn act_pick(request: str, human: bool) -> str needs { World } {
     let action = shatter.text(request, "action")
     let mods = try { std.json.decode<shatter.PickModifiers>(request)? } catch {
@@ -436,10 +489,8 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
     if marking && action == "key" && state.selection.mode == "capture" && !state.selection.draft.label() {
         let alternate = shatter.pick_alternate(state.options,std.text.ascii_lower_str(raw),mods.shift)
         if !alternate.is_empty() { key = alternate; fit = false }
-    }
-    if marking && action == "key" && state.selection.mode == "capture" && !state.selection.dragging && !state.selection.draft.label() {
         let number = if raw.len() == 1 { std.num.parse_u64(raw) ?? 0 } else { 0 }
-        if raw == "space" || raw == "~" || raw == "tilde" || number > 0 && !mods.shift {
+        if !state.selection.dragging && (raw == "space" || raw == "~" || raw == "tilde" || number > 0 && !mods.shift) {
             if !state.selection.areas.is_empty() { return shatter.refuse("busy", "Finish the joined areas first.") }
             let rect = state.selection.bounds
             if number > 0 {
@@ -459,7 +510,6 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             return finish_pick(state, token, "return", request, human)
         }
     }
-    let formats = shatter.color_formats()
     let area_actions: Vec<str> = ["rectangle", "ellipse", "freehand", "joined", "separate", "add", "remove-area", "more"]
     let sizes: Vec<str> = ["lock", "save-size", "saved", "off"]
     let modes: Vec<str> = ["capture", "ruler", "picker"]
@@ -535,52 +585,6 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
             state.selection.sliders = (state.options.get("overlay_sliders") ?? .Null).as_str() ?? "off"
             state.selection.colors = std.json.decode<Vec<str>>(read_json("${home()}/run/overlay-colors.json") ?? "[]") ?? []
         }
-    } else if state.selection.mode == "picker" && (action == "format" || action == "key" && formats.contains(key)) {
-        if !formats.contains(key) { return shatter.refuse("usage", "Choose a color format from describe overlay.") }
-        state.selection.format = key
-    } else if state.selection.mode == "picker" && (action == "sliders" || action == "key" && key == "sliders") {
-        let modes = shatter.slider_modes()
-        let mode = if action == "key" {
-            for i in 0..modes.len() {
-                if modes[i] == state.selection.sliders { break modes[(i+1)%modes.len()].clone() }
-            } else { "off" }
-        } else { raw.clone() }
-        if !modes.contains(mode) { return shatter.refuse("usage","Choose off, rgb, hsl, hsv or cmyk.") }
-        if state.selection.sliders != mode { state.selection.levels.clear() }
-        state.selection.sliders = mode
-    } else if state.selection.mode == "picker" && action == "slide" {
-        let picker = shatter.field(current,"picker").encode()
-        let value = shatter.field(request,"value").as_u64() ?? 361
-        let input = state.selection.adjust_color(picker,shatter.text(request,"channel"),value)
-        if !shatter.text(input,"error").is_empty() { return input }
-        let converted = shatter.native.call("color.convert",input)
-        if !shatter.text(converted,"error").is_empty() { return converted }
-        let before = shatter.text(picker,"hex")
-        let hex = shatter.text(converted,"hex")
-        if before.len() == 9 { hex.push(before[7..9]) }
-        state.selection.chosen = hex
-    } else if state.selection.mode == "picker" && action == "key" && (key == "palette" || key == "5") {
-        state.selection.palette = !state.selection.palette
-    } else if state.selection.mode == "picker" && action == "key" && (key == "paste" || key == "cmd+v") {
-        let board = std.json.encode(shatter.field(request, "pasteboard"))
-        let clip = picture("{\"ask\":\"clipboard.read\",\"pasteboard\":$board}")
-        if !shatter.text(clip, "code").is_empty() { return clip }
-        let hex = shatter.text(clip, "text").trim()
-        if !shatter.hex_color(hex) { return shatter.refuse("usage", "Paste a color in #RRGGBB or #RRGGBBAA.") }
-        state.selection.levels.clear()
-        state.selection.chosen = hex.clone()
-    } else if state.selection.mode == "picker" && action == "key" && (key == "previous" || key == "backspace") {
-        let last = state.selection.colors
-        let active = shatter.text(shatter.field(current, "picker").encode(), "hex")
-        let i: u64 = if (last.get(0) ?? "") == active { 1 } else { 0 }
-        state.selection.levels.clear()
-        state.selection.chosen = last.get(i) ?? { return shatter.refuse("not-found", "Pick another color first.") }
-    } else if state.selection.mode == "picker" && action == "key" && key.starts_with("swatch-") {
-        let i = std.num.parse_u64(key[7..key.len()]) ?? 0
-        if i < 1 || i > 8 { return shatter.refuse("usage", "Choose swatch-1 through swatch-8.") }
-        state.selection.levels.clear()
-        state.selection.chosen = state.selection.swatches().get(i-1) ?? { return shatter.refuse("not-found", "Choose a visible swatch.") }
-        copy = true
     } else if action == "remove-line" {
         if state.selection.mode != "ruler" { return shatter.refuse("usage", "Choose ruler mode first.") }
         if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
@@ -620,6 +624,9 @@ priv fn act_pick(request: str, human: bool) -> str needs { World } {
     } else if state.selection.mode == "picker" && action == "key" && (key == "copy" || key == "return" || key == "enter") {
         copy = true
         close = key != "copy"
+    } else if state.selection.mode == "picker" {
+        let issue = change_picker(action, key, mut state.selection, current, request, mut copy)
+        if !issue.is_empty() { return issue }
     } else if state.selection.mode == "ruler" && action == "key" {
         if state.selection.dragging { return shatter.refuse("busy", "Finish dragging first.") }
         if key == "copy" {

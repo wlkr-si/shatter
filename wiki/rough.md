@@ -171,3 +171,90 @@ I killed private residents during a generated recording, a timed file capture an
 Saving to a full 12 MiB HFS+ disk image returned `failed` with no partial picture. Retrying with space wrote 72,289 bytes. A missing save folder was created and a regular file in its place returned `conflict`. Malformed SXCU with prompts, effect package, cube, workflow, settings, backup, sprite map and sound inputs were refused. Words rebuilt the 16 lines in a damaged reading. With damaged corrections it refused to overwrite them. Restoring the corrections made the edited text available again.
 
 On `3cdb9c9`, `tools/dev rough --files-only --mock-port 64177 --seed 5002 --pause-ms 200 --seconds 280 --scratch DIR --json` completed 11,824 requests in 579 batches, 4,632 catalog cases, 45 killed clients and five uploads. All three originals matched after every batch. The PID stayed the same after the two planned restarts. Descriptors peaked at 23 and the footprint peaked at 68,257,016 bytes. After warm-up, the eight complete groups of 64 batches had minimum footprints of 49.1, 52.3, 54.3, 56.2, 55.7, 56.8, 56.7 and 57.4 MB. Growth slowed and stayed within the driver’s limits. This short run cannot rule out a slow leak.
+
+## Full disk and interrupted writes, 26 December 2026
+
+For [#61](https://github.com/wlkr-si/shatter/issues/61) I used signed development builds, private launchd jobs, the dashboard example, generated recordings and one loopback receiver. The measurement logs and example pictures are in the Mac scratch folder `2026-12-25-shatter/work/61`.
+
+### Disk space
+
+I mounted a 192 MiB APFS image with `hdiutil attach -nobrowse -noautoopen -mountpoint "$Q/disk" "$Q/apfs.dmg"`. A padding file reached the actual write error with about 4.5 MB still reported free. I ran `capture`, `edit.set`, `settings.set`, folder `share`, `backup.make`, `backup.restore`, `export` and generated `record.start` at that point, then after freeing a reserved 56 or 108 KiB per attempt (4 KiB for settings). In 24 attempts, 21 writes failed and three restores declined to start. No earlier published file changed and neither transfer folder retained a file. The 3 GiB restore reserve exceeds the image size limit, so this exercise only reached the preflight check for restore.
+
+After freeing space, all seven writes succeeded and restore still refused. I filled the volume again and compared 27 file digests while full and after release. All matched. A failed recording left an empty stub and a later one left a playable 28,186-byte take. `video.info` could read the take. The example exports are `baseline.png`, `edited.png` and `recovered.png`.
+
+A separate receiver on 127.0.0.1 got 78,105 PNG bytes, filled the image and then answered HTTP 201. Shatter reported “Shatter could not save the upload receipt.” The pending receipt remained unconfirmed. No second upload ran.
+
+On the backup fix, both original and flattened archives passed `backup.check` from a home with room to unpack, on each side of the volume boundary. All four were mode 0600. Dry runs created nothing. Duplicate writes returned `conflict` without changing the digest. Filling the home volume made both destinations fail with no archive or inbox file. See [the limit on cross-volume cleanup](gaps.md).
+
+### Recovery
+
+Startup after the home lock and restore recovery removed three old empty recording files and two redundant atomic writes. Four missing, damaged, mismatched or unconfirmed receipts caused recovery into trash instead. Seventeen protected fixtures stayed, including a live MCP process’s transfers and atomic write, a recent empty file, a nonempty movie, a symlink, hard links, near matches and a trash name collision. `record status` still listed the nonempty take. The log recorded only `cleanup removed=5 recovered=4`. With invalid settings, the next start rescued the temporary settings and cleared the finished command’s transfers.
+
+On `82978ac`, `trash` reported seven recovered files alongside one capture. Restoring the capture returned the original bytes. Applying a one-day capture limit left the recoveries alone. The source files were five days old, but newly moved to trash. Preview and confirmation of `trash empty --older 1` counted zero. With `--older 0` the preview counted seven and confirmation removed exactly seven. A link, a hard link, a near match and the restored capture remained.
+
+### Socket and MCP
+
+| Signed development run | Observed result |
+| --- | --- |
+| Eleven incomplete `bench` lines, then `status` | 2,960.49 ms on `89688d9`, 3.82 ms on `7f8cd5e` |
+| 2,200 split requests in groups of eleven with 200 status checks | Same PID, median 6.25 ms and maximum 15.91 ms for status |
+| JSON nested 1, 24, 128 and 150 levels | First two accepted, last two returned `usage` |
+| Socket line including newline at 8 MiB and one byte over | Accepted then `usage`. Status halfway through each took 1.39 and 1.30 ms. An idle partial line closed after 3.0 seconds. |
+| Eight paused `describe` readers | All eight resumed with 319 commands each. A second set timed out, active requests returned to zero and status took at most 7.59 ms. |
+| Unread MCP output | Independent MCP status took 9.95 ms. The paused stream delivered its 63,356-byte reply and queued status in 0.33 ms after reading resumed. |
+| MCP line one byte over 8 MiB, then ping | Before `6000261`, exit 2 after 12.33 seconds with no replies. After, one `-32600` and a successful ping in 86 ms. |
+| Invalid UTF-8 or 130 levels of nesting, then ping | Each returned `-32700`, then a successful ping. 2,000 pings took 41 ms. |
+| Eight simultaneous file waits | Status previously returned `-32000`. It now reported all eight in 3.97 ms. Reusing active IDs for ping and a tool returned `-32600`. A ninth ordinary call returned `-32000`. |
+| Cancel all eight, reuse an ID, then close input during another wait | Zero active requests in 279 ms, successful reuse, exit 0 and no late reply. The last wait cleared in 289 ms. |
+
+### Killing and restarting the resident
+
+I reused one signed development path. All pictures came from the dashboard example. Before each kill the driver checked the private home, development flag, resident PID and executable path. It sent one request and waited a seeded fraction of the time for that operation, then sent SIGKILL to that PID. After launchd restarted the job, it compared the original bytes, thumbnail and published PNG endings, edit and revision pair, settings, capture metadata, receipt destinations, tar manifests, restore journal and staging folders. Each committed edit or settings change had to match the old or new state. Acknowledged changes had to match the new state.
+
+Of 42 pilot restarts, five interrupted `backup.make` and four left hidden temporary archives beside the target. The private inbox change in `49d39eb` keeps the same-volume pack with its snapshot.
+
+The 127th interruption, during folder share, left one unpublished 78,921-byte PNG in `run/outbox`. I kept that file as `orphan-stage.png`. On `70dfed1` a copy with the original name aged past an hour went to trash with the same SHA-256. Ten young, linked, wrong-folder or near-match files stayed. This rule recognizes exactly `.shatter-` followed by an uppercase version 4 UUID in that private folder. With no writer PID or target in the name, Shatter waits at least an hour and preserves the bytes for the person emptying trash.
+
+After the backup fix I interrupted 110 more requests across 14 captures, 14 exports, 14 backups, 14 restores, 14 folder shares, 13 imports, 13 settings changes, 13 edits and one generated recording. The 108 complete driver rows had a median restart of 139 ms and a maximum of 1.218 s. Twenty-eight returned success before the kill. All 14 subsequent same-volume backups avoided the hidden archive. The driver stopped twice for extra files during share. One was the PNG above. The other was a zero-byte temporary receipt in the private outbox, before the pending receipt was published. That file remained after restart. Both residents restarted. The last check found seven intact capture records and five confirmed shares with complete destinations. The interrupted recording left a playable 17,516-byte MP4.
+
+The two series total 152 interruptions. The later series allowed 21 seconds between restarts on a Mac in use. This is a sample of the writes, well short of thousands of restarts. I found no loss of an acknowledged write or partial published file in this sample.
+
+### Mixed file runs
+
+The first run used `89688d9` and requested 7,200 seconds. It completed 669 batches, 13,738 requests and 3,101 expected refusals in 38 minutes. Batch 670 ended on a measurement timeout. The resident logged a successful `bench` reply and later shut down normally. The external `lsof` check that followed `bench` exceeded the driver’s three-second command deadline. The resident did not time out. Post-warmup 64-batch descriptor minima were all 19, with a peak of 22. Physical footprint peaked at 66,323,680 bytes.
+
+`caa6dd0` replaced that subprocess on every batch with an in-process descriptor count. Three extra clients changed `bench.open_files` from 20 to 23 and closing them brought it back to 20. A separate idle `lsof` counted 19 after the request closed. The follow-up likewise measured 36 during a request and 35 between requests.
+
+All mixed runs used `tools/dev rough --files-only --scratch "$Q" --seed 6101 --pause-ms 3000 --seconds N --json`. The follow-up requested 2,700 seconds. After 18 minutes 36 seconds it had completed 308 batches, 6,568 requests and 1,388 expected refusals. Its peak footprint was 57,492,680 bytes and its three post-warmup 64-batch descriptor minima were 33. The driver then reported that `text.view` had lost its resident. That PID answered four more commands including `down`. The same 128-pixel file read twice on a fresh resident in 5.627 s and 77 ms.
+
+With the driver change from `a6c4878` reporting the actual reply, a replay of the same seed completed 24 batches and 625 requests before `text.view` returned `TextRecognition.CRImageReaderError` 1 in batch 25. The macOS log for each affected PID showed TextRecognition E5RT code 13 within 10 ms of failure. These are separate error domains. The original failure did not record its NSError code.
+
+On `90aecae`, a separate replay got to 24 batches and 598 requests. In batch 25 the driver stopped listening to `text.view` after ten seconds. It then tried to shut down the resident with the read still active. The job stayed up and the shutdown error hid the original failure. The resident recorded `text.view timeout` at 40.01 seconds. I stopped that private job once the read finished. As of `6427038` the sweep allows the normal CLI’s 60 seconds for `text.view`, `text.read` and `look`. Vision still has a 40-second limit. The driver prints the original failure and allows active work up to 45 seconds to finish before shutdown.
+
+The final 425-second run on `6427038` completed all 130 batches, 2,704 requests, 541 expected refusals, 1,040 catalog cases and ten killed clients. It kept the same PID after the two planned restarts. All three originals matched at every check. Peak and final footprints were 76,711,208 and 53,380,368 bytes. The minimum across batches 65–128 was 40.6 MiB and 33 descriptors. The peak was 36 descriptors. Three transfer waits cleared in at most 11.630 seconds. The driver stopped its private job and removed the temporary home.
+
+I used `top -l 1 -pid PID -stats pid,command,mem,threads,ports`, `vmmap -summary PID`, `heap -sortBySize PID` and `leaks -quiet PID` against the private residents listed below after their two planned restarts. These are separate samples. The signed app restricts `leaks` to read-only memory. Its reported bytes are diagnostic estimates and cannot establish a leak count.
+
+| Run | Batch | Files | Threads | Mach ports | vmmap footprint | Heap nodes | Bytes flagged by leaks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | 74 | 22 | 33 | 367 | 48.4M | 102,031 | 791,504 |
+| First | 297 | 22 | 33 | 389 | 49.7M | 105,560 | 951,920 |
+| First | 487 | 22 | 33 | 393 | 55.5M | 105,334 | 930,624 |
+| First | 661 | 22 | 32 | 400 | 52.5M | 105,670 | 916,224 |
+| Follow-up | 53 | 36 | 40 | 364 | 42.8M | 99,809 | 749,520 |
+| Follow-up | 192 | 36 | 34 | 378 | 46.8M | 105,732 | 959,024 |
+| Final | 34 | 33 | 34 | 349 | 46.3M | 96,333 | 532,224 |
+| Final | 74 | 33 | 34 | 354 | 44.6M | 100,059 | 813,328 |
+| Final | 117 | 36 | 43 | 392 | 40.7M | 103,284 | 952,544 |
+
+The first run’s post-warmup 64-batch footprint minima were 47.6, 50.8, 46.1, 51.6, 47.3, 52.3, 54.6, 52.4 and 55.4 MiB. The follow-up had 45.0, 47.3 and 42.9 MiB. The longest waits for an active index transfer were 38.365 and 39.224 seconds. All of those files cleared. The numbers establish stable descriptor minima within each run. The port counts rose in all three sets of samples and the first run’s footprint trended up. These interrupted measurements leave long-term memory and port growth open.
+
+### Reading a timed-out edit
+
+The follow-up’s log contained four background index timeouts. One edited dashboard had a timeout record with no text. Restarting the older build left that record unchanged at idle. On `030a895` an existing timeout queues one new reading when ordinary work has drained and the Mac meets the existing idle conditions. `status.index_retries` covers queued and active retries. A second timeout marks the edit as tried. An edit or an explicit reading can still replace it.
+
+An independent failure appeared when the resident ran at nice 18. Its child tried to raise priority to nice 15, got permission denied and exited before reading anything. In `90aecae` the child keeps the larger of 15 and the inherited nice value. A refused priority change no longer ends a read. I observed the child stay at nice 18. On the merged build the timeout record stayed untouched with one pending retry while another request waited. The reader started after 20 seconds, timed out at 60 seconds from the start of the check and returned the count to zero. Restart left it idle at zero with the same edit stamp. An explicit `text.view` then succeeded in 28.097 seconds. The ID matched both “Customers” and “Products” in `history.search`. After a solid cover and another `text.view`, that ID matched only “Products”.
+
+In the same build a decoded picture that encounters a Vision engine error gets one more attempt within the original request deadline. The image reader error uses the CPU when available. The retry log contains only the numeric error code. A scratch stand-in for the request handler exercised 27 cases across interactive and background reads. A transient engine failure succeeded on attempt two. A repeated failure stayed `failed`. Typed timeouts returned `timeout` and resource shortages returned `busy`. Bad image, option, cancellation, expired deadline and unrelated error cases made no second attempt. These checks exercise the decisions separately from the real Vision runs above.
+
+To isolate the automatic path, I replaced the scratch reading of the covered edit with an empty timeout marker carrying its current stamp. The first check ended after 175 seconds with one retry still waiting. On the next restart, `status` answered in 4 ms during the wait. The count was one while waiting and while reading at 297.2 seconds, then zero at idle at 314.06 seconds. The recovered page had 27 lines and 212 characters, the same edit stamp and no error or manual options. The original digest matched. The covered capture appeared in the “Products” results and stayed out of the “Customers” results. A second, uncovered dashboard still matched both terms.

@@ -49,7 +49,7 @@ Use the returned capture ID so another capture cannot change the target. `latest
 
 Export writes fresh pixels. Check the result visually before sharing because OCR can miss words. Use `clipboard write finished.png --pasteboard NAME` for a private copy. Omit the named board only with clipboard approval.
 
-Use `overlay film FILE --out capture.mp4 --fps 120` or `toast film ID --moment hover --out hover.png` to inspect motion without showing windows or playing sound. PNGs include every frame and its time. Use 60 or 120 fps and add `--reduce-motion` for fades. See `describe overlay` and `describe toast` for the moments.
+Use `overlay film FILE --out capture.mp4 --fps 120` or `toast film ID --moment hover --out hover.png` to inspect motion without showing windows or playing sound. Use `overlay film --area X Y W H` after the file to select a rectangle in the 768 by 512 capture film. PNGs include every frame and its time. Use 60 or 120 fps and add `--reduce-motion` for fades. See `describe overlay` and `describe toast` for the moments.
 
 Use `sound render shutter cue.wav` to measure a cue silently. Names are `shutter`, `confirm` and `refuse`. Sound defaults off. `sound play [NAME]` respects `sound`, `sound_volume` (0–100) and automatic muting during audio recording.
 

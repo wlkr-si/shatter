@@ -9,6 +9,12 @@ pub fn film_command(args: Vec<str>, dry: bool) -> str needs { World } {
     while i < args.len() {
         let key = args[i]
         i += 1
+        if key == "--area" && args[0] == "overlay" {
+            let area = area_arguments("{}", args, i, true) ?? { return usage("Give --area X Y W H in the 768 by 512 film.") }
+            request = shatter.put(request, "area", area)
+            i += 4
+            continue
+        }
         if key == "--reduce-motion" {
             request = shatter.put(request, "reduce_motion", "true")
             continue

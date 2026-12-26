@@ -47,6 +47,16 @@ pub fn film(request: str) -> str needs { World } {
     if !moments.contains(moment) { return shatter.refuse("usage", "Choose a moment from ${std.text.join(moments, ", ")}.") }
     let fps = if shatter.field(request, "fps").is_null() { 60 } else { shatter.field(request, "fps").as_u64() ?? 0 }
     if fps != 60 && fps != 120 { return shatter.refuse("usage", "Choose 60 or 120 fps.") }
+    let area = shatter.field(request, "area")
+    if !area.is_null() {
+        let x = shatter.field(area.encode(), "x").as_u64() ?? 768
+        let y = shatter.field(area.encode(), "y").as_u64() ?? 512
+        let w = shatter.field(area.encode(), "w").as_u64() ?? 0
+        let h = shatter.field(area.encode(), "h").as_u64() ?? 0
+        if !overlay || moment == "pin" || moment == "record" || x >= 768 || y >= 512 || w == 0 || h == 0 || w > 768 - x || h > 512 - y {
+            return shatter.refuse("usage", "Choose a selection inside the 768 by 512 capture film.")
+        }
+    }
     let reduced = shatter.field(request, "reduce_motion")
     if !reduced.is_null() && !reduced.is_bool() { return shatter.refuse("usage", "Give reduce_motion as true or false.") }
     let out = shatter.text(request, "out")

@@ -386,8 +386,8 @@ static void DrawFlight(CGContextRef c, NSRect bounds, id picture, NSRect start, 
   [CATransaction commit];
 }
 
-static SHFrame SelectionScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced) {
-  NSRect rect = NSMakeRect(24,68,462,184);
+static SHFrame SelectionScene(NSRect bounds, NSImage *image, NSString *moment, BOOL reduced, NSDictionary *area) {
+  NSRect rect = [area isKindOfClass:NSDictionary.class] ? ShatterRect(area) : NSMakeRect(24,68,462,184);
   NSRect source = NSMakeRect(rect.origin.x,NSHeight(bounds)-NSMaxY(rect),NSWidth(rect),NSHeight(rect));
   NSRect target = Corner(bounds,SHToastSize(rect.size));
   id desktop = FilmPicture(bounds.size,^{
@@ -562,7 +562,7 @@ static NSDictionary *Film(NSDictionary *input, ShatterError error) {
     NSImage *image = [[NSImage alloc] initWithCGImage:(__bridge CGImageRef)raster size:source.extent.size];
     if (record) scene = RecordScene(bounds,reduced);
     else if (pin) scene = PinScene(bounds,image,reduced);
-    else if (overlay) scene = SelectionScene(bounds,image,moment,reduced);
+    else if (overlay) scene = SelectionScene(bounds,image,moment,reduced,input[@"area"]);
     else scene = ToastScene(bounds,image,moment,reduced);
   });
   if (!scene) return ShatterFail(error,@"failed",@"Could not draw the requested controls.");

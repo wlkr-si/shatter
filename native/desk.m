@@ -226,6 +226,33 @@ static NSString *ShortcutLabel(NSString *chord) {
   return label;
 }
 
+static void MenuTitle(NSMenuItem *row, NSString *title) {
+  NSMutableCharacterSet *breaks = NSCharacterSet.newlineCharacterSet.mutableCopy;
+  [breaks addCharactersInRange:NSMakeRange(0,32)];
+  [breaks addCharactersInRange:NSMakeRange(0x7f,33)];
+  [breaks addCharactersInRange:NSMakeRange(0x202a,5)];
+  [breaks addCharactersInRange:NSMakeRange(0x2066,4)];
+  NSString *line = [[title componentsSeparatedByCharactersInSet:breaks] componentsJoinedByString:@" "];
+  NSDictionary *style = @{NSFontAttributeName:[NSFont menuFontOfSize:Roomy() ? 16 : 14]};
+  NSString *visible = line;
+  if ([line sizeWithAttributes:style].width > 380) {
+    NSUInteger low = 0, high = line.length;
+    visible = @"…";
+    while (high-low > 1) {
+      NSUInteger keep = (low+high)/2;
+      NSRange cut = [line rangeOfComposedCharacterSequencesForRange:NSMakeRange(keep/2,line.length-keep)];
+      NSString *shorter = [line stringByReplacingCharactersInRange:cut withString:@"…"];
+      if ([shorter sizeWithAttributes:style].width <= 380) {
+        low = keep;
+        visible = shorter;
+      } else high = keep;
+    }
+    row.toolTip = line;
+  }
+  row.title = visible;
+  row.accessibilityLabel = line;
+}
+
 static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
   [menu removeAllItems];
   menu.font = Roomy() ? [NSFont menuFontOfSize:16] : nil;
@@ -234,11 +261,11 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
       [menu addItem:NSMenuItem.separatorItem];
       continue;
     }
-    NSMenuItem *row = [[NSMenuItem alloc] initWithTitle:item[@"title"] action:@selector(choose:) keyEquivalent:@""];
+    NSMenuItem *row = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(choose:) keyEquivalent:@""];
     row.target = target;
     row.representedObject = item;
     row.identifier = item[@"name"];
-    row.accessibilityLabel = item[@"title"];
+    MenuTitle(row,item[@"title"]);
     if (item[@"children"]) {
       row.submenu = [[NSMenu alloc] initWithTitle:item[@"title"]];
       FillMenu(row.submenu,item[@"children"],target);
@@ -280,7 +307,8 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
         NSString *name = [NSString stringWithFormat:@"record-%@-%@",mix.boolValue ? @"mix" : @"mic",input[@"id"]];
         if ([hidden containsObject:name]) continue;
         NSString *prefix = mix.boolValue ? @"System Audio + " : @"Microphone · ";
-        NSMenuItem *row = [menu addItemWithTitle:[prefix stringByAppendingString:input[@"name"]] action:@selector(choose:) keyEquivalent:@""];
+        NSMenuItem *row = [menu addItemWithTitle:@"" action:@selector(choose:) keyEquivalent:@""];
+        MenuTitle(row,[prefix stringByAppendingString:input[@"name"]]);
         row.target = self;
         row.representedObject = @{@"name":@"record-audio",@"system_audio":mix,@"microphone_id":input[@"id"]};
       }
@@ -411,6 +439,8 @@ static NSDictionary *TrayShot(NSDictionary *input, ShatterError error) {
   if (!SaveDeskPicture(out,size,^{
     [[NSColor colorWithWhite:dark ? .07 : .98 alpha:1] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0,0,width,height) xRadius:8 yRadius:8] fill];
+    [[NSColor colorWithWhite:dark ? 1 : 0 alpha:SHContrast() ? 1 : .3] setStroke];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(.5,.5,width-1,height-1) xRadius:8 yRadius:8] stroke];
     CGFloat y = 6;
     for (NSMenuItem *row in menu.itemArray) {
       if (row.separatorItem) {

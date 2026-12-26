@@ -108,6 +108,20 @@ static NSBezierPath *Head(CGPoint tip, CGPoint base, CGFloat half) {
   return p.bezierPathByReversingPath;
 }
 
+static CGPoint Curve(CGPoint a, CGPoint control, CGPoint b, CGFloat u, CGFloat v) {
+  return Mix(Mix(a, control, u), Mix(control, b, u), v);
+}
+
+static CGFloat Neck(CGPoint tip, CGPoint control, CGPoint end, CGFloat length) {
+  CGFloat lo = 0, hi = 0.5;
+  for (int i = 0; i < 16; i++) {
+    CGFloat t = (lo + hi) / 2;
+    if (Distance(tip, Curve(tip, control, end, t, t)) < length) lo = t;
+    else hi = t;
+  }
+  return hi;
+}
+
 static void Connector(NSDictionary *m, CGFloat width) {
   CGPoint a = ReadPoint(m), b = CGPointMake([m[@"x2"] doubleValue], [m[@"y2"] doubleValue]);
   CGPoint mid = Mix(a, b, 0.5);
@@ -126,12 +140,11 @@ static void Connector(NSDictionary *m, CGFloat width) {
   if (length < 0.25) return;
   CGFloat head = MIN(width * 5.4, length * (start && end ? 0.34 : 0.54));
   width = MIN(width, head / 2.5);
-  CGPoint first = Mix(a, control, MIN(1, head / MAX(0.01, Distance(a, control))));
-  CGPoint last = Mix(b, control, MIN(1, head / MAX(0.01, Distance(b, control))));
-  if (Distance(first, a) < head * 0.5) first = Mix(a, b, head / length);
-  if (Distance(last, b) < head * 0.5) last = Mix(b, a, head / length);
-  CGPoint from = start ? Mix(a, first, 0.68) : a;
-  CGPoint to = end ? Mix(b, last, 0.68) : b;
+  CGFloat u = start ? Neck(a, control, b, head * 0.68) : 0;
+  CGFloat v = end ? 1 - Neck(b, control, a, head * 0.68) : 1;
+  CGPoint from = Curve(a, control, b, u, u), to = Curve(a, control, b, v, v);
+  CGPoint first = Mix(a, from, 1 / 0.68), last = Mix(b, to, 1 / 0.68);
+  control = Curve(a, control, b, u, v);
   NSBezierPath *p = NSBezierPath.bezierPath;
   if ([m[@"dash"] isKindOfClass:NSArray.class] || [m[@"dash"] boolValue]) {
     [p moveToPoint:from];
@@ -155,6 +168,11 @@ static void Connector(NSDictionary *m, CGFloat width) {
   [p fill];
 }
 
+static NSColor *Contrast(NSColor *surface) {
+  CGFloat light = surface.redComponent * 0.213 + surface.greenComponent * 0.715 + surface.blueComponent * 0.072;
+  return light > 0.62 ? [NSColor colorWithWhite:0.09 alpha:1] : NSColor.whiteColor;
+}
+
 static void Disc(CGContextRef c, CGPoint center, CGFloat size, NSInteger n, NSColor *ink) {
   NSString *s = [NSString stringWithFormat:@"%ld", (long)n];
   CGFloat radius = size / 2;
@@ -164,7 +182,7 @@ static void Disc(CGContextRef c, CGPoint center, CGFloat size, NSInteger n, NSCo
   [circle fill];
   [NSColor.whiteColor setStroke];
   Stroke(circle, MAX(1, size * 0.046), nil);
-  NSAttributedString *label = [[NSAttributedString alloc] initWithString:s attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:NSColor.whiteColor}];
+  NSAttributedString *label = [[NSAttributedString alloc] initWithString:s attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:Contrast(ink)}];
   CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)label);
   CGRect bounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
   CGContextSaveGState(c);
@@ -192,7 +210,7 @@ static void Label(CGContextRef c, NSDictionary *m, CGFloat size, NSColor *ink) {
   CGFloat pad = plate ? size * 0.44 : 0;
   NSColor *fill = m[@"fill"] ? Color(m[@"fill"]) : ink;
   NSMutableDictionary *attributes = [@{NSFontAttributeName:font, NSParagraphStyleAttributeName:style,
-    NSForegroundColorAttributeName:bubble && !m[@"fill"] ? NSColor.whiteColor : ink} mutableCopy];
+    NSForegroundColorAttributeName:bubble && !m[@"fill"] ? Contrast(ink) : ink} mutableCopy];
   if (m[@"outline"] && ![m[@"outline"] isEqual:@NO]) {
     attributes[NSStrokeWidthAttributeName] = @(-3);
     attributes[NSStrokeColorAttributeName] = [m[@"outline"] isKindOfClass:NSString.class] ? Color(m[@"outline"]) : NSColor.whiteColor;
@@ -412,7 +430,7 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error
   BOOL step = [kind isEqual:@"step"];
   BOOL cursor = [kind isEqual:@"cursor"];
   BOOL shadow = m[@"shadow"] ? [m[@"shadow"] boolValue] : connector || shape || step || label || cursor;
-  CGFloat width = Number(m, @"width", unit * (marker ? 4.5 : 1));
+  CGFloat width = Number(m, @"width", unit * (marker ? 4 : 1));
   CGFloat size = Number(m, @"size", unit * (step ? 11 : cursor ? 9 : label ? 7 : 4));
   if (connector) center = Mix(r.origin, CGPointMake([m[@"x2"] doubleValue], [m[@"y2"] doubleValue]), 0.5);
   if (m[@"points"]) {

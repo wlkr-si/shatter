@@ -1,6 +1,7 @@
 namespace shatter
 
 priv fn shift_value(v: std.json.Value, delta: f64) -> std.json.Value {
+    if delta == 0.0 { return v.clone() }
     std.json.Value.from_f64((v.as_f64() ?? 0.0) + delta)
 }
 

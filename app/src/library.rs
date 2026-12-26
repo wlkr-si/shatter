@@ -306,6 +306,7 @@ impl Window {
 pub fn name(v: &Value) -> &str {
     let filename = field(v, "name");
     let id = field(v, "id");
+    let source = field(v, "source");
     let generated =
         filename.strip_prefix("Shatter-").and_then(|rest| rest.strip_prefix(id)).is_some_and(|suffix| matches!(suffix, "" | ".png" | ".mp4"))
             || matches!(source, "region" | "file-region" | "window" | "screen" | "display" | "all") && filename.strip_suffix(".png") == Some(source)

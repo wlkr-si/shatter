@@ -96,6 +96,7 @@ Scope: the public capability, documentation and changelog pages at getsharex.com
 | Crop and cut out | Crop bounds or remove a strip | [Image editor](https://getsharex.com/docs/image-editor) | `edit ID` (#5) |
 | Background and image effects | Set a backdrop or process the whole image | [Image effects](https://getsharex.com/docs/image-effects) | `edit ID`, `effects ...` (#5, #12) |
 | Presets | Save, order, duplicate and apply effect sequences | [Image effects](https://getsharex.com/docs/image-effects) | `effects list|preview|apply` (#12) |
+| Preset packages | Import a `.sxie` preset with its images | [Image effects](https://getsharex.com/docs/image-effects) | Missing (#12). The public guide describes packaging and import but omits the package layout and settings schema. |
 | Drawings | Backgrounds, images, particles, text and borders | [Image effects](https://getsharex.com/docs/image-effects) | `effects ...` (#12) |
 | Geometry | Auto crop, canvas, crop, flip, proportions, resize, rotate, corners, scale and skew | [Image effects](https://getsharex.com/docs/image-effects) | `effects ...` (#12) |
 | Color adjustments | Opacity, brightness, contrast, gamma, hue, saturation, grayscale, sepia and color changes | [Image effects](https://getsharex.com/docs/image-effects) | `effects ...` (#12) |

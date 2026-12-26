@@ -18,6 +18,8 @@ All positions are pixels of the original, origin at the top left, so cropping ne
 
 Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.
 
+With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. A file path processes that file directly.
+
 Use `effects add ID --preset NAME` to append a saved sequence in one undoable edit. Inline JSON works with `--effects`. When an effect reads an image through `path`, Shatter copies it into the capture for saved edits and into its effects folder for presets. Previews can use the original asset. Workflows can append effects with a step such as `{"ask":"effect.add","preset":"Finish"}` before saving or sharing.
 
 Sizes left out are chosen from the picture: `unit = max(2, round(min(w, h) / 200))`, line width `unit`, text size `7 * unit`. A pixelate mark without a size uses blocks one third of the marked height, rounded up, with a minimum of 8 pixels.

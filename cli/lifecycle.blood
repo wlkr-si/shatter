@@ -83,7 +83,11 @@ priv fn manage(action: str, dry: bool, no_keys: bool) -> str needs { World } fai
         return shatter.refuse("conflict", "Another resident owns this home.")
     }
     let active = shatter.field(state, "active_requests").as_u64() ?? 0
-    let window = (shatter.field(state, "window").get("open") ?? .Null).as_bool() ?? false
+    let window_state = shatter.field(state, "window").encode()
+    let window = shatter.flag(window_state, "open")
+    if shatter.flag(window_state, "busy") || (window && shatter.text(window_state, "page") == "editor") {
+        return shatter.refuse("busy", "Close the Shatter window to save its work before stopping Shatter.")
+    }
     if uninstall && (active > 0 || window) { return shatter.refuse("busy", "Finish open requests and close the Shatter window before uninstalling.") }
     if shatter.flag(state, "busy") || shatter.text(state, "code") == "timeout" {
         let recording = shatter.text(state, "recording")

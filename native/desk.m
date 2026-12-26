@@ -86,6 +86,8 @@ static NSArray *TrayItems(BOOL includeHidden) {
     if (haveStop) [items addObject:@{}];
     haveStop = NO;
     if (![item[@"name"] length] && ![items.lastObject[@"name"] length]) continue;
+    if ([name isEqual:@"quit"] && ShatterQuitReason().length)
+      [items addObject:@{@"name":@"quit-reason",@"title":ShatterQuitReason(),@"disabled":@YES}];
     [items addObject:item];
   }
   if (items.lastObject && ![items.lastObject[@"name"] length]) [items removeLastObject];
@@ -272,6 +274,7 @@ static void FillMenu(NSMenu *menu, NSArray *items, SHMenuTarget *target) {
     row.representedObject = item;
     row.identifier = item[@"name"];
     MenuTitle(row,item[@"title"]);
+    if ([item[@"disabled"] boolValue]) row.action = NULL;
     if (item[@"children"]) {
       row.submenu = [[NSMenu alloc] initWithTitle:item[@"title"]];
       FillMenu(row.submenu,item[@"children"],target);
@@ -399,7 +402,7 @@ static NSDictionary *TrayState(void) {
   NSArray *items = TrayItems(NO);
   NSMutableArray *actions = [NSMutableArray array];
   for (NSDictionary *item in items) {
-    if (!item[@"name"] || item[@"panel"]) continue;
+    if (!item[@"name"] || item[@"panel"] || [item[@"disabled"] boolValue]) continue;
     [actions addObject:item];
     if (item[@"children"]) [actions addObjectsFromArray:item[@"children"]];
   }
@@ -414,7 +417,8 @@ static NSDictionary *TrayState(void) {
     }
   }
   return @{@"visible":@(statusItem != nil),@"items":items,@"actions":actions,@"choices":choices,
-    @"hidden":deskOptions[@"tray_hidden"] ?: @[],@"spacing":Roomy() ? @"roomy" : @"compact"};
+    @"hidden":deskOptions[@"tray_hidden"] ?: @[],@"spacing":Roomy() ? @"roomy" : @"compact",
+    @"quit_reason":ShatterQuitReason()};
 }
 
 static NSAppearance *DeskAppearance(void) {

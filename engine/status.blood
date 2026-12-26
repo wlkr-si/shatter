@@ -75,12 +75,12 @@ pub fn resident_status() -> str needs { World } {
             let state = probe_window(std.sys.Clock.now() + 250_000_000)?
             let target = if state.open && screen { selected_window(r#"{"app":"Shatter"}"#) } else { "{}" }
             let number = shatter.field(target, "window")
-            "{\"open\":${state.open},\"page\":${shatter.quote(state.page)},\"capturable\":${!number.is_null()},\"id\":${number.encode()}}"
+            "{\"open\":${state.open},\"page\":${shatter.quote(state.page)},\"busy\":${state.busy},\"capturable\":${!number.is_null()},\"id\":${number.encode()}}"
         } catch {
             WindowError { code: "timeout", .. } => shatter.refuse("timeout", "Shatter’s window did not answer in time."),
             WindowError { why, code } => shatter.refuse(code, why),
         }
-    } else { r#"{"open":false,"page":"","capturable":false,"id":null}"# }
+    } else { r#"{"open":false,"page":"","busy":false,"capturable":false,"id":null}"# }
     let kept = startup_files()
     let unreadable = kept.names.clone()
     if pending_restore() { unreadable.push("run/restore/restore.json") }

@@ -102,6 +102,12 @@ priv linear struct Request {
     line: str
 }
 
+@derive(Copy)
+priv struct QuitGate {
+    active: u64 = 0
+    closing: bool = false
+}
+
 priv fn reject(move fd: std.os.Fd, code: str, reason: str) needs { std.sys.Net } {
     defer std.sys.Net.close_quiet(move fd)
     std.sys.Net.send(fd, "${shatter.refuse(code, reason)}\n") ?? ()
@@ -216,13 +222,14 @@ priv fn intake(listener: std.os.Fd, work: std.sync.Channel<Request>, status: std
     }
 }
 
-priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>) needs { shatter.engine.World } {
+priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>, quit: std.sync.Mutex<QuitGate>) needs { shatter.engine.World } {
     while (try requests.recv()) is .Ok(request) {
         let Request { fd, line } = move request
         defer std.sys.Net.close_quiet(move fd)
         try {
             let name = shatter.text(line, "ask")
             let status = name == "status"
+            let ask_quit = name == "tray.press" && shatter.text(line, "name") == "quit"
             let quick = match name {
                 "workflow.next" | "workflow.skip" | "workflow.choose" | "workflow.stop" | "workflow.runs" => true,
                 "capture.status" | "capture.stop" | "scroll.status" | "scroll.stop" | "network.status" | "network.stop" => true,
@@ -232,12 +239,22 @@ priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>
                 "monitor" | "highlight" => match shatter.text(line, "action") { "stop" | "status" => true, _ => false },
                 _ => false,
             }
-            if !status && active.fetch_add(1, .SeqCst) >= 8 && !quick {
+            if !status && active.fetch_add(1, .SeqCst) >= 8 && !quick && !ask_quit {
                 let _ = active.fetch_sub(1, .SeqCst)
                 let _ = send(fd, shatter.refuse("busy", "Eight requests are in progress. Try again shortly."))?
                 continue
             }
             defer { if !status { let _ = active.fetch_sub(1, .SeqCst) } }
+            let protects_work = !status && !ask_quit && name != "wait" && !shatter.flag(line, "dry")
+            if protects_work && !(quit.with { mut gate =>
+                if gate.closing { return false }
+                gate.active += 1
+                true
+            }) {
+                let _ = send(fd, shatter.refuse("busy", "Shatter is quitting. Try again after it starts."))?
+                continue
+            }
+            defer { if protects_work { quit.with { mut gate => gate.active -= 1 } } }
             let reply = shatter.engine.answer_client(line, fd.borrow().raw_fd(), { => peer_closed(fd) })
             if status {
                 let count = active.load(.SeqCst)
@@ -250,12 +267,21 @@ priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>
     }
 }
 
-priv fn events(processing: std.sync.Atomic<bool>) needs { shatter.engine.World } {
+priv fn events(processing: std.sync.Atomic<bool>, quit: std.sync.Mutex<QuitGate>) needs { shatter.engine.World } {
     while true {
         let next = shatter.native.event(0.0)
         if !next.is_empty() {
             processing.store(true, .Release)
-            shatter.engine.event(next)
+            if shatter.text(next, "event") == "saved.shutdown" && !shatter.flag(next, "signal") {
+                let closing = quit.with { mut gate =>
+                    gate.closing = gate.active == 0
+                    gate.closing
+                }
+                let refusal = if closing { shatter.engine.quit_reason() } else { "Finish the active request before quitting." }
+                if !shatter.engine.finish_quit(next, refusal) {
+                    quit.with { mut gate => gate.closing = false }
+                }
+            } else { shatter.engine.event(next) }
             processing.store(false, .Release)
         }
     }
@@ -291,9 +317,11 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     shatter.engine.note("start", "ok")
     let active = std.sync.Atomic.new<u64>(0)
     let processing = std.sync.Atomic.new<bool>(false)
+    let quit = std.sync.Mutex.new(QuitGate {})
+    defer { let _ = std.sync.Mutex.into_inner(move quit) }
     provide { std.sys.Env.Fixed(move env) } {
         scope {
-            let queue = fork { events(processing) }
+            let queue = fork { events(processing, quit) }
             let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             workers.push_linear(fork { shatter.engine.workflow_worker() })
             workers.push_linear(fork { shatter.engine.workflow_worker() })
@@ -302,8 +330,8 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
             workers.push_linear(fork { shatter.engine.network_loop() })
             workers.push_linear(fork { shatter.engine.index_loop(active, processing) })
             workers.push_linear(fork { intake(listener, work, status) })
-            workers.push_linear(fork { worker(status, active) })
-            for _ in 0..10u64 { workers.push_linear(fork { worker(work, active) }) }
+            workers.push_linear(fork { worker(status, active, quit) })
+            for _ in 0..10u64 { workers.push_linear(fork { worker(work, active, quit) }) }
             shatter.native.Apple.run()
             Vec.drain_with(move workers) { move task => task.join_ok() }
             queue.join_ok()

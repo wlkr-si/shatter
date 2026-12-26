@@ -13,6 +13,7 @@ BOOL ShatterCallback(dispatch_block_t work);
 BOOL ShatterBoardEvent(dispatch_block_t work);
 void ShatterAfter(dispatch_time_t time, dispatch_block_t work);
 void ShatterEmit(NSString *event, NSDictionary *detail);
+NSString *ShatterQuitReason(void);
 NSError *ShatterRefusal(NSString *code, NSString *message);
 
 void ShatterOpenBench(void);

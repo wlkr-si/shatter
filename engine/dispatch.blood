@@ -124,6 +124,31 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
     }
 }
 
+pub fn quit_reason() -> str needs { World } {
+    let recording = shatter.native.call("record.state", "{}")
+    if shatter.flag(recording, "active") || !shatter.text(recording, "error").is_empty() {
+        return "Finish the recording or close its setup before quitting."
+    }
+    let workflows = WorkflowRuns.update { runs => if runs.any({ item => workflow_active(item) }) { "busy" } else { "" } }
+    if workflows == "busy" {
+        return "Finish or stop the active workflow before quitting."
+    }
+    if std.sys.Fs.exists(window_door()) ?? true {
+        let .Ok(window) = try probe_window(std.sys.Clock.now() + 250_000_000) else {
+            return "Close the Shatter window before quitting."
+        }
+        if window.running && (!window.open || window.busy || std.text.lower(window.page) == "editor") {
+            return "Close the Shatter window to save its work before quitting."
+        }
+    }
+    ""
+}
+
+pub fn finish_quit(request: str, refusal: str) -> bool needs { World } {
+    if refusal.is_empty() { finish_copies(std.sys.Clock.now() + 2_000_000_000) }
+    shatter.flag(shatter.native.call("saved.terminate", shatter.put_text(request, "reason", refusal)), "accepted")
+}
+
 pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
         "native.failed" => note("native.callback", "failed"),

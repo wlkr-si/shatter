@@ -6,6 +6,7 @@
 #import <unistd.h>
 #import <libproc.h>
 #import <signal.h>
+#import <stdatomic.h>
 
 static NSView *shareAnchor;
 static NSSharingServicePicker *sharePicker;
@@ -109,11 +110,37 @@ static void ExitOnSignal(void) {
   raise(SIGTERM);
 }
 
+static _Atomic uint64_t pendingQuit;
+static uint64_t nextQuit;
+static NSString *quitReason;
+
+NSString *ShatterQuitReason(void) { return quitReason ?: @""; }
+
+static void QuitOnMain(dispatch_block_t work) {
+  CFRunLoopRef loop = CFRunLoopGetMain();
+  CFRunLoopPerformBlock(loop, (__bridge CFArrayRef)@[NSModalPanelRunLoopMode, NSDefaultRunLoopMode], ^{
+    ShatterCallback(work);
+  });
+  CFRunLoopWakeUp(loop);
+}
+
 static BOOL RequestShutdown(BOOL fromSignal) {
-  if (!ShatterCallback(^{ ShatterEmit(@"saved.shutdown", @{@"signal":@(fromSignal)}); })) return NO;
+  uint64_t token = fromSignal ? 0 : ++nextQuit;
+  if (!fromSignal) {
+    quitReason = nil;
+    atomic_store(&pendingQuit, token);
+  }
+  if (!ShatterCallback(^{ ShatterEmit(@"saved.shutdown", @{@"signal":@(fromSignal),@"token":@(token)}); })) {
+    if (!fromSignal) atomic_store(&pendingQuit, 0);
+    return NO;
+  }
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     if (fromSignal) ExitOnSignal();
-    _exit(0);
+    uint64_t expected = token;
+    if (token && atomic_compare_exchange_strong(&pendingQuit, &expected, 0)) QuitOnMain(^{
+      quitReason = @"Shatter is still working. Try quitting again.";
+      [NSApp replyToApplicationShouldTerminate:NO];
+    });
   });
   return YES;
 }
@@ -291,12 +318,14 @@ void ShatterOpenSystem(void) {
   });
   ShatterRegister(@"saved.terminate", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if ([input[@"signal"] boolValue]) ExitOnSignal();
-    CFRunLoopRef loop = CFRunLoopGetMain();
-    CFRunLoopPerformBlock(loop, (__bridge CFArrayRef)@[NSModalPanelRunLoopMode, NSDefaultRunLoopMode], ^{
-      ShatterCallback(^{ [NSApp replyToApplicationShouldTerminate:YES]; });
+    uint64_t token = [input[@"token"] unsignedLongLongValue];
+    if (!token || !atomic_compare_exchange_strong(&pendingQuit, &token, 0)) return @{@"accepted":@NO};
+    NSString *reason = input[@"reason"];
+    QuitOnMain(^{
+      quitReason = reason;
+      [NSApp replyToApplicationShouldTerminate:reason.length == 0];
     });
-    CFRunLoopWakeUp(loop);
-    return @{};
+    return @{@"accepted":@(reason.length == 0)};
   });
   ShatterRegister(@"system.pick", CopiedPick);
   ShatterRegister(@"system.release", ^NSDictionary *(NSDictionary *input, ShatterError error) {

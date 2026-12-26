@@ -17,6 +17,8 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
 @property BOOL keyboardEligible;
 @property BOOL keyboardArmed;
 @property NSUInteger keyboardTicket;
+@property(strong) id localClick;
+@property(strong) id outsideClick;
 - (void)holdKeyboard;
 - (void)releaseKeyboard;
 @property NSInteger collapsedSize;
@@ -30,12 +32,20 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
 @implementation ShatterPin
 - (BOOL)canBecomeKeyWindow { return self.keyboardArmed; }
 - (BOOL)canBecomeMainWindow { return NO; }
-- (void)resignKeyWindow {
-  [super resignKeyWindow];
+- (void)disarmKeyboard {
   self.keyboardArmed = NO;
+  if (self.localClick) [NSEvent removeMonitor:self.localClick];
+  if (self.outsideClick) [NSEvent removeMonitor:self.outsideClick];
+  self.localClick = nil;
+  self.outsideClick = nil;
+}
+- (void)resignKeyWindow {
+  [self disarmKeyboard];
+  [super resignKeyWindow];
 }
 - (void)holdKeyboard {
   if (!self.keyboardEligible || !self.visible || self.ignoresMouseEvents) return;
+  [self disarmKeyboard];
   self.keyboardArmed = YES;
   [self makeKeyWindow];
   if (!self.keyWindow) {
@@ -44,19 +54,35 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
   }
   NSUInteger ticket = ++self.keyboardTicket;
   __weak ShatterPin *weakPin = self;
+  NSEventMask clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown;
+  self.localClick = [NSEvent addLocalMonitorForEventsMatchingMask:clicks handler:^NSEvent *(NSEvent *event) {
+    ShatterPin *pin = weakPin;
+    if (pin.keyboardTicket == ticket && event.window != pin) [pin releaseKeyboard];
+    return event;
+  }];
+  self.outsideClick = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks handler:^(NSEvent *event) {
+    ShatterPin *pin = weakPin;
+    if (pin.keyboardTicket == ticket) [pin releaseKeyboard];
+  }];
   ShatterAfter(dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC), ^{
     ShatterPin *pin = weakPin;
     if (pin.keyboardTicket == ticket) [pin releaseKeyboard];
   });
 }
 - (void)releaseKeyboard {
-  self.keyboardArmed = NO;
+  [self disarmKeyboard];
   if (!self.keyWindow) return;
   [self orderOut:nil];
   [self orderFrontRegardless];
 }
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
-  if (!self.keyboardArmed) return [super performKeyEquivalent:event];
+  if (!self.keyboardArmed || !self.keyWindow) return [super performKeyEquivalent:event];
+  if (event.keyCode == 53) {
+    [self disarmKeyboard];
+    [self orderOut:nil];
+    ShatterEmit(@"pin.input", @{@"id":self.identifierKey, @"action":@"close"});
+    return YES;
+  }
   NSEventModifierFlags mods = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption |
                                                     NSEventModifierFlagControl);
   if (mods != NSEventModifierFlagCommand) return [super performKeyEquivalent:event];
@@ -76,7 +102,6 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
   if (!self.keyboardArmed) return;
   if ([self performKeyEquivalent:event]) return;
   [self releaseKeyboard];
-  if (event.keyCode == 53) ShatterEmit(@"pin.input", @{@"id":self.identifierKey, @"action":@"close"});
 }
 @end
 
@@ -494,7 +519,7 @@ void ShatterOpenPin(void) {
     NSArray *targets = all ? pins.allValues : @[pin];
     if ([input[@"dry"] boolValue]) return @{@"changed":@NO,@"dry":@YES,@"count":@(targets.count)};
     for (ShatterPin *target in targets) {
-      target.keyboardArmed = NO;
+      [target disarmKeyboard];
       if (target.keyWindow) [target orderOut:nil];
       [pins removeObjectForKey:target.identifierKey];
       SHDismiss(target);

@@ -80,9 +80,10 @@ priv fn pin_adjust(request: str, id: str) -> str needs { World } {
 }
 
 priv fn copy_pin(request: str, id: str, source: str) -> str needs { World } {
-    let board = shatter.field(request, "pasteboard").encode()
+    let board = shatter.field(request, "pasteboard")
     let dry = shatter.flag(request, "dry")
-    let write = "{\"ask\":\"clipboard.write\",\"pasteboard\":$board,\"dry\":$dry}"
+    let write = "{\"ask\":\"clipboard.write\",\"dry\":$dry}"
+    if !board.is_null() { write = shatter.put(write, "pasteboard", board.encode()) }
     if shatter.capture_id(source) { return picture(shatter.put_text(write, "id", source)) }
     let path = "${home()}/run/outbox/transfer-pin-${std.sys.Clock.now()}.png"
     defer { std.sys.Fs.remove(path) ?? () }

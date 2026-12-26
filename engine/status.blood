@@ -63,7 +63,8 @@ pub fn resident_status() -> str needs { World } {
     let root = home()
     let permission = shatter.native.call("screen.permission", "{}")
     let screen = shatter.flag(permission, "granted")
-    let missing: Vec<str> = if screen { [] } else { ["screen"] }
+    let restriction = shatter.text(permission, "restriction")
+    let missing: Vec<str> = if screen || !restriction.is_empty() { [] } else { ["screen"] }
     let login = !dev() && (std.sys.Fs.exists("${std.sys.Env.var("HOME") ?? ""}/Library/LaunchAgents/si.wlkr.shatter.plist") ?? false)
     let window = if std.sys.Fs.exists("$root/run/window.sock") ?? false {
         let state = window_request(r#"{"ask":"window.status"}"#)
@@ -87,5 +88,6 @@ pub fn resident_status() -> str needs { World } {
     let pins = shatter.field(shatter.native.call("pin.list", "{}"), "pins").len()
     let busy = overlay || shatter.flag(recording, "active") || scroll || pins > 0
     let usage = library_usage()
-    "{\"library\":$usage,\"running\":true,\"version\":\"${shatter.VERSION}\",\"pid\":${std.sys.Process.pid()},\"home\":${shatter.quote(root)},\"dev\":${dev()},\"login\":$login,\"busy\":$busy,\"overlay\":$overlay,\"pins\":$pins,\"scroll\":$scroll,\"window\":$window,\"recording\":${shatter.quote(shatter.text(recording, "state"))},\"permissions\":{\"screen\":$screen},\"missing\":${std.json.encode(missing)},\"settings\":${std.json.encode(options.finish())},\"unreadable\":${std.json.encode(unreadable)},\"errors\":${std.json.encode(recent(5, true))}}"
+    let status = "{\"library\":$usage,\"running\":true,\"version\":\"${shatter.VERSION}\",\"pid\":${std.sys.Process.pid()},\"home\":${shatter.quote(root)},\"dev\":${dev()},\"login\":$login,\"busy\":$busy,\"overlay\":$overlay,\"pins\":$pins,\"scroll\":$scroll,\"window\":$window,\"recording\":${shatter.quote(shatter.text(recording, "state"))},\"permissions\":{\"screen\":$screen},\"missing\":${std.json.encode(missing)},\"settings\":${std.json.encode(options.finish())},\"unreadable\":${std.json.encode(unreadable)},\"errors\":${std.json.encode(recent(5, true))}}"
+    if restriction.is_empty() { status } else { shatter.put_text(status, "screen_restriction", restriction) }
 }

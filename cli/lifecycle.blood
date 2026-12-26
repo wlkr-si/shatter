@@ -13,14 +13,15 @@ priv fn launchctl(move args: Vec<str>) -> bool needs { std.sys.Process } fails {
 
 priv fn xml(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
-priv fn agent_plist(label: str, exe: str, root: str, dev: bool) -> str {
+priv fn agent_plist(label: str, exe: str, root: str, dev: bool, live: bool) -> str {
     let dev_env = if dev { "<key>SHATTER_DEV</key><string>1</string><key>SHATTER_LABEL</key><string>$label</string>" } else { "" }
+    let live_env = if dev && live { "<key>SHATTER_LIVE</key><string>1</string>" } else { "" }
     """
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>$label</string>
 <key>ProgramArguments</key><array><string>${xml(exe)}</string></array>
-<key>EnvironmentVariables</key><dict><key>BLOOD_THREADS</key><string>14</string><key>SHATTER_HOME</key><string>${xml(root)}</string>$dev_env</dict>
+<key>EnvironmentVariables</key><dict><key>BLOOD_THREADS</key><string>14</string><key>SHATTER_HOME</key><string>${xml(root)}</string>$dev_env$live_env</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ProcessType</key><string>Interactive</string>
@@ -94,7 +95,7 @@ priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.Io
             if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
             if !(std.sys.Fs.lstat(dir)?.kind is .Dir) { return shatter.refuse("permission", "Use real directories for Shatter.") }
         }
-        std.sys.Fs.write_atomic(path, agent_plist(label, exe, root, dev))?
+        std.sys.Fs.write_atomic(path, agent_plist(label, exe, root, dev, (std.sys.Env.var("SHATTER_LIVE") ?? "") == "1"))?
     }
     if loaded {
         if !launchctl(["bootout", job.clone()])? { return shatter.refuse("failed", "launchd could not stop Shatter.") }

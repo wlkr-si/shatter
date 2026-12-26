@@ -277,11 +277,14 @@ pub fn capture_still(request: str) -> str needs { World } {
     let timed = !shatter.field(input, "every").is_null()
     if timed && shatter.flag(input, "save") && guarded_save(capture_folder()) { return save_refusal() }
     if shatter.flag(input, "dry") { return shatter.put(input, "changed", "false") }
+    let access = if from.is_empty() { shatter.native.call("screen.permission", "{}") } else { "{}" }
+    let restriction = shatter.text(access, "restriction")
+    if !restriction.is_empty() { return shatter.refuse("refused", restriction) }
     let delay = shatter.field(request, "delay").as_f64() ?? 0.0
     if timed {
         let plan = if kind == "window" { selected_window(input) } else { input.clone() }
         if !shatter.text(plan, "error").is_empty() { return plan }
-        if from.is_empty() && !shatter.flag(shatter.native.call("screen.permission", "{}"), "granted") {
+        if from.is_empty() && !shatter.flag(access, "granted") {
             return shatter.refuse("permission", "Allow Screen Recording for Shatter before starting timed capture.")
         }
         return timed_control(plan)

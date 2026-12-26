@@ -7,8 +7,14 @@ static BOOL Resident(void) {
   return NSApp && shatter_resident();
 }
 
+NSError *ShatterLiveRestriction(void) {
+  NSDictionary *env = NSProcessInfo.processInfo.environment;
+  if (![env[@"SHATTER_DEV"] isEqual:@"1"] || [env[@"SHATTER_LIVE"] isEqual:@"1"]) return nil;
+  return ShatterRefusal(@"refused", @"macOS asks Shane again for every separate copy. Use a file, or the installed app.");
+}
+
 static BOOL Allowed(void) {
-  return Resident() && CGPreflightScreenCaptureAccess();
+  return !ShatterLiveRestriction() && Resident() && CGPreflightScreenCaptureAccess();
 }
 
 static NSError *ScreenError(NSError *error) {
@@ -51,7 +57,7 @@ static void Warm(void) {
 
 static SCShareableContent *Content(BOOL fresh, NSError **error) {
   if (!Allowed()) {
-    *error = ScreenError(nil);
+    *error = ShatterLiveRestriction() ?: ScreenError(nil);
     return nil;
   }
   dispatch_group_t group;
@@ -185,6 +191,8 @@ static void RegisterInventory(void) {
   }
   ShatterRegister(@"screen.permission", ^NSDictionary *(NSDictionary *input, NSError **error) {
     BOOL granted = Allowed();
+    NSError *restriction = ShatterLiveRestriction();
+    if (restriction) return @{@"granted":@NO, @"screen":@NO, @"restriction":restriction.localizedDescription};
     return @{@"granted": @(granted), @"screen": @(granted)};
   });
   ShatterRegisterMain(@"screen.displays", ^NSDictionary *(NSDictionary *input, NSError **error) {
@@ -457,6 +465,7 @@ static BOOL WindowBounds(CGImageRef image, CGRect *bounds, CGFloat scale, BOOL s
 }
 
 static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSError **error) {
+  if ((*error = ShatterLiveRestriction())) return nil;
   NSString *out = input[@"out"] ?: input[@"path"];
   if (!color && !freeze && !out.length) {
     *error = ShatterRefusal(@"usage", @"Give an output path for the capture.");
@@ -545,7 +554,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
     return nil;
   }
   if (!Allowed()) {
-    *error = ScreenError(nil);
+    *error = ShatterLiveRestriction() ?: ScreenError(nil);
     return nil;
   }
   if (window && !WindowExists([meta[@"window"] unsignedIntValue], [meta[@"pid"] intValue])) {
@@ -586,6 +595,7 @@ static NSDictionary *Capture(NSDictionary *input, BOOL color, BOOL freeze, NSErr
 }
 
 NSDictionary *ShatterFreeze(NSError **error) {
+  if ((*error = ShatterLiveRestriction())) return nil;
   dispatch_group_t inventory = dispatch_group_create();
   __block NSArray *targets;
   dispatch_group_async(inventory, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{

@@ -11,6 +11,7 @@ NSError *ShatterRefusal(NSString *code, NSString *message);
 
 void ShatterOpenBench(void);
 void ShatterOpenCapture(void);
+NSError *_Nullable ShatterLiveRestriction(void);
 NSDictionary *_Nullable ShatterFreeze(NSError **error);
 void ShatterOpenImage(void);
 void ShatterOpenTools(void);

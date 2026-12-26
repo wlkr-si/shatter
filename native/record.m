@@ -1363,6 +1363,7 @@ static void OpenRecorder(void) {
   recorderQueue = dispatch_queue_create("si.wlkr.shatter.record", work);
   ShatterRegisterMain(@"record.shot", ^NSDictionary *(NSDictionary *input, NSError **error) { return BarShot(input, error); });
   ShatterRegister(@"record.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (![input[@"source"] isEqual:@"sample"] && (*error = ShatterLiveRestriction())) return nil;
     if (NSThread.isMainThread) return ShatterFail(error, @"refused", @"Start recording through the resident request socket.");
     return [[ShatterRecording new] start:input error:error];
   });

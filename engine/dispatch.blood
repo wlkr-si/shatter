@@ -98,6 +98,7 @@ pub fn event(json: str) needs { World } {
         "record.ended" => recorded(json),
         "scroll.tick" => { let _ = scroll(json) }
         "capture.tick" => timed_tick(json),
+        "system.reopen" => { let _ = window_request("{\"ask\":\"window.show\",\"page\":\"\",\"front\":true}") }
         "system.files" | "system.link" => system_event(json),
         "desk.ready" | "key" | "tray" | "toast" => desk_event(json),
         "pin.input" => pin_input(json),

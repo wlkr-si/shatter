@@ -48,6 +48,8 @@ static NSRect DesktopRect(NSRect r) {
 @property NSDictionary *picker;
 @property BOOL pending;
 @property NSValue *barPointer;
+@property NSValue *livePointer;
+@property NSRunningApplication *previousApp;
 @property id preview;
 @property NSRect previewRect;
 @property NSBezierPath *previewMask;
@@ -629,7 +631,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSArray *buttons = Buttons(f,screen);
   NSRect bar = BarBounds(buttons);
   BOOL measuring = [s[@"mode"] isEqual:@"ruler"], picking = [s[@"mode"] isEqual:@"picker"];
-  NSPoint p = NSMakePoint([s[@"x"] doubleValue], [s[@"y"] doubleValue]);
+  NSPoint p = f.livePointer ? f.livePointer.pointValue : NSMakePoint([s[@"x"] doubleValue], [s[@"y"] doubleValue]);
   if (measuring) DrawRuler(f,screen,accent);
   if (picking) DrawSample(f,screen,bar);
   if (!measuring && !picking) {
@@ -762,7 +764,7 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 @end
 
 @interface SHPickView : NSView <NSTextViewDelegate>
-@property CADisplayLink *pacer;
+@property BOOL moveQueued;
 @property NSDictionary *pendingMove;
 @property BOOL barClick;
 @property CGFloat wheel;
@@ -801,6 +803,10 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   NSImage *blank = [[NSImage alloc] initWithSize:NSMakeSize(1,1)];
   [self addCursorRect:self.bounds cursor:[[NSCursor alloc] initWithImage:blank hotSpot:NSZeroPoint]];
 }
+- (void)cursorUpdate:(NSEvent *)event {
+  NSImage *blank = [[NSImage alloc] initWithSize:NSMakeSize(1,1)];
+  [[[NSCursor alloc] initWithImage:blank hotSpot:NSZeroPoint] set];
+}
 - (void)drawRect:(NSRect)dirty {
   if (!_frameSource) return;
   CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext, -_desktop.origin.x, -_desktop.origin.y);
@@ -826,15 +832,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
   return children;
 }
 - (void)flushPointer {
-  _pacer.paused = YES;
+  _moveQueued = NO;
   if (_pendingMove && _frameSource) ShatterEmit(@"overlay.input",_pendingMove);
   _pendingMove = nil;
 }
-- (void)frame:(CADisplayLink *)link {
-  if (!ShatterCallback(^{ [self flushPointer]; })) [link invalidate];
-}
 - (void)viewWillMoveToWindow:(NSWindow *)window {
-  if (!window) { [_pacer invalidate]; _pacer = nil; }
+  if (!window) { _moveQueued = NO; _pendingMove = nil; }
   [super viewWillMoveToWindow:window];
 }
 - (void)sendKey:(NSString *)key shift:(BOOL)shift {
@@ -941,8 +944,13 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 }
 - (void)pointer:(NSEvent *)e action:(NSString *)action {
   if (!_frameSource) return;
-  NSPoint p = e.type == NSEventTypeFlagsChanged ? NSEvent.mouseLocation : [self.window convertPointToScreen:e.locationInWindow];
-  p = NSMakePoint(floor(p.x),floor(NSMaxY(NSScreen.screens.firstObject.frame)-p.y));
+  NSPoint raw = NSEvent.mouseLocation;
+  NSPoint p = NSMakePoint(floor(raw.x),floor(NSMaxY(NSScreen.screens.firstObject.frame)-raw.y));
+  _frameSource.livePointer = [NSValue valueWithPoint:p];
+  for (NSPanel *panel in _frameSource.panels) {
+    SHPickView *v = (SHPickView *)panel.contentView.subviews.lastObject;
+    v.needsDisplay = YES;
+  }
   if (_frameSource.picker && (e.type == NSEventTypeMouseMoved || [action isEqual:@"down"])) {
     NSRect plate = SamplePlate(_frameSource,_desktop,BarBounds(Buttons(_frameSource,_desktop)));
     if (NSPointInRect(p,plate)) {
@@ -983,13 +991,12 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
     @"command":@((e.modifierFlags & NSEventModifierFlagCommand) != 0)};
   if ([action isEqual:@"move"]) {
     _pendingMove = input;
-    if (!_pacer) {
-      _pacer = [self displayLinkWithTarget:self selector:@selector(frame:)];
-      float rate = self.window.screen.maximumFramesPerSecond;
-      if (rate > 0) _pacer.preferredFrameRateRange = CAFrameRateRangeMake(MIN(30,rate),rate,rate);
-      [_pacer addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    if (!_moveQueued) {
+      _moveQueued = YES;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        ShatterCallback(^{ [self flushPointer]; });
+      });
     }
-    _pacer.paused = NO;
   } else {
     [self flushPointer];
     ShatterEmit(@"overlay.input",input);
@@ -1055,6 +1062,10 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 @end
 
 static void Present(SHFrozen *f) {
+  if (!f.eventTime) {
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (front && front.processIdentifier != NSProcessInfo.processInfo.processIdentifier) f.previousApp = front;
+  }
   NSMutableArray *panels = [NSMutableArray array];
   NSPanel *key = nil;
   for (NSScreen *display in f.screens ?: NSScreen.screens) {
@@ -1062,14 +1073,16 @@ static void Present(SHFrozen *f) {
     if (NSIsEmptyRect(desktop)) continue;
     NSRect screen = DesktopRect(desktop);
     NSPanel *panel = [[SHPickPanel alloc] initWithContentRect:NSMakeRect(0,0,screen.size.width,screen.size.height)
-      styleMask:NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskBorderless
-      backing:NSBackingStoreBuffered defer:NO screen:nil];
+      styleMask:NSWindowStyleMaskBorderless
+      backing:NSBackingStoreBuffered defer:NO screen:display];
     [panel setFrame:screen display:NO];
     panel.level = NSScreenSaverWindowLevel;
     panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
                                NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
+    panel.becomesKeyOnlyIfNeeded = NO;
     panel.hidesOnDeactivate = NO;
     panel.acceptsMouseMovedEvents = YES;
+    panel.ignoresMouseEvents = NO;
     panel.hasShadow = NO;
     panel.animationBehavior = NSWindowAnimationBehaviorNone;
     panel.backgroundColor = NSColor.blackColor;
@@ -1092,7 +1105,7 @@ static void Present(SHFrozen *f) {
     view.frameSource = f;
     view.wantsLayer = YES;
     [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingActiveAlways |
-      NSTrackingMouseMoved | NSTrackingInVisibleRect owner:view userInfo:nil]];
+      NSTrackingMouseMoved | NSTrackingCursorUpdate | NSTrackingInVisibleRect owner:view userInfo:nil]];
     [base addSubview:view];
     SHAnimate(view,SHFreeze,SHRest);
     if (f.eventTime) {
@@ -1107,7 +1120,17 @@ static void Present(SHFrozen *f) {
   }
   if (f.eventTime) return;
   f.panels = panels;
-  [key ?: f.panels.firstObject makeKeyWindow];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+  NSPanel *active = key ?: f.panels.firstObject;
+  [active makeKeyAndOrderFront:nil];
+  if (active) {
+    SHPickView *activeView = (SHPickView *)active.contentView.subviews.lastObject;
+    [active makeFirstResponder:activeView];
+    [active invalidateCursorRectsForView:activeView];
+  }
 }
 
 static id FileImage(NSString *path, ShatterError error) {
@@ -1239,12 +1262,16 @@ static NSDictionary *End(BOOL confirmed) {
   for (NSPanel *panel in ending.panels) {
     SHPickView *view = (SHPickView *)panel.contentView.subviews.lastObject;
     [view removeTextEditor];
-    [view.pacer invalidate];
-    view.pacer = nil;
+    view.moveQueued = NO;
+    view.pendingMove = nil;
     if (panel.isKeyWindow) key = panel;
     else [panel orderOut:nil];
   }
   [key orderOut:nil];
+  if (ending.panels.count) {
+    [NSCursor.arrowCursor set];
+    if (ending.previousApp && !ending.previousApp.terminated) [ending.previousApp activateWithOptions:0];
+  }
   ShatterEmit(@"overlay.done",receipt);
   return receipt;
 }
@@ -1427,6 +1454,7 @@ void ShatterOpenOverlay(void) {
     }
     BOOL changed = ![model isEqual:frozen.selection];
     if (changed) {
+      if (![input[@"input_event"] boolValue]) frozen.livePointer = nil;
       BOOL syncText = ![input[@"native_text"] boolValue] &&
         ![frozen.selection[@"draft"][@"text"] isEqual:model[@"draft"][@"text"]];
       frozen.selection = model;

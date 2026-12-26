@@ -108,6 +108,10 @@ void ShatterSystemTray(NSView *view) {
 @end
 
 @implementation ShatterSystemDelegate
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)flag {
+  ShatterCallback(^{ ShatterEmit(@"system.reopen", @{@"front": @YES}); });
+  return YES;
+}
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
   return ShatterCallback(^{ ShatterEmit(@"saved.shutdown", @{}); }) ? NSTerminateLater : NSTerminateCancel;
 }

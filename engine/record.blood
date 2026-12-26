@@ -406,7 +406,7 @@ priv fn record_press(request: str) -> str needs { World } {
                 if !shatter.text(opened, "code").is_empty() { return opened }
                 let current = shatter.native.call("record.state", "{}")
                 if shatter.text(current, "state") != "setup" || shatter.text(current, "recording") != session {
-                    let _ = close_pick(opened)
+                    let _ = close_pick(shatter.put_text("{}", "session", shatter.text(opened, "session")))
                     return shatter.refuse("conflict", "Those controls have closed.")
                 }
                 return opened
@@ -501,7 +501,7 @@ pub fn record(request: str) -> str needs { World } {
             let pick = shatter.native.call("overlay.state", "{}")
             let owner = (shatter.field(pick, "options").get("recording") ?? .Null).as_str() ?? ""
             if !owner.is_empty() && owner == shatter.text(result, "recording") {
-                let _ = close_pick(pick)
+                let _ = close_pick(shatter.put_text("{}", "session", shatter.text(pick, "session")))
             }
         }
         return result

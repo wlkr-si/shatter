@@ -1676,8 +1676,14 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   tap.privateTap = YES;
   if (AudioHardwareCreateProcessTap(tap, &_tap))
     return ShatterFail(error, @"failed", @"Could not create the system audio tap.");
+  CFStringRef uid = NULL;
+  size = sizeof(uid);
+  property.mSelector = kAudioTapPropertyUID;
+  OSStatus identified = AudioObjectGetPropertyData(_tap, &property, 0, NULL, &size, &uid);
+  NSString *tapID = CFBridgingRelease(uid);
+  if (identified || !tapID.length) return ShatterFail(error, @"failed", @"Could not identify the system audio tap.");
   NSDictionary *config = @{@kAudioAggregateDeviceNameKey:@"Shatter system audio", @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString,
-      @kAudioAggregateDeviceIsPrivateKey:@YES, @kAudioAggregateDeviceTapListKey:@[@{@kAudioSubTapUIDKey:tap.UUID.UUIDString}]};
+      @kAudioAggregateDeviceIsPrivateKey:@YES, @kAudioAggregateDeviceTapListKey:@[@{@kAudioSubTapUIDKey:tapID}]};
   if (AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)config, &_device))
     return ShatterFail(error, @"failed", @"Could not connect the system audio tap.");
   AudioStreamBasicDescription pcm;
@@ -2314,17 +2320,21 @@ static ShatterRecording *current;
 - (void)tick {
   if (_finishing) return;
   double now = NSProcessInfo.processInfo.systemUptime;
-  if (_stream && now >= _nextPermissionCheck) {
+  if (!_sample && now >= _nextPermissionCheck) {
     _nextPermissionCheck = now + 1;
-    if (!CGPreflightScreenCaptureAccess()) {
+    if (_stream && !CGPreflightScreenCaptureAccess()) {
       [self end:ScreenPermission()];
       return;
     }
-    [self refreshDesktopIcons];
-  }
-  if (!_sample && _writer.microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
-    [self end:MicrophonePermission()];
-    return;
+    if (_writer.microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
+      [self end:MicrophonePermission()];
+      return;
+    }
+    if (_voice && !_voice.running) {
+      [self end:ShatterRefusal(@"failed", @"The microphone stopped recording.")];
+      return;
+    }
+    if (_stream) [self refreshDesktopIcons];
   }
   if (_writer.file.status == AVAssetWriterStatusFailed) {
     [self end:_writer.file.error];

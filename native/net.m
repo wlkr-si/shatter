@@ -6,6 +6,30 @@ static const NSUInteger MaxReply = 2 * 1024 * 1024;
 static const NSUInteger MaxUpload = 128 * 1024 * 1024;
 static NSString * const SecretPrefix = @"{shatter-keychain:";
 static NSString * const Base64Prefix = @"{shatter-base64:";
+static NSString * const LiteralPrefix = @"{shatter-literal:";
+
+static BOOL AllowedURL(NSURL *url);
+
+static NSString *Origin(NSURL *url) {
+  if (!AllowedURL(url)) return nil;
+  NSURLComponents *origin = [NSURLComponents new];
+  origin.scheme = url.scheme.lowercaseString;
+  origin.host = url.host.lowercaseString;
+  origin.port = url.port ?: ([origin.scheme isEqual:@"https"] ? @443 : @80);
+  return origin.string;
+}
+
+static NSString *TemplateOrigin(NSString *text) {
+  NSRange scheme = [text rangeOfString:@"://"];
+  if (scheme.location == NSNotFound) return nil;
+  NSUInteger first = NSMaxRange(scheme);
+  NSRange slash = [text rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#"]
+    options:0 range:NSMakeRange(first, text.length - first)];
+  NSUInteger end = slash.location == NSNotFound ? text.length : slash.location;
+  NSString *authority = [text substringToIndex:end];
+  if ([authority containsString:@"{"] || [authority containsString:@"$"]) return nil;
+  return Origin([NSURL URLWithString:authority]);
+}
 
 static NSDictionary *Reject(NSError **error, NSString *code, NSString *message) {
   if (error) *error = ShatterRefusal(code, message);
@@ -76,6 +100,10 @@ static OSStatus RemoveSecret(NSString *account) {
   return WithKeychain(^OSStatus{ return SecItemDelete((__bridge CFDictionaryRef)query); });
 }
 
+static NSData *SecretData(NSString *origin, NSString *value) {
+  return [NSJSONSerialization dataWithJSONObject:@{@"origin": origin, @"value": value} options:0 error:nil];
+}
+
 static NSDictionary *SecretOp(NSDictionary *input, NSError **error, NSString *mode) {
   NSString *name = String(input[@"name"]);
   if (!Account(name)) return Reject(error, @"usage", @"Give a valid Keychain item name.");
@@ -94,6 +122,10 @@ static NSDictionary *SecretOp(NSDictionary *input, NSError **error, NSString *mo
   if (!path.isAbsolutePath) return Reject(error, @"usage", @"Give the absolute path of a secret file.");
   NSData *value = [NSData dataWithContentsOfFile:path options:NSDataReadingUncached error:nil];
   if (!value.length || value.length > 65536) return Reject(error, @"usage", @"Give a nonempty secret file no larger than 64 KB.");
+  NSString *origin = TemplateOrigin(String(input[@"origin"]) ?: @"");
+  NSString *text = [[NSString alloc] initWithData:value encoding:NSUTF8StringEncoding];
+  if (!origin || !text.length) return Reject(error, @"usage", @"Give a valid request origin and a UTF-8 secret file.");
+  value = SecretData(origin, text);
   NSMutableDictionary *query = SecretQuery(name);
   NSDictionary *change = @{(__bridge id)kSecValueData: value};
   OSStatus status = AddSecret(name, value);
@@ -106,23 +138,87 @@ static NSDictionary *SecretOp(NSDictionary *input, NSError **error, NSString *mo
   return Reject(error, @"permission", @"Shatter could not save the Keychain item without interaction.");
 }
 
-static NSString *Seal(NSString *literal, NSMutableArray *created, BOOL dry, NSError **error) {
+@interface ShatterSeals : NSObject
+@property(nonatomic) NSMutableDictionary<NSString *, NSData *> *pending;
+@property(nonatomic) NSString *origin;
+@end
+@implementation ShatterSeals
+@end
+
+static NSString *Seal(NSString *literal, ShatterSeals *seals, NSError **error) {
   if (!literal.length) return @"";
-  NSString *account = [@"sxcu-" stringByAppendingString:NSUUID.UUID.UUIDString];
-  if (!dry && AddSecret(account, [literal dataUsingEncoding:NSUTF8StringEncoding]) != errSecSuccess) {
-    Reject(error, @"permission", @"Shatter could not protect the uploader credentials in Keychain.");
+  if (!seals.origin) {
+    Reject(error, @"usage", @"Credentials require a fixed HTTPS request origin or a local mock origin.");
     return nil;
   }
-  [created addObject:account];
+  if (seals.pending.count >= 256) {
+    Reject(error, @"usage", @"The uploader has too many credential values.");
+    return nil;
+  }
+  NSString *account = [@"sxcu-" stringByAppendingString:NSUUID.UUID.UUIDString];
+  seals.pending[account] = SecretData(seals.origin, literal);
   return [NSString stringWithFormat:@"%@%@}", SecretPrefix, account];
+}
+
+static BOOL SaveSeals(ShatterSeals *seals, NSDictionary *input, NSError **error) {
+  if (!seals.pending.count || [input[@"dry"] isEqual:@YES]) return YES;
+  NSString *journal = String(input[@"journal"]);
+  if (!journal.isAbsolutePath) {
+    Reject(error, @"usage", @"A private import journal is required.");
+    return NO;
+  }
+  NSData *data = [NSJSONSerialization dataWithJSONObject:seals.pending.allKeys options:0 error:nil];
+  if (![data writeToFile:journal options:NSDataWritingAtomic error:nil]) {
+    Reject(error, @"failed", @"Shatter could not write the private credential journal.");
+    return NO;
+  }
+  for (NSString *account in seals.pending) {
+    if (AddSecret(account, seals.pending[account]) != errSecSuccess) {
+      Reject(error, @"permission", @"Shatter could not protect the uploader credentials in Keychain.");
+      return NO;
+    }
+  }
+  return YES;
+}
+
+static BOOL CredentialKey(NSString *key) {
+  NSString *name = [[key.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]
+    componentsJoinedByString:@""];
+  for (NSString *hint in @[@"authorization", @"apikey", @"token", @"secret", @"password", @"passwd", @"credential",
+                            @"cookie", @"signature", @"session", @"webhook", @"accesskey", @"privatekey"]) {
+    if ([name containsString:hint]) return YES;
+  }
+  return [@[@"auth", @"key", @"pass", @"sig"] containsObject:name];
+}
+
+static BOOL CredentialValue(NSString *value) {
+  if ([value.lowercaseString hasPrefix:@"bearer "] || [value.lowercaseString hasPrefix:@"basic "] ||
+      [value.lowercaseString hasPrefix:@"token "]) return YES;
+  if (value.length < 24 || value.length > 512) return NO;
+  NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+    @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~+/="];
+  if ([value rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) return NO;
+  BOOL letter = [value rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].location != NSNotFound;
+  BOOL number = [value rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location != NSNotFound;
+  return letter && number;
+}
+
+static NSString *EscapeTemplate(NSString *text) {
+  NSMutableString *escaped = [NSMutableString string];
+  for (NSUInteger i = 0; i < text.length; i++) {
+    unichar c = [text characterAtIndex:i];
+    if (c == '{' || c == '}' || c == '\\' || c == '$' || c == '|') [escaped appendString:@"\\"];
+    [escaped appendFormat:@"%C", c];
+  }
+  return escaped;
 }
 
 static BOOL SyntaxEscape(unichar ch) {
   return ch == '{' || ch == '}' || ch == '\\' || ch == '|' || ch == '$';
 }
 
-static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar stop, BOOL dry,
-                              NSMutableArray *created, NSUInteger depth, NSError **error) {
+static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar stop, BOOL protect,
+                              ShatterSeals *seals, NSUInteger depth, NSError **error) {
   if (depth > 24) {
     Reject(error, @"usage", @"The uploader template is nested too deeply.");
     return nil;
@@ -163,7 +259,7 @@ static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar sto
           NSMutableString *call = [NSMutableString stringWithString:[value substringWithRange:NSMakeRange(at, next - at + 1)]];
           next++;
           while (next < value.length) {
-            NSString *arg = SealTemplate(value, &next, end, dry, created, depth + 1, error);
+            NSString *arg = SealTemplate(value, &next, end, protect || [name isEqual:@"base64"], seals, depth + 1, error);
             if (!arg) return nil;
             [call appendString:arg];
             if (next == value.length) break;
@@ -189,17 +285,121 @@ static NSString *SealTemplate(NSString *value, NSUInteger *position, unichar sto
       (*position)++;
       continue;
     }
-    NSString *ref = Seal(literal, created, dry, error);
+    NSString *ref = (protect ? Seal(literal, seals, error) : EscapeTemplate(literal));
     if (!ref) return nil;
     [result appendString:ref];
     [literal setString:@""];
     [result appendString:syntax];
     *position = next;
   }
-  NSString *ref = Seal(literal, created, dry, error);
+  NSString *ref = (protect ? Seal(literal, seals, error) : EscapeTemplate(literal));
   if (!ref) return nil;
   [result appendString:ref];
   return result;
+}
+
+static NSRange Separator(NSString *text, NSString *delimiters, NSUInteger start) {
+  if (start >= text.length) return NSMakeRange(NSNotFound, 0);
+  NSUInteger braces = 0;
+  BOOL legacy = NO;
+  for (NSUInteger i = start; i < text.length; i++) {
+    unichar ch = [text characterAtIndex:i];
+    if (ch == '\\' && i + 1 < text.length) { i++; continue; }
+    if (ch == '{') { braces++; continue; }
+    if (ch == '}' && braces) { braces--; continue; }
+    if (!braces && ch == '$') { legacy = !legacy; continue; }
+    if (!braces && !legacy && [delimiters rangeOfString:[NSString stringWithFormat:@"%C", ch]].location != NSNotFound) {
+      return NSMakeRange(i, 1);
+    }
+  }
+  return NSMakeRange(NSNotFound, 0);
+}
+
+static NSString *SealURL(NSString *value, ShatterSeals *seals, NSError **error) {
+  NSRange scheme = [value rangeOfString:@"://"];
+  if (scheme.location == NSNotFound ||
+      !([value hasPrefix:@"https://"] || [value hasPrefix:@"http://"])) return value;
+  NSUInteger authorityStart = NSMaxRange(scheme);
+  NSRange firstBreak = Separator(value, @"/?#", authorityStart);
+  NSUInteger at = firstBreak.location == NSNotFound ? value.length : firstBreak.location;
+  NSString *authority = [value substringWithRange:NSMakeRange(authorityStart, at - authorityStart)];
+  if ([authority containsString:@"@"]) {
+    Reject(error, @"usage", @"Put URL credentials in request headers or parameters.");
+    return nil;
+  }
+  NSMutableString *result = [[value substringToIndex:at] mutableCopy];
+  BOOL webhook = NO;
+  NSUInteger webhookPosition = 0;
+  NSString *last = @"";
+  while (at < value.length && [value characterAtIndex:at] == '/') {
+    NSUInteger start = ++at;
+    NSRange next = Separator(value, @"/?#", at);
+    at = next.location == NSNotFound ? value.length : next.location;
+    NSString *segment = [value substringWithRange:NSMakeRange(start, at - start)];
+    BOOL private = ![segment containsString:@"{"] && ![segment containsString:@"$"] &&
+      (CredentialValue(segment) || CredentialKey(last) || (webhook && webhookPosition++ >= 1));
+    NSString *safe = private ? Seal(segment, seals, error) : segment;
+    if (!safe) return nil;
+    [result appendFormat:@"/%@", safe];
+    if ([segment.lowercaseString isEqual:@"webhooks"]) { webhook = YES; webhookPosition = 0; }
+    last = [segment.lowercaseString isEqual:@"webhooks"] ? @"" : segment;
+  }
+  if (at < value.length && [value characterAtIndex:at] == '?') {
+    [result appendString:@"?"];
+    at++;
+    while (at < value.length && [value characterAtIndex:at] != '#') {
+      NSUInteger start = at;
+      NSRange end = Separator(value, @"&#", start);
+      at = end.location == NSNotFound ? value.length : end.location;
+      NSString *pair = [value substringWithRange:NSMakeRange(start, at - start)];
+      NSRange equal = Separator(pair, @"=", 0);
+      if (equal.location == NSNotFound) [result appendString:pair];
+      else {
+        NSString *name = [pair substringToIndex:equal.location];
+        NSString *text = [pair substringFromIndex:NSMaxRange(equal)];
+        BOOL protect = CredentialKey(name.stringByRemovingPercentEncoding ?: name) || CredentialValue(text);
+        NSUInteger index = 0;
+        NSString *safe = protect ? SealTemplate(text, &index, 0, YES, seals, 0, error) : text;
+        if (!safe) return nil;
+        [result appendFormat:@"%@=%@", name, safe];
+      }
+      if (at < value.length && [value characterAtIndex:at] == '&') {
+        [result appendString:@"&"];
+        at++;
+      }
+    }
+  }
+  if (at < value.length) [result appendString:[value substringFromIndex:at]];
+  return result;
+}
+
+static NSString *SealBody(NSString *text, ShatterSeals *seals, NSError **error) {
+  NSRegularExpression *fields = [NSRegularExpression regularExpressionWithPattern:
+    @"\"([A-Za-z0-9_. -]+)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"|<([A-Za-z0-9_.-]+)>([^<]*)</\\3>"
+    options:0 error:nil];
+  NSMutableString *body = [NSMutableString string];
+  NSUInteger end = 0;
+  for (NSTextCheckingResult *part in [fields matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
+    BOOL json = [part rangeAtIndex:1].location != NSNotFound;
+    NSRange valueRange = [part rangeAtIndex:json ? 2 : 4];
+    NSString *key = [text substringWithRange:[part rangeAtIndex:json ? 1 : 3]];
+    NSString *value = [text substringWithRange:valueRange];
+    if (!CredentialKey(key) && !CredentialValue(value)) continue;
+    NSString *before = [text substringWithRange:NSMakeRange(end, valueRange.location - end)];
+    NSUInteger offset = 0;
+    NSString *safe = SealTemplate(before, &offset, 0, NO, seals, 0, error);
+    if (!safe) return nil;
+    [body appendString:safe];
+    offset = 0;
+    NSString *reference = SealTemplate(value, &offset, 0, YES, seals, 0, error);
+    if (!reference) return nil;
+    [body appendString:reference];
+    end = NSMaxRange(valueRange);
+  }
+  NSString *tail = SealTemplate(text, &end, 0, NO, seals, 0, error);
+  if (!tail) return nil;
+  [body appendString:tail];
+  return body;
 }
 
 static NSDictionary *ImportUploader(NSDictionary *input, NSError **error) {
@@ -211,73 +411,57 @@ static NSDictionary *ImportUploader(NSDictionary *input, NSError **error) {
     return Reject(error, @"usage", @"The uploader must be a regular JSON file no larger than 256 KB.");
   }
   NSData *bytes = [NSData dataWithContentsOfFile:path options:NSDataReadingUncached error:nil];
-  id source = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
+  id source = bytes && bytes.length <= 256 * 1024 ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
   if (![source isKindOfClass:NSDictionary.class]) return Reject(error, @"usage", @"The uploader file must contain one JSON object.");
-  BOOL dry = [input[@"dry"] isEqual:@YES];
-  NSMutableArray *created = [NSMutableArray array];
+  ShatterSeals *seals = [ShatterSeals new];
+  seals.pending = [NSMutableDictionary dictionary];
+  seals.origin = TemplateOrigin(String(source[@"RequestURL"]) ?: @"");
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
-  BOOL success = NO;
-  @try {
-    for (NSString *key in @[@"Version", @"Name", @"DestinationType", @"RequestMethod", @"RequestURL",
-           @"Body", @"FileFormName", @"URL", @"ThumbnailURL", @"DeletionURL", @"ErrorMessage", @"RegexList"]) {
-      id value = source[key];
-      if (!value || value == NSNull.null) continue;
-      if (![value isKindOfClass:[key isEqual:@"RegexList"] ? NSArray.class : NSString.class]) {
-        return Reject(error, @"usage", @"An uploader setting has the wrong type.");
-      }
-      if ([value isKindOfClass:NSString.class] &&
-          ([value containsString:SecretPrefix] || [value containsString:Base64Prefix])) {
-        return Reject(error, @"usage", @"Import an original SXCU file. Shatter Keychain references are local.");
-      }
-      if ([key isEqual:@"RequestURL"]) {
-        NSRange query = [value rangeOfString:@"?"];
-        NSUInteger prefix = query.location == NSNotFound ? [value length] : query.location;
-        NSString *endpoint = [value substringToIndex:prefix];
-        NSRange scheme = [endpoint rangeOfString:@"://"];
-        if (scheme.location == NSNotFound) return Reject(error, @"usage", @"The uploader needs an absolute request URL.");
-        NSString *authority = [[endpoint substringFromIndex:NSMaxRange(scheme)] componentsSeparatedByString:@"/"].firstObject;
-        if ([authority containsString:@"@"]) return Reject(error, @"usage", @"Put credentials in request headers or parameters.");
-        if (query.location != NSNotFound) {
-          NSUInteger at = NSMaxRange(query);
-          NSString *ref = SealTemplate(value, &at, 0, dry, created, 0, error);
-          if (!ref) return nil;
-          result[key] = [NSString stringWithFormat:@"%@?%@", endpoint, ref];
-          continue;
-        }
-      }
-      result[key] = value;
+  NSArray *links = @[@"RequestURL", @"URL", @"ThumbnailURL", @"DeletionURL"];
+  for (NSString *key in @[@"Version", @"Name", @"DestinationType", @"RequestMethod", @"RequestURL",
+         @"Body", @"FileFormName", @"URL", @"ThumbnailURL", @"DeletionURL", @"ErrorMessage", @"RegexList"]) {
+    id value = source[key];
+    if (!value || value == NSNull.null) continue;
+    if (![value isKindOfClass:[key isEqual:@"RegexList"] ? NSArray.class : NSString.class]) {
+      return Reject(error, @"usage", @"An uploader setting has the wrong type.");
     }
-    for (NSString *key in @[@"Parameters", @"Headers", @"Arguments"]) {
-      id values = source[key];
-      if (!values || values == NSNull.null) continue;
-      if (![values isKindOfClass:NSDictionary.class] || [values count] > 64) {
-        return Reject(error, @"usage", @"Request fields must be objects with at most 64 entries.");
-      }
-      NSMutableDictionary *sealed = [NSMutableDictionary dictionary];
-      for (NSString *name in values) {
-        NSString *value = String(values[name]);
-        if (!value || value.length > 16384) return Reject(error, @"usage", @"A request field must contain at most 16 KB of text.");
-        NSUInteger at = 0;
-        NSString *reference = SealTemplate(value, &at, 0, dry, created, 0, error);
-        if (!reference) return nil;
-        sealed[name] = reference;
-      }
-      result[key] = sealed;
+    if ([value isKindOfClass:NSString.class] && [value containsString:@"{shatter-"]) {
+      return Reject(error, @"usage", @"Import an original SXCU file. Shatter Keychain references are local.");
     }
-    id raw = source[@"Data"] ?: source[@"RequestBody"];
-    if (raw && raw != NSNull.null) {
-      NSString *rawText = String(raw);
-      if (!rawText) return Reject(error, @"usage", @"The request body template must be text.");
-      NSUInteger at = 0;
-      NSString *reference = SealTemplate(rawText, &at, 0, dry, created, 0, error);
-      if (!reference) return nil;
-      result[@"Data"] = reference;
-    }
-    success = YES;
-    return @{@"spec": result, @"accounts": created};
-  } @finally {
-    if (!success && !dry) for (NSString *account in created) RemoveSecret(account);
+    if ([links containsObject:key]) {
+      NSString *safe = SealURL(value, seals, error);
+      if (!safe) return nil;
+      result[key] = safe;
+    } else result[key] = value;
   }
+  for (NSString *key in @[@"Parameters", @"Headers", @"Arguments"]) {
+    id values = source[key];
+    if (!values || values == NSNull.null) continue;
+    if (![values isKindOfClass:NSDictionary.class] || [values count] > 64) {
+      return Reject(error, @"usage", @"Request fields must be objects with at most 64 entries.");
+    }
+    NSMutableDictionary *sealed = [NSMutableDictionary dictionary];
+    for (NSString *name in values) {
+      NSString *value = String(values[name]);
+      if (!value || value.length > 16384) return Reject(error, @"usage", @"A request field must contain at most 16 KB of text.");
+      NSUInteger at = 0;
+      BOOL protect = CredentialKey(name) || CredentialValue(value);
+      NSString *reference = SealTemplate(value, &at, 0, protect, seals, 0, error);
+      if (!reference) return nil;
+      sealed[name] = reference;
+    }
+    result[key] = sealed;
+  }
+  id raw = source[@"Data"] ?: source[@"RequestBody"];
+  if (raw && raw != NSNull.null) {
+    NSString *rawText = String(raw);
+    if (!rawText) return Reject(error, @"usage", @"The request body template must be text.");
+    NSString *reference = SealBody(rawText, seals, error);
+    if (!reference) return nil;
+    result[@"Data"] = reference;
+  }
+  if (!SaveSeals(seals, input, error)) return nil;
+  return @{@"spec": result, @"accounts": seals.pending.allKeys};
 }
 
 static NSString *PercentEncode(NSString *value) {
@@ -288,6 +472,8 @@ static NSString *PercentEncode(NSString *value) {
 static void Remember(NSMutableSet *values, NSString *value) {
   if (![value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return;
   [values addObject:value];
+  NSString *decoded = value.stringByRemovingPercentEncoding;
+  if (decoded.length && ![decoded isEqual:value]) [values addObject:decoded];
   NSData *jsonData = [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingFragmentsAllowed error:nil];
   NSString *json = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
   if (json.length > 2) [values addObject:[json substringWithRange:NSMakeRange(1, json.length - 2)]];
@@ -305,7 +491,7 @@ static void Remember(NSMutableSet *values, NSString *value) {
   }
 }
 
-static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSUInteger depth, NSError **error) {
+static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSString *origin, NSUInteger depth, NSError **error) {
   if (depth > 24) {
     Reject(error, @"usage", @"The request template is nested too deeply.");
     return nil;
@@ -316,6 +502,22 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSUInteger de
     NSRange remaining = NSMakeRange(start, value.length - start);
     NSRange match = [value rangeOfString:SecretPrefix options:0 range:remaining];
     NSRange base64 = [value rangeOfString:Base64Prefix options:0 range:remaining];
+    NSRange literal = [value rangeOfString:LiteralPrefix options:0 range:remaining];
+    if (literal.location < match.location && literal.location < base64.location) {
+      [out appendString:[value substringWithRange:NSMakeRange(start, literal.location - start)]];
+      NSUInteger first = NSMaxRange(literal);
+      NSRange end = [value rangeOfString:@"}" options:0 range:NSMakeRange(first, value.length - first)];
+      NSString *coded = end.location == NSNotFound ? nil : [value substringWithRange:NSMakeRange(first, end.location - first)];
+      NSData *bytes = coded ? [[NSData alloc] initWithBase64EncodedString:coded options:0] : nil;
+      NSString *text = bytes ? [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] : nil;
+      if (!text) {
+        Reject(error, @"usage", @"A request literal is invalid.");
+        return nil;
+      }
+      [out appendString:text];
+      start = NSMaxRange(end);
+      continue;
+    }
     if (base64.location != NSNotFound && base64.location < match.location) {
       [out appendString:[value substringWithRange:NSMakeRange(start, base64.location - start)]];
       NSUInteger first = NSMaxRange(base64);
@@ -330,7 +532,7 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSUInteger de
         Reject(error, @"usage", @"A Base64 expression is unclosed.");
         return nil;
       }
-      NSString *text = ResolveDepth([value substringWithRange:NSMakeRange(first, at - first)], used, depth + 1, error);
+      NSString *text = ResolveDepth([value substringWithRange:NSMakeRange(first, at - first)], used, origin, depth + 1, error);
       if (!text) return nil;
       NSString *encoded = [[text dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
       Remember(used, encoded);
@@ -352,9 +554,14 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSUInteger de
     }
     OSStatus status;
     NSData *data = ReadSecret(name, &status);
-    NSString *secret = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    id entry = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSString *secret = [entry isKindOfClass:NSDictionary.class] ? String(entry[@"value"]) : nil;
     if (!secret.length) {
-      Reject(error, status == errSecItemNotFound ? @"not-found" : @"permission", @"A required Keychain item is unavailable.");
+      Reject(error, status == errSecItemNotFound ? @"not-found" : @"permission", @"A required Keychain item is unavailable. Reimport the uploader if needed.");
+      return nil;
+    }
+    if (!origin || ![String(entry[@"origin"]) isEqual:origin]) {
+      Reject(error, @"permission", @"An uploader credential belongs to a different request origin.");
       return nil;
     }
     Remember(used, secret);
@@ -364,18 +571,18 @@ static NSString *ResolveDepth(NSString *value, NSMutableSet *used, NSUInteger de
   return out;
 }
 
-static NSString *Resolve(NSString *value, NSMutableSet *used, NSError **error) {
-  return ResolveDepth(value, used, 0, error);
+static NSString *Resolve(NSString *value, NSMutableSet *used, NSString *origin, NSError **error) {
+  return ResolveDepth(value, used, origin, 0, error);
 }
 
-static NSDictionary *ResolvedFields(id value, NSMutableSet *used, NSError **error) {
+static NSDictionary *ResolvedFields(id value, NSMutableSet *used, NSString *origin, NSError **error) {
   if (!value || value == NSNull.null) return @{};
   if (![value isKindOfClass:NSDictionary.class]) return Reject(error, @"usage", @"Request fields must be an object.");
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
   for (NSString *key in value) {
     NSString *entry = String(value[key]);
     if (!entry) return Reject(error, @"usage", @"Request field values must be text.");
-    NSString *resolved = Resolve(entry, used, error);
+    NSString *resolved = Resolve(entry, used, origin, error);
     if (!resolved) return nil;
     result[key] = resolved;
   }
@@ -419,7 +626,7 @@ static BOOL SafeLine(NSString *text) {
   return [text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
 }
 
-static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString **contentType, NSMutableSet *used, NSError **error) {
+static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString **contentType, NSMutableSet *used, NSString *origin, NSError **error) {
   NSString *kind = String(input[@"body"]) ?: @"None";
   if ([kind isEqual:@"None"]) return NSData.data;
   if ([kind isEqual:@"FormURLEncoded"]) {
@@ -431,7 +638,7 @@ static NSData *RequestBody(NSDictionary *input, NSDictionary *fields, NSString *
     return [[pairs componentsJoinedByString:@"&"] dataUsingEncoding:NSUTF8StringEncoding];
   }
   NSString *file = String(input[@"file"]);
-  NSString *text = Resolve(String(input[@"data"]) ?: @"", used, error);
+  NSString *text = Resolve(String(input[@"data"]) ?: @"", used, origin, error);
   if (!text) return nil;
   NSData *fileBytes = nil;
   if (file.length) {
@@ -547,13 +754,19 @@ static NSMutableDictionary<NSString *, NSURLSessionTask *> *Transfers;
 
 static NSDictionary *Send(NSDictionary *input, NSError **error) {
   NSMutableSet<NSString *> *used = [NSMutableSet set];
-  NSString *rawURL = Resolve(String(input[@"url"]) ?: @"", used, error);
+  NSString *urlTemplate = String(input[@"url"]) ?: @"";
+  NSString *origin = TemplateOrigin(urlTemplate);
+  NSString *rawURL = Resolve(urlTemplate, used, origin, error);
   if (!rawURL) return nil;
   NSURLComponents *url = [NSURLComponents componentsWithString:rawURL];
-  if (!AllowedURL(url.URL)) return Reject(error, @"usage", @"Give an HTTPS upload URL or a local mock URL.");
-  NSDictionary *parameters = ResolvedFields(input[@"parameters"], used, error);
-  NSDictionary *headers = parameters ? ResolvedFields(input[@"headers"], used, error) : nil;
-  NSDictionary *fields = headers ? ResolvedFields(input[@"fields"], used, error) : nil;
+  NSString *resolvedOrigin = Origin(url.URL);
+  if (!resolvedOrigin) return Reject(error, @"usage", @"Give an HTTPS upload URL or a local mock URL.");
+  if (used.count && ![origin isEqual:resolvedOrigin]) {
+    return Reject(error, @"permission", @"Credentials cannot change an upload's request origin.");
+  }
+  NSDictionary *parameters = ResolvedFields(input[@"parameters"], used, resolvedOrigin, error);
+  NSDictionary *headers = parameters ? ResolvedFields(input[@"headers"], used, resolvedOrigin, error) : nil;
+  NSDictionary *fields = headers ? ResolvedFields(input[@"fields"], used, resolvedOrigin, error) : nil;
   if (!fields) return nil;
   if (parameters.count) {
     NSMutableArray *query = [NSMutableArray array];
@@ -568,7 +781,7 @@ static NSDictionary *Send(NSDictionary *input, NSError **error) {
     return Reject(error, @"usage", @"The upload HTTP method is unknown.");
   }
   NSString *contentType = nil;
-  NSData *body = RequestBody(input, fields, &contentType, used, error);
+  NSData *body = RequestBody(input, fields, &contentType, used, resolvedOrigin, error);
   if (!body) return nil;
   if (body.length && [method isEqual:@"GET"]) return Reject(error, @"usage", @"GET uploads require a body-free configuration.");
   if (body.length > MaxUpload) return Reject(error, @"refused", @"The upload body exceeds 128 MB.");
@@ -644,6 +857,47 @@ static NSDictionary *Send(NSDictionary *input, NSError **error) {
     @"body": Redacted(reply, used), @"url": Redacted(response.URL.absoluteString ?: @"", used)};
 }
 
+static NSDictionary *SealLink(NSDictionary *input, NSError **error) {
+  NSString *url = String(input[@"url"]) ?: @"";
+  if ([url containsString:@"[redacted]"] || [url containsString:@"%5Bredacted%5D"]) {
+    return Reject(error, @"refused", @"The host returned a deletion link containing an echoed uploader credential.");
+  }
+  NSString *origin = TemplateOrigin(url);
+  NSString *unsealed = Resolve(url, [NSMutableSet set], origin, error);
+  if (!unsealed) return nil;
+  NSURLComponents *link = [NSURLComponents componentsWithString:unsealed];
+  if (!origin || ![Origin(link.URL) isEqual:origin]) {
+    return Reject(error, @"usage", @"The deletion link needs a valid fixed origin.");
+  }
+  NSMutableString *tail = [NSMutableString stringWithString:link.percentEncodedPath ?: @""];
+  if ([tail hasPrefix:@"/"]) [tail deleteCharactersInRange:NSMakeRange(0, 1)];
+  if (link.percentEncodedQuery.length) [tail appendFormat:@"?%@", link.percentEncodedQuery];
+  if (link.percentEncodedFragment.length) [tail appendFormat:@"#%@", link.percentEncodedFragment];
+  if (!tail.length) return @{@"link": [origin stringByAppendingString:@"/"]};
+  ShatterSeals *seals = [ShatterSeals new];
+  seals.origin = origin;
+  seals.pending = [NSMutableDictionary dictionary];
+  NSString *ref = Seal(tail, seals, error);
+  if (!ref || !SaveSeals(seals, input, error)) return nil;
+  return @{@"link": [NSString stringWithFormat:@"%@/%@", origin, ref]};
+}
+
+static NSDictionary *RemoveAccounts(NSDictionary *input, NSError **error) {
+  id names = input[@"accounts"];
+  if (![names isKindOfClass:NSArray.class] || [names count] > 256) return Reject(error, @"usage", @"A credential journal is invalid.");
+  for (id value in names) {
+    NSString *name = String(value);
+    if (!Account(name) || ![name hasPrefix:@"sxcu-"]) return Reject(error, @"usage", @"A credential reference is invalid.");
+  }
+  for (NSString *name in names) {
+    OSStatus status = RemoveSecret(name);
+    if (status != errSecSuccess && status != errSecItemNotFound) {
+      return Reject(error, @"permission", @"Shatter could not remove uploader credentials while the Keychain was unavailable.");
+    }
+  }
+  return @{@"changed": @YES};
+}
+
 static NSDictionary *Extract(NSString *mode, NSDictionary *input, NSError **error) {
   NSString *text = String(input[@"text"]) ?: @"";
   NSString *pattern = String(input[@"pattern"]) ?: @"";
@@ -689,6 +943,21 @@ void ShatterOpenNet(void) {
     @try { return Send(input, error); }
     @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not build the HTTP request."); }
   });
+  ShatterRegister(@"net.public-link", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *url = String(input[@"url"]) ?: @"";
+    if ([url containsString:@"{shatter-"] || [url containsString:@"[redacted]"] ||
+        [url containsString:@"%5Bredacted%5D"]) {
+      return Reject(error, @"refused", @"The host returned a link containing an uploader credential.");
+    }
+    if (!AllowedURL([NSURL URLWithString:url])) return Reject(error, @"failed", @"The host did not return a valid HTTP link.");
+    ShatterSeals *seals = [ShatterSeals new];
+    seals.origin = TemplateOrigin(url);
+    seals.pending = [NSMutableDictionary dictionary];
+    NSString *safe = SealURL(url, seals, error);
+    if (!safe) return nil;
+    if (seals.pending.count) return Reject(error, @"refused", @"The host returned a link containing a credential.");
+    return @{@"valid": @YES};
+  });
   ShatterRegister(@"net.status", ^NSDictionary *(NSDictionary *input, NSError **error) {
     NSString *identifier = String(input[@"id"]);
     if (!Account(identifier)) return Reject(error, @"usage", @"Give a valid transfer identifier.");
@@ -715,6 +984,13 @@ void ShatterOpenNet(void) {
   ShatterRegister(@"secret.import", ^NSDictionary *(NSDictionary *input, NSError **error) {
     @try { return ImportUploader(input, error); }
     @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not read the uploader safely."); }
+  });
+  ShatterRegister(@"secret.link", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    @try { return SealLink(input, error); }
+    @catch (NSException *exception) { return Reject(error, @"failed", @"Shatter could not protect the deletion link."); }
+  });
+  ShatterRegister(@"secret.remove-many", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return RemoveAccounts(input, error);
   });
   for (NSString *mode in @[@"xml", @"regex"]) {
     ShatterRegister([@"net." stringByAppendingString:mode], ^NSDictionary *(NSDictionary *input, NSError **error) {

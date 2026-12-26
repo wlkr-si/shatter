@@ -1,0 +1,173 @@
+#![forbid(unsafe_code)]
+
+mod icons;
+mod library;
+mod line;
+mod ui;
+
+use rune::{App, AppHandle, AppSpec, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, col, row};
+use serde_json::{Value, json};
+use std::os::unix::net::UnixStream;
+use std::sync::mpsc;
+use ui::{Look, button, label};
+
+const PAGES: [&str; 5] = ["Library", "Editor", "Settings", "Workflows", "Uploaders"];
+type Job = Box<dyn FnOnce() + Send>;
+type Reply<T> = Result<T, String>;
+
+struct Window {
+    page: &'static str,
+    notice: String,
+    library: library::Library,
+    cache: Option<ImageCache>,
+    worker: Option<(AppHandle<Window>, mpsc::Sender<Job>)>,
+    pending: usize,
+}
+
+impl Window {
+    fn new(handle: AppHandle<Self>) -> Self {
+        let worker = if rune::is_headless() {
+            None
+        } else {
+            let (send, receive) = mpsc::channel::<Job>();
+            std::thread::spawn(move || {
+                for job in receive {
+                    job()
+                }
+            });
+            Some((handle, send))
+        };
+        Self { page: "Library", notice: String::new(), library: library::Library::new(), cache: None, worker, pending: 0 }
+    }
+
+    fn run<T: Send + 'static>(&mut self, work: impl FnOnce() -> Reply<T> + Send + 'static, then: impl FnOnce(&mut Self, T) + Send + 'static) {
+        self.pending += 1;
+        self.notice.clear();
+        let done = move |s: &mut Self, result: Reply<T>| {
+            s.pending -= 1;
+            match result {
+                Ok(data) => then(s, data),
+                Err(message) => s.notice = message,
+            }
+        };
+        if let Some((handle, send)) = &self.worker {
+            let handle = handle.clone();
+            let _ = send.send(Box::new(move || {
+                let result = work();
+                handle.update(move |s, _| done(s, result));
+            }));
+        } else {
+            done(self, work());
+        }
+    }
+
+    fn go(&mut self, page: &'static str) {
+        self.page = page;
+        self.notice.clear();
+        if page == "Library" {
+            self.search();
+        }
+    }
+}
+
+fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
+    match e.key {
+        Key::Command(n @ '1'..='5') => s.go(PAGES[n as usize - '1' as usize]),
+        Key::Command('w') => tx.close_window(),
+        Key::Command('f') if s.page == "Library" => tx.focus("search", true),
+        Key::Command('r') => s.go(s.page),
+        Key::Escape if !s.notice.is_empty() => s.notice.clear(),
+        _ => return false,
+    }
+    true
+}
+
+fn view(s: &Window, cx: &mut Cx<Window>) -> El {
+    let k = Look::new(cx.system_dark());
+    cx.focus_ring(2., 2., k.focus);
+    let mut tabs = row().gap(if cx.window_width() < 850. { 12. } else { 20. }).role("tablist").label("Shatter");
+    for page in PAGES {
+        let on = s.page == page;
+        tabs = tabs.child(
+            row()
+                .key(format!("tab-{}", page.to_lowercase()))
+                .label(page)
+                .role("tab")
+                .a11y_selected(on)
+                .focusable(true)
+                .h(30.)
+                .center()
+                .radius(4.)
+                .on_press(move |s: &mut Window, tx: &mut Tx| {
+                    tx.instant();
+                    s.go(page)
+                })
+                .child(label(page, if on { k.ink } else { k.soft }, 14., if on { 600. } else { 400. }).a11y_hidden()),
+        );
+    }
+    let bar = row()
+        .key("bar")
+        .h(52.)
+        .w_full()
+        .center_y()
+        .window_drag()
+        .pl(cx.chrome_insets().leading.max(12.) + 12.)
+        .pr(24.)
+        .justify_between()
+        .child(tabs)
+        .child(if s.pending > 0 { label("Working…", k.soft, 12., 400.).role("status").key("working") } else { rune::el() });
+    let mut root = col().key("window").label(s.page).w_full().h_full().fill(k.page).child(bar).on_window_focus(|s: &mut Window, on, _| {
+        if on && s.page == "Library" {
+            s.search()
+        }
+    });
+    if !s.notice.is_empty() {
+        root = root.child(
+            row()
+                .px(24.)
+                .gap(12.)
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(label(&s.notice, k.ink, 13., 500.).wrap().min_w(0.).role("status"))
+                .child(button(k, "dismiss", "Dismiss", false, |s, _| s.notice.clear())),
+        );
+    }
+    root.child(match s.page {
+        "Library" => library::view(s, k, cx.window_width()),
+        _ => col().w_full().grow(1.).center().child(label(s.page, k.ink, 20., 600.)),
+    })
+}
+
+fn main() {
+    rune::set_app_id("si.wlkr.shatter.window");
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    if !rune::is_headless() {
+        let path = line::home().join("run/window.sock");
+        if UnixStream::connect(&path).is_ok() {
+            return;
+        }
+        args.extend(["--inspect-socket".to_owned(), path.display().to_string()]);
+    }
+    let app = App::new(AppSpec::<Window> {
+        min_size: Some((720., 500.)),
+        fonts: &[
+            include_bytes!("../assets/fonts/geist-400.ttf"),
+            include_bytes!("../assets/fonts/geist-500.ttf"),
+            include_bytes!("../assets/fonts/geist-600.ttf"),
+            include_bytes!("../assets/fonts/geist-mono-400.ttf"),
+        ],
+        families: ("Geist", "Geist Mono"),
+        on_key: Some(keys),
+        setup: Some(|s, waker| {
+            s.cache = Some(ImageCache::new(waker));
+            s.go("Library")
+        }),
+        ..AppSpec::without_init("Shatter", (1120., 760.), view)
+    })
+    .args(args)
+    .titlebar(Titlebar::new(52.))
+    .open_inactive();
+    let handle = app.handle();
+    app.init(move || Window::new(handle)).run();
+}

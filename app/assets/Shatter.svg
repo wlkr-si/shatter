@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="base" x2="0" y2="1">
+      <stop stop-color="#282c30"/>
+      <stop offset="1" stop-color="#08090b"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0.25" y2="1">
+      <stop stop-color="#666a70"/>
+      <stop offset="1" stop-color="#111318"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1=".12" x2=".82" y2=".74">
+      <stop stop-color="#f5fffc"/>
+      <stop offset=".54" stop-color="#a6f4c5"/>
+      <stop offset="1" stop-color="#33f282"/>
+    </linearGradient>
+    <linearGradient id="cut" x2=".8" y2=".5">
+      <stop stop-color="#087d57"/>
+      <stop offset="1" stop-color="#76ffb4"/>
+    </linearGradient>
+    <filter id="shadow" x="-.2" y="-.2" width="1.4" height="1.4">
+      <feDropShadow dy="13" stdDeviation="15" flood-opacity=".3"/>
+    </filter>
+  </defs>
+  <path d="M512 102C685 102 763 102 828 151C899 204 922 268 922 432V592C922 756 899 820 828 873C763 922 685 922 512 922S261 922 196 873C125 820 102 756 102 592V432C102 268 125 204 196 151C261 102 339 102 512 102Z" fill="url(#base)" stroke="url(#edge)" stroke-width="5" filter="url(#shadow)"/>
+  <g filter="url(#shadow)">
+    <path d="M264 452L448 248H791L668 381H439Z" fill="url(#glass)"/>
+    <path d="M264 452L439 381L533 493L375 563Z" fill="url(#cut)"/>
+    <path d="M760 572L576 776H233L356 643H585Z" fill="url(#glass)"/>
+    <path d="M760 572L585 643L491 531L649 461Z" fill="url(#cut)"/>
+    <path d="M264 452L448 248H791L439 381Z" fill="#fff" opacity=".41"/>
+    <path d="M760 572L576 776H233L585 643Z" fill="#087d57" opacity=".32"/>
+    <path d="M375 563L439 381L533 493Z" fill="#dfffee" opacity=".46"/>
+    <path d="M491 531L649 461L585 643Z" fill="#beffda" opacity=".65"/>
+  </g>
+</svg>

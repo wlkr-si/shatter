@@ -205,7 +205,7 @@ priv fn backup_files(root: str, captures: bool) -> Vec<str> needs { std.sys.Fs }
     names
 }
 
-priv fn backup_assets(value: std.json.Value, base: str, staged: str, portable: bool) -> std.json.Value needs { std.sys.Fs } fails { BackupError, std.sys.IoError } {
+priv fn backup_assets(value: std.json.Value, paths: BackupPaths, portable: bool, history: bool) -> std.json.Value needs { std.sys.Fs } fails { BackupError, std.sys.IoError } {
     match value {
         .Object { keys, values } => {
             let object = std.json.object()
@@ -214,18 +214,20 @@ priv fn backup_assets(value: std.json.Value, base: str, staged: str, portable: b
                 let child = values[i]
                 if key == "path" {
                     let path = child.as_str() ?? ""
-                    let name = if portable && path.starts_with("$base/") { path[base.len() + 1..path.len()].clone() } else { path }
-                    if !shatter.backup_asset(name) || !(std.sys.Fs.lstat("$staged/$name")?.kind is .File) {
+                    let name = if portable && path.starts_with("${paths.base}/") { path[paths.base.len() + 1..].clone() }
+                        else if history && !portable && path.starts_with("/") { let parts = path.split("/"); parts.pop() ?? "" }
+                        else { path }
+                    if !shatter.backup_asset(name) || !(std.sys.Fs.lstat("${paths.staged}/$name")?.kind is .File) {
                         fail backup_invalid("An edit or preset has a missing local asset.")
                     }
-                    object.push(key, .Str { value: if portable { name } else { "$base/$name" } })
-                } else { object.push(key, backup_assets(child, base, staged, portable)?) }
+                    object.push(key, .Str { value: if portable { name } else { "${paths.base}/$name" } })
+                } else { object.push(key, backup_assets(child, paths, portable, history)?) }
             }
             object.finish()
         }
         .List { items } => {
             let mapped: Vec<std.json.Value> = []
-            for i in 0..items.len() { mapped.push(backup_assets(items[i], base, staged, portable)?) }
+            for i in 0..items.len() { mapped.push(backup_assets(items[i], paths, portable, history)?) }
             std.json.decode<std.json.Value>(std.json.encode(mapped)) ?? .Null
         }
         _ => value.clone(),
@@ -256,6 +258,13 @@ priv fn backup_record(raw: str, name: str, paths: BackupPaths, portable: bool) -
     item.saved = ""
     item.shared = ""
     std.json.encode(item)
+}
+
+priv fn backup_stack(mut entries: Vec<str>, paths: BackupPaths, portable: bool) needs { std.sys.Fs } fails { BackupError, std.sys.IoError } {
+    for entry in mut entries {
+        let doc = backup_document(entry, "An undo or redo entry is unreadable.")?
+        entry = backup_assets(doc, paths, portable, true)?.encode()
+    }
 }
 
 priv fn backup_metadata(roots: BackupPaths, name: str, raw: str, portable: bool) -> str needs { World } fails { BackupError, std.sys.IoError } {
@@ -291,9 +300,17 @@ priv fn backup_metadata(roots: BackupPaths, name: str, raw: str, portable: bool)
         let parts = parent.split("/")
         return backup_record(raw, parts[parts.len() - 1], paths, portable)?
     }
-    if name.starts_with("effects/") || name.ends_with("/edit.json") || name.ends_with("/edit-history.json") {
+    if name.ends_with("/edit-history.json") {
+        let .Ok(history) = try std.json.decode<shatter.EditHistory>(raw) else { fail backup_invalid("The undo history is unreadable.") }
+        backup_stack(mut history.undo, paths, portable)?
+        backup_stack(mut history.redo, paths, portable)?
+        let result = std.json.encode(history)
+        if result.len() > 8_388_608 { fail backup_invalid("The undo history is too large for this library.") }
+        return result
+    }
+    if name.starts_with("effects/") || name.ends_with("/edit.json") {
         let value = backup_document(raw, "An edit or preset is unreadable.")?
-        return std.json.encode(backup_assets(value, paths.base, paths.staged, portable)?)
+        return std.json.encode(backup_assets(value, paths, portable, false)?)
     }
     raw.clone()
 }

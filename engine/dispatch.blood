@@ -23,7 +23,7 @@ pub fn answer(input: str) -> str needs { World } {
 }
 
 pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str needs { World } {
-    if input.contains("/") && scroll_private(std.json.Value.parse(input) ?? .Null) {
+    if (input.contains("/") || input.contains("\\u002f") || input.contains("\\u002F")) && scroll_private(std.json.Value.parse(input) ?? .Null) {
         return shatter.refuse("refused", "Scroll frames are private. Use scroll retry to save the joined picture.")
     }
     if shatter.text(input,"ask") == "video.gif" && edited_gif(input,client) is .Some(reply) { return reply }

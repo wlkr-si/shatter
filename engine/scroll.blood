@@ -169,16 +169,19 @@ priv struct ScrollRun {
 
 priv fn scroll_file() -> str needs { std.sys.Env } { "${home()}/run/scroll.json" }
 
-priv fn frame_folder() -> str needs { std.sys.Env } { "${home()}/run/scroll-frames" }
+priv fn frame_root() -> str needs { std.sys.Env } { "${home()}/run/scroll-frames" }
+
+priv fn frame_folder(session: u64) -> str needs { std.sys.Env } { "${frame_root()}/$session" }
 
 pub fn scroll_private(value: std.json.Value) -> bool needs { World } {
     match value {
         .Str { value: path } => {
             if !path.starts_with("/") { return false }
-            let folder = frame_folder()
-            let real = std.sys.Fs.resolve(path) ?? std.path.normalize(path)
-            let root = std.sys.Fs.resolve(folder) ?? folder
-            real == root || real.starts_with("$root/")
+            let folder = frame_root()
+            let real = std.text.lower(std.sys.Fs.resolve(path) ?? std.path.normalize(path))
+            let root = std.text.lower(std.sys.Fs.resolve(folder) ?? folder)
+            let canonical = if real.starts_with("/system/volumes/data/") { real[20..].clone() } else { real }
+            canonical == root || canonical.starts_with("$root/")
         }
         .List { items } => {
             for i in 0..items.len() { if scroll_private(items[i]) { return true } }
@@ -192,7 +195,7 @@ pub fn scroll_private(value: std.json.Value) -> bool needs { World } {
     }
 }
 
-priv fn scroll_read() -> ScrollRun needs { World } {
+priv fn scroll_read() -> ScrollRun needs { std.sys.Fs, std.sys.Env } {
     std.json.decode<ScrollRun>(read_json(scroll_file()) ?? "") ?? ScrollRun {}
 }
 
@@ -292,7 +295,7 @@ priv fn scroll_target(request: str) -> str needs { World } {
 priv fn preview_scroll(run: ScrollRun, show: bool) needs { World } {
     let paths: Vec<str> = []
     if run.state != "done" {
-        for i in 0..run.frames { paths.push("${frame_folder()}/$i.png") }
+        for i in 0..run.frames { paths.push("${frame_folder(run.session)}/$i.png") }
     }
     let w = shatter.field(run.metadata, "w").as_u64() ?? 0
     let h = shatter.field(run.metadata, "h").as_u64() ?? 0
@@ -306,7 +309,7 @@ priv fn track_scroll(mut run: ScrollRun, path: str, h: u64) needs { World } {
         run.preview_deltas.push(0)
         return
     }
-    let previous = "${frame_folder()}/${run.frames - 1}.png"
+    let previous = "${frame_folder(run.session)}/${run.frames - 1}.png"
     let pair: Vec<str> = [previous, path.clone()]
     let files = std.json.encode(pair)
     let measured = shatter.native.call("stitch", "{\"files\":$files,\"ignore_bottom\":${run.ignore_bottom}}")
@@ -344,7 +347,7 @@ priv fn scroll_preview_command(run: ScrollRun, request: str) -> str needs { Worl
 }
 
 priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys.IoError } {
-    let folder = frame_folder()
+    let folder = frame_folder(run.session)
     let path = "$folder/${run.frames}.png"
     let frame = if shatter.text(run.target, "kind") == "file" {
         let w = shatter.field(run.target, "w").as_u64() ?? 0
@@ -399,15 +402,23 @@ priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys
     ""
 }
 
-priv fn remove_scroll_frames() -> () needs { World } fails { std.sys.IoError } {
-    if std.sys.Fs.exists(frame_folder())? { std.sys.Fs.remove_tree(frame_folder())? }
+priv fn remove_scroll_frames() -> () needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(frame_root())? { std.sys.Fs.remove_tree(frame_root())? }
 }
 
-priv fn clear_scroll(run: ScrollRun) -> () needs { World } fails { std.sys.IoError } {
+priv fn sweep_scroll() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    remove_scroll_frames()?
+    if std.sys.Fs.exists(scroll_file())? && scroll_read().state != "done" { std.sys.Fs.remove(scroll_file())? }
+}
+
+priv fn clear_scroll(run: ScrollRun, replacing: bool = false) -> () needs { World } fails { std.sys.IoError } {
     let _ = shatter.native.call("scroll.stop", "{\"session\":${run.session}}")
     let _ = shatter.native.call("scroll.preview.clear", "{\"session\":${run.session}}")
-    remove_scroll_frames()?
-    if std.sys.Fs.exists(scroll_file())? { std.sys.Fs.remove(scroll_file())? }
+    if replacing { std.sys.Fs.remove_tree(frame_folder(run.session))? }
+    else {
+        remove_scroll_frames()?
+        if std.sys.Fs.exists(scroll_file())? { std.sys.Fs.remove(scroll_file())? }
+    }
 }
 
 priv fn scroll_expire(run: ScrollRun) needs { World } {
@@ -424,9 +435,9 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>) -> str n
     if !dry && !repaired {
         run.state = "joining"
         let _ = shatter.native.call("scroll.stop", "{\"session\":${run.session}}")
-        let source = "${frame_folder()}/source"
+        let source = "${frame_folder(run.session)}/source"
         if std.sys.Fs.exists(source)? { std.sys.Fs.remove(source)? }
-        for i in run.samples..run.sequence { std.sys.Fs.remove("${frame_folder()}/input-$i") ?? () }
+        for i in run.samples..run.sequence { std.sys.Fs.remove("${frame_folder(run.session)}/input-$i") ?? () }
         std.sys.Fs.write_atomic(scroll_file(), std.json.encode(run))?
         preview_scroll(run, true)
     }
@@ -434,7 +445,7 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>) -> str n
     let numbers: Vec<u64> = []
     for i in 0..run.frames {
         if skip.contains(i+1) { continue }
-        files.push("${frame_folder()}/$i.png")
+        files.push("${frame_folder(run.session)}/$i.png")
         numbers.push(i+1)
     }
     let result = joined(files, numbers, shatter.put(request, "ignore_bottom", "${run.ignore_bottom}"), run.metadata)
@@ -496,7 +507,7 @@ priv fn retry_scroll(mut run: ScrollRun, request: str) -> str needs { World } fa
     finish_scroll(mut run, request, skip)?
 }
 
-priv fn stage_sequence(request: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn stage_sequence(request: str, folder: str) -> str needs { World } fails { std.sys.IoError } {
     let files = std.json.decode<Vec<str>>(shatter.field(request, "files").encode()) ?? []
     let bytes: u64 = 0
     for i in 0..files.len() {
@@ -507,7 +518,7 @@ priv fn stage_sequence(request: str) -> str needs { World } fails { std.sys.IoEr
             return shatter.refuse("refused", "Choose regular frame files totaling at most 256 MiB.")
         }
         bytes += info.len
-        let _ = std.sys.Fs.copy_file_with(path, "${frame_folder()}/input-$i", std.sys.CopyOptions { overwrite: .FailIfExists })?
+        let _ = std.sys.Fs.copy_file_with(path, "$folder/input-$i", std.sys.CopyOptions { overwrite: .FailIfExists })?
     }
     ""
 }
@@ -516,6 +527,7 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
     let op = shatter.text(request, "ask")
     let start = op == "scroll.start"
     let stop = op == "scroll.stop"
+    let requested = if op == "scroll.retry" || op == "scroll.discard" { scroll_read().session } else { 0 }
     let lock = scroll_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let run = scroll_read()
@@ -529,10 +541,7 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
         return ""
     }
     if op == "scroll.recover" {
-        if shatter.flag(shatter.native.call("scroll.state", "{}"), "active") { return "" }
-        if run.state == "failed" && !expired { scroll_expire(run); preview_scroll(run, false) }
-        else if run.state == "done" { remove_scroll_frames()?; preview_scroll(run, false) }
-        else { clear_scroll(run)? }
+        if run.state == "done" { preview_scroll(run, false) }
         return ""
     }
     if expired {
@@ -542,7 +551,7 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
     if op == "scroll.pan" || op == "scroll.shot" { return scroll_preview_command(run, request) }
     if op == "scroll.retry" || op == "scroll.discard" {
         if run.state == "watching" { return shatter.refuse("busy", "Finish the current scroll capture first.") }
-        if !session.is_null() && session.as_u64() != .Some(run.session) { return shatter.refuse("conflict", "That scroll capture ended.") }
+        if requested != run.session || (!session.is_null() && session.as_u64() != .Some(run.session)) { return shatter.refuse("conflict", "That scroll capture ended.") }
         if op == "scroll.retry" { return retry_scroll(mut run, request)? }
         let options = scroll_options(request, ["session"])
         if !options.is_empty() { return options }
@@ -550,9 +559,10 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
         if kept && !dry { clear_scroll(run)? }
         return "{\"changed\":${kept && !dry},\"dry\":$dry}"
     }
+    let replacing = start && run.state == "failed"
+    let previous_session = run.session
     if start {
         if run.state == "watching" { return shatter.refuse("busy", "Use scroll stop before starting another scroll capture.") }
-        if run.state == "failed" { return shatter.refuse("busy", "Use scroll retry or scroll discard for the kept frames.") }
         let target = scroll_target(request)
         if !shatter.text(target, "code").is_empty() { return target }
         let auto = shatter.flag(request, "auto")
@@ -580,7 +590,8 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
             if !shatter.text(target, "code").is_empty() { return target }
         }
         run = ScrollRun { sequence, preview_sample: file || sequence > 0, session: std.sys.Clock.now(), target, auto, delay_ms, interval_ms, ignore_bottom, amount, state: "watching" }
-        std.sys.Fs.create_dir_mode(frame_folder(), 448)?
+        if !replacing { std.sys.Fs.create_dir_mode(frame_root(), 448)? }
+        std.sys.Fs.create_dir_mode(frame_folder(run.session), 448)?
         if top {
             run.top = if file || sequence > 0 { "file" } else { shatter.text(shatter.native.call("scroll.top", run.target), "top") }
             if run.top == "moved" { run.delay_ms = std.num.max(run.delay_ms, 160) }
@@ -607,9 +618,7 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
             return ""
         }
     }
-    errdefer {
-        clear_scroll(run) ?? ()
-    }
+    errdefer { clear_scroll(run, replacing) ?? () }
     if stop && run.samples == 0 {
         clear_scroll(run)?
         return shatter.put(scroll_view(ScrollRun {}), "changed", "true")
@@ -618,21 +627,21 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
         let source = std.sys.Fs.resolve(shatter.text(request, "path"))?
         let info = std.sys.Fs.lstat(source)?
         if !(info.kind is .File) || info.len > 268435456 {
-            clear_scroll(run)?
+            clear_scroll(run, replacing)?
             return shatter.refuse("refused", "Choose a regular picture file of at most 256 MiB.")
         }
-        let _ = std.sys.Fs.copy_file_with(source, "${frame_folder()}/source", std.sys.CopyOptions { overwrite: .FailIfExists })?
+        let _ = std.sys.Fs.copy_file_with(source, "${frame_folder(run.session)}/source", std.sys.CopyOptions { overwrite: .FailIfExists })?
     }
     if start && run.sequence > 0 {
-        let problem = stage_sequence(request)?
-        if !problem.is_empty() { clear_scroll(run)?; return problem }
+        let problem = stage_sequence(request, frame_folder(run.session))?
+        if !problem.is_empty() { clear_scroll(run, replacing)?; return problem }
     }
     let previous_frames = run.frames
     let delayed = start && run.delay_ms > 0
     let failure = if delayed { "" } else { sample_scroll(mut run)? }
     if !failure.is_empty() {
         if start || run.frames == 0 {
-            clear_scroll(run)?
+            clear_scroll(run, replacing)?
             return failure
         }
         run.reason = shatter.text(failure, "error")
@@ -648,13 +657,17 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
     let next = shatter.native.call("scroll.start", timer)
     if !shatter.text(next, "code").is_empty() {
         if start {
-            clear_scroll(run)?
+            clear_scroll(run, replacing)?
             return next
         }
         run.reason = shatter.text(next, "error")
         return finish_scroll(mut run, request, [])?
     }
     std.sys.Fs.write_atomic(scroll_file(), std.json.encode(run))?
+    if replacing {
+        replacing = false
+        std.sys.Fs.remove_tree(frame_folder(previous_session))?
+    }
     if start || run.frames != previous_frames { preview_scroll(run, true) }
     shatter.put(scroll_view(run), "changed", "true")
 }
@@ -662,7 +675,10 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
 pub fn scroll(request: str) -> str needs { World } {
     if shatter.text(request, "ask") == "scroll.status" {
         let run = scroll_read()
-        if run.expires > 0 && std.sys.Clock.wall().ns >= run.expires { return scroll_view(ScrollRun {}) }
+        if run.expires > 0 && std.sys.Clock.wall().ns >= run.expires {
+            let _ = scroll_change("{\"ask\":\"scroll.expire\",\"session\":${run.session}}") ?? ""
+            return scroll_view(ScrollRun {})
+        }
         if run.state == "idle" { return scroll_view(run) }
         let preview = shatter.native.call("scroll.preview.state", "{\"session\":${run.session}}")
         return shatter.put(scroll_view(run), "preview", preview)

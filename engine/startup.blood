@@ -1,6 +1,7 @@
 namespace shatter.engine
 
 pub fn sweep_transfers() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    sweep_scroll()?
     recover_restore()?
     let root = "${home()}/run"
     library_dir(saved_queue())?

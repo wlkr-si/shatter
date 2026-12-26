@@ -274,7 +274,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
   CGImageDestinationRef dest = dry ? NULL : CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypeGIF.identifier, stop-first, NULL);
   if (!dry && !dest) return ShatterFail(error, @"failed", @"Cannot start GIF encoding.");
   CIContext *context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:100];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 100;
   double duration = 0;
   @try {
     if (dest && plays.integerValue != 1) {
@@ -284,7 +284,7 @@ static NSDictionary *GIFSequence(NSDictionary *input, ShatterGIF *gif, ShatterEr
     }
     for (NSUInteger i = first; i < stop; i++) @autoreleasepool {
       if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The GIF export was canceled.");
-      if (until.timeIntervalSinceNow <= 0) return ShatterFail(error, @"timeout", @"Try a shorter GIF.");
+      if (NSProcessInfo.processInfo.systemUptime >= until) return ShatterFail(error, @"timeout", @"Try a shorter GIF.");
       CIImage *picture = nil;
       if (gif) {
         double next = i+1 < gif.starts.count ? gif.starts[i+1].doubleValue : gif.duration;
@@ -376,10 +376,10 @@ static NSDictionary *Trim(NSDictionary *input, ShatterError error) {
   session.metadata = @[tool];
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   [session exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 120;
   while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
     BOOL cancelled = ShatterFilmClientGone(input);
-    if (cancelled || until.timeIntervalSinceNow <= 0) {
+    if (cancelled || NSProcessInfo.processInfo.systemUptime >= until) {
       [session cancelExport];
       return ShatterFail(error, cancelled ? @"refused" : @"timeout",
                          cancelled ? @"The video export was canceled." : @"The video operation took too long. Try a shorter clip.");
@@ -652,11 +652,11 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, ShatterError erro
   return NO;
 }
 
-- (BOOL)waitUntil:(NSDate *)until client:(NSDictionary *)input timeout:(NSString *)message error:(ShatterError)error {
-  while (!_video.readyForMoreMediaData && _file.status == AVAssetWriterStatusWriting && until.timeIntervalSinceNow > 0 && !(input && ShatterFilmClientGone(input)))
+- (BOOL)waitUntil:(NSTimeInterval)until client:(NSDictionary *)input timeout:(NSString *)message error:(ShatterError)error {
+  while (!_video.readyForMoreMediaData && _file.status == AVAssetWriterStatusWriting && NSProcessInfo.processInfo.systemUptime < until && !(input && ShatterFilmClientGone(input)))
     [NSThread sleepForTimeInterval:.002];
   if (input && ShatterFilmClientGone(input)) *error = ShatterRefusal(@"refused", @"The video export was canceled.");
-  else if (!_video.readyForMoreMediaData || until.timeIntervalSinceNow <= 0) *error = _file.error ?: ShatterRefusal(@"timeout", message);
+  else if (!_video.readyForMoreMediaData || NSProcessInfo.processInfo.systemUptime >= until) *error = _file.error ?: ShatterRefusal(@"timeout", message);
   else return YES;
   return NO;
 }
@@ -731,7 +731,7 @@ NSDictionary *SHMovie(NSDictionary *input, NSSize size, SHFrame draw, ShatterErr
     return ShatterFail(error, @"usage", @"Choose 1–120 fps and a sample up to 600 seconds long.");
   ShatterWriter *writer = [ShatterWriter new];
   if (![writer open:out width:size.width height:size.height fps:fps options:input live:NO error:error]) return nil;
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 120;
   for (int i = 0; i < ceil(duration * fps); i++) {
     if (![writer waitUntil:until client:input timeout:@"Timed out waiting for the video encoder." error:error]) {
       [writer.file cancelWriting];
@@ -760,7 +760,7 @@ static ShatterOp const JoinVideo = ^NSDictionary *(NSDictionary *input, ShatterE
   ShatterWriter *writer = [ShatterWriter new];
   if (!dry && ![writer open:out width:w height:h fps:30 options:@{} live:NO error:error]) return nil;
   CIContext *context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO,kCIContextWorkingColorSpace:NSNull.null}];
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 115;
   double at = 0;
   @try {
     NSUInteger index = 0;
@@ -798,7 +798,7 @@ static ShatterOp const JoinVideo = ^NSDictionary *(NSDictionary *input, ShatterE
       id previous = nil;
       while (!dry) @autoreleasepool {
         if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
-        if (![writer waitUntil:until client:nil timeout:@"Try fewer clips." error:error]) return nil;
+        if (![writer waitUntil:until client:input timeout:@"Try fewer clips." error:error]) return nil;
         CMSampleBufferRef sample = frames ? [frames copyNextSampleBuffer] : NULL;
         if (frames && !sample) {
           if (reader.status != AVAssetReaderStatusCompleted || !CMTIME_IS_VALID(last)) {
@@ -869,9 +869,9 @@ static NSDictionary *TrimGIF(NSDictionary *input, ShatterError error) {
   int w = (int)((gif.width + 1) & ~1), h = (int)((gif.height + 1) & ~1);
   int fps = MAX(1, MIN(100, lround(gif.starts.count / gif.duration)));
   if (![writer open:out width:w height:h fps:fps options:@{} live:NO error:error]) return nil;
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 120;
   for (size_t i = GIFIndex(gif, start); i < gif.starts.count && gif.starts[i].doubleValue < end - 1e-9; i++) {
-    if (![writer waitUntil:until client:nil timeout:@"Try a shorter GIF segment." error:error]) {
+    if (![writer waitUntil:until client:input timeout:@"Try a shorter GIF segment." error:error]) {
       [writer.file cancelWriting];
       return nil;
     }
@@ -1047,7 +1047,7 @@ static CGRect Difference(uint8_t *pixels, uint8_t *previous, int w, int h, BOOL 
 }
 
 static NSArray *GIFFrames(AVAssetImageGenerator *frames, int first, int stop, int count,
-                          double from, double duration, NSDictionary *input, ShatterError error) {
+                          double from, double duration, NSDictionary *input, NSTimeInterval deadline, ShatterError error) {
   NSMutableArray<NSValue *> *times = [NSMutableArray array];
   NSMutableArray *batch = [NSMutableArray array];
   for (int i = first; i < stop; i++) {
@@ -1065,10 +1065,10 @@ static NSArray *GIFFrames(AVAssetImageGenerator *frames, int first, int stop, in
       if (!--remaining) dispatch_semaphore_signal(done);
     }
   }];
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:10];
+  NSTimeInterval until = MIN(deadline, NSProcessInfo.processInfo.systemUptime + 10);
   while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
     BOOL canceled = ShatterFilmClientGone(input);
-    if (!canceled && until.timeIntervalSinceNow > 0) continue;
+    if (!canceled && NSProcessInfo.processInfo.systemUptime < until) continue;
     [frames cancelAllCGImageGeneration];
     return canceled ? ShatterFail(error, @"refused", @"The GIF export was canceled.")
                     : ShatterFail(error, @"timeout", @"The video took too long to read a batch of GIF frames.");
@@ -1077,7 +1077,7 @@ static NSArray *GIFFrames(AVAssetImageGenerator *frames, int first, int stop, in
 }
 
 static NSData *Animation(AVAsset *movie, double sourceFPS, int w, int h, int count, int ticks, double from, double duration,
-                         NSUInteger limit, NSDictionary *input, NSData *table, int *written, NSDate *until, ShatterError error) {
+                         NSUInteger limit, NSDictionary *input, NSData *table, int *written, NSTimeInterval until, ShatterError error) {
   uint8_t header[] = {'G','I','F','8','9','a', w, w >> 8, h, h >> 8, 0x70, 0, 0,
       0x21, 0xff, 11, 'N','E','T','S','C','A','P','E','2','.','0', 3, 1, 0, 0, 0};
   NSMutableData *gif = [NSMutableData dataWithBytes:header length:sizeof(header)];
@@ -1096,12 +1096,12 @@ static NSData *Animation(AVAsset *movie, double sourceFPS, int w, int h, int cou
   NSArray *batch = nil;
   for (int i = 0; i < count; i++) @autoreleasepool {
     if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The video export was canceled.");
-    if (until.timeIntervalSinceNow <= 0) return ShatterFail(error, @"timeout", @"Try a shorter video or smaller GIF.");
+    if (NSProcessInfo.processInfo.systemUptime >= until) return ShatterFail(error, @"timeout", @"Try a shorter video or smaller GIF.");
     int start = (int)llround((double)i * ticks / count);
     int end = (int)llround((double)(i + 1) * ticks / count);
     if (batchSize > 1 && i % batchSize == 0) {
       batch = nil;
-      batch = GIFFrames(frames, i, MIN(i + batchSize, count), count, from, duration, input, error);
+      batch = GIFFrames(frames, i, MIN(i + batchSize, count), count, from, duration, input, until, error);
       if (!batch) return nil;
     }
     id frame = batch[i % batchSize];
@@ -1164,7 +1164,7 @@ NSDictionary *ShatterVideoGIF(NSDictionary *input, ShatterError error) {
   int readable = MIN(w, 320);
   NSUInteger limit = MIN(budget, 134217728);
   BOOL fixed = [input[@"fixed_fps"] boolValue];
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 120;
   int colors = [input[@"colors"] ?: @256 intValue];
   if (colors < 2 || colors > 256) return ShatterFail(error, @"usage", @"Choose 2 to 256 GIF colors.");
   BOOL gray = [input[@"palette"] isEqual:@"gray"];

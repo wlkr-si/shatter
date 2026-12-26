@@ -1038,13 +1038,13 @@ static NSDictionary *Extract(NSDictionary *input, ShatterError error) {
   NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
   if (!regex) return ShatterFail(error, @"usage", @"The response regular expression is invalid.");
   if ([input[@"check"] isEqual:@YES]) return @{@"groups":@(regex.numberOfCaptureGroups)};
-  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:0.25];
+  NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.25;
   __block NSTextCheckingResult *found = nil;
   __block BOOL expired = NO;
   [regex enumerateMatchesInString:text options:NSMatchingReportProgress range:NSMakeRange(0, text.length)
     usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
       if (match) { found = match; *stop = YES; }
-      else if (deadline.timeIntervalSinceNow <= 0) { expired = YES; *stop = YES; }
+      else if (NSProcessInfo.processInfo.systemUptime >= deadline) { expired = YES; *stop = YES; }
     }];
   if (expired) return ShatterFail(error, @"timeout", @"The response regular expression took too long.");
   if (!found) return @{@"value": @""};

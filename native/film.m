@@ -25,14 +25,14 @@ BOOL ShatterFilmClientGone(NSDictionary *input) {
 }
 
 static BOOL FilmWait(dispatch_semaphore_t done, NSDictionary *input, double seconds, ShatterFilmProgress stopped, ShatterError error) {
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + seconds;
   while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20))) {
     if (stopped && stopped([input[@"duration"] doubleValue], error)) return NO;
     if (ShatterFilmClientGone(input)) {
       ShatterFail(error, @"refused", @"The video export was canceled.");
       return NO;
     }
-    if (until.timeIntervalSinceNow <= 0) {
+    if (NSProcessInfo.processInfo.systemUptime >= until) {
       ShatterFail(error, @"timeout", @"The video took too long to finish.");
       return NO;
     }
@@ -62,13 +62,13 @@ static NSDictionary *Still(AVAsset *movie, AVAssetTrack *video, NSDictionary *in
   NSUInteger count = 0;
   double start = 0, next = 0;
   uint8_t previous[72][128] = {};
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:60];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 60;
   while (reader.status == AVAssetReaderStatusReading) {
     if (ShatterFilmClientGone(input)) {
       [reader cancelReading];
       return ShatterFail(error, @"refused", @"The video export was canceled.");
     }
-    if (until.timeIntervalSinceNow < 0) {
+    if (NSProcessInfo.processInfo.systemUptime >= until) {
       [reader cancelReading];
       return ShatterFail(error, @"timeout", @"Try a shorter clip to find still parts.");
     }
@@ -380,10 +380,10 @@ static NSDictionary *Poster(AVAsset *movie, AVAssetTrack *track, NSDictionary *p
   AVAssetReaderTrackOutput *frames = ShatterReadFrames(movie, track, kCVPixelFormatType_32BGRA, NO, &reader, error);
   if (!frames) return nil;
   CMSampleBufferRef held = NULL;
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:30];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 30;
   @try {
     while (reader.status == AVAssetReaderStatusReading) {
-      if (until.timeIntervalSinceNow < 0) return ShatterFail(error, @"timeout", @"Try a shorter video.");
+      if (NSProcessInfo.processInfo.systemUptime >= until) return ShatterFail(error, @"timeout", @"Try a shorter video.");
       @autoreleasepool {
         CMSampleBufferRef sample = [frames copyNextSampleBuffer];
         if (!sample) break;
@@ -577,7 +577,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   BOOL exhausted = NO;
   CMSampleBufferRef held = NULL, pending = NULL;
   CVPixelBufferRef previous = NULL;
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 115;
   CVPixelBufferPoolRef pool = NULL;
   NSError *failure = nil;
   CGColorSpaceRef outputColor = film.sdrHeadroom ? CGColorSpaceCreateWithName(kCGColorSpaceITUR_709) : NULL;
@@ -587,7 +587,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     while (!ended || !silent) @autoreleasepool {
       if (stopped && stopped(count ? CMTimeGetSeconds(last) : 0, &failure)) return nil;
       if (ShatterFilmClientGone(plan)) { failure = ShatterRefusal(@"refused", @"The video export was canceled."); return nil; }
-      if (until.timeIntervalSinceNow < 0) { failure = ShatterRefusal(@"timeout", @"Try a shorter video."); return nil; }
+      if (NSProcessInfo.processInfo.systemUptime >= until) { failure = ShatterRefusal(@"timeout", @"Try a shorter video."); return nil; }
       if (writer.status != AVAssetWriterStatusWriting) { failure = writer.error; return nil; }
       BOOL advanced = NO;
       if (!silent && audio.readyForMoreMediaData) {

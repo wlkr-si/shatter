@@ -994,7 +994,7 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
 }
 
 static NSData *AnimationData(NSDictionary *input, NSString *format, NSDictionary *options, size_t w, size_t h, NSArray<NSNumber *> *stamps,
-                             NSInteger loops, ShatterAnimationFrame frameAt, NSDate *until, ShatterError error) {
+                             NSInteger loops, ShatterAnimationFrame frameAt, NSTimeInterval until, ShatterError error) {
   NSUInteger count = stamps.count - 1;
   BOOL webp = [format isEqual:@"webp"];
   WebPAnimEncoder *encoder = NULL;
@@ -1028,7 +1028,7 @@ static NSData *AnimationData(NSDictionary *input, NSString *format, NSDictionary
         ok = NO;
         break;
       }
-      if (until.timeIntervalSinceNow <= 0) {
+      if (NSProcessInfo.processInfo.systemUptime >= until) {
         ShatterFail(error, @"timeout", @"Try a shorter clip or a smaller picture.");
         ok = NO;
         break;
@@ -1102,7 +1102,7 @@ NSDictionary *ShatterWriteAnimation(NSDictionary *input, NSDictionary *options, 
   BOOL lossyWebP = [format isEqual:@"webp"] && ![options[@"lossless"] boolValue];
   double quality = [options[@"quality"] doubleValue];
   double trialQuality = quality;
-  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:120];
+  NSTimeInterval until = NSProcessInfo.processInfo.systemUptime + 120;
   for (int attempt = 0; attempt < 24; attempt++) {
     @autoreleasepool {
       if (w * h * count > 240000000) {

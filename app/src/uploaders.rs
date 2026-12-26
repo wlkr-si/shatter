@@ -158,14 +158,15 @@ impl Window {
         let id = field(entry, "id").to_owned();
         let profile = self.uploaders.destination(entry).to_owned();
         let answers = self.uploaders.answers();
-        let sound = !rune::is_headless();
+        let board = tools::offscreen_board();
+        let sound = board.is_none();
         self.run(
             move || {
                 let mut args = vec!["share", &id, "--uploader", &profile];
                 if sound {
                     args.push("--sound");
                 }
-                send(&args, answers)
+                send(&args, answers, board.as_deref())
             },
             Window::uploaded,
         );
@@ -312,7 +313,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                         }
                         tx.blur();
                         let answers = s.uploaders.answers();
-                        s.run(move || send(&["uploader", "test", &id, "--file", &path], answers), Window::uploaded)
+                        let board = tools::offscreen_board();
+                        s.run(move || send(&["uploader", "test", &id, "--file", &path], answers, board.as_deref()), Window::uploaded)
                     })),
             )
         }
@@ -588,19 +590,22 @@ impl Uploaders {
     }
 }
 
-fn send(args: &[&str], answers: Value) -> Reply<Value> {
+fn send(args: &[&str], answers: Value, board: Option<&str>) -> Reply<Value> {
     use std::{
         io::Write,
         process::{Command, Stdio},
     };
+    let mut args = args.to_vec();
+    if let Some(board) = board { args.extend(["--pasteboard", board]); }
     if answers == json!({}) {
-        return line::file_command(args);
+        return line::file_command(&args);
     }
     let exe = std::env::current_exe().map_err(|_| "Cannot locate Shatter.")?;
     let app = exe.ancestors().nth(5).ok_or("Cannot locate Shatter.")?;
     let mut child = Command::new(app.join("MacOS/Shatter"))
         .args(args)
         .args(["--answers-stdin", "--json"])
+        .env("SHATTER_HOME", line::home())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -666,7 +671,9 @@ fn chooser(k: Look, id: &str, u: &Uploaders) -> El {
     for (action, title) in [("copy", "Copy link"), ("markdown", "Markdown"), ("html", "HTML"), ("qr", "QR code"), ("open", "Open")] {
         let target = id.to_owned();
         actions = actions.child(button(k, &format!("after-{action}"), title, false, move |s, _| {
-            let request = json!({"ask":"share.finish","id":target,"after":action,"front":action=="open"});
+            let board = tools::offscreen_board();
+            let mut request = json!({"ask":"share.finish","id":target,"after":action,"front":action=="open" && board.is_none()});
+            if let Some(board) = board { request["pasteboard"] = json!(board); }
             s.run(
                 move || ask(request),
                 move |s, v| {

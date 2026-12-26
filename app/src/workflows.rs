@@ -357,7 +357,7 @@ impl Window {
         self.run_quietly(
             move || {
                 let runs = recent()?;
-                let detail = match tracked {
+                let detail = match tracked.as_deref() {
                     Some(id) if runs.iter().any(|r| r["run"] == id && !active(r)) => {
                         let run = ask(json!({"ask":"workflow.runs","run":id}))?;
                         let result = &run["result"];
@@ -370,9 +370,16 @@ impl Window {
                     }
                     _ => None,
                 };
-                Ok((runs, detail))
+                Ok((runs, detail, tracked))
             },
-            |s, (runs, detail)| {
+            |s, (runs, detail, tracked)| {
+                if let Some(id) = tracked.as_deref()
+                    && s.workflows.tracking.as_deref() == Some(id)
+                    && !runs.iter().any(|run| run["run"] == id)
+                {
+                    s.workflows.tracking = None;
+                    if s.page == "Workflows" { s.fail("This workflow run is no longer available.".into()); }
+                }
                 s.workflows.show_runs(runs, s.cache.as_ref());
                 let Some((run, capture)) = detail else { return };
                 if s.workflows.tracking.as_deref() != run["run"].as_str() { return }
@@ -488,7 +495,8 @@ fn run_prompt(k: Look, run: &Value, thumbnail: Option<&rune::Image>) -> El {
     if goal {
         let mut choices = actions;
         for (goal, title) in [("send", "Send"), ("markup", "Mark up"), ("keep", "Keep"), ("read", "Read"), ("pin", "Pin")] {
-            let request = json!({"ask":"workflow.choose","run":run["run"],"goal":goal});
+            let mut request = json!({"ask":"workflow.choose","run":run["run"],"goal":goal,"step":run["step"],"state":run["state"]});
+            if let Some(board) = tools::offscreen_board() { request["pasteboard"] = json!(board); }
             choices = choices.child(button(k, &format!("goal-{goal}"), title, false, move |s, _| s.control_workflow(request.clone())));
         }
         let panel = uploaders::choice_panel(k, "workflow-prompt", "What is this capture for?", choices, stop);

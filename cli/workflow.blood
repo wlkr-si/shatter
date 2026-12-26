@@ -43,8 +43,9 @@ pub fn workflow_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "list" if args.len() <= 2 => {}
         "runs" if args.len() <= 3 => { request = shatter.put_text(request, "run", name) }
         "next" | "skip" | "stop" if args.len() == 3 => { request = shatter.put_text(request, "run", name) }
-        "choose" if args.len() == 4 => {
+        "choose" if args.len() == 4 || (args.len() == 6 && args[4] == "--pasteboard") => {
             request = shatter.put_text(shatter.put_text(request, "run", name), "goal", args[3])
+            if args.len() == 6 { request = shatter.put_text(request, "pasteboard", args[5]) }
         }
         "goal" if args.len() <= 3 => { request = with_source(request, if name.is_empty() { "latest" } else { name }) }
         "show" | "remove" | "check" | "allow" if args.len() == 3 => {}

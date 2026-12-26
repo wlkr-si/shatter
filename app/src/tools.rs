@@ -70,13 +70,13 @@ pub(super) fn shot_board() -> Option<String> {
     args.next().filter(|name| !name.is_empty() && !matches!(name.as_str(), "NSGeneralPboard" | "NSPasteboardNameGeneral"))
 }
 
+pub(super) fn offscreen_board() -> Option<String> {
+    rune::is_headless().then(|| shot_board().unwrap_or_else(|| format!("si.wlkr.shatter.offscreen.{}", std::process::id())))
+}
+
 impl Default for Clipboard {
     fn default() -> Self {
-        let board = if rune::is_headless() {
-            shot_board().unwrap_or_else(|| format!("si.wlkr.shatter.offscreen.{}", std::process::id()))
-        } else {
-            String::new()
-        };
+        let board = offscreen_board().unwrap_or_default();
         Self { board, reply: Value::Null, format: Value::Null, confirming: false }
     }
 }

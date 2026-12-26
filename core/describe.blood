@@ -26,7 +26,7 @@ pub fn commands() -> Vec<Command> {
         entry("workflow skip RUN", "workflow.skip", "Skip the waiting step", true),
         entry("workflow stop RUN", "workflow.stop", "Stop a workflow and its running program", true),
         entry("workflow goal [ID|FILE]", "workflow.goal", "Ask what to do with a picture", true),
-        entry("workflow choose RUN GOAL", "workflow.choose", "Choose send, markup, keep, read or pin", true),
+        entry("workflow choose RUN GOAL [--pasteboard NAME]", "workflow.choose", "Choose send, markup, keep, read or pin", true),
         entry("workflow allow NAME --yes", "workflow.allow", "Approve this version. Programs can use Shatter’s screen recording permission.", true),
         entry("workflow remove NAME", "workflow.remove", "Move a workflow to the trash", true),
         entry("copy path ID|FILE [--pasteboard NAME]", "copy.path", "Copy a saved file path", true),

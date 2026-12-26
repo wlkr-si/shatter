@@ -682,6 +682,7 @@ pub struct WorkflowRun {
     deadline: u64 = 0
     expires: u64 = 0
     choice: str = ""
+    pasteboard: str = ""
     goal: bool = false
     result: str = ""
 }
@@ -780,12 +781,17 @@ priv fn workflow_controls(request: str, op: str) -> str needs { World } {
     let stop = op == "workflow.stop"
     let goal = shatter.text(request, "goal")
     let choose = op == "workflow.choose"
+    let board = shatter.text(request, "pasteboard")
     let expected = shatter.field(request, "step")
     let state = shatter.text(request, "state")
     let action = if choose { goal.clone() } else { op[9..op.len()].clone() }
     if run.is_empty() { return shatter.refuse("usage", "Give a run ID from workflow runs.") }
     if choose && !(match goal { "send" | "markup" | "keep" | "read" | "pin" => true, _ => false }) {
         return shatter.refuse("usage", "Choose send, markup, keep, read or pin.")
+    }
+    if choose && !shatter.field(request, "pasteboard").is_null() &&
+        (board.trim().is_empty() || board == "NSGeneralPboard" || board == "NSPasteboardNameGeneral") {
+        return shatter.refuse("usage", "Choose a private named pasteboard.")
     }
     WorkflowRuns.update { mut runs =>
         for item in mut runs {
@@ -800,6 +806,7 @@ priv fn workflow_controls(request: str, op: str) -> str needs { World } {
             if !dry {
                 item.state = if stop { "stopping" } else { "running" }
                 item.choice = action.clone()
+                if choose { item.pasteboard = board.clone() }
             }
             return shatter.put(shatter.put(workflow_view(item, false, now), "changed", "${!dry}"), "dry", "$dry")
         }
@@ -927,8 +934,13 @@ priv fn workflow_goal_work(run: str, meta: str, front: bool) -> str needs { Worl
     let reply = match goal {
         "send" => {
             let after = setting_value("after_upload").as_str() ?? "none"
-            let open = front && !dev()
+            let board = WorkflowRuns.update { mut runs =>
+                for item in runs { if item.run == run { return item.pasteboard.clone() } }
+                ""
+            }
+            let open = front && !dev() && board.is_empty()
             let share = shatter.put(shatter.put_text(input, "ask", "share"), "front", "$open")
+            if !board.is_empty() { share = shatter.put_text(share, "pasteboard", board) }
             uploader_request(shatter.put_text(share, "after", if after == "open" && !open { "ask" } else { after }))
         },
         "markup" => shatter.put_text(shatter.put(input, "changed", "false"), "page", "editor"),

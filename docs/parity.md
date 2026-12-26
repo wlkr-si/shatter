@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **987 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **1003 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 460 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 468 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 348 | A useful behavior or option is missing or incomplete. |
+| Gap | 356 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -18,9 +18,9 @@ Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools
 
 ## Coverage boundaries
 
-The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. The gallery maps all 29 captions in page order, including the repeated theme view. These labels identify screens but cannot establish every visible setting. The legacy shortcut reference maps actions to command evidence, without claiming that the Windows keystroke works on macOS. A separate [item index](#changelog-by-item) maps all 2,135 historical list entries to their own rows. Video-only interactions remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
+The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. The gallery maps all 29 captions in page order, including the repeated theme view. These labels identify screens but cannot establish every visible setting. The legacy shortcut reference maps actions to command evidence, without claiming that the Windows keystroke works on macOS. A separate [item index](#changelog-by-item) maps all 2,135 historical list entries to their own rows. Public text was also checked for [65 linked posts](#public-demonstration-posts), along with the labels of [57 effect packages](#published-effect-examples). Video-only interactions remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
 
-[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare-convert-and-compare-pictures) · [Read, search and translate](#read-search-and-translate) · [Pointer, color and pins](#pointer-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload-links-and-storage) · [Launch, automation and preferences](#launch-automation-and-preferences) · [Legacy shortcut reference](#legacy-shortcut-reference) · [Published gallery by screen](#published-gallery-by-screen) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index) · [Changelog by item](#changelog-by-item)
+[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare-convert-and-compare-pictures) · [Read, search and translate](#read-search-and-translate) · [Pointer, color and pins](#pointer-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload-links-and-storage) · [Launch, automation and preferences](#launch-automation-and-preferences) · [Legacy shortcut reference](#legacy-shortcut-reference) · [Published gallery by screen](#published-gallery-by-screen) · [Published action recipes](#published-action-recipes) · [Published effect examples](#published-effect-examples) · [Public demonstration posts](#public-demonstration-posts) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index) · [Changelog by item](#changelog-by-item)
 
 
 ## Capture and selection
@@ -988,6 +988,165 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | 27 Shortcut table | Ran | `keys list` was inspected in development with no registrations. |
 | 28 Capture log | Ran | `history list` and `history search tag:demo`. |
 | 29 Picture grid | Pending | The gallery view needs a visual check. |
+
+## Published action recipes
+
+[Actions](https://getsharex.com/actions)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| WebP quality 75 | Ran | `image convert FILE --quality 75 --out act.webp` returned WebP and 22,806 bytes. |
+| Palette-quantized PNG | Gap | The PNG optimizer preserves pixels. It does not expose a lossy palette selector. |
+| Lossless PNG optimization | Ran | `image convert FILE --optimize-png --out act.png` gave 55,784 bytes and no changed pixels. |
+| JPEG at 90 | Ran | `image convert FILE --quality 90 --out act90.jpg` and quality 85 returned 114,156 and 109,744 bytes. External engines and exact chroma settings are separate. |
+| JPEG at 85 | Ran | `image convert FILE --quality 90 --out act90.jpg` and quality 85 returned 114,156 and 109,744 bytes. External engines and exact chroma settings are separate. |
+| AVC conversion | Ran | `video render FILE --mute --width 320 --out export.mp4`. File conversion only. Encoder flags and AAC settings differ. |
+| HEVC transcoding preset | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
+| VP8 with Vorbis | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
+| VP9 with Vorbis | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
+| AV1 with Opus | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
+| Xvid with MP3 | Gap | HEVC samples worked. Shatter has no native equivalent for these exact transcode recipes. |
+| Animated GIF recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
+| Animated WebP recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
+| Animated PNG recipe | Ran | `video gif FILE --fps 8 --width 260 --out short.gif`, `video webp FILE --fps 6 --width 280 --out short.webp` or `video apng`. These exercise the output types. |
+| Generic ZIP compression | Gap | The library backup utility packages captures. No general-purpose archive action was established. |
+| Generic 7z compression | Gap | The library backup utility packages captures. No general-purpose archive action was established. |
+
+## Published effect examples
+
+The [preset gallery](https://getsharex.com/image-effects) lists 57 packages. These are the visible examples in gallery order. All 57 would require an SXIE importer for direct use. The equivalents below are starting tools for original work. No package, artwork or branded replica was used. These examples repeat the import gap and do not add 57 more gaps to the count.
+
+| # | Example | Available starting point |
+| ---: | --- | --- |
+| 1 | Region capture | File-backed region selection |
+| 2 | macOS Big Sur | Canvas and a supplied background |
+| 3 | Background gradient | Gradient backdrop |
+| 4 | Windows 11 taskbar | Canvas and a supplied background |
+| 5 | Gold waves border | Border, rounded corners and canvas |
+| 6 | Crimson border | Border, rounded corners and canvas |
+| 7 | Snow 2 | Seeded particles and individual emoji marks |
+| 8 | Mac OS 9 | Canvas and a supplied background |
+| 9 | Windows 3.1 | Canvas and a supplied background |
+| 10 | Sunset glow | Glow, opacity and shadow |
+| 11 | Neon rainbow glow | Glow, opacity and shadow |
+| 12 | Bloody border | Border, rounded corners and canvas |
+| 13 | Twitch live | Custom sequence or a supplied image |
+| 14 | Steam chat | Custom sequence or a supplied image |
+| 15 | Candy cane border | Border, rounded corners and canvas |
+| 16 | screenshot] | Custom sequence or a supplied image |
+| 17 | Simple green border | Border, rounded corners and canvas |
+| 18 | Green glow | Glow, opacity and shadow |
+| 19 | Discord spoiler | Blur or opaque redaction |
+| 20 | Windows 11 | Canvas and a supplied background |
+| 21 | screenshot] | Custom sequence or a supplied image |
+| 22 | Fake cursor | Editable cursor mark |
+| 23 | Discord particles | Seeded particles and individual emoji marks |
+| 24 | Discord border | Border, rounded corners and canvas |
+| 25 | screenshot] | Custom sequence or a supplied image |
+| 26 | screenshot] | Custom sequence or a supplied image |
+| 27 | Silver border | Border, rounded corners and canvas |
+| 28 | Gold border | Border, rounded corners and canvas |
+| 29 | Minecraft grass | Custom sequence or a supplied image |
+| 30 | screenshot] | Custom sequence or a supplied image |
+| 31 | screenshot] | Custom sequence or a supplied image |
+| 32 | Windows Vista Basic | Canvas and a supplied background |
+| 33 | CRT screen | RGB separation and color adjustments |
+| 34 | CRT terminal | RGB separation and color adjustments |
+| 35 | ShareX border curly | Border, rounded corners and canvas |
+| 36 | ShareX corners | Border, rounded corners and canvas |
+| 37 | screenshot] | Custom sequence or a supplied image |
+| 38 | screenshot] | Custom sequence or a supplied image |
+| 39 | Discord window | Custom sequence or a supplied image |
+| 40 | Windows 10 | Canvas and a supplied background |
+| 41 | RTX OFF | Custom sequence or a supplied image |
+| 42 | RTX ON | Custom sequence or a supplied image |
+| 43 | Super Mario Bros. 3 | Custom sequence or a supplied image |
+| 44 | ShareX border circle | Border, rounded corners and canvas |
+| 45 | ShareX border rectangle 2 | Border, rounded corners and canvas |
+| 46 | ShareX border rectangle | Border, rounded corners and canvas |
+| 47 | ShareX border rounded 3 | Border, rounded corners and canvas |
+| 48 | ShareX border rounded 2 | Border, rounded corners and canvas |
+| 49 | ShareX border rounded | Border, rounded corners and canvas |
+| 50 | Activate Windows | Canvas and a supplied background |
+| 51 | Fake hair | Custom sequence or a supplied image |
+| 52 | Discord video play | Custom sequence or a supplied image |
+| 53 | Blob emoji bomb | Seeded particles and individual emoji marks |
+| 54 | Wumpus confetti | Seeded particles and individual emoji marks |
+| 55 | Windows XP | Canvas and a supplied background |
+| 56 | Windows Vista | Canvas and a supplied background |
+| 57 | Windows 98 | Canvas and a supplied background |
+
+## Public demonstration posts
+
+The [release page](https://getsharex.com/changelog) links to 65 distinct public posts, including the site notice. The public embed text was checked for each one. The links below identify the originals. Status refers only to the behavior described in text. The posts repeat topics covered above and are counted separately. There were no embedded video players in the fetched guide HTML. Individual frames, screenshots and audio were not reviewed.
+
+| Post | Status | Described behavior |
+| --- | --- | --- |
+| [Post 1](https://x.com/ShareX/status/2124036420159369578) | Note | Classic release notice |
+| [Post 2](https://x.com/ShareX/status/2120342150281937144) | Ran | Local OCR via `text`. The Mac language list differs. |
+| [Post 3](https://x.com/ShareX/status/2118463384874279315) | Ran | WebP via `image convert` |
+| [Post 4](https://x.com/ShareX/status/2116491626273280239) | Gap | Layered photo editor |
+| [Post 5](https://x.com/ShareX/status/2115021425107202191) | Ran | Local statistics and PNG via `history stats today --out counts.png` |
+| [Post 6](https://x.com/ShareX/status/2108596557125910733) | Gap | Full recorder setup on a floating bar |
+| [Post 7](https://x.com/ShareX/status/2107940507393613826) | Access | Camera overlay needs consent |
+| [Post 8](https://x.com/ShareX/status/2107861375238434984) | Gap | CRT preset |
+| [Post 9](https://x.com/ShareX/status/2107454339803414603) | Access | Simultaneous system and microphone audio needs consent |
+| [Post 10](https://x.com/ShareX/status/2105598038114746418) | Ran | GIF ranges via `video trim` |
+| [Post 11](https://x.com/ShareX/status/2105296998295380345) | Gap | Theme switch in the title bar |
+| [Post 12](https://x.com/ShareX/status/2102223097982066712) | Access | Storage operations require servers and credentials |
+| [Post 13](https://x.com/ShareX/status/2101522182975193434) | Ran | Batch resize, conversion and watermark via `resize` and `effects batch` |
+| [Post 14](https://x.com/ShareX/status/2100333297788129433) | Gap | Hide individual utilities |
+| [Post 15](https://x.com/ShareX/status/2099996175860461577) | Gap | Automatically highlight the pointer during recording |
+| [Post 16](https://x.com/ShareX/status/2096602597134110879) | Ran | Time selection via `video trim` |
+| [Post 17](https://x.com/ShareX/status/2093938295751291024) | Gap | Detect disconnects in network history |
+| [Post 18](https://x.com/ShareX/status/2091345454017503610) | Note | Anniversary |
+| [Post 19](https://x.com/ShareX/status/2086892296524415378) | Gap | Snap a measured rectangle to content. `overlay ruler` measures a color run. |
+| [Post 20](https://x.com/ShareX/status/2072210469838864497) | Note | Milestone |
+| [Post 21](https://x.com/ShareX/status/2070997583984492789) | Ran | Foreground isolation via `cutout` |
+| [Post 22](https://x.com/ShareX/status/2069905786566770876) | Ran | Comparison via `compare` |
+| [Post 23](https://x.com/ShareX/status/2069111712028979210) | Gap | Reconfigure tools and shortcuts |
+| [Post 24](https://x.com/ShareX/status/2061155932155895879) | Gap | Temporarily hide toolbars |
+| [Post 25](https://x.com/ShareX/status/2060915206973276617) | Pending | Circle rotation gesture |
+| [Post 26](https://x.com/ShareX/status/2057462804118995010) | Gap | Custom application accent |
+| [Post 27](https://x.com/ShareX/status/2051684934868234331) | Gap | Choose between editor generations |
+| [Post 28](https://x.com/ShareX/status/2051268896234029473) | Gap | Arrow selector and interactive center handle |
+| [Post 29](https://x.com/ShareX/status/2041953520706875831) | Ran | Platform glyph via `edit ID add emoji`. No Windows artwork. |
+| [Post 30](https://x.com/ShareX/status/1972233757844525370) | Ran | Spotlight via `overlay tool spotlight` |
+| [Post 31](https://x.com/ShareX/status/1954367725108609092) | Gap | Import an entire image directory at once |
+| [Post 32](https://x.com/ShareX/status/1948417914949763484) | Pending | History context controls |
+| [Post 33](https://x.com/ShareX/status/1944475051455369299) | Ran | Favorite via `history tag latest favorite` |
+| [Post 34](https://x.com/ShareX/status/1942946957145563286) | Gap | Free editing of history metadata. Storage migration is product-specific. |
+| [Post 35](https://x.com/ShareX/status/1938432188464152825) | Note | Distribution packaging |
+| [Post 36](https://x.com/ShareX/status/1933237028709179609) | Gap | Automatically hide desktop icons |
+| [Post 37](https://x.com/ShareX/status/1927066634470011177) | Pending | Live QR selection |
+| [Post 38](https://x.com/ShareX/status/1920392978343833909) | Ran | Read via `metadata` and re-encode via `image convert` |
+| [Post 39](https://x.com/ShareX/status/1918243985883029785) | Pending | Dark scrollbar visibility |
+| [Post 40](https://x.com/ShareX/status/1868484159284392302) | Note | Obsolete profile syntax |
+| [Post 41](https://x.com/ShareX/status/1809810873847828676) | Gap | Sounds per action |
+| [Post 42](https://x.com/ShareX/status/1739498279048536202) | Pending | Live scrolling UI |
+| [Post 43](https://x.com/ShareX/status/1739156529612198280) | Pending | QR controls in a window |
+| [Post 44](https://x.com/ShareX/status/1738778687363833873) | Pending | Recorder preferences window |
+| [Post 45](https://x.com/ShareX/status/1738465768424010021) | Pending | Hash result controls |
+| [Post 46](https://x.com/ShareX/status/1737300998865961232) | Pending | Inspection panel |
+| [Post 47](https://x.com/ShareX/status/1730456717182259618) | Gap | Particle backgrounds and edge overlap |
+| [Post 48](https://x.com/ShareX/status/1711255752470405319) | Ran | Pin adjustment via `pin set` on a hidden fixture |
+| [Post 49](https://x.com/ShareX/status/1703405451755348381) | Windows | Desktop Duplication with NVIDIA encoding |
+| [Post 50](https://x.com/ShareX/status/1703405447821009408) | Windows | GPU path specific to Windows |
+| [Post 51](https://x.com/ShareX/status/1566471627000479745) | Gap | Move a paused selection |
+| [Post 52](https://x.com/ShareX/status/1566154367887183873) | Pending | Pause in a live recording |
+| [Post 53](https://x.com/ShareX/status/1558720652768694273) | Pending | Appearance switching |
+| [Post 54](https://x.com/ShareX/status/1553798642523316224) | Pending | Change shortcuts from the primary window |
+| [Post 55](https://x.com/ShareX/status/1552138814973480962) | Pending | Launch pin from every listed surface |
+| [Post 56](https://x.com/ShareX/status/1550406179003813894) | Ran | Pin via `pin open --hidden` |
+| [Post 57](https://x.com/ShareX/status/1428506941777715201) | Ran | Basic glow via `effects sheet`. Gradient controls differ. |
+| [Post 58](https://x.com/ShareX/status/1404424993660936193) | Pending | Quick combine from a multi-selection |
+| [Post 59](https://x.com/ShareX/status/1300199776126996481) | Note | Community gallery |
+| [Post 60](https://x.com/ShareX/status/1295347012775358465) | Access | Verify paste into another application |
+| [Post 61](https://x.com/ShareX/status/1289192041398726659) | Gap | Portable effect packages |
+| [Post 62](https://x.com/ShareX/status/1288114777181437956) | Gap | Gradient preset editor |
+| [Post 63](https://x.com/ShareX/status/1285734759251968001) | Ran | Draw text via `effects apply` |
+| [Post 64](https://x.com/ShareX/status/1239899819910541313) | Ran | Repair via `overlay tool erase`. Use opaque redaction for secrets. |
+| [Post 65](https://x.com/ShareX/status/1207023568854360066) | Gap | Scatter images chosen from a directory |
 
 ## Additional choices from release notes
 

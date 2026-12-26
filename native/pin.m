@@ -11,6 +11,12 @@ extern CGImageRef SHCreateMotionImage(CIImage *source);
 @property(strong) NSImage *picture;
 @property CGFloat zoom;
 @property CGFloat opacity;
+@property BOOL collapsed;
+@property BOOL smooth;
+@property BOOL centered;
+@property NSInteger collapsedSize;
+@property NSInteger zoomStep;
+@property NSInteger opacityStep;
 @end
 
 @implementation ShatterPin
@@ -29,12 +35,14 @@ void SHDrawPin(NSImage *image, NSRect bounds) {
 }
 
 @interface ShatterPinView : NSView
+@property CGFloat wheel;
 @end
 
 @implementation ShatterPinView
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)drawRect:(NSRect)rect {
   ShatterPin *pin = (ShatterPin *)self.window;
+  NSGraphicsContext.currentContext.imageInterpolation = pin.smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
   SHDrawPin(pin.picture,self.bounds);
 }
 - (void)settle {
@@ -49,18 +57,34 @@ void SHDrawPin(NSImage *image, NSRect bounds) {
 - (void)mouseDown:(NSEvent *)event {
   ShatterPin *pin = (ShatterPin *)self.window;
   if (event.clickCount == 2) {
-    ShatterEmit(@"pin.input", @{@"id": pin.identifierKey, @"action": @"close"});
+    if (event.modifierFlags & NSEventModifierFlagOption)
+      ShatterEmit(@"pin.input", @{@"id": pin.identifierKey, @"action": @"close", @"all":@YES});
+    else ShatterEmit(@"pin.input", @{@"id": pin.identifierKey, @"action": @"toggle"});
   } else {
     SHAnimate(self,SHRest,SHLift);
     [pin performWindowDragWithEvent:event];
     [self settle];
   }
 }
-- (void)scrollWheel:(NSEvent *)event {
-  if (!event.scrollingDeltaY) return;
+- (void)rightMouseUp:(NSEvent *)event {
   ShatterPin *pin = (ShatterPin *)self.window;
-  NSString *action = event.modifierFlags & NSEventModifierFlagOption ? @"opacity" : @"zoom";
-  ShatterEmit(@"pin.input", @{@"id": pin.identifierKey, @"action": action, @"delta": @(event.deltaY)});
+  ShatterEmit(@"pin.input", @{@"id":pin.identifierKey,@"action":@"close"});
+}
+- (void)otherMouseUp:(NSEvent *)event {
+  if (event.buttonNumber != 2) return;
+  ShatterPin *pin = (ShatterPin *)self.window;
+  ShatterEmit(@"pin.input", @{@"id":pin.identifierKey,@"action":@"reset"});
+}
+- (void)scrollWheel:(NSEvent *)event {
+  if (!event.scrollingDeltaY || event.momentumPhase != NSEventPhaseNone) return;
+  ShatterPin *pin = (ShatterPin *)self.window;
+  if (event.phase == NSEventPhaseBegan) _wheel = 0;
+  _wheel += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 18 : event.scrollingDeltaY;
+  NSInteger steps = trunc(_wheel);
+  if (!steps) return;
+  _wheel -= steps;
+  ShatterEmit(@"pin.input", @{@"id":pin.identifierKey,@"action":@"wheel",@"steps":@(MAX(-100,MIN(100,steps))),
+                              @"option":@((event.modifierFlags & NSEventModifierFlagOption) != 0)});
 }
 @end
 
@@ -90,10 +114,13 @@ static NSDictionary *PinState(ShatterPin *pin) {
            @"x": @(NSMinX(frame)), @"y": @(ScreenTop() - NSMaxY(frame)),
            @"w": @(NSWidth(frame)), @"h": @(NSHeight(frame)),
            @"zoom": @(pin.zoom), @"opacity": @(pin.opacity), @"click_through": @(pin.ignoresMouseEvents),
+           @"collapsed": @(pin.collapsed), @"collapsed_size": @(pin.collapsedSize), @"center": @(pin.centered),
+           @"smooth": @(pin.smooth), @"shadow": @(pin.hasShadow), @"zoom_step": @(pin.zoomStep), @"opacity_step": @(pin.opacityStep),
            @"hidden": pin.visible ? @NO : @YES, @"key": @(pin.keyWindow)};
 }
 
-static NSSize PinSize(NSImage *image, CGFloat zoom) {
+static NSSize PinSize(NSImage *image, CGFloat zoom, BOOL collapsed, NSInteger limit) {
+  if (collapsed) zoom = MIN(zoom,limit / MAX(image.size.width,image.size.height));
   return NSMakeSize(MAX(1, round(image.size.width * zoom)), MAX(1, round(image.size.height * zoom)));
 }
 
@@ -122,12 +149,19 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
   if (!image) return nil;
   CGFloat zoom = [input[@"zoom"] ?: before[@"zoom"] ?: @1 doubleValue];
   CGFloat opacity = [input[@"opacity"] ?: before[@"opacity"] ?: @1 doubleValue];
-  NSSize size = PinSize(image, zoom);
+  BOOL collapsed = [input[@"collapsed"] ?: before[@"collapsed"] boolValue];
+  BOOL centered = [input[@"center"] ?: before[@"center"] ?: @YES boolValue];
+  NSInteger limit = [input[@"collapsed_size"] ?: before[@"collapsed_size"] ?: @96 integerValue];
+  NSSize size = PinSize(image, zoom, collapsed, limit);
   if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
     return ShatterFail(error, @"refused", @"Choose a lower zoom for this picture.");
   }
   CGFloat x = [input[@"x"] ?: before[@"x"] ?: @64 doubleValue];
   CGFloat y = [input[@"y"] ?: before[@"y"] ?: @64 doubleValue];
+  if (pin && centered) {
+    if (!input[@"x"]) x += ([before[@"w"] doubleValue]-size.width)/2;
+    if (!input[@"y"]) y += ([before[@"h"] doubleValue]-size.height)/2;
+  }
   NSRect frame = NSMakeRect(x, ScreenTop() - y - size.height, size.width, size.height);
   BOOL hidden = [input[@"hidden"] ?: before[@"hidden"] boolValue];
   BOOL through = [input[@"click_through"] ?: before[@"click_through"] boolValue];
@@ -140,7 +174,6 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
     pin.hidesOnDeactivate = NO;
     pin.opaque = NO;
     pin.backgroundColor = NSColor.clearColor;
-    pin.hasShadow = YES;
     pin.level = NSStatusWindowLevel + 1;
     pin.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
     ShatterPinView *picture = [[ShatterPinView alloc] initWithFrame:pin.contentView.bounds];
@@ -156,6 +189,13 @@ static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, ShatterError er
     pin.modified = modified;
     pin.sourcePath = [source hasPrefix:@"/"] ? source : input[@"path"];
   }
+  pin.hasShadow = [input[@"shadow"] ?: before[@"shadow"] ?: @YES boolValue];
+  pin.smooth = [input[@"smooth"] ?: before[@"smooth"] ?: @YES boolValue];
+  pin.centered = centered;
+  pin.collapsed = collapsed;
+  pin.collapsedSize = limit;
+  pin.zoomStep = [input[@"zoom_step"] ?: before[@"zoom_step"] ?: @8 integerValue];
+  pin.opacityStep = [input[@"opacity_step"] ?: before[@"opacity_step"] ?: @4 integerValue];
   pin.zoom = zoom;
   pin.opacity = opacity;
   pin.contentView.alphaValue = opacity;
@@ -181,7 +221,10 @@ static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
   if (!image) return nil;
   CGFloat zoom = pin ? pin.zoom : [input[@"zoom"] ?: @1 doubleValue];
   CGFloat opacity = pin ? pin.opacity : [input[@"opacity"] ?: @1 doubleValue];
-  NSSize size = PinSize(image, zoom);
+  BOOL collapsed = pin ? pin.collapsed : [input[@"collapsed"] boolValue];
+  BOOL smooth = pin ? pin.smooth : [input[@"smooth"] ?: @YES boolValue];
+  NSInteger limit = pin ? pin.collapsedSize : [input[@"collapsed_size"] ?: @96 integerValue];
+  NSSize size = PinSize(image, zoom, collapsed, limit);
   if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
     return ShatterFail(error, @"refused", @"Choose a lower zoom for this picture.");
   }
@@ -194,6 +237,7 @@ static NSDictionary *PinShot(NSDictionary *input, ShatterError error) {
   [NSGraphicsContext saveGraphicsState];
   @try {
     NSGraphicsContext.currentContext = context;
+    context.imageInterpolation = smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
     [image drawInRect:NSMakeRect(0, 0, size.width, size.height) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:opacity];
   } @finally {
     [NSGraphicsContext restoreGraphicsState];
@@ -235,10 +279,16 @@ void ShatterOpenPin(void) {
   });
   ShatterRegisterMain(@"pin.close", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     ShatterPin *pin = pins[input[@"id"] ?: @""];
-    if (!pin || [input[@"dry"] boolValue]) return @{@"changed": @NO};
-    [pins removeObjectForKey:pin.identifierKey];
-    SHDismiss(pin);
-    ShatterEmit(@"pin.closed", @{@"id": pin.identifierKey});
-    return @{@"changed": @YES, @"id": pin.identifierKey};
+    BOOL all = [input[@"all"] boolValue];
+    if ((!all || input[@"id"]) && !pin) return @{@"changed":@NO};
+    NSArray *targets = all ? pins.allValues : @[pin];
+    if ([input[@"dry"] boolValue]) return @{@"changed":@NO,@"dry":@YES,@"count":@(targets.count)};
+    for (ShatterPin *target in targets) {
+      [pins removeObjectForKey:target.identifierKey];
+      SHDismiss(target);
+      ShatterEmit(@"pin.closed", @{@"id":target.identifierKey});
+    }
+    if (all) return @{@"changed":targets.count ? @YES : @NO,@"count":@(targets.count)};
+    return @{@"changed":@YES,@"id":pin.identifierKey};
   });
 }

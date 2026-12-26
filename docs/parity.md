@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 503 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
-| Pending | 110 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 283 | A useful behavior or option is missing or incomplete. |
+| Ran | 515 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Pending | 106 | A command or a related interaction needs a check, often on the signed installed app. |
+| Gap | 275 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -562,23 +562,23 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Close | Ran | `pin open FILE --hidden --click-through --zoom 1 --opacity 0.8`, `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden`, `pin close ID`. |
 | Picture a pin without showing it | Ran | `pin shot --file FILE --out pin.png`. |
 | On-screen dragging | Pending | Live interaction was excluded. See `describe pin` for state commands. |
-| Double-click collapse | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Double-click collapse | Ran | `pin collapse ID` and `pin expand ID` switched between 120 × 80 and 660 × 440. No physical double-click. |
 | Hover controls | Pending | Live interaction was excluded. See `describe pin` for state commands. |
-| Mouse wheel zoom | Pending | Live interaction was excluded. See `describe pin` for state commands. |
-| Reset | Pending | Live interaction was excluded. See `describe pin` for state commands. |
+| Mouse wheel zoom | Ran | `pin wheel ID 1` raised zoom from 0.50 to 0.55. No hardware input. |
+| Reset | Ran | `pin reset ID` returned zoom and opacity to 1 on a hidden pin. |
 | Copy | Pending | Live interaction was excluded. See `describe pin` for state commands. |
-| Zoom step | Gap | No matching user preference in the schema. |
-| Opacity step | Gap | No matching user preference in the schema. |
-| Smoothing choice | Gap | No matching user preference in the schema. |
+| Zoom step | Ran | `pin open FILE --hidden --zoom-step 10` and `pin wheel ID 1` raised the width by ten percent. |
+| Opacity step | Ran | `pin open FILE --hidden --opacity-step 5` and `pin wheel ID -2 --option` faded to 90 percent. |
+| Smoothing choice | Ran | `pin open FILE --hidden --no-smooth`, then `pin shot ID --out FILE` drew the thumbnail. `pin set ID --smooth` restored filtering. |
 | Default anchor | Gap | No matching user preference in the schema. |
 | Edge inset | Gap | No matching user preference in the schema. |
-| Preserve center switch | Gap | No matching user preference in the schema. |
-| Shadow switch | Gap | No matching user preference in the schema. |
+| Preserve center switch | Ran | `pin wheel ID 1` preserved the center at 400,350. `pin set ID --no-center --zoom 0.5` kept the upper left. |
+| Shadow switch | Ran | `pin open FILE --hidden --no-shadow` then `pin set ID --shadow` changed the panel property. No live picture. |
 | Border width | Gap | No matching user preference in the schema. |
 | Border color | Gap | No matching user preference in the schema. |
 | Background color | Gap | No matching user preference in the schema. |
-| Minimized dimensions | Gap | No matching user preference in the schema. |
-| Close-all shortcut | Gap | No matching user preference in the schema. |
+| Minimized dimensions | Ran | `pin open FILE --hidden --collapsed-size 120` and `pin collapse ID` fit a 120 × 80 thumbnail. |
+| Close-all shortcut | Ran | `pin close --all --dry-run` counted two hidden pins. `pin close --all` closed them. The Option-double-click gesture was not exercised. |
 
 ## Movies and animation
 
@@ -956,9 +956,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pin wheel or plus and minus | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
 | Pin Ctrl-wheel fade | Ran | `pin set ID --x 20 --y 10 --zoom 0.8 --opacity 0.75 --hidden` changed hidden pin state. The Mac fade modifier is Option. |
 | Pin Escape or secondary click | Ran | `pin close ID` closed a hidden pin. No physical click. |
-| Pin middle-button reset | Pending | Reset and copy shortcuts need verification. |
+| Pin middle-button reset | Ran | `pin reset ID` restored 100 percent. Hardware input was excluded. |
 | Pin Ctrl+C | Pending | Reset and copy shortcuts need verification. |
-| Pin double-click collapse | Gap | The documented Mac double click closes the pin. |
+| Pin double-click collapse | Ran | `pin collapse ID` and `pin expand ID` exercised the two thumbnail states without physical input. |
 | R tool, rect | Ran | `edit ID apply examples/marks.json` rendered `m8`. See [mark controls](edit.md). |
 | E tool, ellipse | Ran | `edit ID apply examples/marks.json` rendered `m9`. See [mark controls](edit.md). |
 | F tool, pen | Ran | `edit ID apply examples/marks.json` rendered `m7`. See [mark controls](edit.md). |

@@ -9,22 +9,69 @@ priv fn pin_options(request: str) -> str {
         if key == "opacity" && (value < 0.05 || value > 1.0) { return shatter.refuse("usage", "Choose opacity from 0.05 to 1.") }
         if value < -100000.0 || value > 100000.0 { return shatter.refuse("usage", "Choose a position within 100000 points.") }
     }
-    for key in ["click_through", "hidden"] {
+    for key in ["zoom_step", "opacity_step", "collapsed_size"] {
+        let field = shatter.field(request, key)
+        if field.is_null() { continue }
+        let n = field.as_u64() ?? 0
+        if key == "collapsed_size" {
+            if n < 24 || n > 512 { return shatter.refuse("usage", "Choose a thumbnail size from 24 to 512 points.") }
+        } else if n < 1 || n > 100 { return shatter.refuse("usage", "Choose a wheel step from 1 to 100 percent.") }
+    }
+    for key in ["click_through", "hidden", "shadow", "smooth", "center", "collapsed", "option", "all"] {
         let field = shatter.field(request, key)
         if !field.is_null() && field.as_bool().is_none() { return shatter.refuse("usage", "Give true or false for $key.") }
     }
     ""
 }
 
+priv fn pin_adjust(request: str, id: str) -> str needs { World } {
+    let action = shatter.text(request, "action")
+    let list = shatter.native.call("pin.list", "{}")
+    if !shatter.text(list, "error").is_empty() { return list }
+    let items = std.json.decode<Vec<std.json.Value>>(shatter.field(list, "pins").encode()) ?? []
+    for item in items {
+        let state = std.json.encode(item)
+        if shatter.text(state, "id") != id { continue }
+        let args = request.clone()
+        match action {
+            "collapse" | "expand" | "toggle" => {
+                let small = action == "collapse" || action == "toggle" && !shatter.flag(state, "collapsed")
+                args = shatter.put(args, "collapsed", "$small")
+            }
+            "reset" => {
+                args = shatter.put(args, "collapsed", "false")
+                args = shatter.put(args, "zoom", "1")
+                args = shatter.put(args, "opacity", "1")
+            }
+            "wheel" => {
+                let steps = shatter.field(request, "steps").as_i64() ?? 0
+                if steps < -100 || steps > 100 || steps == 0 { return shatter.refuse("usage", "Give 1 to 100 wheel steps, positive or negative.") }
+                let fade = shatter.flag(request, "option")
+                let key = if fade { "opacity" } else { "zoom" }
+                let current = shatter.field(state, key).as_f64() ?? 1.0
+                let step = shatter.field(state, "${key}_step").as_f64() ?? 0.0
+                let value = if fade { std.num.clamp(current + steps.to_f64() * step / 100.0, 0.05, 1.0) }
+                    else { std.num.clamp(current * std.f64.pow(1.0 + step / 100.0, steps.to_f64()), 0.05, 16.0) }
+                if !fade { args = shatter.put(args, "collapsed", "false") }
+                args = shatter.put(args, key, std.json.encode(value))
+            }
+            _ => return shatter.refuse("usage", "Choose collapse, expand, reset or wheel."),
+        }
+        return shatter.native.call("pin.set", args)
+    }
+    shatter.refuse("not-found", "Use an open ID from pin list.")
+}
+
 pub fn pin(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
     let id = shatter.text(request, "id")
     if op == "pin.list" { return shatter.native.call(op, "{}") }
-    if op == "pin.set" || op == "pin.close" {
+    if op == "pin.set" || op == "pin.close" && !shatter.flag(request, "all") {
         if id.is_empty() { return shatter.refuse("usage", "Give the pin ID from pin list.") }
     }
     let problem = pin_options(request)
     if !problem.is_empty() { return problem }
+    if op == "pin.set" && !shatter.text(request, "action").is_empty() { return pin_adjust(request, id) }
     if op == "pin.shot" {
         let output = png_destination(shatter.text(request, "out"))
         if !output.is_empty() { return output }
@@ -46,35 +93,20 @@ pub fn pin(request: str) -> str needs { World } {
             if !shatter.capture_id(source) { break }
             let output = shatter.field(request, "out").encode()
             let zoom = (item.get("zoom") ?? .Null).encode()
+            let smooth = (item.get("smooth") ?? .Null).encode()
+            let collapsed = (item.get("collapsed") ?? .Null).encode()
+            let size = (item.get("collapsed_size") ?? .Null).encode()
             let opacity = (item.get("opacity") ?? .Null).encode()
             let dry = shatter.flag(request, "dry")
             let file = picture_request("{\"id\":${shatter.quote(source)},\"dry\":$dry}")
             if !shatter.text(file, "error").is_empty() { return file }
-            return shatter.native.call(op, "{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,\"zoom\":$zoom,\"opacity\":$opacity,\"dry\":$dry}")
+            return shatter.native.call(op, "{\"path\":${shatter.field(file, "path").encode()},\"out\":$output,\"zoom\":$zoom,\"opacity\":$opacity,\"smooth\":$smooth,\"collapsed\":$collapsed,\"collapsed_size\":$size,\"dry\":$dry}")
         }
     }
     shatter.native.call(op, request)
 }
 
 pub fn pin_input(event: str) needs { World } {
-    let id = shatter.text(event, "id")
-    let key = shatter.text(event, "action")
-    if key == "close" {
-        let _ = pin(shatter.put(event, "ask", "\"pin.close\""))
-        return
-    }
-    if key != "opacity" && key != "zoom" { return }
-    let list = shatter.native.call("pin.list", "{}")
-    let items = std.json.decode<Vec<std.json.Value>>(std.json.encode(shatter.field(list, "pins"))) ?? []
-    for item in items {
-        let state = std.json.encode(item)
-        if shatter.text(state, "id") != id { continue }
-        let current = shatter.field(state, key).as_f64() ?? 1.0
-        let delta = shatter.field(event, "delta").as_f64() ?? 0.0
-        let value = if key == "opacity" { std.num.clamp(current + delta * 0.04, 0.05, 1.0) }
-            else { std.num.clamp(current * (1.0 + delta * 0.08), 0.05, 16.0) }
-        let args = "{\"ask\":\"pin.set\",\"id\":${shatter.quote(id)}}"
-        let _ = pin(shatter.put(args, key, std.json.encode(value)))
-        return
-    }
+    let op = if shatter.text(event, "action") == "close" { "pin.close" } else { "pin.set" }
+    let _ = pin(shatter.put_text(event, "ask", op))
 }

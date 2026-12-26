@@ -17,9 +17,11 @@ pub fn ask(request: str) -> str needs { World } {
         if name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
             let ready = lifecycle("up", false)
             if !shatter.flag(ready, "running") { return ready }
+            if name == "capture" { return shatter.engine.published_still(staged_ask(request, patience)) }
             return staged_ask(request, patience)
         }
     }
+    if name == "capture" { return shatter.engine.published_still(reply) }
     reply
 }
 

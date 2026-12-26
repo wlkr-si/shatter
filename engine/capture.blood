@@ -9,6 +9,9 @@ pub fn picture(request: str) -> str needs { World } {
     if op == "clipboard.write" && shatter.field(request, "text").is_str() && !shatter.text(request, "path").is_empty() {
         return shatter.refuse("usage", "Copy either text or a picture.")
     }
+    if shatter.guarded_path(out) || shatter.guarded_path(shatter.text(request, "path")) {
+        return shatter.refuse("refused", "Send protected file paths through the Shatter command.")
+    }
     let writes = op == "image.convert" || op == "image.thumb" || (op == "clipboard.read" && !out.is_empty())
     if writes && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
     if op.starts_with("image.") || (op == "clipboard.write" && !shatter.field(request, "text").is_str()) {
@@ -147,6 +150,16 @@ priv fn record_saved(id: str, out: str) needs { World } fails { std.sys.IoError 
     std.sys.Fs.write_atomic(path, shatter.put(meta, "saved", shatter.quote(out)))?
 }
 
+pub fn published_still(reply: str) -> str needs { World } {
+    let out = shatter.text(reply, "out")
+    let id = shatter.text(reply, "id")
+    if out.is_empty() || !shatter.capture_id(id) || !shatter.text(reply, "error").is_empty() { return reply.clone() }
+    try { record_saved(id, out)? } catch {
+        std.sys.IoError { kind, .. } => return shatter.put(file_error(kind), "id", shatter.quote(id))
+    }
+    shatter.put(reply, "saved", shatter.quote(out))
+}
+
 priv fn finish_still(record: str, request: str) -> str needs { World } fails { std.sys.IoError } {
     let id = shatter.text(record, "id")
     let original = shatter.quote(shatter.text(record, "original"))
@@ -159,8 +172,12 @@ priv fn finish_still(record: str, request: str) -> str needs { World } fails { s
         if out.is_empty() { out = capture_destination(id)? }
         let export = shatter.native.call("image.convert", "{\"path\":$original,\"out\":${shatter.quote(out)},\"exclusive\":true}")
         if !shatter.text(export, "error").is_empty() { return export }
-        record_saved(id, out)?
-        result = shatter.put(result, "saved", shatter.quote(out))
+        if out.starts_with("${home()}/run/outbox/transfer-") {
+            result = shatter.put(result, "out", shatter.quote(out))
+        } else {
+            record_saved(id, out)?
+            result = shatter.put(result, "saved", shatter.quote(out))
+        }
     }
     if copy {
         let board = shatter.quote(shatter.text(request, "pasteboard"))
@@ -179,6 +196,9 @@ pub fn capture_still(request: str) -> str needs { World } {
     if !shatter.text(input, "error").is_empty() { return input }
     let from = shatter.text(input, "from")
     let out = shatter.text(input, "out")
+    if shatter.guarded_path(from) || shatter.guarded_path(out) {
+        return shatter.refuse("refused", "Send protected file paths through the Shatter command.")
+    }
     if !out.is_empty() && (std.sys.Fs.exists(out) ?? false) { return shatter.refuse("conflict", "Choose a new output path.") }
     if !from.is_empty() && !(std.sys.Fs.exists(from) ?? false) { return shatter.refuse("not-found", "The picture was not found.") }
     if shatter.flag(input, "dry") { return shatter.put(input, "changed", "false") }
@@ -236,6 +256,7 @@ priv fn same_picture(path: str, last: str) -> bool needs { std.sys.Fs } fails { 
 @derive(std.Json)
 priv struct Timed {
     session: str = ""
+    asset: u64 = 0
     state: str = "idle"
     every: f64 = 0.0
     limit: u64 = 0
@@ -274,23 +295,42 @@ priv fn alarm(t: Timed, input: str, seconds: f64) needs { World } {
     let _ = shatter.native.call("screen.timer", "{\"session\":${shatter.quote(t.session)},\"seconds\":${std.json.encode(seconds)},\"input\":$input}")
 }
 
+priv fn series_file(asset: u64) -> str needs { std.sys.Env } { "${home()}/run/inbox/transfer-timed-$asset" }
+
+priv fn release_series(asset: u64) needs { std.sys.Env, std.sys.Fs } {
+    if asset != 0 { std.sys.Fs.remove(series_file(asset)) ?? () }
+}
+
 priv fn timed_change(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let stop = shatter.text(request, "ask") == "capture.stop"
+    let from = shatter.text(request, "from")
+    let asset: u64 = if !stop && from.starts_with("${home()}/run/inbox/transfer-") { std.sys.Clock.now() } else { 0 }
+    let plan = request.clone()
+    if asset != 0 {
+        let _ = std.sys.Fs.copy_file_with(from, series_file(asset), std.sys.CopyOptions { overwrite: .FailIfExists })?
+        plan = shatter.put(plan, "from", shatter.quote(series_file(asset)))
+    }
+    errdefer release_series(asset)
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let t = timed_state()
     let dry = shatter.flag(request, "dry")
-    if shatter.text(request, "ask") == "capture.stop" {
+    if stop {
         if dry || !timed_active(t) || t.state == "stopping" { return shatter.put(timed_view(t), "changed", "false") }
         t.state = if t.state == "capturing" { "stopping" } else { "stopped" }
         std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
+        if t.state == "stopped" { release_series(t.asset) }
     } else {
-        if timed_active(t) { return shatter.refuse("busy", "A timed capture is active. Check capture status or use capture stop.") }
+        if timed_active(t) {
+            release_series(asset)
+            return shatter.refuse("busy", "A timed capture is active. Check capture status or use capture stop.")
+        }
         t = Timed {
-            session: "${std.sys.Process.pid()}-${std.sys.Clock.now()}", state: "waiting",
+            asset, session: "${std.sys.Process.pid()}-${std.sys.Clock.now()}", state: "waiting",
             every: shatter.field(request, "every").as_f64() ?? 0.0, limit: shatter.field(request, "limit").as_u64() ?? 0,
         }
         std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
-        alarm(t, request, shatter.field(request, "delay").as_f64() ?? 0.0)
+        alarm(t, plan, shatter.field(request, "delay").as_f64() ?? 0.0)
     }
     shatter.put(timed_view(t), "changed", "true")
 }
@@ -335,7 +375,7 @@ priv fn timed_step(event: str) needs { World } fails { std.sys.IoError } {
     std.sys.Fs.write_atomic(timed_path(), std.json.encode(t))?
     if t.state == "waiting" {
         alarm(t, input, std.num.max(0.0, t.every - start.elapsed_ns().to_f64() / 1000000000.0))
-    }
+    } else { release_series(t.asset) }
 }
 
 pub fn timed_tick(event: str) needs { World } {

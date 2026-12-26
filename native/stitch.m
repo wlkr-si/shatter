@@ -1,8 +1,6 @@
-#import "support.h"
+#import "image.h"
 #import <Accelerate/Accelerate.h>
 #import <ApplicationServices/ApplicationServices.h>
-#import <ImageIO/ImageIO.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 enum { Columns = 64, Gutter = 40 };
 
@@ -271,17 +269,10 @@ static NSDictionary *Join(NSDictionary *input, NSError **error) {
   }
   CGImageRef image = CGBitmapContextCreateImage(canvas);
   CGContextRelease(canvas);
-  NSMutableData *data = [NSMutableData data];
-  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
-  if (dest && image) CGImageDestinationAddImage(dest, image, NULL);
-  BOOL ok = dest && image && CGImageDestinationFinalize(dest);
-  if (dest) CFRelease(dest);
+  NSData *data = ShatterEncodeImage(image, UTTypePNG, nil);
   CGImageRelease(image);
-  if (!ok) return ShatterFail(error, @"failed", @"Could not encode the joined picture.");
-  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
-    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
-    return nil;
-  }
+  if (!data) return ShatterFail(error, @"failed", @"Could not encode the joined picture.");
+  if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
   return @{@"w": @(width), @"h": @(total), @"changed": @YES};
 }
 

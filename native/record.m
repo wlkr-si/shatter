@@ -1,8 +1,7 @@
-#import "support.h"
+#import "image.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreText/CoreText.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <errno.h>
 
 static NSError *ScreenPermission(void) {
@@ -205,15 +204,11 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
     CGContextRelease(ctx);
   }
   if (!picture) return ShatterFail(error, @"failed", @"Could not make the picture.");
-  NSMutableData *png = [NSMutableData data];
-  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
-  CGImageDestinationAddImage(dest, picture, NULL);
-  BOOL ok = CGImageDestinationFinalize(dest);
-  CFRelease(dest);
+  NSData *png = ShatterEncodeImage(picture, UTTypePNG, nil);
   w = (int)CGImageGetWidth(picture);
   h = (int)CGImageGetHeight(picture);
   CGImageRelease(picture);
-  if (!ok || ![png writeToURL:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
+  if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
   return @{@"path":out.path, @"w":@(w), @"h":@(h), @"frames":@(count), @"changed":@YES};
 }
 
@@ -353,15 +348,9 @@ static NSDictionary *Sample(NSDictionary *input, NSError **error) {
 }
 
 static BOOL AppendDelta(NSMutableData *gif, CGImageRef image, int x, int y, int delay, NSUInteger *delayAt) {
-  NSMutableData *frame = [NSMutableData data];
-  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)frame,
-      (__bridge CFStringRef)UTTypeGIF.identifier, 1, NULL);
-  if (!dest) return NO;
-  CGImageDestinationAddImage(dest, image, NULL);
-  BOOL ok = CGImageDestinationFinalize(dest);
-  CFRelease(dest);
+  NSData *frame = ShatterEncodeImage(image, UTTypeGIF, nil);
   const uint8_t *data = frame.bytes;
-  if (!ok || frame.length < 24 || data[frame.length - 1] != 0x3b) return NO;
+  if (frame.length < 24 || data[frame.length - 1] != 0x3b) return NO;
   size_t pos = 13, palette = 13;
   uint8_t bits = data[10] & 7, transparent = 0, index = 0;
   if (data[10] & 128) pos += 6 << bits;

@@ -1,8 +1,5 @@
-#import "bridge.h"
-#import <CoreImage/CoreImage.h>
+#import "image.h"
 #import <CoreText/CoreText.h>
-#import <ImageIO/ImageIO.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #define N(Key, Low, High, Default) @Key: @ {@"kind":@"number", @"min":@Low, @"max":@High, @"default":@Default}
 #define I(Key, Low, High, Default) @Key: @ {@"kind":@"integer", @"min":@Low, @"max":@High, @"default":@Default}
@@ -135,22 +132,12 @@ static CIImage *Alpha(CIImage *image, NSNumber *opacity) {
 
 static CIImage *Read(NSString *path, NSError **error) {
   if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
-    *error = ShatterRefusal(@"usage", @"Give an absolute picture path.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Give an absolute picture path.");
   }
-  NSURL *url = [NSURL fileURLWithPath:path];
-  if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
-    *error = ShatterRefusal(@"not-found", @"The picture was not found.");
-    return nil;
-  }
-  CIImage *image = [CIImage imageWithContentsOfURL:url options:@{kCIImageApplyOrientationProperty:@YES}];
-  if (!image) {
-    *error = ShatterRefusal(@"failed", @"Could not read the picture.");
-    return nil;
-  }
+  CIImage *image = ShatterReadImage(path, @"failed", @"Could not read the picture.", error);
+  if (!image) return nil;
   if (!Fits(image.extent)) {
-    *error = ShatterRefusal(@"refused", @"Choose a picture of at most 64 megapixels and 32768 pixels on either side.");
-    return nil;
+    return ShatterFail(error, @"refused", @"Choose a picture of at most 64 megapixels and 32768 pixels on either side.");
   }
   return Origin(image);
 }
@@ -305,8 +292,7 @@ static CIImage *Geometry(CIImage *image, NSString *kind, NSDictionary *s, NSErro
     if (!height) height = h - y;
     CGRect crop = CGRectMake(x, h - y - height, width, height);
     if (width <= 0 || height <= 0 || !CGRectContainsRect(bounds, crop)) {
-      *error = ShatterRefusal(@"usage", @"Keep the effect crop inside the current picture.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Keep the effect crop inside the current picture.");
     }
     return Origin([image imageByCroppingToRect:crop]);
   }
@@ -342,8 +328,7 @@ static CIImage *Geometry(CIImage *image, NSString *kind, NSDictionary *s, NSErro
   } else if ([kind isEqual:@"skew"]) {
     transform = CGAffineTransformMake(1, -[s[@"y"] doubleValue], -[s[@"x"] doubleValue], 1, 0, 0);
     if (fabs(transform.a * transform.d - transform.b * transform.c) < 1e-9) {
-      *error = ShatterRefusal(@"usage", @"Choose skew factors that do not collapse the picture.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Choose skew factors that do not collapse the picture.");
     }
   }
   return Origin([image imageByApplyingTransform:transform]);
@@ -513,21 +498,14 @@ static NSDictionary *Settings(NSDictionary *effect, NSDictionary *spec) {
 
 static CIImage *Pipeline(CIImage *image, NSArray *effects, NSError **error) {
   if (![effects isKindOfClass:NSArray.class] || effects.count > 32) {
-    *error = ShatterRefusal(@"usage", @"Give an ordered list of up to 32 effects.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Give an ordered list of up to 32 effects.");
   }
   for (id effect in effects) {
     NSString *kind = [effect isKindOfClass:NSDictionary.class] ? effect[@"kind"] : nil;
     NSDictionary *spec = [kind isKindOfClass:NSString.class] ? Specs()[kind] : nil;
-    if (!spec) {
-      *error = ShatterRefusal(@"usage", @"Choose a kind from effects list.");
-      return nil;
-    }
+    if (!spec) return ShatterFail(error, @"usage", @"Choose a kind from effects list.");
     NSDictionary *settings = Settings(effect, spec[@"settings"]);
-    if (!settings) {
-      *error = ShatterRefusal(@"usage", [NSString stringWithFormat:@"Check the settings for %@ in effects list.", kind]);
-      return nil;
-    }
+    if (!settings) return ShatterFail(error, @"usage", [NSString stringWithFormat:@"Check the settings for %@ in effects list.", kind]);
     if (![settings[@"enabled"] boolValue]) continue;
     NSString *group = spec[@"group"];
     if ([group isEqual:@"draw"]) image = DrawEffect(image, kind, settings, error);
@@ -579,21 +557,10 @@ CGContextRef ShatterApplyEffects(CGImageRef image, NSArray *effects, NSError **e
 
 static NSDictionary *Write(CGImageRef image, NSString *out, NSError **error) {
   if (![out isKindOfClass:NSString.class] || !out.isAbsolutePath || ![out.pathExtension.lowercaseString isEqual:@"png"]) {
-    *error = ShatterRefusal(@"usage", @"Give an absolute output path ending in .png.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Give an absolute output path ending in .png.");
   }
-  NSMutableData *data = [NSMutableData data];
-  CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
-  BOOL encoded = NO;
-  if (dest) {
-    CGImageDestinationAddImage(dest, image, NULL);
-    encoded = CGImageDestinationFinalize(dest);
-    CFRelease(dest);
-  }
-  if (!encoded) {
-    *error = ShatterRefusal(@"failed", @"Could not encode the effects picture.");
-    return nil;
-  }
+  NSData *data = ShatterEncodeImage(image, UTTypePNG, nil);
+  if (!data) return ShatterFail(error, @"failed", @"Could not encode the effects picture.");
   NSError *writeError = nil;
   if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:&writeError]) {
     *error = writeError.code == NSFileWriteFileExistsError ? ShatterRefusal(@"conflict", @"Choose a new output path.") :
@@ -610,10 +577,7 @@ static NSDictionary *Apply(NSDictionary *input, NSError **error) {
   CIImage *result = Pipeline(image, input[@"effects"], error);
   if (!result) return nil;
   CGImageRef pixels = [Renderer() createCGImage:result fromRect:result.extent];
-  if (!pixels) {
-    *error = ShatterRefusal(@"failed", @"Could not render the effects.");
-    return nil;
-  }
+  if (!pixels) return ShatterFail(error, @"failed", @"Could not render the effects.");
   NSDictionary *reply = Write(pixels, input[@"out"], error);
   CGImageRelease(pixels);
   return reply;

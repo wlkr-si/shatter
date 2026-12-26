@@ -1,6 +1,5 @@
-#import "support.h"
+#import "image.h"
 #import <Vision/Vision.h>
-#import <CoreImage/CoreImage.h>
 
 static NSMutableDictionary *Reading(NSString *text, CGRect rect, CGSize size, float confidence) {
   CGRect box = CGRectIntegral(VNImageRectForNormalizedRect(rect, size.width, size.height));
@@ -11,11 +10,9 @@ static NSMutableDictionary *Reading(NSString *text, CGRect rect, CGSize size, fl
 }
 
 static CIImage *TextPicture(NSDictionary *input, NSError **error) {
-  NSString *path = input[@"path"];
-  if (![path isKindOfClass:NSString.class] || !path.length) return ShatterFail(error, @"usage", @"Give a picture path.");
-  if (![NSFileManager.defaultManager fileExistsAtPath:path]) return ShatterFail(error, @"not-found", @"The picture was not found.");
-  CIImage *image = [CIImage imageWithContentsOfURL:[NSURL fileURLWithPath:path] options:@{kCIImageApplyOrientationProperty: @YES}];
-  if (!image || CGRectIsEmpty(image.extent)) return ShatterFail(error, @"failed", @"The picture could not be read.");
+  CIImage *image = ShatterReadImage(input[@"path"], @"failed", @"The picture could not be read.", error);
+  if (!image) return nil;
+  if (CGRectIsEmpty(image.extent)) return ShatterFail(error, @"failed", @"The picture could not be read.");
   if (image.extent.size.width * image.extent.size.height > 134217728) {
     return ShatterFail(error, @"refused", @"Choose a smaller picture.");
   }
@@ -181,10 +178,7 @@ static NSDictionary *MakeCode(NSDictionary *input, NSError **error) {
   CGContextDrawImage(ctx, CGRectInset(CGRectMake(0, 0, w, h), 4 * scale, 4 * scale), bars);
   CGImageRelease(bars);
   NSData *data = [png representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
-    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
-    return nil;
-  }
+  if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
   return info;
 }
 

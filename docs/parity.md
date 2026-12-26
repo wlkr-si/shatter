@@ -1,12 +1,12 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **1003 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **1012 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 468 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 478 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 356 | A useful behavior or option is missing or incomplete. |
+| Gap | 355 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -730,11 +730,20 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Green | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
 | Blue | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
 | Gradient | Ran | `monitor test bars --out bars.png` and repeat with grid, black, white, red, green, blue and gradient. All rendered to files. |
-| Arbitrary RGB and gray values | Gap | Fixed patterns only. |
-| Gradient endpoints and angle | Gap | Fixed patterns only. |
-| Line direction | Gap | Fixed patterns only. |
-| Adjustable checker size | Gap | Fixed patterns only. |
-| Motion speed | Gap | Fixed patterns only. |
+| Solid RGB | Ran | `monitor test solid --color '#087D3D' --out solid.png` gave 8, 125, 61. `monitor test gray --gray 173 --out gray.png` gave 173 in all channels. |
+| Solid gray | Ran | `monitor test solid --color '#087D3D' --out solid.png` gave 8, 125, 61. `monitor test gray --gray 173 --out gray.png` gave 173 in all channels. |
+| Gradient endpoints | Ran | `monitor test gradient --color '#103060' --other '#FAC080' --direction diagonal --out diag.png` matched both endpoints. The default ramp matched its old output. |
+| Horizontal gradient | Ran | `monitor test gradient --color '#103060' --other '#FAC080' --direction diagonal --out diag.png` matched both endpoints. The default ramp matched its old output. |
+| Vertical gradient | Ran | `monitor test gradient --color '#103060' --other '#FAC080' --direction diagonal --out diag.png` matched both endpoints. The default ramp matched its old output. |
+| Diagonal gradient | Ran | `monitor test gradient --color '#103060' --other '#FAC080' --direction diagonal --out diag.png` matched both endpoints. The default ramp matched its old output. |
+| Vertical lines | Ran | `monitor test lines --direction vertical --cell 3 --out vlines.png`, horizontal at 2 and `monitor test checker --cell 1 --out checker.png` changed color at the expected boundaries. |
+| Horizontal lines | Ran | `monitor test lines --direction vertical --cell 3 --out vlines.png`, horizontal at 2 and `monitor test checker --cell 1 --out checker.png` changed color at the expected boundaries. |
+| Adjustable cell size | Ran | `monitor test lines --direction vertical --cell 3 --out vlines.png`, horizontal at 2 and `monitor test checker --cell 1 --out checker.png` changed color at the expected boundaries. |
+| One-pixel checker | Ran | `monitor test lines --direction vertical --cell 3 --out vlines.png`, horizontal at 2 and `monitor test checker --cell 1 --out checker.png` changed color at the expected boundaries. |
+| Motion speed | Gap | Static file previews and a timed panel only. |
+| Wheel adjustment | Gap | Static file previews and a timed panel only. |
+| Hide controls | Gap | Static file previews and a timed panel only. |
+| Cycle patterns from keyboard | Gap | Static file previews and a timed panel only. |
 | Timed full-screen monitor test | Pending | `monitor test grid --display ID --seconds 10 --front`, `monitor status`, `monitor stop`. Excluded from proof. |
 | Automatic target | Gap | `network` supplies interface counters. These do not measure reachability. |
 | Per-target ping | Gap | `network` supplies interface counters. These do not measure reachability. |

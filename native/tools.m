@@ -461,6 +461,44 @@ static NSImage *HaloImage(BOOL pressed) {
   }];
 }
 
+static uint32_t PatternColor(NSString *hex, uint32_t fallback) {
+  unsigned int rgb = 0;
+  if (![hex isKindOfClass:NSString.class] || hex.length != 7 || ![[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb])
+    return fallback;
+  return (rgb << 8) | 255;
+}
+
+static void TestPattern(CGContextRef canvas, NSDictionary *input, size_t w, size_t h) {
+  NSString *pattern = input[@"pattern"];
+  BOOL gradient = [pattern isEqual:@"gradient"], lines = [pattern isEqual:@"lines"];
+  BOOL checker = [pattern isEqual:@"checker"];
+  BOOL vertical = [input[@"direction"] isEqual:@"vertical"], diagonal = [input[@"direction"] isEqual:@"diagonal"];
+  size_t cell = MAX(1, [input[@"cell"] unsignedIntegerValue]);
+  uint32_t a = PatternColor(input[@"color"], 0x000000ff);
+  uint32_t b = PatternColor(input[@"other"], 0xffffffff);
+  if ([pattern isEqual:@"gray"]) a = [(input[@"gray"] ?: @128) unsignedIntValue] * 0x01010100u | 255;
+  uint32_t *pixels = CGBitmapContextGetData(canvas);
+  size_t length = MAX(1, diagonal ? w+h-2 : vertical ? h-1 : w-1);
+  for (size_t y = 0; y < h; y++) {
+    for (size_t x = 0; x < w; x++) {
+      uint32_t value = a;
+      if (gradient) {
+        size_t at = diagonal ? x+y : vertical ? y : x;
+        value = 255;
+        for (int bit = 8; bit <= 24; bit += 8) {
+          size_t sum = ((a >> bit) & 255) * (length-at) + ((b >> bit) & 255) * at;
+          value |= (uint32_t)((sum + length/2) / length) << bit;
+        }
+      } else if (lines) {
+        value = ((vertical ? x : y) / cell) % 2 ? b : a;
+      } else if (checker) {
+        value = ((x / cell + y / cell) % 2) ? b : a;
+      }
+      pixels[y*w+x] = CFSwapInt32HostToBig(value);
+    }
+  }
+}
+
 static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
   BOOL halo = [input[@"ask"] isEqual:@"highlight"];
   NSPanel *current = halo ? haloPanel : patternPanel;
@@ -495,14 +533,11 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
     CGContextSetRGBFillColor(c, 0,0,0,1);
     CGContextFillRect(c, CGRectMake(0,0,w,h));
     CGContextSetRGBFillColor(c, 1,1,1,1);
-    for (size_t x = 0; x < w; x += 32) CGContextFillRect(c, CGRectMake(x,0,1,h));
-    for (size_t y = 0; y < h; y += 32) CGContextFillRect(c, CGRectMake(0,y,w,1));
-  } else if ([pattern isEqual:@"gradient"]) {
-    for (size_t x = 0; x < w; x++) {
-      double v = x / (double)(w-1);
-      CGContextSetRGBFillColor(c, v,v,v,1);
-      CGContextFillRect(c, CGRectMake(x,0,1,h));
-    }
+    size_t step = MAX(1, [(input[@"cell"] ?: @32) unsignedIntegerValue]);
+    for (size_t x = 0; x < w; x += step) CGContextFillRect(c, CGRectMake(x,0,1,h));
+    for (size_t y = 0; y < h; y += step) CGContextFillRect(c, CGRectMake(0,y,w,1));
+  } else if ([@[@"gradient", @"solid", @"gray", @"lines", @"checker"] containsObject:pattern]) {
+    TestPattern(c, input, w, h);
   } else {
     NSArray *bars = @[@"white",@"yellow",@"magenta",@"red",@"cyan",@"green",@"blue",@"black"];
     NSArray *colors = [pattern isEqual:@"bars"] ? bars : @[pattern];

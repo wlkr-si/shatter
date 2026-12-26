@@ -330,6 +330,36 @@ priv fn run_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoErr
     reply
 }
 
+priv fn monitor_issue(req: str) -> str {
+    let pattern = shatter.text(req, "pattern")
+    let patterns: Vec<str> = ["bars","grid","gradient","red","green","blue","white","black","magenta","cyan","yellow","solid","gray","lines","checker"]
+    if !patterns.contains(pattern) { return "Choose a pattern listed in describe monitor." }
+    let mix = pattern == "gradient" || pattern == "lines" || pattern == "checker"
+    for key in ["color", "other"] {
+        if shatter.field(req, key).is_null() { continue }
+        let color = shatter.text(req, key)
+        if !mix && !(pattern == "solid" && key == "color") { return "Use color for solid, gradient, lines or checker." }
+        if color.len() != 7 || !shatter.hex_color(color) { return "Choose a color in #RRGGBB." }
+    }
+    if pattern == "solid" && shatter.text(req, "color").is_empty() { return "Give a solid color in #RRGGBB." }
+    if pattern == "gray" {
+        if option_count(req, "gray", 128) > 255 { return "Choose a gray value from 0 to 255." }
+    } else if !shatter.field(req, "gray").is_null() { return "Use a gray value with the gray pattern." }
+    if !shatter.field(req, "cell").is_null() {
+        let cell = option_count(req, "cell", 0)
+        if cell == 0 || cell > 4096 || (pattern != "lines" && pattern != "checker" && pattern != "grid") {
+            return "Use cell sizes from 1 to 4096 pixels for lines, checker or grid."
+        }
+    }
+    if !shatter.field(req, "direction").is_null() {
+        let direction = shatter.text(req, "direction")
+        if (pattern != "lines" && pattern != "gradient") || (direction != "horizontal" && direction != "vertical" && !(pattern == "gradient" && direction == "diagonal")) {
+            return "Use horizontal or vertical for lines and gradients, or diagonal for gradients."
+        }
+    }
+    ""
+}
+
 priv fn display_tool(op: str, req: str) -> str needs { World } fails { std.sys.IoError } {
     let action = shatter.text(req, "action")
     let halo = op == "highlight"
@@ -339,9 +369,9 @@ priv fn display_tool(op: str, req: str) -> str needs { World } fails { std.sys.I
         if (halo && action != "start") || (!halo && action != "test") {
             return shatter.refuse("usage", "Use monitor test, highlight start, status or stop.")
         }
-        let patterns: Vec<str> = ["bars","grid","gradient","red","green","blue","white","black","magenta","cyan","yellow"]
-        if !halo && !patterns.contains(shatter.text(req, "pattern")) {
-            return shatter.refuse("usage", "Choose bars, grid, gradient or a solid test color.")
+        if !halo {
+            let issue = monitor_issue(req)
+            if !issue.is_empty() { return shatter.refuse("usage", issue) }
         }
         if seconds < 1 || seconds > 300 || option_count(req, "display", 0) > 4294967295 {
             return shatter.refuse("usage", "Choose 1 to 300 seconds and a display ID from displays.")

@@ -21,7 +21,7 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
         if key == "--out" || key == "--folder" || key == "--path" {
             request = shatter.put(request, field, shatter.quote(absolute(value)))
-        } else if key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
+        } else if key == "--color" || key == "--other" || key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
             request = shatter.put(request, field, shatter.quote(value))
         } else {
             let parsed: Option<u64> = try std.num.parse_u64(value)
@@ -71,7 +71,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 let named = args.len() > 2 && !args[2].starts_with("--")
                 let name = if named { args[2].clone() } else { "bars" }
                 input = shatter.put(input, "pattern", shatter.quote(name))
-                return tool_flags(args, if named { 3 } else { 2 }, input, ["--out","--front","--seconds","--display"])
+                return tool_flags(args, if named { 3 } else { 2 }, input, ["--out","--front","--seconds","--display","--color","--other","--direction","--cell","--gray"])
             }
             usage("Use monitor test, highlight start, status or stop.")
         }

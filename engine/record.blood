@@ -26,6 +26,7 @@ priv fn media_options(request: str, allowed: Vec<str>) -> str {
                 "at" | "from" | "to" => (value.as_f64() ?? -1.0) >= 0.0,
                 "plays" => (value.as_u64() ?? 65537) <= 65536,
                 "paths" => value is .List { .. },
+                "countdown" => (value.as_u64() ?? 31) <= 30,
                 "duration" | "still" => (value.as_f64() ?? 0.0) > 0.0,
                 _ => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 2147483647,
             }
@@ -172,7 +173,7 @@ pub fn video(request: str) -> str needs { World } {
 }
 
 priv fn begin_recording(request: str) -> str needs { World } {
-    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes"])
+    let issue = media_options(request, ["source", "display", "window", "x", "y", "w", "h", "countdown", "fps", "codec", "format", "duration", "system_audio", "microphone", "pointer", "clicks", "controls", "front", "width", "gif_fps", "max_bytes"])
     if !issue.is_empty() { return shatter.refuse("usage", issue) }
     let sample = shatter.text(request, "source") == "sample"
     let sound = shatter.flag(request, "system_audio") || shatter.flag(request, "microphone")
@@ -196,6 +197,8 @@ priv fn begin_recording(request: str) -> str needs { World } {
     }
     let sample_width = shatter.field(request, "width").as_u64() ?? 640
     if sample && !gif && (sample_width < 32 || sample_width % 32 != 0) { return shatter.refuse("usage", "Give a sample width divisible by 32, up to 4096.") }
+    let interactive = !sample && shatter.flag(request, "front") && (shatter.field(request, "controls").as_bool() ?? true)
+    let countdown = shatter.field(request, "countdown").as_u64() ?? (if interactive { 3 } else { 0 })
     let ext = if gif { "gif" } else { "mp4" }
     let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S-%N")
     let stage = "${home()}/run/record-$stamp"
@@ -206,8 +209,9 @@ priv fn begin_recording(request: str) -> str needs { World } {
         let value = shatter.field(request, key)
         if !value.is_null() { target = shatter.put(target, key, value.encode()) }
     }
-    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target}" }
+    if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)},\"target\":$target,\"countdown\":$countdown}" }
     let options = shatter.put(shatter.put(request, "temporary", "true"), "target", target)
+    options = shatter.put(options, "countdown", "$countdown")
     if sample && !gif { options = shatter.put(options, "sample_width", "$sample_width") }
     if gif { options = shatter.put(options, "gif_out", shatter.quote(path)) }
     options = shatter.put(options, "out", shatter.quote("$stage.mp4"))

@@ -1074,6 +1074,10 @@ static ShatterRecordBar *bar;
 static CGWindowID StartBar(NSString *identifier, BOOL visible) {
   __block CGWindowID number;
   if (!ShatterMain(^{
+    if ([bar.session isEqual:identifier]) {
+      number = (CGWindowID)recordPanel.windowNumber;
+      return;
+    }
     [recordPanel orderOut:nil];
     bar = [[ShatterRecordBar alloc] initWithSession:identifier];
     NSRect desktop = NSScreen.mainScreen.visibleFrame;
@@ -1153,6 +1157,7 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   BOOL _finishing;
   BOOL _starting;
   BOOL _stopRequested;
+  int _countdown;
   BOOL _canShow;
   int _shownSecond;
   NSError *_startupFailure;
@@ -1341,7 +1346,7 @@ static ShatterRecording *current;
 
 - (NSDictionary *)state:(BOOL)changed {
   if (_starting) {
-    return @{@"active":@YES, @"state":_stopRequested ? @"stopping" : @"starting", @"changed":@(changed),
+    return @{@"active":@YES, @"state":_stopRequested ? @"stopping" : _countdown ? @"countdown" : @"starting", @"countdown":@(_countdown), @"changed":@(changed),
         @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path, @"frames":@0, @"duration":@0,
         @"target":_options[@"target"] ?: @{}};
   }
@@ -1381,6 +1386,14 @@ static ShatterRecording *current;
 - (BOOL)isStarting { return _starting; }
 
 - (NSDictionary *)stop {
+  if (_countdown) {
+    dispatch_source_cancel(_timer);
+    _timer = nil;
+    CloseBar();
+    current = nil;
+    lastRecording = @{@"state":@"idle",@"recording":_identifier,@"changed":@YES,@"active":@NO,@"cancelled":@YES};
+    return lastRecording;
+  }
   if (_starting) {
     BOOL changed = !_stopRequested;
     _stopRequested = YES;
@@ -1572,6 +1585,21 @@ static ShatterRecording *current;
   });
 }
 
+- (void)countDown {
+  if (current != self || !_countdown) return;
+  int remaining = --_countdown;
+  ShatterAfter(DISPATCH_TIME_NOW, ^{
+    if ([bar.session isEqual:self.identifier]) bar.time.stringValue = remaining ? [NSString stringWithFormat:@"Start in %d",remaining] : @"Starting";
+  });
+  if (remaining) return;
+  dispatch_source_cancel(_timer);
+  _timer = nil;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *failure = nil;
+    [self begin:self.options error:&failure];
+  });
+}
+
 - (NSDictionary *)start:(NSDictionary *)options error:(ShatterError)error {
   _options = options;
   _identifier = NSUUID.UUID.UUIDString;
@@ -1586,15 +1614,39 @@ static ShatterRecording *current;
       return ShatterFail(error, @"usage", @"Use true or false for recording controls and audio.");
   }
   __block BOOL reserved = NO;
+  __block NSDictionary *waiting;
+  int seconds = [options[@"countdown"] intValue];
+  if (seconds < 0 || seconds > 30) return ShatterFail(error, @"usage", @"Use a countdown from 0 to 30 seconds.");
   dispatch_sync(recorderQueue, ^{
     if (!current && ![lastRecording[@"state"] isEqual:@"saving"]) {
       self->_starting = YES;
       current = self;
       reserved = YES;
       ShatterAfter(DISPATCH_TIME_NOW, ^{ ShatterTrayRecording(self.identifier, 0); });
+      if (seconds) {
+        if ([options[@"controls"] ?: @YES boolValue] && NSApp && !StartBar(self.identifier, ![options[@"source"] isEqual:@"sample"])) {
+          current = nil;
+          CloseBar();
+          return;
+        }
+        self->_countdown = seconds;
+        ShatterAfter(DISPATCH_TIME_NOW, ^{
+          if ([bar.session isEqual:self.identifier]) bar.time.stringValue = [NSString stringWithFormat:@"Start in %d",seconds];
+        });
+        self.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, recorderQueue);
+        dispatch_source_set_timer(self.timer, dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(self.timer, ^{ [self countDown]; });
+        dispatch_resume(self.timer);
+        waiting = [self state:YES];
+      }
     }
   });
   if (!reserved) return ShatterFail(error, @"busy", @"Stop the current recording and wait for it to finish.");
+  if (seconds) return waiting ?: ShatterFail(error, @"failed", @"Could not create the countdown.");
+  return [self begin:options error:error];
+}
+
+- (NSDictionary *)begin:(NSDictionary *)options error:(ShatterError)error {
   BOOL ready = NO;
   __block NSDictionary *reply;
   @try {
@@ -1613,7 +1665,12 @@ static ShatterRecording *current;
         self.stream = nil;
         if (self.writer.file.status == AVAssetWriterStatusWriting) [self.writer.file cancelWriting];
         CloseBar();
-        if (self->_stopRequested) lastRecording = @{@"state":@"idle", @"recording":self.identifier};
+        if (self->_stopRequested) lastRecording = @{@"state":@"idle", @"recording":self.identifier, @"cancelled":@YES};
+        else if ([options[@"countdown"] intValue]) {
+          NSError *failure = RecordProblem(*error ?: self->_startupFailure);
+          NSString *code = [@[@"refused",@"timeout",@"conflict",@"permission",@"not-found"] containsObject:failure.domain] ? failure.domain : @"failed";
+          lastRecording = @{@"state":@"failed",@"recording":self.identifier,@"code":code,@"error":failure.localizedDescription ?: @"Could not start the recording."};
+        }
         current = nil;
       }
     });

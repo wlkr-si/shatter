@@ -106,7 +106,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 request = area_arguments(request, args, i, false) ?? { return usage("Use --area X Y W H in display points.") }
                 i += 4
             }
-            "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
+            "--countdown" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
                 if i >= args.len() { return usage("Give a value after $option.") }
                 let value = args[i].clone()
                 let key = option[2..].clone().replace("-", "_")

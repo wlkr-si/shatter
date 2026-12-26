@@ -4,8 +4,8 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 515 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
-| Pending | 106 | A command or a related interaction needs a check, often on the signed installed app. |
+| Ran | 521 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Pending | 100 | A command or a related interaction needs a check, often on the signed installed app. |
 | Gap | 275 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
@@ -590,14 +590,14 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Window recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
 | Region recording | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
 | Capture to GIF | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
-| Pause | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
-| Resume | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
-| Stop | Pending | `record start` with `--display`, `--window` or `--area`, optionally `--gif`. Controls are `record pause`, `record resume`, `record stop`. No live frames. |
+| Pause | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
+| Resume | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
+| Stop | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
 | Cursor visibility | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
 | Click effects | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
-| Capture duration | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
-| Recording controls | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
-| Capture rate | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
+| Capture duration | Ran | `record start --sample --countdown 1 --duration 1 --fps 12 --no-controls --wait --out FILE.mp4` gave 12 frames and one second of video. |
+| Recording controls | Ran | Generated frames only. `record start --sample --countdown 1`, `record pause`, `record shot FILE`, `record resume`, `record stop --wait` produced eight frames. Stop during countdown canceled without a capture. |
+| Capture rate | Ran | `record start --sample --countdown 1 --duration 1 --fps 12 --no-controls --wait --out FILE.mp4` gave 12 frames and one second of video. |
 | System audio | Pending | `describe record start` lists per-run choices. No sound or live recording used. |
 | Microphone input | Access | `record start --microphone` needs separate consent. |
 | Recorder state | Ran | `record status` was idle. |

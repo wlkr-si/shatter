@@ -247,6 +247,9 @@ impl Window {
                 if s.page != "Editor" {
                     return;
                 }
+                if meta["kind"] == "video" {
+                    return s.load_movie(meta);
+                }
                 s.editor.finish.catalog = rows(&catalog, "items");
                 s.editor.finish.presets = rows(&presets, "items");
                 s.editor.name = field(&meta, "name").into();

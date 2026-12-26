@@ -8,6 +8,7 @@ mod line;
 mod settings;
 mod ui;
 mod uploaders;
+mod video;
 mod workflows;
 
 use rune::{App, AppHandle, AppSpec, Cx, El, ImageCache, Key, KeyEvent, TextEdit, Titlebar, Tx, col, row};
@@ -26,6 +27,8 @@ struct Window {
     error: bool,
     library: library::Library,
     editor: editor::Editor,
+    movie: Option<video::Movie>,
+    waker: Option<rune::Waker>,
     settings: settings::Settings,
     uploaders: uploaders::Uploaders,
     workflows: workflows::Workflows,
@@ -56,6 +59,8 @@ impl Window {
         };
         Self {
             editor: editor::Editor::default(),
+            movie: None,
+            waker: None,
             page: "Library",
             notice: String::new(),
             error: false,
@@ -104,6 +109,7 @@ impl Window {
             let _ = watch.send(None);
         }
         self.capture_menu = false;
+        self.movie = None;
         self.page = page;
         self.notice.clear();
         self.error = false;
@@ -127,6 +133,7 @@ fn keys(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape if s.capture_menu => s.capture_menu = false,
         Key::Escape if !s.notice.is_empty() => s.notice.clear(),
         _ if s.page == "Library" => return library::key(s, e, tx),
+        _ if s.movie.is_some() => return video::key(s, e, tx),
         _ if s.page == "Editor" => return editor::key(s, e, tx),
         _ => return false,
     }
@@ -197,6 +204,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     }
     root.child(match s.page {
         "Library" => library::view(s, k, cx.window_width()),
+        "Editor" if s.movie.is_some() => video::view(s, k, cx.window_width()),
         "Editor" => editor::view(s, k, cx.window_width(), cx.window_height() - if s.capture_menu { 44. } else { 0. }),
         "Settings" => settings::view(s, k, cx.window_width(), cx.window_height() - if s.capture_menu { 44. } else { 0. }),
         "Uploaders" => uploaders::view(s, k, cx.window_width()),
@@ -224,7 +232,9 @@ fn main() {
         ],
         families: ("Geist", "Geist Mono"),
         on_key: Some(keys),
+        poll: Some(video::poll),
         setup: Some(|s, waker| {
+            s.waker = Some(waker.clone());
             s.cache = Some(ImageCache::new(waker));
             s.go("Library")
         }),

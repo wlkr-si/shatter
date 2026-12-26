@@ -231,7 +231,7 @@ impl Window {
     fn open_capture(&mut self, i: usize) {
         self.library.pick(i, false, false);
         self.library.large = false;
-        if self.library.selected.as_ref().is_some_and(|v| v["kind"] == "video") { self.library.details = true } else { self.go("Editor") }
+        self.go("Editor")
     }
 }
 fn name(v: &Value) -> &str {

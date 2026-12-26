@@ -416,7 +416,6 @@ priv fn open_window(page: str, front: bool) -> Window needs { World } fails { Wi
 pub fn open_capture_editor(id: str, front: bool) -> str needs { World } {
     let item = capture(id)
     if !shatter.text(item, "error").is_empty() { return item }
-    if shatter.text(item, "kind") == "video" { return shatter.refuse("usage", "Choose a still capture to edit.") }
     let key = shatter.text(item, "id")
     try {
         let now = open_window("library", false)?

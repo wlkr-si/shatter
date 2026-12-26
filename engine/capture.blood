@@ -397,7 +397,7 @@ priv fn timed_change(request: str) -> str needs { World } fails { std.sys.IoErro
         plan = shatter.put(plan, "from", shatter.quote(series_file(asset)))
     }
     errdefer release_series(asset)
-    let lock = state_lock()?
+    let lock = lock_file("timed")?
     defer { std.sys.Fs.close(move lock) ?? () }
     let t = timed_state()
     let dry = shatter.flag(request, "dry")
@@ -431,7 +431,7 @@ priv fn timed_step(event: str) needs { World } fails { std.sys.IoError } {
     let input = std.json.encode(shatter.field(event, "input"))
     let start = std.time.Timer.start()
     let before = {
-        let lock = state_lock()?
+        let lock = lock_file("timed")?
         defer { std.sys.Fs.close(move lock) ?? () }
         let t = timed_state()
         if t.session != session || t.state != "waiting" { return }
@@ -441,7 +441,7 @@ priv fn timed_step(event: str) needs { World } fails { std.sys.IoError } {
     }
     let previous = if shatter.flag(input, "skip_unchanged") { before.last_id.clone() } else { "" }
     let result = try { capture_frame(visible_request(input)?, previous) } catch { HeldBack { reply } => reply }
-    let lock = state_lock()?
+    let lock = lock_file("timed")?
     defer { std.sys.Fs.close(move lock) ?? () }
     let t = timed_state()
     if t.session != session { return }

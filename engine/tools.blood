@@ -130,8 +130,7 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, 
     let folder = shatter.text(request, "folder")
     let target = std.sys.Fs.resolve(folder)?
     if shatter.guarded_path(target) { return shatter.refuse("refused", "Choose an output folder outside protected locations.") }
-    let stage = std.path.join(std.path.parent(target) ?? "/", ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
-    std.sys.Fs.create_dir_mode(stage, 448)?
+    let stage = stage_folder(target)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
     let items: Vec<str> = []
     if op == "image.resize" {
@@ -159,7 +158,7 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, 
         items = tiles.clone()
     }
     if disconnected() { return shatter.refuse("refused", "The picture batch was canceled.") }
-    let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")
+    let moved = move_copy(stage, target)
     if !shatter.text(moved, "error").is_empty() { return moved }
     "{\"changed\":true,\"items\":[${std.text.join(items, ",")}]}"
 }

@@ -140,15 +140,14 @@ priv fn make_sprite(request: str, out: str, disconnected: || -> bool) -> str nee
     let dry = shatter.flag(request, "dry")
     let result = "{\"changed\":${!dry},\"dry\":$dry,\"sheet\":${shatter.quote("$out/sheet.png")},\"map\":${shatter.quote("$out/map.json")},\"frames\":${names.len()},\"w\":$width,\"h\":$height}"
     if dry { return result }
-    let stage = std.path.join(std.path.parent(out) ?? "/", ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
-    std.sys.Fs.create_dir_mode(stage, 448)?
+    let stage = stage_folder(out)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
     let plan = "{\"sprite\":true,\"p3\":$p3,\"out\":${shatter.quote("$stage/sheet.png")},\"w\":$width,\"h\":$height,\"tiles\":[${std.text.join(tiles, ",")}]}"
     let made = shatter.native.call("image.combine", plan)
     if !shatter.text(made, "error").is_empty() { return made }
     std.sys.Fs.write_atomic("$stage/map.json", map)?
     if disconnected() { return shatter.refuse("refused", "The sprite request was canceled.") }
-    let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(out)}}")
+    let moved = move_copy(stage, out)
     if !shatter.text(moved, "error").is_empty() { return moved }
     result
 }

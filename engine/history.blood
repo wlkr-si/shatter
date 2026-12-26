@@ -238,10 +238,6 @@ priv fn change_details(folder: str, id: str, request: str) -> str needs { World 
     "{\"changed\":${!dry && result != meta},\"dry\":$dry,\"id\":\"$id\"}"
 }
 
-priv fn move_copy(from: str, to: str) -> str needs { World } {
-    shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(from)},\"out\":${shatter.quote(to)}}")
-}
-
 priv fn rename_saved(request: str) -> str needs { World } fails { std.sys.IoError } {
     let original = capture(shatter.text(request, "id"))
     if !shatter.text(original, "code").is_empty() { return original }

@@ -531,8 +531,7 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
     if reveal && !dry && dev() { return shatter.refuse("refused", "Reveal in Finder is only available in the installed app.") }
     let staging = !dry && preview.is_empty()
     if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
-    let stage = std.path.join(parent, ".shatter-${std.sys.Process.pid()}-${std.sys.Clock.now()}")
-    if staging { std.sys.Fs.create_dir_mode(stage, 448)? }
+    let stage = if staging { stage_folder(target)? } else { "" }
     defer { if staging { std.sys.Fs.remove_tree(stage) ?? () } }
     let latest = ""
     let outputs: Vec<str> = []
@@ -570,7 +569,7 @@ priv fn effects_batch(request: str, disconnected: || -> bool) -> str needs { Wor
     }
     if !dry {
         if disconnected() { return shatter.refuse("refused", "The effect batch was canceled.") }
-        let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")
+        let moved = move_copy(stage, target)
         if !shatter.text(moved, "error").is_empty() { return moved }
     }
     let first = outputs[0]

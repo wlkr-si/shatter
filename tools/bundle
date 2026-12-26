@@ -12,7 +12,8 @@ fi
 mode=release
 if [ "${SHATTER_BUILD:-release}" = dev ]; then mode=dev; fi
 tools/slot make -s -f native/Makefile -j3 "mode=$mode"
-app=build/Shatter.app
+live=build/Shatter.app
+app=build/stage/Shatter.app
 id=si.wlkr.shatter
 team=QP9SJRTA44
 certs=$(mktemp -d build/signing.XXXXXX)
@@ -20,7 +21,7 @@ trap 'rm -rf "$certs"' EXIT
 codesign -d --extract-certificates="$certs/leaf" /Applications/Shatter.app
 identity=$(shasum "$certs/leaf0" | cut -d' ' -f1 | tr 'a-f' 'A-F')
 security find-identity -v -p codesigning | grep -F "$identity" | grep -F 'Apple Development:' >/dev/null || { echo 'The installed Apple Development identity is unavailable.' >&2; exit 1; }
-rm -rf "$app"
+rm -rf build/stage
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 build/Shatter "$app/Contents/MacOS/Shatter"
 cp examples/dashboard.png "$app/Contents/Resources/"
@@ -78,4 +79,8 @@ if [ -x app/bundle ] && [ "${SHATTER_WINDOW:-1}" = 1 ]; then
 fi
 sign "$app" "$id"
 codesign --verify --strict --deep "$app"
-codesign -d -r- "$app" >&2
+mkdir -p "$live"
+rsync -rlpc --delete --omit-dir-times "$app/" "$live/"
+rm -rf build/stage
+codesign --verify --strict --deep "$live"
+codesign -d -r- "$live" >&2

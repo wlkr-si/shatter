@@ -13,7 +13,7 @@ pub fn ask(request: str) -> str needs { World } {
     let name = shatter.text(request, "ask")
     let patience: u64 = if name == "status" { 3_000_000_000 } else if name.starts_with("video.") { 180_000_000_000 } else if name == "share" || name.starts_with("share.") || name.starts_with("uploader.") { 125_000_000_000 } else { 60_000_000_000 }
     let reply = if name == "capture" { ask_still(request, patience) } else { staged_ask(request, patience) }
-    if shatter.text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() {
+    if shatter.reply_text(reply, "code") == "not-running" && !shatter.flag(request, "dry") && !shatter.engine.dev() {
         if name == "workflow.run" || name == "capture" || name.starts_with("capture.") || name == "overlay.open" || name == "record.start" || name == "scroll.start" {
             let ready = lifecycle("up", false)
             if !shatter.flag(ready, "running") { return ready }
@@ -102,9 +102,9 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
 }
 
 priv fn print_reply(reply: str, json: bool) -> u8 needs { std.sys.Stdio } {
-    let message = shatter.text(reply, "error")
+    let message = shatter.reply_text(reply, "error")
     if !message.is_empty() {
-        let code = shatter.text(reply, "code")
+        let code = shatter.reply_text(reply, "code")
         if json { std.sys.Stdio.write_out("$reply\n") ?? () } else { std.sys.Stdio.eprintln("shatter: $message ($code)") }
         return shatter.exit_code(code)
     }

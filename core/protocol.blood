@@ -41,3 +41,9 @@ pub fn put(json: str, key: str, value: str) -> str {
     obj.push(key, std.json.decode<std.json.Value>(value) ?? .Null)
     std.json.encode(obj.finish())
 }
+
+pub fn reply_text(reply: str, key: str) -> str {
+    let cursor = std.json.Cursor.new(std.bytes.of_str(reply))
+    let field = cursor.field(key) ?? { return "" }
+    field.as_str() ?? ""
+}

@@ -24,7 +24,7 @@ pub fn log_reply(request: str, reply: str) needs { std.sys.Env, std.sys.Fs, std.
     for item in shatter.commands() {
         if !item.ask.is_empty() && item.ask == name { action = item.ask.clone(); break }
     }
-    let code = shatter.text(reply, "code")
+    let code = shatter.reply_text(reply, "code")
     let outcome = match code {
         "usage" | "not-found" | "permission" | "busy" | "conflict" | "refused" | "failed" | "not-running" | "timeout" => code,
         _ => if shatter.flag(request, "dry") { "dry" } else { "ok" },

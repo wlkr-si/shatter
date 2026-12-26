@@ -11,11 +11,13 @@ priv fn capture_ids(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sy
     ids
 }
 
+priv fn record_folder(folder: str, id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.lstat(folder)?.kind is .Dir && std.sys.Fs.lstat("$folder/$id")?.kind is .Dir
+}
+
 priv fn capture_record(folder: str, id: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if !shatter.capture_id(id) { return shatter.refuse("usage", "Use a capture ID or latest.") }
-    if !(std.sys.Fs.lstat(folder)?.kind is .Dir) || !(std.sys.Fs.lstat("$folder/$id")?.kind is .Dir) {
-        return shatter.refuse("refused", "The library entry must be a folder.")
-    }
+    if !record_folder(folder, id)? { return shatter.refuse("refused", "The library entry must be a folder.") }
     let meta = read_json("$folder/$id/meta.json")?
     if shatter.text(meta, "id") != id { return shatter.refuse("failed", "The capture and its record disagree.") }
     meta
@@ -30,27 +32,67 @@ pub fn capture(id: str) -> str needs { World } {
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
-priv fn records(folder: str, request: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let query = shatter.text(request, "query")
-    let limit = shatter.field(request, "limit").as_u64() ?? (setting_value("history_limit").as_u64() ?? 100)
-    if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a limit from 1 to 1000.") }
-    let items: Vec<std.json.Value> = []
-    let unreadable: Vec<str> = []
-    for id in capture_ids(folder)? {
-        let meta = capture_record(folder, id) ?? ""
+priv struct Page {
+    items: Vec<std.json.Value> = []
+    unreadable: Vec<str> = []
+}
+
+priv fn scan(folder: str, ids: Vec<str>, start: u64, end: u64, query: str, limit: u64) -> Page needs { std.sys.Fs } {
+    let page = Page {}
+    for i in start..end {
+        let id = ids[i]
+        if !(record_folder(folder, id) ?? false) { page.unreadable.push(id.clone()); continue }
+        let meta = read_json("$folder/$id/meta.json") ?? ""
         let .Ok(item) = try std.json.decode<shatter.Capture>(meta) else {
-            unreadable.push(id.clone())
+            page.unreadable.push(id.clone())
             continue
         }
+        if item.id != id { page.unreadable.push(id.clone()); continue }
         if !shatter.matches_capture(item, query) {
             let words = read_json("$folder/$id/text.json") ?? ""
-            if !std.text.lower(shatter.text(words, "text")).contains(std.text.lower(query)) { continue }
+            if words.is_empty() || !std.text.lower(shatter.text(words, "text")).contains(query) { continue }
         }
-        items.push(std.json.decode<std.json.Value>(meta) ?? .Null)
-        if items.len() == limit { break }
+        page.items.push(std.json.decode<std.json.Value>(meta) ?? .Null)
+        if page.items.len() == limit { break }
     }
-    let json = std.json.encode(items)
-    "{\"items\":$json,\"captures\":$json,\"count\":${items.len()},\"unreadable\":${std.json.encode(unreadable)}}"
+    page
+}
+
+priv fn Page.extend(mut page: Page, move part: Page, limit: u64) {
+    if page.items.len() >= limit { return }
+    let Page { items, unreadable } = move part
+    let room = limit - page.items.len()
+    if items.len() >= room {
+        let last = (items[room-1].get("id") ?? .Null).as_str() ?? ""
+        unreadable.retain({ id => id > last })
+        items.truncate(room)
+    }
+    page.items.append_move(move items)
+    page.unreadable.append_move(move unreadable)
+}
+
+priv fn records(folder: str, request: str) -> str needs { World } fails { std.sys.IoError } {
+    let query = std.text.lower(shatter.text(request, "query"))
+    let limit = shatter.field(request, "limit").as_u64() ?? (setting_value("history_limit").as_u64() ?? 100)
+    if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a limit from 1 to 1000.") }
+    let ids = capture_ids(folder)?
+    let start = if query.is_empty() || ids.len() < 512 { ids.len() } else { std.num.min(limit, ids.len()) }
+    let page = scan(folder, ids, 0, start, query, limit)
+    if page.items.len() < limit && start < ids.len() {
+        let step = (ids.len() - start) / 4
+        let room = limit - page.items.len()
+        scope {
+            let b = fork { scan(folder, ids, start + step, start + 2*step, query, room) }
+            let c = fork { scan(folder, ids, start + 2*step, start + 3*step, query, room) }
+            let d = fork { scan(folder, ids, start + 3*step, ids.len(), query, room) }
+            page.extend(scan(folder, ids, start, start + step, query, room), limit)
+            page.extend(b.join_ok(), limit)
+            page.extend(c.join_ok(), limit)
+            page.extend(d.join_ok(), limit)
+        }
+    }
+    let json = std.json.encode(page.items)
+    "{\"items\":$json,\"captures\":$json,\"count\":${page.items.len()},\"unreadable\":${std.json.encode(page.unreadable)}}"
 }
 
 priv fn move_capture(folder: str, target: str, id: str, dry: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {

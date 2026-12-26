@@ -1,0 +1,88 @@
+# Speed, memory and idle cost
+
+On 25 December 2026 the installed app drew the first selection frame in **82.5 ms** and found the oldest of 5,000 captures in **89.1 ms**. The median area capture took **48.9 ms** and status took **13.5 ms**. All four medians met the goals in [#17](https://github.com/wlkr-si/shatter/issues/17). Individual calls ran longer. The resident still recorded about six interrupt wakeups a second.
+
+## Installed app
+
+These are medians in milliseconds from the signed, optimised app in Applications. Each build used its own temporary library and launchd job on the same 10-core M1 Max with 64 GB of memory, macOS 27.3 and one 1728 × 1117 point display at 2×. A separate process timed seven calls per row, eleven for status and three for each window launch. The executable SHA-256 prefixes were `d64c3d1dd1df` before and `0bc441bdc330` after (commit `17719b1`).
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Region shortcut request to overlay ready, offscreen | 169.59 | 76.91 |
+| Status command | 11.41 | 13.46 |
+| Status command with 5,000 captures | 13.86 | 11.69 |
+| Status over the socket | 0.47 | 0.43 |
+| Whole screen to file | 153.60 | 171.92 |
+| Whole screen shot alone | 93.10 | 107.67 |
+| Window to file | 180.78 | 47.43 |
+| Window shot alone | 83.80 | 32.03 |
+| 320 × 180 point area to file | 39.79 | 48.93 |
+| Area shot alone | 24.97 | 26.43 |
+| Edit preview | 11.58 | 15.83 |
+| Read text | 35.81 | 39.85 |
+| Open an empty library | 788.03 | 777.46 |
+| Open a library with 5,000 captures | 980.69 | 825.89 |
+| List the latest 100 of 5,000 | 69.71 | 57.48 |
+| Find the oldest of 5,000 | 177.57 | 89.05 |
+
+**Overlay.** The first row checks readiness every 2 ms. The old installation had no draw clock. To measure drawing, I added only the clock and offscreen draw to an optimised build of `8c62f12` before changing the capture path. Nine draws took a median 189.4 ms (167–218). In the new installation nine took 82.5 ms (65–133), seven under 100 ms. The live frame now stays in memory while Shatter gets window bounds in parallel. This removes a full-screen PNG write and decode. File selections still use the original path.
+
+**Search.** During repeated searches, `sample` found 599 samples in file open, 119 in read and 79 in stat. Shatter now checks the first page, then splits the rest of a large search into four ranges and merges in newest-first order. Six of seven searches took less than 100 ms (80–105). The folders and their records remain the source of truth.
+
+**Variation.** Other builds were running. One-minute load averages ranged from 7 to 36 before and reached 114 after. The front window changed, so the window rows do not establish a speedup. Several commands took longer in the second installation. The bundle grew from 37,276 to 38,180 KiB as other features landed too.
+
+To check those differences, I alternated signed optimised builds in the order old, new, new, old at load 15–16. This compared `766bd04` with the same `17719b1` executable outside Applications. Across 14 calls each, median screen capture went from 187 to 179 ms, window from 55 to 47, preview from 14 to 11, text stayed at 36 and overlay readiness went from 197 to 72. Status took about 12 ms on both. Area capture rose from 45.6 to 49.8 ms even though the shot itself fell from 34.7 to 27.5. These runs cannot rule out a small regression in the rest of the command.
+
+The built-in benchmark includes Blood's child process wait. On the next installation (`6e943916dd4f`, load 10–11), seven runs gave 79.7 ms to first draw, 61.2 for area, 17.7 for status and 82.8 for search. At load 59–90 another three-run batch missed two goals with 31.4 ms for status and 121.1 for search.
+
+## Resident cost
+
+| Five minutes, no watched folders | Before | After |
+| --- | ---: | ---: |
+| CPU time | 259 ms | 336 ms |
+| Share of one core | 0.086% | 0.112% |
+| Interrupt wakeups | 2,525 | 1,915 |
+| Package-idle wakeups | 3 | 0 |
+| Physical footprint at the end | 9.19 MiB | 9.17 MiB |
+
+The installed resident’s event queue now waits for a signal. The watch worker sleeps until its configuration changes, checking every 1.5 seconds only while it has folders to scan. Adding a folder processed the next file and removing it left the next file alone. A second five-minute run with `bench --idle` recorded 328 ms of CPU time, 1,917 interrupt wakeups and zero package wakeups.
+
+Running the two signed builds side by side for another 300 seconds gave 182 ms CPU before and 173 ms after. Interrupt wakeups fell from 2,539 to 1,920. Package wakeups were zero and one. The host was busy enough to keep the package awake. Zero package wakeups alone says little about battery life. A five-second `sample` showed the event and watch threads blocked throughout. Among those same long-lived threads, only the Blood runtime thread waiting in `__ulock_wait` and sampling `sysctlbyname` accumulated CPU time in a second five-second check (1.30 ms). A temporary build replacing both workers with blocked socket listeners still had roughly seven interrupt wakeups per second.
+
+| Live workload, physical footprint in MiB | Before | After |
+| --- | ---: | ---: |
+| Fresh resident | 9.55 | 8.92 |
+| 100 captures | 16.52 | 17.78 |
+| 250 captures | 19.53 | 18.47 |
+| 500 captures | 20.08 | 18.89 |
+| Then 5 recordings | 22.88 | 19.80 |
+| 10 recordings | 22.75 | 20.24 |
+| 20 recordings | 22.55 | 18.97 |
+| Then 250 mixed requests | 24.03 | 21.59 |
+| 1,000 mixed requests | 24.19 | 18.64 |
+| Three seconds later | 24.19 | 18.58 |
+
+The resident kept the same PID through each run. An independent `footprint` reading during recording gave 20,267,872 bytes. Repeating the workload on the bundled example in a signed build without the window helper gave 16.72 MiB after 500 crops and 20.63 after 20 clips. It stayed within 23.20–23.32 MiB across the four mixed-request checkpoints and settled at 23.17 MiB.
+
+## Repeat it
+
+```sh
+shatter describe bench --json
+shatter bench --runs 7 --json
+shatter bench --live --library --window --load --idle --runs 7 --json
+```
+
+The short run uses the bundled dashboard. The longer command needs approval for live captures and silent recordings. Each flag works independently.
+
+- `--live` measures a display, the first onscreen window, a 320 × 180 point area and the overlay. Otherwise captures crop the dashboard and recordings use a generated sample.
+- `--library` creates 5,000 metadata records with hard links to the same original and thumbnail. Only the oldest contains the search word. It restarts the resident once to let it read the populated library, then measures status again. The restart has a single timing in `restart_5000`. The `start` and `end` counters refer to the reopened resident. `--window` opens the library behind other windows and quits the helper after each measurement.
+- `--idle` waits five minutes with no watches, window, captures or requests in progress. `--load` takes 500 area captures, records 20 half-second clips with no audio or controls, then runs 200 rounds of status, list 20, show, image info and edit show. Those 1,000 requests stand in for a day of work. This does not measure a day of elapsed time.
+- `--scratch DIR` selects a short local parent directory for the temporary home. A separate launchd job runs the same signed binary with the tray and global shortcuts off. The command closes that job and removes the temporary library before returning. It never copies to the clipboard or runs the user's workflows.
+- `--runs N` takes 1 to 31 samples per repeated timing. The default is seven. Output includes the samples in order and the median. `shatter ask '{"ask":"bench"}' --json` reads current resident counters without starting a benchmark.
+
+## Measurement boundaries
+
+- Command time includes process launch, the socket, taking and storing the original, making the thumbnail and returning JSON. Use `--no-copy --no-save` to avoid a clipboard change and a second export. Shot time is a separate request to the signed resident's native capture operation, including socket travel and PNG encoding. It omits process launch, history and the thumbnail.
+- Overlay time starts when a synthetic region shortcut enters the same event queue as a registered key. It stops at the end of the first selection view draw on an unordered panel. The background layer uses the frozen display image. AppKit draws the panel without showing it or taking focus. This omits hardware key delivery, compositor scheduling and display scanout.
+- Preview renders a rectangle on the 1200 × 800 dashboard to BGRA. Text uses the default Vision mode on the same file. Library open ends when the command reports the requested page. It includes launching the separate Rune helper.
+- Memory is the resident's physical footprint, including compressed pages. The window helper has a separate process. CPU is user plus system time from `proc_pid_rusage`, converted from Mach ticks. Interrupt and package-idle wakeups are separate kernel counters. They cannot be added to get a total. Bundle size uses `du -sk`.

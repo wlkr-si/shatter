@@ -46,6 +46,7 @@ pub fn answer(request: str) -> str needs { World } {
 
 pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
+        "record.control" => { let _ = record(json) }
         "record.ended" => recorded(json),
         "desk.ready" | "key" | "tray" | "toast" => desk_event(json),
         "pin.input" => pin_input(json),

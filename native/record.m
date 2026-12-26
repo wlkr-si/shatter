@@ -484,6 +484,119 @@ static NSDictionary *GIF(NSDictionary *input, NSError **error) {
   }
 }
 
+@interface ShatterRecordBar : NSView
+@property NSString *session;
+@property NSTextField *time;
+@property NSButton *pauseButton;
+@property BOOL paused;
+@end
+
+@implementation ShatterRecordBar
+- (NSButton *)button:(NSString *)key label:(NSString *)label symbol:(NSString *)symbol x:(CGFloat)x {
+  NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
+  NSButton *button = [NSButton buttonWithImage:image target:self action:@selector(press:)];
+  button.identifier = key;
+  button.toolTip = label;
+  button.accessibilityLabel = label;
+  button.accessibilityIdentifier = key;
+  button.bordered = NO;
+  button.focusRingType = NSFocusRingTypeNone;
+  button.frame = NSMakeRect(x, 6, 32, 32);
+  [self addSubview:button];
+  return button;
+}
+
+- (instancetype)initWithSession:(NSString *)session {
+  self = [super initWithFrame:NSMakeRect(0, 0, 200, 44)];
+  if (!self) return nil;
+  _session = session;
+  _time = [NSTextField labelWithString:@"00:00:00"];
+  _time.font = [NSFont fontWithName:@"GeistMono-Medium" size:14] ?: [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightMedium];
+  _time.frame = NSMakeRect(31, 12, 86, 20);
+  _time.accessibilityIdentifier = @"record.elapsed";
+  [self addSubview:_time];
+  _pauseButton = [self button:@"record.pause" label:@"Pause" symbol:@"pause.fill" x:122];
+  [self button:@"record.stop" label:@"Stop" symbol:@"stop.fill" x:160];
+  return self;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  [NSColor.windowBackgroundColor setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
+  [[NSColor.labelColor colorWithAlphaComponent:.15] setFill];
+  NSRectFill(NSMakeRect(113, 11, 1, 22));
+  [(_paused ? NSColor.secondaryLabelColor : NSColor.systemRedColor) setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(13, 17, 10, 10)] fill];
+}
+
+- (void)showTime:(int)elapsed paused:(BOOL)paused {
+  _time.stringValue = [NSString stringWithFormat:@"%02d:%02d:%02d", elapsed / 3600, elapsed / 60 % 60, elapsed % 60];
+  if (_paused == paused) return;
+  _paused = paused;
+  NSString *label = paused ? @"Resume" : @"Pause";
+  _pauseButton.image = [NSImage imageWithSystemSymbolName:paused ? @"play.fill" : @"pause.fill" accessibilityDescription:label];
+  _pauseButton.identifier = paused ? @"record.resume" : @"record.pause";
+  _pauseButton.accessibilityIdentifier = _pauseButton.identifier;
+  _pauseButton.accessibilityLabel = label;
+  _pauseButton.toolTip = label;
+  self.needsDisplay = YES;
+}
+
+- (void)press:(NSButton *)sender {
+  ShatterEmit(@"record.control", @{@"ask":sender.identifier, @"recording":_session});
+}
+@end
+
+static NSPanel *recordPanel;
+static ShatterRecordBar *bar;
+
+static CGWindowID StartBar(NSString *identifier, BOOL visible) {
+  __block CGWindowID number;
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    [recordPanel orderOut:nil];
+    bar = [[ShatterRecordBar alloc] initWithSession:identifier];
+    NSRect desktop = NSScreen.mainScreen.visibleFrame;
+    NSRect rect = bar.bounds;
+    rect.origin = NSMakePoint(round(NSMidX(desktop) - rect.size.width / 2), NSMaxY(desktop) - rect.size.height - 16);
+    recordPanel = [[NSPanel alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    recordPanel.hidesOnDeactivate = NO;
+    recordPanel.movableByWindowBackground = YES;
+    recordPanel.level = NSFloatingWindowLevel;
+    recordPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary |
+        NSWindowCollectionBehaviorIgnoresCycle;
+    recordPanel.animationBehavior = NSWindowAnimationBehaviorNone;
+    recordPanel.opaque = NO;
+    recordPanel.backgroundColor = NSColor.clearColor;
+    recordPanel.hasShadow = YES;
+    recordPanel.contentView = bar;
+    if (visible) [recordPanel orderFrontRegardless];
+    number = (CGWindowID)recordPanel.windowNumber;
+  });
+  return number;
+}
+
+static void CloseBar(void) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [recordPanel orderOut:nil];
+    recordPanel = nil;
+    bar = nil;
+  });
+}
+
+static NSDictionary *BarShot(NSDictionary *input, NSError **error) {
+  if (!bar) return Refuse(error, @"not-running", @"Start a recording first.");
+  NSURL *out = VideoURL(input, @"out", error);
+  if (!out) return nil;
+  NSBitmapImageRep *bitmap = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
+  [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:bitmap];
+  NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  if (![png writeToURL:out options:NSDataWritingWithoutOverwriting error:error]) return nil;
+  return @{@"changed":@YES, @"path":out.path, @"w":@(bitmap.pixelsWide), @"h":@(bitmap.pixelsHigh),
+      @"visible":@(recordPanel.visible), @"x":@(NSMinX(recordPanel.frame)),
+      @"y":@(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(recordPanel.frame)), @"elapsed":bar.time.stringValue, @"keys":@[bar.pauseButton.identifier, @"record.stop"]};
+}
+
 static dispatch_queue_t recorderQueue;
 static NSDictionary *lastRecording;
 
@@ -501,6 +614,8 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   int64_t _frames;
   BOOL _paused;
   BOOL _finishing;
+  BOOL _canShow;
+  int _shownSecond;
 }
 @property NSDictionary *options;
 @property ShatterWriter *writer;
@@ -524,10 +639,11 @@ static ShatterRecording *current;
   BOOL microphone = [_options[@"microphone"] boolValue];
   if (microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized)
     return Refuse(error, @"permission", @"Allow Shatter in System Settings > Privacy & Security > Microphone or record without the microphone.");
+  CGWindowID panel = [_options[@"controls"] ?: @YES boolValue] ? StartBar(_identifier, YES) : 0;
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block SCShareableContent *content;
   __block NSError *failure;
-  [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *list, NSError *problem) {
+  [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO completionHandler:^(SCShareableContent *list, NSError *problem) {
     content = list;
     failure = problem;
     dispatch_semaphore_signal(done);
@@ -544,10 +660,11 @@ static ShatterRecording *current;
   CGWindowID window = [_options[@"window"] unsignedIntValue];
   if (window) {
     for (SCWindow *item in content.windows) {
-      if (item.windowID != window || item.owningApplication.processID == getpid()) continue;
+      if (item.windowID != window || !item.isOnScreen || item.owningApplication.processID == getpid()) continue;
       filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:item];
       frame = item.frame;
       config.ignoreShadowsSingleWindow = YES;
+      _canShow = YES;
       break;
     }
     if (!filter) return Refuse(error, @"not-found", @"Choose a visible window outside Shatter.");
@@ -558,14 +675,23 @@ static ShatterRecording *current;
     if (!display && !area) display = CGMainDisplayID();
     NSMutableArray *exclude = [NSMutableArray array];
     for (SCRunningApplication *app in content.applications) {
+      if (app.processID == getpid()) _canShow = YES;
       if (app.processID == getpid() || [app.bundleIdentifier isEqual:@"si.wlkr.shatter"] ||
           [app.bundleIdentifier hasPrefix:@"si.wlkr.shatter."]) [exclude addObject:app];
     }
+    SCWindow *control = nil;
+    for (SCWindow *item in content.windows) {
+      if (panel && item.windowID == panel) control = item;
+    }
+    if (!_canShow && panel && !control) dispatch_sync(dispatch_get_main_queue(), ^{ [recordPanel orderOut:nil]; });
     for (SCDisplay *screen in content.displays) {
       if (display && screen.displayID != display) continue;
       if (area && !CGRectContainsRect(screen.frame, region)) continue;
       display = screen.displayID;
-      filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:exclude exceptingWindows:@[]];
+      if (control && !_canShow) {
+        filter = [[SCContentFilter alloc] initWithDisplay:screen excludingWindows:@[control]];
+        _canShow = YES;
+      } else filter = [[SCContentFilter alloc] initWithDisplay:screen excludingApplications:exclude exceptingWindows:@[]];
       frame = area ? region : screen.frame;
       if (area) config.sourceRect = CGRectOffset(region, -screen.frame.origin.x, -screen.frame.origin.y);
       break;
@@ -605,9 +731,17 @@ static ShatterRecording *current;
 
 - (NSDictionary *)state:(BOOL)changed {
   return @{@"active":@YES, @"state":_finishing ? @"finishing" : _paused ? @"paused" : @"recording", @"changed":@(changed),
-      @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path,
+      @"controls":@(_canShow), @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path,
       @"source":_stream ? @"screen" : @"sample", @"duration":@([self elapsed]), @"limit":@(_limit),
       @"fps":@(_fps), @"frames":@(_frames), @"system_audio":@((BOOL)(_writer.sound != nil)), @"microphone":@((BOOL)(_writer.microphone != nil))};
+}
+
+- (void)refreshBar {
+  int second = (int)[self elapsed];
+  if (_shownSecond == second) return;
+  _shownSecond = second;
+  BOOL paused = _paused;
+  dispatch_async(dispatch_get_main_queue(), ^{ [bar showTime:second paused:paused]; });
 }
 
 - (NSDictionary *)pause:(BOOL)pause {
@@ -619,12 +753,16 @@ static ShatterRecording *current;
     _started = NSProcessInfo.processInfo.systemUptime;
   }
   _paused = pause;
+  _shownSecond = -1;
+  [self refreshBar];
   return [self state:YES];
 }
 
 - (void)end:(NSError *)reason {
   if (_finishing) return;
   _finishing = YES;
+  _canShow = NO;
+  CloseBar();
   double duration = [self elapsed];
   if (_timer) {
     dispatch_source_cancel(_timer);
@@ -688,6 +826,7 @@ static ShatterRecording *current;
     [self end:nil];
     return;
   }
+  [self refreshBar];
   int64_t tick = floor(elapsed * _fps);
   if (!_writer.video.readyForMoreMediaData) {
     if (elapsed - (double)_next / _fps > 8 || (!_frames && NSProcessInfo.processInfo.systemUptime - _started > 8))
@@ -778,6 +917,8 @@ static ShatterRecording *current;
   } else _origin = HostTime();
   _started = NSProcessInfo.processInfo.systemUptime;
   current = self;
+  _canShow = _canShow && [options[@"controls"] ?: @YES boolValue];
+  if (!_canShow && NSApp) StartBar(_identifier, NO);
   _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, recorderQueue);
   dispatch_source_set_timer(_timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / (_fps * 2), NSEC_PER_MSEC);
   dispatch_source_set_event_handler(_timer, ^{ @autoreleasepool { [self tick]; } });
@@ -806,10 +947,15 @@ static void RecordOp(NSString *name, ShatterOp operation) {
 
 static void OpenRecorder(void) {
   recorderQueue = dispatch_queue_create("si.wlkr.shatter.record", DISPATCH_QUEUE_SERIAL);
+  ShatterRegisterMain(@"record.shot", ^NSDictionary *(NSDictionary *input, NSError **error) { return BarShot(input, error); });
   RecordOp(@"record.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (current || [lastRecording[@"state"] isEqual:@"saving"])
       return Refuse(error, @"busy", @"Stop the current recording and wait for it to finish.");
-    return [[ShatterRecording new] start:input error:error];
+    @try {
+      return [[ShatterRecording new] start:input error:error];
+    } @finally {
+      if (!current) CloseBar();
+    }
   });
   RecordOp(@"record.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (current) return [current state:NO];
@@ -819,10 +965,12 @@ static void OpenRecorder(void) {
     return state;
   });
   RecordOp(@"record.pause", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return Refuse(error, @"conflict", @"That recording ended.");
     if (!current) return Refuse(error, @"not-running", @"Start a recording first.");
     return [current pause:[input[@"paused"] ?: @YES boolValue]];
   });
   RecordOp(@"record.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return Refuse(error, @"conflict", @"That recording ended.");
     if (!current) return @{@"changed":@NO, @"state":lastRecording[@"state"] ?: @"idle"};
     NSDictionary *state = [current state:NO];
     if ([state[@"state"] isEqual:@"finishing"]) return state;

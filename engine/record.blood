@@ -95,13 +95,19 @@ priv fn begin_recording(request: str) -> str needs { World } {
 pub fn record(request: str) -> str needs { World } {
     let op = shatter.text(request, "ask")
     if op == "record.start" { return begin_recording(request) }
+    if op == "record.shot" {
+        let path = shatter.text(request, "out")
+        if !path.starts_with("/") { return shatter.refuse("usage", "Give an output path for the recording control.") }
+        if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
+        return shatter.native.call(op, request)
+    }
     if op == "record.status" { return shatter.native.call("record.state", "{}") }
     if op != "record.stop" && op != "record.pause" && op != "record.resume" {
         return shatter.refuse("usage", "Choose record start, pause, resume, stop or status.")
     }
     if shatter.flag(request, "dry") { return r#"{"changed":false,"dry":true}"# }
-    if op == "record.stop" { return shatter.native.call(op, "{}") }
-    shatter.native.call("record.pause", "{\"paused\":${op == "record.pause"}}")
+    if op == "record.stop" { return shatter.native.call(op, request) }
+    shatter.native.call("record.pause", shatter.put(request, "paused", std.json.encode(op == "record.pause")))
 }
 
 priv fn clear_stage(path: str) needs { World } {

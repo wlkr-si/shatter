@@ -33,6 +33,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
 pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(1) ?? ""
     let request = "{\"ask\":${shatter.quote("record.$verb")},\"dry\":$dry}"
+    if verb == "shot" && args.len() == 3 { return ask(shatter.put(request, "out", shatter.quote(absolute(args[2])))) }
     if verb != "start" {
         if args.len() != 2 { return usage("Use record start, pause, resume, stop or status.") }
         return ask(request)

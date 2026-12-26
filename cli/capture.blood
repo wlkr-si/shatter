@@ -76,10 +76,9 @@ pub fn screen_command(args: Vec<str>) -> str needs { World } {
     let name = args[0]
     if name == "screen" && args.len() == 2 && args[1] == "permission" { return ask(r#"{"ask":"screen.permission"}"#) }
     if name == "color" && args.len() == 3 {
-        let x: Option<i64> = try std.num.parse_i64(args[1])
-        let y: Option<i64> = try std.num.parse_i64(args[2])
-        if x.is_none() || y.is_none() { return usage("Give x and y as numbers.") }
-        return ask("{\"ask\":\"color\",\"x\":${x ?? 0},\"y\":${y ?? 0}}")
+        let x = std.num.parse_i64(args[1]) ?? return usage("Give x and y as numbers.")
+        let y = std.num.parse_i64(args[2]) ?? return usage("Give x and y as numbers.")
+        return ask("{\"ask\":\"color\",\"x\":$x,\"y\":$y}")
     }
     if args.len() != 1 || name == "screen" { return usage("Use displays, windows, pointer, screen permission or color [X Y].") }
     ask("{\"ask\":${shatter.quote(name)}}")

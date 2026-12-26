@@ -2,9 +2,7 @@ namespace shatter.cli
 
 priv fn picture_flag(option: str) -> str {
     match option {
-        "--dither" => "dither",
-        "--lossless" => "lossless",
-        "--optimize-png" => "optimize_png",
+        "--dither" | "--lossless" | "--optimize-png" => option_key(option),
         _ => "",
     }
 }
@@ -17,11 +15,10 @@ priv fn picture_limit(input: str, option: str, value: str) -> str {
 }
 
 priv fn picture_option(input: str, option: str, value: str) -> str {
-    let field = option[2..].clone().replace("-", "_")
+    let field = option_key(option)
     match option {
         "--png-colors" | "--png-level" | "--bmp-depth" | "--jpeg-above-kb" => {
-            let parsed: Option<u64> = try std.num.parse_u64(value)
-            let .Some(n) = parsed else { return usage("Give a whole number for $option.") }
+            let n = std.num.parse_u64(value) ?? return usage("Give a whole number for $option.")
             if option == "--jpeg-above-kb" {
                 if n == 0 || n > 2097151 { return usage("Give a positive JPEG threshold up to 2097151 KiB.") }
                 return shatter.put(input, "jpeg_above_bytes", "${n * 1024}")

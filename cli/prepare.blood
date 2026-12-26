@@ -6,11 +6,7 @@ pub fn prepare_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let batch = (args.get(1) ?? "") == "batch"
     if batch {
         i += 1
-        let paths: Vec<str> = []
-        while i < args.len() && !args[i].starts_with("--") {
-            paths.push(absolute(args[i]))
-            i += 1
-        }
+        let paths = path_arguments(args, mut i, false)
         if paths.is_empty() { return usage("Use prepare batch DIR or prepare batch FILE ... with --folder NEW.") }
         request = shatter.put(request, "paths", std.json.encode(paths))
     }
@@ -19,14 +15,8 @@ pub fn prepare_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let key = match option {
             "--folder" if batch => "folder",
             "--file" => "path",
-            "--app" => "app",
             "--area" => "rect",
-            "--redact" => "redact",
-            "--redact-text" => "redact_text",
-            "--arrow" => "arrow",
-            "--step" => "step",
-            "--match" => "match",
-            "--out" => "out",
+            "--app" | "--redact" | "--redact-text" | "--arrow" | "--step" | "--match" | "--out" => option_key(option),
             _ => return usage("Unknown prepare option $option. See shatter describe prepare."),
         }
         if !shatter.field(request, key).is_null() { return usage("Give $option once.") }

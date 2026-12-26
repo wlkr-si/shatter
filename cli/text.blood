@@ -9,7 +9,7 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let i = start + 1
     while i < args.len() {
         if args[i] == "--accurate" || args[i] == "--plain" || args[i] == "--single-line" || args[i] == "--paragraphs" {
-            req = shatter.put(req, args[i][2..args[i].len()].clone().replace("-", "_"), "true")
+            req = shatter.put(req, option_key(args[i]), "true")
             i += 1
             continue
         }

@@ -72,13 +72,7 @@ pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
             request = shatter.put_text(request, "path", absolute(args[i+1]))
             i += 2
         } else if numeric.contains(args[i]) && i + 1 < args.len() {
-            let key = match args[i] {
-                "--delay-ms" => "delay_ms",
-                "--interval-ms" => "interval_ms",
-                "--ignore-bottom" => "ignore_bottom",
-                "--height" => "height",
-                _ => "amount",
-            }
+            let key = option_key(args[i])
             request = shatter.put(request, key, "${std.num.parse_u64(args[i+1]) ?? 30001}")
             i += 2
         } else if args[i] == "--window" && i + 1 < args.len() {

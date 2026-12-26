@@ -9,14 +9,10 @@ priv fn share_basename(path: str) -> str {
 
 priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { World } {
     let request = initial.clone()
+    let op = shatter.text(initial, "ask")
     let index = start
     while index < args.len() {
         let option = args[index]
-        if option == "--sound" && shatter.text(initial, "ask") == "share" {
-            request = shatter.put(request, "sound", "true")
-            index += 1
-            continue
-        }
         if option == "--answers-stdin" {
             if std.sys.Stdio.is_tty(0) { return usage("Pipe a JSON object of public prompt answers.") }
             let .Some(answers) = stdin_text(65536) else { return usage("Keep answers under 64 KB.") }
@@ -25,53 +21,37 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             index += 1
             continue
         }
-        if option == "--recursive" && shatter.text(initial, "ask") == "share.folder" {
+        if option == "--recursive" && op == "share.folder" {
             index += 1
             continue
         }
-        if option == "--pre-copy" || option == "--front" {
-            request = shatter.put(request, if option == "--front" { "front" } else { "pre_copy" }, "true")
-            index += 1
-            continue
-        }
-        if option == "--yes" {
-            request = shatter.put(request, "yes", "true")
+        if option == "--pre-copy" || option == "--front" || option == "--yes" || (option == "--sound" && op == "share") {
+            request = shatter.put(request, option_key(option), "true")
             index += 1
             continue
         }
         let flag = picture_flag(option)
-        if !flag.is_empty() && shatter.text(initial, "ask") == "share" {
+        if !flag.is_empty() && op == "share" {
             request = shatter.put(request, flag, "true")
             index += 1
             continue
         }
         if index + 1 >= args.len() { return usage("Give a value for $option.") }
         let value = args[index + 1]
-        if (option == "--max-kb" || option == "--max-bytes") && shatter.text(initial, "ask") == "share" {
+        if (option == "--max-kb" || option == "--max-bytes") && op == "share" {
             request = picture_limit(request, option, value)
             if !shatter.text(request, "code").is_empty() { return request }
             index += 2
             continue
         }
         let field = match option {
-            "--id" => "id",
-            "--uploader" => "uploader",
-            "--format" | "--quality" if shatter.text(initial, "ask") == "share" => option[2..].clone(),
-            "--link-pattern" if shatter.text(initial, "ask") == "share" || shatter.text(initial, "ask") == "uploader.test" => "link_pattern",
-            "--link-replacement" if shatter.text(initial, "ask") == "share" || shatter.text(initial, "ask") == "uploader.test" => "link_replacement",
-            "--to" if shatter.text(initial, "ask") == "share" => "to",
+            "--format" | "--quality" | "--to" if op == "share" => option_key(option),
+            "--link-pattern" | "--link-replacement" if op == "share" || op == "uploader.test" => option_key(option),
             "--file" => "path",
             "--input-file" => "input_path",
             "--value-file" => "value_path",
-            "--after" => "after",
-            "--pasteboard" => "pasteboard",
-            "--retries" => "retries",
-            "--fallback" => "fallback",
-            "--transfer" => "transfer",
-            "--timeout" => "timeout",
-            "--choice" => "choice",
-            "--limit" => "limit",
-            "--method" => "method",
+            "--id" | "--uploader" | "--after" | "--pasteboard" | "--retries" | "--fallback" |
+            "--transfer" | "--timeout" | "--choice" | "--limit" | "--method" => option_key(option),
             _ => return usage("Use describe to see upload options."),
         }
         if (field == "link_pattern" || field == "link_replacement") && !shatter.field(request, field).is_null() {
@@ -91,7 +71,7 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
         }
         index += 2
     }
-    request.clone()
+    request
 }
 
 priv fn upload_ask(action: str, id: str, args: Vec<str>, start: u64, dry: bool) -> str needs { World } {

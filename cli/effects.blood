@@ -6,8 +6,7 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
     let i = start
     while i < args.len() {
         if batch && (args[i] == "--reveal" || args[i] == "--front") {
-            let key = if args[i] == "--front" { "front" } else { "reveal" }
-            req = shatter.put(req, key, "true")
+            req = shatter.put(req, option_key(args[i]), "true")
             i += 1
             continue
         }
@@ -113,12 +112,8 @@ pub fn effects_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let source = args.get(2) ?? ""
     if source.is_empty() { return usage("Give a picture path or capture ID. Run shatter describe for effect commands.") }
     if verb == "batch" {
-        let paths: Vec<str> = []
         let i: u64 = 2
-        while i < args.len() && !args[i].starts_with("--") {
-            paths.push(picture_source(args[i]))
-            i += 1
-        }
+        let paths = path_arguments(args, mut i, true)
         let request = "{\"ask\":\"effects.batch\",\"paths\":${std.json.encode(paths)},\"dry\":$dry}"
         return effect_options(args, i, request, true, true)
     }

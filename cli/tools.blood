@@ -10,33 +10,35 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
             "--absolute" | "--hidden-files" | "--hidden-folders" | "--footer" | "--blank-lines" => true,
             _ => false,
         }
-        if toggle && allowed.contains(key) {
-            request = shatter.put(request, key[2..key.len()].clone().replace("-", "_"), "true")
+        if !allowed.contains(key) { return usage("Check the option $key in describe.") }
+        if toggle {
+            request = shatter.put(request, option_key(key), "true")
             i += 1
             continue
         }
-        if !allowed.contains(key) || i + 1 >= args.len() { return usage("Check the option $key in describe.") }
-        let field = if key == "--compare" { "right" } else if key == "--css" { "input_path" } else { key[2..key.len()].clone().replace("-", "_") }
+        if i + 1 >= args.len() { return usage("Check the option $key in describe.") }
+        let field = if key == "--compare" { "right" } else if key == "--css" { "input_path" } else { option_key(key) }
         let value = args[i + 1]
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
-        if key == "--compare" || key == "--out" || key == "--folder" || key == "--path" || key == "--css" {
-            request = shatter.put(request, field, shatter.quote(absolute(value)))
-        } else if key == "--sizes" {
-            let sizes: Vec<u64> = []
-            for part in value.split(",") {
-                let number: Option<u64> = try std.num.parse_u64(part.trim())
-                let .Some(size) = number else { return usage("Give --sizes as pixels separated by commas.") }
-                sizes.push(size)
+        match key {
+            "--compare" | "--out" | "--folder" | "--path" | "--css" => { request = shatter.put_text(request, field, absolute(value)) }
+            "--sizes" => {
+                let sizes: Vec<u64> = []
+                for part in value.split(",") {
+                    let size = std.num.parse_u64(part.trim()) ?? return usage("Give --sizes as pixels separated by commas.")
+                    sizes.push(size)
+                }
+                request = shatter.put(request, field, std.json.encode(sizes))
             }
-            request = shatter.put(request, field, std.json.encode(sizes))
-        } else if key == "--button" || key == "--type" || key == "--url" || key == "--host" || key == "--session" || key.ends_with("-color") {
-            request = shatter.put_text(request, field, value)
-        } else if key == "--algorithm" || key == "--job" || key == "--find" || key == "--pattern" || key == "--color" || key == "--other" || key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
-            request = shatter.put(request, field, shatter.quote(value))
-        } else {
-            let parsed: Option<u64> = try std.num.parse_u64(value)
-            let .Some(number) = parsed else { return usage("Give a whole number for $key.") }
-            request = shatter.put(request, field, "$number")
+            "--button" | "--type" | "--url" | "--host" | "--session" | "--algorithm" | "--job" | "--find" |
+            "--pattern" | "--color" | "--other" | "--direction" | "--align" | "--format" | "--mode" | "--fill" |
+            "--check" | "--pasteboard" | "--uploader" | "--name" | "--left-color" | "--right-color" | "--middle-color" => {
+                request = shatter.put_text(request, field, value)
+            }
+            _ => {
+                let number = std.num.parse_u64(value) ?? return usage("Give a whole number for $key.")
+                request = shatter.put(request, field, "$number")
+            }
         }
         i += 2
     }
@@ -131,8 +133,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let i: u64 = 2
             if args.len() > 3 && !args[2].starts_with("--") {
                 for key in ["x","y"] {
-                    let number: Option<i64> = try std.num.parse_i64(args[i])
-                    let .Some(value) = number else { return usage("Give X and Y in points or file pixels.") }
+                    let value = std.num.parse_i64(args[i]) ?? return usage("Give X and Y in points or file pixels.")
                     input = shatter.put(input,key,"$value")
                     i += 1
                 }
@@ -150,8 +151,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if i + keys.len() > args.len() { return usage("Check the coordinates or color in describe.") }
             if sample { input = shatter.put(input, "path", shatter.quote(absolute(args[2]))) }
             for key in keys {
-                let value: Option<i64> = try std.num.parse_i64(args[i])
-                let .Some(n) = value else { return usage("Use whole numbers for $key.") }
+                let n = std.num.parse_i64(args[i]) ?? return usage("Use whole numbers for $key.")
                 input = shatter.put(input, key, "$n")
                 i += 1
             }
@@ -165,8 +165,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if verb == "clone" {
                 if args.len() < 8 { return usage("Use clone FILE X Y W H X2 Y2 --out PNG.") }
                 for key in ["x","y","w","h","x2","y2"] {
-                    let n: Option<u64> = try std.num.parse_u64(args[i])
-                    let .Some(value) = n else { return usage("Use whole pixels for $key.") }
+                    let value = std.num.parse_u64(args[i]) ?? return usage("Use whole pixels for $key.")
                     req = shatter.put(req, key, "$value")
                     i += 1
                 }
@@ -179,12 +178,8 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
             tool_flags(args, 2, req, ["--columns", "--rows", "--folder"])
         }
         "combine" | "resize" => {
-            let paths: Vec<str> = []
             let i: u64 = 1
-            while i < args.len() && !args[i].starts_with("--") {
-                paths.push(picture_source(args[i]))
-                i += 1
-            }
+            let paths = path_arguments(args, mut i, true)
             req = shatter.put(req, "paths", std.json.encode(paths))
             if verb == "resize" { return tool_flags(args, i, req, ["--max", "--folder", "--pattern", "--width", "--height", "--mode", "--fill", "--format", "--quality"]) }
             tool_flags(args, i, req, ["--out", "--direction", "--gap", "--wrap", "--align", "--fill"])

@@ -46,14 +46,9 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 return usage("Set the live pin before picturing it. Only --file takes --zoom and --opacity.")
             }
         }
-        if option == "--shadow" || option == "--no-shadow" {
-            req = shatter.put(req, "shadow", std.json.encode(option == "--shadow"))
-        } else if option == "--smooth" || option == "--no-smooth" {
-            req = shatter.put(req, "smooth", std.json.encode(option == "--smooth"))
-        } else if option == "--center" || option == "--no-center" {
-            req = shatter.put(req, "center", std.json.encode(option == "--center"))
-        } else if option == "--click-through" || option == "--no-click-through" {
-            req = shatter.put(req, "click_through", std.json.encode(option == "--click-through"))
+        if option == "--shadow" || option == "--no-shadow" || option == "--smooth" || option == "--no-smooth" ||
+           option == "--center" || option == "--no-center" || option == "--click-through" || option == "--no-click-through" {
+            req = switch_option(req, option)
         } else if option == "--hidden" || option == "--show" {
             req = shatter.put(req, "hidden", std.json.encode(option == "--hidden"))
         } else {
@@ -62,11 +57,11 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
             match option {
                 "--out" if action == "shot" => { req = shatter.put_text(req, "out", absolute(args[i])) }
                 "--anchor" | "--border-color" | "--background" => {
-                    req = shatter.put_text(req, option[2..option.len()].clone().replace("-", "_"), args[i])
+                    req = shatter.put_text(req, option_key(option), args[i])
                 }
                 "--border" | "--inset" | "--zoom-step" | "--opacity-step" | "--collapsed-size" => {
                     let value = std.num.parse_u64(args[i]) ?? 100001
-                    req = shatter.put(req, option[2..option.len()].clone().replace("-", "_"), "$value")
+                    req = shatter.put(req, option_key(option), "$value")
                 }
                 "--x" | "--y" | "--zoom" | "--opacity" => {
                     let .Ok(value) = try std.num.parse_f64(args[i]) else { return usage("Give a number for $option.") }

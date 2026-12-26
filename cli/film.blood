@@ -33,7 +33,7 @@ pub fn video_edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
         let option = args[i]
         i += 1
         if !option.starts_with("--") { return usage("Give options as --field VALUE.") }
-        let key = option[2..].clone().replace("-","_")
+        let key = option_key(option)
         if key == "mute" || key == "zooms" || (!edit && key == "lossless") { request = shatter.put(request,key,"true"); continue }
         if i >= args.len() { return usage("Give $option a value.") }
         let value = args[i]

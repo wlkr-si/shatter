@@ -12,7 +12,7 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
     while i < args.len() {
         let option = args[i]
         if option == "--lossless" || option == "--two-pass" || option == "--keep-separate" || option == "--random" || option == "--header" || option == "--shadow" || option == "--no-times" {
-            request = shatter.put(request, option[2..].clone().replace("-", "_"), "true")
+            request = shatter.put(request, option_key(option), "true")
             i += 1
             continue
         }
@@ -21,7 +21,7 @@ pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
         match option {
             "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
             "--suffix" | "--for" | "--preset" | "--codec" | "--audio" | "--hardware" | "--tone-map" | "--job" => {
-                request = shatter.put_text(request, option[2..].clone().replace("-", "_"), value)
+                request = shatter.put_text(request, option_key(option), value)
             }
             "--args" => {
                 if !shatter.parse_json(value).is_array() { return usage("Give --args a JSON array of strings.") }

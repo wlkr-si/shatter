@@ -5,11 +5,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let request = action_request(args, dry)
     let i: u64 = 2
     if verb == "join" {
-        let paths: Vec<str> = []
-        while i < args.len() && !args[i].starts_with("--") {
-            paths.push(absolute(args[i]))
-            i += 1
-        }
+        let paths = path_arguments(args, mut i, false)
         request = shatter.put(request, "paths", std.json.encode(paths))
     } else if verb != "sample" {
         if i >= args.len() || args[i].starts_with("--") { return usage("Give the video file first.") }
@@ -23,8 +19,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
             let rect = "{}"
             for key in ["x", "y", "w", "h"] {
                 i += 1
-                let parsed: Option<u64> = try std.num.parse_u64(args[i])
-                let .Some(n) = parsed else { return usage("Give a crop in whole pixels from the top left.") }
+                let n = std.num.parse_u64(args[i]) ?? return usage("Give a crop in whole pixels from the top left.")
                 rect = shatter.put(rect, key, "$n")
             }
             request = shatter.put(request, "crop", rect)
@@ -37,7 +32,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
             continue
         }
         if !option.starts_with("--") || i + 1 >= args.len() { return usage("Give a value after each video option.") }
-        let key = option[2..].clone().replace("-", "_")
+        let key = option_key(option)
         if key == "ask" || key == "dry" || key == "path" || key == "paths" { return usage("Unknown option $option.") }
         let value = args[i + 1].clone()
         if option == "--max-kb" {
@@ -114,17 +109,11 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
             _ if verb == "stop" => return usage("Use record stop [--out FILE] [--wait]."),
             "--front" if verb == "setup" => { request = shatter.put(request, "front", "true") }
-            "--timer" | "--no-timer" => { request = shatter.put(request, "timer", "${option == "--timer"}") }
-            "--labels" | "--no-labels" => { request = shatter.put(request, "labels", "${option == "--labels"}") }
-            "--no-system-audio" => { request = shatter.put(request, "system_audio", "false") }
-            "--no-microphone" => { request = shatter.put(request, "microphone", "false") }
             "--sample" => { request = shatter.put_text(request, "source", "sample") }
-            "--no-pointer" => { request = shatter.put(request, "pointer", "false") }
-            "--highlight" | "--no-highlight" => { request = shatter.put(request, "highlight", "${option == "--highlight"}") }
-            "--clicks" => { request = shatter.put(request, "clicks", "true") }
-            "--system-audio" => { request = shatter.put(request, "system_audio", "true") }
-            "--microphone" => { request = shatter.put(request, "microphone", "true") }
-            "--no-controls" => { request = shatter.put(request, "controls", "false") }
+            "--timer" | "--no-timer" | "--labels" | "--no-labels" | "--system-audio" | "--no-system-audio" |
+            "--microphone" | "--no-microphone" | "--highlight" | "--no-highlight" | "--clicks" | "--no-pointer" | "--no-controls" => {
+                request = switch_option(request, option)
+            }
             "--audio-only" => { request = shatter.put_text(request, "format", "m4a") }
             "--gif" => { request = shatter.put_text(request, "format", "gif") }
             "--area" => {
@@ -134,7 +123,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--format" | "--colors" | "--palette" | "--dither" | "--countdown" | "--microphone-id" | "--quality" | "--bitrate" | "--codec" | "--duration" | "--display" | "--window" | "--fps" | "--max-bytes" | "--width" | "--gif-fps" => {
                 if i >= args.len() { return usage("Give a value after $option.") }
                 let value = args[i].clone()
-                let key = option[2..].clone().replace("-", "_")
+                let key = option_key(option)
                 let encoded = match key {
                     "format" | "codec" | "palette" | "dither" | "microphone_id" => shatter.quote(value),
                     _ => value.clone(),

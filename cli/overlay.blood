@@ -79,6 +79,11 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "type" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"type\",\"text\":${shatter.quote(values[0])},$flags}"),
         "undo" if values.is_empty() => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":\"undo\",$flags}"),
         "key" | "press" if values.len() == 1 => ask("{\"ask\":\"overlay.act\",\"action\":\"key\",\"key\":${shatter.quote(values[0])},$flags}"),
+        "click" if values.len() == 2 => {
+            let down = point_pick("down", values, 0, flags)
+            if !shatter.text(down, "error").is_empty() { return down }
+            point_pick("up", values, 0, flags)
+        }
         "drag" if values.len() == 4 => {
             for value in values {
                 let _ = try { std.num.parse_i64(value)? } catch { std.Malformed { .. } | std.Overflow { .. } => return usage("Give four integer coordinates.") }

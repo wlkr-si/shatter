@@ -140,12 +140,30 @@ priv fn Selection.trace(mut s: Selection, action: str) {
     let y = std.num.min(r.y,s.y)
     let last = s.points.len()
     if last == 0 || s.x != s.points[last-1].x || s.y != s.points[last-1].y {
-        if last < 4096 { s.points.push(PickPoint { x: s.x, y: s.y }) }
+        if last == 4096 {
+            let shorter: Vec<PickPoint> = []
+            for i in 0..last {
+                let p = s.points[i]
+                if i % 2 == 0 || p.x == r.x || p.y == r.y || p.x == r.x + r.w || p.y == r.y + r.h {
+                    shorter.push(p)
+                }
+            }
+            if shorter.len() < last { s.points = shorter }
+            else { let _ = s.points.pop() ?? PickPoint { x: s.x, y: s.y } }
+        }
+        s.points.push(PickPoint { x: s.x, y: s.y })
         s.rect = PickBox { x, y, w: std.num.max(s.x,r.x + r.w) - x, h: std.num.max(s.y,r.y + r.h) - y }
     }
     if action == "up" {
         s.dragging = false
-        s.fixed = s.rect.valid() && s.points.len() >= 3
+        s.fixed = false
+        if s.rect.valid() && s.points.len() >= 3 {
+            let a = s.points[0]
+            let b = s.points[1]
+            for c in s.points {
+                if (b.x-a.x)*(c.y-a.y) != (b.y-a.y)*(c.x-a.x) { s.fixed = true; break }
+            }
+        }
         if !s.fixed {
             s.rect = PickBox {}
             s.points.clear()

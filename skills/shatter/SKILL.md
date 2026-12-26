@@ -42,7 +42,7 @@ Use the returned capture ID so another capture cannot change the target. `latest
 
 Export writes fresh pixels. Check the result visually before sharing because OCR can miss words. Use `clipboard write finished.png --pasteboard NAME` for a private copy. Omit the named board only with clipboard approval.
 
-Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and `overlay drag 40 60 220 150`. Use `overlay undo` or `overlay shot FILE` before `overlay key return` keeps the original and editable marks. Use `overlay press copy --pasteboard NAME` for a private copy instead.
+Use `overlay open FILE`, `overlay drag 20 20 640 480`, `overlay tool arrow` and `overlay drag 40 60 220 150`. Use `overlay tool text`, `overlay click 80 90` and `overlay type "Check this"` for a label. Use `overlay undo` or `overlay shot FILE` before `overlay key return` keeps the original and editable marks. Use `overlay press copy --pasteboard NAME` for a private copy instead.
 
 Use `overlay mode ruler` then drag for size, distance and angle in points and pixels. Use `overlay mode picker`, `overlay format oklch` and `overlay pick 40 40 --pasteboard NAME` to copy a frozen pixel. Move without copying with `overlay move X Y`. Read `overlay state` or `overlay shot FILE` and switch back with `overlay mode capture`.
 

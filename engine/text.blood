@@ -198,13 +198,31 @@ priv fn words_stamp(dir: str) -> str needs { std.sys.Fs } {
     if indexed.is_empty() { "" } else { "${watch_key(info)}:$indexed" }
 }
 
+priv fn readable_words(raw: str) -> bool {
+    let .Ok(page) = try std.json.decode<shatter.Reading>(raw) else { return false }
+    if page.w <= 0 || page.h <= 0 { return false }
+    let codes = shatter.field(raw, "codes")
+    if codes.is_null() { return true }
+    if !codes.is_array() { return false }
+    for i in 0..codes.len() {
+        let code = codes.at(i) ?? .Null
+        if !(code.get("text") ?? .Null).is_str() || !(code.get("kind") ?? .Null).is_str() { return false }
+    }
+    true
+}
+
+priv fn damaged_corrections() -> str {
+    shatter.refuse("refused", "The saved corrections are unreadable. Restore this capture from a backup.")
+}
+
 priv fn words_corrected(id: str, stamp: str) -> str needs { World } fails { std.sys.IoError } {
     let dir = "${home()}/captures/$id"
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     if stamp != words_stamp(dir) { return words_conflict() }
     let page = read_json("$dir/text.json") ?? ""
-    if shatter.flag(page, "corrected") && shatter.text(page, "indexed") == (index_stamp(dir) ?? "") { page } else { "" }
+    if !shatter.flag(page, "corrected") || shatter.text(page, "indexed") != (index_stamp(dir) ?? "") { return "" }
+    if readable_words(page) { page } else { damaged_corrections() }
 }
 
 priv fn words_conflict() -> str { shatter.refuse("conflict", "The picture or reading changed. Open Words again.") }
@@ -251,7 +269,7 @@ priv fn keep_word_page(revision: WordRevision, page: str, request: str) -> str n
     let prior = read_json(file) ?? ""
     let options = shatter.text(request, "word_options")
     let same_revision = shatter.text(prior, "indexed") == indexed
-    if same_revision && shatter.text(prior, "word_options") == options && shatter.field(prior, "lines").is_array() {
+    if same_revision && shatter.text(prior, "word_options") == options && readable_words(prior) {
         return shatter.put_text(prior, "reading", reading_identity(file))
     }
     if same_revision && !shatter.text(prior, "word_options").is_empty() && revision.token != reading_identity(file) { return words_conflict() }
@@ -283,7 +301,9 @@ pub fn words_view(request: str) -> str needs { World } {
     let prior = if token.is_empty() { "" } else { read_json("$dir/text.json") ?? "" }
     let valid = !dir.is_empty() && shatter.text(prior, "indexed") == (index_stamp(dir) ?? "")
     let page = ""
-    if !valid || shatter.text(prior, "word_options") != options || !shatter.field(prior, "lines").is_array() {
+    let intact = valid && readable_words(prior)
+    if valid && !intact && shatter.flag(prior, "corrected") { return damaged_corrections() }
+    if !intact || shatter.text(prior, "word_options") != options {
         let raw = shatter.native.call("text.read", query)
         if !shatter.text(raw, "code").is_empty() { return raw }
         page = shatter.reading_order(raw)
@@ -341,7 +361,7 @@ priv fn words_change(request: str) -> str needs { World } fails { std.sys.IoErro
     let token = reading.as_str() ?? ""
     if !reading.is_null() && token.is_empty() { return shatter.refuse("usage", "Give a reading token from text view.") }
     if !token.is_empty() && token != reading_identity(file) { return words_conflict() }
-    if shatter.text(page, "indexed") != stamp || !shatter.field(page, "lines").is_array() {
+    if shatter.text(page, "indexed") != stamp || !readable_words(page) {
         return shatter.refuse("not-found", "Read the current picture with text view first.")
     }
     if !shatter.flag(page, "corrected") && shatter.text(page, "word_options").is_empty() { return words_conflict() }

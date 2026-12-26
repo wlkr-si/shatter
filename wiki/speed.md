@@ -99,6 +99,8 @@ After adding size tracking, the same live workload on a signed build without the
 
 ## Repeat it
 
+The earlier live runs on separate builds are historical. [The picker decision](macos-picker-dialog.md) supersedes that procedure. Use the file workload on development builds. Live checks require the installed app and approval.
+
 ```sh
 shatter describe bench --json
 shatter bench --runs 7 --json

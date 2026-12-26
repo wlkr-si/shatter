@@ -7,3 +7,7 @@
 - [first-trial.md](first-trial.md): the first agent trial, command counts and remaining gaps
 - [threats.md](threats.md): what hostile files, links, servers and programs were tried, what broke and what is accepted
 - [speed.md](speed.md) covers capture latency, large libraries, idle wakes and memory under load.
+- [Requests and timers](requests.md) covers client and resident behavior, lock waits and native callbacks.
+- [Library](library.md) explains capture publication, undo, visibility, saved files and cached sizes.
+- [Transfers](transfers.md) explains recovery after a restore or an interrupted share.
+- [Rough use](rough.md) records the file workload and how to repeat it.

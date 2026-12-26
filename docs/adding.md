@@ -20,7 +20,7 @@ pub fn dimensions(request: str) -> str needs { World } {
 }
 ```
 
-2. Add `"dimensions" => dimensions(request),` to the match in `answer` in `engine/dispatch.blood`, before the fallback. Use the checked `request` after `visible_request`. Keep `input` out of the handler.
+2. Add `"dimensions" => dimensions(request),` to the match in `answer_client` in `engine/dispatch.blood`, before the fallback. Use the checked `request` after `visible_request`. Keep `input` out of the handler.
 
 3. Create `cli/dimensions.blood`. The command receives the verb at index zero, with `--json` and `--dry-run` already removed.
 

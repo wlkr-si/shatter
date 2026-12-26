@@ -21,7 +21,7 @@ Counts exclude discovery, verification and cleanup. The separate import, read, e
 
 ## Gaps
 
-- A compare call with only one input directs the agent back to the catalog. The trial reported this on [issue #14](https://github.com/wlkr-si/shatter/issues/14).
+- **Verified fixed on 2026-12-26.** The one-input compare gap from [issue #14](https://github.com/wlkr-si/shatter/issues/14) is closed in the CLI. The reply now says `Use shatter compare LEFT RIGHT [--out DIFF.png].`
 - OCR returned an empty result on a region with no readable text. OCR can also miss sensitive text. Check a flattened result before sharing. The library keeps the original and its indexed text.
 - The command catalog lists every public request name and CLI syntax. Common capture and read requests include targeted JSON examples. Other requests may still need help translating CLI switches into JSON.
 - The trial proved an existing Desktop grant on this Mac. It did not exercise a fresh permission grant or public uploads.

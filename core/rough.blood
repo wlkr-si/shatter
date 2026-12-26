@@ -37,7 +37,7 @@ pub fn rough_case(name: str, row: u64, fileset: RoughFiles) -> str {
     let folder = quote("$dir/tiles")
     let watch = quote("$dir/drop")
     let fields = match name {
-        "status" | "describe" | "skill" | "logs" | "settings.list" | "watch.list" | "workflow.list" | "stickers.list" |
+        "status" | "describe" | "skill" | "logs" | "bench" | "settings.list" | "watch.list" | "workflow.list" | "stickers.list" |
         "history.list" | "history.stats" | "trash" | "edit.kinds" | "image.formats" | "effects.list" | "effects.preset.list" |
         "screen.permission" | "displays" | "windows" | "pointer" | "network" | "scroll.status" | "scroll.stop" |
         "capture.status" | "capture.stop" | "text.languages" | "record.pause" | "record.resume" | "record.discard" | "record.restart" | "record.stop" |

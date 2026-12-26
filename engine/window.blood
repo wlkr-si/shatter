@@ -269,7 +269,11 @@ priv fn chord(text: str) -> str fails { WindowError } {
 
 priv fn leave_to_person(door: str, step: Step) needs { World } fails { WindowError } {
     let held: Vec<str> = ["confirm-allow", "after-open", "words-open-link", "reveal-sxcu", "save-storage", "save-sxcu", "import-uploader", "metadata-open-confirm"]
+    held.append_move(["workflow-next", "workflow-skip", "workflow-stop", "goal-send", "goal-markup", "goal-keep", "goal-read", "goal-pin"])
     let s = screen(door)?
+    for part in s.parts {
+        if part.key.starts_with("stop-run-") { held.push(part.key.clone()) }
+    }
     if !s.parts.any({ p => held.contains(p.key) }) { return }
     match step {
         .Show { .. } | .Scroll { .. } | .Wait { .. } | .Type { .. } => return,

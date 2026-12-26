@@ -30,6 +30,9 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool) -> str 
             if op.starts_with("connect.") {
                 return rpc_error(id, -32602, "Use the Shatter command in a terminal to manage agent settings.")
             }
+            if op == "workflow.next" || op == "workflow.skip" || op == "workflow.choose" || op == "workflow.stop" {
+                return rpc_error(id, -32602, "Leave workflow choices to the person in the Shatter window or a terminal.")
+            }
             if op == "workflow.allow" {
                 return rpc_error(id, -32602, "Ask the person to review and allow this workflow in the Shatter window or a terminal. It can run programs or send files.")
             }

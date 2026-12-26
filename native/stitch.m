@@ -42,7 +42,7 @@ static CGContextRef ReadFrame(NSString *path, int w, int h, ShatterError error) 
   return context;
 }
 
-static NSData *Signature(Frame f) {
+static NSMutableData *Signature(Frame f) {
   NSMutableData *data = [NSMutableData dataWithLength:f.h * Columns * sizeof(float)];
   float *row = data.mutableBytes;
   for (int y = 0; y < f.h; y++, row += Columns) {
@@ -57,12 +57,23 @@ static NSData *Signature(Frame f) {
   return data;
 }
 
-static BOOL Different(const float *a, const float *b) {
-  for (int x = 0; x < Columns; x++) if (fabsf(a[x] - b[x]) > 2) return YES;
+static BOOL Different(const float *a, const float *b, float threshold, int tolerance) {
+  for (int x = 0; x < Columns; x++) if (fabsf(a[x] - b[x]) > threshold && --tolerance < 0) return YES;
   return NO;
 }
 
-static int FixedEdge(const float *rows, int h, int count, BOOL bottom) {
+static int FixedEdge(NSArray<NSMutableData *> *strips, int h, BOOL bottom) {
+  const float *rows = strips.firstObject.bytes;
+  int count = h/3, exact = count;
+  for (NSUInteger i = 1; i < strips.count; i++) {
+    const float *next = strips[i].bytes;
+    for (int n = 0; n < count; n++) {
+      int at = (bottom ? h-1-n : n) * Columns;
+      if (n < exact && Different(rows+at, next+at, 2, 0)) exact = n;
+      if (Different(rows+at, next+at, 2, 5)) count = n;
+    }
+  }
+  if (count == h/3) count = exact;
   if (count < 2 || count >= h / 3) return 0;
   int detail = 0, boundary = 0;
   float strength = 0;
@@ -79,10 +90,10 @@ static int FixedEdge(const float *rows, int h, int count, BOOL bottom) {
       strength = contrast;
       boundary = n;
     }
-    if (edge && n <= count) detail++;
+    if (edge && n <= exact) detail++;
   }
   if (boundary) return boundary;
-  return detail >= 3 ? count : 0;
+  return detail >= 3 ? exact : 0;
 }
 
 static NSData *Margin(Frame f) {
@@ -101,10 +112,10 @@ static BOOL Contrast(uint32_t a, uint32_t b) {
   return NO;
 }
 
-static int SameSide(Frame current, const uint32_t *first, int limit, int ignored, BOOL right) {
+static int SameSide(Frame current, const uint32_t *first, int limit, int ignored, BOOL right, int inset) {
   for (int y = 0; y < current.h - ignored && limit; y++) {
     int start = y * current.w + (right ? current.w-1 : 0);
-    for (int x = 0; x < limit; x++) {
+    for (int x = inset; x < limit; x++) {
       int i = right ? start-x : start+x;
       if (current.pixels[i] != first[i]) {
         limit = x;
@@ -128,7 +139,7 @@ static int Sidebar(Frame first, int limit, int top, int bottom, BOOL right) {
     }
     if (detail >= 12 && edge * 4 >= (first.h-top-bottom) * 3) return x;
   }
-  return 0;
+  return detail >= 12 && limit >= first.w/10 ? limit : 0;
 }
 
 static void DrawSidebar(Frame frame, int top, int height, uint32_t *output, int width, int rows, int x, int count) {
@@ -173,6 +184,16 @@ static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int d
   }
   int gap = w - first - 1;
   if (first < 0 || gap > 12 || first - last < 1 || last == 0) return 0;
+  while (last > 0) {
+    int moving = 0;
+    for (int y = top; y < h-bottom && moving < 4; y++) {
+      int i = y*w + first, j = y*w + last-1;
+      moving = a[i] == a[j] && b[i] == b[j] && Contrast(a[i], b[i]) ? moving+1 : 0;
+    }
+    if (moving < 4) break;
+    last--;
+  }
+  if (!last) return 0;
   for (int i = 0; i < gap && last > 0; i++) {
     int same = 0;
     for (int y = 0; y < h; y++) same += a[y*w+last-1] == a[(y+1)*w-1];
@@ -182,58 +203,36 @@ static int ScrollBar(NSData *one, NSData *two, int h, int top, int bottom, int d
   return w - last;
 }
 
-static NSData *Gradients(NSData *signature, int top, int rows, int w, int leading, int trailing) {
-  const float *first = (const float *)signature.bytes + top * Columns;
-  NSMutableData *values = [NSMutableData dataWithLength:rows * Columns * sizeof(float)];
-  vDSP_vsub(first, 1, first + Columns, 1, values.mutableBytes, 1, rows * Columns);
+static NSData *Gradients(NSMutableData *signature, int top, int rows, int w, int leading, int trailing) {
+  float *data = (float *)signature.mutableBytes + top * Columns;
   if (leading || trailing) {
     int left = (leading * Columns + w-1) / w, rightEdge = (w-trailing) * Columns / w;
-    float *data = values.mutableBytes;
-    for (int y = 0; y < rows; y++) {
+    for (int y = 0; y <= rows; y++) {
       memset(data + y*Columns, 0, left * sizeof(float));
       memset(data + y*Columns + rightEdge, 0, (Columns-rightEdge) * sizeof(float));
     }
   }
+  NSMutableData *values = [NSMutableData dataWithLength:rows * Columns * sizeof(float)];
+  vDSP_vsub(data, 1, data + Columns, 1, values.mutableBytes, 1, rows * Columns);
   return values;
 }
 
-static NSDictionary *DistinctMatch(NSArray *matches, const float *a, const float *b, int rows) {
-  enum { Band = 4, Bands = Columns/Band };
-  NSMutableData *indices = [NSMutableData dataWithLength:2 * rows * Bands * sizeof(uint8_t)];
-  uint8_t *one = indices.mutableBytes, *two = one + rows*Bands;
-  static const float empty[Band] = {0};
-  for (int n = 0; n < matches.count; n++) {
-    int dy = [matches[n][@"dy"] intValue];
-    for (int y = MAX(0, -dy); y < rows-MAX(0, dy); y++) {
-      for (int x = 0; x < Bands; x++) {
-        int i = (y+dy)*Bands+x, j = y*Bands+x;
-        if (!memcmp(a+i*Band, empty, sizeof(empty)) || memcmp(a+i*Band, b+j*Band, sizeof(empty))) continue;
-        one[i] = one[i] ? UINT8_MAX : n+1;
-        two[j] = two[j] ? UINT8_MAX : n+1;
-      }
+static BOOL SharedDetail(const float *a, const float *b, int overlap) {
+  int detail = 0, run = 0;
+  BOOL close = YES;
+  for (int y = 0; y < overlap; y++, a += Columns, b += Columns) {
+    if (Different(a, b, .25, 0)) {
+      if (close && Different(a, b, 6, 0)) close = NO;
+      detail = run = 0;
+      continue;
     }
+    if (run && Different(a, a-Columns, 2, 0)) detail++;
+    if (++run >= overlap/7 && detail >= 4) return YES;
   }
-  int best = 0, runner = 0, index = 0;
-  for (int n = 0; n < matches.count; n++) {
-    int dy = [matches[n][@"dy"] intValue], votes = 0;
-    for (int y = MAX(0, -dy); y < rows-MAX(0, dy); y++) {
-      for (int x = 0; x < Bands; x++) {
-        if (one[(y+dy)*Bands+x] == n+1 && two[y*Bands+x] == n+1) {
-          votes++;
-          break;
-        }
-      }
-    }
-    if (votes > best) {
-      runner = best;
-      best = votes;
-      index = n;
-    } else runner = MAX(runner, votes);
-  }
-  return best >= MAX(6, rows/64) && best > runner*2 ? matches[index] : nil;
+  return close;
 }
 
-static NSArray *Matches(NSData *one, NSData *two, int rows) {
+static NSArray *Matches(NSData *one, NSData *two, int rows, NSData *first, NSData *second, int top) {
   const float *a = one.bytes, *b = two.bytes;
   NSMutableData *energy = [NSMutableData dataWithLength:2 * (rows + 1) * sizeof(double)];
   double *energyA = energy.mutableBytes, *energyB = energyA + rows + 1;
@@ -254,14 +253,13 @@ static NSArray *Matches(NSData *one, NSData *two, int rows) {
     float distance;
     vDSP_distancesq(a + startA * Columns, 1, b + startB * Columns, 1, &distance, overlap * Columns);
     double error = distance / energy;
-    if (error < 0.30) [matches addObject:@{@"dy": @(dy), @"error": @(error)}];
+    if (error >= 0.30) continue;
+    const float *left = (const float *)first.bytes + (top+startA)*Columns;
+    const float *right = (const float *)second.bytes + (top+startB)*Columns;
+    if (error == 0 ? !Different(left, right, 2, 0) : SharedDetail(left, right, overlap)) [matches addObject:@{@"dy": @(dy), @"error": @(error)}];
   }
   [matches sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"error" ascending:YES]]];
   if (matches.count > 128) [matches removeObjectsInRange:NSMakeRange(128, matches.count - 128)];
-  if (matches.count > 1 && [matches.firstObject[@"error"] doubleValue] > 0) {
-    NSDictionary *distinct = DistinctMatch(matches, a, b, rows);
-    if (distinct) return @[distinct];
-  }
   return matches;
 }
 
@@ -299,7 +297,7 @@ static NSDictionary *BetweenFrames(NSData *before, NSData *middle, NSData *after
 }
 
 static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
-  NSMutableArray<NSData *> *strips = [NSMutableArray array];
+  NSMutableArray<NSMutableData *> *strips = [NSMutableArray array];
   int w = 0, h = 0, top = 0, bottom = 0, right = 0, leading = 0, trailing = 0;
   NSData *reference = nil;
   NSMutableArray<NSData *> *margins = [NSMutableArray array];
@@ -313,28 +311,23 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
         CGContextRelease(context);
         return ShatterFail(error, @"refused", @"Use fewer frames or a smaller scroll area.");
       }
-      top = bottom = h / 3;
       leading = trailing = w / 2;
       reference = [NSData dataWithBytes:CGBitmapContextGetData(context) length:w*h*sizeof(uint32_t)];
     }
     Frame current = {w, h, CGBitmapContextGetData(context)};
-    NSData *strip = Signature(current);
+    NSMutableData *strip = Signature(current);
+    NSData *margin = Margin(current);
     if (strips.count) {
-      leading = SameSide(current, reference.bytes, leading, ignored, NO);
-      trailing = SameSide(current, reference.bytes, trailing, ignored, YES);
-      const float *a = strips.firstObject.bytes, *b = strip.bytes;
-      for (int y = 0; y < top; y++) if (Different(a + y*Columns, b + y*Columns)) top = y;
-      for (int n = 0; n < bottom; n++) {
-        int i = (h - 1 - n) * Columns;
-        if (Different(a + i, b + i)) bottom = n;
-      }
+      leading = SameSide(current, reference.bytes, leading, ignored, NO, 0);
+      int bar = ScrollBar(margins.firstObject, margin, h, 0, ignored, 0);
+      trailing = SameSide(current, reference.bytes, trailing, ignored, YES, bar);
     }
-    [margins addObject:Margin(current)];
+    [margins addObject:margin];
     [strips addObject:strip];
     CGContextRelease(context);
   }
-  top = FixedEdge(strips.firstObject.bytes, h, top, NO);
-  bottom = MAX(ignored, FixedEdge(strips.firstObject.bytes, h, bottom, YES));
+  top = FixedEdge(strips, h, NO);
+  bottom = MAX(ignored, FixedEdge(strips, h, YES));
   if (ignored && h - top - bottom < 32) return ShatterFail(error, @"usage", @"Leave at least 32 rows after ignoring the bottom edge.");
   Frame first = {w, h, reference.bytes};
   leading = Sidebar(first, leading, top, bottom, NO);
@@ -343,13 +336,13 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
   int rows = h - top - bottom - 1 - inset*2;
   NSMutableArray *pairs = [NSMutableArray array];
   NSData *earlier = nil, *previous = nil;
-  for (NSData *strip in strips) {
+  for (NSMutableData *strip in strips) {
     @autoreleasepool {
       NSData *current = Gradients(strip, top + inset, rows, w, leading, trailing);
       if (previous) {
-        NSArray *matches = Matches(previous, current, rows);
+        NSArray *matches = Matches(previous, current, rows, strips[pairs.count], strip, top + inset);
         if (earlier && !matches.count && ![pairs.lastObject count]) {
-          NSArray *outer = Matches(earlier, current, rows);
+          NSArray *outer = Matches(earlier, current, rows, strips[pairs.count-1], strip, top + inset);
           if (outer.count && [outer[0][@"error"] doubleValue] == 0 && (outer.count == 1 || [outer[1][@"error"] doubleValue] > 0)) {
             int step = [outer[0][@"dy"] intValue];
             NSDictionary *middle = BetweenFrames(earlier, previous, current, rows, step);
@@ -369,7 +362,7 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
     }
   }
   return @{@"w": @(w), @"h": @(h), @"top": @(top), @"bottom": @(bottom), @"right": @(right), @"ignored": @(ignored),
-           @"left_sidebar": @(leading), @"right_sidebar": @(trailing), @"pairs": pairs};
+           @"left_sidebar": @(leading), @"right_sidebar": @(MAX(0, trailing-right)), @"pairs": pairs};
 }
 
 static NSDictionary *Join(NSDictionary *input, ShatterError error) {

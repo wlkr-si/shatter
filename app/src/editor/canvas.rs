@@ -254,11 +254,11 @@ fn gesture(s: &mut Window, d: &mut Drag, tx: &mut Tx, frame: Frame, reduced: boo
         e.drag = None;
         return;
     }
-    let velocity = if reduced { [0.; 2] } else { d.velocity() };
-    advance(s, frame, p, [d.dx, d.dy], velocity, snapping, d.phase == Phase::Up, tx);
+    let release = (d.phase == Phase::Up).then(|| if reduced { [0.; 2] } else { d.velocity() });
+    advance(s, frame, p, [d.dx, d.dy], release, snapping, tx);
 }
 
-fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, velocity: Point, snapping: bool, finish: bool, tx: &mut Tx) {
+fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, release: Option<Point>, snapping: bool, tx: &mut Tx) {
     let e = &mut s.editor;
     let Some(mut g) = e.drag.take() else { return };
     if let Operation::Resize(_, _, origin) = &g.op {
@@ -304,7 +304,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, velocity
         }
         Operation::Pan(pan) => {
             e.pan = frame.clamp_pan([pan[0] + dx, pan[1] + dy]);
-            if moved && finish && velocity[0].hypot(velocity[1]) > 30. {
+            if let Some(velocity) = release.filter(|v| moved && v[0].hypot(v[1]) > 30.) {
                 e.coast = Some(Coast { from: e.pan, velocity, start: tx.clock(), viewport: frame.viewport });
                 tx.wake_after(Duration::from_millis(8))
             }
@@ -324,7 +324,7 @@ fn advance(s: &mut Window, frame: Frame, mut p: Point, [dx, dy]: Point, velocity
             Value::Null
         }
     };
-    if !finish {
+    if release.is_none() {
         e.drag = Some(g);
         return;
     }
@@ -399,7 +399,7 @@ fn key(s: &mut Window, frame: Frame, event: &KeyEvent, tx: &mut Tx) -> bool {
             cursor.start = None;
         }
         let delta = std::array::from_fn(|i| at[i] - start[i]);
-        advance(s, frame, frame.unmap(at), delta, [0.; 2], false, finish, tx);
+        advance(s, frame, frame.unmap(at), delta, finish.then_some([0.; 2]), false, tx);
     }
     true
 }

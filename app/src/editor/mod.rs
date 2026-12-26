@@ -382,7 +382,7 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
                         let editor = &mut s.editor;
                         if editor.id == id && editor.revision == Some(revision) && s.pending == 0 && editor.drag.is_none() {
                             let input = editor.input.take();
-                            editor.load(&reply, picture);
+                            editor.load(&reply, picture, tile.as_ref());
                             if let (Some(cache), Some(meta)) = (&s.cache, tile) {
                                 s.library.refresh_render(cache, meta);
                             }
@@ -402,7 +402,12 @@ pub(super) fn watch(handle: AppHandle<Window>) -> mpsc::Sender<Option<Watch>> {
 }
 
 impl Editor {
-    fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>)) {
+    fn load(&mut self, reply: &Value, (picture, plain): (Picture, Option<Picture>), tile: Option<&Value>) {
+        if let Some(meta) = tile {
+            self.name = caption(library::name(meta));
+        } else if reply["edited"] == true {
+            self.name = "Picture".into();
+        }
         self.number = None;
         self.font = None;
         self.doc = reply["edit"].clone();
@@ -588,7 +593,7 @@ impl Window {
                     return;
                 }
                 let e = &mut s.editor;
-                e.load(&reply, picture);
+                e.load(&reply, picture, tile.as_ref());
                 e.removed = removed;
                 if let (Some(cache), Some(meta)) = (&s.cache, tile) {
                     s.library.refresh_render(cache, meta);

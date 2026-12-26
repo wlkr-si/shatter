@@ -559,7 +559,12 @@ pub(super) fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     let Some(run) = waiting(&s.workflows) else { return false };
-    if e.key != Key::Escape && !matches!(tx.focused(), None | Some("tab-workflows")) { return false; }
+    let page_focus = matches!(tx.focused(), None | Some("tab-workflows"));
+    if e.mods != Default::default()
+        || !(page_focus || e.key == Key::Escape && tx.focus_within("workflow-prompt"))
+    {
+        return false;
+    }
     let goal = run["goals"].is_array();
     let action = match &e.key {
         Key::Escape => "stop",

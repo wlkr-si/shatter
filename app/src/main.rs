@@ -427,6 +427,9 @@ fn main() {
     .window_options(rune::WindowOptions::default().visible(!interactive))
     .on_key_capture(|s, event, tx| {
         if event.key == Key::Escape {
+            if tx.key_repeat() {
+                return true;
+            }
             if s.capture_menu || s.tools.menu {
                 return keys(s, event, tx);
             }

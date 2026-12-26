@@ -80,7 +80,7 @@ impl Window {
                     move || join(&ids),
                     move |s, joined| {
                         let l = &mut s.library;
-                        if l.picks != picked || l.query.text != query || l.filters != filters {
+                        if s.page != "Library" || l.picks != picked || l.query.text != query || l.filters != filters {
                             return;
                         }
                         l.anchor = field(&joined, "id").to_owned();
@@ -145,6 +145,9 @@ impl Window {
                             "save" => "Saved",
                             _ => "Tagged",
                         };
+                        if s.page != "Library" {
+                            return;
+                        }
                         s.search();
                         if let Some(why) = err {
                             s.fail(if n == 0 { why } else { format!("{what} {n}. {why}") })
@@ -245,8 +248,7 @@ pub(super) fn bar(l: &Library, k: Look) -> El {
 pub fn key(s: &mut Window, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.library.compare.is_some() {
         if e.key == Key::Escape {
-            s.library.compare = None;
-            s.library.restore_scroll(tx);
+            compare::close(s, tx);
             return true;
         }
         return false;

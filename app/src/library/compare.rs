@@ -8,6 +8,17 @@ pub(super) struct Compare {
     pub size: [f32; 2],
 }
 
+pub(super) fn close(s: &mut Window, tx: &mut Tx) {
+    let l = &mut s.library;
+    let cutout = l.compare.take().is_some_and(|compare| compare.cutout.is_some());
+    l.restore_scroll(tx);
+    if cutout && l.details {
+        tx.focus_when_shown("compare-cutout", tx.by_keys());
+    } else if l.picks.len() == 2 {
+        tx.focus_when_shown("compare", tx.by_keys());
+    }
+}
+
 pub(super) fn cutout(s: &mut Window, tx: &mut Tx) {
     let Some(item) = s.library.position().map(|i| &s.library.items[s.library.visible[i]]) else { return };
     let id = item.id().to_owned();
@@ -47,10 +58,7 @@ fn set_split(s: &mut Window, split: f32, tx: &mut Tx) {
 
 pub(super) fn view(s: &Window, k: Look, c: &Compare) -> El {
     let l = &s.library;
-    let mut header = row().w_full().h(36.).gap(12.).center_y().child(glyph(k, "close-compare", "Close comparison", &icons::X, |s, tx| {
-        s.library.compare = None;
-        s.library.restore_scroll(tx)
-    }));
+    let mut header = row().w_full().h(36.).gap(12.).center_y().child(glyph(k, "close-compare", "Close comparison", &icons::X, close));
     let mut stage = el().key("comparison").w_full().min_h(0.).grow(1.).fill(k.mat).clip_rounded(6.).on_layout(|s: &mut Window, [_, _, w, h]| {
         if let Some(c) = &mut s.library.compare {
             c.size = [w, h]

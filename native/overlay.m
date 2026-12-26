@@ -1263,7 +1263,9 @@ static void DrawSelection(SHFrozen *f, NSRect screen, BOOL editingText) {
 - (BOOL)toolbarKey:(NSEvent *)event {
   SHFrozen *frame = _frameSource;
   BOOL tab = event.keyCode == 48;
-  if (!frame.focusedTool && !(tab && (event.modifierFlags & NSEventModifierFlagControl))) return NO;
+  NSEventModifierFlags mods = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  if (_textEditor || (mods & (NSEventModifierFlagCommand | NSEventModifierFlagOption)) ||
+      ((mods & NSEventModifierFlagControl) && !tab) || (!frame.focusedTool && !(tab && (mods & NSEventModifierFlagControl)))) return NO;
   NSArray *buttons = [Buttons(frame,_desktop) filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *b, NSDictionary *bindings) {
     return [b[@"enabled"] boolValue];
   }]];

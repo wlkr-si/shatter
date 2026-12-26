@@ -34,7 +34,9 @@ fn save(s: &mut Window, rename: bool, tx: &mut Tx) {
             if s.library.draft.as_ref().is_some_and(|d| d.id == id) {
                 s.library.draft = None;
             }
-            s.search();
+            if s.page == "Library" {
+                s.search();
+            }
         },
     )
 }

@@ -5,6 +5,7 @@ pub struct RemoteItem {
     pub name: str
     pub folder: bool
     pub bytes: u64
+    pub kind: str = ""
 }
 
 pub fn remote_key(key: str, kind: str) -> bool {
@@ -50,9 +51,21 @@ pub fn remote_page(items: Vec<RemoteItem>, request: str) -> str {
     let query = std.text.lower(text(request, "search"))
     let sort = text(request, "sort")
     let rows = items.filter { item => query.is_empty() || std.text.lower(item.name).contains(query) }
+    for row in mut rows {
+        let parts = row.name.split(".")
+        row.kind = if row.folder { "Folder" } else if parts.len() < 2 { "File" } else {
+            match std.text.lower(parts[parts.len()-1]) {
+                "png" | "jpg" | "jpeg" | "heic" | "heif" | "tiff" | "tif" | "webp" | "gif" | "avif" | "bmp" | "ico" | "icns" => "Picture",
+                "mp4" | "mov" | "m4v" | "webm" => "Video",
+                "txt" | "md" | "json" | "xml" | "csv" => "Text",
+                _ => "File",
+            }
+        }
+    }
     rows.sort_by { a,b =>
         if sort == "size" && a.bytes != b.bytes { std.Ord.cmp(a.bytes,b.bytes) }
         else if sort == "kind" && a.folder != b.folder { if a.folder { .Less } else { .Greater } }
+        else if sort == "kind" && a.kind != b.kind { std.Ord.cmp(a.kind,b.kind) }
         else { std.Ord.cmp(a.name,b.name) }
     }
     if flag(request,"desc") { rows.reverse() }

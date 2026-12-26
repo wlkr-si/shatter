@@ -1008,12 +1008,14 @@ priv fn profile_output(id: str, request: str) -> str needs { World } fails { std
     if kind.is_empty() {
         portable = shatter.backup_profile(shatter.modern_profile(spec)).replace(shatter.BACKUP_REQUIRED,"REPLACE_CREDENTIAL")
     } else {
-        for key in ["Storage","Endpoint","Folder","Link","Host","Port","ContentType","Region","Expires"] {
+        for key in ["Storage","Endpoint","Folder","Link","Host","Port","ContentType","Region","Expires","RenameBucket","NoOverwrite","AllowInsecure"] {
             let value = shatter.field(raw,key)
             if !value.is_null() { portable = shatter.put(portable,key,value.encode()) }
         }
         if kind == "s3" {
             portable = shatter.put_text(shatter.put_text(portable,"AccessKey","REPLACE_CREDENTIAL"),"SecretKey","REPLACE_CREDENTIAL")
+        } else if kind == "ftp" || kind == "ftps" {
+            portable = shatter.put_text(shatter.put_text(portable,"Username","REPLACE_CREDENTIAL"),"Password","REPLACE_CREDENTIAL")
         } else if !shatter.text(raw,"Credential").is_empty() {
             portable = shatter.put_text(portable,"Authorization","REPLACE_CREDENTIAL")
         }

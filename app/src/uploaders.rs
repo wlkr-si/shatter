@@ -1,3 +1,4 @@
+mod remote;
 use super::*;
 use line::{ask, field, rows};
 use rune::{Image, SecretInput, SurfaceFit, secret_input};
@@ -7,6 +8,9 @@ use ui::glyph;
 pub struct Uploaders {
     path: TextEdit,
     profiles: Vec<String>,
+    stores: Value,
+    browser: Option<remote::Browser>,
+    more: Option<String>,
     active: String,
     picture: String,
     movie: String,
@@ -59,6 +63,9 @@ impl Uploaders {
         Self {
             path: TextEdit::new(""),
             profiles: Vec::new(),
+            stores: Value::Null,
+            browser: None,
+            more: None,
             active: String::new(),
             picture: String::new(),
             movie: String::new(),
@@ -77,6 +84,8 @@ impl Uploaders {
 
 impl Window {
     pub fn uploaders(&mut self) {
+        self.uploaders.browser = None;
+        self.uploaders.more = None;
         self.uploaders.prompts.clear();
         self.uploaders.confirm = false;
         self.uploaders.deleting = None;
@@ -100,6 +109,7 @@ impl Window {
             },
             |s, (profiles, recent, records)| {
                 s.uploaders.profiles = rows(&profiles, "items").into_iter().filter_map(|p| p.as_str().map(str::to_owned)).collect();
+                s.uploaders.stores = profiles["remote"].clone();
                 s.uploaders.active = field(&profiles, "active").into();
                 s.uploaders.picture = field(&profiles, "picture").into();
                 s.uploaders.movie = field(&profiles, "movie").into();
@@ -172,6 +182,9 @@ impl Window {
 pub fn view(s: &Window, k: Look, width: f32) -> El {
     let u = &s.uploaders;
     let w = (width - 72.).min(740.);
+    if let Some(browser) = &u.browser {
+        return remote::view(browser, k, width);
+    }
     if let Some((name, source)) = &u.draft {
         return draft_view(k, width, name, source);
     }
@@ -202,7 +215,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         }))
         .child(button(k, "import-uploader", "Import", true, Window::import_profile));
     let mut kinds = row().center_y().gap(6.).child(k.label("Storage", k.soft, 13., 500.).mr(8.));
-    for (kind, title) in [("folder", "Folder"), ("sftp", "SFTP"), ("s3", "S3"), ("webdav", "WebDAV")] {
+    for (kind, title) in [("folder", "Folder"), ("sftp", "SFTP"), ("ftps", "FTP"), ("s3", "S3"), ("webdav", "WebDAV")] {
         kinds = kinds.child(button(k, &format!("storage-{kind}"), title, false, move |s, tx| {
             s.uploaders.profile = Some(Profile::new(kind, title));
             tx.focus_when_shown("storage-name", true)
@@ -220,8 +233,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
     ));
     for id in &u.profiles {
         let name = id.clone();
-        let test = id.clone();
-        let edit = id.clone();
+
         let active = u.active == *id;
         let action = if active {
             k.label("Default", k.focus, 13., 500.).mr(12.).key(format!("active-{id}")).role("status")
@@ -236,19 +248,8 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
                 .center_y()
                 .child(k.label(id, k.ink, 14., 500.).min_w(0.).grow(1.).truncate())
                 .child(action)
-                .child(button(k, &format!("edit-{id}"), "Edit copy", false, move |s, _| {
-                    let id = edit.clone();
-                    s.run(
-                        move || ask(json!({"ask":"uploader.export","id":id})),
-                        |s, v| {
-                            s.uploaders.draft = Some((TextEdit::new(""), TextEdit::new(field(&v, "source"))));
-                        },
-                    )
-                }))
-                .child(button(k, &format!("test-{id}"), "Test…", false, move |s, tx| {
-                    s.prepare_upload(test.clone(), true);
-                    tx.focus_when_shown("test-file", true)
-                })),
+                .child(remote::browse(k, id, &u.stores))
+                .child(remote::more(k, id, u)),
         );
         if let Some((target, edit)) = &u.test
             && target == id
@@ -378,10 +379,12 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             s.import_profile(tx)
         }
     });
-    page(width, k, "Uploaders", rune::el(), list)
+    let page = page(width, k, "Uploaders", rune::el(), list);
+    if let Some(id) = &u.more { page.child(remote::menu(k, id)) } else { page }
 }
 
 struct Profile {
+    no_overwrite: bool,
     kind: &'static str,
     title: &'static str,
     fields: Vec<(&'static str, &'static str, TextEdit)>,
@@ -391,20 +394,23 @@ impl Profile {
     fn new(kind: &'static str, title: &'static str) -> Self {
         let mut keys = vec![("name", "Name")];
         let mut hidden = vec![];
-        if kind == "sftp" {
+        if matches!(kind, "sftp" | "ftps" | "ftp") {
             keys.extend([("Host", "Host"), ("Port", "Port")])
         }
         keys.push((
             "Endpoint",
             match kind {
                 "folder" => "Folder",
-                "sftp" => "Remote folder",
+                "sftp" | "ftps" | "ftp" => "Remote folder",
                 _ => "HTTPS endpoint",
             },
         ));
         if kind == "s3" {
             keys.extend([("Region", "Region"), ("Expires", "Link lifetime (s)")]);
             hidden.extend([("AccessKey", "Access key"), ("SecretKey", "Secret key")])
+        }
+        if matches!(kind, "ftps" | "ftp") {
+            hidden.extend([("Username", "Username"), ("Password", "Password")])
         }
         if kind == "webdav" {
             hidden.push(("Authorization", "Authorization"))
@@ -413,12 +419,17 @@ impl Profile {
         Self {
             kind,
             title,
+            no_overwrite: false,
             fields: keys.into_iter().map(|(key, label)| (key, label, TextEdit::new(""))).collect(),
             secrets: hidden.into_iter().map(|(key, label)| (key, label, SecretInput::empty().single_line())).collect(),
         }
     }
     fn request(&self) -> Reply<Value> {
         let mut doc = json!({"Storage":self.kind});
+        if matches!(self.kind, "ftp" | "ftps") {
+            doc["AllowInsecure"] = json!(self.kind == "ftp");
+            doc["NoOverwrite"] = json!(self.no_overwrite);
+        }
         let id = self.fields[0].2.text.trim();
         if id.is_empty() {
             return Err("Name the uploader.".into());
@@ -446,6 +457,9 @@ fn storage(p: &Profile, k: Look, width: f32) -> El {
     let mut form = col().gap(10.).w_full();
     let label = |title| k.label(title, k.ink, 14., 400.).w(160. * k.scale.min(1.5)).wrap().shrink_by(0.);
     let field = |input| field_box(k, 0., input).min_w(0.).grow(1.);
+    if matches!(p.kind, "ftp" | "ftps") {
+        form = form.child(remote::protocol(k, p));
+    }
     for (i, (key, title, edit)) in p.fields.iter().enumerate() {
         let input = k
             .input(edit, 13.)

@@ -256,6 +256,9 @@ static NSDictionary *FTPProfile(NSMutableDictionary *profile, NSDictionary *sour
   if (![input[@"source"] length] || !Plain(user) || !user.length || [user containsString:@":"] || !Plain(password) || !password.length) {
     return ShatterFail(error, @"usage", @"Pipe the FTP Username and Password through uploader import - --id ID.");
   }
+  if ([user isEqual:@"REPLACE_CREDENTIAL"] || [password isEqual:@"REPLACE_CREDENTIAL"]) {
+    return ShatterFail(error, @"permission", @"Replace the omitted FTP username and password before importing.");
+  }
   for (NSString *field in profile.allValues) {
     if ([field containsString:password] || [field containsString:ShatterEncode(password)]) {
       return ShatterFail(error, @"refused", @"Remove the password from public settings.");

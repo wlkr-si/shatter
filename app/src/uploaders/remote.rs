@@ -1,0 +1,506 @@
+use super::*;
+
+const PAGE: u64 = 12;
+
+#[derive(Default)]
+pub(super) struct Browser {
+    id: String,
+    kind: String,
+    folder: String,
+    search: TextEdit,
+    sort: &'static str,
+    desc: bool,
+    offset: u64,
+    listing: Value,
+    preview: Option<(String, Image)>,
+    edit: Option<Edit>,
+    busy: bool,
+    failure: String,
+}
+
+struct Edit {
+    action: &'static str,
+    file: String,
+    input: TextEdit,
+}
+
+impl Browser {
+    fn path(&self, name: &str) -> String {
+        if self.folder.is_empty() { name.into() } else { format!("{}/{name}", self.folder) }
+    }
+}
+
+pub(super) fn browse(k: Look, id: &str, stores: &Value) -> El {
+    let Some(kind) = stores[id].as_str() else { return rune::el() };
+    let id = id.to_owned();
+    let kind = kind.to_owned();
+    button(k, &format!("browse-{id}"), "Browse", false, move |s, _| {
+        s.uploaders.more = None;
+        s.uploaders.browser = Some(Browser { id: id.clone(), kind: kind.clone(), sort: "kind", ..Browser::default() });
+        load(s, 0)
+    })
+}
+
+fn send(s: &mut Window, request: Value, done: impl FnOnce(&mut Window, Value) + Send + 'static) {
+    let Some(b) = &mut s.uploaders.browser else { return };
+    if b.busy {
+        return;
+    }
+    b.busy = true;
+    b.failure.clear();
+    let id = b.id.clone();
+    s.run(
+        move || Ok(line::file_command(&["ask", &request.to_string()])),
+        move |s, result| {
+            let Some(b) = &mut s.uploaders.browser else { return };
+            if id != b.id {
+                return;
+            }
+            b.busy = false;
+            match result {
+                Ok(reply) => done(s, reply),
+                Err(message) => b.failure = message,
+            }
+        },
+    );
+}
+
+fn load(s: &mut Window, offset: u64) {
+    let Some(b) = &mut s.uploaders.browser else { return };
+    if b.busy {
+        return;
+    }
+    b.preview = None;
+    b.edit = None;
+    b.listing = Value::Null;
+    b.offset = offset;
+    let req =
+        json!({"ask":"remote.list","uploader":b.id,"key":b.folder,"search":b.search.text,"sort":b.sort,"desc":b.desc,"offset":offset,"limit":PAGE});
+    send(s, req, |s, reply| {
+        if let Some(b) = &mut s.uploaders.browser {
+            b.listing = reply
+        }
+    })
+}
+
+fn enter(s: &mut Window, folder: String) {
+    if let Some(b) = &mut s.uploaders.browser {
+        b.folder = folder;
+        b.search = TextEdit::default();
+        load(s, 0)
+    }
+}
+
+fn preview(s: &mut Window, name: String) {
+    let Some(b) = &mut s.uploaders.browser else { return };
+    b.edit = None;
+    b.preview = None;
+    let req = json!({"ask":"remote.preview","uploader":b.id,"key":b.path(&name)});
+    send(s, req, move |s, reply| {
+        if let Some(b) = &mut s.uploaders.browser
+            && let Some(cache) = &s.cache
+        {
+            b.preview = Some((name, cache.file_scaled(field(&reply, "preview"), 480., 2.)))
+        }
+    });
+}
+
+fn edit(s: &mut Window, tx: &mut Tx, action: &'static str, file: &str) {
+    let Some(b) = &mut s.uploaders.browser else { return };
+    b.failure.clear();
+    b.preview = None;
+    let input = TextEdit::new(if action == "rename" { file } else { "" });
+    b.edit = Some(Edit { action, file: file.into(), input });
+    tx.focus_when_shown("remote-value", true);
+}
+
+fn apply(s: &mut Window, tx: &mut Tx) {
+    let Some(b) = &s.uploaders.browser else { return };
+    let Some(form) = &b.edit else { return };
+    let value = form.input.text.trim();
+    if value.is_empty() {
+        return tx.focus("remote-value", true);
+    }
+    let action = form.action;
+    let key = b.path(if action == "mkdir" { value } else { &form.file });
+    let mut req = json!({"ask":format!("remote.{action}"),"uploader":b.id,"key":key});
+    if action == "download" {
+        if !value.starts_with('/') && !value.starts_with("~/") {
+            return s.fail("Give the full path of a new file.".into());
+        }
+        req["out"] = json!(value);
+    } else if action == "rename" {
+        req["target"] = json!(value);
+    }
+    tx.blur();
+    send(s, req, move |s, _| {
+        if let Some(b) = &mut s.uploaders.browser {
+            b.edit = None;
+            if action == "download" {
+                s.notice = "Downloaded".into()
+            } else {
+                b.search = TextEdit::default();
+                load(s, 0)
+            }
+        }
+    });
+}
+
+fn form(k: Look, edit: &Edit) -> El {
+    let (label, action) = match edit.action {
+        "mkdir" => ("Folder name", "Create"),
+        "download" => ("Save to a new file", "Download"),
+        _ => ("New file name", "Rename"),
+    };
+    let input = k
+        .input(&edit.input, 13.)
+        .key("remote-value")
+        .label(label)
+        .w_full()
+        .spellcheck(false)
+        .placeholder(label, k.soft)
+        .on_edit_opt(|s: &mut Window| Some(&mut s.uploaders.browser.as_mut()?.edit.as_mut()?.input))
+        .on_submit(apply);
+    let mut panel = col().w_full().gap(8.);
+    if !edit.file.is_empty() {
+        panel = panel.child(k.label(&edit.file, k.ink, 14., 500.).truncate())
+    }
+    panel.child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(6.)
+            .child(field_box(k, 0., input).min_w(0.).grow(1.))
+            .child(button(k, "remote-cancel", "Cancel", false, |s, _| {
+                if let Some(b) = &mut s.uploaders.browser {
+                    b.edit = None;
+                    b.failure.clear()
+                }
+            }))
+            .child(button(k, "remote-apply", action, true, apply)),
+    )
+}
+
+static DOWNLOAD: rune::Icon = rune::Icon {
+    name: "remote-download",
+    view: 24.,
+    body: r#"<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+static WARNING: rune::Icon = rune::Icon {
+    name: "remote-warning",
+    view: 24.,
+    body: r#"<path d="M12 3 2 21h20L12 3Zm0 6v5m0 3v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+pub(super) fn more(k: Look, id: &str, u: &Uploaders) -> El {
+    let open = u.more.as_deref() == Some(id);
+    let name = id.to_owned();
+    ui::control(k, &format!("more-{id}"), "More actions", move |s, tx| {
+        s.uploaders.more = (!open).then(|| name.clone());
+        if !open {
+            tx.focus_when_shown(format!("edit-{name}"), true)
+        }
+    })
+    .help("More actions")
+    .expanded(open)
+    .w(32.)
+    .child(k.label("···", k.ink, 20., 600.).a11y_hidden())
+}
+
+pub(super) fn menu(k: Look, id: &str) -> El {
+    let test = id.to_owned();
+    let edit = id.to_owned();
+    let target = format!("more-{id}");
+    col()
+        .w(150.)
+        .padding(5.)
+        .gap(2.)
+        .fill(k.page)
+        .radius(8.)
+        .border(1., k.line)
+        .key("uploader-actions")
+        .role("menu")
+        .anchored(target.clone(), rune::Side::Bottom, rune::Align::End, 4.)
+        .panel(k, 0., 0.)
+        .focus_return(target)
+        .on_key(|s: &mut Window, e, _| {
+            if e.key == Key::Escape {
+                s.uploaders.more = None;
+                true
+            } else {
+                false
+            }
+        })
+        .on_any_press(|s: &mut Window, _, p, _| {
+            if p.x < 0. || p.y < 0. || p.x > p.w || p.y > p.h {
+                s.uploaders.more = None
+            }
+        })
+        .child(
+            ui::control(k, &format!("edit-{id}"), "Edit copy", move |s, _| {
+                s.uploaders.more = None;
+                let id = edit.clone();
+                s.run(
+                    move || ask(json!({"ask":"uploader.export","id":id})),
+                    |s, v| {
+                        let source = field(&v, "source");
+                        let spec = serde_json::from_str::<Value>(source).unwrap_or_default();
+                        if matches!(field(&spec, "Storage"), "ftp" | "ftps") {
+                            let mut p = Profile::new(if spec["Storage"] == "ftp" { "ftp" } else { "ftps" }, "FTP");
+                            p.no_overwrite = spec["NoOverwrite"] == true;
+                            for (key, _, edit) in &mut p.fields {
+                                if let Some(value) = spec.get(*key) {
+                                    *edit = TextEdit::new(value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+                                }
+                            }
+                            s.uploaders.profile = Some(p)
+                        } else {
+                            s.uploaders.draft = Some((TextEdit::new(""), TextEdit::new(source)))
+                        }
+                    },
+                )
+            })
+            .w_full()
+            .justify_start()
+            .px(8.)
+            .role("menuitem")
+            .child(k.label("Edit copy", k.ink, 13., 500.)),
+        )
+        .child(
+            ui::control(k, &format!("test-{id}"), "Test…", move |s, tx| {
+                s.uploaders.more = None;
+                s.prepare_upload(test.clone(), true);
+                tx.focus_when_shown("test-file", true)
+            })
+            .w_full()
+            .justify_start()
+            .px(8.)
+            .role("menuitem")
+            .child(k.label("Test…", k.ink, 13., 500.)),
+        )
+}
+
+pub(super) fn protocol(k: Look, p: &Profile) -> El {
+    let mut choice = row().gap(6.).center_y().child(k.label("Connection", k.ink, 14., 400.).w(164. * k.scale.min(1.5)));
+    for (kind, label) in [("ftps", "FTPS"), ("ftp", "FTP is not private")] {
+        choice = choice.child(
+            button(k, &format!("protocol-{kind}"), label, kind == p.kind, move |s, _| {
+                if let Some(profile) = &mut s.uploaders.profile {
+                    profile.kind = kind;
+                }
+            })
+            .a11y_selected(kind == p.kind),
+        )
+    }
+    let option = "Server prevents replacement on rename";
+    let check = ui::control(k, "storage-no-overwrite", option, |s, _| {
+        if let Some(profile) = &mut s.uploaders.profile {
+            profile.no_overwrite ^= true
+        }
+    })
+    .role("checkbox")
+    .checked(p.no_overwrite)
+    .gap(8.)
+    .child(
+        row().size(16., 16.).center().radius(4.).border(1., k.soft).child(rune::icon(&icons::CHECK, 14.).color(k.focus).opacity(if p.no_overwrite {
+            1.
+        } else {
+            0.
+        })),
+    )
+    .child(k.label(option, k.ink, 13., 400.));
+    col().gap(8.).child(choice).child(check)
+}
+
+fn header(b: &Browser, k: Look) -> El {
+    let mut head = row()
+        .w_full()
+        .h(56.)
+        .gap(8.)
+        .center_y()
+        .child(glyph(k, "remote-back", "Back to uploaders", &icons::CHEVRONLEFT, |s, _| s.uploaders.browser = None))
+        .child(k.label(&b.id, k.ink, 22., 600.).min_w(0.).truncate().role("heading"));
+    if b.kind == "ftp" {
+        head = head.child(rune::icon(&WARNING, 15.).color(k.soft)).child(k.label("FTP is not private", k.soft, 13., 500.).role("status"))
+    }
+    if b.edit.is_none() && b.preview.is_none() && !b.busy && !b.listing.is_null() {
+        head = head.child(rune::el().grow(1.)).child(button(k, "remote-new", "New folder", false, |s, tx| edit(s, tx, "mkdir", "")))
+    }
+    head
+}
+
+fn crumbs(b: &Browser, k: Look) -> El {
+    let mut path = row().w_full().flex_wrap().gap(3.).center_y();
+    let mut sub = String::new();
+    for (i, name) in std::iter::once(b.id.as_str()).chain(b.folder.split('/')).enumerate() {
+        if i > 0 {
+            path = path.child(rune::icon(&icons::CHEVRONRIGHT, 12.).color(k.soft));
+            if !sub.is_empty() {
+                sub.push('/')
+            }
+            sub.push_str(name);
+        }
+        let next = sub.clone();
+        let color = if next == b.folder { k.ink } else { k.soft };
+        path = path.child(
+            ui::control(k, &format!("remote-path-{i}"), name, move |s, _| enter(s, next.clone()))
+                .px(5.)
+                .max_w(260.)
+                .child(k.label(name, color, 13., 500.).truncate().min_w(0.)),
+        )
+    }
+    path
+}
+
+fn search(b: &Browser, k: Look) -> El {
+    let input = k
+        .input(&b.search, 13.)
+        .key("remote-search")
+        .label("Search folder")
+        .spellcheck(false)
+        .placeholder("Search folder", k.soft)
+        .on_edit_opt(|s: &mut Window| Some(&mut s.uploaders.browser.as_mut()?.search))
+        .on_submit(|s, _| load(s, 0));
+    let mut bar = row()
+        .w_full()
+        .h(k.field_height())
+        .px(8.)
+        .gap(6.)
+        .center_y()
+        .radius(6.)
+        .fill(k.mat)
+        .border(1., k.line)
+        .child(rune::icon(&icons::SEARCH, 15.).color(k.soft))
+        .child(input.min_w(0.).grow(1.));
+    if !b.search.text.is_empty() {
+        bar = bar.child(glyph(k, "remote-clear", "Clear search", &icons::X, |s, _| {
+            if let Some(b) = &mut s.uploaders.browser {
+                b.search = TextEdit::default();
+                load(s, 0)
+            }
+        }))
+    }
+    bar
+}
+
+fn table(b: &Browser, k: Look) -> El {
+    let mut header = row().w_full().pl(8.).pr(68.).center_y();
+    for (key, label, w) in [("name", "Name", 0.), ("kind", "Kind", 110.), ("size", "Size", 92.)] {
+        let mut cell = ui::control(k, &format!("remote-sort-{key}"), label, move |s, _| {
+            if let Some(b) = &mut s.uploaders.browser {
+                b.desc = b.sort == key && !b.desc;
+                b.sort = key;
+                load(s, 0)
+            }
+        })
+        .justify_start()
+        .gap(4.)
+        .child(k.label(label, k.soft, 12., 500.));
+        if b.sort == key {
+            cell = cell.child(rune::icon(if b.desc { &icons::CHEVRONDOWN } else { &icons::CHEVRONUP }, 12.).color(k.soft))
+        }
+        header = header.child(if w == 0. { cell.grow(1.).min_w(0.) } else { cell.w(w) });
+    }
+    let mut table = col().w_full().gap(2.).child(header).child(rune::el().w_full().h(1.).fill(k.line));
+    for (i, item) in rows(&b.listing, "items").iter().enumerate() {
+        let name = field(item, "name").to_owned();
+        let kind = field(item, "kind");
+        let mut line = row().w_full().center_y().min_h(38.).radius(6.).hover(k.mat);
+        let dir = kind == "Folder";
+        let picture = kind == "Picture";
+        let main = if dir {
+            let sub = b.path(&name);
+            ui::control(k, &format!("remote-open-{i}"), &name, move |s, _| enter(s, sub.clone()))
+        } else if picture {
+            let file = name.clone();
+            ui::control(k, &format!("remote-preview-{i}"), &name, move |s, _| preview(s, file.clone()))
+        } else {
+            row().center_y()
+        };
+        let mut main = main.justify_start().grow(1.).min_w(0.).pl(8.).h(36.);
+        if dir || picture {
+            main = main.child(rune::icon(if dir { &icons::FOLDER } else { &icons::IMAGE }, 16.).color(k.soft).mr(8.))
+        }
+        let bytes = item["bytes"].as_u64().unwrap_or(0);
+        let size = if dir {
+            String::new()
+        } else if bytes < 1024 {
+            format!("{bytes} B")
+        } else {
+            format!("{} KB", bytes.div_ceil(1024))
+        };
+        main = main
+            .child(k.label(&name, k.ink, 14., if dir { 500. } else { 400. }).truncate().min_w(0.).grow(1.).mr(8.))
+            .child(k.label(kind, k.soft, 13., 400.).w(110.))
+            .child(k.label(&size, k.soft, 13., 400.).w(92.));
+        line = line.child(main);
+        if dir {
+            line = line.child(rune::el().w(68.))
+        } else {
+            let rename = name.clone();
+            line = line
+                .child(glyph(k, &format!("remote-rename-{i}"), "Rename", &icons::PENLINE, move |s, tx| edit(s, tx, "rename", &rename)))
+                .child(glyph(k, &format!("remote-download-{i}"), "Download", &DOWNLOAD, move |s, tx| edit(s, tx, "download", &name)))
+                .pr(8.)
+        }
+        table = table.child(line);
+    }
+    let count = b.listing["count"].as_u64().unwrap_or(0);
+    if count == 0 {
+        return table
+            .child(k.label(if b.search.text.is_empty() { "This folder is empty" } else { "No matches" }, k.soft, 14., 400.).mt(18.).role("status"));
+    }
+    let start = b.offset;
+    let mut footer = row()
+        .w_full()
+        .gap(6.)
+        .center_y()
+        .mt(12.)
+        .child(k.label(&format!("{}–{} of {count}", start + 1, (start + PAGE).min(count)), k.soft, 13., 400.).grow(1.));
+    if start > 0 {
+        footer = footer.child(button(k, "remote-previous", "Previous", false, move |s, _| load(s, start.saturating_sub(PAGE))))
+    }
+    if let Some(next) = b.listing["next"].as_u64() {
+        footer = footer.child(button(k, "remote-next", "Next", false, move |s, _| load(s, next)))
+    }
+    table.child(footer)
+}
+
+pub(super) fn view(b: &Browser, k: Look, width: f32) -> El {
+    let mut body = col().w((width - 72.).min(740.)).gap(12.).child(header(b, k));
+    if !b.folder.is_empty() {
+        body = body.child(crumbs(b, k))
+    }
+    if !b.failure.is_empty() {
+        let offset = b.offset;
+        let mut line = row().center_y().w_full().gap(10.).child(k.label(&b.failure, k.danger, 13., 500.).wrap().min_w(0.).grow(1.).role("status"));
+        if b.edit.is_none() {
+            line = line.child(button(k, "remote-reload", "Try again", false, move |s, _| load(s, offset)))
+        }
+        body = body.child(line)
+    }
+    if !b.busy {
+        if let Some(edit) = &b.edit {
+            body = body.child(form(k, edit))
+        } else if let Some((name, image)) = &b.preview {
+            let file = name.clone();
+            let bar = row()
+                .w_full()
+                .gap(8.)
+                .center_y()
+                .child(k.label(name, k.ink, 14., 500.).min_w(0.).grow(1.).truncate())
+                .child(button(k, "remote-close", "Close preview", false, |s, _| {
+                    if let Some(b) = &mut s.uploaders.browser {
+                        b.preview = None
+                    }
+                }))
+                .child(button(k, "remote-save", "Download", true, move |s, tx| edit(s, tx, "download", &file)));
+            body = body
+                .child(bar)
+                .child(rune::el().w_full().h((width * 0.45).min(440.)).radius(6.).fill(k.mat).pixels_fit(image.pixels(), SurfaceFit::Fit));
+        } else if !b.listing.is_null() {
+            body = body.child(search(b, k)).child(table(b, k))
+        }
+    }
+    ui::scroll("remote-scroll").w_full().items_center().pb(32.).child(body)
+}

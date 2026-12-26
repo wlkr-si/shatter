@@ -1,14 +1,14 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **732 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **856 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
 | Ran | 276 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 124 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 294 | A useful behavior or option is missing or incomplete. |
-| Windows | 19 | The exact Windows mechanism has no macOS counterpart. |
-| Access | 19 | A provider, potential charge, additional permission or control of another app is involved. |
+| Gap | 391 | A useful behavior or option is missing or incomplete. |
+| Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
+| Access | 36 | A provider, potential charge, additional permission or control of another app is involved. |
 
 ## Reproduce the file work
 
@@ -18,9 +18,9 @@ Use a private pasteboard with `--pasteboard NAME`. Use [the local host](../tools
 
 ## Coverage boundaries
 
-The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. Gallery captions identify screens but cannot establish every visible setting. Video-only interactions and the full historical option inventory remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
+The [overview](https://getsharex.com/), linked guides, [action recipes](https://getsharex.com/actions), [gallery captions](https://getsharex.com/screenshots) and [changelog](https://getsharex.com/changelog) describe overlapping versions. A repeated action has one answer within each tool. Older guide options can differ from current releases, especially for OCR and the legacy editor. The command-line page refers to a source enum. Source, forks, downloads and packaged media were excluded. Gallery captions identify screens but cannot establish every visible setting. Video-only interactions and individual historical options beyond the release index remain open. See [issue 34](https://github.com/wlkr-si/shatter/issues/34) for run evidence.
 
-[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare,-convert-and-compare-pictures) · [Read, search and translate](#read,-search-and-translate) · [Pointer, color and pins](#pointer,-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload,-links-and-storage) · [Launch, automation and preferences](#launch,-automation-and-preferences)
+[Capture and selection](#capture-and-selection) · [After a capture and history](#after-a-capture-and-history) · [Editor and keyboard actions](#editor-and-keyboard-actions) · [Image effects and watermarks](#image-effects-and-watermarks) · [Photo and pixel editors](#photo-and-pixel-editors) · [Prepare, convert and compare pictures](#prepare,-convert-and-compare-pictures) · [Read, search and translate](#read,-search-and-translate) · [Pointer, color and pins](#pointer,-color-and-pins) · [Movies and animation](#movies-and-animation) · [Files and system tools](#files-and-system-tools) · [Upload, links and storage](#upload,-links-and-storage) · [Launch, automation and preferences](#launch,-automation-and-preferences) · [Additional choices from release notes](#additional-choices-from-release-notes) · [Changelog index](#changelog-index)
 
 
 ## Capture and selection
@@ -838,3 +838,262 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Custom accent | Gap | No matching keys in the checked schema. Shatter targets macOS. |
 | Full UI translations | Gap | No matching keys in the checked schema. Shatter targets macOS. |
 | Cross-platform build selector | Gap | No matching keys in the checked schema. Shatter targets macOS. |
+
+## Additional choices from release notes
+
+[Changelog](https://getsharex.com/changelog)
+
+| ShareX option or action | Status | Shatter command or limit |
+| --- | --- | --- |
+| Camera overlay | Access | Camera permission and explicit consent are required. No camera was used. |
+| Restart recording | Gap | Recording is session-based with a limited set of per-run controls. |
+| Move paused area | Gap | Recording is session-based with a limited set of per-run controls. |
+| Timer visibility switch | Gap | Recording is session-based with a limited set of per-run controls. |
+| Button label switch | Gap | Recording is session-based with a limited set of per-run controls. |
+| Automatic codec fallback | Gap | Recording is session-based with a limited set of per-run controls. |
+| GIF palette selection | Gap | Recording is session-based with a limited set of per-run controls. |
+| Dither mode | Gap | Recording is session-based with a limited set of per-run controls. |
+| Two-pass recording | Gap | Recording is session-based with a limited set of per-run controls. |
+| Audio-only capture | Gap | Recording is session-based with a limited set of per-run controls. |
+| Opus audio | Gap | Recording is session-based with a limited set of per-run controls. |
+| Preflight device menu | Gap | Recording is session-based with a limited set of per-run controls. |
+| Hide desktop icons | Gap | No equivalent keys in the settings schema. |
+| Capture crosshair setting | Gap | No equivalent keys in the settings schema. |
+| Restrict cursor to monitor | Gap | No equivalent keys in the settings schema. |
+| Region FPS cap | Gap | No equivalent keys in the settings schema. |
+| Per-tool magnifier size | Gap | No equivalent keys in the settings schema. |
+| Per-tool magnifier pixel count | Gap | No equivalent keys in the settings schema. |
+| Selection animation switch | Gap | No equivalent keys in the settings schema. |
+| Region dim strength | Gap | No equivalent keys in the settings schema. |
+| Active monitor toolbar following | Gap | No equivalent keys in the settings schema. |
+| Scroll to top before start | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Scrolling start delay | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Scroll amount | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Scroll interval | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Ignored bottom edge setting | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Live preview panning | Gap | Still-image stitching accepts a known step. Live scrolling has fewer overrides. |
+| Toolbar lock | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Insert picture below | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Insert picture to the right | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Font search | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Callout tail toggle | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Step tail | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Step letter styles | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Roman step numbering | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Dotted strokes | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Dash-dot strokes | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Gradient lettering | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Text underline | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Sawtooth cut | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Favorite effects | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Classic arrow selector | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Shadow per-mark offsets | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Sticker browser | Gap | The file edit schema exposes a smaller set of controls. See [marks](edit.md). |
+| Individual gradient stop positions | Gap | None is a dedicated parameter in the effect catalog. |
+| Reverse stops | Gap | None is a dedicated parameter in the effect catalog. |
+| Interpolation choice | Gap | None is a dedicated parameter in the effect catalog. |
+| Compositing mode | Gap | None is a dedicated parameter in the effect catalog. |
+| Auto-crop padding | Gap | None is a dedicated parameter in the effect catalog. |
+| Pixelation border | Gap | None is a dedicated parameter in the effect catalog. |
+| Particles beyond edge | Gap | None is a dedicated parameter in the effect catalog. |
+| Tile effect | Gap | None is a dedicated parameter in the effect catalog. |
+| Slice effect | Gap | None is a dedicated parameter in the effect catalog. |
+| Random watermark | Gap | None is a dedicated parameter in the effect catalog. |
+| Multicolor border | Gap | None is a dedicated parameter in the effect catalog. |
+| Selective color palette | Gap | None is a dedicated parameter in the effect catalog. |
+| JPEG chroma subsampling | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
+| PNG compression level | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
+| PNG filter picker | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
+| BMP bit depth | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
+| Auto-switch PNG to JPEG | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
+| GIF quantizer control | Gap | See `image formats` for actual encoder choices. PNG optimization does not expose a manual filter selector. |
+| Column widths | Gap | The CLI supports search, tagging and capture details. |
+| Favorite history entries | Gap | The CLI supports search, tagging and capture details. |
+| Rename source file | Gap | The CLI supports search, tagging and capture details. |
+| History wildcard patterns | Gap | The CLI supports search, tagging and capture details. |
+| History autocomplete | Gap | The CLI supports search, tagging and capture details. |
+| Bulk link copy | Gap | The CLI supports search, tagging and capture details. |
+| Thumbnail click mapping | Gap | The CLI supports search, tagging and capture details. |
+| Thumbnail title location | Gap | The CLI supports search, tagging and capture details. |
+| Automatic preview visibility | Gap | The CLI supports search, tagging and capture details. |
+| List statistics by process | Gap | The CLI supports search, tagging and capture details. |
+| Two-digit year token | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Random words | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Random emoji | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Random line from file | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Auto-incrementing counter | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Time-zone override | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Custom subfolder token pattern | Gap | Use `name preview PATTERN` to check actual supported tokens. |
+| Per-action sounds | Gap | No equivalent options in the app settings returned by the resident. |
+| Custom sound files | Gap | No equivalent options in the app settings returned by the resident. |
+| Notification fade timing | Gap | No equivalent options in the app settings returned by the resident. |
+| Toast button sizing | Gap | No equivalent options in the app settings returned by the resident. |
+| Pointer-specific toast actions | Gap | No equivalent options in the app settings returned by the resident. |
+| Toast placement | Gap | No equivalent options in the app settings returned by the resident. |
+| Always-on-top library switch | Gap | No equivalent options in the app settings returned by the resident. |
+| UI spacing | Gap | No equivalent options in the app settings returned by the resident. |
+| Cross-platform browser extension | Gap | No equivalent options in the app settings returned by the resident. |
+| Hidden tools in menu | Gap | No equivalent options in the app settings returned by the resident. |
+| Secondary uploader | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Route by extension | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Pre-copy predicted URL | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Regex rewrite of final link | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Built-in transfer retries | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Uploader export | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| SXCU editor with syntax highlighting | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| XML and JSON pretty printing | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Old template migration | Gap | The tested path uses one explicit JSON profile and a confirmed receipt. |
+| Desktop Duplication | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| Windows taskbar progress | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| Print Screen takeover | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| UWP window filtering | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| Aero disable | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| Win modifier | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| Windows Store auto-start | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| DPAPI configuration | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| Send To shell extension | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| AppData migration | Windows | Specific to Windows APIs, shell behavior or packaging. |
+| S3 multipart and concurrent parts | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| S3 custom ACL | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Azure containers | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Google Drive shared folders | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Dropbox direct links | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| YouTube metadata | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| OneDrive sharing | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Imgur album selection | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Box access levels | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Nextcloud expiration | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| PrivateBin | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Immich | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| MEGA | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| GitHub Gist | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Backblaze B2 | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+| Custom URL shortener service | Access | These involve outside destinations. Some also need new adapters. No access or parity inferred from generic profile support. |
+
+## Changelog index
+
+The [public changelog](https://getsharex.com/changelog) has 121 dated headings from March 2010 through November 2026. Each link points to the original notes. The middle column counts HTML list entries, including nested choices, maintenance and section labels. A release can list the same action more than once. These counts stay separate from the option totals. Notes below summarize the user-facing differences by release, without claiming a separate proof for every historical change.
+
+| Release | Entries | What carries over |
+| --- | ---: | --- |
+| [ShareX 22.5.0](https://getsharex.com/changelog#v22.5.0) | 52 | OCR paragraph grouping and history search ran. Pixel art, toolbar preferences, animated previews, diagnostics and GIF cropping still need work. |
+| [ShareX 22.4.0](https://getsharex.com/changelog#v22.4.0) | 20 | Ruler and one-shot delay have command routes. Task layout, compact icons, expanding canvas, freehand arrows and HDR options are gaps. |
+| [ShareX 22.3.0](https://getsharex.com/changelog#v22.3.0) | 8 | Multiple regions ran on files. Live transparent capture and toolbar placement remain unchecked. |
+| [ShareX 22.2.0](https://getsharex.com/changelog#v22.2.0) | 11 | Lossless WebP ran. Separate photo project editing, translations and remembered export choices are gaps. |
+| [ShareX 22.1.0](https://getsharex.com/changelog#v22.1.0) | 10 | Cloning runs on a rectangular patch. Editable clones, local statistics and customizable toolbars are missing. |
+| [ShareX 22.0.0](https://getsharex.com/changelog#v22.0.0) | 101 | See the tool tables. Recorder restart, camera overlay, per-codec controls and selectable notification actions need separate work. |
+| [ShareX 21.0.0](https://getsharex.com/changelog#v21.0.0) | 54 | Cutout and comparison ran. Shape styles, marker numbering and toolbar customization have finer settings here. |
+| [ShareX 20.2.0](https://getsharex.com/changelog#v20.2.0) | 27 | Images, arrows, numbered marks and print routes exist. Legacy mode and insert-dialog choices are gaps. |
+| [ShareX 20.1.0](https://getsharex.com/changelog#v20.1.0) | 19 | Curved arrows and lines have mark fields. Image insertion anchors, quick crop and editor selection are separate choices. |
+| [ShareX 20.0.4](https://getsharex.com/changelog#v20.0.4) | 1 | Maintenance. |
+| [ShareX 20.0.2](https://getsharex.com/changelog#v20.0.2) | 83 | Editor and key tables cover the actions. The historical effect count includes variants beyond the 41 Shatter samples. |
+| [ShareX 19.0.2](https://getsharex.com/changelog#v19.0.2) | 1 | Maintenance. |
+| [ShareX 19.0.1](https://getsharex.com/changelog#v19.0.1) | 21 | Spotlight ran. AI requires a provider. History sizing, sticker shortcuts and machine-specific profile choices are gaps. |
+| [ShareX 18.0.1](https://getsharex.com/changelog#v18.0.1) | 1 | Maintenance. |
+| [ShareX 18.0.0](https://getsharex.com/changelog#v18.0.0) | 35 | Tags and history ran. Bulk folder import, favorites, rename, desktop icon hiding and scroll methods need review. |
+| [ShareX 17.1.0](https://getsharex.com/changelog#v17.1.0) | 20 | Metadata, file utilities and hidden pins ran. Pin keyboard nudging and sound notifications remain unverified. |
+| [ShareX 17.0.0](https://getsharex.com/changelog#v17.0.0) | 28 | Stitching ran. Scroll-edge options, pin-all dismissal and action-specific sounds need review. Retired providers are historical. |
+| [ShareX 16.1.0](https://getsharex.com/changelog#v16.1.0) | 20 | Status and update-channel choices differ. Google Drive folder selection requires an account. |
+| [ShareX 16.0.1](https://getsharex.com/changelog#v16.0.1) | 1 | Maintenance. |
+| [ShareX 16.0.0](https://getsharex.com/changelog#v16.0.0) | 143 | QR sizes, framing, file stitching, effects and movie conversion ran. Desktop Duplication is Windows-specific. Encoder tuning remains open. |
+| [ShareX 15.0.0](https://getsharex.com/changelog#v15.0.0) | 57 | Pin settings, strip cuts and wrap ran. Repositioning a paused region and sawtooth cuts are gaps. Cloud sign-in needs access. |
+| [ShareX 14.1.0](https://getsharex.com/changelog#v14.1.0) | 20 | Single-line text ran. RTL and CJK behavior, service buttons and nested uploader expressions need separate checks. |
+| [ShareX 14.0.1](https://getsharex.com/changelog#v14.0.1) | 1 | Maintenance. |
+| [ShareX 14.0.0](https://getsharex.com/changelog#v14.0.0) | 57 | Offline OCR and capture search ran. Full-screen image navigation, cursor restrictions and template migration need review. |
+| [ShareX 13.7.0](https://getsharex.com/changelog#v13.7.0) | 36 | Process and title tokens and replacement color ran. Thumbnail click mapping, printer override and process statistics are gaps. |
+| [ShareX 13.6.1](https://getsharex.com/changelog#v13.6.1) | 1 | Translation maintenance. |
+| [ShareX 13.6.0](https://getsharex.com/changelog#v13.6.0) | 45 | Glow, combining and search ran. Wildcards, history shortcuts, image search and remembered history layout remain open. |
+| [ShareX 13.5.0](https://getsharex.com/changelog#v13.5.0) | 20 | Copy actions, fill and rotation ran. Clipboard compatibility, action syntax and notification drag behavior differ. |
+| [ShareX 13.4.0](https://getsharex.com/changelog#v13.4.0) | 9 | Color reporting ran. Custom themes, tile effect and border patterns are incomplete. |
+| [ShareX 13.3.0](https://getsharex.com/changelog#v13.3.0) | 31 | Arrow direction has a field. Folder cleanup, alternate copy formatting, naming effects and package controls differ. |
+| [ShareX 13.2.1](https://getsharex.com/changelog#v13.2.1) | 2 | Maintenance and recorder download changes. |
+| [ShareX 13.2.0](https://getsharex.com/changelog#v13.2.0) | 68 | Erase, alignment, effects and folder output ran. Gradient stop tools, SXIE, interpolation and clipboard fallbacks differ. |
+| [ShareX 13.1.0](https://getsharex.com/changelog#v13.1.0) | 39 | Week numbering, particles, splitting and animation ran. Watermark randomization, bulk copy and history selection shortcuts remain open. |
+| [ShareX 13.0.1](https://getsharex.com/changelog#v13.0.1) | 2 | Maintenance and a retired provider. |
+| [ShareX 13.0.0](https://getsharex.com/changelog#v13.0.0) | 36 | Magnification ran. Thumbnail title layout, shell dragging, wildcard search and foreground-specific shortcut suppression differ. |
+| [ShareX 12.4.1](https://getsharex.com/changelog#v12.4.1) | 1 | Maintenance. |
+| [ShareX 12.4.0](https://getsharex.com/changelog#v12.4.0) | 62 | Binary and multipart requests ran. Other body types, editor prompts, early link copying and unattended QR scanning need checks. |
+| [ShareX 12.3.1](https://getsharex.com/changelog#v12.3.1) | 1 | Maintenance. |
+| [ShareX 12.3.0](https://getsharex.com/changelog#v12.3.0) | 44 | Random filenames, WebP and APNG ran. Two-pass capture, OCR sidecars, URL filters and legacy syntax differ. |
+| [ShareX 12.2.0](https://getsharex.com/changelog#v12.2.0) | 66 | See keyboard controls and uploader tables. Cloud permissions depend on each account. DNS replacement is outside capture. |
+| [ShareX 12.1.1](https://getsharex.com/changelog#v12.1.1) | 1 | Maintenance. |
+| [ShareX 12.1.0](https://getsharex.com/changelog#v12.1.0) | 58 | Auto crop and QR commands ran. Sticker packs, sharing syntax and generated word tokens are incomplete. |
+| [ShareX 12.0.0](https://getsharex.com/changelog#v12.0.0) | 59 | Resize, rotate and flip ran. Initial editor state, website sharing and legacy uploader placeholder conversion differ. |
+| [ShareX 11.9.1](https://getsharex.com/changelog#v11.9.1) | 1 | Maintenance. |
+| [ShareX 11.9.0](https://getsharex.com/changelog#v11.9.0) | 10 | Pointer stamps and batch thumbnails ran. Multiple line control points and custom cloud domains need review. |
+| [ShareX 11.8.0](https://getsharex.com/changelog#v11.8.0) | 24 | Multi-region and picker ran on files. Tray progress, selection animation, personal path and bootstrap choices differ. |
+| [ShareX 11.7.0](https://getsharex.com/changelog#v11.7.0) | 25 | Workflow execution ran. Post-edit continuation, S3 path styles and account services need separate checks. |
+| [ShareX 11.6.0](https://getsharex.com/changelog#v11.6.0) | 23 | Text marks and upload routes exist. Browser extensions and external service activation were excluded. |
+| [ShareX 11.5.0](https://getsharex.com/changelog#v11.5.0) | 31 | Undo, stacking and SXCU ran. Configurable action bars, external host profiles and recorder hardware choices differ. |
+| [ShareX 11.4.1](https://getsharex.com/changelog#v11.4.1) | 1 | Maintenance. |
+| [ShareX 11.4.0](https://getsharex.com/changelog#v11.4.0) | 9 | File overlay ran. Dragging curve handles, extension routing and filtering UWP windows require other surfaces. |
+| [ShareX 11.3.0](https://getsharex.com/changelog#v11.3.0) | 23 | Speech bubbles ran. Transparent colors, automatic text sizing and secondary save paths differ. |
+| [ShareX 11.2.1](https://getsharex.com/changelog#v11.2.1) | 1 | Maintenance. |
+| [ShareX 11.2.0](https://getsharex.com/changelog#v11.2.0) | 27 | Freehand marks and selections ran. Alternate modifier behavior, JPEG fallback and recorder abort require more work. |
+| [ShareX 11.1.0](https://getsharex.com/changelog#v11.1.0) | 27 | The file selector has modifier options. Persisted drawing modes, mouse mapping and upload collisions need checks. |
+| [ShareX 11.0.1](https://getsharex.com/changelog#v11.0.1) | 1 | Maintenance. |
+| [ShareX 11.0.0](https://getsharex.com/changelog#v11.0.0) | 71 | See selection, markup and picker tables. Speech output, tray details, magnifier sizing and fade controls are gaps. |
+| [ShareX 10.9.1](https://getsharex.com/changelog#v10.9.1) | 1 | Maintenance. |
+| [ShareX 10.9.0](https://getsharex.com/changelog#v10.9.0) | 8 | Single-resident and naming behavior differ. No certificate bypass is proposed. |
+| [ShareX 10.8.0](https://getsharex.com/changelog#v10.8.0) | 8 | History filters ran. Quick-task continuation and recent-item customization remain open. |
+| [ShareX 10.7.0](https://getsharex.com/changelog#v10.7.0) | 10 | Backup and folder JSON ran. HTML indexing and configurable task columns are gaps. |
+| [ShareX 10.6.1](https://getsharex.com/changelog#v10.6.1) | 5 | QR scanning ran. Clipboard compatibility and special folder variables differ. |
+| [ShareX 10.6.0](https://getsharex.com/changelog#v10.6.0) | 11 | Custom profiles ran. Early URL copy, hash text conversion and IRC integration remain open. |
+| [ShareX 10.5.0](https://getsharex.com/changelog#v10.5.0) | 13 | GIF and JSON response handling ran. XML, tray state and fallback hosts need separate checks. |
+| [ShareX 10.4.0](https://getsharex.com/changelog#v10.4.0) | 24 | Header extraction ran. Scroll close behavior, hotkey disable and automatic retry differ. |
+| [ShareX 10.3.0](https://getsharex.com/changelog#v10.3.0) | 8 | Stitching and combining ran. Hidden Windows action windows do not transfer directly. |
+| [ShareX 10.2.5](https://getsharex.com/changelog#v10.2.5) | 5 | Recorder timer controls need live proof. Taskbar attention is Windows-specific. |
+| [ShareX 10.2.0](https://getsharex.com/changelog#v10.2.0) | 23 | Movie sheets ran. Browser text selection, recording prompts, snapping presets and cursor preferences differ. |
+| [ShareX 10.1.0](https://getsharex.com/changelog#v10.1.0) | 14 | Region files and generated QR ran. Portable installer, Win modifier and profile migration differ. |
+| [ShareX 10.0.0](https://getsharex.com/changelog#v10.0.0) | 19 | HEVC and GIF files ran. Web-page capture, audio device choice and thumbnail testing remain open. |
+| [ShareX 9.10.1](https://getsharex.com/changelog#v9.10.1) | 1 | Maintenance. |
+| [ShareX 9.10.0](https://getsharex.com/changelog#v9.10.0) | 15 | Capture position data exists. Physical monitor shortcuts, WebM settings and service credentials were not exercised. |
+| [ShareX 9.9.0](https://getsharex.com/changelog#v9.9.0) | 6 | File transparency is supported. Time-zone naming, clipboard effects and live capture need review. |
+| [ShareX 9.8.0](https://getsharex.com/changelog#v9.8.0) | 7 | File workflows exist. Script automation, text editor uploads and historical host choices differ. |
+| [ShareX 9.7.0](https://getsharex.com/changelog#v9.7.0) | 6 | Picker and receipt history ran. Simultaneous live recording behavior remains unverified. |
+| [ShareX 9.6.1](https://getsharex.com/changelog#v9.6.1) | 1 | Maintenance. |
+| [ShareX 9.6.0](https://getsharex.com/changelog#v9.6.0) | 6 | Language packs, browser override and hourly updater choices differ. |
+| [ShareX 9.5.0](https://getsharex.com/changelog#v9.5.0) | 8 | Workflows and resize ran. Last-region recording, auto-capture hotkeys and account destinations need checks. |
+| [ShareX 9.4.2](https://getsharex.com/changelog#v9.4.2) | 5 | Watermark and shortcut listing ran. The installed resident stays up when a command exits. |
+| [ShareX 9.4.1](https://getsharex.com/changelog#v9.4.1) | 2 | Text upload input and abort behavior need review. |
+| [ShareX 9.4.0](https://getsharex.com/changelog#v9.4.0) | 13 | Effects and speech bubbles ran. Extension filters and manual recording start need confirmation. |
+| [ShareX 9.3.1](https://getsharex.com/changelog#v9.3.1) | 2 | Completion sounds and live object selection unverified. |
+| [ShareX 9.3.0](https://getsharex.com/changelog#v9.3.0) | 22 | Gradient backdrops ran. Two-digit year, audio-only capture and provider choices differ. |
+| [ShareX 9.2.1](https://getsharex.com/changelog#v9.2.1) | 1 | Maintenance. |
+| [ShareX 9.2.0](https://getsharex.com/changelog#v9.2.0) | 17 | Link actions have command routes. Aero is Windows-specific. Post formatting and shortener accounts need review. |
+| [ShareX 9.1.0](https://getsharex.com/changelog#v9.1.0) | 17 | QR generation ran. OAuth, custom recorder arguments and FTP profiles differ. |
+| [ShareX 9.0.0](https://getsharex.com/changelog#v9.0.0) | 7 | File conversion ran. Recording audio and clipboard URLs need approval or a direct check. |
+| [ShareX 8.8.0](https://getsharex.com/changelog#v8.8.0) | 8 | Thumbnails and ruler ran. Secondary uploaders, Dropbox URL choice and FTP paths remain open. |
+| [ShareX 8.7.1](https://getsharex.com/changelog#v8.7.1) | 1 | Maintenance. |
+| [ShareX 8.7.0](https://getsharex.com/changelog#v8.7.0) | 8 | Process tokens and toast preview ran. Cloud profiles need accounts. No DNS settings changed. |
+| [ShareX 8.6.1](https://getsharex.com/changelog#v8.6.1) | 2 | Google Drive visibility requires a configured account. |
+| [ShareX 8.6.0](https://getsharex.com/changelog#v8.6.0) | 6 | Explicit URL inputs exist. Automatic shortening, toast position and conflict wizard differ. |
+| [ShareX 8.5.0](https://getsharex.com/changelog#v8.5.0) | 6 | Offscreen notification and black monitor image ran. Provider account choices remain external. |
+| [ShareX 8.4.1](https://getsharex.com/changelog#v8.4.1) | 5 | Profile import, watermark and torn edge samples ran. Profile export remains open. |
+| [ShareX 8.4.0](https://getsharex.com/changelog#v8.4.0) | 10 | Effect categories ran. FTP and Jira require separate integrations. |
+| [ShareX 8.3.0](https://getsharex.com/changelog#v8.3.0) | 5 | Color conversion ran. Live transfer progress in a menu icon remains unchecked. |
+| [ShareX 8.2.0.655](https://getsharex.com/changelog#sharex-820655---2013-09-26) | 6 | Recursive JSON ran. HTML index, clipboard templates and region performance switches differ. |
+| [ShareX 8.1.0.573](https://getsharex.com/changelog#sharex-810573---2013-09-04) | 5 | Shortcuts and recorder have command routes. Proxy and clipboard templates are not equivalent. |
+| [ShareX 8.0.0.463](https://getsharex.com/changelog#sharex-800463---2013-08-12) | 7 | Display selection and auto capture require live proof. Windows taskbar integration is platform-specific. |
+| [ShareX 7.0.0.350](https://getsharex.com/changelog#sharex-700350---2013-04-05) | 10 | Editable capture files ran. Hosted albums, search, social and mail depend on accounts. |
+| [ShareX 6.7.0.311](https://getsharex.com/changelog#sharex-670311---2013-03-19) | 6 | Hashing ran. Text requests, cursor capture and cross-scale targeting need more proof. |
+| [ShareX 6.6.2.293](https://getsharex.com/changelog#sharex-662293---2013-02-01) | 6 | Filename arguments ran. Updater and FTP maintenance are historical. |
+| [ShareX 6.6.1.283](https://getsharex.com/changelog#sharex-661283---2013-01-21) | 1 | Windows runtime maintenance. |
+| [ShareX 6.6.0.280](https://getsharex.com/changelog#sharex-660280---2013-01-20) | 7 | File clipboard, GIF and custom uploads ran. AVI is a gap. |
+| [ShareX 6.5.0.248](https://getsharex.com/changelog#sharex-650248---2012-09-19) | 11 | Post-processing, names and borders ran. History window state and remote errors differ. |
+| [ShareX 6.4.0.220](https://getsharex.com/changelog#sharex-640220---2012-08-10) | 4 | Offscreen notification ran. Provider, updater and clear-list behavior differ. |
+| [ShareX 6.3.0.212](https://getsharex.com/changelog#sharex-630212---2012-08-03) | 15 | History and shadow output ran. Auto numbering, active-window details and history keyboard actions differ. |
+| [ShareX 6.2.0.195](https://getsharex.com/changelog#sharex-620195---2012-07-15) | 6 | Picker and filenames ran. Watch listing exists. Bulk link copy and global keys remain unchecked. |
+| [ShareX 6.1.0.180](https://getsharex.com/changelog#sharex-610180---2012-06-23) | 6 | Workflows ran. Social sharing, printer and retry need external or interactive checks. |
+| [ShareX 6.0.0.161](https://getsharex.com/changelog#sharex-600161---2012-06-09) | 13 | Local workflows and preview ran. Last region is live. Send To is Windows-specific. |
+| [ZUploader 5.5.0](https://getsharex.com/changelog#zuploader-550---2012-03-07) | 8 | Clipboard and resizing ran. Email, legacy photo hosting and update behavior differ. |
+| [ZUploader 5.0.0](https://getsharex.com/changelog#zuploader-500---2012-01-10) | 3 | Saving ran. Other-app controls and hosted storage need access. |
+| [ZUploader 4.7.2](https://getsharex.com/changelog#zuploader-472---2011-10-31) | 3 | Text input is available. Sound and transparent live capture were excluded. |
+| [ZUploader 4.6.0](https://getsharex.com/changelog#zuploader-460---2011-10-07) | 2 | Key list and history ran. No registered system shortcut was triggered. |
+| [ZUploader 4.4.0](https://getsharex.com/changelog#zuploader-440---2011-09-27) | 6 | File selections ran. Tray and provider integrations differ. |
+| [ZUploader 3.12](https://getsharex.com/changelog#zuploader-312---2011-05-28) | 4 | Profile and clipboard inspection ran. No third-party plug-in runtime. |
+| [ZUploader 3.8](https://getsharex.com/changelog#zuploader-38---2011-01-02) | 2 | No global clipboard upload shortcut or equivalent queue UI verified. |
+| [ZUploader 3.6](https://getsharex.com/changelog#zuploader-36---2010-12-15) | 19 | History, CLI and output format ran. Transfer queue, encoding and portable controls differ. |
+| [ZUploader 1.2](https://getsharex.com/changelog#zuploader-12---2010-05-13) | 1 | Windows shell extension. Finder uses services instead. |
+| [ZUploader 1.1](https://getsharex.com/changelog#zuploader-11---2010-04-06) | 1 | Proxy and legacy UI choices differ. |
+| [ZUploader 1.0](https://getsharex.com/changelog#zuploader-10---2010-03-28) | 1 | Initial release. No independent capability listed. |

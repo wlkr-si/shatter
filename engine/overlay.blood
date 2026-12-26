@@ -32,13 +32,13 @@ priv fn start_pick(request: str) -> str needs { World } {
         return shatter.refuse("busy", "Finish the current selection or close the overlay first.")
     }
     let frame = "${home()}/run/frozen-${std.sys.Clock.now()}.png"
+    defer { std.sys.Fs.remove(frame) ?? () }
     let (capture, windows) = scope {
         let inventory = fork { shatter.native.call("screen.windows", "{}") }
         let picture = shatter.native.call("screen.capture", "{\"kind\":\"all\",\"out\":${shatter.quote(frame)}}")
         (picture, inventory.join_ok())
     }
     if !shatter.text(capture, "error").is_empty() { return capture }
-    defer { std.sys.Fs.remove(frame) ?? () }
     let pointer = shatter.native.call("screen.pointer", "{}")
     let targets = shatter.field(windows, "windows")
     let args = shatter.put(pointer, "windows", if targets.is_array() { std.json.encode(targets) } else { "[]" })

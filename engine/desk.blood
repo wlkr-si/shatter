@@ -17,12 +17,12 @@ priv fn base_keys(stored: std.json.Value) -> str {
 priv fn menu_for(table: str) -> str needs { World } {
     let rows: Vec<std.json.Value> = []
     let available = shatter.commands()
-    for name in ["region", "screen", "last", "", "record", "record-screen", "record-stop", "text", "scroll", "", "edit-last", "library", "settings"] {
+    for name in ["region", "screen", "last", "", "record", "record-screen", "record-stop", "text", "scroll", "scroll-stop", "", "edit-last", "library", "settings"] {
         if name == "" {
             rows.push(std.json.object().finish())
             continue
         }
-        if name == "scroll" && !available.any({ c => c.ask == "scroll.start" }) { continue }
+        if (name == "scroll" || name == "scroll-stop") && !available.any({ c => c.ask == "scroll.start" }) { continue }
         let title = match name {
             "region" => "Capture Area",
             "screen" => "Capture Screen",
@@ -32,6 +32,7 @@ priv fn menu_for(table: str) -> str needs { World } {
             "record-stop" => "Stop Recording",
             "text" => "Read Text from Area",
             "scroll" => "Capture Scrolling Area",
+            "scroll-stop" => "Finish Scroll Capture",
             "edit-last" => "Edit Last Capture",
             "library" => "Library",
             _ => "Settings…",
@@ -104,6 +105,21 @@ priv fn toast_action(name: str, source: str, request: str) -> str needs { World 
     picture(shatter.put(args, "pasteboard", std.json.encode(shatter.field(request, "pasteboard"))))
 }
 
+priv fn show_toast(input: str) -> str needs { World } {
+    let file = shatter.text(input, "path")
+    let staged = file.starts_with("${home()}/run/inbox/transfer-")
+    let output_only = !shatter.text(input, "out").is_empty() && !shatter.flag(input, "front")
+    if !staged || output_only { return shatter.native.call("toast.show", input) }
+    let source = "${home()}/run/inbox/transfer-toast-${std.sys.Clock.now()}"
+    try {
+        let _ = std.sys.Fs.copy_file_with(file, source, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        let data = shatter.put(shatter.put(input, "path", shatter.quote(source)), "ephemeral", "true")
+        let result = shatter.native.call("toast.show", data)
+        if !shatter.text(result, "error").is_empty() { std.sys.Fs.remove(source) ?? () }
+        result
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
 pub fn desk(name: str, request: str) -> str needs { World } {
     if name == "keys.list" { return key_status() }
     if name == "keys.set" { return replace_keys(request) }
@@ -145,7 +161,8 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             let kind = if name == "tray.press" { "tray" } else { "key" }
             shatter.native.call("desk.press", shatter.put(request, "kind", shatter.quote(kind)))
         }
-        "tray.shot" | "toast.show" | "toast.shot" | "sound.play" => shatter.native.call(name, input),
+        "toast.show" => show_toast(shatter.put(input, "ephemeral", "false")),
+        "tray.shot" | "toast.shot" | "sound.play" => shatter.native.call(name, input),
         "toast.press" => {
             let source = shatter.native.call(name, request)
             if action == "close" || !shatter.text(source, "error").is_empty() { return source }
@@ -200,7 +217,16 @@ priv fn desk_action(input: str) -> str needs { World } {
         return record("{\"ask\":\"record.start\",\"controls\":$front}")
     }
     if event == "tray" && name == "record-stop" { return record(r#"{"ask":"record.stop"}"#) }
-    if event == "tray" && name == "edit-last" { return open_capture_editor("latest", front) }
+    if event == "tray" && name == "scroll-stop" { return answer(r#"{"ask":"scroll.stop"}"#) }
+    if event == "tray" && name == "edit-last" {
+        let folder = "${home()}/captures"
+        let ids = capture_ids(folder) ?? []
+        for id in ids {
+            let item = capture_record(folder, id) ?? "{}"
+            if shatter.text(item, "kind") == "image" { return open_capture_editor(id, front) }
+        }
+        return shatter.refuse("not-found", "Capture a picture first.")
+    }
     if event == "tray" && (name == "library" || name == "settings") {
         return window_request("{\"ask\":\"window.show\",\"page\":\"$name\",\"front\":$front}")
     }

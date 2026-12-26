@@ -212,6 +212,13 @@ static NSArray<NSDictionary *> *ToastButtons(void) {
            @{@"key":@"close",@"title":@"Close",@"symbol":@"xmark"}];
 }
 
+@interface SHToastButton : NSButton
+@end
+
+@implementation SHToastButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+@end
+
 @interface SHToastView : NSView <NSDraggingSource>
 @property NSImage *image;
 @property NSURL *file;
@@ -222,6 +229,7 @@ static NSArray<NSDictionary *> *ToastButtons(void) {
 @property NSArray<NSButton *> *buttons;
 @property NSUInteger expiry;
 @property NSString *token;
+@property BOOL ephemeral;
 - (void)expireLater;
 @end
 
@@ -241,6 +249,9 @@ static NSImage *ToastIcon(NSDictionary *control) {
 }
 
 @implementation SHToastView
+- (void)dealloc {
+  if (_ephemeral) [NSFileManager.defaultManager removeItemAtURL:_file error:nil];
+}
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (NSRect)strip {
@@ -250,14 +261,17 @@ static NSImage *ToastIcon(NSDictionary *control) {
   NSMutableArray *buttons = [NSMutableArray array];
   NSRect strip = [self strip];
   for (NSDictionary *control in ToastButtons()) {
-    NSButton *button = [NSButton buttonWithImage:ToastIcon(control) target:self action:@selector(choose:)];
+    NSButton *button = [[SHToastButton alloc] initWithFrame:NSMakeRect(NSMinX(strip)+32*buttons.count,NSMinY(strip),32,28)];
+    button.image = ToastIcon(control);
+    button.imagePosition = NSImageOnly;
+    button.target = self;
+    button.action = @selector(choose:);
     button.bordered = NO;
     button.contentTintColor = NSColor.whiteColor;
     button.identifier = control[@"key"];
     button.toolTip = control[@"title"];
     button.accessibilityIdentifier = control[@"key"];
     button.accessibilityLabel = control[@"title"];
-    button.frame = NSMakeRect(NSMinX(strip)+32*buttons.count,NSMinY(strip),32,28);
     button.hidden = YES;
     [self addSubview:button];
     [buttons addObject:button];
@@ -341,7 +355,7 @@ static NSImage *ToastIcon(NSDictionary *control) {
 @end
 
 static NSDictionary *ToastState(void) {
-  return @{@"open":@(preview != nil),@"visible":@(toast.visible),@"hover":@(preview.hovered),
+  return @{@"open":(preview ? @YES : @NO),@"visible":@(toast.visible),@"hover":@(preview.hovered),
            @"id":preview.captureID ?: @"",@"file":preview.file.path ?: @"",
            @"session":preview.token ?: @"",@"buttons":ToastButtons()};
 }
@@ -366,6 +380,10 @@ static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
   view.image = image;
   view.captureID = input[@"id"] ?: @"";
   view.file = [NSURL fileURLWithPath:path];
+  NSString *home = NSProcessInfo.processInfo.environment[@"SHATTER_HOME"];
+  view.ephemeral = [input[@"ephemeral"] isEqual:@YES] && home.length &&
+    [path.stringByDeletingLastPathComponent isEqual:[home stringByAppendingPathComponent:@"run/inbox"]] &&
+    [path.lastPathComponent hasPrefix:@"transfer-toast-"];
   view.token = NSUUID.UUID.UUIDString;
   [view loadButtons];
   NSString *out = [input[@"out"] isKindOfClass:NSString.class] ? input[@"out"] : nil;
@@ -428,7 +446,7 @@ static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
     }
     [view expireLater];
   }
-  return @{@"changed":@YES,@"open":@(preview == view),@"visible":@(visible),@"animated":@(animated),
+  return @{@"changed":@YES,@"open":(preview == view ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),
     @"file":path,@"path":out ?: @"",@"id":view.captureID,@"buttons":ToastButtons(),@"drag":@"copy"};
 }
 
@@ -503,6 +521,7 @@ void ShatterOpenDesk(void) {
       *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
       return nil;
     }
+    [preview expireLater];
     return ToastState();
   });
   ShatterRegisterMain(@"sound.play", ^NSDictionary *(NSDictionary *input, NSError **error) {

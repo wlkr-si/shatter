@@ -309,12 +309,13 @@ static NSDictionary *BetweenFrames(NSData *before, NSData *middle, NSData *after
   return match;
 }
 
-static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
+static NSDictionary *Measure(NSDictionary *input, NSArray *files, int ignored, ShatterError error) {
   NSMutableArray<NSMutableData *> *strips = [NSMutableArray array];
   int w = 0, h = 0, top = 0, bottom = 0, right = 0, leading = 0, trailing = 0;
   NSData *reference = nil;
   NSMutableArray<NSData *> *margins = [NSMutableArray array];
   for (NSString *path in files) @autoreleasepool {
+    if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
     CGContextRef context = ReadFrame(path, w, h, error);
     if (!context) return nil;
     if (!w) {
@@ -353,6 +354,7 @@ static NSDictionary *Measure(NSArray *files, int ignored, ShatterError error) {
     @autoreleasepool {
       NSData *current = Gradients(strip, top + inset, rows, w, leading, trailing);
       if (previous) {
+        if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
         NSArray *matches = Matches(previous, current, rows, strips[pairs.count], strip, top + inset);
         if (earlier && !matches.count && ![pairs.lastObject count]) {
           NSArray *outer = Matches(earlier, current, rows, strips[pairs.count-1], strip, top + inset);
@@ -414,6 +416,10 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   if (!canvas) return ShatterFail(error, @"failed", @"Could not allocate the scroll picture.");
   uint32_t *output = CGBitmapContextGetData(canvas);
   for (NSUInteger i = 0; i < files.count; i++) @autoreleasepool {
+    if (ShatterFilmClientGone(input)) {
+      CGContextRelease(canvas);
+      return ShatterFail(error, @"refused", @"The scroll join was canceled.");
+    }
     if (i && i+1 < files.count && [states[i] isEqual:@"skipped"]) continue;
     NSInteger y = [offsets[i] integerValue];
     CGContextRef context = ReadFrame(files[i], (int)w, (int)h, error);
@@ -444,6 +450,7 @@ static NSDictionary *Join(NSDictionary *input, ShatterError error) {
   NSData *data = ShatterEncodeImage(image, UTTypePNG, nil);
   CGImageRelease(image);
   if (!data) return ShatterFail(error, @"failed", @"Could not encode the joined picture.");
+  if (ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The scroll join was canceled.");
   if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
   return @{@"w": @(width), @"h": @(total), @"changed": @YES};
 }
@@ -1005,6 +1012,6 @@ void ShatterOpenStitch(void) {
     }
     NSInteger ignored = [input[@"ignore_bottom"] integerValue];
     if (ignored < 0 || ignored > 8192) return ShatterFail(error, @"usage", @"Ignore at most 8192 rows.");
-    return input[@"offsets"] ? Join(input, error) : Measure(files, (int)ignored, error);
+    return input[@"offsets"] ? Join(input, error) : Measure(input, files, (int)ignored, error);
   });
 }

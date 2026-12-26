@@ -148,7 +148,15 @@ Text-targeted redact, pixelate and blur default to every occurrence. A pattern a
 
 A labeled card or IBAN that fails its check may be a misread number. Shatter covers it and asks for review. An unlabeled number with a failed check can be flagged without a cover. A missing match stops `prepare` before export. Pattern edits use the original picture, including words under older marks. Inspect any text or pictures added as marks separately.
 
-In the editor choose Redact, then Redact private words (`redact-private`). This sends `edit.add` with `{"kind":"redact","on":{"pattern":"private"}}` and the chosen color. Undo removes the group in one step. The editor reports how many values matched and calls out places that need a closer look. Pattern replies include `warning` and `review` for uncertain areas, including recognizable private fields without a matching value. Otherwise `advice` reminds you to check the whole picture before sharing. The `incomplete` flag means the reader returned no usable words or had to leave part of its result out. A failed or timed-out read returns an error. Review boxes use the same pixel coordinates as matches. A batch box includes the one-based picture `index`. Always inspect the result. Recognition can miss words without a warning.
+In the editor choose Redact, then Redact private words (`redact-private`). This sends `edit.add` with `{"kind":"redact","on":{"pattern":"private"}}` and the chosen color. Undo removes the group in one step. The editor reports the match count and outlines the places to check. The thick red outline follows **Previous place** (`review-previous`) and **Next place** (`review-next`). **Redact this place** (`redact-place`) applies a solid mark in the chosen color and advances to the next place. Each press gets its own Undo. **Finish review** (`review-done`) clears the outlines. An outline is only a warning. Exports include the actual marks.
+
+```sh
+shatter shot review.png --page Editor --do 'press tool-redact' --do 'press redact-private' --do 'wait Check 1 of 2' --do 'press review-next' --do 'press redact-place' --tree
+```
+
+Pattern replies give `warning` and `review` for doubtful places. Otherwise `advice` reminds you to check the whole picture. With `private`, each place has a short `reason` and a rectangle in the same picture pixels as the matches. A batch rectangle includes the one-based picture `index`, even on a no-match refusal. To cover a place by command, use its `x`, `y`, `w` and `h` with `edit ID add redact` on that same picture and revision. Only edit replies use original coordinates on an edited capture. The `text` and `look` commands see the rendered picture.
+
+The review checks for unusual strings, uncertain or clipped text, unmatched fields, possible continuations and ink outside the word boxes. On an edited picture the private review uses the current render. A change to the picture geometry, a limited ink scan or an unavailable reading can give `incomplete:true` and a whole-picture warning. Inspect the entire picture manually in that case. The editor leaves **Redact this place** off for that warning. A failed initial read returns an error. Always inspect the result, including both ends of every cover. Recognition can miss words without a warning.
 
 ## Which version leaves the library
 

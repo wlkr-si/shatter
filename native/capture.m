@@ -268,10 +268,12 @@ static void RegisterInventory(void) {
     [self end:NULL error:ShatterRefusal(@"failed", @"The stream stopped before a picture arrived.")];
     return;
   }
-  if (status.integerValue != SCFrameStatusComplete || !CMSampleBufferDataIsReady(sample)) return;
+  if (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted) return;
+  if (!CMSampleBufferDataIsReady(sample)) return;
   CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
   CGImageRef image = NULL;
   if (buffer) VTCreateCGImageFromCVPixelBuffer(buffer, NULL, &image);
+  if (!image && status.integerValue == SCFrameStatusStarted) return;
   [self end:image error:image ? nil : ShatterRefusal(@"failed", @"Could not read the captured picture.")];
   CGImageRelease(image);
 }

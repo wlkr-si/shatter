@@ -244,13 +244,15 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     root = root.child(page.transition_motion(motion::EXIT, motion::EXIT));
     if !s.notice.is_empty() {
         let span = (width - 48.).min(480. * k.scale);
+        let bottom = match s.page {
+            "Library" if s.library.has_bar() => 72.,
+            "Editor" if s.movie.as_ref().is_some_and(|movie| movie.has_form()) => 32. + k.field_height() + 7.,
+            _ => 32.,
+        };
         root = root.child(
             row()
                 .key("message")
-                .absolute(
-                    (width - span) / 2.,
-                    cx.window_height() - k.field_height() - if s.page == "Library" && s.library.has_bar() { 72. } else { 32. },
-                )
+                .absolute((width - span) / 2., cx.window_height() - k.field_height() - bottom)
                 .panel(k, 0.5, 1.)
                 .w(span)
                 .padding(6.)

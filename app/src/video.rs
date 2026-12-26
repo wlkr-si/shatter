@@ -44,6 +44,9 @@ impl Movie {
     pub fn path(&self) -> &str {
         &self.path
     }
+    pub fn has_form(&self) -> bool {
+        self.export.is_some() || self.label.is_some()
+    }
     fn toggle(&mut self) {
         if self.player.is_playing() {
             self.player.pause()
@@ -213,6 +216,7 @@ impl Window {
         if op == "frame" {
             v.player.pause();
         }
+        self.notice.clear();
         v.export = Some((op, TextEdit::new("")));
         tx.focus_when_shown("video-out", true);
         if op != "gif" || v.bytes.is_some() {

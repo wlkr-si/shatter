@@ -1,11 +1,11 @@
 # ShareX parity on macOS
 
-On 26 December 2026 this pass recorded **1018 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
+On 26 December 2026 this pass recorded **1019 option and action rows** across **46 public guides**. Counts include individual controls and do not measure a percentage of product parity.
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 485 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
-| Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
+| Ran | 488 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Pending | 110 | A command or a related interaction needs a check, often on the signed installed app. |
 | Gap | 354 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -56,8 +56,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pre-capture arrow | Ran | `overlay tool arrow`, drag, `overlay shot FILE`, `overlay undo`. |
 | Undo last mark | Ran | `overlay tool arrow`, drag, `overlay shot FILE`, `overlay undo`. |
 | Dismiss selection | Ran | `overlay close`. |
-| Quick release | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
-| Invert release | Pending | See `describe overlay` and [selection controls](../skills/shatter/SKILL.md). Mac modifiers differ. |
+| Quick release | Ran | `overlay open examples/dashboard.png --after-select capture` then `overlay drag 40 50 440 300` stored a 400 × 250 image from the file. |
+| Invert release | Ran | Add `--command` to that drag to leave the selection open. With `--after-select adjust`, the same modified drag captured the selection instead. |
+| Toggle release during selection | Ran | With capture on release, use `overlay down 40 50`, `overlay move 440 300`, `overlay key tab`, then `overlay up 440 300`. The file selection stayed open. |
 | Nudge region | Ran | `overlay key right` moved an offscreen selection from x=35 to x=36. |
 | Switch selection and markup | Ran | `overlay tool box` then `overlay tool select` on a file. |
 | Pre-capture box | Ran | Select a file area, use `overlay tool box`, `highlight`, `pixelate` or `cover`, then `overlay drag X Y X2 Y2`. Verified with `overlay shot OUT.png`. |
@@ -198,8 +199,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Freehand arrowhead | Ran | `edit ID add pen --points '[[50,60],[130,30],[220,90]]' --heads end --radius 2`. Start and both also rendered. |
 | Arrow corner rounding | Ran | `edit ID add arrow --x 870 --y 160 --x2 900 --y2 335 --heads both --radius 9 --width 12`. |
 | Editable clone stamp | Ran | `edit ID add magnify --x 60 --y 250 --w 220 --h 90 --to '{"x":695,"y":185}' --zoom 1 --shadow false`. The source and copied patch had zero differing pixels on the dashboard. |
-| Legacy annotation accelerators | Gap | Export a flattened copy. Originals stay intact. |
-| Context menu parity | Gap | Export a flattened copy. Originals stay intact. |
+| Legacy annotation accelerators | Gap | Only some actions have the corresponding shortcut or menu entry. See the [shortcut table](#legacy-shortcut-reference). |
+| Context menu parity | Gap | Only some actions have the corresponding shortcut or menu entry. See the [shortcut table](#legacy-shortcut-reference). |
 | Flatten into source | Gap | Export a flattened copy. Originals stay intact. |
 | Rectangle | Ran | `edit latest apply examples/marks.json` → `m8` (x, y, w, h, width, radius). |
 | Ellipse | Ran | `edit latest apply examples/marks.json` → `m9` (x, y, w, h, width). |
@@ -407,8 +408,6 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Pick ICO resolutions | Gap | No icon depth or custom size list in the command. |
 | 8-bit palette ICO | Gap | No icon depth or custom size list in the command. |
 | Order inputs | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
-| Vertical stack | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
-| Horizontal strip | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
 | Pixel spacing | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
 | Wrap into rows | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
 | Bottom alignment | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
@@ -416,8 +415,10 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Wrap into columns | Ran | `image.combine` with `paths:[A,B,C]`, `wrap:2`, `align:"center"` and `out` produced 540 × 334. |
 | Center alignment | Ran | `image.combine` with `paths:[A,B,C]`, `wrap:2`, `align:"center"` and `out` produced 540 × 334. |
 | Transparent gaps | Ran | `image.combine` with `paths:[A,B,C]`, `wrap:2`, `align:"center"` and `out` produced 540 × 334. |
-| Right alignment | Ran | `combine A B --align right --out FILE` or use `--direction horizontal --align top`. |
-| Top alignment | Ran | `combine A B --align right --out FILE` or use `--direction horizontal --align top`. |
+| Vertical stack | Ran | `combine A B --align right --out stack.png` placed two images in the default vertical direction. |
+| Right alignment | Ran | `combine A B --align right --out stack.png` placed two images in the default vertical direction. |
+| Horizontal strip | Ran | `combine A B --direction horizontal --align top --out strip.png` placed two images side by side. |
+| Top alignment | Ran | `combine A B --direction horizontal --align top --out strip.png` placed two images side by side. |
 | Preview combined size | Ran | Add `--dry-run`. Checked width and height against the actual file. |
 | Matching pixels | Ran | `compare A B --view mask --out mask.png` reported 957731 matching and 2269 changed out of 960000. Shatter counts the union of image pixels. |
 | Different pixels | Ran | `compare A B --view mask --out mask.png` reported 957731 matching and 2269 changed out of 960000. Shatter counts the union of image pixels. |

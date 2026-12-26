@@ -21,6 +21,8 @@ hotkeys, menu bar, overlay, pins ────────┘                    
 
 Long requests must not hold up short ones. The server reads each request on its own task; screen, render and record work runs beside it, and engine state is behind one lock held only for state.
 
+While a recording starts, status reports `starting`. Stop cancels that start and reports `stopping` while the stream and writer close. Restart stays busy until they close.
+
 ## Requests
 
 One line of JSON with `ask`, answered by one line of JSON. A refusal is `{"error":"...","code":"not-found"}`. Codes: `usage`, `not-found`, `permission`, `busy`, `conflict`, `refused`, `failed`, `not-running`, `timeout`, each with its own exit code. A changing request takes `dry` and answers `changed`.

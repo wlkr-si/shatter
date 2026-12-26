@@ -118,6 +118,7 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
     loop {
         if std.sys.Clock.now() >= until { return shatter.refuse("timeout", "Check record status. The wait ended after 24 hours.") }
         let status = ask(r#"{"ask":"record.status"}"#)
+        if shatter.text(status, "state") == "failed" && shatter.text(status, "recording") == session { return status }
         if !shatter.text(status, "code").is_empty() && shatter.text(status, "code") != "busy" { return status }
         if shatter.text(status, "code") == "busy" {
             std.time.sleep(std.time.millis(250))
@@ -128,6 +129,7 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
             let reply = shatter.put(status, "changed", "true")
             if out.is_empty() { return reply }
             let id = shatter.text(std.json.encode(shatter.field(status, "capture")), "id")
+            if id.is_empty() { return shatter.refuse("not-running", "The recording stopped before there was a movie to export.") }
             let saved = save_recording(id, out, false)
             if !shatter.text(saved, "code").is_empty() { return shatter.put(saved, "id", shatter.quote(id)) }
             return shatter.put(reply, "path", shatter.quote(out))

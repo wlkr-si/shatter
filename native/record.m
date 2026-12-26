@@ -3,10 +3,32 @@
 #import <CoreText/CoreText.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <errno.h>
 
 static id Refuse(NSError **error, NSString *code, NSString *message) {
   *error = ShatterRefusal(code, message);
   return nil;
+}
+
+static NSError *ScreenPermission(void) {
+  return ShatterRefusal(@"permission", @"Allow Shatter in System Settings > Privacy & Security > Screen & System Audio Recording.");
+}
+
+static NSError *MicrophonePermission(void) {
+  return ShatterRefusal(@"permission", @"Allow Shatter in System Settings > Privacy & Security > Microphone or record without the microphone.");
+}
+
+static NSError *RecordProblem(NSError *error) {
+  for (NSError *cause = error; cause; cause = cause.userInfo[NSUnderlyingErrorKey]) {
+    if ([cause.domain isEqual:SCStreamErrorDomain] && cause.code == SCStreamErrorUserDeclined) return ScreenPermission();
+    if (([cause.domain isEqual:AVFoundationErrorDomain] && cause.code == AVErrorDiskFull) ||
+        ([cause.domain isEqual:NSCocoaErrorDomain] && cause.code == NSFileWriteOutOfSpaceError) ||
+        ([cause.domain isEqual:NSPOSIXErrorDomain] && cause.code == ENOSPC))
+      return ShatterRefusal(@"failed", @"The recording disk is full. Free space and check the movie path for playable fragments.");
+    if ([cause.domain isEqual:NSCocoaErrorDomain] && cause.code == NSFileWriteFileExistsError)
+      return ShatterRefusal(@"conflict", @"Choose a new output file.");
+  }
+  return error;
 }
 
 static BOOL Wait(dispatch_semaphore_t done, double seconds, NSError **error) {
@@ -227,6 +249,8 @@ static NSDictionary *Pictures(NSDictionary *input, BOOL sheet, NSError **error) 
   if (!_file) return NO;
   _file.movieFragmentInterval = CMTimeMake(1, 1);
   NSDictionary *settings = @{AVVideoCodecKey:hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
+    AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
+      AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2},
     AVVideoWidthKey:@(w), AVVideoHeightKey:@(h), AVVideoCompressionPropertiesKey:@{
       AVVideoExpectedSourceFrameRateKey:@(fps), AVVideoMaxKeyFrameIntervalKey:@(fps), AVVideoAllowFrameReorderingKey:@NO}};
   _video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
@@ -608,14 +632,18 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   CMTime _pauseTime;
   CMTime _resumeTime;
   double _started;
+  double _nextPermissionCheck;
   double _limit;
   int _fps;
   int64_t _next;
   int64_t _frames;
   BOOL _paused;
   BOOL _finishing;
+  BOOL _starting;
+  BOOL _stopRequested;
   BOOL _canShow;
   int _shownSecond;
+  NSError *_startupFailure;
 }
 @property NSDictionary *options;
 @property ShatterWriter *writer;
@@ -634,11 +662,15 @@ static ShatterRecording *current;
 }
 
 - (SCStreamConfiguration *)configure:(NSError **)error {
-  if (!shatter_resident() || !NSApp || !CGPreflightScreenCaptureAccess())
-    return Refuse(error, @"permission", @"Allow Shatter in System Settings > Privacy & Security > Screen & System Audio Recording.");
+  if (!shatter_resident() || !NSApp || !CGPreflightScreenCaptureAccess()) {
+    *error = ScreenPermission();
+    return nil;
+  }
   BOOL microphone = [_options[@"microphone"] boolValue];
-  if (microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized)
-    return Refuse(error, @"permission", @"Allow Shatter in System Settings > Privacy & Security > Microphone or record without the microphone.");
+  if (microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
+    *error = MicrophonePermission();
+    return nil;
+  }
   CGWindowID panel = [_options[@"controls"] ?: @YES boolValue] ? StartBar(_identifier, YES) : 0;
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block SCShareableContent *content;
@@ -707,6 +739,7 @@ static ShatterRecording *current;
   _location = @{@"x":@(frame.origin.x), @"y":@(frame.origin.y), @"scale":@(scale), @"display":@(display)};
   config.minimumFrameInterval = CMTimeMake(1, _fps);
   config.pixelFormat = kCVPixelFormatType_32BGRA;
+  config.colorSpaceName = kCGColorSpaceITUR_709;
   config.showsCursor = [_options[@"pointer"] ?: @YES boolValue];
   config.showMouseClicks = [_options[@"clicks"] boolValue];
   config.capturesAudio = [_options[@"system_audio"] boolValue];
@@ -730,6 +763,10 @@ static ShatterRecording *current;
 }
 
 - (NSDictionary *)state:(BOOL)changed {
+  if (_starting) {
+    return @{@"active":@YES, @"state":_stopRequested ? @"stopping" : @"starting", @"changed":@(changed),
+        @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path, @"frames":@0, @"duration":@0};
+  }
   return @{@"active":@YES, @"state":_finishing ? @"finishing" : _paused ? @"paused" : @"recording", @"changed":@(changed),
       @"controls":@(_canShow), @"recording":_identifier, @"path":_options[@"gif_out"] ?: _url.path, @"movie":_url.path,
       @"source":_stream ? @"screen" : @"sample", @"duration":@([self elapsed]), @"limit":@(_limit),
@@ -758,6 +795,19 @@ static ShatterRecording *current;
   return [self state:YES];
 }
 
+- (BOOL)isStarting { return _starting; }
+
+- (NSDictionary *)stop {
+  if (_starting) {
+    BOOL changed = !_stopRequested;
+    _stopRequested = YES;
+    return [self state:changed];
+  }
+  if (_finishing) return [self state:NO];
+  [self end:nil];
+  return [self state:YES];
+}
+
 - (void)end:(NSError *)reason {
   if (_finishing) return;
   _finishing = YES;
@@ -775,9 +825,11 @@ static ShatterRecording *current;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSError *issue = nil;
     NSDictionary *result = nil;
-    if (!self->_frames) {
+    if (self.writer.file.status == AVAssetWriterStatusFailed) {
+      issue = self.writer.file.error;
+    } else if (!self->_frames) {
       [self.writer.file cancelWriting];
-      issue = ShatterRefusal(@"failed", @"No video frames arrived.");
+      issue = reason ?: ShatterRefusal(@"failed", @"No video frames arrived.");
     } else if (self.writer.file.status != AVAssetWriterStatusWriting) {
       issue = self.writer.file.error;
     } else if ([self.writer finish:Seconds(MAX(duration, 1. / self->_fps)) error:&issue]) {
@@ -798,7 +850,7 @@ static ShatterRecording *current;
     report[@"state"] = result ? @"saving" : @"failed";
     report[@"temporary"] = self.options[@"temporary"] ?: @NO;
     if (issue || reason || !result) {
-      NSError *problem = issue ?: reason;
+      NSError *problem = RecordProblem(issue ?: reason);
       NSString *code = [@[@"refused", @"timeout", @"conflict", @"permission"] containsObject:problem.domain] ? problem.domain : @"failed";
       report[result ? @"completion_code" : @"code"] = code;
       report[result ? @"completion_error" : @"error"] = problem.localizedDescription ?: @"Could not finish the recording.";
@@ -814,17 +866,30 @@ static ShatterRecording *current;
 }
 
 - (void)tick {
-  if (_paused || _finishing) return;
-  if (!CMTIME_IS_VALID(_origin)) {
-    if (NSProcessInfo.processInfo.systemUptime - _started > 8)
-      [self end:ShatterRefusal(@"timeout", @"No screen frame arrived. Check the selected display or window.")];
-    return;
+  if (_finishing) return;
+  double now = NSProcessInfo.processInfo.systemUptime;
+  if (_stream && now >= _nextPermissionCheck) {
+    _nextPermissionCheck = now + 1;
+    if (!CGPreflightScreenCaptureAccess()) {
+      [self end:ScreenPermission()];
+      return;
+    }
+    if (_writer.microphone && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
+      [self end:MicrophonePermission()];
+      return;
+    }
   }
-  double elapsed = [self elapsed];
   if (_writer.file.status == AVAssetWriterStatusFailed) {
     [self end:_writer.file.error];
     return;
   }
+  if (_paused) return;
+  if (!CMTIME_IS_VALID(_origin)) {
+    if (now - _started > 8)
+      [self end:ShatterRefusal(@"timeout", @"No screen frame arrived. Check the selected display or window.")];
+    return;
+  }
+  double elapsed = [self elapsed];
   if (_limit > 0 && elapsed >= _limit && _frames) {
     [self end:nil];
     return;
@@ -851,23 +916,24 @@ static ShatterRecording *current;
 }
 
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
-  if (_paused || _finishing || !CMSampleBufferDataIsReady(sample)) return;
+  if (_stopRequested || _paused || _finishing || current != self || !CMSampleBufferDataIsReady(sample)) return;
   CMTime stamp = CMSampleBufferGetPresentationTimeStamp(sample);
   if (!CMTIME_IS_NUMERIC(stamp) || (CMTIME_IS_VALID(_resumeTime) && CMTimeCompare(stamp, _resumeTime) < 0)) return;
   if (type == SCStreamOutputTypeScreen) {
     NSArray *attachments = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
-    if ([attachments.firstObject[SCStreamFrameInfoStatus] integerValue] != SCFrameStatusComplete) return;
+    NSNumber *status = attachments.firstObject[SCStreamFrameInfoStatus];
+    if (!status || status.integerValue != SCFrameStatusComplete) return;
     CVPixelBufferRef frame = CMSampleBufferGetImageBuffer(sample);
     if (!frame) return;
     if (_latest) CVPixelBufferRelease(_latest);
     _latest = CVPixelBufferRetain(frame);
     if (!CMTIME_IS_VALID(_origin)) {
       _origin = stamp;
-      [self tick];
+      if (!_starting) [self tick];
     }
     return;
   }
-  if (!CMTIME_IS_VALID(_origin) || CMTimeCompare(stamp, _origin) < 0) return;
+  if (_starting || !CMTIME_IS_VALID(_origin) || CMTimeCompare(stamp, _origin) < 0) return;
   AVAssetWriterInput *track = type == SCStreamOutputTypeAudio ? _writer.sound : _writer.microphone;
   if (!track.readyForMoreMediaData) return;
   CMSampleTimingInfo timing;
@@ -882,13 +948,27 @@ static ShatterRecording *current;
 }
 
 - (void)streamDidBecomeInactive:(SCStream *)stream {
-  dispatch_async(recorderQueue, ^{ if (current == self && self.options[@"window"]) [self end:nil]; });
+  dispatch_async(recorderQueue, ^{
+    if (current != self || !self.options[@"window"]) return;
+    NSError *missing = ShatterRefusal(@"not-found", @"The window closed before recording began.");
+    if (self->_starting) self->_startupFailure = missing;
+    else [self end:self->_frames ? nil : missing];
+  });
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
-  BOOL stopped = [error.domain isEqual:SCStreamErrorDomain] &&
-      (error.code == SCStreamErrorUserStopped || error.code == SCStreamErrorNoCaptureSource);
-  dispatch_async(recorderQueue, ^{ if (current == self) [self end:stopped ? nil : error]; });
+  dispatch_async(recorderQueue, ^{
+    if (current != self) return;
+    NSError *reason = error;
+    if (!CGPreflightScreenCaptureAccess()) reason = ScreenPermission();
+    else if ([error.domain isEqual:SCStreamErrorDomain]) {
+      if (error.code == SCStreamErrorUserStopped && !self->_starting) reason = nil;
+      if (error.code == SCStreamErrorNoCaptureSource)
+        reason = self.options[@"window"] && self->_frames ? nil : ShatterRefusal(@"not-found", @"The recording source is no longer available.");
+    }
+    if (self->_starting) self->_startupFailure = reason;
+    else [self end:reason];
+  });
 }
 
 - (NSDictionary *)start:(NSDictionary *)options error:(NSError **)error {
@@ -900,16 +980,50 @@ static ShatterRecording *current;
   if (!_url) return nil;
   if (_fps < 1 || _fps > 120 || _limit < 0 || !isfinite(_limit))
     return Refuse(error, @"usage", @"Use 1–120 fps and a positive duration.");
+  __block BOOL reserved = NO;
+  dispatch_sync(recorderQueue, ^{
+    if (!current && ![lastRecording[@"state"] isEqual:@"saving"]) {
+      self->_starting = YES;
+      current = self;
+      reserved = YES;
+    }
+  });
+  if (!reserved) return Refuse(error, @"busy", @"Stop the current recording and wait for it to finish.");
+  BOOL ready = NO;
+  __block NSDictionary *reply;
+  @try {
+    ready = [self prepare:options error:error];
+  } @finally {
+    dispatch_sync(recorderQueue, ^{
+      if (!ready || self->_stopRequested || self->_startupFailure) {
+        [self.stream stopCaptureWithCompletionHandler:nil];
+        self.stream = nil;
+        if (self.writer.file.status == AVAssetWriterStatusWriting) [self.writer.file cancelWriting];
+        CloseBar();
+        if (self->_stopRequested) lastRecording = @{@"state":@"idle", @"recording":self.identifier};
+        current = nil;
+      } else {
+        self->_starting = NO;
+        reply = [self activate];
+      }
+    });
+  }
+  if (!reply && _stopRequested) return Refuse(error, @"refused", @"The recording was stopped before it started.");
+  if (!reply) *error = RecordProblem(*error ?: _startupFailure);
+  return reply;
+}
+
+- (BOOL)prepare:(NSDictionary *)options error:(NSError **)error {
   BOOL sample = [options[@"source"] isEqual:@"sample"];
   int w = 640, h = 360;
   if (!sample) {
     SCStreamConfiguration *config = [self configure:error];
-    if (!config) return nil;
+    if (!config) return NO;
     w = (int)config.width;
     h = (int)config.height;
   }
   _writer = [ShatterWriter new];
-  if (![_writer open:_url width:w height:h fps:_fps options:options live:YES error:error]) return nil;
+  if (![_writer open:_url width:w height:h fps:_fps options:options live:YES error:error]) return NO;
   if (_stream) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block NSError *failure;
@@ -917,17 +1031,21 @@ static ShatterRecording *current;
       failure = problem;
       dispatch_semaphore_signal(done);
     }];
-    if (!Wait(done, 8, error) || failure) {
-      if (failure) *error = failure;
-      [_stream stopCaptureWithCompletionHandler:nil];
-      [_writer.file cancelWriting];
-      return nil;
+    if (!Wait(done, 8, error)) return NO;
+    if (failure) {
+      *error = CGPreflightScreenCaptureAccess() ? failure : ScreenPermission();
+      return NO;
     }
-  } else _origin = HostTime();
+  }
+  return YES;
+}
+
+- (NSDictionary *)activate {
+  if (!_stream) _origin = HostTime();
   _started = NSProcessInfo.processInfo.systemUptime;
-  current = self;
-  _canShow = _canShow && [options[@"controls"] ?: @YES boolValue];
-  if (!_canShow && NSApp) StartBar(_identifier, NO);
+  BOOL controls = [_options[@"controls"] ?: @YES boolValue];
+  _canShow = _canShow && controls;
+  if (!_canShow && NSApp && controls) StartBar(_identifier, NO);
   _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, recorderQueue);
   dispatch_source_set_timer(_timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / (_fps * 2), NSEC_PER_MSEC);
   dispatch_source_set_event_handler(_timer, ^{ @autoreleasepool { [self tick]; } });
@@ -955,16 +1073,12 @@ static void RecordOp(NSString *name, ShatterOp operation) {
 }
 
 static void OpenRecorder(void) {
-  recorderQueue = dispatch_queue_create("si.wlkr.shatter.record", DISPATCH_QUEUE_SERIAL);
+  dispatch_queue_attr_t work = dispatch_queue_attr_make_with_autorelease_frequency(DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM);
+  recorderQueue = dispatch_queue_create("si.wlkr.shatter.record", work);
   ShatterRegisterMain(@"record.shot", ^NSDictionary *(NSDictionary *input, NSError **error) { return BarShot(input, error); });
-  RecordOp(@"record.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    if (current || [lastRecording[@"state"] isEqual:@"saving"])
-      return Refuse(error, @"busy", @"Stop the current recording and wait for it to finish.");
-    @try {
-      return [[ShatterRecording new] start:input error:error];
-    } @finally {
-      if (!current) CloseBar();
-    }
+  ShatterRegister(@"record.start", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (NSThread.isMainThread) return Refuse(error, @"refused", @"Start recording through the resident request socket.");
+    return [[ShatterRecording new] start:input error:error];
   });
   RecordOp(@"record.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (current) return [current state:NO];
@@ -976,6 +1090,8 @@ static void OpenRecorder(void) {
   RecordOp(@"record.pause", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return Refuse(error, @"conflict", @"That recording ended.");
     if (!current) return Refuse(error, @"not-running", @"Start a recording first.");
+    if ([current isStarting])
+      return Refuse(error, @"busy", @"Wait for the recording to finish starting.");
     return [current pause:[input[@"paused"] ?: @YES boolValue]];
   });
   RecordOp(@"record.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
@@ -984,10 +1100,7 @@ static void OpenRecorder(void) {
     }
     if (input[@"recording"] && ![current.identifier isEqual:input[@"recording"]]) return Refuse(error, @"conflict", @"That recording ended.");
     if (!current) return @{@"changed":@NO, @"state":lastRecording[@"state"] ?: @"idle"};
-    NSDictionary *state = [current state:NO];
-    if ([state[@"state"] isEqual:@"finishing"]) return state;
-    [current end:nil];
-    return [current state:YES];
+    return [current stop];
   });
   RecordOp(@"record.saved", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (![lastRecording[@"recording"] isEqual:input[@"recording"]]) return @{@"changed":@NO};

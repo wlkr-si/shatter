@@ -392,6 +392,12 @@ priv fn erase_hit(mut strokes: Vec<PickStroke>, x: i64, y: i64) -> bool {
     false
 }
 
+priv fn Selection.hits_mark(s: Selection, x: i64, y: i64) -> bool {
+    if s.draft.visible() && s.draft.hit(x,y) { return true }
+    for mark in s.strokes { if mark.hit(x,y) { return true } }
+    false
+}
+
 pub fn Selection.remove_mark(mut s: Selection, x: i64, y: i64) -> bool {
     if s.fixed && s.rect.contains(x,y) {
         if s.draft.visible() && s.draft.hit(x,y) { s.draft = PickStroke {}; return true }
@@ -492,7 +498,7 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         }
         return false
     }
-    if action == "down" && mods.command && s.fixed && s.tool == "select" && s.rect.contains(s.x,s.y) && !s.strokes.is_empty() {
+    if action == "down" && mods.command && s.fixed && s.tool == "select" && s.rect.contains(s.x,s.y) && s.hits_mark(s.x,s.y) {
         s.over = true
         s.tool = s.last_tool.clone()
     }
@@ -576,16 +582,21 @@ pub fn Selection.pointer(mut s: Selection, action: str, x: i64, y: i64, snap: Pi
         s.anchor_y += s.rect.y - old.y
         s.start.x += s.rect.x - old.x
         s.start.y += s.rect.y - old.y
-    } else if s.x != prev_x || s.y != prev_y || release && !s.fixed || mods.option && s.fixed || s.snapped {
-        s.rect = reshape(s, mods.shift, mods.control)
-        s.snapped = mods.option && s.preset.valid() && s.preset.w <= b.w && s.preset.h <= b.h &&
+    } else {
+        let moved = s.x != prev_x || s.y != prev_y
+        let resize_started = !s.start.valid() || moved || s.rect != s.start || s.snapped
+        let snap_size = mods.option && resize_started && s.preset.valid() && s.preset.w <= b.w && s.preset.h <= b.h &&
             s.edge_x != 0 && s.edge_y != 0 && (s.x != s.anchor_x || s.y != s.anchor_y)
-        if s.snapped {
-            let left = if s.x < s.anchor_x { s.anchor_x - s.preset.w } else { s.anchor_x }
-            let top = if s.y < s.anchor_y { s.anchor_y - s.preset.h } else { s.anchor_y }
-            s.rect = slide(PickBox { w: s.preset.w, h: s.preset.h },left,top,b)
+        if moved || release && !s.fixed || snap_size || s.snapped {
+            s.rect = reshape(s, mods.shift, mods.control)
+            s.snapped = snap_size
+            if snap_size {
+                let left = if s.x < s.anchor_x { s.anchor_x - s.preset.w } else { s.anchor_x }
+                let top = if s.y < s.anchor_y { s.anchor_y - s.preset.h } else { s.anchor_y }
+                s.rect = slide(PickBox { w: s.preset.w, h: s.preset.h },left,top,b)
+            }
+            s.fixed = true
         }
-        s.fixed = true
     }
     if action == "up" {
         s.dragging = false
@@ -760,7 +771,7 @@ pub fn Selection.type_text(mut s: Selection, content: str, change: PickText) -> 
     true
 }
 
-pub fn pick_button(button: str, options: std.json.Value) -> str {
+pub fn pick_button(button: str, bindings: std.json.Value) -> str {
     let fallback = match button {
         "left" => "primary",
         "right" => "secondary",
@@ -768,7 +779,7 @@ pub fn pick_button(button: str, options: std.json.Value) -> str {
         "back" | "forward" => "none",
         _ => return "",
     }
-    ((options.get("overlay_buttons") ?? .Null).get(button) ?? .Null).as_str() ?? fallback
+    (bindings.get(button) ?? .Null).as_str() ?? fallback
 }
 
 priv fn drawing_tools() -> Vec<str> {
@@ -789,7 +800,8 @@ pub fn check_pick_bindings(name: str, value: std.json.Value) -> str {
     let targets: Set<str> = Set.new()
     for i in 0..keys.len() {
         let key = keys[i]
-        if !targets.insert(key.clone()) { return "Give each binding once." }
+        let target = if name == "overlay_buttons" { key.clone() } else { pick_key(key, PickModifiers {}, false) }
+        if !targets.insert(target) { return "Give each binding once." }
         let binding = values[i].as_str() ?? ""
         if name == "overlay_buttons" {
             let buttons: Vec<str> = ["left","middle","right","back","forward"]
@@ -798,11 +810,24 @@ pub fn check_pick_bindings(name: str, value: std.json.Value) -> str {
         } else {
             let modes: Vec<str> = ["ruler","picker","rectangle","ellipse","freehand","box","highlight","cover"]
             if !drawing_tools().contains(key) && !modes.contains(key) { return "Choose a tool from describe overlay. Use oval to draw an ellipse." }
-            let letter = if binding.starts_with("shift+") { binding[6..binding.len()].clone() } else { binding.clone() }
+            let shift = binding.starts_with("shift+")
+            let letter = if shift { binding[6..binding.len()].clone() } else { binding.clone() }
             if letter.len() != 1 || !"abcdefghijklmnopqrstuvwxyz".contains(letter) || !seen.insert(binding) {
                 return "Use a different lowercase letter or shift+letter for each tool."
             }
+            let mods = PickModifiers { shift }
+            let reserved: Vec<str> = ["c","l","q","s"]
+            if pick_key(letter, mods, false) != letter || pick_key(letter, mods, true) != letter || reserved.contains(letter) {
+                return "Choose a shortcut that does not already have a selection action."
+            }
         }
+    }
+    if name == "overlay_buttons" {
+        let primary: u64 = 0
+        for button in ["left","middle","right","back","forward"] {
+            if pick_button(button,value) == "primary" { primary += 1 }
+        }
+        if primary != 1 { return "Assign exactly one mouse button to primary." }
     }
     ""
 }
@@ -916,20 +941,35 @@ pub fn check_color_template(pattern: str, info: bool) -> str {
     if pattern.trim().is_empty() || pattern.len() > 256 || pattern.contains("\n") || pattern.contains("\r") {
         return "Give a single line of up to 256 bytes for the color template."
     }
-    let remaining = pattern.clone()
-    for key in color_fields() { remaining = remaining.replace("{$key}","") }
-    if info { remaining = remaining.replace("{value}","") }
-    if remaining.contains("{") || remaining.contains("}") { return "Use color fields listed in settings get overlay_format_template." }
+    let .Some(_) = color_template(pattern, .Null, info) else {
+        return "Use color fields listed in settings get overlay_format_template."
+    }
     ""
 }
 
-priv fn color_template(pattern: str, fields: std.json.Value) -> str {
-    let result = pattern.clone()
-    for key in color_fields() {
-        let token = "{$key}"
-        if result.contains(token) { result = result.replace(token,(fields.get(key) ?? .Null).as_str() ?? "") }
+priv fn color_template(pattern: str, fields: std.json.Value, info: bool) -> Option<str> {
+    let result = ""
+    let at: u64 = 0
+    let allowed = color_fields()
+    if info { allowed.push("value") }
+    while at < pattern.len() {
+        let rest = pattern[at..pattern.len()]
+        let start = rest.find("{") ?? rest.len()
+        let literal = rest[0..start]
+        if literal.contains("}") { return .None }
+        if result.len() + literal.len() > 4096 { return .Some(result) }
+        result.push(literal)
+        if start == rest.len() { break }
+        let after = rest[start+1..rest.len()]
+        let end = after.find("}") ?? return .None
+        let field = after[0..end]
+        if !allowed.contains(field) { return .None }
+        let replacement = (fields.get(field) ?? .Null).as_str() ?? ""
+        if result.len() + replacement.len() > 4096 { return .Some(result) }
+        result.push(replacement)
+        at += start + end + 2
     }
-    result
+    .Some(result)
 }
 
 priv fn slider_keys(mode: str) -> Vec<str> {
@@ -1005,9 +1045,10 @@ pub fn pick_color(sample: str, s: Selection, options: std.json.Value) -> str {
     fields.push("x",.Str { value: "${s.x}" })
     fields.push("y",.Str { value: "${s.y}" })
     let colors = fields.finish()
-    let template = color_template((options.get("overlay_format_template") ?? .Null).as_str() ?? "{hex}",colors)
+    let template = color_template((options.get("overlay_format_template") ?? .Null).as_str() ?? "{hex}",colors,false) ?? text(sample,"hex")
     let value = if s.format == "template" { template.clone() } else { (colors.get(s.format) ?? .Null).as_str() ?? "" }
-    let info = color_template((options.get("overlay_info_template") ?? .Null).as_str() ?? "{value}",colors).replace("{value}",value)
+    let readout = std.json.decode<std.json.Value>(put_text(colors.encode(),"value",value)) ?? .Null
+    let info = color_template((options.get("overlay_info_template") ?? .Null).as_str() ?? "{value}",readout,true) ?? value.clone()
     let keys = slider_keys(s.sliders)
     let levels = if keys.len() == s.levels.len() { s.levels.clone() } else { std.json.decode<Vec<f64>>(field(sample,s.sliders).encode()) ?? [] }
     let sliders: Vec<str> = []

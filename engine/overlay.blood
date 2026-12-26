@@ -393,8 +393,9 @@ priv fn act_pick(request: str) -> str needs { World } {
     let marking = state.purpose == "" || state.purpose == "region"
     let raw = shatter.text(request, action)
     if action == "down" || action == "up" || action == "move" && !shatter.field(request,"button").is_null() {
-        let button = shatter.field(request,"button").as_str() ?? "left"
-        let binding = shatter.pick_button(button,state.options)
+        let field = shatter.field(request,"button")
+        let button = if field.is_null() { "left" } else { field.as_str() ?? "" }
+        let binding = shatter.pick_button(button,state.options.get("overlay_buttons") ?? .Null)
         if binding.is_empty() { return shatter.refuse("usage","Choose left, right, middle, back or forward.") }
         if binding != "primary" {
             if action != "up" || binding == "none" { return shatter.put(current,"changed","false") }
@@ -460,8 +461,8 @@ priv fn act_pick(request: str) -> str needs { World } {
             else { state.selection.commit_stroke() }
             return pick_update(mut state, current, request, token, false, false)
         }
-        if key == "backspace" || raw == "space" || std.text.char_count(raw) == 1 {
-            let content = if raw == "space" { " " } else { raw.clone() }
+        if key == "backspace" || raw == "space" || raw == "tab" || std.text.char_count(raw) == 1 {
+            let content = if raw == "space" { " " } else if raw == "tab" { "\t" } else { raw.clone() }
             if !state.selection.type_text(content, if key == "backspace" { .Backspace } else { .Append }) {
                 return shatter.refuse("usage", "Use up to 4096 bytes for a label.")
             }

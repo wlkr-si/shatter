@@ -446,7 +446,12 @@ priv fn receipt_lock() -> std.os.Fd needs { World } fails { std.sys.IoError } {
 }
 
 priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fails { std.sys.IoError } {
-    let raw = read_json(profile(id))?
+    let folder = shatter.text(request, "to")
+    let raw = if folder.is_empty() { read_json(profile(id))? } else {
+        let spec = "{\"Storage\":\"folder\",\"Endpoint\":${shatter.quote(folder)},\"StoreID\":\"folder\"}"
+        folder_store(spec)?
+    }
+    if share_problem(raw) { return raw }
     if raw.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission", "Reimport this uploader with its credentials using uploader import --id.") }
     let storage = !shatter.text(raw, "Storage").is_empty()
     let spec = if storage { shatter.Sxcu {} } else { shatter.sxcu_read(raw) catch {
@@ -475,7 +480,9 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     }
     let dry = shatter.flag(request, "dry")
     if dry {
-        return "{\"uploader\":${shatter.quote(id)},\"transfer\":${shatter.quote(transfer)},\"changed\":false,\"dry\":true}"
+        let preview = "{\"uploader\":${shatter.quote(id)},\"transfer\":${shatter.quote(transfer)},\"changed\":false,\"dry\":true}"
+        if folder.is_empty() { return preview }
+        return shatter.put_text(preview, "to", store_base(raw))
     }
     let out = "${home()}/run/outbox/transfer-share-$generated.$ext"
     defer { if stored { std.sys.Fs.remove(out) ?? () } }
@@ -484,7 +491,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         if share_problem(made) { return made }
     }
     let source = if stored { out.clone() } else { file.clone() }
-    let reply = if storage { store_upload(StoreJob { spec: raw, key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer)))? }
+    let reply = if storage { store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer)))? }
     else { send_uploader(spec, context, source, transfer, request) catch {
         shatter.SxcuError { field } => return shatter.refuse("usage", "Check the $field."),
     } }
@@ -501,7 +508,8 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     let receipt = shatter.put(reply, "deletion", shatter.quote(""))
     let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
     let receipt = shatter.put(shatter.put(receipt, "transfer", shatter.quote(transfer)), "changed", "true")
-    if deletion.is_empty() { return store_link(keep_receipt(receipt_path, receipt)) }
+    if !folder.is_empty() { receipt = shatter.put(receipt, "folder_store", raw) }
+    if deletion.is_empty() { return share_receipt(store_link(keep_receipt(receipt_path, receipt))) }
     let initial = receipt_warning(receipt, "The deletion link has not been saved.")
     let _ = keep_receipt(receipt_path, initial)
     let lock = receipt_lock() catch {
@@ -515,6 +523,16 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     keep_receipt(receipt_path, shatter.put(receipt, "deletion", shatter.quote(shatter.text(sealed, "link"))))
 }
 
+priv fn share_receipt(item: str) -> str {
+    if shatter.field(item, "folder_store").is_null() { return item.clone() }
+    let .Object { keys, values } = shatter.parse_json(item) else { return item.clone() }
+    let result = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] != "folder_store" { result.push(keys[i], values[i]) }
+    }
+    result.finish().encode()
+}
+
 priv fn share_history(request: str) -> str needs { World } fails { std.sys.IoError } {
     let ids: Vec<str> = []
     for entry in std.sys.Fs.list(profile_dir())? {
@@ -526,7 +544,7 @@ priv fn share_history(request: str) -> str needs { World } fails { std.sys.IoErr
     let limit = shatter.field(request, "limit").as_u64() ?? 100
     if limit == 0 || limit > 1000 { return shatter.refuse("usage", "Choose a history limit from 1 to 1000.") }
     for name in ids {
-        let entry = std.json.decode<std.json.Value>(store_link(read_json("${profile_dir()}/$name")?)) ?? .Null
+        let entry = std.json.decode<std.json.Value>(share_receipt(store_link(read_json("${profile_dir()}/$name")?))) ?? .Null
         if entry.is_object() { items.push(move entry) }
         if items.len() == limit { break }
     }
@@ -577,6 +595,12 @@ priv fn share_answer(request: str) -> str needs { World } fails { std.sys.IoErro
     library()?
     if action == "uploader.list" { return uploader_list()? }
     if action == "share.history" { return share_history(request)? }
+    if !shatter.field(request, "to").is_null() {
+        if action != "share" || !shatter.field(request, "uploader").is_null() || !shatter.text(request, "to").starts_with("/") {
+            return shatter.refuse("usage", "Use share ID --to FOLDER or choose an uploader.")
+        }
+        return share_run("folder", request, true)?
+    }
     let id = shatter.text(request, if action == "share" { "uploader" } else { "id" })
     if action == "share" && id.is_empty() {
         id = active_uploader()

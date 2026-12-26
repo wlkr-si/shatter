@@ -8,6 +8,18 @@ priv fn store_base(spec: str) -> str {
 
 priv fn store_identity(info: std.sys.Stat) -> str { "${info.dev}-${info.inode}" }
 
+priv fn folder_store(spec: str) -> str needs { World } fails { std.sys.IoError } {
+    let root = store_base(spec)
+    if !root.starts_with("/") || root == "/" { return shatter.refuse("usage", "Choose an absolute folder below the filesystem root.") }
+    let resolved = std.sys.Fs.resolve(root)?
+    let info = std.sys.Fs.lstat(resolved)?
+    let private_root = std.sys.Fs.resolve(home())?
+    if !(info.kind is .Dir) || resolved == "/" || resolved == private_root || resolved.starts_with("$private_root/") {
+        return shatter.refuse("refused", "Pick an existing destination folder outside Shatter home.")
+    }
+    shatter.put(shatter.put(spec, "Endpoint", shatter.quote(resolved)), "Directory", shatter.quote(store_identity(info)))
+}
+
 priv fn save_store(id: str, spec: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {
     let root = store_base(spec)
     let kind = shatter.text(spec, "Storage")
@@ -17,14 +29,8 @@ priv fn save_store(id: str, spec: str, dry: bool) -> str needs { World } fails {
     }
     let profile_json = spec.clone()
     if kind == "folder" {
-        if root.is_empty() { return shatter.refuse("usage", "Choose a folder below the filesystem root.") }
-        let resolved = std.sys.Fs.resolve(root)?
-        let info = std.sys.Fs.lstat(resolved)?
-        let private_root = std.sys.Fs.resolve(home())?
-        if !(info.kind is .Dir) || resolved == private_root || resolved.starts_with("$private_root/") {
-            return shatter.refuse("refused", "Pick an existing destination folder outside Shatter home.")
-        }
-        profile_json = shatter.put(shatter.put(spec, "Endpoint", shatter.quote(resolved)), "Directory", shatter.quote(store_identity(info)))
+        profile_json = folder_store(spec)?
+        if share_problem(profile_json) { return profile_json }
     }
     if kind == "sftp" {
         if !shatter.sftp_path(root) || !shatter.sftp_path(folder) { return shatter.refuse("usage", "Use plain SFTP folder names without quotes or wildcards.") }
@@ -247,7 +253,11 @@ priv fn store_delete(item: str, path: str, request: str) -> str needs { World } 
     if !share_id_valid(id) || !shatter.store_path_valid(key) || !parts[parts.len()-1].starts_with("${shatter.text(item, "id")}-") {
         return shatter.refuse("refused", "This receipt has no valid storage key.")
     }
-    let spec = read_json(profile(id))?
+    let local = shatter.field(item, "folder_store")
+    let spec = if local.is_object() { local.encode() } else { read_json(profile(id))? }
+    if local.is_object() && (id != "folder" || parts.len() != 1 || shatter.text(spec, "Storage") != "folder") {
+        return shatter.refuse("refused", "This receipt has no valid folder destination.")
+    }
     if spec.contains(shatter.BACKUP_REQUIRED) { return shatter.refuse("permission", "Reimport this uploader with its credentials using uploader import --id.") }
     if shatter.text(spec, "StoreID").is_empty() || shatter.text(spec, "StoreID") != shatter.text(item, "store_id") {
         return shatter.refuse("conflict", "Restore the original uploader to delete this upload.")

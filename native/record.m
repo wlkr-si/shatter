@@ -73,6 +73,28 @@ static NSURL *VideoURL(NSDictionary *input, NSString *key, ShatterError error) {
   return url;
 }
 
+static unsigned AVCDepth(NSData *config) {
+  if (config.length < 7) return 8;
+  const uint8_t *bytes = config.bytes;
+  if (bytes[0] != 1) return 8;
+  NSUInteger at = 6, count = bytes[5] & 31;
+  for (NSUInteger section = 0; section < 2; section++) {
+    for (NSUInteger i = 0; i < count; i++) {
+      if (config.length - at < 2) return 8;
+      NSUInteger size = ((NSUInteger)bytes[at] << 8) | bytes[at + 1];
+      at += 2;
+      if (size > config.length - at) return 8;
+      at += size;
+    }
+    if (!section) {
+      if (at == config.length) return 8;
+      count = bytes[at++];
+    }
+  }
+  if (config.length - at < 4 || (bytes[at] & 252) != 252 || (bytes[at + 1] & 248) != 248) return 8;
+  return 8 + (bytes[at + 1] & 7);
+}
+
 static unsigned ComponentDepth(CMFormatDescriptionRef format) {
   if (!format) return 0;
   FourCharCode codec = CMFormatDescriptionGetMediaSubType(format);
@@ -84,7 +106,8 @@ static unsigned ComponentDepth(CMFormatDescriptionRef format) {
   NSDictionary *atoms = (__bridge NSDictionary *)CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
   NSData *config = [atoms isKindOfClass:NSDictionary.class] ? atoms[@"hvcC"] : nil;
   if ([config isKindOfClass:NSData.class] && config.length > 17) return 8 + (((const uint8_t *)config.bytes)[17] & 7);
-  return 8;
+  id avc = [atoms isKindOfClass:NSDictionary.class] ? atoms[@"avcC"] : nil;
+  return [avc isKindOfClass:NSData.class] ? AVCDepth(avc) : 8;
 }
 
 static NSDictionary *Info(AVURLAsset *movie) {

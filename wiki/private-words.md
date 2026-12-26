@@ -12,6 +12,54 @@ A separate review froze 120 distinct invented values in 12 groups and 80 clean p
 
 The silent failures were three partially covered phone extensions, one partially covered reply address, two missed record identifiers, one missed member identifier and one missed verification code. The review kept the warning rules frozen. Compared with `e90f2cf` before #91, the 200 one-picture batch calls returned identical cover counts, refusals and decoded export pixels.
 
+## Pattern classification follow-up, 2026-12-26
+
+In `examples/chat.png`, the street matcher treated a number followed by “close” in the next sentence as an address. Shatter now returns one phone match at `x=446 y=605 w=169 h=30` and leaves the following sentence intact. Text, edit, single Prepare and batch Prepare all find the number when only `phone` is selected.
+
+Against `38d9c4b`, the replay reused one Vision reading per picture across 2,647 inputs from the four earlier sets, the two builder blind sets, the independent review and the chat example. All 15 individual patterns and `private` were run on each reading. There were 22 cases where `private` covered some of a value and the intended pattern found none of it. All 22 now match, and the intended patterns now cover every target pixel that `private` covers on the masked samples. Two earlier third-set pictures grouped under ID were labeled Social Security numbers and were correctly found by `ssn` on both builds.
+
+The comparison painted the exact solid mark rectangles over the source pixels and checked each image pixel by pixel. No previously covered target ink was exposed. There were 37 changes, including 15 with changed pixels. Only two pictures uncovered pixels. These were the text after the phone number in the chat and the public status line after the member identifier in independent sample 025. A few values remain partly visible where Vision missed a fragment or the matcher could not tie a distant fragment to its label. Inspect the export before sharing.
+
+| Set | Picture | Previous → current match kinds | Pixels changed | Target ink added |
+| --- | --- | --- | ---: | ---: |
+| Second set | `card-09.png` | phone, phone → card | 0 | 0 |
+| Second set | `iban-09.png` | phone → iban | 3266 | 500 |
+| Third set | `key-04.png` | password → key | 0 | 0 |
+| Third set | `key-10.png` | password → key | 0 | 0 |
+| Third set | `key-16.png` | password → key | 0 | 0 |
+| Third set | `key-22.png` | password → key | 0 | 0 |
+| Fourth set | `card-17.png` | phone → card | 0 | 0 |
+| Fourth set | `card-18.png` | phone → card | 3210 | 689 |
+| Fourth set | `id-01.png` | phone → id | 0 | 0 |
+| Fourth set | `id-05.png` | phone → id | 0 | 0 |
+| Fourth set | `id-09.png` | phone → id | 0 | 0 |
+| Fourth set | `id-13.png` | phone → id | 0 | 0 |
+| Fourth set | `id-17.png` | phone → id | 0 | 0 |
+| First #91 blind set | `record-2.png` | none → id | 14410 | 2052 |
+| First #91 blind set | `record-8.png` | none → id | 12210 | 2189 |
+| First #91 blind set | `tax-9.png` | phone → ssn | 0 | 0 |
+| Independent #91 set | `021.png` | none → id | 8400 | 1617 |
+| Independent #91 set | `022.png` | none → id | 6591 | 1010 |
+| Independent #91 set | `023.png` | none → id | 4563 | 685 |
+| Independent #91 set | `024.png` | none → id | 8029 | 1485 |
+| Independent #91 set | `025.png` | iban → id | 3584 | 0 |
+| Independent #91 set | `026.png` | none → id | 7761 | 1464 |
+| Independent #91 set | `027.png` | none → id | 2375 | 557 |
+| Independent #91 set | `028.png` | none → id | 3456 | 385 |
+| Independent #91 set | `029.png` | none → id | 4983 | 872 |
+| Independent #91 set | `030.png` | none → id | 7676 | 1454 |
+| Independent #91 set | `051.png` | password → key | 0 | 0 |
+| Independent #91 set | `052.png` | password → key | 0 | 0 |
+| Independent #91 set | `053.png` | password → key | 0 | 0 |
+| Independent #91 set | `054.png` | password → key | 0 | 0 |
+| Independent #91 set | `055.png` | password → key | 0 | 0 |
+| Independent #91 set | `056.png` | password → key | 0 | 0 |
+| Independent #91 set | `057.png` | password → key | 0 | 0 |
+| Independent #91 set | `058.png` | password → key | 0 | 0 |
+| Independent #91 set | `059.png` | password → key | 0 | 0 |
+| Independent #91 set | `060.png` | password → key | 0 | 0 |
+| Example | `chat.png` | url, email, email, address → url, email, email, phone | 4520 | — |
+
 ## Warnings at the exposed words, 2026-12-26
 
 **Build `c23e299` left 3 of 200 values with some exposed ink outside every warning box. 24 of 150 clean pictures raised a warning.** That meets the 2% limit for silent misses (1.5%). The 16% clean warning rate misses both the 10% goal and the 15% fallback. The automatic finder fully covered 133 values, partly covered 12 and missed 55. A warning adds no cover. Check the whole export, even when Shatter gives no warning.

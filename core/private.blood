@@ -39,6 +39,12 @@ priv fn decimal(s: str) -> bool {
     true
 }
 
+priv fn ssn_shape(s: str) -> bool {
+    (s.len() == 10 || s.len() == 11) && s.byte(3) == '-' && s.byte(6) == '-' &&
+        s.is_char_boundary(3) && s.is_char_boundary(4) && s.is_char_boundary(6) && s.is_char_boundary(7) &&
+        decimal(s[..3]) && decimal(s[4..6]) && decimal(s[7..])
+}
+
 priv fn iban_start(s: str) -> bool {
     s.len() >= 4 && latin(s.byte(0)) && latin(s.byte(1)) && is_digit(s.byte(2)) && is_digit(s.byte(3))
 }
@@ -109,7 +115,8 @@ priv fn field_label(words: Vec<PrivateWord>, at: u64) -> str {
     if prior.row == current.row {
         if current.box.x < prior.box.x { return "" }
         if current.box.x - prior.box.x - prior.box.w > height * 2 && !separator && !prior.raw.ends_with(":") && !prior.raw.ends_with("=") &&
-            label != "no" && label != "number" && !(credential_tail(current) && !secret_label(label).is_empty()) { return "" }
+            label != "no" && label != "number" && !(label == "ssn" && ssn_shape(stripped(current.raw))) &&
+            !(credential_tail(current) && !secret_label(label).is_empty()) { return "" }
     } else {
         if current.row != prior.row + 1 || current.box.y - prior.box.y - prior.box.h > height { return "" }
         let first = i
@@ -121,6 +128,8 @@ priv fn field_label(words: Vec<PrivateWord>, at: u64) -> str {
         let previous = words[i - 1].value
         if label == "id" && (previous == "national" || previous == "tax") { return "${previous}_id" }
         if label == "key" && previous == "api" { return "api_key" }
+        if label == "secret" && previous == "client" { return "client_secret" }
+        if previous == "member" && (label == "id" || label == "number" || label == "no" || label == "num") { return "member_id" }
         if label == "is" && !secret_label(previous).is_empty() { return previous.clone() }
         if previous == "ipv4" || previous == "ipv6" { return previous.clone() }
         if label == "number" || label == "no" || label == "num" {
@@ -176,7 +185,29 @@ priv fn wrap_aligned(words: Vec<PrivateWord>, start: u64, next: u64) -> bool {
     (tail.box.x - words[first].box.x).abs() <= tail.box.h
 }
 
-priv fn private_window(words: Vec<PrivateWord>, start: u64) -> u64 {
+priv fn distant_card_tail(words: Vec<PrivateWord>, start: u64, gap: u64, limit: u64) -> u64 {
+    let number = ""
+    for i in start..gap {
+        let part = number_run(stripped(words[i].raw))
+        if part.is_empty() { return gap }
+        number.push(part)
+    }
+    if number.len() < 8 || card_sum(number) { return gap }
+    for i in gap..limit {
+        if i > gap {
+            let previous = words[i - 1]
+            let current = words[i]
+            if current.row != previous.row || current.box.x - previous.box.x - previous.box.w > previous.box.h * 2 { break }
+        }
+        let part = number_run(stripped(words[i].raw))
+        if part.is_empty() || number.len() + part.len() > 19 { break }
+        number.push(part)
+        if card_sum(number) { return i + 1 }
+    }
+    gap
+}
+
+priv fn private_window(words: Vec<PrivateWord>, start: u64, label: str) -> u64 {
     let first = words[start]
     let limit = std.num.min(words.len(), start + 32)
     for i in start + 1..limit {
@@ -192,7 +223,9 @@ priv fn private_window(words: Vec<PrivateWord>, start: u64) -> u64 {
                 let signed_number = first.raw.starts_with("+") && number_run(stripped(next)).len() >= 7
                 let query_tail = (first.raw.starts_with("http") || first.raw.starts_with("www.")) && (next.starts_with("?") || next.starts_with("&"))
                 let token_tail = first.value == "bearer" && prior.ends_with(".") && credential_piece(next)
-                if !email_tail && !cookie_tail && !signed_number && !query_tail && !token_tail { return i }
+                if !email_tail && !cookie_tail && !signed_number && !query_tail && !token_tail {
+                    return if label == "card" { distant_card_tail(words, start, i, limit) } else { i }
+                }
             }
         } else {
             let gap = b.y - a.y - a.h
@@ -221,6 +254,9 @@ priv fn account_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
         } else if s.len() >= 15 && (numeric || i == start || label == "iban") {
             let named = label == "iban" || (label == "account" && numeric)
             best = PrivateMatch { kind: if named || best.kind == "iban" { "iban" } else { "" }, end: i + 1, unsure: true }
+        } else if (label == "iban" || label == "account") && s.len() >= 8 && s.len() < 15 &&
+            iban_start(s) && decimal(checked[2..]) {
+            best = PrivateMatch { kind: "iban", end: i + 1, unsure: true }
         }
     }
     best
@@ -244,7 +280,8 @@ priv fn numeric_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
         if n.is_empty() && piece != "+" && piece != "-" { break }
         if i > start && piece.starts_with("+") { break }
         if i > start && words[i].row != words[i - 1].row && digits.len() >= 10 {
-            if n.len() > 4 || (label != "card" && (digits.len() < 12 || card_sum(digits))) { break }
+            let completes_card = label == "card" && !card_sum(digits) && card_sum("$digits$n")
+            if !completes_card && (n.len() > 4 || (label != "card" && (digits.len() < 12 || card_sum(digits)))) { break }
         }
         if digits.len() + n.len() > 19 { break }
         s.push(piece)
@@ -255,8 +292,11 @@ priv fn numeric_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: st
     let miss = PrivateMatch { end: start }
     if digits.len() < 7 || date_shape(s) { return miss }
     if card_sum(digits) { return PrivateMatch { kind: "card", end: i, unsure } }
-    if digits.len() == 9 && (label == "ssn" || (s.len() == 11 && s.byte(3) == '-' && s.byte(6) == '-')) {
-        return PrivateMatch { kind: "ssn", end: i, unsure }
+    if (label == "ssn" && digits.len() <= 9) || (digits.len() == 9 && s.len() == 11 && s.byte(3) == '-' && s.byte(6) == '-') {
+        return PrivateMatch { kind: "ssn", end: i, unsure: unsure || digits.len() != 9 }
+    }
+    if label == "card" && digits.len() >= 8 && !s.starts_with("+") {
+        return PrivateMatch { kind: "card", end: i, unsure: true }
     }
     if digits.len() >= 13 && !s.starts_with("+") && (label == "card" || digits.len() >= 16 || i - start == 4) {
         return PrivateMatch { kind: if label == "card" { "card" } else { "" }, end: i, unsure: true }
@@ -311,7 +351,7 @@ priv fn national_id(words: Vec<PrivateWord>, start: u64, limit: u64, label: str)
 
 priv fn id_label(label: str) -> bool {
     match label {
-        "passport" | "ni" | "nino" | "sin" | "aadhaar" | "taxid" | "tax_id" | "national_id" | "ein" => true,
+        "passport" | "ni" | "nino" | "sin" | "aadhaar" | "taxid" | "tax_id" | "national_id" | "ein" | "bsn" | "member_id" => true,
         _ => false,
     }
 }
@@ -346,7 +386,8 @@ priv fn secret_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str
     let colon = raw.find(":") ?? raw.len()
     let pos = std.num.min(eq, colon)
     let assignment = start + 1 < limit && words[start + 1].raw == "="
-    let inline = if pos + 1 < raw.len() && !assignment { secret_label(stripped(raw[..pos], true)) } else { "" }
+    let inline_label = if pos + 1 < raw.len() && !assignment { stripped(raw[..pos], true) } else { "" }
+    let inline = secret_label(inline_label)
     let scheme = word.value == "bearer" || (word.value == "basic" && label == "authorization") ||
         raw == "authorization:basic" || raw == "authorization:bearer"
     let kind = if scheme { "token" } else if !inline.is_empty() { inline } else { secret_label(label) }
@@ -400,7 +441,8 @@ priv fn secret_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str
     if scheme && i == start + 1 { return PrivateMatch { end: i, unsure: true } }
     let last = words[i - 1].raw
     let incomplete = (kind == "token" && last.ends_with(".")) || (kind == "cookie" && last.ends_with(";"))
-    PrivateMatch { kind, end: i, unsure: unsure || incomplete }
+    let client_secret = inline_label == "client_secret" || (inline.is_empty() && label == "client_secret")
+    PrivateMatch { kind: if kind == "password" && client_secret { "key" } else { kind }, end: i, unsure: unsure || incomplete }
 }
 
 priv fn key_prefix(s: str) -> bool {
@@ -508,14 +550,15 @@ priv fn private_match(words: Vec<PrivateWord>, start: u64, kinds: Vec<str>) -> P
     if v.is_empty() || v == "=" { return miss }
     if w.raw.ends_with("=") && !v.contains(":") && (v.find("=") ?? v.len()) == v.len() - 1 && !secret_label(field_name(v)).is_empty() { return miss }
     if v.len() > 4096 { return PrivateMatch { end: start + 1, unsure: true } }
-    let limit = private_window(words, start)
     let label = field_label(words, start)
+    let limit = private_window(words, start, label)
     if (v == "no" || v == "num" || v == "number") && (label == "card" || id_label(label) || public_number_label(label)) { return miss }
     if v == "is" && !secret_label(label).is_empty() { return miss }
     let secret = secret_match(words, start, limit, label)
     if secret.end > start && (secret.kind.is_empty() || kinds.contains(secret.kind)) { return secret }
     if w.raw.ends_with(":") && !v.contains(":") && v != "http" && v != "https" { return miss }
     if !secret_label(v).is_empty() { return miss }
+    if label == "bns" && v.len() == 9 && decimal(v) { return PrivateMatch { kind: "id", end: start + 1, unsure: true } }
     if id_label(label) || (v.len() >= 2 && latin(v.byte(0)) && latin(v.byte(1)) && (v.len() == 2 || is_digit(v.byte(2)))) {
         let id = national_id(words, start, limit, label)
         if id.end > start { return id }
@@ -540,7 +583,14 @@ priv fn private_match(words: Vec<PrivateWord>, start: u64, kinds: Vec<str>) -> P
             }
         }
         let end = street_end(words, start, limit)
-        if end > start { return PrivateMatch { kind: "address", end } }
+        if end > start {
+            let phone_tail = stripped(words[start + 1].raw)
+            if v.len() == 3 && phone_tail.len() == 8 && phone_tail.byte(3) == '-' &&
+                decimal(phone_tail[..3]) && decimal(phone_tail[4..]) {
+                return PrivateMatch { kind: "phone", end: start + 2 }
+            }
+            return PrivateMatch { kind: "address", end }
+        }
     }
     if is_digit(v.byte(0)) && start > 1 && words[start - 1].row == w.row && label.len() <= 5 && !label.is_empty() && !has_digit(label) {
         let heading = field_label(words, start - 1)
@@ -705,8 +755,28 @@ priv fn separated_field_value(label: str, text: str) -> bool {
 priv fn private_gutter(lines: Vec<ReadLine>) -> i64 {
     let split = gutter(lines, true)
     if split == 0 { return 0 }
-    for left in lines {
-        if left.x >= split || (!left.text.ends_with(":") && !left.text.ends_with("=")) { continue }
+    for i in 0..lines.len() {
+        let left = lines[i]
+        if left.x >= split { continue }
+        if std.text.lower(left.text.trim()) == "ssn" &&
+            lines.any({ right => right.x >= split && same_row(line_box(left), line_box(right)) && ssn_shape(stripped(right.text.trim())) }) {
+            return 0
+        }
+        if i > 0 && lines[i - 1].x < split {
+            let prior = lines[i - 1]
+            let caption = std.text.lower(prior.text.trim())
+            let label = stripped(caption, true)
+            if label == "card" || label.ends_with(" card") || label.ends_with("card number") || label.ends_with("card no") {
+                let first = number_run(stripped(left.text.replace(" ", "")))
+                let gap = left.y - prior.y - prior.h
+                if first.len() >= 8 && first.len() < 13 && gap >= 0 && gap <= left.h &&
+                    (left.x - prior.x).abs() <= left.h && lines.any({ right =>
+                        let tail = number_run(stripped(right.text.replace(" ", "")))
+                        right.x >= split && same_row(line_box(left), line_box(right)) && !tail.is_empty() && card_sum("$first$tail")
+                    }) { return 0 }
+            }
+        }
+        if !left.text.ends_with(":") && !left.text.ends_with("=") { continue }
         let caption = (std.text.strip_suffix(left.text, "=") ?? left.text.clone()).trim()
         let names = std.text.lower(caption).split(" ")
         let label = stripped(names.get(names.len() - 1) ?? "", true).replace("с", "c")

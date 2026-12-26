@@ -4,6 +4,9 @@
 #import <mach/mach.h>
 #import <os/log.h>
 #import <libproc.h>
+#import <fcntl.h>
+#import <poll.h>
+#import <signal.h>
 #import <sys/resource.h>
 
 bool shatter_index_guard(void) {
@@ -17,7 +20,7 @@ bool shatter_index_guard(void) {
   dispatch_source_set_event_handler(exitWatch, ^{ _exit(0); });
   dispatch_resume(exitWatch);
   int inherited = getpriority(PRIO_PROCESS, 0);
-  if (inherited < 15) setpriority(PRIO_PROCESS, 0, 15);
+  if (inherited < 15 && !getenv("SHATTER_FOREGROUND_READ")) setpriority(PRIO_PROCESS, 0, 15);
   return getppid() == parent;
 }
 
@@ -410,6 +413,245 @@ static NSDictionary *ReadText(NSDictionary *input, BOOL fast, uint64_t generatio
   return page;
 }
 
+@interface ShatterReadingWorker : NSObject
+@property (strong) NSTask *task;
+@property (strong) NSFileHandle *input;
+@property (strong) NSFileHandle *output;
+@property uint64_t idleSince;
+@property NSUInteger reads;
+@property BOOL exited;
+@end
+
+@implementation ShatterReadingWorker
+@end
+
+static ShatterReadingWorker *idleReader;
+static NSMutableSet<NSTask *> *readerTasks;
+static dispatch_semaphore_t readerCapacity;
+
+static void ForgetReadingTask(NSTask *task) {
+  BOOL tracked;
+  @synchronized (ShatterReadingWorker.class) {
+    tracked = [readerTasks containsObject:task];
+    [readerTasks removeObject:task];
+  }
+  if (tracked) dispatch_semaphore_signal(readerCapacity);
+}
+
+static void StopReadingWorker(ShatterReadingWorker *worker) {
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [worker.input closeAndReturnError:nil];
+    [worker.output closeAndReturnError:nil];
+    if (worker.task.running) kill(worker.task.processIdentifier, SIGKILL);
+  });
+}
+
+static ShatterReadingWorker *StartReadingWorker(ShatterError error) {
+  char exe[PROC_PIDPATHINFO_MAXSIZE];
+  if (proc_pidpath(getpid(), exe, sizeof exe) <= 0) {
+    dispatch_semaphore_signal(readerCapacity);
+    return ShatterFail(error, @"failed", @"Could not start the Vision worker.");
+  }
+  ShatterReadingWorker *worker = [ShatterReadingWorker new];
+  NSTask *task = [NSTask new];
+  task.executableURL = [NSURL fileURLWithPath:@(exe)];
+  task.currentDirectoryURL = [NSURL fileURLWithPath:@"/" isDirectory:YES];
+  task.arguments = @[@"--text-reader"];
+  NSDictionary *environment = NSProcessInfo.processInfo.environment;
+  task.environment = @{@"SHATTER_HOME":environment[@"SHATTER_HOME"] ?: @"", @"HOME":environment[@"HOME"] ?: @"",
+                       @"PATH":@"/usr/bin:/bin", @"BLOOD_THREADS":@"1", @"BLOOD_RT_NOCACHE":@"1", @"SHATTER_FOREGROUND_READ":@"1"};
+  NSPipe *in = NSPipe.pipe, *out = NSPipe.pipe;
+  task.standardInput = in;
+  task.standardOutput = out;
+  task.standardError = NSFileHandle.fileHandleWithNullDevice;
+  __weak ShatterReadingWorker *weakWorker = worker;
+  task.terminationHandler = ^(NSTask *ended) {
+    @synchronized (ShatterReadingWorker.class) {
+      weakWorker.exited = YES;
+      if (idleReader.task == ended) idleReader = nil;
+    }
+    ForgetReadingTask(ended);
+  };
+  @synchronized (ShatterReadingWorker.class) {
+    [readerTasks addObject:task];
+  }
+  if (![task launchAndReturnError:nil]) {
+    ForgetReadingTask(task);
+    return ShatterFail(error, @"failed", @"Could not start the Vision worker.");
+  }
+  worker.task = task;
+  worker.input = in.fileHandleForWriting;
+  worker.output = out.fileHandleForReading;
+  int fd = worker.input.fileDescriptor;
+  int flags = fcntl(fd, F_GETFL);
+  int output = worker.output.fileDescriptor;
+  int outputFlags = fcntl(output, F_GETFL);
+  if (flags == -1 || outputFlags == -1 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1 ||
+      fcntl(output, F_SETFL, outputFlags | O_NONBLOCK) == -1) {
+    StopReadingWorker(worker);
+    return ShatterFail(error, @"failed", @"Could not prepare the Vision worker's pipes.");
+  }
+  return worker;
+}
+
+static NSError *ReadingStopReason(NSDictionary *input, BOOL bounded, uint64_t deadline) {
+  if (bounded && ShatterFilmClientGone(input)) return ShatterRefusal(@"refused", @"The reading was canceled.");
+  if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadline) return ShatterRefusal(@"timeout", @"The reading timed out.");
+  return nil;
+}
+
+static ShatterReadingWorker *TakeReadingWorker(NSDictionary *input, BOOL bounded, uint64_t deadline, ShatterError error) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    readerTasks = [NSMutableSet set];
+    readerCapacity = dispatch_semaphore_create(4);
+  });
+  ShatterReadingWorker *idle;
+  @synchronized (ShatterReadingWorker.class) {
+    idle = idleReader;
+    idleReader = nil;
+    if (idle && !idle.exited && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - idle.idleSince < 59 * NSEC_PER_SEC) return idle;
+  }
+  if (idle) StopReadingWorker(idle);
+  if (dispatch_semaphore_wait(readerCapacity, DISPATCH_TIME_NOW))
+    return ShatterFail(error, @"busy", @"Vision workers are still stopping. Try again shortly.");
+
+  dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+  __block ShatterReadingWorker *started = nil;
+  __block NSError *failure = nil;
+  __block BOOL abandoned = NO;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *cause = nil;
+    ShatterReadingWorker *worker = StartReadingWorker(&cause);
+    @synchronized (ShatterReadingWorker.class) {
+      if (!abandoned) {
+        started = worker;
+        failure = cause;
+        worker = nil;
+      }
+    }
+    if (worker) StopReadingWorker(worker);
+    dispatch_semaphore_signal(ready);
+  });
+  for (;;) {
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    NSError *stop = ReadingStopReason(input, bounded, deadline);
+    if (stop) {
+      ShatterReadingWorker *worker;
+      @synchronized (ShatterReadingWorker.class) {
+        abandoned = YES;
+        worker = started;
+        started = nil;
+      }
+      if (worker) StopReadingWorker(worker);
+      *error = stop;
+      return nil;
+    }
+    uint64_t left = deadline - now;
+    if (!dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, bounded ? MIN(left, 20 * NSEC_PER_MSEC) : left))) {
+      stop = ReadingStopReason(input, bounded, deadline);
+      if (stop && started) StopReadingWorker(started);
+      *error = stop ?: failure;
+      return stop ? nil : started;
+    }
+  }
+}
+
+static BOOL ParkReadingWorker(ShatterReadingWorker *worker) {
+  if (++worker.reads >= 25) return NO;
+  @synchronized (ShatterReadingWorker.class) {
+    if (idleReader || worker.exited) return NO;
+    worker.idleSince = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    idleReader = worker;
+    return YES;
+  }
+}
+
+static BOOL ReadingPipeReady(int fd, short event, NSDictionary *input, BOOL bounded, uint64_t deadline, ShatterError error) {
+  struct pollfd stream = {.fd = fd, .events = event};
+  for (;;) {
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (bounded && ShatterFilmClientGone(input)) {
+      *error = ShatterRefusal(@"refused", @"The reading was canceled.");
+      return NO;
+    }
+    if (now >= deadline) {
+      *error = ShatterRefusal(@"timeout", @"The reading timed out.");
+      return NO;
+    }
+    uint64_t ms = (deadline - now + NSEC_PER_MSEC - 1) / NSEC_PER_MSEC;
+    int ready = poll(&stream, 1, (int)(bounded ? MIN(ms, 20) : ms));
+    if (!ready || (ready < 0 && errno == EINTR)) continue;
+    if (ready > 0 && ((stream.revents & event) || (event == POLLIN && (stream.revents & POLLHUP)))) return YES;
+    *error = ShatterRefusal(@"failed", @"Lost the connection to the Vision worker.");
+    return NO;
+  }
+}
+
+static BOOL SendReading(NSData *payload, NSFileHandle *in, NSDictionary *input, BOOL bounded, uint64_t deadline, ShatterError error) {
+  int fd = in.fileDescriptor;
+  const uint8_t *bytes = payload.bytes;
+  for (NSUInteger at = 0; at < payload.length;) {
+    if (!ReadingPipeReady(fd, POLLOUT, input, bounded, deadline, error)) return NO;
+    ssize_t count = write(fd, bytes + at, payload.length - at);
+    if (count < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+    if (count <= 0) {
+      *error = ShatterRefusal(@"failed", @"Could not send the picture to the Vision worker.");
+      return NO;
+    }
+    at += (NSUInteger)count;
+  }
+  return YES;
+}
+
+static NSDictionary *WorkerPage(NSFileHandle *output, NSDictionary *input, BOOL bounded, uint64_t deadline, ShatterError error) {
+  NSMutableData *data = [NSMutableData data];
+  int fd = output.fileDescriptor;
+  while (ReadingPipeReady(fd, POLLIN, input, bounded, deadline, error)) {
+    uint8_t bytes[16384];
+    ssize_t count = read(fd, bytes, sizeof bytes);
+    if (count < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+    if (count <= 0) return ShatterFail(error, @"failed", @"The Vision worker stopped before answering.");
+    [data appendBytes:bytes length:(NSUInteger)count];
+    if (data.length > 8380001) return ShatterFail(error, @"refused", @"The reading is too large.");
+    if (bytes[count - 1] != '\n') continue;
+    if (bounded && ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The reading was canceled.");
+    if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadline) return ShatterFail(error, @"timeout", @"The reading timed out.");
+    NSDictionary *reply = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![reply isKindOfClass:NSDictionary.class]) return ShatterFail(error, @"failed", @"Could not read the Vision worker's reply.");
+    if (reply[@"error"]) return ShatterFail(error, reply[@"code"], reply[@"error"]);
+    return reply;
+  }
+  return nil;
+}
+
+static NSDictionary *ReadInWorker(NSDictionary *input, TextPass pass, BOOL bounded, uint64_t duration, uint64_t deadline, ShatterError error) {
+  if (bounded && ShatterFilmClientGone(input)) return ShatterFail(error, @"refused", @"The reading was canceled.");
+  if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= deadline) return ShatterFail(error, @"timeout", @"The reading timed out.");
+  NSMutableDictionary *reading = [@{@"accurate":@YES} mutableCopy];
+  for (NSString *key in @[@"path", @"languages", @"scale", @"parts", @"with_codes", @"background", @"bands", @"crops", @"broad", @"fragments"]) {
+    if (input[key]) reading[key] = input[key];
+  }
+  if (bounded) reading[@"wait_ms"] = @(duration);
+  NSString *op = pass == ReadCrops ? @"text.review" : (bounded ? @"text.read-bounded" : @"text.read");
+  NSDictionary *request = @{@"op":op, @"input":reading};
+  NSMutableData *payload = [[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] mutableCopy];
+  if (!payload.length || payload.length >= 65536)
+    return ShatterFail(error, @"usage", @"The reading options are too large.");
+  [payload appendBytes:"\n" length:1];
+  ShatterReadingWorker *worker = TakeReadingWorker(input, bounded, deadline, error);
+  if (!worker) return nil;
+  BOOL parked = NO;
+  @try {
+    if (!SendReading(payload, worker.input, input, bounded, deadline, error)) return nil;
+    NSDictionary *page = WorkerPage(worker.output, input, bounded, deadline, error);
+    if (page) parked = ParkReadingWorker(worker);
+    return page;
+  } @finally {
+    if (!parked) StopReadingWorker(worker);
+  }
+}
+
 static NSDictionary *Recognize(NSDictionary *input, TextPass pass, ShatterError error) {
   BOOL background = pass == ReadIndex;
   BOOL bounded = pass == ReadBounded || pass == ReadCrops || pass == MeasureInk;
@@ -447,13 +689,17 @@ static NSDictionary *Recognize(NSDictionary *input, TextPass pass, ShatterError 
   if (dispatch_semaphore_wait(slots, DISPATCH_TIME_NOW)) {
     return ShatterFail(error, @"busy", @"Vision is reading other pictures. Try again shortly.");
   }
+  uint64_t duration = bounded && input[@"wait_ms"] ? MIN([input[@"wait_ms"] unsignedLongLongValue], 40000) : 40000;
+  uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + duration * NSEC_PER_MSEC;
+  if (!fast && !background && pass != MeasureInk && shatter_resident()) {
+    @try { return ReadInWorker(input, pass, bounded, duration, deadline, error); }
+    @finally { dispatch_semaphore_signal(slots); }
+  }
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   VNRecognizeTextRequest *request = bounded ? [VNRecognizeTextRequest new] : nil;
   NSProgress *work = bounded ? [NSProgress discreteProgressWithTotalUnitCount:1] : nil;
   __block NSDictionary *answer = nil;
   __block NSError *failure = nil;
-  uint64_t duration = bounded && input[@"wait_ms"] ? MIN([input[@"wait_ms"] unsignedLongLongValue], 40000) : 40000;
-  uint64_t deadline = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + duration * NSEC_PER_MSEC;
   dispatch_async(background ? indexQueue : dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
       @try {

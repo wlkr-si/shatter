@@ -186,6 +186,32 @@ priv fn index_reader() -> u8 needs { World } fails { std.sys.IoError } {
     }
 }
 
+priv fn text_reader() -> u8 needs { World } fails { std.sys.IoError } {
+    if !shatter.native.Apple.index_guard() { return 1 }
+    provide { std.sys.Poll.Live } {
+        let poller = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut poller) ?? () }
+        std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        let ready: Vec<std.sys.PollEvent> = []
+        loop {
+            if std.sys.Poll.wait(mut poller, mut ready, .Some(60_000_000_000))? == 0 { return 0 }
+            let b = std.bytes.Bytes.new()
+            loop {
+                if std.sys.Stdio.read_in(mut b)? == 0 { return 0 }
+                if b.len() > 65536 { return 1 }
+                if b.view_of()[b.len() - 1] == '\n' { break }
+            }
+            let line = std.text.from_utf8_lossy(b.view_of())
+            let op = shatter.text(line, "op")
+            if op != "text.read" && op != "text.read-bounded" && op != "text.review" { return 1 }
+            let query = shatter.field(line, "input").encode()
+            if !shatter.text(query, "path").starts_with("/") { return 1 }
+            let page = shatter.native.call(op, query)
+            std.sys.Stdio.write_out("$page\n")?
+        }
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, shatter.native.Apple, std.tasks.PoolTasks, shatter.engine.ResidentTimer(), shatter.engine.ResidentSearch(), shatter.engine.ResidentWorkflows(), shatter.engine.ResidentNetwork() } {
         std.sys.Process.ignore_sigpipe()
@@ -217,6 +243,10 @@ priv fn dispatch(input: Vec<str>) -> u8 needs { World } {
         if a == "--dry-run" { dry = true }
         else if a == "--json" { json = true }
         else { args.push(a.clone()) }
+    }
+    if input.len() == 1 && input[0] == "--text-reader" {
+        if !shatter.native.Apple.load() { return print_reply(shatter.native.unavailable(), true) }
+        return text_reader() ?? 1
     }
     let worker = (input.len() == 1 && (input[0] == "--pasteboard-writer" || input[0] == "--index-reader")) ||
         (input.len() == 2 && input[0] == "--codec-worker")

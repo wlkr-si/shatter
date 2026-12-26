@@ -74,11 +74,10 @@ priv fn bring_forward(door: str) needs { World } fails { WindowError } { let _ =
 
 priv const INSPECT_LIMIT: u64 = 8_388_608
 
-priv fn send_window(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+priv fn send_window(fd: std.os.Fd, text: str, until: u64) -> bool needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let b = std.bytes.Bytes.new()
     b.push_str(text)
     b.push_byte('\n')
-    let until = std.sys.Clock.now() + 3_000_000_000
     let at: u64 = 0
     while at < b.len() {
         if std.sys.Clock.now() > until { return false }
@@ -94,9 +93,8 @@ priv fn send_window(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net, std.s
     true
 }
 
-priv fn receive_window(fd: std.os.Fd, patience: u64) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+priv fn receive_window(fd: std.os.Fd, until: u64) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let b = std.bytes.Bytes.with_capacity(4096)
-    let until = std.sys.Clock.now() + patience
     loop {
         if std.sys.Clock.now() > until { return shatter.refuse("timeout", "The socket timed out. Check status before retrying.") }
         let n = try { std.sys.Net.recv(fd, mut b)? } catch {
@@ -112,15 +110,16 @@ priv fn receive_window(fd: std.os.Fd, patience: u64) -> str needs { std.sys.Net,
     b.to_str() ?? ""
 }
 
-priv fn exchange(path: str, request: str, patience: u64) -> str needs { World } {
+priv fn exchange(path: str, request: str, deadline: u64) -> str needs { World } {
     if !socket_home() { return home_refusal() }
     try {
         let fd = provide { std.sys.Unix.Live } { std.sys.Unix.connect(path)? }
         defer std.sys.Net.close_quiet(move fd)
         if !socket_peer(fd.borrow().raw_fd(), path) { return home_refusal() }
         std.sys.Net.set_nonblocking(fd, true)?
-        if !send_window(fd, request)? { return shatter.refuse("timeout", "Shatter did not read the request.") }
-        let reply = receive_window(fd, patience)?.trim()
+        let send_by = std.num.min(deadline, std.sys.Clock.now() + 3_000_000_000)
+        if !send_window(fd, request, send_by)? { return shatter.refuse("timeout", "Shatter did not read the request.") }
+        let reply = receive_window(fd, std.num.min(deadline, std.sys.Clock.now() + 25_000_000_000))?.trim()
         if reply.is_empty() { return shatter.refuse("failed", "The resident closed the connection.") }
         reply
     } catch {
@@ -134,8 +133,8 @@ priv fn window_flag(v: std.json.Value, key: str) -> bool { if v.get_view(key) is
 
 priv fn count(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(x) { (x.as_f64() ?? 0.0).to_u64() } else { 0 } }
 
-priv fn rune(door: str, method: str, params: str) -> std.json.Value needs { World } fails { WindowError } {
-    let reply = exchange(door, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":${std.json.encode(method)},\"params\":$params}", 25_000_000_000)
+priv fn rune(door: str, method: str, params: str, deadline: u64 = std.u64.MAX) -> std.json.Value needs { World } fails { WindowError } {
+    let reply = exchange(door, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":${std.json.encode(method)},\"params\":$params}", deadline)
     if !shatter.text(reply, "code").is_empty() { fail WindowError { why: shatter.text(reply, "error"), code: shatter.text(reply, "code") } }
     let v = std.json.Value.parse(reply) ?? std.json.Value.Null
     if v.get_view("error") is .Some(bad) {
@@ -146,8 +145,8 @@ priv fn rune(door: str, method: str, params: str) -> std.json.Value needs { Worl
     result.to_owned()
 }
 
-priv fn screen(door: str) -> Screen needs { World } fails { WindowError } {
-    let v = rune(door, "tree", "{}")?
+priv fn screen(door: str, deadline: u64 = std.u64.MAX) -> Screen needs { World } fails { WindowError } {
+    let v = rune(door, "tree", "{}", deadline)?
     let out = Screen { page: "", width: 0, height: 0, parts: [] }
     let .Some(tree) = v.get_view("tree") else { return out }
     if tree.get_view("viewport") is .Some(size) {
@@ -429,14 +428,28 @@ priv fn snap_open(door: str, path: str) -> Picture needs { World } fails { Windo
 priv fn seen(door: str) -> str needs { World } fails { WindowError } { screen(door)?.outline() }
 
 priv fn look_at_window() -> Window needs { World } {
+    probe_window(std.u64.MAX) ?? Window { open: false, door: window_door(), app: bundle_of() }
+}
+
+priv fn probe_window(deadline: u64) -> Window needs { World } fails { WindowError } {
     let door = window_door()
     let app = bundle_of()
     let shut = Window { open: false, door: door.clone(), app: app.clone() }
-    let v = rune(door, "windows", "{}") ?? { return shut }
+    let v = rune(door, "windows", "{}", deadline) catch {
+        WindowError { why, code } => {
+            if code == "not-running" { return shut }
+            fail WindowError { why, code }
+        }
+    }
     shut.running = true
     let up = if v.get_view("windows") is .Some(all) && all.at_view(0) is .Some(w) { window_flag(w.to_owned(), "shown") } else { false }
     if !up { return shut }
-    let s = screen(door) ?? { return shut }
+    let s = screen(door, deadline) catch {
+        WindowError { why, code } => {
+            if deadline == std.u64.MAX { return shut }
+            fail WindowError { why, code }
+        }
+    }
     Window { open: true, page: s.page, width: s.width, height: s.height, door, app, running: true, busy: s.parts.any({ p => p.key == "working" }) }
 }
 
@@ -447,8 +460,9 @@ priv fn page_named(page: str) -> str fails { WindowError } {
 }
 
 priv fn gone_from(door: str) needs { World } {
-    for _try in 0..100u64 {
-        if (try rune(door, "hello", "{}")).is_err() { break }
+    let until = std.sys.Clock.now() + 5_000_000_000
+    while std.sys.Clock.now() < until {
+        if (try rune(door, "hello", "{}", until)).is_err() { break }
         std.time.sleep(std.time.millis(50))
     }
     std.time.sleep(std.time.millis(200))
@@ -472,9 +486,10 @@ priv fn open_window(page: str, front: bool, old: Window) -> Window needs { World
     let now = old.clone()
     if !now.open {
         if (try rune(window_door(), "quit", "{\"confirm\":true}")).is_ok() { gone_from(window_door()) }
-        for round in 0..200u64 {
-            if round == 0 && (try rune(window_door(), "hello", "{}")).is_err() { open_behind(app)? }
-            now = look_at_window()
+        if (try rune(window_door(), "hello", "{}")).is_err() { open_behind(app)? }
+        let until = std.sys.Clock.now() + 10_000_000_000
+        while std.sys.Clock.now() < until {
+            now = probe_window(until) ?? now.clone()
             if now.open { break }
             std.time.sleep(std.time.millis(50))
         }

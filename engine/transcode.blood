@@ -91,7 +91,7 @@ pub fn movie_request(input: str, client: i32) -> str needs { World } {
     try { movie_file(request, client)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
-priv fn encoder_path(tool: str) -> str needs { World } {
+priv fn encoder_path(tool: str) -> str needs { std.sys.Fs, std.sys.Env } {
     let custom = setting_value("ffmpeg_path").as_str() ?? ""
     let folders: Vec<str> = if custom.is_empty() { ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"] } else { [std.path.parent(custom) ?? ""] }
     for dir in folders {

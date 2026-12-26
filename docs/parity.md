@@ -1225,7 +1225,7 @@ The [release page](https://getsharex.com/changelog) links to 65 distinct public 
 | Random watermark | Ran | `effects apply FILE` used `random-watermark` with seed 39 and two pictures. The packed preset produced the same pixels in another home. |
 | Multicolor border | Ran | `effects sheet examples/dashboard.png --out adjustments.png` rendered a labeled sample on the 1284 × 2730 sheet. |
 | Selective color palette | Ran | `effects apply FILE --effects '[{"kind":"palette","colors":5}]' --out OUT.png` produced five colors. Two and sixteen colors also matched the requested count, with alpha preserved. |
-| JPEG chroma subsampling | Ran | `image convert FILE --out FILE.jpg --jpeg-chroma 4:4:4|4:2:2|4:2:0` with installed ffmpeg yielded yuvj444p, yuvj422p and yuvj420p in ffprobe. |
+| JPEG chroma subsampling | Ran | `image convert FILE --out FILE.jpg --jpeg-chroma 4:4:4|4:2:2|4:2:0` with installed ffmpeg yielded yuvj444p, yuvj422p and yuvj420p in ffprobe. An explicit ffmpeg_path worked and a missing executable returned not-found. |
 | PNG compression level | Ran | `image convert FILE --out FILE.png --png-filter none --png-level 0|9` produced different sizes and identical decoded RGBA. |
 | PNG filter picker | Ran | `image convert FILE --out FILE.png --png-filter FILTER` produced PNG scanline filters 0 through 4 as requested. Decoded RGBA matched across all five. |
 | BMP bit depth | Ran | `image convert FILE --out FILE.bmp --bmp-depth BITS` produced BMP headers at 1, 4, 8, 16, 24 and 32 bits in file. |

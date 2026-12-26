@@ -24,7 +24,7 @@ pub fn schema() -> Vec<Setting> {
         setting("auto_grow_canvas", "boolean", .Bool { value: false }, "Expand the canvas to keep marks past the edges visible"),
         setting("update_saved_copy", "boolean", .Bool { value: true }, "Keep the saved picture up to date with edits"),
         setting("copy_after_capture", "boolean", .Bool { value: true }, "Copy new captures when no default workflow is selected"),
-        setting("ffmpeg_path", "string", .Str { value: "" }, "Local ffmpeg executable for movie formats Apple cannot write. Leave empty to search the usual paths"),
+        setting("ffmpeg_path", "string", .Str { value: "" }, "Local ffmpeg executable for additional movie formats and JPEG chroma. Leave empty to search the usual paths"),
         setting("save_folder", "string", .Str { value: "~/Pictures/Shatter" }, "Where to save copies"),
         setting("hotkey_region", "string", .Str { value: "cmd+shift+2" }, "Select an area, or leave empty to disable"),
         setting("hotkey_screen", "string", .Str { value: "" }, "Capture the screen"),

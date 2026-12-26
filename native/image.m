@@ -107,6 +107,7 @@ NSDictionary *ShatterPictureOptions(NSDictionary *input, BOOL thumb, ShatterErro
     if ((!options[@"jpeg_above_bytes"] && ![format isEqual:@"jpeg"]) || ![@[@"4:4:4", @"4:2:2", @"4:2:0"] containsObject:chroma])
       return ShatterFail(error, @"usage", @"Choose JPEG chroma 4:4:4, 4:2:2 or 4:2:0.");
     options[@"jpeg_chroma"] = chroma;
+    if (ShatterPath(input[@"jpeg_encoder"])) options[@"jpeg_encoder"] = input[@"jpeg_encoder"];
   }
   id depth = input[@"bmp_depth"];
   if (depth) {
@@ -535,14 +536,10 @@ static NSData *Bitmap(CGImageRef image, unsigned depth, ShatterError error) {
 }
 
 static NSData *SampledJPEG(CGImageRef image, double quality, NSDictionary *options, ShatterError error) {
-  NSArray *dirs = @[@"/opt/homebrew/bin", @"/usr/local/bin", @"/opt/local/bin", @"/usr/bin"];
-  NSString *program = nil;
+  NSString *program = options[@"jpeg_encoder"];
   NSFileManager *files = NSFileManager.defaultManager;
-  for (NSString *dir in dirs) {
-    NSString *path = [dir stringByAppendingPathComponent:@"ffmpeg"];
-    if ([files isExecutableFileAtPath:path]) { program = path; break; }
-  }
-  if (!program) return ShatterFail(error, @"not-found", @"JPEG chroma selection needs an installed ffmpeg.");
+  if (!program.isAbsolutePath || ![program.lastPathComponent isEqual:@"ffmpeg"] || ![files isExecutableFileAtPath:program])
+    return ShatterFail(error, @"not-found", @"JPEG chroma selection needs an installed ffmpeg. Check ffmpeg_path.");
   NSData *png = ImageIOStill(image, UTTypePNG.identifier, nil);
   if (!png) return ShatterFail(error, @"failed", @"Could not prepare pixels for ffmpeg.");
   NSString *template = [NSTemporaryDirectory() stringByAppendingPathComponent:@"shatter-jpeg.XXXXXX"];
@@ -560,7 +557,7 @@ static NSData *SampledJPEG(CGImageRef image, double quality, NSDictionary *optio
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:program];
     task.arguments = @[@"-nostdin", @"-v", @"error", @"-n", @"-threads", @"1", @"-filter_threads", @"1",
-                       @"-i", inPath, @"-map_metadata", @"-1", @"-frames:v", @"1", @"-c:v", @"mjpeg",
+                       @"-protocol_whitelist", @"file", @"-f", @"png_pipe", @"-i", inPath, @"-map_metadata", @"-1", @"-frames:v", @"1", @"-c:v", @"mjpeg",
                        @"-threads", @"1", @"-pix_fmt", [NSString stringWithFormat:@"yuvj%@p", sampling],
                        @"-q:v", [NSString stringWithFormat:@"%d", scale], @"-update", @"1", outPath];
     task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
@@ -743,8 +740,9 @@ static NSDictionary *WritePixels(CGImageRef image, NSDictionary *input, NSDictio
                                     @"bytes": @(bytes.length), @"lossless": lossless ? @YES : @NO} mutableCopy];
   if (qualityControl) result[@"quality"] = @(chosen * 100);
   if ([format isEqual:@"png"]) result[@"optimize_png"] = options[@"optimize_png"];
-  for (NSString *key in @[@"png_colors", @"png_level", @"png_filter", @"dither", @"jpeg_chroma", @"bmp_depth"])
+  for (NSString *key in @[@"png_colors", @"png_level", @"png_filter", @"dither", @"bmp_depth"])
     if (options[key]) result[key] = options[key];
+  if ([format isEqual:@"jpeg"] && options[@"jpeg_chroma"]) result[@"jpeg_chroma"] = options[@"jpeg_chroma"];
   if (budget) result[@"max_bytes"] = @(budget);
   return result;
 }

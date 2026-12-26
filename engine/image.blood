@@ -28,6 +28,9 @@ priv fn picture_encoding(base: str, source: str) -> str needs { std.sys.Fs, std.
     if shatter.field(input, "optimize_png").is_null() && (setting_value("optimize_png").as_bool() ?? false) {
         input = shatter.put(input, "optimize_png", "true")
     }
+    if !shatter.field(input, "out").is_null() && !shatter.field(input, "jpeg_chroma").is_null() {
+        input = shatter.put_text(input, "jpeg_encoder", encoder_path("ffmpeg"))
+    }
     input
 }
 

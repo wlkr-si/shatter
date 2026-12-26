@@ -511,6 +511,45 @@ static NSData *RemoteRead(NSURLRequest *request, NSUInteger limit, NSDictionary 
   return ShatterFail(error, code, [NSString stringWithFormat:@"Storage returned HTTP %ld.", (long)status]);
 }
 
+@interface ShatterXMLShape : NSObject <NSXMLParserDelegate>
+@property(nonatomic) NSUInteger depth;
+@property(nonatomic) NSUInteger count;
+@property(nonatomic) BOOL refused;
+@end
+
+@implementation ShatterXMLShape
+- (void)refuse:(NSXMLParser *)parser {
+  self.refused = YES;
+  [parser abortParsing];
+}
+- (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)name namespaceURI:(NSString *)uri
+ qualifiedName:(NSString *)qualified attributes:(NSDictionary<NSString *, NSString *> *)attributes {
+  if (++self.depth > 128 || ++self.count > 500000) [self refuse:parser];
+}
+- (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)name namespaceURI:(NSString *)uri qualifiedName:(NSString *)qualified {
+  self.depth--;
+}
+- (void)parser:(NSXMLParser *)parser foundInternalEntityDeclarationWithName:(NSString *)name value:(NSString *)value {
+  [self refuse:parser];
+}
+- (void)parser:(NSXMLParser *)parser foundExternalEntityDeclarationWithName:(NSString *)name publicID:(NSString *)publicID systemID:(NSString *)systemID {
+  [self refuse:parser];
+}
+@end
+
+NSXMLDocument *ShatterXML(NSString *text) {
+  if ([text containsString:@"<!DOCTYPE"] || [text containsString:@"<!ENTITY"] || [text containsString:@"\0"]) return nil;
+  NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+  if (!data) return nil;
+  ShatterXMLShape *shape = [ShatterXMLShape new];
+  NSXMLParser *parser = [[NSXMLParser alloc] initWithData:data];
+  parser.shouldResolveExternalEntities = NO;
+  parser.delegate = shape;
+  if (![parser parse] || shape.refused) return nil;
+  NSXMLDocument *doc = [[NSXMLDocument alloc] initWithData:data options:NSXMLNodeLoadExternalEntitiesNever error:nil];
+  return doc.DTD ? nil : doc;
+}
+
 static NSXMLNode *Child(NSXMLNode *parent, NSString *name) {
   for (NSXMLNode *node in parent.children) if ([node.localName isEqual:name]) return node;
   return nil;
@@ -521,7 +560,7 @@ static NSDictionary *RemoteXML(NSData *data, NSURL *url, NSString *prefix, BOOL 
   if (!xml || [xml containsString:@"<!DOCTYPE"] || [xml containsString:@"<!ENTITY"] || [xml containsString:@"\0"]) {
     return ShatterFail(error, @"refused", @"Choose a UTF-8 listing without document declarations.");
   }
-  NSXMLDocument *doc = [[NSXMLDocument alloc] initWithXMLString:xml options:NSXMLNodeLoadExternalEntitiesNever error:nil];
+  NSXMLDocument *doc = ShatterXML(xml);
   NSXMLNode *root = doc.rootElement;
   if (![root.localName isEqual:s3 ? @"ListBucketResult" : @"multistatus"]) return ShatterFail(error, @"failed", @"Cannot read the remote listing.");
   NSMutableArray *items = NSMutableArray.array;

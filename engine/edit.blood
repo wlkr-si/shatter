@@ -17,6 +17,7 @@ priv fn edit_snapshot(path: str, stack: str, history: bool) -> (str, str) needs 
 
 priv fn edit_render(original: str, doc: shatter.EditDocument, out: str, format: str, quality: f64, exclusive: bool, options: str = "{}", client: i32 = -1, strip_metadata: bool = false) -> str needs { World } {
     let fields = "\"out\":${shatter.quote(out)},\"format\":${shatter.quote(format)},\"quality\":$quality,\"exclusive\":$exclusive,\"client\":$client,\"strip_metadata\":$strip_metadata"
+    if shatter.text(options, "ask") == "clipboard.render" { fields.push(",\"clipboard_scale\":${shatter.field(options, "scale").encode()}") }
     shatter.native.call("render", picture_encoding("{\"path\":${shatter.quote(original)},\"edit\":${shatter.draw_document(doc)},$fields}", options))
 }
 
@@ -306,7 +307,8 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
     let dir = "${home()}/captures/${item.id}"
     let path = "$dir/edit.json"
     let stack = "$dir/edit-history.json"
-    let render = ask == "render" || ask == "export"
+    let clipboard = ask == "clipboard.render"
+    let render = ask == "render" || ask == "export" || clipboard
     let preview = render && !shatter.field(request, "edit").is_null()
     let action = if ask.starts_with("edit.") { ask[5..ask.len()].clone() } else { shatter.text(request, "action") }
     if action.is_empty() { action = "show" }
@@ -349,12 +351,12 @@ priv fn edit_execute(request: str, client: i32) -> str needs { World } fails { s
         let _ = prepare_edit(mut doc, mut history, item, preview)?
         let problem = edit_assets(mut doc, dir, .Render, if preview { "apply" } else { "show" })?
         if !problem.is_empty() { return problem }
-        let words = if !shatter.text(request, "out").is_empty() { edit_filter_words(item, dir, doc, client) } else { [] }
+        let words = if !clipboard && !shatter.text(request, "out").is_empty() { edit_filter_words(item, dir, doc, client) } else { [] }
         let result = edit_output(item, dir, request, doc, saved, sources, client)?
         let edited = !doc.marks.is_empty() || doc.crop.is_some() || !doc.effects.is_empty() || doc.backdrop.is_some() || doc.outset.is_some()
         let answer = shatter.put(result, "edited", "$edited")
         if shatter.edit_redacted(doc) { answer = shatter.put(answer, "redacted", "true") }
-        if shatter.text(request, "out").is_empty() { return answer }
+        if clipboard || shatter.text(request, "out").is_empty() { return answer }
         return shatter.filter_advice(shatter.put(answer, "revision", "${history.revision}"), doc, item.w, item.h, words)
     }
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?

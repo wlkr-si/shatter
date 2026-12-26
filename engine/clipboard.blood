@@ -59,17 +59,14 @@ priv fn clipboard_source(source: str, revision: SourceRevision, folder: str, nam
         let out = shatter.quote("$folder/Recording $name.mp4")
         film_result(meta, "{\"ask\":\"video.render\",\"out\":$out}", client)
     } else {
-        let path = file.clone()
-        if !id.is_empty() && has_edit(dir) {
-            let rendered = outgoing(id, "{}", client)
-            if !shatter.text(rendered, "code").is_empty() { return rendered }
-            path = shatter.text(rendered, "path")
-        }
         let scale = shatter.field(meta, "scale").as_f64() ?? 0.0
         if scale == 1.0 && shatter.text(meta, "source") == "import" { scale = 0.0 }
-        let resolution = if scale == 0.0 && path != file { file.clone() } else { "" }
-        let out = shatter.quote("$folder/Screenshot $name")
-        shatter.native.call("clipboard.picture", "{\"path\":${shatter.quote(path)},\"out\":$out,\"scale\":$scale,\"resolution\":${shatter.quote(resolution)},\"client\":$client}")
+        let out = "$folder/Screenshot $name"
+        if !id.is_empty() && has_edit(dir) {
+            let target = shatter.quote("$out.png")
+            return edit_result("{\"ask\":\"clipboard.render\",\"id\":${shatter.quote(id)},\"out\":$target,\"scale\":$scale}", client)
+        }
+        shatter.native.call("clipboard.picture", "{\"path\":${shatter.quote(file)},\"out\":${shatter.quote(out)},\"scale\":$scale,\"client\":$client}")
     }
     result
 }

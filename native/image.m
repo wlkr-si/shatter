@@ -845,6 +845,10 @@ static NSData *EncodePicture(CGImageRef image, NSDictionary *settings, double qu
   if ([format isEqual:@"jpeg"] && settings[@"jpeg_chroma"]) return SampledJPEG(image, quality, settings, error);
   if ([format isEqual:@"png"] && settings[@"png_colors"]) return PalettePNG(image, settings, error);
   NSDictionary *options = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(quality)};
+  if (settings[@"clipboard_dpi"]) {
+    NSNumber *dpi = settings[@"clipboard_dpi"];
+    return ImageIOStill(image, type, @{@"DPIWidth":dpi, @"DPIHeight":dpi}) ?: ShatterFail(error, @"failed", @"Could not encode the clipboard picture.");
+  }
   if ([format isEqual:@"tiff"]) {
     options = @{(__bridge NSString *)kCGImagePropertyTIFFDictionary:
                     @{(__bridge NSString *)kCGImagePropertyTIFFCompression: @5}};
@@ -1190,9 +1194,28 @@ static NSDictionary *WriteAnimation(CGImageSourceRef source, NSDictionary *input
       }, error);
 }
 
+static NSNumber *ClipboardDPI(double scale, CGImageSourceRef source) {
+  if (!scale && source) {
+    NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    double dpi = [info[@"DPIWidth"] doubleValue];
+    if (dpi == [info[@"DPIHeight"] doubleValue] && fabs(dpi - round(dpi / 72) * 72) < 0.5)
+      scale = round(dpi / 72);
+  }
+  return @(72 * (scale >= 1 && scale <= 4 ? scale : 1));
+}
+
 NSDictionary *ShatterWritePicture(CGImageRef image, NSDictionary *input, ShatterError error) {
   NSDictionary *options = ShatterPictureOptions(input, NO, error);
   if (!options) return nil;
+  if ([input[@"clipboard_scale"] isKindOfClass:NSNumber.class] && [options[@"format"] isEqual:@"png"]) {
+    double scale = [input[@"clipboard_scale"] doubleValue];
+    CGImageSourceRef source = scale ? NULL : ShatterOpenPicture(InputPath(input), NULL, error);
+    if (!scale && !source) return nil;
+    NSMutableDictionary *copy = options.mutableCopy;
+    copy[@"clipboard_dpi"] = ClipboardDPI(scale, source);
+    if (source) CFRelease(source);
+    options = copy;
+  }
   if ([options[@"format"] isEqual:@"apng"]) {
     if (!image) return ShatterFail(error, @"failed", @"Could not read the picture pixels.");
     return ShatterWriteAnimation(input, options, CGImageGetWidth(image), CGImageGetHeight(image), @[@0, @100, @200], 0,
@@ -1273,20 +1296,7 @@ static NSDictionary *ClipboardPicture(NSDictionary *input, ShatterError error) {
     data = ClipboardGIF(original);
     if (!data) ShatterFail(error, @"refused", @"Choose a complete GIF.");
   } else {
-    double scale = [input[@"scale"] doubleValue];
-    if (!scale) {
-      CGImageSourceRef resolution = [input[@"resolution"] length] ? ShatterOpenPicture(input[@"resolution"], NULL, error) : source;
-      if (!resolution) {
-        CFRelease(source);
-        return nil;
-      }
-      NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(resolution, 0, NULL));
-      if (resolution != source) CFRelease(resolution);
-      double dpi = [info[@"DPIWidth"] doubleValue];
-      if (dpi == [info[@"DPIHeight"] doubleValue] && fabs(dpi - round(dpi / 72) * 72) < 0.5)
-        scale = round(dpi / 72);
-    }
-    NSNumber *dpi = @(72 * (scale >= 1 && scale <= 4 ? scale : 1));
+    NSNumber *dpi = ClipboardDPI([input[@"scale"] doubleValue], source);
     CGImageRef pixels = Decode(source, 0, error);
     if (pixels) {
       CGImageRef clean = Normalize(pixels, CGImageGetWidth(pixels), CGImageGetHeight(pixels), NO,

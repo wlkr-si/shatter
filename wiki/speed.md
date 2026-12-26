@@ -188,3 +188,55 @@ The symbolicated 0.0.21 resident sampled in `std.rt.pool_rescue_loop` at the tim
 In 0.0.21 all 11 socket workers wait in the kernel's `accept`. In 0.0.23 Blood checks for cancellation inside task scopes. The symbolicated sample showed one worker polling the listening socket and ten waiting for their turn. Each wait comes back at least every 250 ms, which accounts for about 44 wakes per second across the 11 workers. [0.0.21 accept](https://github.com/anomalyco/blood/blob/v0.0.21/std/sys/net.blood#L663-L681), [0.0.23 accept turn](https://github.com/anomalyco/blood/blob/v0.0.23/std/sys/net.blood#L475-L533), [0.0.23 wait slices](https://github.com/anomalyco/blood/blob/v0.0.23/std/os/net.blood#L345-L422).
 
 `BLOOD_THREADS` sets the pool width. Width one still woke both residents, and the Blood guide exposes no setting to stop either timer. [Blood performance guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/perf.md#L38).
+
+## Second wave idle check
+
+On 26 December I ran signed, optimized development builds from `c8ea383` on the same M1 Max. All six five-minute measurements started between 09:20 and 09:27 Central. Each used `bench --idle --runs 7 --scratch DIR --json`, fresh homes, files and no window. The stock run included `--library`, which runs in another home after idle. The 0.0.23 trial used the same locally cached tar and TOML sources. In the parked versions one worker at a time blocked in a native `accept` under a mutex. Other workers could handle up to the same number of requests in parallel.
+
+| Blood | Width | Listener | Interrupt wakes | Package wakes | CPU ms |
+| --- | ---: | --- | ---: | ---: | ---: |
+| 0.0.21 | 14 | Stock | 1,915 | 0 | 92.5 |
+| 0.0.21 | 4 | Stock | 1,920 | 2 | 96.5 |
+| 0.0.21 | 22 | Stock | 1,905 | 0 | 102.1 |
+| 0.0.21 | 14 | Parked | 1,915 | 1 | 96.6 |
+| 0.0.23 | 14 | Stock | 13,276 | 8 | 247.5 |
+| 0.0.23 | 14 | Parked | 102 | 0 | 10.0 |
+
+The 0.0.21 listener change bought nothing. With 0.0.23 the native listener brought the interrupt rate down to 0.34/s. In seven calls on empty libraries the current build and the parked 0.0.23 build respectively took 13.25 and 13.84 ms for status, 16.25 and 16.60 ms to crop a file, 17.27 and 19.72 ms for a preview and 36.36 and 35.09 ms to read text. These medians on a shared Mac do not establish a consistent gain across commands. The previous build-time and size tradeoffs still matter. Keep the existing pin and listener. No live capture was attempted.
+
+### Small reproduction for Blood
+
+Build the following as `idle.blood` in a fresh directory with `Package { name: "idle", toolchain: "0.0.21" }` in `package.blood`. Run `blood build idle.main --opt 3 -o idle` and `BLOOD_THREADS=14 ./idle`. Leave the socket untouched. From another process read `proc_pid_rusage(pid, RUSAGE_INFO_V2, ...)` at 3 and 63 seconds and subtract `ri_interrupt_wkups`. Terminate the program and use a fresh directory with the pin set to 0.0.23 for the second reading.
+
+```blood
+namespace idle
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Ok(listener) = try std.sys.Unix.listen_with_mode("idle.sock", 64, 384) else { return 1 }
+        defer std.sys.Net.close_quiet(move listener)
+        scope {
+            let jobs = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for _ in 0..11u64 {
+                jobs.push_linear(fork {
+                    if (try std.sys.Net.accept(listener)) is .Ok(fd) { std.sys.Net.close_quiet(move fd) }
+                })
+            }
+            Vec.drain_with(move jobs) { move job => job.join_ok() }
+        }
+    }
+    0
+}
+```
+
+With no clients, the small listener recorded zero interrupt wakes in 60 seconds on 0.0.21 and 2,629 on 0.0.23. This isolates the newer accept polling. The listener alone does not explain the 0.0.21 resident's six wakes per second. For another small runtime case, replace the body inside `provide` with the following and measure the same minute.
+
+```blood
+scope {
+    let worker = fork { std.time.sleep(std.time.seconds(70)) }
+    std.time.sleep(std.time.seconds(70))
+    worker.join_ok()
+}
+```
+
+The 0.0.21 program recorded 238 interrupt wakes while both tasks slept. Removing the fork and join and leaving one sleep gave 119. These timers are observable without Shatter. This example does not attribute all of the resident's wakes to a particular runtime function.

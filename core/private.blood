@@ -191,8 +191,10 @@ priv fn private_window(words: Vec<PrivateWord>, start: u64) -> u64 {
                 if !email_tail && !cookie_tail && !signed_number && !query_tail && !token_tail { break }
             }
         } else {
-            if words[i].row > first.row + 2 || b.y - a.y - a.h > h || b.y <= a.y ||
-                b.x > first.box.x + h || (b.x + b.w < first.box.x - h && !wrap_aligned(words, start, i)) || std.num.min(a.h, b.h) * 2 < h { break }
+            let gap = b.y - a.y - a.h
+            if words[i].row > first.row + 2 || gap > h * 3 / 2 || b.y <= a.y || b.x > first.box.x + h || std.num.min(a.h, b.h) * 2 < h { break }
+            if gap > h && (!words[i - 1].raw.ends_with(".") || !credential_tail(words[i]) || !wrap_aligned(words, start, i)) { break }
+            if b.x + b.w < first.box.x - h && !wrap_aligned(words, start, i) { break }
         }
         i += 1
     }
@@ -501,6 +503,7 @@ priv fn token_match(words: Vec<PrivateWord>, start: u64, limit: u64, label: str)
 }
 
 priv fn public_number_label(label: str) -> bool {
+    if label.ends_with("_version") || label.ends_with("_build") || label.ends_with("_release") { return true }
     match label {
         "order" | "invoice" | "version" | "release" | "build" | "date" | "price" | "total" | "commit" | "hash" | "sku" | "tracking" => true,
         _ => false,

@@ -42,7 +42,7 @@ priv fn stage_media(path: str, staged: str, limit: u64, folder_key: str = "", di
     if digest { shatter.put_text(reply, "digest", std.enc.hex_32(hash.finish())) } else { reply }
 }
 
-priv fn store_capture(path: str, request: str, target: str, discarded: bool, selection_edit: str = "") -> str needs { World } fails { std.sys.IoError } {
+priv fn store_capture(path: str, request: str, target: str, discarded: bool, selection_edit: str = "", sources: Vec<SourceRevision> = []) -> str needs { World } fails { std.sys.IoError } {
     if !path.starts_with("/") { return shatter.refuse("usage", "Give an absolute path to an image or video.") }
     let video = shatter.video_path(path)
     let source = shatter.text(request, "source")
@@ -108,6 +108,8 @@ priv fn store_capture(path: str, request: str, target: str, discarded: bool, sel
     std.sys.Fs.write_atomic("$stage/meta.json", meta)?
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
+    let issue = check_sources(sources)
+    if !issue.is_empty() { return issue }
     if std.sys.Fs.exists(dir)? || std.sys.Fs.exists("${home()}/trash/${capture.id}")? { return shatter.refuse("conflict", "The capture ID is in use. Try again.") }
     if !shatter.text(request, "watch_key").is_empty() {
         let current = std.sys.Fs.lstat(path)?
@@ -155,11 +157,11 @@ priv fn discard_take(path: str, request: str) -> str needs { World } {
     try { store_capture(path, request, "", true)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
-pub fn ingest(path: str, request: str) -> str needs { World } {
-    ingest_target(path, request, "")
+pub fn ingest(path: str, request: str, sources: Vec<SourceRevision> = []) -> str needs { World } {
+    ingest_target(path, request, "", sources)
 }
 
-priv fn ingest_target(path: str, request: str, target: str) -> str needs { World } {
+priv fn ingest_target(path: str, request: str, target: str, sources: Vec<SourceRevision> = []) -> str needs { World } {
     let name = shatter.text(request, "workflow")
     try {
         let doc = ""
@@ -167,7 +169,7 @@ priv fn ingest_target(path: str, request: str, target: str) -> str needs { World
             doc = ready_workflow(name)?
             if !shatter.text(doc, "error").is_empty() { return doc }
         }
-        let result = store_capture(path, request, target, false)?
+        let result = store_capture(path, request, target, false, "", sources)?
         if name.is_empty() || shatter.flag(request, "dry") || !shatter.text(result, "error").is_empty() { return result }
         after_ingest(name, doc, result)
     } catch { std.sys.IoError { kind, .. } => file_error(kind) }

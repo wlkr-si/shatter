@@ -113,6 +113,44 @@ priv fn library_owner(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails 
     if watch_key(std.sys.Fs.lstat(folder)?) == watch_key(std.sys.Fs.lstat(std.path.parent(path) ?? "/")?) { id } else { "" }
 }
 
+@derive(std.Json)
+pub struct SourceRevision {
+    id: str = ""
+    stamp: str = ""
+    original: str = ""
+    identity: str = ""
+}
+
+priv fn source_revision(source: str) -> SourceRevision needs { World } {
+    let path = if source.starts_with("/") { std.sys.Fs.resolve(source) ?? source } else { "" }
+    let id = if !path.is_empty() { library_owner(path) ?? "" }
+             else if source == "latest" { shatter.text(capture(source), "id") }
+             else if shatter.capture_id(source) { source.clone() } else { "" }
+    if id.is_empty() { return SourceRevision {} }
+    let dir = "${home()}/captures/$id"
+    let stamp = words_stamp(dir)
+    if !path.is_empty() && has_edit(dir) && !shatter.video_path(path) && (!path.ends_with("/render.png") || !current_render(dir)) {
+        return SourceRevision { id }
+    }
+    let original = shatter.text(capture(id), "original")
+    SourceRevision { id, stamp, original, identity: reading_identity(original) }
+}
+
+priv fn check_sources(sources: Vec<SourceRevision>) -> str needs { std.sys.Fs, std.sys.Env } {
+    for source in sources {
+        if source.id.is_empty() { continue }
+        let dir = "${home()}/captures/${source.id}"
+        if !(std.sys.Fs.exists(dir) ?? false) {
+            return shatter.refuse("refused", "Capture ${source.id} is no longer in the Library. Restore it before trying again.")
+        }
+        if source.stamp.is_empty() || source.stamp != words_stamp(dir) ||
+           source.identity.is_empty() || source.identity != reading_identity(source.original) {
+            return shatter.refuse("conflict", "Capture ${source.id} changed. Start again with the current picture.")
+        }
+    }
+    ""
+}
+
 priv fn visible_path(path: str, dry: bool, client: i32 = -1, keep_video: bool = false) -> str needs { World } fails { HeldBack } {
     if !path.starts_with("/") || path.contains("\0") { return path.clone() }
     try {

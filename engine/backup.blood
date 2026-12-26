@@ -534,16 +534,18 @@ priv fn backup_unpack(input: str, stage: str) -> BackupIndex needs { World } fai
     index
 }
 
-priv fn backup_has(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn backup_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
     try {
         let entry = std.sys.Fs.lstat(path)?
-        if entry.kind is .Dir || entry.kind is .File { return true }
+        if entry.kind is .Dir || entry.kind is .File { return .Some(entry) }
         fail std.sys.IoError { kind: .Denied, path: path.clone() }
     } catch {
-        std.sys.IoError { kind: .NotFound, .. } => false,
+        std.sys.IoError { kind: .NotFound, .. } => .None,
         e => fail e,
     }
 }
+
+priv fn backup_has(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { backup_stat(path)?.is_some() }
 
 priv fn backup_snapshot(stage: str, copies: bool) -> Vec<str> needs { World } fails { std.sys.IoError } {
     let root = home()
@@ -587,10 +589,23 @@ priv fn backup_prepare(index: BackupIndex, stage: str, restore: bool) -> Vec<str
     needs_secret
 }
 
+@derive(std.Json)
 priv struct BackupMove {
     name: str
-    incoming: bool
-    previous: bool
+    incoming: str
+    previous: str
+}
+
+@derive(std.Json)
+priv struct BackupRestore {
+    token: u64
+    moves: Vec<BackupMove>
+}
+
+priv fn backup_identity(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(info) = backup_stat(path)? else { return "" }
+    if info.inode == 0 { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+    "${info.dev}-${info.inode}"
 }
 
 priv fn backup_plan(stage: str, index: BackupIndex) -> Vec<BackupMove> needs { World } fails { std.sys.IoError } {
@@ -604,59 +619,107 @@ priv fn backup_plan(stage: str, index: BackupIndex) -> Vec<BackupMove> needs { W
         } else { name.clone() }
         if !names.insert(unit.clone()) { continue }
         let path = "$root/$unit"
-        let previous = backup_has(path)?
+        let previous = backup_identity(path)?
         if unit.starts_with("workflows/") {
             let permit = ".approved-${unit[10..unit.len() - 5]}"
-            if backup_has("$root/$permit")? { units.push(BackupMove { name: permit, incoming: false, previous: true }) }
+            let approval = backup_identity("$root/$permit")?
+            if !approval.is_empty() { units.push(BackupMove { name: permit, incoming: "", previous: approval }) }
         }
-        if previous && !unit.starts_with("captures/") && !shatter.backup_asset((unit.split("/")).get(1) ?? "") {
+        if !previous.is_empty() && !unit.starts_with("captures/") && !shatter.backup_asset((unit.split("/")).get(1) ?? "") {
             if std.sys.Fs.lstat(path)?.kind is .File && read_json(path)? == read_json("$stage/$unit")? { continue }
         }
-        units.push(BackupMove { name: unit, incoming: true, previous })
+        let incoming = backup_identity("$stage/$unit")?
+        if incoming.is_empty() { fail std.sys.IoError { kind: .NotFound, path: "$stage/$unit" } }
+        units.push(BackupMove { name: unit, incoming, previous })
     }
     units
 }
 
-priv fn backup_exchange(root: str, stage: str, trash: str, items: Vec<BackupMove>) -> str needs { World } {
-    let done: u64 = 0
-    for item in items {
-        let name = item.name
-        let source = "$root/$name"
-        let incoming = "$stage/$name"
-        let previous = "$trash/$name"
-        let error = try {
-            if item.previous {
-                std.sys.Fs.make_dir_all(std.path.parent(previous) ?? "")?
-                if item.incoming {
-                    std.sys.Fs.rename(incoming, previous)?
-                    errdefer { std.sys.Fs.rename(previous, incoming) ?? () }
-                    std.sys.Fs.exchange(source, previous)?
-                } else { std.sys.Fs.rename(source, previous)? }
-            } else { std.sys.Fs.rename(incoming, source)? }
-            ""
-        } catch { std.sys.IoError { kind, .. } => file_error(kind) }
-        if error.is_empty() {
-            done += 1
-            continue
-        }
-        let incomplete = false
-        for i in 0..done {
-            let undo = items[done - i - 1]
-            let key = undo.name
-            if undo.incoming && undo.previous {
-                if (try std.sys.Fs.exchange("$root/$key", "$trash/$key")).is_ok() {
-                    std.sys.Fs.rename("$trash/$key", "$stage/$key") ?? ()
-                } else { incomplete = true }
-            } else if undo.incoming {
-                if (try std.sys.Fs.rename("$root/$key", "$stage/$key")).is_err() { incomplete = true }
-            } else if (try std.sys.Fs.rename("$trash/$key", "$root/$key")).is_err() { incomplete = true }
-        }
-        if incomplete {
-            error = shatter.put(shatter.refuse("failed", "Could not undo every change. Check the library and the returned trash folder."), "changed", "true")
-        }
-        return shatter.put(error, "trash", shatter.quote(trash))
+priv fn restore_stage(root: str, token: u64) -> str { "$root/run/inbox/transfer-backup-$token" }
+
+priv fn restore_journal() -> str needs { std.sys.Env } { "${home()}/run/restore" }
+
+priv fn restore_places(root: str, active: str, item: BackupMove) -> (str, str, str) {
+    let name = item.name
+    ("$root/$name", "$active/$name", "$active/previous/$name")
+}
+
+priv fn restore_entry(root: str, active: str, item: BackupMove) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (live, stage, held) = restore_places(root, active, item)
+    if item.previous.is_empty() {
+        std.sys.Fs.rename(stage, live)?
+    } else if item.incoming.is_empty() {
+        std.sys.Fs.rename(live, held)?
+    } else {
+        std.sys.Fs.rename(stage, held)?
+        std.sys.Fs.exchange(live, held)?
     }
-    ""
+}
+
+priv fn undo_restore_entry(root: str, active: str, item: BackupMove) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (live, stage, held) = restore_places(root, active, item)
+    let current = backup_identity(live)?
+    let staged = backup_identity(stage)?
+    let kept = backup_identity(held)?
+    if current == item.previous && staged == item.incoming && kept.is_empty() { return }
+    if staged.is_empty() && current == item.incoming && kept == item.previous {
+        if item.previous.is_empty() {
+            std.sys.Fs.rename(live, stage)?
+            return
+        }
+        if item.incoming.is_empty() {
+            std.sys.Fs.rename(held, live)?
+            return
+        }
+        std.sys.Fs.exchange(live, held)?
+        std.sys.Fs.rename(held, stage)?
+    } else if staged.is_empty() && current == item.previous && kept == item.incoming && !kept.is_empty() {
+        std.sys.Fs.rename(held, stage)?
+    } else { fail std.sys.IoError { kind: .Invalid, path: live } }
+}
+
+priv fn restore_trash(root: str, active: str, plan: BackupRestore) -> str {
+    for item in plan.moves { if !item.previous.is_empty() { return "$root/trash/backup-${plan.token}" } }
+    "$active/committed"
+}
+
+priv fn retire_restore(root: str, active: str, plan: BackupRestore) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.rename(active, restore_stage(root, plan.token))?
+}
+
+priv fn undo_restore(root: str, active: str, plan: BackupRestore) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..plan.moves.len() {
+        undo_restore_entry(root, active, plan.moves[plan.moves.len() - i - 1])?
+    }
+    retire_restore(root, active, plan)?
+}
+
+priv fn restore_member(item: BackupMove) -> bool {
+    let name = item.name
+    if item.incoming.is_empty() { return name.starts_with(".approved-") && shatter.workflow_name(name[10..]) && !item.previous.is_empty() }
+    if name.starts_with("captures/") { return shatter.capture_id(name[9..]) }
+    name != "manifest.json" && backup_member(name)
+}
+
+pub fn recover_restore() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let root = home()
+    let active = restore_journal()
+    if !backup_has(active)? { return }
+    if !(std.sys.Fs.lstat(active)?.kind is .Dir) { fail std.sys.IoError { kind: .Invalid, path: active } }
+    let path = "$active/restore.json"
+    let .Ok(plan) = try std.json.decode<BackupRestore>(read_json(path)?) else { fail std.sys.IoError { kind: .Invalid, path } }
+    if plan.token == 0 || plan.moves.is_empty() { fail std.sys.IoError { kind: .Invalid, path } }
+    let names: Set<str> = Set.new()
+    for item in plan.moves {
+        if !restore_member(item) || !names.insert(item.name.clone()) {
+            fail std.sys.IoError { kind: .Invalid, path }
+        }
+    }
+    if backup_has("$active/previous")? {
+        undo_restore(root, active, plan)?
+    } else if backup_has(restore_trash(root, active, plan))? {
+        retire_restore(root, active, plan)?
+    } else { fail std.sys.IoError { kind: .Invalid, path } }
 }
 
 priv fn restore_busy() -> bool needs { World } {
@@ -667,7 +730,7 @@ priv fn restore_busy() -> bool needs { World } {
     shatter.flag(recording, "active") || moving || shatter.flag(shatter.native.call("overlay.state", "{}"), "open")
 }
 
-priv fn backup_restore(stage: str, index: BackupIndex, dry: bool, reply: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn backup_restore(stage: str, token: u64, index: BackupIndex, dry: bool, reply: str) -> str needs { World } fails { std.sys.IoError } {
     let root = home()
     let editing = !dry && editor_open()
     let lock = state_lock()?
@@ -675,17 +738,40 @@ priv fn backup_restore(stage: str, index: BackupIndex, dry: bool, reply: str) ->
     if !dry && (editing || restore_busy()) { return shatter.refuse("busy", "Finish the recording, overlay, scrolling capture, editor or workflow before restoring.") }
     let moves = backup_plan(stage, index)?
     let replacing: Vec<str> = []
-    for row in moves { if row.previous { replacing.push(row.name.clone()) } }
+    for row in moves { if !row.previous.is_empty() { replacing.push(row.name.clone()) } }
     let summary = shatter.put(reply, "replacing", std.json.encode(replacing))
     if dry || moves.is_empty() { return shatter.put(summary, "changed", "false") }
-    let location = "$root/trash/backup-${std.sys.Clock.now()}"
-    if !replacing.is_empty() { std.sys.Fs.create_dir_mode(location, 448)? }
-    let problem = backup_exchange(root, stage, location, moves)
-    if !problem.is_empty() { return problem }
+    let active = restore_journal()
+    let plan = BackupRestore { token, moves }
+    let location = restore_trash(root, active, plan)
+    let journal = std.json.encode(plan)
+    if journal.len() > 8_388_608 { return shatter.refuse("refused", "Restore fewer entries at once.") }
+    std.sys.Fs.create_dir_mode("$stage/previous", 448)?
+    for row in plan.moves {
+        if !row.previous.is_empty() {
+            std.sys.Fs.make_dir_all(std.path.parent("$stage/previous/${row.name}") ?? "")?
+        }
+    }
+    std.sys.Fs.write_atomic("$stage/restore.json", journal)?
+    std.sys.Fs.rename(stage, active)?
+    let problem = try {
+        for row in plan.moves { restore_entry(root, active, row)? }
+        if backup_has(location)? { fail std.sys.IoError { kind: .Exists, path: location.clone() } }
+        std.sys.Fs.rename("$active/previous", location)?
+        ""
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    if !problem.is_empty() {
+        if (try undo_restore(root, active, plan)).is_err() {
+            return shatter.put(shatter.refuse("failed", "Restart Shatter to recover the interrupted restore. Check access to the library first."), "changed", "true")
+        }
+        return problem
+    }
+    let retired = (try retire_restore(root, active, plan)).is_ok()
     shatter.native.Apple.watch_changed()
     let table = configured_keys(stored_settings() ?? .Null)
     let result = apply_keys(table, false)
     let finished = shatter.put(shatter.put(summary, "changed", "true"), "trash", shatter.quote(if replacing.is_empty() { "" } else { location.clone() }))
+    if !retired { finished = shatter.put_text(finished, "warning", "Restart Shatter to clear the completed restore journal.") }
     if system_problem(result) { return shatter.put(finished, "shortcut_error", shatter.quote(shatter.text(result, "error"))) }
     let _ = menu_for(table)
     finished
@@ -707,7 +793,8 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
     if free < 3_221_225_472 || size > free - 3_221_225_472 {
         return shatter.refuse("refused", "Leave at least 3 GiB free after unpacking the backup.")
     }
-    let stage = "${home()}/run/inbox/transfer-backup-${std.sys.Clock.now()}"
+    let token = std.sys.Clock.now()
+    let stage = restore_stage(home(), token)
     std.sys.Fs.create_dir_mode(stage, 448)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
     let index = backup_unpack(input, stage)?
@@ -721,7 +808,7 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
         reply = shatter.put(reply, "uploads", "{\"uploader\":${shatter.quote(active)},\"to\":${shatter.quote(place)}}")
     }
     if !restoring { return reply }
-    let result = backup_restore(stage, index, dry, reply)?
+    let result = backup_restore(stage, token, index, dry, reply)?
     if shatter.flag(result, "changed") { let _ = size_recount() }
     result
 }

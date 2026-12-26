@@ -10,3 +10,5 @@
 - 2026-12-25 23:25 #26 attacked Shatter with hostile files, replies, backups and links. Picture bombs, movies that point at other files and XML replies were the serious holes. See [threats.md](threats.md).
 - 2026-12-25 23:40 Found 28 stacked macOS dialogs from development copies capturing the screen. Live capture from development builds stopped. See macos-picker-dialog.md.
 - 2026-12-26 [#30](https://github.com/wlkr-si/shatter/issues/30) reviewed the Blood packages and native bridge together. See [requests and timers](requests.md), [library changes](library.md) and [transfer recovery](transfers.md) for reproductions, fixes, checks and limits.
+
+- 2026-12-26: Restore now journals its moves and recovers before the resident opens its socket. See [transfers](transfers.md).

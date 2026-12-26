@@ -22,6 +22,7 @@ pub fn state_lock() -> std.os.Fd needs { std.sys.Fs, std.sys.Env, std.sys.Clock 
                 continue
             }
         }
+        if std.sys.Fs.exists(restore_journal())? { fail std.sys.IoError { kind: .WouldBlock, path: restore_journal() } }
         return lock
     }
 }

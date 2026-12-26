@@ -159,4 +159,6 @@ If the page will not join, `stitch FILES --partial longest|gaps|separate` and `s
 
 For a failed scrolling capture, use `scroll status` to find the bad pairs. Preview a repair with `scroll retry --skip FRAME --dry-run`, or supply a known `--step PX` or `--overlap PX`. Rerun to save the joined page, or use `scroll discard` to clear the private frames.
 
+On a failed pair, `scroll shot FILE.png` shows both frames and the proposed distance. `scroll key left|right` cycles guesses. Use `scroll drag PIXELS` for a relative move or `scroll key up|down` for one pixel. Return confirms each pair in turn, and Back revisits the previous pair. Use `scroll key return --dry-run` on the last pair before saving with `scroll key return`. The reply and Library mark estimates.
+
 Use `scroll shot FILE.png` to see join states and `scroll pan POINTS` to move through the preview. `scroll start --top` uses a supported scrollbar when Accessibility is already allowed. Use `--no-top` to override `scroll_top_first` for one run.

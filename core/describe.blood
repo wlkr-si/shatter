@@ -100,6 +100,8 @@ pub fn commands() -> Vec<Command> {
         entry("scroll stop [--out FILE.png]", "scroll.stop", "Join the frames and keep the page in history", true),
         entry("scroll retry [--step PX | --overlap PX | --partial longest|gaps|separate] [--skip FRAME]... [--session ID] [--out FILE.png]", "scroll.retry", "Repair a failed join from its kept frames", true),
         entry("scroll discard [--session ID]", "scroll.discard", "Discard the kept frames of a failed join", true),
+        entry("scroll key left|right|up|down|back|return", "scroll.key", "Cycle guesses, nudge one pixel, revisit a pair or confirm the alignment", true),
+        entry("scroll drag PIXELS", "scroll.drag", "Slide the second frame down by positive pixels or up by negative pixels", true),
         entry("scroll pan POINTS", "scroll.pan", "Pan the preview down by positive points or up by negative points", true),
         entry("scroll shot FILE.png", "scroll.shot", "Draw the scroll preview offscreen", true),
         entry("stitch FILES [--step PIXELS | --partial longest|gaps|separate] [--ignore-bottom PX] [--out FILE.png]", "stitch", "Join overlapping pictures in scroll order and keep the page in history", true),

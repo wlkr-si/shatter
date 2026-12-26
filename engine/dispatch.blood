@@ -40,7 +40,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "text.view" => words_view(request),
         "text.copy" | "text.correct" => words_action(request),
         "text.link" => words_link(request),
-        "scroll.start" | "scroll.status" | "scroll.stop" | "scroll.retry" | "scroll.discard" | "scroll.pan" | "scroll.shot" => scroll(request, client),
+        "scroll.start" | "scroll.status" | "scroll.stop" | "scroll.retry" | "scroll.discard" | "scroll.pan" | "scroll.shot" | "scroll.key" | "scroll.drag" => scroll(request, client),
         "stitch" => stitch(request, client),
         "look" => look(request),
         "wait" => wait_picture_client(request, client, disconnected),
@@ -165,7 +165,7 @@ pub fn event(json: str) needs { World } {
             let action = shatter.text(json, "action")
             if action == "stop" || action == "retry" || action == "discard" {
                 let request = shatter.put("{\"ask\":\"scroll.$action\"}", "session", shatter.field(json, "session").encode())
-                if action == "retry" { request = shatter.put(request, "step", shatter.field(json, "step").encode()) }
+                if action == "retry" { request = shatter.copy_fields(request, json, ["step", "steps", "partial"]) }
                 let _ = scroll(request)
             }
         }

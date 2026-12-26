@@ -51,12 +51,14 @@ pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
         return ask(shatter.put_text(request, "out", absolute(args[3])))
     }
     if (verb == "status" || verb == "stop") && args.len() == 2 { return ask(request) }
+    if verb == "key" && args.len() == 3 { return ask(shatter.put_text(request, "key", args[2])) }
+    if verb == "drag" && args.len() == 3 { return ask(shatter.put(request, "pixels", "${std.num.parse_i64(args[2]) ?? 16385}")) }
     if verb == "pan" && args.len() == 3 {
         return ask(shatter.put(request, "points", "${std.num.parse_i64(args[2]) ?? 100001}"))
     }
     if verb == "shot" && args.len() == 3 { return ask(shatter.put_text(request, "out", absolute(args[2]))) }
     if verb == "retry" || verb == "discard" { return scroll_repair(args, request) }
-    if verb != "start" { return usage("Use scroll start, status, stop, retry, discard, pan or shot.") }
+    if verb != "start" { return usage("Use scroll start, status, stop, retry, discard, key, drag, pan or shot.") }
     let files: Vec<str> = []
     let numeric: Vec<str> = ["--height", "--amount", "--delay-ms", "--interval-ms", "--ignore-bottom"]
     let i: u64 = 2

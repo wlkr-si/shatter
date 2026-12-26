@@ -176,6 +176,8 @@ priv struct ScrollRun {
     failed_pairs: Vec<Vec<u64>> = []
     suggestions: Vec<Vec<i64>> = []
     usable_height: i64 = 0
+    usable_top: i64 = 0
+    covered: Vec<Vec<i64>> = []
     missing: Vec<str> = []
     partial: str = ""
     ids: Vec<str> = []
@@ -316,6 +318,8 @@ priv fn preview_scroll(run: ScrollRun, show: bool) needs { World } {
     payload = shatter.put(payload, "failed_pairs", std.json.encode(run.failed_pairs))
     payload = shatter.put(payload, "suggestions", std.json.encode(run.suggestions))
     payload = shatter.put(payload, "usable_height", "${run.usable_height}")
+    payload = shatter.put(payload, "usable_top", "${run.usable_top}")
+    payload = shatter.put(payload, "covered", std.json.encode(run.covered))
     payload = shatter.put_text(payload, "partial", run.partial)
     payload = shatter.put(payload, "missing", std.json.encode(run.missing))
     let _ = shatter.native.call("scroll.preview", payload)
@@ -477,6 +481,8 @@ priv fn finish_scroll(mut run: ScrollRun, request: str, skip: Vec<u64>, client: 
         run.suggestions = std.json.decode<Vec<Vec<i64>>>(shatter.field(plan, "suggestions").encode()) ?? []
         run.skipped = skip.clone()
         run.usable_height = shatter.field(plan, "usable_height").as_i64() ?? 0
+        run.usable_top = shatter.field(plan, "usable_top").as_i64() ?? 0
+        run.covered = std.json.decode<Vec<Vec<i64>>>(shatter.field(plan, "covered").encode()) ?? []
         run.missing = std.json.decode<Vec<str>>(shatter.field(plan, "missing").encode()) ?? []
         run.partial = shatter.text(plan, "partial")
         run.ids = std.json.decode<Vec<str>>(shatter.field(result, "ids").encode()) ?? []
@@ -524,6 +530,9 @@ priv fn retry_scroll(mut run: ScrollRun, request: str, client: i32) -> str needs
             if number == 0 || number > run.frames || skip.contains(number) { return shatter.refuse("usage", "Give distinct frame numbers from scroll status.") }
             skip.push(number)
         }
+    }
+    if shatter.field(request, "skip").is_null() && (!shatter.field(request, "steps").is_null() || !shatter.field(request, "partial").is_null()) {
+        skip = run.skipped.clone()
     }
     if run.frames - skip.len() < 2 { return shatter.refuse("usage", "Keep at least two frames.") }
     finish_scroll(mut run, request, skip, client)?
@@ -590,7 +599,8 @@ priv fn scroll_change(request: str, client: i32 = -1) -> str needs { World } fai
     let op = shatter.text(request, "ask")
     let start = op == "scroll.start"
     let stop = op == "scroll.stop"
-    let requested = if op == "scroll.retry" || op == "scroll.discard" { scroll_read().session } else { 0 }
+    let adjust = op == "scroll.key" || op == "scroll.drag"
+    let requested = if op == "scroll.retry" || op == "scroll.discard" || adjust { scroll_read().session } else { 0 }
     let lock = scroll_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
     let run = scroll_read()
@@ -612,9 +622,26 @@ priv fn scroll_change(request: str, client: i32 = -1) -> str needs { World } fai
         run = ScrollRun {}
     }
     if op == "scroll.pan" || op == "scroll.shot" { return scroll_preview_command(run, request) }
-    if op == "scroll.retry" || op == "scroll.discard" {
+    if op == "scroll.retry" || op == "scroll.discard" || adjust {
         if run.state == "watching" { return shatter.refuse("busy", "Finish the current scroll capture first.") }
         if requested != run.session || (!session.is_null() && session.as_u64() != .Some(run.session)) { return shatter.refuse("conflict", "That scroll capture ended.") }
+        if adjust {
+            if run.state != "failed" { return shatter.refuse("not-found", "There is no scroll join to repair.") }
+            let drag = op == "scroll.drag"
+            let options = scroll_options(request, if drag { ["pixels", "session"] } else { ["key", "session"] })
+            if !options.is_empty() { return options }
+            let key = if drag { "drag" } else { shatter.text(request, "key") }
+            let pixels = shatter.field(request, "pixels").as_i64() ?? 16385
+            if drag {
+                if pixels < -16384 || pixels > 16384 { return shatter.refuse("usage", "Give a drag distance from -16384 to 16384 pixels.") }
+            } else if key != "left" && key != "right" && key != "up" && key != "down" && key != "return" && key != "back" {
+                return shatter.refuse("usage", "Choose left, right, up, down, return or back.")
+            }
+            let motion = "{\"session\":${run.session},\"key\":${shatter.quote(key)},\"pixels\":$pixels,\"dry\":$dry}"
+            let answer = shatter.native.call("scroll.preview.key", motion)
+            if shatter.field(answer, "steps").is_null() { return answer }
+            return retry_scroll(mut run, shatter.put("{\"dry\":$dry}", "steps", shatter.field(answer, "steps").encode()), client)?
+        }
         if op == "scroll.retry" { return retry_scroll(mut run, request, client)? }
         let options = scroll_options(request, ["session"])
         if !options.is_empty() { return options }

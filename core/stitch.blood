@@ -29,6 +29,8 @@ pub struct StitchStretch {
     count: u64
     begin: i64
     end: i64
+    gap_above: i64 = 0
+    gap_below: i64 = 0
 }
 
 @derive(Copy)
@@ -57,14 +59,26 @@ priv fn clear_stretches(m: Measurements, frames: Vec<u64>, offsets: Vec<i64>, st
     intervals.sort_by { a,b => std.Ord.cmp(a.begin,b.begin) }
     let part = StitchStretch { first: frames[start], last: frames[stop-1], start, count: stop-start, begin: 0, end: 0 }
     for interval in intervals {
+        if interval.begin >= interval.end { continue }
         if interval.begin > part.end {
             if part.end > part.begin { stretches.push(part) }
-            missing.push("Rows ${part.end+1}–${interval.begin} covered in frames ${part.first}–${part.last}")
+            part.gap_above = if part.end == 0 { interval.begin } else { 0 }
+            missing.push(covered_rows(part, interval.begin))
             part.begin = interval.begin
         }
         part.end = std.num.max(part.end, interval.end)
     }
+    let total = high-low + m.h-m.ignored
+    if part.end < total {
+        part.gap_below = total-part.end
+        missing.push(covered_rows(part, total))
+    }
     if part.end > part.begin { stretches.push(part) }
+}
+
+priv fn covered_rows(part: StitchStretch, end: i64) -> str {
+    let rows = if end == part.end+1 { "Row $end" } else { "Rows ${part.end+1}–$end" }
+    "$rows covered in frames ${part.first}–${part.last}"
 }
 
 priv fn step_choices(pairs: Vec<Vec<Shift>>, index: u64, height: i64) -> Vec<i64> {
@@ -167,6 +181,10 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
     let height: i64 = 0
     for i in 0..stretches.len() {
         let rows = stretches[i].end-stretches[i].begin
+        if mode == "gaps" {
+            if stretches[i].gap_above > 0 { height += 36 }
+            if stretches[i].gap_below > 0 { height += 36 }
+        }
         if rows > stretches[longest].end-stretches[longest].begin { longest = i }
         height = if mode == "separate" { std.num.max(height, rows) } else { height + rows }
     }
@@ -174,6 +192,15 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
         stretches = [stretches[longest]]
         height = stretches[0].end-stretches[0].begin
         missing.push("Kept only frames ${stretches[0].first}–${stretches[0].last}, rows ${stretches[0].begin+1}–${stretches[0].end}")
+    }
+    if !mode.is_empty() {
+        for i in 0..states.len() {
+            if mode == "longest" && !stretches.is_empty() && (frames[i] < stretches[0].first || frames[i] > stretches[0].last) {
+                let _ = states.replace(i, "omitted") ?? ""
+            } else if states[i] == "failed" || states[i] == "guessed" {
+                let _ = states.replace(i, "gap") ?? ""
+            }
+        }
     }
     if mode == "gaps" { height += 36 * (stretches.len().to_i64()-1) }
     let plan = if !missing.is_empty() && mode.is_empty() && failures.is_empty() {
@@ -198,6 +225,8 @@ pub fn stitch_plan(measured: str, step: i64, numbers: Vec<u64>, overlap: i64 = 0
         plan = put(plan, "stretches", std.json.encode(stretches))
         plan = put(plan, "suggestions", std.json.encode(suggestions))
         plan = put(plan, "usable_height", "$usable")
+        plan = put(plan, "usable_top", "${m.top}")
+        plan = put(plan, "covered", std.json.encode(m.covered))
         if !mode.is_empty() { plan = put_text(plan, "partial", mode) }
     }
     plan = put(plan, "failed_pairs", std.json.encode(failures))

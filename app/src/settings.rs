@@ -34,6 +34,8 @@ fn title(key: &str) -> String {
         "hotkey_last" => return "Last region shortcut".into(),
         "hotkey_record" => return "Recording shortcut".into(),
         "hotkey_text" => return "Read text shortcut".into(),
+        "keep_days" => return "Move to Trash after (days, 0 for off)".into(),
+        "keep_bytes" => return "Trash oldest above (bytes, 0 for off)".into(),
         "toast" => return "Preview after capture".into(),
         "sound" => return "Shutter sound".into(),
         _ => {}
@@ -202,7 +204,7 @@ fn group(key: &str) -> &'static str {
         "Recording"
     } else if key.starts_with("hotkey_") {
         "Shortcuts"
-    } else if key.contains("folder") || key.contains("history") || key.contains("format") || key.contains("pattern") {
+    } else if key.starts_with("keep_") || key.contains("folder") || key.contains("history") || key.contains("format") || key.contains("pattern") {
         "Files"
     } else if key.contains("upload") || key.contains("share") {
         "Sharing"
@@ -344,7 +346,17 @@ fn setting_row(s: &Window, k: Look, i: usize, item: &Setting, w: f32) -> El {
                     s.save_setting(i, tx)
                 }
             });
-        tail = tail.child(field_box(k, if item.kind == "integer" { 100. } else { w }, field))
+        tail = tail.child(field_box(
+            k,
+            if item.key == "keep_bytes" {
+                168.
+            } else if item.kind == "integer" {
+                100.
+            } else {
+                w
+            },
+            field,
+        ))
     }
     row()
         .w_full()

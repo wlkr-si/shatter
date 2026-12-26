@@ -15,6 +15,22 @@ priv fn check_tool_path(path: str, file: bool) -> str needs { std.sys.Fs } fails
     ""
 }
 
+priv fn batch_name(request: str, fallback: str, i: u64, label: str, format: str, mut names: Set<str>) -> str {
+    let value = shatter.field(request, "pattern")
+    if !value.is_null() && value.as_str().is_none() { return shatter.refuse("usage", "Give pattern as text.") }
+    let ext = if format == "jpeg" { "jpg" } else { format.clone() }
+    let pattern = value.as_str() ?? fallback.clone()
+    if pattern.is_empty() || pattern.len() > 240 { return shatter.refuse("usage", "Give a pattern up to 240 bytes.") }
+    let stem = std.path.with_extension(label, "") ?? label.clone()
+    let name = pattern.replace(r#"$index"#, "${i+1}").replace(r#"$filename"#, stem)
+    if name.is_empty() || name.starts_with(".") || name.len() > 250 || name.contains("/") || name.contains(":") || name.contains("\\") {
+        return shatter.refuse("usage", "Choose a short visible name without path separators.")
+    }
+    for c in name.chars() { if c < 32 || c == 127 { return shatter.refuse("usage", "Use printable filenames.") } }
+    if !names.insert(std.text.lower(name)) { return shatter.refuse("conflict", "Two output names match. Include an index in the pattern.") }
+    shatter.put_text("{}", "name", "$name.$ext")
+}
+
 priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.sys.IoError } {
     let dry = shatter.flag(request, "dry")
     let out = shatter.text(request, "out")
@@ -52,11 +68,15 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
     }
     let tiles: Vec<str> = []
     let sizes: Vec<shatter.PictureSize> = []
+    let outputs: Vec<str> = []
+    let names: Set<str> = Set.new()
     for i in 0..paths.len() {
         let path = paths[i].clone()
+        let label = std.path.file_name(path) ?? ""
         if path == "latest" || shatter.capture_id(path) {
             let input = picture_request(shatter.put("{\"dry\":$dry}", "path", shatter.quote(path)))
             if !shatter.text(input, "error").is_empty() { return input }
+            label = "Shatter-${shatter.text(input, "id")}"
             path = shatter.text(input, "path")
             let _ = paths.replace(i, path.clone()) ?? ""
         }
@@ -85,7 +105,11 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
         } else if resize {
             let plan = shatter.resize_plan(request, path, w, h, max)
             if !shatter.text(plan, "error").is_empty() { return plan }
-            tiles.push(plan)
+            let named = batch_name(request, r#"thumb-$index"#, i, label, shatter.text(plan, "format"), mut names)
+            if !shatter.text(named, "error").is_empty() { return named }
+            let name = shatter.text(named, "name")
+            outputs.push("$folder/$name")
+            tiles.push(shatter.put_text(plan, "name", name))
         } else {
             sizes.push(shatter.PictureSize { w: w, h: h })
         }
@@ -95,6 +119,7 @@ priv fn picture_tools(op: str, request: str) -> str needs { World } fails { std.
         if dry || !shatter.text(plan, "error").is_empty() { return plan }
         return shatter.native.call(op, plan)
     }
+    if dry && resize { return shatter.put(r#"{"dry":true,"changed":false}"#, "paths", std.json.encode(outputs)) }
     if dry { return r#"{"dry":true,"changed":false}"# }
     if compare { return compare_pictures(shatter.put(shatter.put(request, "left", shatter.quote(paths[0])), "right", shatter.quote(paths[1]))) }
     picture_folder(op, request, paths, tiles)?
@@ -110,9 +135,7 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>) 
     let items: Vec<str> = []
     if op == "image.resize" {
         for i in 0..paths.len() {
-            let format = shatter.text(tiles[i], "format")
-            let ext = if format == "jpeg" { "jpg" } else { format.clone() }
-            let name = "thumb-${i + 1}.$ext"
+            let name = shatter.text(tiles[i], "name")
             let plan = shatter.put_text(tiles[i], "out", "$stage/$name")
             let reply = if shatter.text(plan, "ask") == "image.thumb" { picture(plan) } else {
                 shatter.native.call("image.combine", picture_encoding(plan, "{}"))

@@ -185,17 +185,12 @@ priv fn effects_batch(request: str) -> str needs { World } fails { std.sys.IoErr
     let target = std.sys.Fs.resolve(folder)?
     let parent = std.path.parent(target) ?? "/"
     if !(std.sys.Fs.lstat(parent)?.kind is .Dir) { return shatter.refuse("usage", "Choose an existing parent folder.") }
-    for key in ["format", "pattern"] {
-        let value = shatter.field(request, key)
-        if !value.is_null() && value.as_str().is_none() { return shatter.refuse("usage", "Give $key as text.") }
-    }
-    let format = picture_format(shatter.field(request, "format").as_str() ?? "png")
+    let value = shatter.field(request, "format")
+    if !value.is_null() && value.as_str().is_none() { return shatter.refuse("usage", "Give format as text.") }
+    let format = picture_format(value.as_str() ?? "png")
     if format != "png" && format != "jpeg" && format != "webp" {
         return shatter.refuse("usage", "Choose png, jpeg or webp for a batch.")
     }
-    let ext = if format == "jpeg" { "jpg" } else { format.clone() }
-    let pattern = shatter.field(request, "pattern").as_str() ?? r#"$filename_watermarked"#
-    if pattern.is_empty() || pattern.len() > 240 { return shatter.refuse("usage", "Give a pattern up to 240 bytes.") }
     let sequence = effect_sequence(request)?
     if !shatter.text(sequence, "error").is_empty() { return sequence }
     let base = effect_encoding(sequence, request)
@@ -233,18 +228,14 @@ priv fn effects_batch(request: str) -> str needs { World } fails { std.sys.IoErr
                 if !shatter.text(info, "error").is_empty() { return info }
             }
         }
-        let stem = std.path.with_extension(label, "") ?? label.clone()
-        let name = pattern.replace(r#"$index"#, "${i+1}").replace(r#"$filename"#, stem)
-        if name.is_empty() || name.starts_with(".") || name.len() > 250 || name.contains("/") || name.contains(":") || name.contains("\\") {
-            return shatter.refuse("usage", "Choose a short visible name without path separators.")
-        }
-        for c in name.chars() { if c < 32 || c == 127 { return shatter.refuse("usage", "Use printable filenames.") } }
-        if !names.insert(std.text.lower(name)) { return shatter.refuse("conflict", "Two output names match. Include an index in the pattern.") }
+        let named = batch_name(request, r#"$filename_watermarked"#, i, label, format, mut names)
+        if !shatter.text(named, "error").is_empty() { return named }
+        let name = shatter.text(named, "name")
         let item = shatter.put_text(base, if id { "id" } else { "path" }, path)
-        let out = if dry { "$folder/$name.$ext" } else { "$stage/$name.$ext" }
+        let out = if dry { "$folder/$name" } else { "$stage/$name" }
         let reply = effects_execute("effects.apply", shatter.put_text(shatter.put(item, "dry", "$dry"), "out", out))?
         if !shatter.text(reply, "error").is_empty() { return reply }
-        outputs.push("$folder/$name.$ext")
+        outputs.push("$folder/$name")
     }
     if !dry {
         let moved = shatter.native.call("image.publish-folder", "{\"from\":${shatter.quote(stage)},\"out\":${shatter.quote(target)}}")

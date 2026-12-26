@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1012 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 478 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 479 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 112 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 355 | A useful behavior or option is missing or incomplete. |
+| Gap | 354 | A useful behavior or option is missing or incomplete. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
 
@@ -440,9 +440,9 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Stretch | Ran | `image.resize` with `paths:[FILE]`, `mode:"stretch"`, `width:220`, `height:220`, `format:"webp"` and a new folder. |
 | Batch WebP encoder | Ran | `image.resize` with `paths:[FILE]`, `mode:"stretch"`, `width:220`, `height:220`, `format:"webp"` and a new folder. |
 | Shrink without enlarging | Ran | `resize FILE --max 250 --folder DIR` produced 250 × 167. |
-| Source-name output pattern | Gap | Numbered files go in a new directory. Names omit source titles. |
-| Live batch preview | Gap | Numbered files go in a new directory. Names omit source titles. |
-| Auto-select first output in Finder | Gap | Numbered files go in a new directory. Names omit source titles. |
+| Source-name output pattern | Ran | `resize FILE latest --folder DIR --pattern '$index-$filename' --format jpeg` gave the previewed names with a neutral ID for the capture. Duplicate names were refused. |
+| Live batch preview | Gap | A dry run lists output paths. A completed batch returns the new files. |
+| Auto-select first output in Finder | Gap | A dry run lists output paths. A completed batch returns the new files. |
 | Tile rows | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
 | Tile columns | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |
 | Reading order | Ran | `split FILE --columns 3 --rows 2 --folder DIR` split a 257 × 257 image into six PNG files. |

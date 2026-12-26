@@ -1,4 +1,210 @@
 #import "bridge.h"
+#import <CoreImage/CoreImage.h>
+
+@interface ShatterPin : NSPanel
+@property(copy) NSString *identifierKey;
+@property(copy) NSString *sourcePath;
+@property(strong) NSImage *picture;
+@property CGFloat zoom;
+@end
+
+@implementation ShatterPin
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+@interface ShatterPinView : NSView
+@end
+
+@implementation ShatterPinView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)drawRect:(NSRect)rect {
+  ShatterPin *pin = (ShatterPin *)self.window;
+  [pin.picture drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+}
+- (void)mouseDown:(NSEvent *)event {
+  ShatterPin *pin = (ShatterPin *)self.window;
+  if (event.clickCount == 2) {
+    ShatterEmit(@"pin.input", @{@"id": pin.identifierKey, @"action": @"close"});
+  } else {
+    [pin performWindowDragWithEvent:event];
+  }
+}
+- (void)scrollWheel:(NSEvent *)event {
+  if (!event.scrollingDeltaY) return;
+  ShatterPin *pin = (ShatterPin *)self.window;
+  NSString *action = event.modifierFlags & NSEventModifierFlagOption ? @"opacity" : @"zoom";
+  ShatterEmit(@"pin.input", @{@"id": pin.identifierKey, @"action": action, @"delta": @(event.deltaY)});
+}
+@end
+
+static NSMutableDictionary<NSString *, ShatterPin *> *pins;
+
+static NSImage *PinImage(NSString *path, NSError **error) {
+  if (![path isKindOfClass:NSString.class] || !path.length) {
+    *error = ShatterRefusal(@"usage", @"Give a picture path.");
+    return nil;
+  }
+  if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
+    *error = ShatterRefusal(@"not-found", @"The picture was not found.");
+    return nil;
+  }
+  CIImage *source = [CIImage imageWithContentsOfURL:[NSURL fileURLWithPath:path] options:@{kCIImageApplyOrientationProperty: @YES}];
+  if (!source || CGRectIsEmpty(source.extent) || source.extent.size.width * source.extent.size.height > 134217728) {
+    *error = ShatterRefusal(@"refused", @"Choose a readable picture of at most 128 megapixels.");
+    return nil;
+  }
+  CGImageRef frame = [[CIContext context] createCGImage:source fromRect:source.extent];
+  if (!frame) {
+    *error = ShatterRefusal(@"failed", @"Could not draw this picture.");
+    return nil;
+  }
+  NSImage *image = [[NSImage alloc] initWithCGImage:frame size:source.extent.size];
+  CGImageRelease(frame);
+  return image;
+}
+
+static CGFloat ScreenTop(void) {
+  return NSMaxY(NSScreen.screens.firstObject.frame);
+}
+
+static NSDictionary *PinState(ShatterPin *pin) {
+  NSRect frame = pin.frame;
+  return @{@"id": pin.identifierKey, @"path": pin.sourcePath,
+           @"x": @(NSMinX(frame)), @"y": @(ScreenTop() - NSMaxY(frame)),
+           @"w": @(NSWidth(frame)), @"h": @(NSHeight(frame)),
+           @"zoom": @(pin.zoom), @"opacity": @(pin.alphaValue), @"click_through": @(pin.ignoresMouseEvents),
+           @"hidden": pin.visible ? @NO : @YES, @"key": @(pin.keyWindow)};
+}
+
+static NSSize PinSize(NSImage *image, CGFloat zoom) {
+  return NSMakeSize(MAX(1, round(image.size.width * zoom)), MAX(1, round(image.size.height * zoom)));
+}
+
+static ShatterPin *FindPin(NSDictionary *input, NSError **error) {
+  ShatterPin *pin = pins[input[@"id"] ?: @""];
+  if (!pin) *error = ShatterRefusal(@"not-found", @"Use an open ID from pin list.");
+  return pin;
+}
+
+static NSDictionary *PlacePin(NSDictionary *input, BOOL opening, NSError **error) {
+  if (!shatter_resident()) {
+    *error = ShatterRefusal(@"not-running", @"Open pins through the Shatter resident.");
+    return nil;
+  }
+  ShatterPin *pin = nil;
+  if (opening) {
+    for (ShatterPin *other in pins.allValues) {
+      if ([other.sourcePath isEqual:input[@"path"]]) { pin = other; break; }
+    }
+  } else {
+    pin = FindPin(input, error);
+    if (!pin) return nil;
+  }
+  NSDictionary *before = pin ? PinState(pin) : @{};
+  NSImage *image = pin ? pin.picture : PinImage(input[@"path"], error);
+  if (!image) return nil;
+  CGFloat zoom = [input[@"zoom"] ?: before[@"zoom"] ?: @1 doubleValue];
+  CGFloat opacity = [input[@"opacity"] ?: before[@"opacity"] ?: @1 doubleValue];
+  NSSize size = PinSize(image, zoom);
+  if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
+    *error = ShatterRefusal(@"refused", @"Choose a lower zoom for this picture.");
+    return nil;
+  }
+  CGFloat x = [input[@"x"] ?: before[@"x"] ?: @64 doubleValue];
+  CGFloat y = [input[@"y"] ?: before[@"y"] ?: @64 doubleValue];
+  NSRect frame = NSMakeRect(x, ScreenTop() - y - size.height, size.width, size.height);
+  BOOL hidden = [input[@"hidden"] ?: before[@"hidden"] boolValue];
+  BOOL through = [input[@"click_through"] ?: before[@"click_through"] boolValue];
+  if ([input[@"dry"] boolValue]) return @{@"dry": @YES, @"changed": @NO, @"w": @(size.width), @"h": @(size.height)};
+  if (!pin) {
+    pin = [[ShatterPin alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    pin.identifierKey = NSUUID.UUID.UUIDString;
+    pin.sourcePath = input[@"path"];
+    pin.picture = image;
+    pin.releasedWhenClosed = NO;
+    pin.hidesOnDeactivate = NO;
+    pin.opaque = NO;
+    pin.backgroundColor = NSColor.clearColor;
+    pin.hasShadow = YES;
+    pin.level = NSStatusWindowLevel + 1;
+    pin.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
+    pin.contentView = [[ShatterPinView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+    pins[pin.identifierKey] = pin;
+  }
+  pin.zoom = zoom;
+  pin.alphaValue = opacity;
+  pin.ignoresMouseEvents = through;
+  [pin setFrame:frame display:YES];
+  [pin.contentView setNeedsDisplay:YES];
+  if (hidden) [pin orderOut:nil];
+  else if (!pin.visible) [pin orderFrontRegardless];
+  NSMutableDictionary *answer = [PinState(pin) mutableCopy];
+  answer[@"changed"] = [answer isEqual:before] ? @NO : @YES;
+  return answer;
+}
+
+static NSDictionary *PinShot(NSDictionary *input, NSError **error) {
+  ShatterPin *pin = input[@"id"] ? FindPin(input, error) : nil;
+  if (input[@"id"] && !pin) return nil;
+  NSImage *image = pin ? pin.picture : PinImage(input[@"path"], error);
+  if (!image) return nil;
+  CGFloat zoom = pin ? pin.zoom : [input[@"zoom"] ?: @1 doubleValue];
+  CGFloat opacity = pin ? pin.alphaValue : [input[@"opacity"] ?: @1 doubleValue];
+  NSSize size = PinSize(image, zoom);
+  if (size.width * size.height > 33554432 || size.width > 16384 || size.height > 16384) {
+    *error = ShatterRefusal(@"refused", @"Choose a lower zoom for this picture.");
+    return nil;
+  }
+  NSString *out = input[@"out"];
+  if (!out.length) {
+    *error = ShatterRefusal(@"usage", @"Give a new PNG output path.");
+    return nil;
+  }
+  if ([input[@"dry"] boolValue]) return @{@"dry": @YES, @"changed": @NO, @"w": @(size.width), @"h": @(size.height)};
+  NSBitmapImageRep *png = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:size.width pixelsHigh:size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithBitmapImageRep:png];
+  if (!context) {
+    *error = ShatterRefusal(@"failed", @"Could not draw the pin.");
+    return nil;
+  }
+  [NSGraphicsContext saveGraphicsState];
+  @try {
+    NSGraphicsContext.currentContext = context;
+    [image drawInRect:NSMakeRect(0, 0, size.width, size.height) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:opacity];
+  } @finally {
+    [NSGraphicsContext restoreGraphicsState];
+  }
+  NSData *data = [png representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
+    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
+    return nil;
+  }
+  return @{@"path": out, @"w": @(size.width), @"h": @(size.height), @"opacity": @(opacity), @"zoom": @(zoom), @"changed": @YES};
+}
 
 void ShatterOpenPin(void) {
+  pins = [NSMutableDictionary dictionary];
+  ShatterRegisterMain(@"pin.open", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return PlacePin(input, YES, error);
+  });
+  ShatterRegisterMain(@"pin.set", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return PlacePin(input, NO, error);
+  });
+  ShatterRegisterMain(@"pin.list", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSMutableArray *items = [NSMutableArray array];
+    for (ShatterPin *pin in pins.allValues) [items addObject:PinState(pin)];
+    return @{@"pins": items};
+  });
+  ShatterRegisterMain(@"pin.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    return PinShot(input, error);
+  });
+  ShatterRegisterMain(@"pin.close", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    ShatterPin *pin = pins[input[@"id"] ?: @""];
+    if (!pin || [input[@"dry"] boolValue]) return @{@"changed": @NO};
+    [pins removeObjectForKey:pin.identifierKey];
+    [pin close];
+    ShatterEmit(@"pin.closed", @{@"id": pin.identifierKey});
+    return @{@"changed": @YES, @"id": pin.identifierKey};
+  });
 }

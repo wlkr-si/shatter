@@ -11,6 +11,7 @@ pub fn dev() -> bool needs { std.sys.Env } { (std.sys.Env.var("SHATTER_DEV") ?? 
 pub fn answer(request: str) -> str needs { World } {
     let name = shatter.text(request, "ask")
     match name {
+        "pin.open" | "pin.list" | "pin.set" | "pin.shot" | "pin.close" => pin(request),
         "codes.read" | "codes.make" => codes(request),
         "text.read" | "text.languages" => read_text(request),
         "capture" => capture_still(request),
@@ -47,6 +48,7 @@ pub fn event(json: str) needs { World } {
     match shatter.text(json, "event") {
         "record.ended" => recorded(json),
         "desk.ready" | "key" | "tray" | "toast" => desk_event(json),
+        "pin.input" => pin_input(json),
         "overlay.input" => { let _ = overlay("overlay.act", json) }
         _ => {}
     }

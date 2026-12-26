@@ -67,6 +67,8 @@ For S3 pipe a profile with `Storage` set to `s3`, `Endpoint` set to the HTTPS bu
 
 `uploader presets --json` lists unverified HTTP profiles and documentation. Import one with `shatter uploader presets --json | jq '.items[] | select(.id=="catbox") | .profile' | shatter uploader import - --id catbox`. These public hosts receive data only on test or share. Ask before either. Use `--method DELETE` for paste.rs deletion.
 
+Use `share browse UPLOADER [SUBFOLDER]` to list a configured folder or SFTP destination. Use a relative subfolder and the same existing key and known host as uploads. Other providers have `share history` for Shatter's receipts.
+
 Review `share folder DIR --uploader ID --dry-run` with the person before --yes. This sends the original files, including metadata. Use a local folder of 1–100 finished files. It skips links, hidden names and subfolders. Check items and stopped_at before retrying a partial upload. Use `share link RECEIPT show`, `copy`, `qr --out link.png` or `open --front` with an HTTP link from share history. Ask before changing the clipboard or opening the browser.
 
 Choose the active profile with `uploader set ID`, then share a rendered library capture with `share CAPTURE`. Use `--transfer ID` to track or cancel the request with `share status ID` and `share cancel ID`. `share history` lists links and upload receipt IDs. If the host supplied a deletion link, `share delete RECEIPT --yes` uses it. `uploader remove ID` moves a profile to trash and `uploader restore ID` brings it back.

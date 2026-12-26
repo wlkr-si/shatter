@@ -32,6 +32,10 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args[0]
     let req = "{\"ask\":\"image.$verb\",\"dry\":$dry}"
     match verb {
+        "share" if args[1] == "browse" && (args.len() == 3 || args.len() == 4) => {
+            let sub = args.get(3) ?? ""
+            ask("{\"ask\":\"share.browse\",\"id\":${shatter.quote(args[2])},\"subfolder\":${shatter.quote(sub)}}")
+        }
         "share" if args.len() >= 3 && args[1] == "folder" => {
             let input = "{\"ask\":\"share.folder\",\"folder\":${shatter.quote(absolute(args[2]))},\"dry\":$dry}"
             tool_flags(args, 3, input, ["--uploader","--yes"])

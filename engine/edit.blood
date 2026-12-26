@@ -39,13 +39,15 @@ priv fn prepare_edit(mut doc: shatter.EditDocument, mut history: shatter.EditHis
     shatter.edit_validate(mut doc, mut history, item.w, item.h)?
 }
 
-priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, cwd: str, keep: bool) -> str needs { World } fails { std.sys.IoError } {
+priv fn edit_assets(mut doc: shatter.EditDocument, dir: str, keep: bool) -> str needs { World } fails { std.sys.IoError } {
     for m in mut doc.marks {
         if shatter.mark_text(m, "kind") != "image" { continue }
         let source = shatter.mark_text(m, "path")
-        if !source.starts_with("/") { source = std.path.join(cwd, source) }
         if !source.starts_with("/") { return shatter.refuse("usage", "Give the image mark an absolute path.") }
         source = std.path.normalize(source)
+        if shatter.guarded_path(source) || shatter.guarded_path(std.sys.Fs.resolve(source)?) {
+            return shatter.refuse("refused", "Use shatter edit to bring this image into the library.")
+        }
         if !(std.sys.Fs.lstat(source)?.kind is .File) { return shatter.refuse("refused", "Choose a regular file for the image mark.") }
         if !source.starts_with("$dir/asset-") {
             let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(source)}}")
@@ -67,6 +69,9 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
     let out = shatter.text(request, "out")
     let external = !out.is_empty()
     if external && !out.starts_with("/") { return shatter.refuse("usage", "Give an absolute output path.") }
+    if external && (shatter.guarded_path(out) || shatter.guarded_path(std.sys.Fs.resolve(out)?)) {
+        return shatter.refuse("refused", "Use shatter export to save in this folder.")
+    }
     if !external && shatter.text(request, "ask") == "export" { return shatter.refuse("usage", "Give export a new output path.") }
     let format = std.text.lower(shatter.text(request, "format"))
     if format.is_empty() && external {
@@ -111,7 +116,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     if render {
         if preview { doc = shatter.edit_decode(std.json.encode(shatter.field(request, "edit")))? }
         prepare_edit(mut doc, mut history, item)?
-        let problem = edit_assets(mut doc, dir, shatter.text(request, "cwd"), false)?
+        let problem = edit_assets(mut doc, dir, false)?
         if !problem.is_empty() { return problem }
         return edit_output(item, dir, request, doc)?
     }
@@ -124,7 +129,7 @@ priv fn edit_execute(request: str) -> str needs { World } fails { std.sys.IoErro
     if action != "show" {
         shatter.edit_action(mut doc, mut history, action, request)?
         prepare_edit(mut doc, mut history, item)?
-        let problem = edit_assets(mut doc, dir, shatter.text(request, "cwd"), !dry)?
+        let problem = edit_assets(mut doc, dir, !dry)?
         if !problem.is_empty() { return problem }
     }
     let after = std.json.encode(doc)

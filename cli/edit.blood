@@ -14,6 +14,26 @@ priv fn edit_input(value: str) -> str needs { World } {
     data.to_str() ?? ""
 }
 
+priv fn edit_paths(json: str) -> str needs { std.sys.Env } {
+    let result = json.clone()
+    for key in ["marks", "effects"] {
+        let parts = shatter.field(json, key)
+        if parts is .List { items } {
+            let next: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                let path = (items[i].get("path") ?? std.json.Value.Null).as_str() ?? ""
+                if path.is_empty() { next.push(items[i].clone()) }
+                else {
+                    let item = shatter.put(std.json.encode(items[i]), "path", shatter.quote(absolute(path)))
+                    next.push(std.json.Value.parse(item) ?? .Null)
+                }
+            }
+            result = shatter.put(result, key, std.json.encode(next))
+        }
+    }
+    result
+}
+
 priv fn edit_options(args: Vec<str>, at: u64, initial: str) -> str {
     let mark = initial.clone()
     let i = at
@@ -64,13 +84,13 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--edit" => {
                 let doc = edit_input(value)
                 if !(std.json.Value.parse(doc) ?? .Null).is_object() { return usage("Give --edit a JSON document or a readable file.") }
-                request = shatter.put(request, "edit", doc)
+                request = shatter.put(request, "edit", edit_paths(doc))
             }
             _ => return usage("Use --out PATH, --format FORMAT, --quality NUMBER or --edit JSON."),
         }
         i += 2
     }
-    ask(shatter.put(request, "cwd", shatter.quote(absolute("."))))
+    ask(request)
 }
 
 pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
@@ -78,7 +98,7 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if args.len() == 2 && args[1] == "kinds" { return ask("{\"ask\":\"edit.kinds\"}") }
     if args.len() < 2 { return usage("Use edit ID [show|add|set|move|remove|order|crop|apply|undo|redo|reset].") }
     let action = args.get(2) ?? "show"
-    let request = "{\"ask\":${shatter.quote("edit.$action")},\"id\":${shatter.quote(args[1])},\"cwd\":${shatter.quote(absolute("."))},\"dry\":$dry}"
+    let request = "{\"ask\":${shatter.quote("edit.$action")},\"id\":${shatter.quote(args[1])},\"dry\":$dry}"
     let count = args.len()
     if action == "set" || action == "move" || action == "remove" || action == "order" {
         if count < 4 { return usage("Give $action a mark ID such as m1.") }
@@ -102,6 +122,8 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
             }
             mark = edit_options(args, i, mark)
             if shatter.text(mark, "code") == "usage" { return mark }
+            let path = shatter.text(mark, "path")
+            if !path.is_empty() { mark = shatter.put(mark, "path", shatter.quote(absolute(path))) }
             request = shatter.put(request, "mark", mark)
         }
         "move" if count == 6 => {
@@ -121,7 +143,7 @@ pub fn edit_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "apply" | "crop" if count == 4 => {
             let doc = edit_input(args[3])
             if !(std.json.Value.parse(doc) ?? .Null).is_object() { return usage("Give $action a JSON object, a readable file or - for stdin.") }
-            request = shatter.put(request, if action == "crop" { "crop" } else { "edit" }, doc)
+            request = shatter.put(request, if action == "crop" { "crop" } else { "edit" }, edit_paths(doc))
         }
         _ => return usage("Check edit arguments with shatter describe."),
     }

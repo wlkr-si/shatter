@@ -64,14 +64,16 @@ pub fn take_shot_args(args: &mut Vec<String>) {
     }
 }
 
+pub(super) fn shot_board() -> Option<String> {
+    let mut args = std::env::args().skip_while(|arg| arg != SHOT_PASTEBOARD);
+    args.next();
+    args.next().filter(|name| !name.is_empty() && !matches!(name.as_str(), "NSGeneralPboard" | "NSPasteboardNameGeneral"))
+}
+
 impl Default for Clipboard {
     fn default() -> Self {
         let board = if rune::is_headless() {
-            let mut args = std::env::args().skip_while(|arg| arg != SHOT_PASTEBOARD);
-            args.next();
-            args.next()
-                .filter(|name| !name.is_empty() && !matches!(name.as_str(), "NSGeneralPboard" | "NSPasteboardNameGeneral"))
-                .unwrap_or_else(|| format!("si.wlkr.shatter.offscreen.{}", std::process::id()))
+            shot_board().unwrap_or_else(|| format!("si.wlkr.shatter.offscreen.{}", std::process::id()))
         } else {
             String::new()
         };

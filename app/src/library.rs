@@ -11,6 +11,9 @@ pub struct Library {
 }
 
 impl Library {
+    pub fn picture(&self) -> Option<&Value> {
+        self.selected.as_ref().filter(|v| v["kind"] != "video").or_else(|| self.entries.iter().map(|(v, _)| v).find(|v| v["kind"] != "video"))
+    }
     pub fn new() -> Self {
         Self { query: TextEdit::new(""), entries: vec![], selected: None, limit: 60 }
     }
@@ -62,6 +65,15 @@ impl Window {
         );
     }
 
+    fn open_capture(&mut self, entry: Value) {
+        if entry["kind"] == "video" {
+            self.details(entry)
+        } else {
+            self.library.selected = Some(entry);
+            self.go("Editor")
+        }
+    }
+
     fn details(&mut self, entry: Value) {
         let id = field(&entry, "id").to_owned();
         self.library.selected = Some(entry);
@@ -110,7 +122,15 @@ fn details(k: Look, v: &Value) -> El {
             pane = pane.child(col().gap(2.).w_full().child(label(title, k.soft, 12., 400.)).child(label(&item, k.ink, 13., 400.).wrap()))
         }
     }
-    pane.child(button(k, "edit", "Edit", true, |s, _| s.go("Editor")))
+    if v["kind"] == "video" {
+        let id = field(v, "id").to_owned();
+        pane.child(button(k, "save-video", "Save copy", true, move |s, _| {
+            let capture = id.clone();
+            s.run(move || line::file_command(&["save", &capture]), |s, response| s.notice = format!("Saved {}", field(&response, "path")))
+        }))
+    } else {
+        pane.child(button(k, "edit", "Edit", true, |s, _| s.go("Editor")))
+    }
 }
 
 fn tile(s: &Window, k: Look, v: &Value, img: &Option<Image>, w: f32) -> El {
@@ -123,6 +143,9 @@ fn tile(s: &Window, k: Look, v: &Value, img: &Option<Image>, w: f32) -> El {
     }
     let title = name(v);
     let drag_id = id.clone();
+    let video = v["kind"] == "video";
+    let ext = if video { field(v, "original").rsplit('.').next().unwrap_or("mp4") } else { "png" };
+    let filename = format!("{id}.{ext}");
     let preview = col()
         .key(format!("capture-{id}"))
         .label(title.to_owned())
@@ -133,15 +156,14 @@ fn tile(s: &Window, k: Look, v: &Value, img: &Option<Image>, w: f32) -> El {
         .radius(6.)
         .border(2., if selected { k.focus } else { rune::Color::TRANSPARENT })
         .hover(k.ink.alpha(0.055))
-        .on_press(move |s: &mut Window| {
-            s.library.selected = Some(entry.clone());
-            s.go("Editor")
-        })
+        .on_press(move |s: &mut Window| s.open_capture(entry.clone()))
         .drag_out(move |_: &Window| {
             let capture = drag_id.clone();
-            Some(DragItem::new().promise_bytes(format!("{capture}.png"), move || {
-                let reply = ask(json!({"ask":"render","id":capture})).map_err(std::io::Error::other)?;
-                std::fs::read(field(&reply, "path"))
+            Some(DragItem::new().promise(&filename, move |destination| {
+                let op = if video { "history.show" } else { "render" };
+                let reply = ask(json!({"ask":op,"id":capture})).map_err(std::io::Error::other)?;
+                let source = field(&reply, if video { "original" } else { "path" });
+                std::fs::copy(source, destination).map(|_| ())
             }))
         })
         .child(picture);
@@ -174,8 +196,7 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
         })
         .on_submit(|s: &mut Window, _| {
             if let Some((first, _)) = s.library.entries.first() {
-                s.library.selected = Some(first.clone());
-                s.go("Editor")
+                s.open_capture(first.clone())
             }
         });
     let mut search =

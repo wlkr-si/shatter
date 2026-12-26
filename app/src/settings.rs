@@ -104,7 +104,10 @@ pub fn field_box(k: Look, w: f32, field: El) -> El {
 }
 
 pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
-    let mut list = col().w_full().gap(4.);
+    let compact = s.settings.fields.len() as f32 * 40. > height - 132. && s.settings.fields.iter().any(|item| item.key.starts_with("hotkey_"));
+    let column = ((width - 72.).min(740.) - 36.) / 2.;
+    let mut list = if compact { col().w(column).gap(6.) } else { col().w_full().gap(4.) };
+    let mut shortcuts = col().w(column).gap(14.);
     let row_height = ((height - 142.) / s.settings.fields.len().max(1) as f32 - 4.).clamp(36., 46.);
     let input_width = (width * 0.34).min(308.);
     for (i, item) in s.settings.fields.iter().enumerate() {
@@ -138,17 +141,19 @@ pub fn view(s: &Window, k: Look, width: f32, height: f32) -> El {
                 .color(k.ink)
                 .on_edit_opt(move |s: &mut Window| s.settings.fields.get_mut(i).map(|f| &mut f.edit))
                 .on_submit(move |s: &mut Window, tx| s.save_setting(i, tx));
-            tail = tail.child(field_box(k, input_width, field));
+            let size = if compact { column - if dirty { 36. } else { 0. } } else { input_width };
+            tail = tail.child(field_box(k, size, field));
         }
-        list = list.child(
-            row()
-                .w_full()
-                .h(row_height)
-                .center_y()
-                .justify_between()
-                .child(label(&item.title, k.ink, 14., 400.).min_w(0.).truncate().help(item.meaning.clone()))
-                .child(tail),
-        );
+        let title = label(&item.title, k.ink, if compact { 13. } else { 14. }, 400.).min_w(0.).truncate().help(item.meaning.clone());
+        let field = if compact && item.kind != "boolean" {
+            col().w_full().gap(4.).child(title).child(tail)
+        } else {
+            row().w_full().h(row_height).center_y().justify_between().child(title).child(tail)
+        };
+        if compact && item.key.starts_with("hotkey_") { shortcuts = shortcuts.child(field) } else { list = list.child(field) }
+    }
+    if compact {
+        list = row().w_full().gap(36.).child(list).child(shortcuts)
     }
     page(width, k, "Settings", glyph(k, "refresh", "Refresh", &icons::ROTATECW, |s, _| s.settings()), list)
 }

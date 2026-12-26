@@ -110,7 +110,7 @@ impl Editor {
 
 impl Window {
     pub fn open_editor(&mut self) {
-        let id = self.library.selected.as_ref().map_or("latest", |v| field(v, "id")).to_owned();
+        let id = self.library.picture().map_or("latest", |v| field(v, "id")).to_owned();
         self.editor = Editor::default();
         self.run(
             move || ask(json!({"ask":"history.show","id":id})),

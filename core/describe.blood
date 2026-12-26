@@ -123,7 +123,7 @@ pub fn commands() -> Vec<Command> {
         entry("overlay drag X Y X2 Y2", "overlay.act", "Select an area", true),
         entry("overlay tool select|arrow|box|text|highlight|pixelate|cover", "overlay.act", "Choose what to draw on the selected area", true),
         entry("overlay click X Y", "overlay.act", "Select a target or place text at a point", true),
-        entry("overlay type TEXT", "overlay.act", "Type at the text insertion point", true),
+        entry("overlay type TEXT [--replace]", "overlay.act", "Append to or replace the active text label", true),
         entry("overlay undo", "overlay.act", "Remove the last overlay mark", true),
         entry("overlay press copy|save|pin|share|edit [--pasteboard NAME]", "overlay.act", "Keep an editable capture and perform one action", true),
         entry("overlay key KEY [--shift]", "overlay.act", "Arrows, square, aspect, last, space, space-up, escape or return", true),

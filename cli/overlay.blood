@@ -33,6 +33,7 @@ pub fn overlay_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--control" => flags.push(",\"control\":true"),
             "--option" => flags.push(",\"option\":true"),
             "--front" if action == "open" => flags.push(",\"front\":true"),
+            "--replace" if action == "type" => flags.push(",\"replace\":true"),
             "--windows" if action == "open" => {
                 i += 1
                 let list = std.json.decode<std.json.Value>(args.get(i) ?? "") ?? .Null

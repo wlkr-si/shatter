@@ -443,12 +443,15 @@ pub fn Selection.commit_stroke(mut s: Selection) {
     s.draft = PickStroke {}
 }
 
-pub fn Selection.type_text(mut s: Selection, content: str, backspace: bool, replace: bool) -> bool {
+@derive(Copy)
+pub enum PickText { Append, Replace, Backspace }
+
+pub fn Selection.type_text(mut s: Selection, content: str, change: PickText) -> bool {
     if s.draft.kind != "text" { return false }
-    if replace {
+    if change is .Replace {
         if content.len() > 4096 { return false }
         s.draft.text = content.clone()
-    } else if backspace {
+    } else if change is .Backspace {
         let n = s.draft.text.len()
         if n > 0 {
             let end = std.text.prev_grapheme(s.draft.text, n)

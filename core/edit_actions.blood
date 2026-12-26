@@ -86,6 +86,7 @@ priv fn change_one(mut doc: EditDocument, action: str, request: str) fails { Edi
 }
 
 pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str, request: str) fails { EditError } {
+    let preserve_alpha = doc.preserve_alpha
     match action {
         "add" => {
             let m = fields_from(field(request, "mark"), "add")?
@@ -110,6 +111,7 @@ pub fn edit_action(mut doc: EditDocument, mut history: EditHistory, action: str,
         "move" | "set" | "remove" | "order" => change_one(mut doc, action, request)?,
         _ => fail EditError { message: "Unknown edit action $action." },
     }
+    if doc.preserve_alpha.is_none() { doc.preserve_alpha = preserve_alpha }
 }
 
 pub fn edit_remember(mut history: EditHistory, action: str, before: str) {

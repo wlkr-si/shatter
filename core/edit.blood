@@ -4,6 +4,7 @@ namespace shatter
 pub struct EditDocument {
     pub version: u64 = 1
     pub marks: Vec<Map<str, std.json.Value>> = []
+    @std.Json(omit_empty: true) pub preserve_alpha: Option<bool> = .None
     @std.Json(omit_empty: true) pub crop: Option<Map<str, std.json.Value>> = .None
     @std.Json(omit_empty: true) pub effects: Vec<Map<str, std.json.Value>> = []
     @std.Json(omit_empty: true) pub backdrop: Option<Map<str, std.json.Value>> = .None
@@ -135,7 +136,7 @@ pub fn edit_decode(json: str) -> EditDocument fails { EditError } {
     if obj is .Object { keys, .. } {
         for i in 0..keys.len() {
             let k = keys[i]
-            if k != "version" && k != "marks" && k != "crop" && k != "backdrop" && k != "effects" {
+            if k != "version" && k != "marks" && k != "crop" && k != "backdrop" && k != "effects" && k != "preserve_alpha" {
                 fail EditError { message: "Unknown document field $k." }
             }
         }

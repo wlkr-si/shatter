@@ -16,6 +16,8 @@
 
 All positions are pixels of the original, origin at the top left, so cropping never moves a mark. A crop between pixels keeps only the whole pixels inside it. `marks` draw in order, first at the bottom. Then `crop`, then visible `cut` strips, then `effects` in order, then `backdrop`. `crop`, `effects` and `backdrop` may be absent. IDs are `m1`, `m2` and so on, never reused in a document. An unknown field or kind is refused by name.
 
+An overlay capture of an ellipse, freehand shape or joined areas sets `preserve_alpha: true`. After drawing the marks, render limits each pixel's opacity to the original's opacity. This keeps transparent corners and gaps through editing. Cuts, effects and the backdrop run after this step, so a background can still fill them. Older edit documents may omit the field.
+
 Use `shatter effects list --json` for one catalog of effect kinds, settings and defaults. Each effect is an object with a `kind`. An effect with `"enabled": false` stays in the sequence and is skipped during rendering, even if its image is missing. Saving a preset or edit still requires the image so it can be copied. Effect coordinates are measured from the top left of the image produced by the preceding step. Effects can change the rendered dimensions.
 
 With a capture ID, `effects preview` and `effects apply` append the requested effects to the saved edit before the backdrop, without changing the edit. `effects sheet ID` uses a fresh render of the saved edit for every sample. A file path processes that file directly.

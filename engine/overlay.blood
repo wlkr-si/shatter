@@ -1,6 +1,6 @@
 namespace shatter.engine
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct PickDisplay {
     rect: shatter.PickBox
     scale: i64
@@ -86,7 +86,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
         let part = parts.at(i) ?? std.json.Value.Null
         let scale = (part.get("scale") ?? .Null).as_i64() ?? 1
         let marks = if groups.len() == 1 { s.marks(bounds, scale) } else { group.areas[0].marks(scale) }
-        let kept = keep_pick(group.out, group.rect, scale, marks, state.front, exit, request)
+        let kept = keep_pick(group, scale, marks, state.front, exit, request)
         if !shatter.text(kept, "error").is_empty() { problem = kept.clone() }
         captures.push(kept)
     }
@@ -125,14 +125,16 @@ priv fn pick_failure(reply: str, id: str) -> str {
     shatter.put(shatter.put(reply, "changed", "true"), "id", shatter.quote(id))
 }
 
-priv fn keep_pick(file: str, box: shatter.PickBox, scale: i64, marks: str, front: bool, exit: str, request: str) -> str needs { World } {
-    let rect = std.json.encode(box)
+priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: str, request: str) -> str needs { World } {
+    let rect = std.json.encode(group.rect)
     let meta = shatter.put(rect, "scale", "$scale")
-    let receipt = ingest(file, shatter.put(shatter.put(meta, "source", "\"overlay\""), "name", "\"Selection.png\""))
+    let receipt = ingest(group.out, shatter.put(shatter.put(meta, "source", "\"overlay\""), "name", "\"Selection.png\""))
     if !shatter.text(receipt, "error").is_empty() { return receipt }
     let id = shatter.text(receipt, "id")
-    if marks != "[]" {
-        let applied = edit("{\"ask\":\"edit.apply\",\"id\":${shatter.quote(id)},\"if_revision\":0,\"edit\":{\"marks\":$marks}}")
+    let masked = group.areas.len() > 1 || group.areas[0].shape != "rectangle"
+    if marks != "[]" || masked {
+        let document = if masked { "{\"marks\":$marks,\"preserve_alpha\":true}" } else { "{\"marks\":$marks}" }
+        let applied = edit("{\"ask\":\"edit.apply\",\"id\":${shatter.quote(id)},\"if_revision\":0,\"edit\":$document}")
         if !shatter.text(applied, "error").is_empty() { return pick_failure(applied, id) }
         receipt = visible_record("${home()}/captures", receipt)
         receipt = shatter.put(receipt, "edit", std.json.encode(shatter.field(applied, "edit")))
@@ -175,6 +177,9 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
     let marks = state.selection.marks(extent, scale)
     let update = shatter.put(shatter.put(token, "marks", marks), "pending", "${state.selection.draft.visible()}")
     update = shatter.put(update, "extent", std.json.encode(extent))
+    if shatter.text(request, "action") == "type" && shatter.text(request, "event") == "overlay.input" {
+        update = shatter.put(update, "native_text", "true")
+    }
     let value = ""
     if state.selection.mode == "ruler" && !state.selection.ruler.kind.is_empty() {
         let scale = shatter.field(current, "measure_scale").as_i64() ?? 1
@@ -267,13 +272,13 @@ priv fn act_pick(request: str) -> str needs { World } {
     if action == "key" && (key == "escape" || key == "esc") { return shatter.native.call("overlay.close", token) }
     if action == "key" && state.selection.draft.kind == "text" && !state.selection.dragging {
         if key == "return" || key == "enter" {
-            if mods.shift { let _ = state.selection.type_text("\n", false, false) }
+            if mods.shift { let _ = state.selection.type_text("\n", .Append) }
             else { state.selection.commit_stroke() }
             return pick_update(mut state, current, request, token, false, false)
         }
         if key == "backspace" || raw == "space" || std.text.char_count(raw) == 1 {
             let content = if raw == "space" { " " } else { raw.clone() }
-            if !state.selection.type_text(content, key == "backspace", false) {
+            if !state.selection.type_text(content, if key == "backspace" { .Backspace } else { .Append }) {
                 return shatter.refuse("usage", "Use up to 4096 bytes for a label.")
             }
             return pick_update(mut state, current, request, token, false, false)
@@ -318,7 +323,7 @@ priv fn act_pick(request: str) -> str needs { World } {
         let problem = state.selection.change_area(op)
         if !problem.is_empty() { return shatter.refuse("usage", problem) }
     } else if action == "type" {
-        if !marking || !state.selection.type_text(shatter.text(request, "text"), false, shatter.flag(request, "replace")) {
+        if !marking || !state.selection.type_text(shatter.text(request, "text"), if shatter.flag(request, "replace") { .Replace } else { .Append }) {
             return shatter.refuse("usage", "Click with the text tool first and type up to 4096 bytes.")
         }
     } else if action == "key" || action == "tool" {

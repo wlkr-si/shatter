@@ -504,11 +504,28 @@ static BOOL Paint(CGContextRef c, NSDictionary *m, CGFloat unit, NSError **error
   return YES;
 }
 
-CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks) {
+static NSData *Snapshot(CGContextRef c) {
+  return [NSData dataWithBytes:CGBitmapContextGetData(c) length:CGBitmapContextGetBytesPerRow(c) * CGBitmapContextGetHeight(c)];
+}
+
+static void PreserveAlpha(CGContextRef c, NSData *original) {
+  uint8_t *pixels = CGBitmapContextGetData(c);
+  const uint8_t *base = original.bytes;
+  for (NSUInteger a = 3; a < original.length; a += 4) {
+    unsigned alpha = pixels[a], limit = base[a];
+    if (alpha <= limit) continue;
+    for (NSUInteger channel = a-3; channel < a; channel++)
+      pixels[channel] = (pixels[channel]*limit+alpha/2)/alpha;
+    pixels[a] = limit;
+  }
+}
+
+CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha) {
   CGContextRef c = Canvas(w,h);
   if (!c) return NULL;
   CGContextSetInterpolationQuality(c,kCGInterpolationNone);
   Draw(c,source,CGRectMake(0,0,w,h));
+  NSData *original = preserveAlpha && marks.count ? Snapshot(c) : nil;
   CGFloat unit = MAX(2, round(MIN(w,h)/200.0));
   [NSGraphicsContext saveGraphicsState];
   NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:YES];
@@ -520,6 +537,7 @@ CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *ma
     if (!painted) break;
   }
   [NSGraphicsContext restoreGraphicsState];
+  if (original && !error) PreserveAlpha(c,original);
   CGImageRef result = error ? NULL : CGBitmapContextCreateImage(c);
   CGContextRelease(c);
   return result;
@@ -533,7 +551,7 @@ void ShatterDrawDraft(CGImageRef base, NSDictionary *mark) {
     if (!patch) return;
     NSMutableDictionary *local = [mark mutableCopy];
     local[@"x"] = local[@"y"] = @0;
-    CGImageRef result = ShatterMarkedImage(patch,CGImageGetWidth(patch),CGImageGetHeight(patch),@[local]);
+    CGImageRef result = ShatterMarkedImage(patch,CGImageGetWidth(patch),CGImageGetHeight(patch),@[local],NO);
     CGImageRelease(patch);
     if (result) {
       Draw(c,result,r);
@@ -739,10 +757,6 @@ static NSString *Stamp(NSString *path) {
           s.st_mtimespec.tv_sec, s.st_mtimespec.tv_nsec, s.st_ctimespec.tv_sec, s.st_ctimespec.tv_nsec];
 }
 
-static NSData *Snapshot(CGContextRef c) {
-  return [NSData dataWithBytes:CGBitmapContextGetData(c) length:CGBitmapContextGetBytesPerRow(c) * CGBitmapContextGetHeight(c)];
-}
-
 static CGContextRef spare;
 
 static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **error) {
@@ -829,6 +843,7 @@ static CGContextRef Composite(NSString *path, NSDictionary *edit, NSError **erro
       previous = layers;
       prefix = next;
       depth = target;
+      if (layers.count && [edit[@"preserve_alpha"] boolValue]) PreserveAlpha(c,base);
     }
     return ok ? CGContextRetain(c) : NULL;
   } @finally {

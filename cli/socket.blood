@@ -90,14 +90,137 @@ priv fn peer_closed(fd: std.os.Fd) -> bool needs { std.sys.Net } {
     }
 }
 
-priv fn worker(listener: std.os.Fd, active: std.sync.Atomic<u64>) needs { shatter.engine.World } {
+priv linear struct Incoming {
+    fd: std.os.Fd
+    bytes: std.bytes.Bytes
+    until: u64
+    token: u64
+}
+
+priv linear struct Request {
+    fd: std.os.Fd
+    line: str
+}
+
+priv fn reject(move fd: std.os.Fd, code: str, reason: str) needs { std.sys.Net } {
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "${shatter.refuse(code, reason)}\n") ?? ()
+}
+
+priv fn close_request(move request: Request) needs { std.sys.Net } {
+    let Request { fd, .. } = move request
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn close_incoming(move item: Incoming) needs { std.sys.Net } {
+    let Incoming { fd, .. } = move item
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn submit(move request: Request, queue: std.sync.Channel<Request>) needs { std.sys.Net } {
+    match move queue.try_send(move request) {
+        .Ok(_) => (),
+        .Err(.Full { item }) => {
+            let Request { fd, .. } = move item
+            reject(move fd, "busy", "Shatter is busy. Try again shortly.")
+        }
+        .Err(.Closed { item }) => close_request(move item),
+    }
+}
+
+priv fn accept_request(listener: std.os.Fd, mut poll: std.sys.Poller, mut pending: Vec<Incoming>, token: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let fd = std.sys.Net.accept_nonblocking(listener)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: token }, std.sys.Interest.of(.Readable))?
+    pending.push_linear(Incoming { fd, bytes: std.bytes.Bytes.new(), until: std.sys.Clock.now() + 3_000_000_000, token })
+}
+
+priv fn read_requests(listener: std.os.Fd, work: std.sync.Channel<Request>, status: std.sync.Channel<Request>) needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register_fd(mut poll, listener.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    let pending = Vec.new_linear<Incoming>()
+    defer { Vec.drain_with(move pending) { move item => close_incoming(move item) } }
+    let ready: Vec<std.sys.PollEvent> = []
+    let token: u64 = 0
+    let held: u64 = 0
     while true {
+        let deadline = std.u64.MAX
+        for item in pending.view_linear() { deadline = std.num.min(deadline, item.until) }
+        let before = std.sys.Clock.now()
+        let timeout = if deadline == std.u64.MAX { Option<u64>.None } else { Option.Some(std.num.max(deadline, before) - before) }
+        let _ = std.sys.Poll.wait(mut poll, mut ready, timeout)?
+        let now = std.sys.Clock.now()
+        let i = pending.len_linear()
+        while i > 0 {
+            i -= 1
+            let id = pending.view_linear()[i].token
+            let expired = pending.view_linear()[i].until <= now
+            if !expired && !ready.any({ event => event.token.raw == id }) { continue }
+            let item = pending.swap_remove(i) ?? { continue }
+            held -= item.bytes.len()
+            let n = if expired { 0 } else {
+                std.sys.Net.recv_upto(item.fd, mut item.bytes, 65_536) catch {
+                    std.sys.IoError { kind: .WouldBlock, .. } => {
+                        held += item.bytes.len()
+                        pending.push_linear(move item)
+                        continue
+                    }
+                    std.sys.IoError { .. } => 0,
+                }
+            }
+            if n > 0 && item.bytes.len() <= LIMIT && item.bytes.view_of()[item.bytes.len()-1] != '\n' && held + item.bytes.len() <= 4 * LIMIT {
+                held += item.bytes.len()
+                pending.push_linear(move item)
+                continue
+            }
+            let Incoming { fd, bytes, .. } = move item
+            std.sys.Poll.deregister_fd(mut poll, fd.borrow()) ?? ()
+            if n == 0 { std.sys.Net.close_quiet(move fd); continue }
+            if bytes.len() > LIMIT { reject(move fd, "usage", "Keep JSON below 8 MiB."); continue }
+            if bytes.view_of()[bytes.len()-1] != '\n' { reject(move fd, "busy", "Shatter is busy. Try again shortly."); continue }
+            let line = bytes.to_str() ?? { reject(move fd, "usage", "Send a UTF-8 JSON request."); continue }
+            if line.len() <= 4096 && shatter.text(line, "ask") == "status" {
+                submit(Request { fd, line }, status)
+            } else {
+                submit(Request { fd, line }, work)
+            }
+        }
+        if ready.any({ event => event.token.raw == 0 }) {
+            if pending.len_linear() == 64 {
+                let first: u64 = 0
+                for j in 1..pending.len_linear() {
+                    if pending.view_linear()[j].until < pending.view_linear()[first].until { first = j }
+                }
+                let oldest = pending.swap_remove(first) ?? { continue }
+                held -= oldest.bytes.len()
+                std.sys.Poll.deregister_fd(mut poll, oldest.fd.borrow()) ?? ()
+                let Incoming { fd, .. } = move oldest
+                reject(move fd, "busy", "Too many unfinished requests. Try again shortly.")
+            }
+            token += 1
+            accept_request(listener, mut poll, mut pending, token) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => continue,
+                std.sys.IoError { .. } => std.time.sleep(std.time.millis(10)),
+            }
+        }
+    }
+}
+
+priv fn intake(listener: std.os.Fd, work: std.sync.Channel<Request>, status: std.sync.Channel<Request>) needs { std.sys.Net, std.sys.Clock } {
+    provide { std.sys.Poll.Live } {
+        while true {
+            read_requests(listener, work, status) ?? ()
+            std.time.sleep(std.time.millis(10))
+        }
+    }
+}
+
+priv fn worker(requests: std.sync.Channel<Request>, active: std.sync.Atomic<u64>) needs { shatter.engine.World } {
+    while (try requests.recv()) is .Ok(request) {
+        let Request { fd, line } = move request
+        defer std.sys.Net.close_quiet(move fd)
         try {
-            let fd = std.sys.Net.accept(listener)?
-            defer std.sys.Net.close_quiet(move fd)
-            std.sys.Net.set_nonblocking(fd, true)?
-            let line = receive(fd, 3_000_000_000, { => false })?
-            if line.is_empty() { continue }
             let name = shatter.text(line, "ask")
             let status = name == "status"
             let quick = (name.starts_with("workflow.") && name != "workflow.run" && name != "workflow.goal") || name.starts_with("window.") || name == "overlay.act" || name == "network.stop" || name == "network.status" || name == "record.stop" || name == "record.discard" || name == "record.restart" || name == "record.pause" || name == "scroll.stop" || name == "share.cancel" || name == "file.hash.status" || name == "file.hash.cancel"
@@ -150,6 +273,11 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
     let listener = std.sys.Unix.listen_with_mode(path, 64, 384)?
     defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let work = std.sync.Channel.new<Request>(8)
+    defer { work.close_drain { move job => close_request(move job) } }
+    let status = std.sync.Channel.new<Request>(8)
+    defer { status.close_drain { move job => close_request(move job) } }
     shatter.engine.note("start", "ok")
     let active = std.sync.Atomic.new<u64>(0)
     let processing = std.sync.Atomic.new<bool>(false)
@@ -163,7 +291,9 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
             workers.push_linear(fork { shatter.engine.watch_loop() })
             workers.push_linear(fork { shatter.engine.network_loop() })
             workers.push_linear(fork { shatter.engine.index_loop(active, processing) })
-            for _ in 0..11u64 { workers.push_linear(fork { worker(listener, active) }) }
+            workers.push_linear(fork { intake(listener, work, status) })
+            workers.push_linear(fork { worker(status, active) })
+            for _ in 0..10u64 { workers.push_linear(fork { worker(work, active) }) }
             shatter.native.Apple.run()
             Vec.drain_with(move workers) { move task => task.join_ok() }
             queue.join_ok()

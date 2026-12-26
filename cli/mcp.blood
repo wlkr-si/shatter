@@ -85,6 +85,13 @@ priv fn mcp_call(id: str, params: std.json.Value, cancelled: || -> bool, mut rea
         if op == "capture" && args.get_view("around").is_some() {
             let _ = shatter.engine.track_read(shatter.text(reply, "id"), mut read.sources)
         }
+        let reading = shatter.text(reply, "reading")
+        let capture = shatter.text(reply, "id")
+        if !reading.is_empty() {
+            for source in mut read.sources {
+                if source.id == capture { source.reading = reading.clone() }
+            }
+        }
         let preview = shatter.text(reply, "preview")
         if !preview.is_empty() { read.preview = shatter.put_text("{}", "preview", preview) }
         look_image(args, reply)

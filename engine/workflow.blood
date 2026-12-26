@@ -542,12 +542,46 @@ priv fn workflow_step_sources(input: str, mut sources: Vec<SourceRevision>) need
     }
 }
 
-priv fn workflow_result(reply: str, sources: Vec<SourceRevision>, run: str) -> str needs { World } {
-    let checked = workflow_gate(sources)
-    if !shatter.text(checked, "error").is_empty() {
-        return shatter.copy_fields(checked, reply, ["id", "changed", "step"])
+priv fn workflow_labels_current(row: str) -> bool needs { World } {
+    let id = shatter.text(row, "id")
+    if !shatter.capture_id(id) { return true }
+    let current = capture(id)
+    if !shatter.text(current, "error").is_empty() { return false }
+    let visible = visible_record("${home()}/captures", current)
+    for key in ["title", "name", "app", "bundle", "notes"] {
+        let value = shatter.field(row, key)
+        if !value.is_null() && value.encode() != shatter.field(current, key).encode() &&
+            value.encode() != shatter.field(visible, key).encode() { return false }
     }
-    if run.is_empty() { reply.clone() } else { shatter.put(reply, "workflow_sources", std.json.encode(sources)) }
+    true
+}
+
+priv fn workflow_result(reply: str, sources: Vec<SourceRevision>, run: str) -> str needs { World } {
+    try {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let checked = check_sources(sources)
+        if !checked.is_empty() { return shatter.copy_fields(checked, reply, ["id", "changed", "step"]) }
+        let result = reply.clone()
+        if shatter.field(reply, "results") is .List { items } {
+            let public: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                let item = items[i]
+                let step = item.encode()
+                let action = shatter.text(step, "ask")
+                let current = if action == "history.show" { workflow_labels_current(step) }
+                    else if action == "history.list" || action == "history.search" || action == "history.complete" {
+                        let rows = std.json.decode<Vec<std.json.Value>>(shatter.field(step, "items").encode()) ?? []
+                        rows.all { row => workflow_labels_current(row.encode()) }
+                    } else { true }
+                public.push(if current { item.clone() } else {
+                    shatter.parse_json(shatter.put(shatter.copy_fields("{}", step, ["ask", "changed"]), "superseded", "true"))
+                })
+            }
+            result = shatter.put(result, "results", std.json.encode(public))
+        }
+        if run.is_empty() { result } else { shatter.put(result, "workflow_sources", std.json.encode(sources)) }
+    } catch { std.sys.IoError { kind, .. } => file_error(kind) }
 }
 
 priv fn workflow_edit_source(reply: str) -> str needs { World } {
@@ -664,6 +698,11 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
             workflow_add_source(next, mut sources)
             saved_here = ""
             url = ""
+        }
+        if op == "history.list" || op == "history.search" || op == "history.complete" {
+            if shatter.field(reply, "items") is .List { items } {
+                for i in 0..items.len() { workflow_add_source(shatter.text(items[i].encode(), "id"), mut sources) }
+            }
         }
         if op == "share" { url = shatter.text(reply, "url") }
         if op == "save" {
@@ -910,9 +949,8 @@ priv fn workflow_controls(request: str, op: str) -> str needs { World } {
             let sources = std.json.decode<Vec<SourceRevision>>(shatter.field(found, "workflow_sources").encode()) ?? []
             let view = shatter.without_fields(found, ["workflow_sources"])
             if sources.is_empty() { return view }
-            let gate = workflow_gate(sources)
-            if !shatter.text(gate, "error").is_empty() { return shatter.put(view, "result", gate) }
-            return view
+            let result = workflow_result(shatter.field(view, "result").encode(), sources, "")
+            return shatter.put(view, "result", result)
         }
         return WorkflowRuns.update { mut runs =>
             let views: Vec<str> = []

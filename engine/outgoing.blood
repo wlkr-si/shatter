@@ -139,6 +139,7 @@ pub struct SourceRevision {
     stamp: str = ""
     original: str = ""
     identity: str = ""
+    reading: str = ""
 }
 
 priv fn source_revision(source: str) -> SourceRevision needs { World } {
@@ -176,7 +177,8 @@ priv fn check_sources(sources: Vec<SourceRevision>) -> str needs { std.sys.Fs, s
             return shatter.refuse("refused", "Capture ${source.id} is no longer in the Library. Restore it before trying again.")
         }
         if source.stamp.is_empty() || source.stamp != words_stamp(dir) ||
-           source.identity.is_empty() || source.identity != reading_identity(source.original) {
+           source.identity.is_empty() || source.identity != reading_identity(source.original) ||
+           (!source.reading.is_empty() && source.reading != reading_identity("$dir/text.json")) {
             return shatter.refuse("conflict", "Capture ${source.id} changed. Start again with the current picture.")
         }
     }

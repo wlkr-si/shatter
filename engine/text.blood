@@ -50,9 +50,11 @@ pub fn read_text(request: str) -> str needs { World } {
         if !problem.is_empty() { return problem }
     }
     let owner = word_capture(request)
-    let sources: Vec<SourceRevision> = if owner.is_empty() { [] } else { [source_revision(owner)] }
+    let source = source_revision(owner)
     let input = if owner.is_empty() { request.clone() } else { shatter.put_text(request, "id", owner) }
     let reply = recognize_text(input)
+    source.reading = shatter.text(reply, "reading")
+    let sources: Vec<SourceRevision> = if owner.is_empty() { [] } else { [source] }
     let dry = shatter.flag(request, "dry")
     if !dry {
         let issue = finish_read(sources)
@@ -111,6 +113,8 @@ priv fn recognize_text(request: str) -> str needs { World } {
             if shatter.field(matched, "boxes").len() == 0 {
                 let miss = shatter.text_miss(raw, shatter.text(on.encode(), "text"))
                 if !dir.is_empty() && words_stamp(dir) != stamp { return words_conflict() }
+                let reading = shatter.text(saved, "reading")
+                if !reading.is_empty() { return shatter.put_text(miss, "reading", reading) }
                 return miss
             }
         }
@@ -171,6 +175,7 @@ priv fn recognize_text(request: str) -> str needs { World } {
     if !dir.is_empty() && words_stamp(dir) != stamp { return words_conflict() }
     result = shatter.put(result, "edited", shatter.field(input, "edited").encode())
     if shatter.flag(input, "redacted") { result = shatter.put(result, "redacted", "true") }
+    if !shatter.text(saved, "reading").is_empty() { result = shatter.copy_fields(result, saved, ["reading"]) }
     shatter.put(shatter.put_text(result, "id", id), "changed", "$changed")
 }
 
@@ -276,7 +281,7 @@ priv fn words_corrected(id: str, stamp: str) -> str needs { World } fails { std.
     if stamp != words_stamp(dir) { return words_conflict() }
     let page = read_json("$dir/text.json") ?? ""
     if !shatter.flag(page, "corrected") || !reading_matches(dir, shatter.text(page, "indexed"), index_stamp(dir) ?? "") { return "" }
-    if readable_words(page) { page } else { damaged_corrections() }
+    if readable_words(page) { shatter.put_text(page, "reading", reading_identity("$dir/text.json")) } else { damaged_corrections() }
 }
 
 priv fn words_conflict() -> str { shatter.refuse("conflict", "The picture or reading changed. Open Words again.") }

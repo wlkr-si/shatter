@@ -399,13 +399,11 @@ static NSDictionary *Exchange(NSDictionary *input, ShatterError error) {
   NSDictionary *before = input[@"before"], *after = input[@"after"];
   if (!Matches(stage, after, YES) || !Matches(path, before, YES) ||
       renamex_np(stage.fileSystemRepresentation, path.fileSystemRepresentation, RENAME_SWAP)) {
-    *error = ShatterRefusal(@"conflict", @"The saved copy could not be replaced.");
-    return nil;
+    return ShatterFail(error, @"conflict", @"The saved copy could not be replaced.");
   }
   if (!Matches(stage, before, NO)) {
     if (Matches(path, after, NO)) renamex_np(stage.fileSystemRepresentation, path.fileSystemRepresentation, RENAME_SWAP);
-    *error = ShatterRefusal(@"conflict", @"The saved copy changed.");
-    return nil;
+    return ShatterFail(error, @"conflict", @"The saved copy changed.");
   }
   unlink(stage.fileSystemRepresentation);
   return @{@"changed":@YES};
@@ -518,10 +516,7 @@ static NSDictionary *HashControl(NSDictionary *input, BOOL cancel, ShatterError 
 static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *algorithm, BOOL stamp,
                             ShatterHashJob *job, NSUInteger file, ShatterError error) {
   NSString *path = input[file == 2 ? @"right" : @"path"];
-  if (!ShatterPath(path) || !path.isAbsolutePath) {
-    *error = ShatterRefusal(@"usage", @"Give an absolute file path.");
-    return nil;
-  }
+  if (!ShatterPath(path) || !path.isAbsolutePath) return ShatterFail(error, @"usage", @"Give an absolute file path.");
   int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) {
     if (errno == ENOENT) *error = ShatterRefusal(@"not-found", @"The file was not found.");
@@ -533,8 +528,7 @@ static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *al
   struct stat before, after;
   if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode)) {
     close(fd);
-    *error = ShatterRefusal(@"usage", @"Choose a regular file.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Choose a regular file.");
   }
   ChecksumContext ctx;
   ChecksumStart(&ctx, kind);
@@ -560,22 +554,17 @@ static NSDictionary *Digest(NSDictionary *input, ChecksumKind kind, NSString *al
   }
   int status = fstat(fd, &after);
   close(fd);
-  if (status != 0) {
-    *error = ShatterRefusal(@"failed", @"Could not check the file after reading it.");
-    return nil;
-  }
+  if (status != 0) return ShatterFail(error, @"failed", @"Could not check the file after reading it.");
   if (bytes != length || after.st_size != before.st_size ||
       after.st_mtimespec.tv_sec != before.st_mtimespec.tv_sec ||
       after.st_mtimespec.tv_nsec != before.st_mtimespec.tv_nsec) {
-    *error = ShatterRefusal(@"conflict", @"The file changed while Shatter was hashing it.");
-    return nil;
+    return ShatterFail(error, @"conflict", @"The file changed while Shatter was hashing it.");
   }
   if (!HashCheckpoint(job, input, file, bytes, length)) return ShatterFail(error, @"refused", @"The hash was canceled.");
   NSString *hex = ChecksumFinish(&ctx, kind);
   if (stamp) {
     if (before.st_nlink != 1 || ![Instant(before.st_ctimespec) isEqual:Instant(after.st_ctimespec)]) {
-      *error = ShatterRefusal(@"conflict", @"The saved copy changed or has another link.");
-      return nil;
+      return ShatterFail(error, @"conflict", @"The saved copy changed or has another link.");
     }
     return @{@"stamp":@{@"sha256":hex, @"bytes":@(bytes), @"modified":Instant(after.st_mtimespec),
                         @"identity":Identity(after)}, @"ctime":Instant(after.st_ctimespec)};
@@ -644,8 +633,7 @@ static NSDictionary *Colour(NSDictionary *input, ShatterError error) {
     NSUInteger x = [input[@"x"] unsignedIntegerValue], y = [input[@"y"] unsignedIntegerValue];
     if (x >= CGImageGetWidth(image) || y >= CGImageGetHeight(image)) {
       CGImageRelease(image);
-      *error = ShatterRefusal(@"usage", @"Choose a pixel inside the picture.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Choose a pixel inside the picture.");
     }
     CGImageRef sample = CGImageCreateWithImageInRect(image, CGRectMake(x,y,1,1));
     CGImageRelease(image);
@@ -664,8 +652,7 @@ static NSDictionary *Colour(NSDictionary *input, ShatterError error) {
     if ([s hasPrefix:@"#"]) s = [s substringFromIndex:1];
     NSCharacterSet *other = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
     if ((s.length != 6 && s.length != 8) || [s rangeOfCharacterFromSet:other].location != NSNotFound) {
-      *error = ShatterRefusal(@"usage", @"Give a color like #12AB34 or #12AB34FF.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Give a color like #12AB34 or #12AB34FF.");
     }
     uint32_t n = (uint32_t)strtoul(s.UTF8String, NULL, 16);
     if (s.length == 8) { a = (n & 255)/255.; n >>= 8; }
@@ -695,10 +682,7 @@ static NSDictionary *Colour(NSDictionary *input, ShatterError error) {
 
 static NSDictionary *Counters(ShatterError error) {
   struct ifaddrs *addresses;
-  if (getifaddrs(&addresses)) {
-    *error = ShatterRefusal(@"failed", @"Could not read network counters.");
-    return nil;
-  }
+  if (getifaddrs(&addresses)) return ShatterFail(error, @"failed", @"Could not read network counters.");
   NSMutableArray *items = [NSMutableArray array];
   for (struct ifaddrs *it = addresses; it; it = it->ifa_next) {
     if (!it->ifa_addr || it->ifa_addr->sa_family != AF_LINK || !it->ifa_data || !(it->ifa_flags & IFF_UP)) continue;
@@ -1162,10 +1146,7 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
     return @{@"visible": @NO, @"changed": @((BOOL)(current != nil))};
   }
   BOOL front = [input[@"front"] boolValue];
-  if (front && current) {
-    *error = ShatterRefusal(@"busy", @"Stop the current display tool first.");
-    return nil;
-  }
+  if (front && current) return ShatterFail(error, @"busy", @"Stop the current display tool first.");
   NSScreen *screen = NSScreen.screens.firstObject;
   NSNumber *display = input[@"display"];
   if (display) {
@@ -1176,10 +1157,7 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
     return ShatterFail(error, @"refused", @"Use a file in development or the installed Shatter app to show a test pattern.");
   }
   BOOL fixed = !halo && input[@"width"] && input[@"height"] && !front;
-  if (!screen && !fixed && (!halo || front)) {
-    *error = ShatterRefusal(@"not-found", @"Choose a display from displays.");
-    return nil;
-  }
+  if (!screen && !fixed && (!halo || front)) return ShatterFail(error, @"not-found", @"Choose a display from displays.");
   size_t side = halo ? 2 * (4 + [input[@"radius"] ?: @28 unsignedIntegerValue] + [input[@"ripple"] unsignedIntegerValue]) : 0;
   if (front && !halo && !input[@"out"]) {
     ShatterPatternPanel *panel = [[ShatterPatternPanel alloc] initWithContentRect:screen.frame
@@ -1398,10 +1376,7 @@ static NSDictionary *Isolate(CGImageRef image, NSString *out, ShatterError error
   NSError *cause = nil;
   if (![handler performRequests:@[request] error:&cause]) { *error = cause; return nil; }
   VNInstanceMaskObservation *mask = request.results.firstObject;
-  if (!mask.allInstances.count) {
-    *error = ShatterRefusal(@"not-found", @"Vision found no foreground subject.");
-    return nil;
-  }
+  if (!mask.allInstances.count) return ShatterFail(error, @"not-found", @"Vision found no foreground subject.");
   CVPixelBufferRef buffer = [mask generateMaskedImageOfInstances:mask.allInstances fromRequestHandler:handler croppedToInstancesExtent:NO error:&cause];
   if (!buffer) { *error = cause; return nil; }
   CIImage *result = [CIImage imageWithCVPixelBuffer:buffer];
@@ -1418,8 +1393,7 @@ static NSDictionary *CloneRegion(CGImageRef image, NSDictionary *input, ShatterE
   CGRect dest = CGRectMake([input[@"x2"] doubleValue], h-[input[@"y2"] doubleValue]-box.size.height, box.size.width, box.size.height);
   CGRect bounds = CGRectMake(0,0,w,h);
   if (CGRectIsEmpty(box) || !CGRectContainsRect(bounds,box) || !CGRectContainsRect(bounds,dest)) {
-    *error = ShatterRefusal(@"usage", @"Keep both rectangles inside the picture.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Keep both rectangles inside the picture.");
   }
   CGContextRef c = Canvas(w,h,error);
   if (!c) return nil;
@@ -1462,8 +1436,7 @@ static NSDictionary *Download(NSDictionary *input, ShatterError error) {
   NSURL *url = [NSURL URLWithString:input[@"url"]];
   if (!url.host.length || url.user || url.password || !([url.scheme.lowercaseString isEqual:@"https"] ||
       ([url.scheme.lowercaseString isEqual:@"http"] && [url.host isEqual:@"127.0.0.1"]))) {
-    *error = ShatterRefusal(@"usage", @"Give a direct HTTPS link without credentials.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Give a direct HTTPS link without credentials.");
   }
   NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
   config.HTTPCookieStorage = nil;
@@ -1478,8 +1451,7 @@ static NSDictionary *Download(NSDictionary *input, ShatterError error) {
   [[session dataTaskWithURL:url] resume];
   if (dispatch_semaphore_wait(download.done, dispatch_time(DISPATCH_TIME_NOW, 31 * NSEC_PER_SEC))) {
     [session invalidateAndCancel];
-    *error = ShatterRefusal(@"timeout", @"The download timed out.");
-    return nil;
+    return ShatterFail(error, @"timeout", @"The download timed out.");
   }
   [session finishTasksAndInvalidate];
   if (download.failure) { *error = download.failure; return nil; }
@@ -1655,8 +1627,7 @@ void ShatterOpenTools(void) {
     if ([input[@"preview"] boolValue]) return @{@"url": url.absoluteString};
     if (!shatter_resident()) return ShatterFail(error, @"refused", @"Open the link from Shatter.");
     if (![NSWorkspace.sharedWorkspace openURL:url]) {
-      *error = ShatterRefusal(@"failed", @"The browser could not open the link.");
-      return nil;
+      return ShatterFail(error, @"failed", @"The browser could not open the link.");
     }
     return @{@"changed": @YES};
   });
@@ -1686,8 +1657,7 @@ void ShatterOpenTools(void) {
     if (source >= 0) close(source);
     if (target >= 0) close(target);
     if (ok) return @{};
-    *error = ShatterRefusal(@"failed", @"The dates or Finder tags could not be kept.");
-    return nil;
+    return ShatterFail(error, @"failed", @"The dates or Finder tags could not be kept.");
   });
   ShatterRegister(@"saved.exchange", ^NSDictionary *(NSDictionary *input, ShatterError error) { return Exchange(input, error); });
   ShatterRegister(@"saved.schedule", ^NSDictionary *(NSDictionary *input, ShatterError error) {
@@ -1752,8 +1722,7 @@ void ShatterOpenTools(void) {
     NSString *from = input[@"from"], *out = input[@"out"];
     if (![from isKindOfClass:NSString.class] || ![out isKindOfClass:NSString.class] ||
         !from.isAbsolutePath || !out.isAbsolutePath) {
-      *error = ShatterRefusal(@"usage", @"Give absolute paths for the staged and final folders.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Give absolute paths for the staged and final folders.");
     }
     if (ShatterPublish(AT_FDCWD, from.fileSystemRepresentation, AT_FDCWD, out.fileSystemRepresentation)) return @{@"changed": @YES};
     if (errno == EEXIST) *error = ShatterRefusal(@"conflict", @"Choose a new folder.");

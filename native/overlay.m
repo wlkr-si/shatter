@@ -1,4 +1,4 @@
-#import "bridge.h"
+#import "support.h"
 #import <ImageIO/ImageIO.h>
 #import "motion.h"
 
@@ -1353,12 +1353,10 @@ static void Present(SHFrozen *f) {
 
 static id FileImage(NSString *path, ShatterError error) {
   if (![path isKindOfClass:NSString.class] || !path.length) {
-    *error = ShatterRefusal(@"usage", @"Give the frozen picture path.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Give the frozen picture path.");
   }
   if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
-    *error = ShatterRefusal(@"not-found", @"The frozen picture was not found.");
-    return nil;
+    return ShatterFail(error, @"not-found", @"The frozen picture was not found.");
   }
   CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
   NSDictionary *props = source ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,NULL)) : nil;
@@ -1366,8 +1364,7 @@ static id FileImage(NSString *path, ShatterError error) {
   NSInteger h = [props[(__bridge NSString *)kCGImagePropertyPixelHeight] integerValue];
   if (w <= 0 || h <= 0 || w > 134217728/h) {
     if (source) CFRelease(source);
-    *error = ShatterRefusal(@"refused", @"Choose a readable image up to 128 megapixels.");
-    return nil;
+    return ShatterFail(error, @"refused", @"Choose a readable image up to 128 megapixels.");
   }
   NSDictionary *opts = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
     (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
@@ -1375,24 +1372,17 @@ static id FileImage(NSString *path, ShatterError error) {
   CGImageRef raw = [props[(__bridge NSString *)kCGImagePropertyOrientation] integerValue] > 1 ?
     CGImageSourceCreateThumbnailAtIndex(source,0,(__bridge CFDictionaryRef)opts) : CGImageSourceCreateImageAtIndex(source,0,NULL);
   CFRelease(source);
-  if (!raw) {
-    *error = ShatterRefusal(@"failed", @"ImageIO could not read the frozen picture.");
-    return nil;
-  }
+  if (!raw) return ShatterFail(error, @"failed", @"ImageIO could not read the frozen picture.");
   return CFBridgingRelease(raw);
 }
 
 static NSDictionary *End(BOOL confirmed);
 
 static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterError error) {
-  if (frozen) {
-    *error = ShatterRefusal(@"busy", @"Finish the current selection or close the overlay first.");
-    return nil;
-  }
+  if (frozen) return ShatterFail(error, @"busy", @"Finish the current selection or close the overlay first.");
   if (input[@"display_generation"] && (![input[@"display_generation"] isKindOfClass:NSNumber.class] ||
       [input[@"display_generation"] unsignedIntegerValue] != displayGeneration)) {
-    *error = ShatterRefusal(@"conflict",@"The displays changed. Start a new selection.");
-    return nil;
+    return ShatterFail(error, @"conflict",@"The displays changed. Start a new selection.");
   }
   NSString *path = frame ? nil : input[@"path"];
   id image = frame ? frame[@"image"] : FileImage(path,error);
@@ -1407,20 +1397,15 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
   SHFrozen *f = [SHFrozen new];
   for (NSString *key in @[@"scale",@"origin_x",@"origin_y",@"x",@"y",@"front"]) {
     if (input[key] && !Coordinate(input[key])) {
-      *error = ShatterRefusal(@"usage", @"Give valid display coordinates and scale.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Give valid display coordinates and scale.");
     }
   }
   f.scale = [(input[@"scale"] ?: @1) doubleValue];
   if (f.scale < 1 || f.scale > 8 || !isfinite(f.scale)) {
-    *error = ShatterRefusal(@"usage", @"Use a display scale from 1 to 8.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Use a display scale from 1 to 8.");
   }
   f.bounds = NSMakeRect([input[@"origin_x"] integerValue], [input[@"origin_y"] integerValue], floor(w/f.scale), floor(h/f.scale));
-  if (NSIsEmptyRect(f.bounds)) {
-    *error = ShatterRefusal(@"usage",@"The picture is smaller than one point at that scale.");
-    return nil;
-  }
+  if (NSIsEmptyRect(f.bounds)) return ShatterFail(error, @"usage",@"The picture is smaller than one point at that scale.");
   f.options = input[@"options"] ?: @{};
   if (frame || ([input[@"front"] boolValue] && !input[@"displays"])) {
     NSArray *screens = NSScreen.screens;
@@ -1436,21 +1421,16 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
     NSArray *layout = input[@"displays"] ?: @[Coordinates(f.bounds)];
     if (![layout isKindOfClass:NSArray.class] || !layout.count || layout.count > 9 ||
         (input[@"displays"] && [input[@"front"] boolValue])) {
-      *error = ShatterRefusal(@"usage",@"Give one to nine simulated displays on an offscreen picture.");
-      return nil;
+      return ShatterFail(error, @"usage",@"Give one to nine simulated displays on an offscreen picture.");
     }
     NSMutableArray *displays = [NSMutableArray array];
     for (NSDictionary *item in layout) {
       NSRect r = Box(item);
       if (NSIsEmptyRect(r) || !NSEqualRects(r,NSIntegralRect(r)) || !NSContainsRect(f.bounds,r)) {
-        *error = ShatterRefusal(@"usage",@"Give whole display rectangles inside the picture.");
-        return nil;
+        return ShatterFail(error, @"usage",@"Give whole display rectangles inside the picture.");
       }
       for (NSDictionary *prior in displays) {
-        if (NSIntersectsRect(Box(prior[@"rect"]),r)) {
-          *error = ShatterRefusal(@"usage",@"Simulated displays cannot overlap.");
-          return nil;
-        }
+        if (NSIntersectsRect(Box(prior[@"rect"]),r)) return ShatterFail(error, @"usage",@"Simulated displays cannot overlap.");
       }
       [displays addObject:@{@"rect":Coordinates(r),@"scale":@((NSInteger)f.scale)}];
     }
@@ -1468,8 +1448,7 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
   CGColorSpaceRelease(space);
   if (!c || !f.pixels) {
     if (c) CGContextRelease(c);
-    *error = ShatterRefusal(@"failed", @"Could not allocate the frozen frame.");
-    return nil;
+    return ShatterFail(error, @"failed", @"Could not allocate the frozen frame.");
   }
   CGContextDrawImage(c,CGRectMake(0,0,w,h),raw);
   CGContextRelease(c);
@@ -1495,13 +1474,11 @@ static NSDictionary *Start(NSDictionary *input, NSDictionary *frame, ShatterErro
   if ([input[@"front"] boolValue]) {
     if (!ShatterMain(^{ Present(f); })) {
       End(NO);
-      *error = ShatterRefusal(@"failed",@"Could not open the selection panels.");
-      return nil;
+      return ShatterFail(error, @"failed",@"Could not open the selection panels.");
     }
     if (!f.panels.count) {
       frozen = nil;
-      *error = ShatterRefusal(@"not-found",@"No display matches the frozen picture.");
-      return nil;
+      return ShatterFail(error, @"not-found",@"No display matches the frozen picture.");
     }
   }
   NSMutableDictionary *reply = [[f state:@{}] mutableCopy];
@@ -1546,13 +1523,9 @@ static BOOL WritePick(NSBitmapImageRep *bitmap, NSString *out, ShatterError erro
 }
 
 static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapImageRep *__strong *deferred, ShatterError error) {
-  if (![out isKindOfClass:NSString.class] || !out.length) {
-    *error = ShatterRefusal(@"usage", @"Give a PNG output path.");
-    return nil;
-  }
+  if (![out isKindOfClass:NSString.class] || !out.length) return ShatterFail(error, @"usage", @"Give a PNG output path.");
   if ([out.stringByResolvingSymlinksInPath isEqual:frozen.source.stringByResolvingSymlinksInPath]) {
-    *error = ShatterRefusal(@"conflict", @"Choose a different output path from the frozen picture.");
-    return nil;
+    return ShatterFail(error, @"conflict", @"Choose a different output path from the frozen picture.");
   }
   NSBitmapImageRep *bitmap;
   if (group) {
@@ -1560,30 +1533,18 @@ static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapIma
     NSArray *areas = group[@"areas"];
     BOOL masked = NeedsMask(areas);
     NSBezierPath *mask = masked ? Mask(areas) : nil;
-    if (masked && (!mask || mask.empty)) {
-      *error = ShatterRefusal(@"usage",@"Draw a closed area.");
-      return nil;
-    }
+    if (masked && (!mask || mask.empty)) return ShatterFail(error, @"usage",@"Draw a closed area.");
     CGImageRef crop = SelectedImage(frozen,points,mask);
-    if (!crop) {
-      *error = ShatterRefusal(@"failed",@"Could not crop the frozen picture.");
-      return nil;
-    }
+    if (!crop) return ShatterFail(error, @"failed",@"Could not crop the frozen picture.");
     bitmap = [[NSBitmapImageRep alloc] initWithCGImage:crop];
     CGImageRelease(crop);
-    if (!bitmap) {
-      *error = ShatterRefusal(@"failed",@"Could not prepare the selected picture.");
-      return nil;
-    }
+    if (!bitmap) return ShatterFail(error, @"failed",@"Could not prepare the selected picture.");
   } else {
     bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:frozen.pixels.pixelsWide
       pixelsHigh:frozen.pixels.pixelsHigh bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
       colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     CGContextRef c = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap].CGContext;
-    if (!c) {
-      *error = ShatterRefusal(@"failed", @"Could not allocate the overlay picture.");
-      return nil;
-    }
+    if (!c) return ShatterFail(error, @"failed", @"Could not allocate the overlay picture.");
     [NSGraphicsContext saveGraphicsState];
     CGContextTranslateCTM(c,0,bitmap.pixelsHigh);
     CGContextScaleCTM(c,frozen.scale,-frozen.scale);
@@ -1612,8 +1573,7 @@ static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapIma
 
 static NSDictionary *Confirm(NSArray *groups, ShatterError error) {
   if (![groups isKindOfClass:NSArray.class] || !groups.count || groups.count > 16) {
-    *error = ShatterRefusal(@"usage",@"Choose one to sixteen areas.");
-    return nil;
+    return ShatterFail(error, @"usage",@"Choose one to sixteen areas.");
   }
   NSMutableArray *pictures = [NSMutableArray array];
   for (NSDictionary *group in groups) {
@@ -1699,10 +1659,7 @@ void ShatterOpenOverlay(void) {
         reply[@"lift"] = f.token;
       }
     };
-    if (!ShatterMain(lift)) {
-      *error = ShatterRefusal(@"failed", @"Could not finish the selection.");
-      return nil;
-    }
+    if (!ShatterMain(lift)) return ShatterFail(error, @"failed", @"Could not finish the selection.");
     if (!reply) { *error = problem; return nil; }
     if (!WritePick(bitmap,group[@"out"],error)) return nil;
     return reply;
@@ -1715,8 +1672,7 @@ void ShatterOpenOverlay(void) {
     NSRect r = Box(model[@"rect"]);
     if (!Coordinate(model[@"x"]) || !Coordinate(model[@"y"]) || !NSEqualRects(frozen.bounds,Box(model[@"bounds"])) ||
         (!NSIsEmptyRect(r) && !NSContainsRect(frozen.bounds,r))) {
-      *error = ShatterRefusal(@"usage", @"Supply a selection within the frozen picture.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Supply a selection within the frozen picture.");
     }
     BOOL changed = ![model isEqual:frozen.selection];
     if (changed) {

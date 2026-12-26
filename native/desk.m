@@ -131,8 +131,7 @@ static OSStatus HotKey(EventHandlerCallRef next, EventRef event, void *context) 
 
 static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, ShatterError error) {
   if (![table isKindOfClass:NSDictionary.class]) {
-    *error = ShatterRefusal(@"usage",@"Give keys as a table of names and shortcuts.");
-    return nil;
+    return ShatterFail(error, @"usage",@"Give keys as a table of names and shortcuts.");
   }
   NSMutableDictionary *desired = [NSMutableDictionary dictionary];
   for (NSString *name in [table.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
@@ -140,8 +139,7 @@ static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, ShatterError error
     if ([label isEqual:@""]) continue;
     NSNumber *value = Chord(label);
     if (!value || !name.length) {
-      *error = ShatterRefusal(@"usage",[NSString stringWithFormat:@"Give %@ a shortcut like cmd+shift+2, or an empty string.",name]);
-      return nil;
+      return ShatterFail(error, @"usage",[NSString stringWithFormat:@"Give %@ a shortcut like cmd+shift+2, or an empty string.",name]);
     }
     if (desired[value]) {
       NSString *why = [NSString stringWithFormat:@"%@ and %@ both use %@.",desired[value],name,label];
@@ -151,14 +149,12 @@ static NSDictionary *SetKeys(NSDictionary *table, BOOL apply, ShatterError error
   }
   if (!apply) return @{@"keys":table,@"changed":@NO,@"registered":@NO};
   if (!shatter_resident() || shatter_development()) {
-    *error = ShatterRefusal(@"refused",@"Only the installed Shatter resident can register shortcuts.");
-    return nil;
+    return ShatterFail(error, @"refused",@"Only the installed Shatter resident can register shortcuts.");
   }
   static EventHandlerRef handler;
   EventTypeSpec type = { kEventClassKeyboard, kEventHotKeyPressed };
   if (!handler && InstallApplicationEventHandler(HotKey,1,&type,NULL,&handler) != noErr) {
-    *error = ShatterRefusal(@"failed",@"macOS could not listen for shortcuts.");
-    return nil;
+    return ShatterFail(error, @"failed",@"macOS could not listen for shortcuts.");
   }
   NSMutableDictionary *next = [NSMutableDictionary dictionary];
   for (NSNumber *value in desired) {
@@ -999,10 +995,7 @@ void ShatterOpenDesk(void) {
   });
   ShatterRegisterMain(@"tray.set", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSArray *items = input[@"items"];
-    if (![items isKindOfClass:NSArray.class]) {
-      *error = ShatterRefusal(@"usage",@"Give an array of menu items.");
-      return nil;
-    }
+    if (![items isKindOfClass:NSArray.class]) return ShatterFail(error, @"usage",@"Give an array of menu items.");
     BOOL visible = [input[@"visible"] boolValue];
     NSDictionary *options = [input[@"options"] isKindOfClass:NSDictionary.class] ? input[@"options"] : @{};
     BOOL changed = visible != (statusItem != nil) || ![items isEqual:menuItems] || ![options isEqual:deskOptions];
@@ -1032,8 +1025,7 @@ void ShatterOpenDesk(void) {
   ShatterRegisterMain(@"desk.press", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *event = input[@"kind"];
     if (![@[@"key",@"tray",@"toast"] containsObject:event]) {
-      *error = ShatterRefusal(@"usage",@"Choose a key, menu item or toast.");
-      return nil;
+      return ShatterFail(error, @"usage",@"Choose a key, menu item or toast.");
     }
     if ([event isEqual:@"tray"] && [input[@"name"] isEqual:@"quit"]) {
       ShatterAfter(DISPATCH_TIME_NOW, ^{ [NSApp terminate:nil]; });
@@ -1091,10 +1083,7 @@ void ShatterOpenDesk(void) {
     return @{@"changed":@(match)};
   });
   ShatterRegisterMain(@"toast.shot", ^NSDictionary *(NSDictionary *input, ShatterError error) {
-    if (!preview) {
-      *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
-      return nil;
-    }
+    if (!preview) return ShatterFail(error, @"not-running",@"Show a capture preview first.");
     NSString *out = input[@"out"];
     if (!ToastShot(preview,out,[input[@"hover"] boolValue] || preview.hovered,[input[@"layout"] boolValue],error)) return nil;
     NSMutableDictionary *result = [[preview details:[input[@"hover"] boolValue] || preview.hovered] mutableCopy];
@@ -1110,10 +1099,7 @@ void ShatterOpenDesk(void) {
   });
   ShatterRegisterMain(@"toast.press", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     if ([input[@"name"] isEqual:@"close"]) return @{@"changed":@(CloseToast()),@"open":@NO};
-    if (!preview) {
-      *error = ShatterRefusal(@"not-running",@"Show a capture preview first.");
-      return nil;
-    }
+    if (!preview) return ShatterFail(error, @"not-running",@"Show a capture preview first.");
     NSString *button = [input[@"button"] isKindOfClass:NSString.class] ? input[@"button"] : nil;
     if (button.length) {
       NSString *action = [preview click:button];
@@ -1138,8 +1124,7 @@ void ShatterOpenDesk(void) {
   ShatterRegisterMain(@"open.path", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
     if (!path.length || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
-      *error = ShatterRefusal(@"not-found",@"Choose an existing path.");
-      return nil;
+      return ShatterFail(error, @"not-found",@"Choose an existing path.");
     }
     NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
     config.activates = [input[@"front"] boolValue];

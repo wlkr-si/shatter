@@ -1,4 +1,4 @@
-#import "bridge.h"
+#import "support.h"
 #import <copyfile.h>
 #import <sys/stat.h>
 #import <sys/mount.h>
@@ -162,8 +162,7 @@ static NSDictionary *CopiedPick(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
   if (![batch isKindOfClass:NSString.class] || ![number isKindOfClass:NSNumber.class] ||
       ![out isKindOfClass:NSString.class] || !out.isAbsolutePath) {
-    *error = ShatterRefusal(@"usage", @"Choose a picked file and an absolute private path.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Choose a picked file and an absolute private path.");
   }
   NSUInteger index = number.unsignedIntegerValue;
   id picked = nil;
@@ -171,14 +170,10 @@ static NSDictionary *CopiedPick(NSDictionary *input, ShatterError error) {
     NSArray *files = pickedFiles[batch];
     if (index < files.count) picked = files[index];
   }
-  if (!picked) {
-    *error = ShatterRefusal(@"not-found", @"Choose the file again in Finder.");
-    return nil;
-  }
+  if (!picked) return ShatterFail(error, @"not-found", @"Choose the file again in Finder.");
   if ([picked isKindOfClass:NSData.class]) {
     if ([picked writeToFile:out options:NSDataWritingWithoutOverwriting error:nil]) return @{};
-    *error = ShatterRefusal(@"failed", @"The selected picture could not be staged.");
-    return nil;
+    return ShatterFail(error, @"failed", @"The selected picture could not be staged.");
   }
   NSURL *url = picked;
   BOOL scoped = [url startAccessingSecurityScopedResource];
@@ -196,10 +191,7 @@ static NSDictionary *CopiedPick(NSDictionary *input, ShatterError error) {
   }
   if (source >= 0) close(source);
   if (scoped) [url stopAccessingSecurityScopedResource];
-  if (!copied) {
-    *error = ShatterRefusal(@"permission", @"The selected file could not be read as a regular file.");
-    return nil;
-  }
+  if (!copied) return ShatterFail(error, @"permission", @"The selected file could not be read as a regular file.");
   return @{};
 }
 
@@ -212,8 +204,7 @@ void ShatterOpenSystem(void) {
     NSString *path = input[@"path"];
     struct statfs stat;
     if (![path isKindOfClass:NSString.class] || statfs(path.fileSystemRepresentation, &stat) != 0) {
-      *error = ShatterRefusal(@"failed", @"Shatter could not measure free disk space.");
-      return nil;
+      return ShatterFail(error, @"failed", @"Shatter could not measure free disk space.");
     }
     return @{@"bytes":@((uint64_t)stat.f_bavail * stat.f_bsize)};
   });
@@ -265,29 +256,23 @@ void ShatterOpenSystem(void) {
     NSURL *result = nil;
     if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath ||
         ![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:path] resultingItemURL:&result error:nil]) {
-      *error = ShatterRefusal(@"failed", @"macOS could not move a Shatter item to Trash.");
-      return nil;
+      return ShatterFail(error, @"failed", @"macOS could not move a Shatter item to Trash.");
     }
     return @{@"path":result.path ?: path};
   });
   ShatterRegister(@"system.stop", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSNumber *number = input[@"pid"];
     if (![number isKindOfClass:NSNumber.class] || number.longLongValue <= 1 || number.longLongValue > INT_MAX) {
-      *error = ShatterRefusal(@"usage", @"Shatter could not identify its running app.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Shatter could not identify its running app.");
     }
     pid_t pid = number.intValue;
     char selfPath[PROC_PIDPATHINFO_MAXSIZE];
     char otherPath[PROC_PIDPATHINFO_MAXSIZE];
     if (proc_pidpath(pid, otherPath, sizeof(otherPath)) <= 0 ||
         proc_pidpath(getpid(), selfPath, sizeof(selfPath)) <= 0 || strcmp(selfPath, otherPath) != 0) {
-      *error = ShatterRefusal(@"conflict", @"A different application owns this Shatter home.");
-      return nil;
+      return ShatterFail(error, @"conflict", @"A different application owns this Shatter home.");
     }
-    if (kill(pid, SIGTERM) != 0) {
-      *error = ShatterRefusal(@"failed", @"Shatter could not stop its running app.");
-      return nil;
-    }
+    if (kill(pid, SIGTERM) != 0) return ShatterFail(error, @"failed", @"Shatter could not stop its running app.");
     return @{@"changed":@YES};
   });
   ShatterRegisterMain(@"saved.terminate", ^NSDictionary *(NSDictionary *input, ShatterError error) {
@@ -310,14 +295,12 @@ void ShatterOpenSystem(void) {
   ShatterRegisterMain(@"system.share", ^NSDictionary *(NSDictionary *input, ShatterError error) {
     NSString *path = input[@"path"];
     if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath) {
-      *error = ShatterRefusal(@"usage", @"Choose a capture to share.");
-      return nil;
+      return ShatterFail(error, @"usage", @"Choose a capture to share.");
     }
     NSArray *items = @[[NSURL fileURLWithPath:path]];
     BOOL front = [input[@"front"] isEqual:@YES];
     if (front && !shareAnchor.window) {
-      *error = ShatterRefusal(@"not-running", @"Open Shatter with its menu bar icon to show the share sheet.");
-      return nil;
+      return ShatterFail(error, @"not-running", @"Open Shatter with its menu bar icon to show the share sheet.");
     }
     NSMutableArray *services = [NSMutableArray array];
 #pragma clang diagnostic push

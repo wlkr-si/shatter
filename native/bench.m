@@ -1,4 +1,4 @@
-#import "bridge.h"
+#import "support.h"
 #import <libproc.h>
 #import <mach/mach_time.h>
 
@@ -15,8 +15,7 @@ void ShatterOpenBench(void) {
     struct rusage_info_v2 info;
     mach_timebase_info_data_t clock;
     if (proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)&info) || mach_timebase_info(&clock)) {
-      *error = ShatterRefusal(@"failed", @"Could not read the resident's resource counters.");
-      return nil;
+      return ShatterFail(error, @"failed", @"Could not read the resident's resource counters.");
     }
     double load = 0;
     getloadavg(&load, 1);

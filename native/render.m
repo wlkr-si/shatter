@@ -1286,19 +1286,14 @@ static NSDictionary *Render(NSDictionary *input, ShatterError error) {
   NSString *out = input[@"out"];
   NSDictionary *edit = input[@"edit"] ?: input[@"document"] ?: input;
   if (![path isKindOfClass:NSString.class] || ![out isKindOfClass:NSString.class] || !path.length || !out.length) {
-    *error = ShatterRefusal(@"usage", @"Give the original path and an out path.");
-    return nil;
+    return ShatterFail(error, @"usage", @"Give the original path and an out path.");
   }
   NSString *problem = RenderProblem(input,edit);
-  if (problem) {
-    *error = ShatterRefusal(@"usage",problem);
-    return nil;
-  }
+  if (problem) return ShatterFail(error, @"usage",problem);
   struct stat a, b;
   if ([path.stringByResolvingSymlinksInPath isEqual:out.stringByResolvingSymlinksInPath] ||
       (!stat(path.fileSystemRepresentation, &a) && !stat(out.fileSystemRepresentation, &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino)) {
-    *error = ShatterRefusal(@"conflict", @"The output must be separate from the original.");
-    return nil;
+    return ShatterFail(error, @"conflict", @"The output must be separate from the original.");
   }
   NSString *format = [input[@"format"] ?: out.pathExtension lowercaseString];
   if (!format.length) format = @"png";

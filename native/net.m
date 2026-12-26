@@ -884,7 +884,20 @@ static NSArray *CaptureIdentities(NSDictionary *source) {
 static BOOL CaptureCurrent(NSDictionary *source, ShatterError error) {
   if (!source.count) return YES;
   NSArray *current = CaptureIdentities(source);
-  if ([current isEqual:source[@"identities"]]) return YES;
+  BOOL same = [current isEqual:source[@"identities"]];
+  NSDictionary *naming = source[@"naming"];
+  if (same && [naming isKindOfClass:NSDictionary.class] && naming.count) {
+    NSString *path = [String(source[@"dir"]) stringByAppendingPathComponent:@"meta.json"];
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    id record = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    same = [record isKindOfClass:NSDictionary.class];
+    if (same) {
+      for (NSString *field in naming) {
+        if (![(String(record[field]) ?: @"") isEqual:naming[field]]) { same = NO; break; }
+      }
+    }
+  }
+  if (same) return YES;
   NSString *message = [NSString stringWithFormat:@"Capture %@ changed. Start again with the current picture.", source[@"id"]];
   ShatterFail(error, @"conflict", message);
   return NO;

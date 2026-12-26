@@ -69,34 +69,45 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     }
 }
 
-priv fn check_subfolder(plan: str, source: str) -> str needs { World } fails { std.sys.IoError } {
+priv fn check_subfolder(plan: str, source: str, guard: str = "{}") -> str needs { World } fails { std.sys.IoError } {
     let root = shatter.text(plan, "root")
     if guarded_save(root) { return save_refusal() }
     let folder = std.sys.Fs.resolve(root)?
     if shatter.guarded_path(folder) && folder != "${std.sys.Env.var("HOME") ?? ""}/Pictures/Shatter" { return save_refusal() }
     let input = shatter.put_text(shatter.put_text(shatter.put_text("{}", "root", folder), "relative", shatter.text(plan, "subfolder")), "name", shatter.text(plan, "name"))
-    shatter.native.call("name.folder", shatter.put_text(input, "source", source))
+    let native = shatter.put_text(input, "source", source)
+    shatter.native.call("name.folder", shatter.put(native, "source_guard", guard))
 }
 
 priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sys.IoError } {
-    let plan = save_plan(request, meta)?
-    if !shatter.text(plan, "error").is_empty() || shatter.text(request, "ask") == "name.preview" { return plan }
     let id = shatter.text(meta, "id")
-    let path = shatter.text(plan, "path")
     let dry = shatter.flag(request, "dry")
+    let guard = if shatter.capture_id(id) { capture_snapshot(id)? } else { "{}" }
+    if !shatter.text(guard, "error").is_empty() { return guard }
+    let pattern = "${shatter.field(request, "pattern").as_str() ?? "Shatter-%id"}/${shatter.text(request, "subfolder")}"
+    let labels = "{}"
+    for (token, field) in [("%t", "title"), ("%pn", "app")] {
+        if pattern.replace("%%", "").contains(token) { labels = shatter.put_text(labels, field, shatter.text(meta, field)) }
+    }
+    if guard != "{}" && labels != "{}" { guard = shatter.put(guard, "naming", labels) }
+    let plan = save_plan(request, meta)?
+    if !shatter.text(plan, "error").is_empty() { return plan }
+    if shatter.text(request, "ask") == "name.preview" {
+        let lock = state_lock()?
+        defer { std.sys.Fs.close(move lock) ?? () }
+        let issue = upload_check(guard)
+        return if share_problem(issue) { issue } else { plan }
+    }
+    let path = shatter.text(plan, "path")
     let folder = shatter.text(plan, "folder")
-    let relative = shatter.text(plan, "subfolder")
-    let nested = !relative.is_empty()
+    let nested = !shatter.text(plan, "subfolder").is_empty()
     if !nested && guarded_save(folder) { return save_refusal() }
-    let protected = shatter.guarded_path(folder)
+    if !nested && shatter.guarded_path(folder) && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
     let automatic = !shatter.field(request, "jpeg_above_bytes").is_null()
-    let staged = nested || protected || automatic
-    if protected && !nested && std.sys.Fs.resolve(folder)? != folder { return save_refusal() }
     if (!automatic || dry) && std.sys.Fs.exists(path)? { return shatter.refuse("conflict", "A file with that name is already there. Choose another name.") }
-    if !dry && !nested { std.sys.Fs.make_dir_all(folder)? }
-    let output = if staged { "${home()}/run/outbox/transfer-workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}" } else { path.clone() }
-    defer { if staged && !dry { std.sys.Fs.remove(output) ?? () } }
-    let target = "\"out\":${shatter.quote(output)},\"dry\":$dry"
+    let out = "${home()}/run/outbox/transfer-workflow-${std.sys.Clock.now()}.${shatter.text(plan, "format")}"
+    defer { if !dry { std.sys.Fs.remove(out) ?? () } }
+    let target = "\"out\":${shatter.quote(out)},\"dry\":$dry"
     let quality = (shatter.field(request, "quality").as_f64() ?? 94.0) / 100.0
     let result = outgoing(id, picture_encoding("{\"quality\":$quality,$target}", request))
     if !shatter.text(result, "error").is_empty() { return result }
@@ -106,10 +117,9 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
             path = std.path.with_extension(path, "jpeg") ?? path
             plan = shatter.put_text(shatter.put_text(shatter.put_text(plan, "path", path), "format", actual), "name", std.path.file_name(path) ?? "")
         }
-        if nested {
-            let published = check_subfolder(plan, output)?
-            if !shatter.text(published, "error").is_empty() { return published }
-        } else if staged { publish_copy(output, path)? }
+        let destination = if nested { plan.clone() } else { shatter.put_text(shatter.put_text(plan, "root", folder), "subfolder", "") }
+        let published = check_subfolder(destination, out, guard)?
+        if !shatter.text(published, "error").is_empty() { return published }
         let issue = record_saved(id, path, quality, result)
         if !issue.is_empty() { return issue }
     }

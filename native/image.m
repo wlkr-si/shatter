@@ -1527,9 +1527,10 @@ static BOOL RelativeComponent(NSString *part) {
 
 static ShatterOp const NameFolder = ^NSDictionary *(NSDictionary *input, ShatterError error) {
   NSString *root = input[@"root"], *relative = input[@"relative"], *name = input[@"name"], *source = input[@"source"];
-  if (!ShatterPath(root) || ![root hasPrefix:@"/"] || !ShatterPath(relative) || !RelativeComponent(name))
+  if (!ShatterPath(root) || ![root hasPrefix:@"/"] || ![relative isKindOfClass:NSString.class] || !RelativeComponent(name))
     return ShatterFail(error, @"usage", @"Give a save folder, a relative subfolder and a filename.");
-  NSArray<NSString *> *parts = [[root pathComponents] arrayByAddingObjectsFromArray:[relative componentsSeparatedByString:@"/"]];
+  NSArray<NSString *> *parts = [root pathComponents];
+  if (relative.length) parts = [parts arrayByAddingObjectsFromArray:[relative componentsSeparatedByString:@"/"]];
   for (NSUInteger i = 1; i < parts.count; i++) {
     if (!RelativeComponent(parts[i])) return ShatterFail(error, @"usage", @"Choose a relative subfolder inside the save folder.");
   }
@@ -1566,6 +1567,12 @@ static ShatterOp const NameFolder = ^NSDictionary *(NSDictionary *input, Shatter
   BOOL copied = output >= 0 && fcopyfile(original, output, NULL, COPYFILE_DATA) == 0;
   if (original >= 0) close(original);
   if (output >= 0 && close(output) != 0) copied = NO;
+  int publication __attribute__((cleanup(ShatterEndCapturePublication))) = -1;
+  if (copied && !ShatterBeginCapturePublication(input[@"source_guard"], &publication, YES, error)) {
+    unlinkat(dir, temporary.fileSystemRepresentation, 0);
+    close(dir);
+    return nil;
+  }
   BOOL published = copied && ShatterPublish(dir, temporary.fileSystemRepresentation, dir, name.fileSystemRepresentation);
   int cause = errno;
   if (!published && output >= 0) unlinkat(dir, temporary.fileSystemRepresentation, 0);

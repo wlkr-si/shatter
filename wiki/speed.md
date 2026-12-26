@@ -2,6 +2,30 @@
 
 On 25 December 2026 the installed release at `d9fe212` drew the first selection frame in **77.0 ms**, captured an area in **41.7 ms** and found the oldest of 5,000 captures in **76.5 ms**. Status with that library took **11.1 ms**. All four medians met the goals in [#17](https://github.com/wlkr-si/shatter/issues/17). Individual calls ran longer. The resident still recorded about six interrupt wakeups a second.
 
+## History at 5,000 and 50,000 captures
+
+On December 26, all 22 commands to list 100 of 5,000 and all 22 to find the oldest finished under 15 ms. All 22 socket searches for the oldest finished under 5 ms. The biggest change in [#57](https://github.com/wlkr-si/shatter/issues/57) was keeping the visible records in capture order so each page could start at its cursor. The folders remain authoritative. See [Search](../docs/architecture.md#search) for the checks on every returned record.
+
+| Median milliseconds | 5,000 before | 5,000 after | 50,000 before | 50,000 after |
+| --- | ---: | ---: | ---: | ---: |
+| `history list --limit 100 --json` | 22.64 | 6.45 | 63.68 | 6.93 |
+| `history search needle --json` | 11.51 | 5.79 | 13.82 | 12.00 |
+| Socket, oldest match | 1.02 | 1.54 | 8.94 | 1.77 |
+| Socket, 1,000 after a cursor | 45.16 | 9.95 | 95.32 | 8.47 |
+| Socket, `history.complete` for `name:da` | 1.62 | 0.82 | 6.66 | 5.00 |
+| Socket, `name:dash*` | 1.99 | 1.39 | 9.08 | 1.08 |
+| Socket, `today` | 1.60 | 1.21 | 8.46 | 1.11 |
+
+Both signed development bundles used `d8ae05a` with the same command startup and socket changes from [#58](https://github.com/wlkr-si/shatter/issues/58). The first used the three history and search Blood files from `89688d9`. The second included the filter change below. Blood 0.0.21 used `--opt 3`, native code used `-O3` and the window helper was off. Each library reused the same folders with individual records and hard links to copies of the dashboard example and its thumbnail. Only the oldest was named `needle`. Background reading was off. These sizes exclude stored OCR.
+
+After startup and a warmup per operation, a Python timer measured the command from spawn to exit with stdout collected, or a fresh Unix socket from connect through the reply newline. The runs went before, after, after, before on a shared M1 Max at load 17–24. Each run had 11 calls for list and search and five for other rows. In an earlier pair of runs with the same paging code, list took 12.90 and 7.63 ms at 5,000. Small searches can take longer over the socket with the extra file checks. At 50,000, 20 of 22 search commands finished under 15 ms.
+
+Mean resident footprint at readiness went from 22.06 to 22.20 MiB at 5,000 and 110.10 to 112.31 MiB at 50,000. The larger library added about 90 MiB. Reading all 50 pages of 1,000 returned every ID once, newest first, in 692 ms including Python JSON decoding. The offscreen Library counted all 50,000. After the queries the new resident used 38.84 and 130.16 MiB. In separate 60-second idle samples with 5,000 records, adding the change stream took interrupt wakeups from 445 to 443 and CPU time from 20.3 to 21.5 ms. Both recorded zero package wakeups.
+
+A trial that looked up every ID by name while filtering made an absent tag take 2.88 ms at 50,000. Keeping the positions of readable entries in order brought it back below 1 ms. Filters can stop on a full page. Text queries still compare scores and favour newer captures on ties.
+
+On 287 mixed records, 505 randomised and fixed requests matched the original scan, including damaged records, pages, statistics, suggestions and word boxes. Another 607 partial words and typos gave the same hits. An external write introducing a new match usually took about 11 ms to appear, up to 234 ms during repeated writes. External covers hid the previous reading and labels on the first request in all 15 attempts. A backup restore and restart also kept them hidden.
+
 ## Final check with library sizes enabled
 
 The optimised app in Applications had executable SHA-256 prefix `26c1177cb274` and occupied 40,388 KiB. The executable matched the build before and after the runs. One-minute load averaged 16–22.

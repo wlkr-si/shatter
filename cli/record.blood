@@ -7,7 +7,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let i: u64 = 2
     if verb != "sample" {
         if i >= args.len() || args[i].starts_with("--") { return usage("Give the video file first.") }
-        request = shatter.put(request, "path", shatter.quote(absolute(args[i])))
+        request = shatter.put_text(request, "path", absolute(args[i]))
         i += 1
     }
     while i < args.len() {
@@ -20,7 +20,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "out" => shatter.quote(absolute(value)),
             "codec" => shatter.quote(value),
             _ => {
-                if !(std.json.decode<std.json.Value>(value) ?? .Null).is_number() { return usage("Expected a number after $option.") }
+                if !shatter.parse_json(value).is_number() { return usage("Expected a number after $option.") }
                 value.clone()
             }
         }
@@ -36,7 +36,7 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if verb == "export" && args.len() == 5 && args[3] == "--out" {
         return save_recording(args[2], absolute(args[4]), dry)
     }
-    if verb == "shot" && args.len() == 3 { return ask(shatter.put(request, "out", shatter.quote(absolute(args[2])))) }
+    if verb == "shot" && args.len() == 3 { return ask(shatter.put_text(request, "out", absolute(args[2]))) }
     if verb != "start" && verb != "stop" {
         if args.len() != 2 { return usage("Use record start, pause, resume, stop, status, shot or export.") }
         return ask(request)
@@ -55,13 +55,13 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 i += 1
             }
             _ if verb == "stop" => return usage("Use record stop [--out FILE] [--wait]."),
-            "--sample" => { request = shatter.put(request, "source", shatter.quote("sample")) }
+            "--sample" => { request = shatter.put_text(request, "source", "sample") }
             "--no-pointer" => { request = shatter.put(request, "pointer", "false") }
             "--clicks" => { request = shatter.put(request, "clicks", "true") }
             "--system-audio" => { request = shatter.put(request, "system_audio", "true") }
             "--microphone" => { request = shatter.put(request, "microphone", "true") }
             "--no-controls" => { request = shatter.put(request, "controls", "false") }
-            "--gif" => { request = shatter.put(request, "format", shatter.quote("gif")) }
+            "--gif" => { request = shatter.put_text(request, "format", "gif") }
             "--area" => {
                 for key in ["x", "y", "w", "h"] {
                     if i >= args.len() { return usage("Use --area X Y W H in display points.") }
@@ -92,20 +92,20 @@ pub fn record_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if !gif && !std.text.lower(out).ends_with(".mp4") { return usage("Choose an MP4 or GIF output file.") }
         if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output file.") }
         if verb == "start" {
-            if gif { request = shatter.put(request, "format", shatter.quote("gif")) }
+            if gif { request = shatter.put_text(request, "format", "gif") }
             else if shatter.text(request, "format") == "gif" { return usage("Use a .gif file with --gif.") }
         } else if !dry {
             let status = ask(r#"{"ask":"record.status"}"#)
             if !shatter.text(status, "code").is_empty() { return status }
             if !shatter.flag(status, "active") { return shatter.refuse("not-running", "Start a recording first.") }
             if shatter.text(status, "path").ends_with(".gif") != gif { return usage("Match the output extension to the recording format.") }
-            request = shatter.put(request, "recording", shatter.quote(shatter.text(status, "recording")))
+            request = shatter.put_text(request, "recording", shatter.text(status, "recording"))
         }
     }
     let reply = ask(request)
     if !shatter.text(reply, "code").is_empty() || !wait { return reply }
     if dry {
-        if !out.is_empty() { return shatter.put(reply, "path", shatter.quote(out)) }
+        if !out.is_empty() { return shatter.put_text(reply, "path", out) }
         return reply
     }
     let session = shatter.text(reply, "recording")
@@ -133,8 +133,8 @@ priv fn wait_for_recording(session: str, out: str) -> str needs { World } {
             let id = shatter.text(std.json.encode(shatter.field(status, "capture")), "id")
             if id.is_empty() { return shatter.refuse("not-running", "The recording stopped before there was a movie to export.") }
             let saved = save_recording(id, out, false)
-            if !shatter.text(saved, "code").is_empty() { return shatter.put(saved, "id", shatter.quote(id)) }
-            return shatter.put(reply, "path", shatter.quote(out))
+            if !shatter.text(saved, "code").is_empty() { return shatter.put_text(saved, "id", id) }
+            return shatter.put_text(reply, "path", out)
         }
         std.time.sleep(std.time.millis(250))
     }

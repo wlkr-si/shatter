@@ -132,7 +132,7 @@ priv fn mark_number(id: str) -> u64 fails { EditError } {
 }
 
 pub fn edit_decode(json: str) -> EditDocument fails { EditError } {
-    let obj = std.json.Value.parse(json) ?? std.json.Value.Null
+    let obj = parse_json(json)
     if obj is .Object { keys, .. } {
         for i in 0..keys.len() {
             let k = keys[i]

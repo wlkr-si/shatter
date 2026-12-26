@@ -8,11 +8,11 @@ pub fn settings_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "get" if args.len() == 3 => ask("{\"ask\":\"settings.get\",\"key\":${shatter.quote(key)}}"),
         "set" if args.len() == 4 => {
             let .Some(def) = shatter.find_setting(key) else { return usage("Unknown setting. Run shatter settings list.") }
-            let value = if def.kind == "string" { shatter.quote(args[3]) } else { std.json.encode(std.json.decode<std.json.Value>(args[3]) ?? .Null) }
+            let value = if def.kind == "string" { shatter.quote(args[3]) } else { std.json.encode(shatter.parse_json(args[3])) }
             ask("{\"ask\":\"settings.set\",\"key\":${shatter.quote(key)},\"value\":$value,\"dry\":$dry}")
         }
         "apply" if args.len() == 3 => {
-            let edits = std.json.decode<std.json.Value>(key) ?? .Null
+            let edits = shatter.parse_json(key)
             if !edits.is_object() { return usage("Give settings apply a JSON object.") }
             ask("{\"ask\":\"settings.apply\",\"values\":${std.json.encode(edits)},\"dry\":$dry}")
         }

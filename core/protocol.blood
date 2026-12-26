@@ -23,8 +23,10 @@ pub fn exit_code(code: str) -> u8 {
     }
 }
 
+pub fn parse_json(json: str) -> std.json.Value { std.json.Value.parse(json) ?? .Null }
+
 pub fn field(json: str, key: str) -> std.json.Value {
-    (std.json.decode<std.json.Value>(json) ?? std.json.Value.Null).get(key) ?? .Null
+    parse_json(json).get(key) ?? .Null
 }
 
 pub fn text(json: str, key: str) -> str { field(json, key).as_str() ?? "" }
@@ -32,13 +34,21 @@ pub fn flag(json: str, key: str) -> bool { field(json, key).as_bool() ?? false }
 pub fn quote(value: str) -> str { std.json.encode(value) }
 
 pub fn put(json: str, key: str, value: str) -> str {
+    put_value(json, key, parse_json(value))
+}
+
+pub fn put_text(json: str, key: str, value: str) -> str {
+    put_value(json, key, .Str { value: value.clone() })
+}
+
+priv fn put_value(json: str, key: str, value: std.json.Value) -> str {
     let obj = std.json.object()
-    if (std.json.decode<std.json.Value>(json) ?? .Null) is .Object { keys, values } {
+    if parse_json(json) is .Object { keys, values } {
         for i in 0..keys.len() {
             if keys[i] != key { obj.push(keys[i], values[i]) }
         }
     }
-    obj.push(key, std.json.decode<std.json.Value>(value) ?? .Null)
+    obj.push(key, value)
     std.json.encode(obj.finish())
 }
 

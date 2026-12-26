@@ -10,7 +10,7 @@ pub fn stitch_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if !arg.starts_with("--") { files.push(absolute(arg)); continue }
         if i >= args.len() || args[i].starts_with("--") { return usage("Give a value after $arg.") }
         match arg {
-            "--out" => { request = shatter.put(request, "out", shatter.quote(absolute(args[i]))) }
+            "--out" => { request = shatter.put_text(request, "out", absolute(args[i])) }
             "--step" => { request = shatter.put(request, "step", "${std.num.parse_i64(args[i]) ?? 0}") }
             _ => return usage("Unknown stitch option $arg."),
         }
@@ -23,7 +23,7 @@ pub fn scroll_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let verb = args.get(1) ?? ""
     let request = "{\"ask\":${shatter.quote("scroll.$verb")},\"dry\":$dry}"
     if verb == "stop" && args.len() == 4 && args[2] == "--out" {
-        return ask(shatter.put(request, "out", shatter.quote(absolute(args[3]))))
+        return ask(shatter.put_text(request, "out", absolute(args[3])))
     }
     if (verb == "status" || verb == "stop") && args.len() == 2 { return ask(request) }
     if verb != "start" { return usage("Use scroll start, status or stop.") }

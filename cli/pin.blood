@@ -8,13 +8,13 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let i: u64 = 3
     if action == "open" {
         let source = picture_source(args[2])
-        req = shatter.put(req, "path", shatter.quote(source))
-        if source.starts_with("/") { req = shatter.put(req, "source_id", shatter.quote(source)) }
+        req = shatter.put_text(req, "path", source)
+        if source.starts_with("/") { req = shatter.put_text(req, "source_id", source) }
     } else if action == "shot" && args[2] == "--file" && args.len() >= 4 {
-        req = shatter.put(req, "path", shatter.quote(picture_source(args[3])))
+        req = shatter.put_text(req, "path", picture_source(args[3]))
         i += 1
     } else if action == "shot" || action == "set" || (action == "close" && args.len() == 3) {
-        req = shatter.put(req, "id", shatter.quote(args[2]))
+        req = shatter.put_text(req, "id", args[2])
     } else { return usage("Use pin open PATH, list, set ID, shot ID or close ID.") }
     while i < args.len() {
         let option = args[i]
@@ -31,7 +31,7 @@ pub fn pin_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if i + 1 >= args.len() { return usage("Give a value for $option.") }
             i += 1
             match option {
-                "--out" if action == "shot" => { req = shatter.put(req, "out", shatter.quote(absolute(args[i]))) }
+                "--out" if action == "shot" => { req = shatter.put_text(req, "out", absolute(args[i])) }
                 "--x" | "--y" | "--zoom" | "--opacity" => {
                     let .Ok(value) = try std.num.parse_f64(args[i]) else { return usage("Give a number for $option.") }
                     req = shatter.put(req, option[2..option.len()], std.json.encode(value))

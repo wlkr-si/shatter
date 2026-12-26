@@ -36,9 +36,9 @@ priv fn upload_options(args: Vec<str>, start: u64, initial: str) -> str needs { 
             let number = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => return usage("Give a number for $option.") }
             request = shatter.put(request, field, std.json.encode(number))
         } else if field == "path" || field == "input_path" || field == "value_path" {
-            request = shatter.put(request, field, shatter.quote(absolute(value)))
+            request = shatter.put_text(request, field, absolute(value))
         } else {
-            request = shatter.put(request, field, shatter.quote(value))
+            request = shatter.put_text(request, field, value)
         }
         index += 2
     }

@@ -31,7 +31,7 @@ pub fn prepare_command(args: Vec<str>, dry: bool) -> str needs { World } {
         }
         if i >= args.len() || args[i].starts_with("--") || args[i].trim().is_empty() { return usage("Give $option a value.") }
         let value = if key == "path" || key == "out" { absolute(args[i]) } else { args[i].clone() }
-        request = shatter.put(request, key, shatter.quote(value))
+        request = shatter.put_text(request, key, value)
         i += 1
     }
     ask(request)

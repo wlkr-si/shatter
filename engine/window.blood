@@ -693,7 +693,7 @@ priv fn window_action(request: str) -> str needs { World } fails { WindowError, 
             if replace && !target.is_empty() { std.sys.Fs.rename(shot.path, target)? }
             pic.path = target
             let result = shatter.put(std.json.encode(pic), "changed", std.json.encode(!pic.path.is_empty() || !shot.steps.is_empty()))
-            if tree { shatter.put(result, "outline", shatter.quote(outline)) } else { result }
+            if tree { shatter.put_text(result, "outline", outline) } else { result }
         }
         _ => {
             if !name.starts_with("window.") || value.is_empty() { return shatter.refuse("usage", "Give a window action and its value.") }

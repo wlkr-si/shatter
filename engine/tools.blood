@@ -75,7 +75,7 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str ne
         let path = paths[i].clone()
         let label = std.path.file_name(path) ?? ""
         if path == "latest" || shatter.capture_id(path) {
-            let input = picture_request(shatter.put("{\"dry\":$dry}", "path", shatter.quote(path)))
+            let input = picture_request(shatter.put_text("{\"dry\":$dry}", "path", path))
             if !shatter.text(input, "error").is_empty() { return input }
             label = "Shatter-${shatter.text(input, "id")}"
             path = shatter.text(input, "path")
@@ -122,7 +122,7 @@ priv fn picture_tools(op: str, request: str, disconnected: || -> bool) -> str ne
     }
     if dry && resize { return shatter.put(r#"{"dry":true,"changed":false}"#, "paths", std.json.encode(outputs)) }
     if dry { return r#"{"dry":true,"changed":false}"# }
-    if compare { return compare_pictures(shatter.put(shatter.put(request, "left", shatter.quote(paths[0])), "right", shatter.quote(paths[1]))) }
+    if compare { return compare_pictures(shatter.put_text(shatter.put_text(request, "left", paths[0]), "right", paths[1])) }
     picture_folder(op, request, paths, tiles, disconnected)?
 }
 
@@ -151,10 +151,10 @@ priv fn picture_folder(op: str, request: str, paths: Vec<str>, tiles: Vec<str>, 
         for tile in tiles {
             let parts = shatter.text(tile, "out").split("/")
             let name = parts[parts.len() - 1]
-            staged.push(shatter.put(tile, "out", shatter.quote("$stage/$name")))
+            staged.push(shatter.put_text(tile, "out", "$stage/$name"))
         }
         let data = shatter.put(request, "tiles", "[${std.text.join(staged, ",")}]")
-        let result = shatter.native.call(op, shatter.put(data, "path", shatter.quote(paths[0])))
+        let result = shatter.native.call(op, shatter.put_text(data, "path", paths[0]))
         if !shatter.text(result, "error").is_empty() { return result }
         items = tiles.clone()
     }
@@ -707,7 +707,7 @@ priv fn share_folder(req: str) -> str needs { World } fails { std.sys.IoError } 
             uploader_request(shatter.put(shatter.put(planned[i], "dry", "false"), "timeout", "$seconds"))
         }
         if share_problem(result) {
-            let failure = shatter.put(result, "stopped_at", shatter.quote(names[i]))
+            let failure = shatter.put_text(result, "stopped_at", names[i])
             return shatter.put(shatter.put(failure, "changed", std.json.encode(i > 0)), "items", "[${std.text.join(receipts, ",")}]")
         }
         receipts.push("{\"file\":${shatter.quote(names[i])},\"id\":${shatter.quote(shatter.text(result,"id"))},\"warning\":${shatter.quote(shatter.text(result,"warning"))}}")
@@ -817,7 +817,7 @@ priv fn share_fetch(req: str) -> str needs { World } fails { std.sys.IoError } {
     std.sys.Fs.create_dir_mode(stage,448)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
     let file = "$stage/$name"
-    let response = shatter.native.call("file.download",shatter.put(link,"out",shatter.quote(file)))
+    let response = shatter.native.call("file.download",shatter.put_text(link, "out", file))
     if share_problem(response) { return response }
     if read_json(profile(id))? != profile_text { return shatter.refuse("conflict","The uploader changed during the download.") }
     uploader_request("{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(file)},\"timeout\":75}")
@@ -846,7 +846,7 @@ priv fn copy_colour(req: str) -> str needs { World } fails { std.sys.IoError } {
     if !board.is_null() { input = shatter.put(input,"pasteboard",board.encode()) }
     let result = picture(input)
     if !shatter.text(result,"error").is_empty() { return result }
-    shatter.put(result,"hex",shatter.quote(hex))
+    shatter.put_text(result, "hex", hex)
 }
 
 @derive(std.Json)

@@ -26,11 +26,11 @@ priv fn render_outgoing(meta: str, options: str, client: i32 = -1) -> str needs 
         if !format.is_empty() && format != "mp4" { return shatter.refuse("usage", "Export videos as MP4, GIF, WebP or animated PNG.") }
         return film_result(meta, options, client)
     }
-    let request = shatter.put(options, "id", shatter.quote(key))
+    let request = shatter.put_text(options, "id", key)
     if op != "render" && !shatter.field(options, "edit").is_null() {
         return shatter.refuse("usage", "Save the edit before exporting.")
     }
-    edit_result(shatter.put(request, "ask", "\"render\""))
+    edit_result(shatter.put_text(request, "ask", "render"))
 }
 
 pub fn picture_request(request: str) -> str needs { World } {
@@ -55,7 +55,7 @@ pub fn picture_request(request: str) -> str needs { World } {
     if !shatter.text(file, "error").is_empty() { return file }
     let source = shatter.text(file, "path")
     if shatter.video_path(source) { return shatter.refuse("usage", "Choose a picture or export a video frame.") }
-    let input = shatter.put(shatter.put(request, "path", shatter.quote(source)), "id", shatter.field(file, "id").encode())
+    let input = shatter.put(shatter.put_text(request, "path", source), "id", shatter.field(file, "id").encode())
     input = shatter.put(input, "edited", shatter.field(file, "edited").encode())
     shatter.put(input, "redacted", "${shatter.flag(file, "redacted")}")
 }

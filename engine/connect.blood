@@ -443,7 +443,7 @@ pub fn connect_request(request: str) -> str needs { World } {
         let items: Vec<std.json.Value> = []
         for each in AGENTS {
             let row = connect_one(each, "connect.status", dry)
-            items.push(std.json.Value.parse(shatter.put(row, "agent", shatter.quote(each))) ?? .Null)
+            items.push(std.json.Value.parse(shatter.put_text(row, "agent", each)) ?? .Null)
         }
         return "{\"agents\":${std.json.encode(items)},\"changed\":false,\"dry\":$dry}"
     }

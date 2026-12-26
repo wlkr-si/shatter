@@ -124,7 +124,7 @@ priv fn recognize_text(request: str) -> str needs { World } {
     if !dir.is_empty() && words_stamp(dir) != stamp { return words_conflict() }
     result = shatter.put(result, "edited", shatter.field(input, "edited").encode())
     if shatter.flag(input, "redacted") { result = shatter.put(result, "redacted", "true") }
-    shatter.put(shatter.put(result, "id", shatter.quote(id)), "changed", "$changed")
+    shatter.put(shatter.put_text(result, "id", id), "changed", "$changed")
 }
 
 pub fn png_destination(out: str) -> str needs { std.sys.Fs } {

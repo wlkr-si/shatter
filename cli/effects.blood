@@ -38,16 +38,7 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
                 let .List { items } = shatter.parse_json(json_input(value, "[", 262_144)) else {
                     return usage("Give --effects a JSON array, a readable JSON file or - for standard input.")
                 }
-                let list: Vec<std.json.Value> = []
-                for i in 0..items.len() {
-                    let item = items[i]
-                    let updated = item.encode()
-                    let folder = shatter.text(updated, "folder")
-                    if !folder.is_empty() { updated = shatter.put_text(updated, "folder", absolute(folder)) }
-                    list.push(shatter.parse_json(updated))
-                }
-                let .List { items: normalized } = shatter.parse_json(std.json.encode(list)) else { return usage("Give a list of effects.") }
-                req = shatter.put(req, "effects", asset_paths(normalized))
+                req = shatter.put(req, "effects", asset_paths(items, true))
             }
             "--random" if allow_effects => {
                 let seed = std.num.parse_u64(value) ?? 2_147_483_648

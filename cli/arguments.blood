@@ -71,16 +71,17 @@ priv fn json_input(value: str, opening: str, limit: u64) -> str needs { World } 
 
 priv fn object_input(value: str) -> str needs { World } { json_input(value, "{", 8_388_608) }
 
-priv fn asset_paths(items: buf<std.json.Value>) -> str needs { std.sys.Env } {
+priv fn asset_paths(items: buf<std.json.Value>, folders: bool = false) -> str needs { std.sys.Env } {
     let next: Vec<std.json.Value> = []
     for i in 0..items.len() {
         let item = items[i]
+        let folder = if folders { (item.get("folder") ?? .Null).as_str() ?? "" } else { "" }
         let path = (item.get("path") ?? .Null).as_str() ?? ""
-        if path.is_empty() { next.push(item.clone()) }
-        else {
-            let updated = shatter.put_text(std.json.encode(item), "path", absolute(path))
-            next.push(shatter.parse_json(updated))
-        }
+        if folder.is_empty() && path.is_empty() { next.push(item.clone()); continue }
+        let updated = item.encode()
+        if !folder.is_empty() { updated = shatter.put_text(updated, "folder", absolute(folder)) }
+        if !path.is_empty() { updated = shatter.put_text(updated, "path", absolute(path)) }
+        next.push(shatter.parse_json(updated))
     }
     std.json.encode(next)
 }

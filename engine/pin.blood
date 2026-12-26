@@ -113,7 +113,7 @@ pub fn pin(raw: str, interactive: bool = false) -> str needs { World } {
         let capture_id = shatter.text(input, "id")
         if capture_id.is_empty() { return shatter.native.call(op, input) }
         let args = shatter.put(request, "path", shatter.field(input, "path").encode())
-        return shatter.native.call(op, shatter.put(args, "source_id", shatter.quote(capture_id)))
+        return shatter.native.call(op, shatter.put_text(args, "source_id", capture_id))
     }
     if op == "pin.shot" || op == "pin.copy" {
         let list = shatter.native.call("pin.list", "{}")

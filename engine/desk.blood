@@ -126,8 +126,8 @@ priv fn toast_action(action: str, source: str, request: str) -> str needs { Worl
     }
     if name == "pin" {
         let args = "{\"ask\":\"pin.open\",\"hidden\":${!front}}"
-        if !id.is_empty() { return pin(shatter.put(args, "id", shatter.quote(id))) }
-        return pin(shatter.put(args, "path", shatter.quote(file)))
+        if !id.is_empty() { return pin(shatter.put_text(args, "id", id)) }
+        return pin(shatter.put_text(args, "path", file))
     }
     if name != "copy" { return shatter.refuse("not-found", "Choose a preview action.") }
     let path = if id.is_empty() { file.clone() } else { id.clone() }
@@ -153,7 +153,7 @@ priv fn show_toast(input: str) -> str needs { World } {
     let source = "${home()}/run/inbox/transfer-toast-${std.sys.Clock.now()}$suffix"
     try {
         let _ = std.sys.Fs.copy_file_with(file, source, std.sys.CopyOptions { overwrite: .FailIfExists })?
-        let data = shatter.put(shatter.put(input, "path", shatter.quote(source)), "ephemeral", "true")
+        let data = shatter.put(shatter.put_text(input, "path", source), "ephemeral", "true")
         let result = shatter.native.call("toast.show", data)
         if !shatter.text(result, "error").is_empty() { std.sys.Fs.remove(source) ?? () }
         result
@@ -272,7 +272,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
             }
             if !shatter.text(request, "path").is_empty() { return desk_action(request) }
             let kind = if name == "tray.press" { "tray" } else { "key" }
-            shatter.native.call("desk.press", shatter.put(shatter.put(input, "kind", shatter.quote(kind)), "synthetic", "true"))
+            shatter.native.call("desk.press", shatter.put(shatter.put_text(input, "kind", kind), "synthetic", "true"))
         }
         "tray.shot" | "toast.shot" => shatter.native.call(name, request),
         "toast.press" => {
@@ -329,12 +329,12 @@ priv fn desk_action(input: str) -> str needs { World } {
         if !shatter.workflow_name(key) { return shatter.refuse("usage", "Choose a workflow shortcut.") }
         let doc = workflow_read(workflow_path(key)) ?? ""
         let request = "{\"ask\":\"workflow.run\",\"name\":${shatter.quote(key)}}"
-        if !shatter.field(doc, "capture").is_object() { request = shatter.put(request, "id", "\"latest\"") }
+        if !shatter.field(doc, "capture").is_object() { request = shatter.put_text(request, "id", "latest") }
         return workflow(request, shatter.flag(input, "front") && !shatter.flag(input, "synthetic"))
     }
     let front = shatter.flag(input, "front")
     if name == "region" || name == "record" || name == "text" || name == "scroll" {
-        return overlay("overlay.open", shatter.put(input, "purpose", shatter.quote(name)))
+        return overlay("overlay.open", shatter.put_text(input, "purpose", name))
     }
     if event == "tray" && name == "record-audio" {
         let device = shatter.text(input, "microphone_id")
@@ -375,7 +375,7 @@ priv fn desk_action(input: str) -> str needs { World } {
         if !display.is_null() { request = shatter.put(request, "display", display.encode()) }
         if !front { request = shatter.put(shatter.put(request, "copy", "false"), "save", "false") }
         let path = shatter.text(input, "path")
-        if name == "last" && !path.is_empty() { request = shatter.put(request, "from", shatter.quote(path)) }
+        if name == "last" && !path.is_empty() { request = shatter.put_text(request, "from", path) }
         let human = front && !shatter.flag(input, "synthetic") && !shatter.text(input, "event").is_empty()
         let receipt = capture_still(request, human)
         if front {

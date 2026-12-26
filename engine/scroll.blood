@@ -105,7 +105,7 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str) 
     if !shatter.text(plan, "code").is_empty() { return plan }
     if shatter.flag(request, "dry") { return shatter.put(shatter.put(plan, "dry", "true"), "changed", "false") }
     let path = "${home()}/run/outbox/transfer-stitch-${std.sys.Clock.now()}.png"
-    let render = shatter.put(shatter.put(plan, "files", input), "out", shatter.quote(path))
+    let render = shatter.put_text(shatter.put(plan, "files", input), "out", path)
     let result = shatter.native.call("stitch", render)
     if !shatter.text(result, "code").is_empty() { return result }
     defer { std.sys.Fs.remove(path) ?? () }
@@ -114,9 +114,9 @@ priv fn joined(files: Vec<str>, numbers: Vec<u64>, request: str, metadata: str) 
     let out = shatter.text(request, "out")
     if !out.is_empty() {
         try { let _ = std.sys.Fs.copy_file_with(path, out, std.sys.CopyOptions { overwrite: .FailIfExists })? } catch {
-            std.sys.IoError { kind, .. } => return shatter.put(shatter.put(file_error(kind), "id", shatter.quote(shatter.text(record, "id"))), "changed", "true")
+            std.sys.IoError { kind, .. } => return shatter.put(shatter.put_text(file_error(kind), "id", shatter.text(record, "id")), "changed", "true")
         }
-        record = shatter.put(record, "out", shatter.quote(out))
+        record = shatter.put_text(record, "out", out)
     }
     shatter.put(record, "stitch", plan)
 }
@@ -299,7 +299,7 @@ priv fn scroll_target(request: str, stage: str) -> str needs { World } fails { s
             return shatter.refuse("usage", "Give scroll start --area X Y W H or --window ID.")
         }
     }
-    shatter.put(request, "kind", shatter.quote("region"))
+    shatter.put_text(request, "kind", "region")
 }
 
 priv fn preview_scroll(run: ScrollRun, show: bool) needs { World } {
@@ -370,7 +370,7 @@ priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys
         std.sys.Fs.rename("$folder/input-${run.samples}", path)?
         if run.samples + 1 == run.sequence { run.reason = "Reached the last frame." }
         shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
-    } else { shatter.native.call("screen.capture", shatter.put(run.target, "out", shatter.quote(path))) }
+    } else { shatter.native.call("screen.capture", shatter.put_text(run.target, "out", path)) }
     let sequence_frame = run.sequence > 0 && run.frames > 0
     if !sequence_frame && !shatter.text(frame, "code").is_empty() {
         if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
@@ -384,7 +384,7 @@ priv fn sample_scroll(mut run: ScrollRun) -> str needs { World } fails { std.sys
         }
         if h < run.ignore_bottom + 32 { return shatter.refuse("usage", "Leave at least 32 rows after ignoring the bottom edge.") }
         run.limit = std.num.min(256, std.num.min(500000000 / (h*h), 536870912 / (w*h)))
-        run.metadata = shatter.put(shatter.put(frame, "source", shatter.quote("scroll")), "name", shatter.quote("scroll.png"))
+        run.metadata = shatter.put_text(shatter.put_text(frame, "source", "scroll"), "name", "scroll.png")
         if shatter.text(run.target, "kind") == "window" {
             let pid = shatter.field(frame, "pid").as_u64() ?? 0
             if pid == 0 { return shatter.refuse("refused", "Choose a window with a running owner.") }
@@ -620,7 +620,7 @@ priv fn scroll_change(request: str) -> str needs { World } fails { std.sys.IoErr
             if !issue.is_empty() { return issue }
             if run.state != "watching" && !shatter.text(request, "out").is_empty() {
                 if run.id.is_empty() { return shatter.refuse("not-found", "Start a scroll capture before saving it.") }
-                let export = shatter.put(shatter.put(request, "ask", shatter.quote("export")), "id", shatter.quote(run.id))
+                let export = shatter.put_text(shatter.put_text(request, "ask", "export"), "id", run.id)
                 return shatter.put(edit(export), "scroll", scroll_view(run))
             }
             if shatter.flag(request, "dry") || run.state != "watching" {

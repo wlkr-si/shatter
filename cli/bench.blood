@@ -236,7 +236,7 @@ priv fn Bench.workload(b: Bench) -> str needs { World } fails { BenchError, std.
     let first = b.sample()?
     points.insert("start", first)
     let frame = r#"{"ask":"capture","kind":"region","x":100,"y":100,"w":320,"h":180,"copy":false,"save":false}"#
-    if !b.live { frame = shatter.put(frame, "from", shatter.quote(b.picture)) }
+    if !b.live { frame = shatter.put_text(frame, "from", b.picture) }
     for i in 1..501u64 {
         let item = b.request(frame)?
         if !shatter.capture_id(shatter.text(item, "id")) { fail BenchError { message: "No capture ID during load." } }

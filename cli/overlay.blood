@@ -159,7 +159,7 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
         else if value == "--pasteboard" && op == "toast.press" {
             index += 1
             if index == args.len() { return usage("Give --pasteboard a name.") }
-            request = shatter.put(request, "pasteboard", shatter.quote(args[index]))
+            request = shatter.put_text(request, "pasteboard", args[index])
         } else if value == "--action" && (op == "sound.play" || op == "sound.render") {
             index += 1
             if index == args.len() || !shatter.field(request, "action").is_null() { return usage("Give --action and one sound action.") }
@@ -173,12 +173,12 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
             if !values.is_empty() { return usage("Choose a sound name or an action.") }
             ask(request)
         }
-        "sound.play" if values.len() <= 1 => ask(shatter.put(request, "name", shatter.quote(values.get(0) ?? "shutter"))),
+        "sound.play" if values.len() <= 1 => ask(shatter.put_text(request, "name", values.get(0) ?? "shutter")),
         "sound.import" if values.len() == 2 => ask(shatter.put_text(shatter.put_text(request, "action", values[0]), "path", absolute(values[1]))),
         "sound.render" if values.len() == 1 && !shatter.field(request, "action").is_null() => ask(shatter.put_text(request, "out", absolute(values[0]))),
         "sound.render" if values.len() == 2 => {
-            request = shatter.put(request, "name", shatter.quote(values[0]))
-            ask(shatter.put(request, "out", shatter.quote(absolute(values[1]))))
+            request = shatter.put_text(request, "name", values[0])
+            ask(shatter.put_text(request, "out", absolute(values[1])))
         }
         "keys.set" if values.len() == 1 => {
             let table = std.json.decode<std.json.Value>(values[0]) ?? .Null
@@ -188,18 +188,18 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "keys.press" | "tray.press" if values.len() == 1 || values.len() == 2 => {
             if values.len() == 2 {
                 if values[0] != "region" && values[0] != "last" && values[0] != "text" { return usage("Only region, last and text accept a sample file.") }
-                request = shatter.put(request, "path", shatter.quote(absolute(values[1])))
+                request = shatter.put_text(request, "path", absolute(values[1]))
             }
-            ask(shatter.put(request, "name", shatter.quote(values[0])))
+            ask(shatter.put_text(request, "name", values[0]))
         }
         "toast.press" if values.is_empty() && !shatter.field(request, "button").is_null() => ask(request),
-        "toast.press" if values.len() == 1 => ask(shatter.put(request, "name", shatter.quote(values[0]))),
-        "tray.shot" | "toast.shot" if values.len() == 1 => ask(shatter.put(request, "out", shatter.quote(absolute(values[0])))),
+        "toast.press" if values.len() == 1 => ask(shatter.put_text(request, "name", values[0])),
+        "tray.shot" | "toast.shot" if values.len() == 1 => ask(shatter.put_text(request, "out", absolute(values[0]))),
         "toast.show" | "toast.open" if values.len() == 1 || (op == "toast.show" && values.len() == 3 && values[1] == "--out") => {
-            if values.len() == 3 { request = shatter.put(request, "out", shatter.quote(absolute(values[2]))) }
+            if values.len() == 3 { request = shatter.put_text(request, "out", absolute(values[2])) }
             let value = values[0]
             let path = if op == "toast.show" && (value == "latest" || shatter.capture_id(value)) { value.clone() } else { absolute(value) }
-            ask(shatter.put(request, "path", shatter.quote(path)))
+            ask(shatter.put_text(request, "path", path))
         }
         _ => usage("Use keys list|set|press, tray state|shot|press, toast state|show|shot|press|open or sound play|render|import."),
     }

@@ -24,7 +24,7 @@ pub fn text_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "--on-text" | "--on-pattern" => {
                 if shatter.field(req, "on").is_object() { return usage("Choose one text or pattern to find.") }
                 let key = if args[i] == "--on-text" { "text" } else { "pattern" }
-                req = shatter.put(req, "on", shatter.put("{}", key, shatter.quote(args[i + 1])))
+                req = shatter.put(req, "on", shatter.put_text("{}", key, args[i + 1]))
             }
             _ => { return usage("Use --out, --accurate, --plain, --single-line, --paragraphs, --languages, --scale, --on-text or --on-pattern.") }
         }
@@ -46,11 +46,11 @@ pub fn codes_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if i + 1 >= args.len() { return usage("Give a value for the code option.") }
         let value = args[i + 1]
         match args[i] {
-            "--out" => { req = shatter.put(req, "out", shatter.quote(absolute(value))) }
+            "--out" => { req = shatter.put_text(req, "out", absolute(value)) }
             "--pasteboard" if shatter.flag(req, "clipboard") && shatter.field(req, "pasteboard").is_null() => {
                 req = shatter.put_text(req, "pasteboard", value)
             }
-            "--kind" => { req = shatter.put(req, "kind", shatter.quote(std.text.lower(value))) }
+            "--kind" => { req = shatter.put_text(req, "kind", std.text.lower(value)) }
             "--scale" | "--size" => { req = shatter.put(req, args[i][2..args[i].len()], std.text.show(std.num.parse_u64(value) ?? 0)) }
             _ => return usage("Use --out, --kind, --scale or --size, or --pasteboard with --clipboard."),
         }

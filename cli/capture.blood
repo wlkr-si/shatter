@@ -187,7 +187,7 @@ priv fn ask_still(request: str, patience: u64, cancelled: || -> bool, stage_outp
     if !shatter.text(reply, "error").is_empty() || !shatter.capture_id(id) { return reply }
     let result = publish_capture(reply, folder, patience, cancelled, stage_output)
     if !shatter.text(result, "error").is_empty() {
-        return shatter.put(shatter.put(result, "changed", "true"), "id", shatter.quote(id))
+        return shatter.put_text(shatter.put(result, "changed", "true"), "id", id)
     }
     result
 }

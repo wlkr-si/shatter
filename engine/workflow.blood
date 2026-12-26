@@ -28,7 +28,7 @@ priv fn save_plan(request: str, meta: str) -> str needs { World } fails { std.sy
     if numbered && std.sys.Fs.exists(sequence)? { index = std.num.parse_u64(read_json(sequence)?) ?? 1 }
     let id = shatter.text(meta, "id")
     let labels = if shatter.capture_id(id) && has_edit("${home()}/captures/$id") {
-        shatter.put(shatter.put(meta, "app", shatter.quote("Shatter")), "title", shatter.quote(id))
+        shatter.put_text(shatter.put_text(meta, "app", "Shatter"), "title", id)
     } else { meta.clone() }
     let seed = std.sys.Clock.now()
     let name = shatter.pattern_name(pattern, labels, date, seed, index, words)
@@ -114,11 +114,7 @@ priv fn save_file(request: str, meta: str) -> str needs { World } fails { std.sy
         if !issue.is_empty() { return issue }
     }
     let reply = shatter.put(shatter.put(plan, "changed", "${!dry}"), "dry", "$dry")
-    for key in ["quality", "lossless", "bytes", "max_bytes", "w", "h", "png_colors", "png_filter", "png_level", "dither", "jpeg_chroma", "bmp_depth"] {
-        let value = shatter.field(result, key)
-        if !value.is_null() { reply = shatter.put(reply, key, value.encode()) }
-    }
-    reply
+    shatter.copy_fields(reply, result, ["quality", "lossless", "bytes", "max_bytes", "w", "h", "png_colors", "png_filter", "png_level", "dither", "jpeg_chroma", "bmp_depth"])
 }
 
 pub fn file_action(request: str) -> str needs { World } {
@@ -286,7 +282,7 @@ pub fn file_task(request: str) -> str needs { World } {
         let value = if op == "copy.folder" { std.path.parent(path) ?? "/" } else { path.clone() }
         let board = shatter.quote(shatter.text(request, "pasteboard"))
         let receipt = answer("{\"ask\":\"clipboard.write\",\"text\":${shatter.quote(value)},\"pasteboard\":$board,\"dry\":$dry}")
-        return shatter.put(receipt, "path", shatter.quote(value))
+        return shatter.put_text(receipt, "path", value)
     }
     if dry { return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(path)}}" }
     if op == "print" {
@@ -340,10 +336,10 @@ priv fn workflow_keys(base: str, replace: str, candidate: str) -> str needs { Wo
         if std.text.lower(name) == std.text.lower(replace) { continue }
         let doc = workflow_read(workflow_path(name)) ?? ""
         let key = shatter.text(doc, "hotkey")
-        if !key.is_empty() && shatter.workflow_issue(doc).is_empty() { table = shatter.put(table, "workflow.$name", shatter.quote(key)) }
+        if !key.is_empty() && shatter.workflow_issue(doc).is_empty() { table = shatter.put_text(table, "workflow.$name", key) }
     }
     let key = shatter.text(candidate, "hotkey")
-    if !key.is_empty() { table = shatter.put(table, "workflow.$replace", shatter.quote(key)) }
+    if !key.is_empty() { table = shatter.put_text(table, "workflow.$replace", key) }
     table
 }
 
@@ -398,7 +394,7 @@ priv fn workflow_update(request: str, name: str, op: str) -> str needs { World }
     let reply = "{\"name\":${shatter.quote(name)},\"changed\":${changed && !dry},\"dry\":$dry}"
     if remove { return reply }
     reply = shatter.put(reply, "requires_approval", std.json.encode(shatter.workflow_approvals(doc)))
-    if allow { reply = shatter.put(reply, "notice", shatter.quote(shatter.PROGRAM_NOTICE)) }
+    if allow { reply = shatter.put_text(reply, "notice", shatter.PROGRAM_NOTICE) }
     if op == "workflow.show" { reply = shatter.put_text(reply, "version", doc) }
     shatter.put(shatter.put(shatter.put(reply, "workflow", doc), "valid", "true"), "allowed", "${permitted(name, doc)}")
 }
@@ -541,7 +537,7 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
             else if !shatter.text(request, "error").is_empty() { request.clone() }
             else { answer(request) }
         if !shatter.text(reply, "error").is_empty() {
-            let failure = shatter.put(shatter.put(reply, "id", shatter.quote(id)), "step", "${results.len()+1}")
+            let failure = shatter.put(shatter.put_text(reply, "id", id), "step", "${results.len()+1}")
             return shatter.put(shatter.put(failure, "changed", "${changed || shatter.flag(reply, "changed")}"), "results", "[${std.text.join(results, ",")}]")
         }
         if op == "program" && shatter.capture_id(shatter.text(reply, "id")) {
@@ -555,7 +551,7 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
         if op == "share" { url = shatter.text(reply, "url") }
         if op == "save" {
             saved_here = shatter.text(reply, "path")
-            meta = shatter.put(meta, "saved", shatter.quote(saved_here))
+            meta = shatter.put_text(meta, "saved", saved_here)
         }
         if (op == "edit" || op.starts_with("edit.") || op == "effect.add") && shatter.flag(reply, "changed") {
             saved_here = ""
@@ -576,13 +572,13 @@ priv fn after_ingest(name: str, doc: str, initial: str, execution: WorkflowExecu
         if op == "history.tag" { meta = capture(shatter.text(meta, "id")) }
         changed = changed || shatter.flag(reply, "changed")
         requests.push(request.clone())
-        results.push(shatter.put(reply, "ask", shatter.quote(op)))
+        results.push(shatter.put_text(reply, "ask", op))
     }
-    let final = shatter.put(shatter.put(if shatter.text(meta, "id") == id { initial.clone() } else {
+    let final = shatter.put(shatter.put_text(if shatter.text(meta, "id") == id { initial.clone() } else {
         shatter.put_text(meta, "input_id", id)
-    }, "workflow_name", shatter.quote(name)), "changed", "$changed")
+    }, "workflow_name", name), "changed", "$changed")
     final = visible_record("${home()}/captures", final)
-    if !saved_here.is_empty() { final = shatter.put(final, "saved", shatter.quote(saved_here)) }
+    if !saved_here.is_empty() { final = shatter.put_text(final, "saved", saved_here) }
     shatter.put(final, "results", "[${std.text.join(results, ",")}]")
 }
 
@@ -603,7 +599,7 @@ priv fn workflow_source(request: str, doc: str) -> str needs { World } {
     if !shatter.field(input, "workflow").is_null() || !shatter.field(input, "every").is_null() || !shatter.field(input, "out").is_null() {
         return shatter.refuse("usage", "Use a single capture and save inside steps.")
     }
-    input = shatter.put(shatter.put(input, "ask", "\"capture\""), "dry", "$dry")
+    input = shatter.put(shatter.put_text(input, "ask", "capture"), "dry", "$dry")
     answer(shatter.put(shatter.put(input, "save", "false"), "copy", "false"))
 }
 
@@ -656,7 +652,7 @@ pub fn ask_capture_goal(request: str) -> bool needs { World } {
 pub fn still_policy(request: str) -> str needs { World } {
     if !capture_defaults(request) || !shatter.field(request, "copy").is_null() || !shatter.field(request, "save").is_null() { return request.clone() }
     let name = setting_value("default_workflow").as_str() ?? ""
-    if !name.is_empty() { return shatter.put(request, "workflow", shatter.quote(name)) }
+    if !name.is_empty() { return shatter.put_text(request, "workflow", name) }
     let copy = setting_value("copy_after_capture").as_bool() ?? true
     let save = setting_value("save_after_capture").as_bool() ?? true
     shatter.put(shatter.put(request, "copy", "$copy"), "save", "$save")
@@ -845,12 +841,7 @@ priv fn workflow_finish(run: str, reply: str) needs { World } {
 }
 
 priv fn reply_summary(reply: str) -> str {
-    let out = "{}"
-    for key in ["id", "input_id", "saved", "goal", "code", "error", "step", "changed"] {
-        let field = shatter.field(reply, key)
-        if !field.is_null() { out = shatter.put(out, key, field.encode()) }
-    }
-    out
+    shatter.copy_fields("{}", reply, ["id", "input_id", "saved", "goal", "code", "error", "step", "changed"])
 }
 
 priv fn workflow_queue(name: str, doc: str, initial: str, goal: bool, front: bool) -> str needs { World } {
@@ -885,7 +876,7 @@ priv fn workflow_queue(name: str, doc: str, initial: str, goal: bool, front: boo
         workflow_finish(run, reply)
         return reply
     }
-    shatter.put(shatter.put_text(visible_record("${home()}/captures", initial), "run", run), "state", "\"queued\"")
+    shatter.put_text(shatter.put_text(visible_record("${home()}/captures", initial), "run", run), "state", "queued")
 }
 
 priv fn workflow_wait(run: str, step: u64, op: str, limit: u64, front: bool) -> str needs { World } {

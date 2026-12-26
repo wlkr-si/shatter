@@ -151,8 +151,8 @@ priv fn edit_output(item: shatter.Capture, dir: str, request: str, doc: shatter.
         }
     }
     if external { let _ = std.sys.Fs.copy_file_with(stage, out, std.sys.CopyOptions { overwrite: .FailIfExists })? }
-    result = shatter.put(shatter.put(result, "path", shatter.quote(out)), "out", shatter.quote(out))
-    shatter.put(shatter.put(result, "id", shatter.quote(item.id)), "changed", "true")
+    result = shatter.put_text(shatter.put_text(result, "path", out), "out", out)
+    shatter.put(shatter.put_text(result, "id", item.id), "changed", "true")
 }
 
 priv fn publish_edit(id: str, saved: str, old_stack: str, history: shatter.EditHistory, after: str, render: str, thumb: str, picture: bool = true, assets: str = "") -> str needs { World } fails { std.sys.IoError } {

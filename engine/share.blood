@@ -556,7 +556,7 @@ priv fn send_uploader(spec: shatter.Sxcu, context: ShareContext, file: str, tran
 priv fn receipt_warning(receipt: str, message: str) -> str {
     let existing = shatter.text(receipt, "warning")
     let warning = if existing.is_empty() { message.clone() } else { "$existing $message" }
-    shatter.put(receipt, "warning", shatter.quote(warning))
+    shatter.put_text(receipt, "warning", warning)
 }
 
 priv fn keep_receipt(path: str, receipt: str) -> str needs { std.sys.Fs } {
@@ -687,10 +687,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         let made = outgoing(capture_id, encode)
         if share_problem(made) { return made }
         revision = shatter.field(made, "revision").encode()
-        for key in ["format", "bytes", "quality", "lossless", "max_bytes", "w", "h"] {
-            let value = shatter.field(made, key)
-            if !value.is_null() { encoding = shatter.put(encoding, key, value.encode()) }
-        }
+        encoding = shatter.copy_fields(encoding, made, ["format", "bytes", "quality", "lossless", "max_bytes", "w", "h"])
     }
     let source = if stored { out.clone() } else { file.clone() }
     let receipt_path = "${profile_dir()}/share-$generated.json"
@@ -719,7 +716,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         }
     }
     let reply = if storage {
-        store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put(request, "transfer", shatter.quote(transfer))) catch {
+        store_upload(StoreJob { spec: raw.clone(), key, file: source }, shatter.put_text(request, "transfer", transfer)) catch {
             std.sys.IoError { kind, .. } => file_error(kind),
         }
     } else { send_uploader(spec, context, source, transfer, request) catch {
@@ -729,6 +726,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         let cleared = shatter.native.call("clipboard.retract",ticket)
         reply = shatter.put(reply, "retracted", std.json.encode(shatter.flag(cleared, "changed")))
     }
+    let receipt_keys: Vec<str> = ["id", "uploader", "capture", "transfer"]
     if share_problem(reply) {
         let sent = shatter.field(reply, "sent").as_u64() ?? 0
         if !shatter.flag(reply, "unconfirmed") && sent == 0 {
@@ -737,18 +735,16 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
         }
         let detail = shatter.field(reply, "receipt")
         let unsure = if detail.is_object() { detail.encode() } else { share_receipt(pending) }
-        let unsure = shatter.put(shatter.put(shatter.put(unsure, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
-        let kept = keep_receipt(receipt_path, shatter.put(unsure, "transfer", shatter.quote(transfer)))
+        let kept = keep_receipt(receipt_path, shatter.copy_fields(unsure, pending, receipt_keys))
         let refusal = shatter.refuse(shatter.text(reply, "code"), "${shatter.text(reply, "error")} It may have finished. Check upload $generated in share history.")
-        let result = shatter.put(shatter.put(refusal, "id", shatter.quote(generated)), "unconfirmed", "true")
+        let result = shatter.put(shatter.put_text(refusal, "id", generated), "unconfirmed", "true")
         if !prediction.is_empty() { result = shatter.put(result, "retracted", shatter.field(reply,"retracted").encode()) }
         return shatter.put_text(result, "warning", shatter.text(kept, "warning"))
     }
     let deletion = shatter.text(reply, "deletion")
-    let receipt = shatter.put(reply, "deletion", shatter.quote(""))
+    let receipt = shatter.put_text(reply, "deletion", "")
     if stored { receipt = shatter.put(shatter.put(receipt, "encoding", encoding), "revision", revision) }
-    let receipt = shatter.put(shatter.put(shatter.put(receipt, "id", shatter.quote(generated)), "uploader", shatter.quote(id)), "capture", shatter.quote(capture_id))
-    let receipt = shatter.put(shatter.put(receipt, "transfer", shatter.quote(transfer)), "changed", "true")
+    let receipt = shatter.put(shatter.copy_fields(receipt, pending, receipt_keys), "changed", "true")
     if !destination.is_empty() {
         let local_receipt = shatter.put(receipt, "folder_store", raw)
         return share_receipt(keep_receipt(receipt_path, local_receipt))
@@ -764,7 +760,7 @@ priv fn share_run(id: str, request: str, stored: bool) -> str needs { World } fa
     defer { let _ = recover_journal(journal, receipt_path, "") ?? "" }
     let sealed = shatter.native.call("secret.link", "{\"url\":${shatter.quote(deletion)},\"journal\":${shatter.quote(journal)}}")
     if share_problem(sealed) { return keep_receipt(receipt_path, receipt_warning(receipt, shatter.text(sealed, "error"))) }
-    keep_receipt(receipt_path, shatter.put(receipt, "deletion", shatter.quote(shatter.text(sealed, "link"))))
+    keep_receipt(receipt_path, shatter.put_text(receipt, "deletion", shatter.text(sealed, "link")))
 }
 
 priv fn share_receipt(item: str) -> str {
@@ -816,7 +812,7 @@ priv fn share_delete(id: str, request: str) -> str needs { World } fails { std.s
         if !deletion.is_empty() && !shatter.flag(request, "dry") {
             let cleared = remove_credentials(credential_references(deletion))
             if !cleared.is_empty() { return cleared }
-            std.sys.Fs.write_atomic(path, shatter.put(item, "deletion", shatter.quote("")))?
+            std.sys.Fs.write_atomic(path, shatter.put_text(item, "deletion", ""))?
         }
         return "{\"changed\":false}"
     }
@@ -839,7 +835,7 @@ priv fn share_delete(id: str, request: str) -> str needs { World } fails { std.s
     std.sys.Fs.write_atomic(path, shatter.put(item, "deleted", "true"))?
     let cleared = remove_credentials(credential_references(deletion))
     if !cleared.is_empty() { return cleared }
-    std.sys.Fs.write_atomic(path, shatter.put(shatter.put(item, "deleted", "true"), "deletion", shatter.quote("")))?
+    std.sys.Fs.write_atomic(path, shatter.put_text(shatter.put(item, "deleted", "true"), "deletion", ""))?
     "{\"http\":$status,\"changed\":true}"
 }
 
@@ -1037,10 +1033,7 @@ priv fn send_tree(req: str, disconnected: || -> bool) -> str needs { World } fai
         if share_problem(check) { return check }
         stats.push(std.sys.Fs.lstat(path)?)
         let input = "{\"ask\":\"uploader.test\",\"id\":${shatter.quote(id)},\"path\":${shatter.quote(path)},\"dry\":true}"
-        for key in ["retries","fallback","timeout","answers","choice","value_path"] {
-            let value = shatter.field(req, key)
-            if !value.is_null() { input = shatter.put(input, key, value.encode()) }
-        }
+        input = shatter.copy_fields(input, req, ["retries","fallback","timeout","answers","choice","value_path"])
         let preview = deliver(id, input, false, until)?
         if share_problem(preview) { return preview }
         for target in [id.clone(), shatter.text(input, "fallback")] {
@@ -1144,10 +1137,7 @@ priv fn profile_output(id: str, request: str) -> str needs { World } fails { std
     if kind.is_empty() {
         portable = shatter.backup_profile(shatter.modern_profile(spec)).replace(shatter.BACKUP_REQUIRED,"REPLACE_CREDENTIAL")
     } else {
-        for key in ["Storage","Endpoint","Folder","Link","Host","Port","TLSMode","ContentType","Region","Expires","RenameBucket","NoOverwrite","AllowInsecure"] {
-            let value = shatter.field(raw,key)
-            if !value.is_null() { portable = shatter.put(portable,key,value.encode()) }
-        }
+        portable = shatter.copy_fields(portable, raw, ["Storage","Endpoint","Folder","Link","Host","Port","TLSMode","ContentType","Region","Expires","RenameBucket","NoOverwrite","AllowInsecure"])
         if kind == "s3" {
             portable = shatter.put_text(shatter.put_text(portable,"AccessKey","REPLACE_CREDENTIAL"),"SecretKey","REPLACE_CREDENTIAL")
         } else if kind == "ftp" || kind == "ftps" {

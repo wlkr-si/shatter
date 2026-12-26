@@ -71,10 +71,7 @@ priv fn film_gif(item: FilmSnapshot, mut doc: shatter.EditDocument, plan: shatte
     if !shatter.text(rendered,"code").is_empty() { return rendered }
     let max = shatter.field(request,"max_bytes").as_u64() ?? 134217728
     let options = "{\"path\":${shatter.quote(movie)},\"out\":${shatter.quote(gif)},\"fps\":$fps,\"width\":$width,\"max_bytes\":$max,\"fixed_fps\":$fixed,\"client\":$client}"
-    for key in ["palette", "colors", "dither"] {
-        let value = shatter.field(request, key)
-        if !value.is_null() { options = shatter.put(options, key, value.encode()) }
-    }
+    options = shatter.copy_fields(options, request, ["palette", "colors", "dither"])
     let result = shatter.native.call("video.gif",options)
     if !shatter.text(result,"code").is_empty() { return result }
     let refused = film_publish(item,gif,out,false,client)?

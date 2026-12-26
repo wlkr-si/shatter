@@ -441,16 +441,11 @@ priv fn effect_add(request: str) -> str needs { World } fails { std.sys.IoError 
     let sequence = effect_sequence(request)?
     if !shatter.text(sequence, "error").is_empty() { return sequence }
     let req = shatter.put(request, "effects", std.json.encode(shatter.field(sequence, "effects")))
-    edit(shatter.put(req, "ask", "\"edit.effects\""))
+    edit(shatter.put_text(req, "ask", "edit.effects"))
 }
 
 priv fn effect_encoding(input: str, source: str) -> str needs { std.sys.Fs, std.sys.Env } {
-    let options = picture_encoding(input, source)
-    for key in ["format", "quality"] {
-        let value = shatter.field(source, key)
-        if !value.is_null() { options = shatter.put(options, key, value.encode()) }
-    }
-    options
+    shatter.copy_fields(picture_encoding(input, source), source, ["format", "quality"])
 }
 
 priv fn effect_capture(id: str, added: Vec<Map<str, std.json.Value>>, out: str, dry: bool, sheet: bool, options: str) -> str needs { World } {
@@ -458,7 +453,7 @@ priv fn effect_capture(id: str, added: Vec<Map<str, std.json.Value>>, out: str, 
     let render = "{\"append_effects\":${std.json.encode(added)},\"out\":${shatter.quote(target)},\"dry\":$dry}"
     let result = outgoing(id, if sheet { render } else { effect_encoding(render, options) })
     if !sheet || !shatter.text(result, "error").is_empty() { return result }
-    if dry { return shatter.put(result, "path", shatter.quote(out)) }
+    if dry { return shatter.put_text(result, "path", out) }
     defer { std.sys.Fs.remove(target) ?? () }
     shatter.native.call("effects.sheet", effect_encoding("{\"path\":${shatter.quote(target)},\"out\":${shatter.quote(out)}}", options))
 }

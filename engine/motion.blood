@@ -92,7 +92,7 @@ pub fn handoff_to_editor(session: str) needs { World } {
         if key == "render" || key.starts_with("render-") { tiles.push((part.get("rect") ?? .Null).encode()) }
     }
     let height = (tree.get("viewport") ?? .Null).at(1) ?? .Null
-    let input = shatter.put("{}", "session", shatter.quote(session))
+    let input = shatter.put_text("{}", "session", session)
     input = shatter.put(input, "tiles", "[${std.text.join(tiles, ",")}]")
     input = shatter.put(input, "height", height.encode())
     let _ = shatter.native.call("toast.edited", input)

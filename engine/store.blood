@@ -17,7 +17,7 @@ priv fn folder_store(spec: str) -> str needs { World } fails { std.sys.IoError }
     if !(info.kind is .Dir) || resolved == "/" || resolved == private_root || resolved.starts_with("$private_root/") {
         return shatter.refuse("refused", "Pick an existing destination folder outside Shatter home.")
     }
-    shatter.put(shatter.put(spec, "Endpoint", shatter.quote(resolved)), "Directory", shatter.quote(store_identity(info)))
+    shatter.put_text(shatter.put_text(spec, "Endpoint", resolved), "Directory", store_identity(info))
 }
 
 priv fn save_store(id: str, spec: str, dry: bool) -> str needs { World } fails { std.sys.IoError } {
@@ -122,7 +122,7 @@ priv fn sftp_refusal(spec: str, trouble: str) -> str {
     } else if trouble.contains("No such file") || (trouble.contains("Can't ls:") && trouble.contains("not found")) {
         return shatter.refuse("not-found", "The SFTP file or folder was not found.")
     } else { return shatter.refuse("failed", "Check the SFTP folder, server and SSH key. Shatter cannot prompt for a password.") }
-    shatter.put(shatter.refuse("permission", message), "reason", shatter.quote(reason))
+    shatter.put_text(shatter.refuse("permission", message), "reason", reason)
 }
 
 priv fn sftp_store(job: StoreJob, request: str, seconds: u64) -> str needs { World } fails { std.sys.IoError } {
@@ -270,10 +270,10 @@ priv fn store_upload(job: StoreJob, request: str) -> str needs { World } fails {
     if share_problem(reply) && !unsure { return reply }
     let base = if unsure { receipt_warning("{\"unconfirmed\":true}", "Shatter could not confirm this upload. Check the link or delete it. ${shatter.text(reply, "warning")}") } else { reply.clone() }
     if unsure && !shatter.text(reply, "stamp").is_empty() {
-        base = shatter.put(shatter.put(base, "stamp", shatter.quote(shatter.text(reply, "stamp"))), "expires", std.json.encode(shatter.field(reply, "expires")))
+        base = shatter.put(shatter.put_text(base, "stamp", shatter.text(reply, "stamp")), "expires", std.json.encode(shatter.field(reply, "expires")))
     }
-    let object = shatter.put(shatter.put(base, "storage", shatter.quote(kind)), "key", shatter.quote(key))
-    let receipt = shatter.put(shatter.put(object, "store_id", shatter.quote(shatter.text(spec, "StoreID"))), "url", shatter.quote(url))
+    let object = shatter.put_text(shatter.put_text(base, "storage", kind), "key", key)
+    let receipt = shatter.put_text(shatter.put_text(object, "store_id", shatter.text(spec, "StoreID")), "url", url)
     if unsure { shatter.put(reply, "receipt", receipt) } else { receipt }
 }
 
@@ -319,7 +319,7 @@ priv fn http_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
         let now = std.sys.Clock.now()
         if now >= until { return shatter.refuse("timeout", "The storage transfer timed out.") }
         let remaining = std.json.encode((until-now).to_f64() / 1_000_000_000.0)
-        let args = shatter.put(shatter.put(shatter.put(base, "key", shatter.quote(key)), "method", shatter.quote(method)), "timeout", remaining)
+        let args = shatter.put(shatter.put_text(shatter.put_text(base, "key", key), "method", method), "timeout", remaining)
         let reply = shatter.native.call("secret.store-http", args)
         if share_problem(reply) { return reply }
         let status = shatter.field(reply, "status").as_u64() ?? 0
@@ -333,7 +333,7 @@ priv fn http_store(job: StoreJob, request: str, seconds: u64) -> str needs { Wor
             }
             let refusal = shatter.refuse(code, "Storage returned HTTP $status for $method.")
             if method != "PUT" || !(status == 408 || status == 500 || status == 502 || status == 504) { return refusal }
-            return shatter.put(shatter.put(shatter.put(refusal, "unconfirmed", "true"), "stamp", shatter.quote(shatter.text(reply, "stamp"))), "expires", std.json.encode(shatter.field(reply, "expires")))
+            return shatter.put(shatter.put_text(shatter.put(refusal, "unconfirmed", "true"), "stamp", shatter.text(reply, "stamp")), "expires", std.json.encode(shatter.field(reply, "expires")))
         }
         if final { return reply }
     }
@@ -360,5 +360,5 @@ priv fn store_link(receipt: str, until: u64 = 0) -> str needs { World } {
     }
     let reply = shatter.native.call("secret.store-http", "{\"method\":\"GET\",\"spec\":$spec,\"key\":${shatter.quote(key)},\"stamp\":${shatter.quote(stamp)}}")
     if share_problem(reply) { return receipt_warning(item, "The upload succeeded but Shatter could not sign its link.") }
-    shatter.put(item, "url", shatter.quote(shatter.text(reply, "url")))
+    shatter.put_text(item, "url", shatter.text(reply, "url"))
 }

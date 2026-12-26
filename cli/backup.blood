@@ -91,7 +91,7 @@ priv fn uninstall_result(keep_data: bool, dry: bool) -> str needs { World } fail
     let credentials = if keep_data || dev { "retained" } else if dry { "would-remove" } else { "removed" }
     if dry {
         let preview = uninstall_reply(plan, moved, true)
-        return shatter.put(shatter.put(preview, "credentials", shatter.quote(credentials)), "credential_references", "${accounts.len()}")
+        return shatter.put(shatter.put_text(preview, "credentials", credentials), "credential_references", "${accounts.len()}")
     }
     if !shatter.native.Apple.load() { return shatter.native.unavailable() }
     let stopped = lifecycle("uninstall", false)
@@ -109,7 +109,7 @@ priv fn uninstall_result(keep_data: bool, dry: bool) -> str needs { World } fail
     if !shatter.text(cleaned, "error").is_empty() {
         return shatter.put(shatter.put(shatter.put(cleaned, "trashed", std.json.encode(moved)), "keychain_items_removed", "$removed"), "changed", "true")
     }
-    shatter.put(shatter.put(reply, "credentials", shatter.quote(credentials)), "keychain_items_removed", "$removed")
+    shatter.put(shatter.put_text(reply, "credentials", credentials), "keychain_items_removed", "$removed")
 }
 
 pub fn uninstall_command(args: Vec<str>, dry: bool) -> str needs { World } {

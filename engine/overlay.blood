@@ -86,7 +86,7 @@ priv fn start_pick(request: str) -> str needs { World } {
     if purpose == "record" && !recording.is_empty() { options = shatter.put_text(options, "recording", recording) }
     args = shatter.put(args, "options", options)
     args = shatter.put(args, "last", last)
-    args = shatter.put(args, "purpose", shatter.quote(purpose))
+    args = shatter.put_text(args, "purpose", purpose)
     shatter.native.call("overlay.freeze", shatter.put_text(args, "after_select", after_select))
 }
 
@@ -169,7 +169,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str, huma
     let plain = areas.len() == 1 && areas[0].shape == "rectangle" && s.marks(bounds, 1) == "[]"
     let lift = state.front && ((state.options.get("overlay_animation") ?? .Null).as_bool() ?? true) && exit == "return" && plain && (setting_value("toast").as_bool() ?? true) && (setting_value("default_workflow").as_str() ?? "").is_empty() && !ask_capture_goal("{}")
     defer {
-        if lift { let _ = shatter.native.call("toast.cancel", shatter.put("{}", "lift", shatter.quote(state.session))) }
+        if lift { let _ = shatter.native.call("toast.cancel", shatter.put_text("{}", "lift", state.session)) }
     }
     let result = if lift {
         shatter.native.call("overlay.lift", shatter.put(token, "group", std.json.encode(groups[0])))
@@ -207,19 +207,19 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str, human
         let closed = close_pick(token)
         if !shatter.flag(closed, "changed") { return closed }
         if state.purpose == "record" {
-            let input = shatter.put(shatter.put(rect, "ask", "\"record.start\""), "controls", "${state.front}")
+            let input = shatter.put(shatter.put_text(rect, "ask", "record.start"), "controls", "${state.front}")
             let recording = (state.options.get("recording") ?? .Null).as_str() ?? ""
             if !recording.is_empty() {
                 return record_press(shatter.put_text(shatter.put_text(input, "key", "area"), "recording", recording))
             }
             return record(shatter.put(input, "front", "${state.front}"))
         }
-        return answer(shatter.put(rect, "ask", "\"scroll.start\""))
+        return answer(shatter.put_text(rect, "ask", "scroll.start"))
     }
     if state.purpose != "text" { return finish_areas(state, token, exit, request, human) }
     let file = "${home()}/run/outbox/transfer-pick-${state.session}.png"
     defer { std.sys.Fs.remove(file) ?? () }
-    let result = shatter.native.call("overlay.act", shatter.put(shatter.put(token, "confirm", shatter.quote(file)), "rect", rect))
+    let result = shatter.native.call("overlay.act", shatter.put(shatter.put_text(token, "confirm", file), "rect", rect))
     if !shatter.flag(result, "confirmed") {
         if (state.options.get("overlay_restrict_pointer") ?? .Null).as_bool() ?? false { let _ = close_pick(token) }
         return result
@@ -234,13 +234,13 @@ priv fn finish_pick(state: PickState, token: str, exit: str, request: str, human
 }
 
 priv fn pick_failure(reply: str, id: str) -> str {
-    shatter.put(shatter.put(reply, "changed", "true"), "id", shatter.quote(id))
+    shatter.put_text(shatter.put(reply, "changed", "true"), "id", id)
 }
 
 priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: str, request: str, lift: str, human: bool) -> str needs { World } {
     let rect = std.json.encode(group.rect)
     let meta = shatter.put(rect, "scale", "$scale")
-    let input = shatter.put(shatter.put(meta, "source", "\"overlay\""), "name", "\"Selection.png\"")
+    let input = shatter.put_text(shatter.put_text(meta, "source", "overlay"), "name", "Selection.png")
     let masked = group.areas.len() > 1 || group.areas[0].shape != "rectangle"
     let document = if masked { "{\"marks\":$marks,\"preserve_alpha\":true}" } else if marks != "[]" { "{\"marks\":$marks}" } else { "" }
     let receipt = ingest_selection(group.out, input, document)
@@ -262,8 +262,8 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: s
             if front && exit == "save" { announce_capture(shatter.put(failed, "save_failed", "true"), rect, "") }
             return failed
         }
-        receipt = shatter.put(shatter.put(receipt, "action", shatter.quote(exit)), "result", action)
-        if exit == "save" { receipt = shatter.put(receipt, "saved", shatter.quote(shatter.text(action, "path"))) }
+        receipt = shatter.put(shatter.put_text(receipt, "action", exit), "result", action)
+        if exit == "save" { receipt = shatter.put_text(receipt, "saved", shatter.text(action, "path")) }
     } else if front {
         let finished = try { finish_still(receipt, "{}", human)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if !shatter.text(finished, "error").is_empty() {
@@ -349,7 +349,7 @@ priv fn pick_update(mut state: PickState, current: str, request: str, token: str
         if !shatter.text(ended, "error").is_empty() { return ended }
         reply = shatter.put(reply, "open", "false")
     }
-    shatter.put(shatter.put(reply, "copied", shatter.quote(value)), "changed", "true")
+    shatter.put(shatter.put_text(reply, "copied", value), "changed", "true")
 }
 
 priv fn change_size(mut s: shatter.Selection, key: str, request: str, mut saved: bool) -> str needs { World } {

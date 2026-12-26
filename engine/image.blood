@@ -20,11 +20,7 @@ priv fn movie_output_format(format: str) -> bool {
 }
 
 priv fn picture_encoding(base: str, source: str) -> str needs { std.sys.Fs, std.sys.Env } {
-    let input = base.clone()
-    for key in ["lossless", "max_bytes", "optimize_png", "png_colors", "png_level", "png_filter", "dither", "jpeg_chroma", "bmp_depth", "jpeg_above_bytes"] {
-        let option = shatter.field(source, key)
-        if !option.is_null() { input = shatter.put(input, key, option.encode()) }
-    }
+    let input = shatter.copy_fields(base, source, ["lossless", "max_bytes", "optimize_png", "png_colors", "png_level", "png_filter", "dither", "jpeg_chroma", "bmp_depth", "jpeg_above_bytes"])
     if shatter.field(input, "optimize_png").is_null() && (setting_value("optimize_png").as_bool() ?? false) {
         input = shatter.put(input, "optimize_png", "true")
     }
@@ -55,8 +51,7 @@ priv fn animation_output(meta: str, options: str, format: str) -> str needs { Wo
     if !shatter.text(rendered, "code").is_empty() { return rendered }
     if dry { return "{\"changed\":false,\"dry\":true,\"format\":${shatter.quote(format)},\"path\":${shatter.quote(out)}}" }
     let request = if format == "gif" {
-        let budget = shatter.field(params, "max_bytes")
-        if budget.is_null() { shatter.put_text("{}", "out", out) } else { shatter.put(shatter.put_text("{}", "out", out), "max_bytes", budget.encode()) }
+        shatter.copy_fields("{}", params, ["out", "max_bytes"])
     } else { params.clone() }
     let quality = shatter.field(options, "quality")
     if !quality.is_null() && format == "webp" { request = shatter.put(request, "quality", quality.encode()) }

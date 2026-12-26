@@ -46,7 +46,7 @@ priv fn write_clipboard(request: str) -> str needs { World } {
     if shatter.field(request, "if_change").is_null() {
         let _ = finish_copy(if source.is_empty() { shatter.text(request, "id") } else { source.clone() }, "", false)
     }
-    let reply = shatter.native.call("clipboard.write", shatter.put(request, "file_cache", shatter.quote("${home()}/run/clipboard")))
+    let reply = shatter.native.call("clipboard.write", shatter.put_text(request, "file_cache", "${home()}/run/clipboard"))
     let id = if shatter.field(request, "text").is_null() { shatter.text(request, "id") } else { "" }
     if shatter.flag(reply, "changed") { remember_clipboard(shatter.text(request, "pasteboard"), id, shatter.field(reply, "change").encode()) }
     reply
@@ -169,7 +169,7 @@ priv fn capture_area(request: str, kind: str) -> str needs { World } {
     }
     let box = std.json.decode<shatter.PickBox>(rect) ?? shatter.PickBox {}
     if !box.valid() { return shatter.refuse("usage", "Give a positive area width and height.") }
-    shatter.put(shatter.put(request, "kind", "\"region\""), "rect", std.json.encode(box))
+    shatter.put(shatter.put_text(request, "kind", "region"), "rect", std.json.encode(box))
 }
 
 priv fn take_picture(request: str, path: str) -> str needs { World } {
@@ -177,7 +177,7 @@ priv fn take_picture(request: str, path: str) -> str needs { World } {
     let from = shatter.text(request, "from")
     let input = if kind == "window" && shatter.field(request, "pid").is_null() { selected_window(request) } else { request.clone() }
     if !shatter.text(input, "error").is_empty() { return input }
-    if from.is_empty() { return shatter.native.call("screen.capture", shatter.put(input, "out", shatter.quote(path))) }
+    if from.is_empty() { return shatter.native.call("screen.capture", shatter.put_text(input, "out", path)) }
     let rect = std.json.encode(shatter.field(request, "rect"))
     let result = shatter.native.call("render", "{\"path\":${shatter.quote(from)},\"out\":${shatter.quote(path)},\"edit\":{\"crop\":$rect}}")
     if !shatter.text(result, "error").is_empty() { return result }
@@ -215,7 +215,7 @@ pub fn published_still(reply: str) -> str needs { World } {
     if out.is_empty() || !shatter.capture_id(id) || !shatter.text(reply, "error").is_empty() { return reply.clone() }
     let issue = record_saved(id, out, 0.9, reply)
     if !issue.is_empty() { return issue }
-    shatter.put(reply, "saved", shatter.quote(out))
+    shatter.put_text(reply, "saved", out)
 }
 
 priv fn finish_still(record: str, request: str, front: bool = false) -> str needs { World } fails { std.sys.IoError } {
@@ -265,12 +265,12 @@ priv fn save_still(id: str, destination: str, visible: str, mut result: str) -> 
     let export = shatter.native.call("image.convert", "{\"path\":$visible,\"out\":${shatter.quote(out)},\"exclusive\":true}")
     if !shatter.text(export, "error").is_empty() { return export }
     if out.starts_with("${home()}/run/outbox/transfer-") {
-        result = shatter.put(result, "out", shatter.quote(out))
+        result = shatter.put_text(result, "out", out)
         result = shatter.put(result, "format", shatter.field(export, "format").encode())
     } else {
         let issue = record_saved(id, out, 0.9, export)
         if !issue.is_empty() { return issue }
-        result = shatter.put(result, "saved", shatter.quote(out))
+        result = shatter.put_text(result, "saved", out)
     }
     ""
 }
@@ -328,7 +328,7 @@ priv fn capture_frame(input: str, previous: str, front: bool = false) -> str nee
         return r#"{"changed":false,"skipped":true}"#
     }
     let source = if !from.is_empty() { "file-region" } else if is_area { "region" } else { kind.clone() }
-    let meta = shatter.put(shatter.put(frame, "source", shatter.quote(source)), "name", shatter.quote("$source.png"))
+    let meta = shatter.put_text(shatter.put_text(frame, "source", source), "name", "$source.png")
     let record = ingest_target(path, meta, target)
     if !shatter.text(record, "error").is_empty() { return record }
     if is_area {
@@ -336,13 +336,10 @@ priv fn capture_frame(input: str, previous: str, front: bool = false) -> str nee
         std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", rect) ?? ()
         record = shatter.put(record, "rect", rect)
     }
-    for key in ["window", "pointer", "shadow"] {
-        let value = shatter.field(frame, key)
-        if !value.is_null() { record = shatter.put(record, key, std.json.encode(value)) }
-    }
+    record = shatter.copy_fields(record, frame, ["window", "pointer", "shadow"])
     let result = try { finish_still(record, input, front)? } catch { std.sys.IoError { kind: reason, .. } => file_error(reason) }
     if !shatter.text(result, "error").is_empty() {
-        return shatter.put(shatter.put(result, "changed", "true"), "id", shatter.quote(shatter.text(record, "id")))
+        return shatter.put_text(shatter.put(result, "changed", "true"), "id", shatter.text(record, "id"))
     }
     result
 }
@@ -429,7 +426,7 @@ priv fn timed_change(request: str) -> str needs { World } fails { std.sys.IoErro
     let plan = request.clone()
     if asset != 0 {
         let _ = std.sys.Fs.copy_file_with(from, series_file(asset), std.sys.CopyOptions { overwrite: .FailIfExists })?
-        plan = shatter.put(plan, "from", shatter.quote(series_file(asset)))
+        plan = shatter.put_text(plan, "from", series_file(asset))
     }
     let dry = shatter.flag(request, "dry")
     let changed = false

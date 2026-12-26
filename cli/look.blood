@@ -40,7 +40,7 @@ pub fn look_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let input = if live { capture_input(source, dry) }
         else { "{\"path\":${shatter.quote(picture_source(args[1]))},\"dry\":$dry}" }
     if !shatter.text(input, "error").is_empty() { return input }
-    input = shatter.put(input, "ask", shatter.quote(args[0]))
+    input = shatter.put_text(input, "ask", args[0])
     if (std.json.Value.parse(options) ?? .Null) is .Object { keys, values } {
         for j in 0..keys.len() { input = shatter.put(input, keys[j], values[j].encode()) }
     }
@@ -132,9 +132,9 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
                 if !issue.is_empty() { return usage(issue) }
                 continue
             }
-            "--from" if args[0] == "since" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
-            "--out" => { request = shatter.put(request, key, shatter.quote(absolute(value))) }
-            "--view" => { request = shatter.put(request, key, shatter.quote(value)) }
+            "--from" if args[0] == "since" => { request = shatter.put_text(request, key, absolute(value)) }
+            "--out" => { request = shatter.put_text(request, key, absolute(value)) }
+            "--view" => { request = shatter.put_text(request, key, value) }
             "--max" | "--tolerance" | "--divider" => {
                 let number = std.num.parse_u64(value) ?? return usage("Give a whole number for $option.")
                 request = shatter.put(request, key, "$number")

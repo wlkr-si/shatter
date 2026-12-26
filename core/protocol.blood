@@ -41,6 +41,16 @@ pub fn put_text(json: str, key: str, value: str) -> str {
     put_value(json, key, .Str { value: value.clone() })
 }
 
+pub fn copy_fields(base: str, source: str, keys: Vec<str>) -> str {
+    let fields = parse_json(source)
+    let result = base.clone()
+    for key in keys {
+        let value = fields.get(key) ?? .Null
+        if !value.is_null() { result = put_value(result, key, value) }
+    }
+    result
+}
+
 priv fn put_value(json: str, key: str, value: std.json.Value) -> str {
     let obj = std.json.object()
     if parse_json(json) is .Object { keys, values } {

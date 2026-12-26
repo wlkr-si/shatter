@@ -39,7 +39,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `capture.m` | `screen.permission` `screen.displays` `screen.windows` `screen.capture` `screen.pointer` `screen.color` `screen.timer`, event `capture.tick` |
 | `image.m` | `image.info` `image.convert` `image.thumb` `clipboard.read` `clipboard.write` |
 | `tools.m` | `image.compare` `image.combine` `image.split` `image.publish-folder` `image.clone` `image.cutout` `image.icon` `color.convert` `clipboard.view` `display.tool` `network` `file.hash` `saved.stamp` `saved.preserve` `saved.exchange` `saved.schedule` (event `saved.ready`) `file.metadata` `file.download` `link.open` |
-| `overlay.m` | `overlay.freeze` `overlay.open` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, event `overlay.done` |
+| `overlay.m` | `overlay.freeze` `overlay.open` `overlay.lift` `overlay.act` `overlay.state` `overlay.shot` `overlay.close`, event `overlay.done` |
 | `render.m` | `render` `render.kinds` |
 | `effects.m` | `effects.apply` `effects.list` `effects.sheet` |
 | `text.m` | `text.read` `codes.read` `codes.make` |
@@ -47,7 +47,7 @@ Each file registers its operations in one function named in `bridge.h`. Operatio
 | `record.m` | `record.start` `record.pause` `record.stop` `record.state` `video.info` `video.gif` `video.trim` `video.frame`, event `record.ended` |
 | `stitch.m` | `stitch` `scroll.start` `scroll.state` `scroll.stop` |
 | `motion.m` | `sound.play` `sound.render` |
-| `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `toast.invalidate` `open.path`, events `key` `tray` `toast` |
+| `desk.m` | `keys.set` `keys.list` `tray.set` `tray.state` `tray.shot` `toast.show` `toast.invalidate` `toast.cancel` `toast.edited` `open.path`, events `key` `tray` `toast` |
 | `system.m` | `system.pick` `system.release` `system.share` `saved.terminate`, events `saved.shutdown` `system.files` `system.link` |
 | `store.m` | `secret.store-http` `secret.store-trash` and storage profile validation through `secret.import` |
 | `net.m` | `secret.sftp-start` `secret.sftp-end` `net.send` `net.status` `net.cancel` `net.regex` `net.xml` `net.base64` `net.public-link` `secret.import` `secret.link` `secret.set` `secret.has` `secret.remove` `secret.remove-many` |

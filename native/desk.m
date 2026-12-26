@@ -1,6 +1,6 @@
 #import "bridge.h"
 #import <Carbon/Carbon.h>
-#import <QuartzCore/QuartzCore.h>
+#import "motion.h"
 
 static NSDictionary<NSNumber *, NSString *> *actions;
 static NSDictionary<NSNumber *, NSValue *> *bindings;
@@ -8,6 +8,8 @@ static NSDictionary *shortcuts;
 static NSStatusItem *statusItem;
 static NSArray *menuItems;
 static NSPanel *toast;
+static NSString *incoming;
+static void InterruptToast(void);
 
 static NSNumber *Chord(NSString *text) {
   if (![text isKindOfClass:NSString.class]) return nil;
@@ -40,6 +42,7 @@ static OSStatus HotKey(EventHandlerCallRef next, EventRef event, void *context) 
   EventHotKeyID key;
   if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key) != noErr ||
       key.signature != 'Shtr' || !actions[@(key.id)]) return eventNotHandledErr;
+  InterruptToast();
   ShatterEmit(@"key",@{@"name":actions[@(key.id)],@"front":@YES});
   return noErr;
 }
@@ -215,6 +218,10 @@ static NSArray<NSDictionary *> *ToastButtons(void) {
 @end
 
 @implementation SHToastButton
+- (void)highlight:(BOOL)flag {
+  [super highlight:flag];
+  SHAnimate(self,flag ? SHRest : SHPressed,flag ? SHPressed : SHRest);
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 @end
 
@@ -234,9 +241,19 @@ static NSArray<NSDictionary *> *ToastButtons(void) {
 
 static SHToastView *preview;
 
-static BOOL CloseToast(void) {
-  if (!preview) return NO;
+static void InterruptToast(void) {
+  SHInterrupt();
+  incoming = nil;
   [toast orderOut:nil];
+  toast = nil;
+  preview = nil;
+}
+
+static BOOL CloseToast(void) {
+  if (!preview && !toast) return NO;
+  SHInterrupt();
+  incoming = nil;
+  SHDismiss(toast);
   toast = nil;
   preview = nil;
   return YES;
@@ -271,6 +288,7 @@ static NSImage *ToastIcon(NSDictionary *control) {
     button.toolTip = control[@"title"];
     button.accessibilityIdentifier = control[@"key"];
     button.accessibilityLabel = control[@"title"];
+    button.wantsLayer = YES;
     button.hidden = YES;
     [self addSubview:button];
     [buttons addObject:button];
@@ -289,7 +307,10 @@ static NSImage *ToastIcon(NSDictionary *control) {
 }
 - (void)hover:(BOOL)on {
   self.hovered = on;
-  for (NSButton *button in self.buttons) button.hidden = !on;
+  for (NSButton *button in self.buttons) {
+    button.hidden = !on;
+    if (on) SHAnimate(button,SHHidden,SHRest);
+  }
   self.needsDisplay = YES;
   if (!on) [self expireLater];
 }
@@ -301,24 +322,25 @@ static NSImage *ToastIcon(NSDictionary *control) {
     if (preview == self) CloseToast();
     return;
   }
-  ShatterEmit(@"toast",@{@"name":name,@"id":_captureID,@"path":_file.path,@"front":@YES});
+  ShatterEmit(@"toast",@{@"name":name,@"id":_captureID,@"path":_file.path,@"front":@YES,@"session":_token});
 }
 - (void)drawRect:(NSRect)dirty {
   NSRect frame = self.bounds;
   [[NSColor colorWithWhite:0.045 alpha:1] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:frame xRadius:8 yRadius:8] fill];
+  if (SHContrast()) {
+    [NSColor.whiteColor setStroke];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,.5,.5) xRadius:8 yRadius:8] stroke];
+  }
   [NSGraphicsContext saveGraphicsState];
-  NSRect image = NSInsetRect(frame,4,4);
-  CGFloat ratio = MIN(image.size.width/_image.size.width,image.size.height/_image.size.height);
-  NSSize fitted = NSMakeSize(round(_image.size.width*ratio),round(_image.size.height*ratio));
-  image = NSMakeRect(floor(NSMidX(image)-fitted.width/2),floor(NSMidY(image)-fitted.height/2),fitted.width,fitted.height);
+  NSRect image = SHFit(_image.size,NSInsetRect(frame,4,4));
   [[NSBezierPath bezierPathWithRoundedRect:image xRadius:5 yRadius:5] addClip];
   [_image drawInRect:image fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
       respectFlipped:YES hints:@{NSImageHintInterpolation:@(NSImageInterpolationHigh)}];
   [NSGraphicsContext restoreGraphicsState];
   if (!self.hovered && !self.mirrorButtons) return;
   NSRect strip = [self strip];
-  [[NSColor colorWithWhite:0.06 alpha:0.97] setFill];
+  [[NSColor colorWithWhite:0.06 alpha:SHSolid() || SHContrast() ? 1 : .97] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:strip xRadius:5 yRadius:5] fill];
   if (self.mirrorButtons) {
     NSUInteger i = 0;
@@ -331,12 +353,16 @@ static NSImage *ToastIcon(NSDictionary *control) {
     }
   }
 }
-- (void)mouseDown:(NSEvent *)e { _dragging = NO; }
+- (void)mouseDown:(NSEvent *)e {
+  _dragging = NO;
+  SHAnimate(self,SHRest,SHPressed);
+}
 - (void)mouseDragged:(NSEvent *)e {
   if (_dragging) return;
   _dragging = YES;
+  SHAnimate(self,SHPressed,SHDragged);
   NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:_file];
-  [drag setDraggingFrame:self.bounds contents:_image];
+  [drag setDraggingFrame:SHFit(_image.size,NSInsetRect(self.bounds,4,4)) contents:_image];
   [self beginDraggingSessionWithItems:@[drag] event:e source:self];
 }
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
@@ -345,11 +371,12 @@ static NSImage *ToastIcon(NSDictionary *control) {
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
   _dragging = NO;
   if (preview == self && op != NSDragOperationNone) CloseToast();
-  else [self expireLater];
+  else { SHAnimate(self,SHDragged,SHRest); [self expireLater]; }
 }
 - (void)mouseUp:(NSEvent *)e {
   if (_dragging) return;
-  ShatterEmit(@"toast",@{@"name":@"edit",@"id":_captureID,@"path":_file.path,@"front":@YES});
+  SHAnimate(self,SHPressed,SHRest);
+  ShatterEmit(@"toast",@{@"name":@"edit",@"id":_captureID,@"path":_file.path,@"front":@YES,@"session":_token});
 }
 @end
 
@@ -366,6 +393,36 @@ static BOOL ToastShot(SHToastView *view, NSString *out, BOOL hover, NSError **er
   return written;
 }
 
+static NSPanel *ToastPanel(SHToastView *view, NSRect target) {
+  NSPanel *panel = [[NSPanel alloc] initWithContentRect:target styleMask:NSWindowStyleMaskBorderless |
+    NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+  panel.level = NSPopUpMenuWindowLevel;
+  panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+  panel.animationBehavior = NSWindowAnimationBehaviorNone;
+  panel.opaque = NO;
+  panel.backgroundColor = NSColor.clearColor;
+  panel.hasShadow = YES;
+  panel.hidesOnDeactivate = NO;
+  panel.contentView = view;
+  view.wantsLayer = YES;
+  return panel;
+}
+
+void SHBeginToast(NSImage *image, NSRect source, NSString *session) {
+  InterruptToast();
+  NSRect target = SHToastFrame(source,image.size);
+  SHToastView *view = [[SHToastView alloc] initWithFrame:(NSRect){NSZeroPoint,target.size}];
+  view.image = image;
+  NSPanel *panel = ToastPanel(view,target);
+  incoming = session;
+  toast = panel;
+  panel.ignoresMouseEvents = YES;
+  SHFly(image,source,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+    if (toast == panel && [session isEqual:incoming]) InterruptToast();
+  });
+}
+
 static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
   NSString *path = input[@"path"];
   NSImage *image = path.length ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
@@ -373,8 +430,7 @@ static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
     *error = ShatterRefusal(@"not-found",@"Give the path of a readable picture.");
     return nil;
   }
-  CGFloat scale = MIN(208/image.size.width,136/image.size.height);
-  NSSize size = NSMakeSize(MAX(144,round(image.size.width*scale)+8),MAX(56,round(image.size.height*scale)+8));
+  NSSize size = SHToastSize(image.size);
   SHToastView *view = [[SHToastView alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
   view.image = image;
   view.captureID = input[@"id"] ?: @"";
@@ -388,62 +444,36 @@ static NSDictionary *ShowToast(NSDictionary *input, NSError **error) {
   NSString *out = [input[@"out"] isKindOfClass:NSString.class] ? input[@"out"] : nil;
   if (out.length && !ToastShot(view,out,[input[@"hover"] boolValue],error)) return nil;
   BOOL visible = [input[@"front"] isEqual:@YES];
-  BOOL animated = visible && [input[@"from"] isKindOfClass:NSDictionary.class] && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-  if (visible || !out.length) {
-    CloseToast();
+  BOOL animated = visible && !SHReduceMotion();
+  NSString *session = input[@"lift"];
+  if (visible && session.length) {
+    if (![session isEqual:incoming] || !toast) return @{@"changed":@NO,@"interrupted":@YES};
+    incoming = nil;
     preview = view;
-  }
-  if (visible) {
-    NSDictionary *from = animated ? input[@"from"] : nil;
-    for (NSString *key in @[@"x",@"y",@"w",@"h"]) {
-      if (![from[key] isKindOfClass:NSNumber.class] || fabs([from[key] doubleValue]) > 65536) from = nil;
-    }
-    NSRect start = NSMakeRect([from[@"x"] doubleValue],[from[@"y"] doubleValue],[from[@"w"] doubleValue],[from[@"h"] doubleValue]);
-    start.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(start);
-    NSScreen *display = NSScreen.screens.firstObject;
-    for (NSScreen *screen in NSScreen.screens) {
-      if (NSPointInRect(NSIsEmptyRect(start) ? NSEvent.mouseLocation : NSMakePoint(NSMidX(start),NSMidY(start)),screen.frame)) display = screen;
-    }
-    NSRect target = NSMakeRect(NSMaxX(display.visibleFrame)-size.width-18,NSMinY(display.visibleFrame)+18,size.width,size.height);
-    if (NSIsEmptyRect(start)) animated = NO;
-    NSPanel *panel = [[NSPanel alloc] initWithContentRect:target styleMask:NSWindowStyleMaskBorderless |
-      NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-    panel.level = NSPopUpMenuWindowLevel;
-    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    panel.animationBehavior = NSWindowAnimationBehaviorNone;
-    panel.opaque = NO;
-    panel.backgroundColor = NSColor.clearColor;
-    panel.hasShadow = YES;
-    panel.hidesOnDeactivate = NO;
-    panel.contentView = view;
+    toast.contentView = view;
     view.wantsLayer = YES;
-    toast = panel;
-    if (animated) {
-      [panel setFrame:start display:NO];
-      view.layer.backgroundColor = NSColor.blackColor.CGColor;
-      CALayer *shade = [CALayer layer];
-      shade.frame = view.bounds;
-      shade.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
-      shade.backgroundColor = NSColor.blackColor.CGColor;
-      shade.opacity = 0;
-      [view.layer addSublayer:shade];
-      CAKeyframeAnimation *dip = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-      dip.values = @[@0,@0.22,@0];
-      dip.duration = 0.09;
-      [shade addAnimation:dip forKey:@"shutter"];
-      [panel orderFrontRegardless];
-      [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        context.duration = 0.205;
-        context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.25 :0.74 :0.26 :1];
-        [panel.animator setFrame:target display:YES];
-      } completionHandler:^{
-        [shade removeFromSuperlayer];
-        view.layer.backgroundColor = NSColor.clearColor.CGColor;
-      }];
-    } else {
-      [panel orderFrontRegardless];
-    }
+    toast.ignoresMouseEvents = NO;
     [view expireLater];
+  } else if (visible || !out.length) {
+    InterruptToast();
+    preview = view;
+    if (visible) {
+      NSDictionary *from = [input[@"from"] isKindOfClass:NSDictionary.class] ? input[@"from"] : nil;
+      for (NSString *key in @[@"x",@"y",@"w",@"h"]) {
+        if (![from[key] isKindOfClass:NSNumber.class] || fabs([from[key] doubleValue]) > 65536) from = nil;
+      }
+      NSRect start = NSMakeRect([from[@"x"] doubleValue],[from[@"y"] doubleValue],[from[@"w"] doubleValue],[from[@"h"] doubleValue]);
+      start.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(start);
+      NSRect target = SHToastFrame(start,image.size);
+      NSPanel *panel = ToastPanel(view,target);
+      toast = panel;
+      if (!NSIsEmptyRect(start)) SHFly(image,start,target,NO,^{ if (toast == panel) [panel orderFrontRegardless]; });
+      else {
+        SHAnimate(view,SHEnter,SHRest);
+        [panel orderFrontRegardless];
+      }
+      [view expireLater];
+    }
   }
   return @{@"changed":@YES,@"open":(preview == view ? @YES : @NO),@"visible":@(visible),@"animated":@(animated),
     @"file":path,@"path":out ?: @"",@"id":view.captureID,@"buttons":ToastButtons(),@"drag":@"copy"};
@@ -511,8 +541,37 @@ void ShatterOpenDesk(void) {
   ShatterRegisterMain(@"toast.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return ToastState();
   });
+  ShatterRegisterMain(@"toast.cancel", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    BOOL match = [incoming isEqual:input[@"lift"]];
+    if (match) InterruptToast();
+    return @{@"changed":@(match)};
+  });
+  ShatterRegisterMain(@"toast.edited", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    if (![preview.token isEqual:input[@"session"]] || !toast.visible) return @{@"changed":@NO};
+    NSImage *picture = preview.image;
+    NSRect start = toast.frame;
+    InterruptToast();
+    NSArray *rect = input[@"rect"];
+    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if ([rect isKindOfClass:NSArray.class] && rect.count == 4 && [app.bundleIdentifier isEqual:@"si.wlkr.shatter.window"]) {
+      NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,kCGNullWindowID));
+      for (NSDictionary *window in windows) {
+        if ([window[(id)kCGWindowOwnerPID] intValue] != app.processIdentifier || [window[(id)kCGWindowLayer] intValue]) continue;
+        CGRect frame;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds],&frame)) continue;
+        CGFloat x = NSMinX(frame)+[rect[0] doubleValue];
+        CGFloat y = NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(frame)+[input[@"height"] doubleValue]-[rect[1] doubleValue]-[rect[3] doubleValue];
+        NSRect end = NSMakeRect(x,y,[rect[2] doubleValue],[rect[3] doubleValue]);
+        if (!NSIsEmptyRect(end)) SHFly(picture,start,end,YES,^{});
+        break;
+      }
+    }
+    return @{@"changed":@YES};
+  });
   ShatterRegisterMain(@"toast.invalidate", ^NSDictionary *(NSDictionary *input, NSError **error) {
-    return @{@"changed": @([preview.captureID isEqual:input[@"id"]] && CloseToast())};
+    BOOL match = [preview.captureID isEqual:input[@"id"]];
+    if (match) InterruptToast();
+    return @{@"changed":@(match)};
   });
   ShatterRegisterMain(@"toast.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!preview) {

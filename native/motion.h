@@ -14,3 +14,10 @@ void SHAnimate(NSView *view, SHPose from, SHPose to);
 void SHFade(NSView *view, CGFloat from, CGFloat to);
 void SHDismiss(NSPanel *panel);
 void SHStopBar(NSPanel *panel);
+
+NSRect SHFit(NSSize image, NSRect area);
+NSSize SHToastSize(NSSize image);
+NSRect SHToastFrame(NSRect source, NSSize image);
+void SHFly(NSImage *image, NSRect start, NSRect end, BOOL editing, void (^arrived)(void));
+void SHInterrupt(void);
+void SHBeginToast(NSImage *image, NSRect source, NSString *session);

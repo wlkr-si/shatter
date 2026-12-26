@@ -1,6 +1,6 @@
 #import "bridge.h"
 #import <ImageIO/ImageIO.h>
-#import <QuartzCore/QuartzCore.h>
+#import "motion.h"
 
 static BOOL Coordinate(id value) {
   if (![value isKindOfClass:NSNumber.class]) return NO;
@@ -173,7 +173,7 @@ static void Paint(CGImageRef image, NSRect r) {
 }
 
 static void Plate(NSRect r) {
-  [[NSColor colorWithWhite:0.035 alpha:0.96] setFill];
+  [[NSColor colorWithWhite:0.035 alpha:SHSolid() || SHContrast() ? 1 : .96] setFill];
   [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6] fill];
 }
 
@@ -405,22 +405,23 @@ static void DrawAreas(SHFrozen *f, NSRect screen, NSColor *accent, BOOL editingT
   NSBezierPath *shade = [NSBezierPath bezierPathWithRect:screen];
   if (mask) [shade appendBezierPath:mask];
   shade.windingRule = NSWindingRuleEvenOdd;
-  [[NSColor colorWithWhite:0 alpha:0.40] setFill];
+  [[NSColor colorWithWhite:0 alpha:SHContrast() ? .54 : .40] setFill];
   [shade fill];
+  CGFloat weight = SHContrast() || [s[@"dragging"] boolValue] ? 2 : 1;
   for (NSDictionary *area in areas) {
     NSRect rect = Box(area[@"rect"]);
     if ([area[@"shape"] isEqual:@"ellipse"] || [area[@"shape"] isEqual:@"freehand"]) {
       NSBezierPath *path = Outline(area);
       path.lineJoinStyle = NSLineJoinStyleRound;
       [[NSColor colorWithWhite:0 alpha:0.6] setStroke];
-      path.lineWidth = 3;
+      path.lineWidth = weight+2;
       [path stroke];
       [accent setStroke];
-      path.lineWidth = 1;
+      path.lineWidth = weight;
       [path stroke];
     } else {
       Frame(NSInsetRect(rect,-1,-1),1,[NSColor colorWithWhite:0 alpha:0.60]);
-      Frame(rect,1,accent);
+      Frame(rect,weight,accent);
     }
   }
 }
@@ -885,6 +886,7 @@ static void Present(SHFrozen *f) {
     [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingActiveAlways |
       NSTrackingMouseMoved | NSTrackingInVisibleRect owner:view userInfo:nil]];
     [base addSubview:view];
+    SHAnimate(view,SHFreeze,SHRest);
     if (f.eventTime) {
       NSBitmapImageRep *target = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
       if (target) [view cacheDisplayInRect:view.bounds toBitmapImageRep:target];
@@ -1038,7 +1040,14 @@ static NSDictionary *End(BOOL confirmed) {
   return receipt;
 }
 
-static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSError **error) {
+static BOOL WritePick(NSBitmapImageRep *bitmap, NSString *out, NSError **error) {
+  NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  if ([png writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) return YES;
+  if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
+  return NO;
+}
+
+static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSBitmapImageRep **deferred, NSError **error) {
   if (![out isKindOfClass:NSString.class] || !out.length) {
     *error = ShatterRefusal(@"usage", @"Give a PNG output path.");
     return nil;
@@ -1086,11 +1095,8 @@ static NSDictionary *PickPicture(NSString *out, NSDictionary *group, NSError **e
     DrawSelection(frozen,frozen.bounds,NO);
     [NSGraphicsContext restoreGraphicsState];
   }
-  NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-  if (![png writeToFile:out options:NSDataWritingWithoutOverwriting error:error]) {
-    if ((*error).code == NSFileWriteFileExistsError) *error = ShatterRefusal(@"conflict", @"Choose a new output path.");
-    return nil;
-  }
+  if (deferred) *deferred = bitmap;
+  else if (!WritePick(bitmap,out,error)) return nil;
   NSMutableDictionary *reply = group ? [NSMutableDictionary dictionary] : [[frozen state:@{}] mutableCopy];
   if (group) reply[@"scale"] = @((NSInteger)[frozen scaleFor:Box(group[@"rect"])]);
   reply[@"path"] = out;
@@ -1109,7 +1115,7 @@ static NSDictionary *Confirm(NSArray *groups, NSError **error) {
   for (NSDictionary *group in groups) {
     @autoreleasepool {
       NSError *failure = nil;
-      NSDictionary *picture = PickPicture(group[@"out"],group,&failure);
+      NSDictionary *picture = PickPicture(group[@"out"],group,NULL,&failure);
       if (!picture) {
         for (NSDictionary *written in pictures) [NSFileManager.defaultManager removeItemAtPath:written[@"path"] error:nil];
         *error = failure;
@@ -1164,6 +1170,38 @@ void ShatterOpenOverlay(void) {
   ShatterRegisterMain(@"overlay.state", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return frozen ? [frozen state:input] : @{@"open":@NO,@"display_generation":@(displayGeneration)};
   });
+  ShatterRegister(@"overlay.lift", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSDictionary *group = input[@"group"];
+    __block NSBitmapImageRep *bitmap;
+    __block NSMutableDictionary *reply;
+    __block NSError *problem;
+    void (^lift)(void) = ^{
+      NSError *failure = nil;
+      if (!Current(input,&failure)) { problem = failure; return; }
+      NSBitmapImageRep *raw = nil;
+      NSDictionary *picture = PickPicture(group[@"out"],group,&raw,&failure);
+      if (!picture) { problem = failure; return; }
+      bitmap = raw;
+      SHFrozen *f = frozen;
+      NSRect points = Box(group[@"rect"]);
+      CGImageRef visible = bitmap.CGImage;
+      if (f.marks.count) {
+        visible = NSEqualRects(points,f.previewRect) && [f.drawn isEqual:f.marks] ? (__bridge CGImageRef)f.preview : NULL;
+      }
+      reply = [End(YES) mutableCopy];
+      reply[@"pictures"] = @[picture];
+      if (visible && f.panels.count) {
+        NSImage *tile = [[NSImage alloc] initWithCGImage:visible size:points.size];
+        SHBeginToast(tile,DesktopRect(points),f.token);
+        reply[@"lift"] = f.token;
+      }
+    };
+    if (NSThread.isMainThread) lift();
+    else dispatch_sync(dispatch_get_main_queue(),lift);
+    if (!reply) { *error = problem; return nil; }
+    if (!WritePick(bitmap,group[@"out"],error)) return nil;
+    return reply;
+  });
   ShatterRegisterMain(@"overlay.act", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!Current(input,error)) return nil;
     if (input[@"groups"]) return Confirm(input[@"groups"],error);
@@ -1201,7 +1239,7 @@ void ShatterOpenOverlay(void) {
   });
   ShatterRegisterMain(@"overlay.shot", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (!Current(input,error)) return nil;
-    return PickPicture(input[@"out"] ?: input[@"path"],nil,error);
+    return PickPicture(input[@"out"] ?: input[@"path"],nil,NULL,error);
   });
   ShatterRegisterMain(@"overlay.close", ^NSDictionary *(NSDictionary *input, NSError **error) {
     if (frozen && !Current(input,error)) return nil;

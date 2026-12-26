@@ -75,7 +75,15 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
         groups.push(PickGroup { rect: bounds, areas: areas.clone(), out: "$root.png" })
     }
     defer { clear_pick_files(groups) }
-    let result = shatter.native.call("overlay.act", shatter.put(token, "groups", std.json.encode(groups)))
+    let lift = state.front && exit == "return" && groups.len() == 1 && (setting_value("toast").as_bool() ?? true) && (setting_value("default_workflow").as_str() ?? "").is_empty()
+    defer {
+        if lift { let _ = shatter.native.call("toast.cancel", shatter.put("{}", "lift", shatter.quote(state.session))) }
+    }
+    let result = if lift {
+        shatter.native.call("overlay.lift", shatter.put(token, "group", std.json.encode(groups[0])))
+    } else {
+        shatter.native.call("overlay.act", shatter.put(token, "groups", std.json.encode(groups)))
+    }
     if !shatter.flag(result, "confirmed") { return result }
     std.sys.Fs.write_atomic("${home()}/run/overlay-last.json", std.json.encode(bounds)) ?? ()
     let parts = shatter.field(result, "pictures")
@@ -86,7 +94,7 @@ priv fn finish_areas(state: PickState, token: str, exit: str, request: str) -> s
         let part = parts.at(i) ?? std.json.Value.Null
         let scale = (part.get("scale") ?? .Null).as_i64() ?? 1
         let marks = if groups.len() == 1 { s.marks(bounds, scale) } else { shatter.area_marks(areas, i, scale) }
-        let kept = keep_pick(group, scale, marks, state.front, exit, request)
+        let kept = keep_pick(group, scale, marks, state.front, exit, request, shatter.text(result, "lift"))
         if !shatter.text(kept, "error").is_empty() { problem = kept.clone() }
         captures.push(kept)
     }
@@ -125,7 +133,7 @@ priv fn pick_failure(reply: str, id: str) -> str {
     shatter.put(shatter.put(reply, "changed", "true"), "id", shatter.quote(id))
 }
 
-priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: str, request: str) -> str needs { World } {
+priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: str, request: str, lift: str) -> str needs { World } {
     let rect = std.json.encode(group.rect)
     let meta = shatter.put(rect, "scale", "$scale")
     let receipt = ingest(group.out, shatter.put(shatter.put(meta, "source", "\"overlay\""), "name", "\"Selection.png\""))
@@ -152,7 +160,7 @@ priv fn keep_pick(group: PickGroup, scale: i64, marks: str, front: bool, exit: s
     } else if front {
         let finished = try { finish_still(receipt, "{}")? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
         if !shatter.text(finished, "error").is_empty() { return pick_failure(finished, id) }
-        announce_capture(finished, rect)
+        announce_capture(finished, rect, lift)
         receipt = finished
     }
     shatter.put(receipt, "rect", rect)

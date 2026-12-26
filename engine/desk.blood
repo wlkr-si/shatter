@@ -81,10 +81,14 @@ priv fn toast_action(name: str, source: str, request: str) -> str needs { World 
     let file = shatter.text(source, if shatter.text(source, "file").is_empty() { "path" } else { "file" })
     let front = shatter.flag(request, "front")
     if name == "edit" {
-        if !id.is_empty() { return open_capture_editor(id, front) }
-        let item = ingest(file, r#"{"source":"import"}"#)
-        if !shatter.text(item, "error").is_empty() { return item }
-        return open_capture_editor(shatter.text(item, "id"), front)
+        if id.is_empty() {
+            let item = ingest(file, r#"{"source":"import"}"#)
+            if !shatter.text(item, "error").is_empty() { return item }
+            id = shatter.text(item, "id")
+        }
+        let opened = open_capture_editor(id, front)
+        if front && shatter.text(opened, "page") == "editor" { handoff_to_editor(shatter.text(source, "session")) }
+        return opened
     }
     if name == "pin" {
         let args = "{\"ask\":\"pin.open\",\"hidden\":${!front}}"
@@ -167,7 +171,7 @@ pub fn desk(name: str, request: str) -> str needs { World } {
     }
 }
 
-pub fn announce_capture(receipt: str, rect: str) needs { World } {
+pub fn announce_capture(receipt: str, rect: str, lift: str) needs { World } {
     if shatter.text(receipt, "id").is_empty() || !shatter.text(receipt, "error").is_empty() { return }
     play_cue("shutter")
     if setting_value("toast").as_bool() ?? true {
@@ -175,7 +179,7 @@ pub fn announce_capture(receipt: str, rect: str) needs { World } {
         if path.is_empty() { return }
         let file = shatter.quote(path)
         let id = shatter.quote(shatter.text(receipt, "id"))
-        let _ = shatter.native.call("toast.show", "{\"path\":$file,\"id\":$id,\"front\":true,\"from\":$rect}")
+        let _ = shatter.native.call("toast.show", "{\"path\":$file,\"id\":$id,\"front\":true,\"from\":$rect,\"lift\":${shatter.quote(lift)}}")
     }
 }
 
@@ -229,7 +233,7 @@ priv fn desk_action(input: str) -> str needs { World } {
         let receipt = capture_still(request)
         if front {
             let rect = if name == "last" { std.json.encode(shatter.field(receipt, "rect")) } else { "{}" }
-            announce_capture(receipt, rect)
+            announce_capture(receipt, rect, "")
         }
         return receipt
     }

@@ -21,6 +21,14 @@ priv fn tool_flags(args: Vec<str>, start: u64, initial: str, allowed: Vec<str>) 
         if !shatter.field(request, field).is_null() { return usage("Give $key only once.") }
         if key == "--compare" || key == "--out" || key == "--folder" || key == "--path" {
             request = shatter.put(request, field, shatter.quote(absolute(value)))
+        } else if key == "--sizes" {
+            let sizes: Vec<u64> = []
+            for part in value.split(",") {
+                let number: Option<u64> = try std.num.parse_u64(part.trim())
+                let .Some(size) = number else { return usage("Give --sizes as pixels separated by commas.") }
+                sizes.push(size)
+            }
+            request = shatter.put(request, field, std.json.encode(sizes))
         } else if key == "--find" || key == "--pattern" || key == "--color" || key == "--other" || key == "--direction" || key == "--align" || key == "--format" || key == "--mode" || key == "--fill" || key == "--check" || key == "--pasteboard" || key == "--uploader" || key == "--name" {
             request = shatter.put(request, field, shatter.quote(value))
         } else {
@@ -132,7 +140,7 @@ pub fn tools_command(args: Vec<str>, dry: bool) -> str needs { World } {
                     i += 1
                 }
             }
-            tool_flags(args, i, req, ["--out"])
+            tool_flags(args, i, req, if verb == "icon" { ["--out","--sizes"] } else { ["--out"] })
         }
         "compare" => compare_command(args, dry),
         "split" if args.len() >= 2 => {

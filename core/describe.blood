@@ -100,7 +100,7 @@ pub fn commands() -> Vec<Command> {
         entry("network", "network", "Read received and sent byte counters for active interfaces", false),
         entry("beautify FILE --out PNG", "image.beautify", "Frame a picture with a gradient, rounded corners and a shadow", true),
         entry("clone FILE X Y W H X2 Y2 --out PNG", "image.clone", "Copy a rectangle to a second position on a new picture", true),
-        entry("icon FILE --out FILE.icns|FILE.ico", "image.icon", "Fit a picture into multiple square icon sizes", true),
+        entry("icon FILE --out FILE.icns|FILE.ico [--sizes PX,PX,...]", "image.icon", "Fit a picture into square icon frames. ICO accepts up to 16 distinct sizes from 1 to 256 pixels", true),
         entry("cutout FILE --out PNG", "image.cutout", "Keep the foreground subjects found by Vision on transparency", true),
         entry("combine FILE|ID FILE|ID... --out PNG [--direction horizontal|vertical] [--gap PX] [--wrap COUNT] [--align left|center|right|top|bottom] [--fill HEX]", "image.combine", "Join in columns (left, center, right) or horizontal rows (top, center, bottom). Wrap 0 keeps one strip. Omit fill for transparency.", true),
         entry("compare LEFT RIGHT [--tolerance 0-255] [--skip X Y W H] [--view changes|mask|overlay|reveal|side] [--divider 0-100] [--out PNG] [--max PIXELS]", "image.compare", "Compare files or IDs by pixels, areas and words. Mask shows changes in white. Reveal takes a divider percentage, default 50. Repeat --skip to ignore boxes.", true),

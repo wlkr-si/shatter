@@ -459,6 +459,17 @@ priv fn single_picture(op: str, req: str) -> str needs { World } fails { std.sys
     let ext = std.text.lower(out)
     if op == "image.icon" {
         if !ext.ends_with(".icns") && !ext.ends_with(".ico") { return shatter.refuse("usage", "Choose an .icns or .ico destination.") }
+        if !shatter.field(req, "sizes").is_null() {
+            if !ext.ends_with(".ico") { return shatter.refuse("usage", "Use custom sizes with .ico output.") }
+            let sizes = std.json.decode<Vec<u64>>(shatter.field(req, "sizes").encode()) ?? []
+            if sizes.is_empty() || sizes.len() > 16 { return shatter.refuse("usage", "Give 1 to 16 icon sizes.") }
+            let seen: Set<u64> = Set.new()
+            for size in sizes {
+                if size < 1 || size > 256 || !seen.insert(size) {
+                    return shatter.refuse("usage", "Choose distinct icon sizes from 1 to 256 pixels.")
+                }
+            }
+        }
     } else if !ext.ends_with(".png") { return shatter.refuse("usage", "Choose a new PNG.") }
     let info = shatter.native.call("image.info", "{\"path\":${shatter.quote(path)}}")
     if !shatter.text(info, "error").is_empty() { return info }

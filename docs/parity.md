@@ -4,9 +4,9 @@ On 26 December 2026 this pass recorded **1019 option and action rows** across **
 
 | Status | Rows | Evidence |
 | --- | ---: | --- |
-| Ran | 521 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
+| Ran | 522 | A Shatter command ran on a file, generated frames, an isolated setting, a named pasteboard or a loopback host. Only the behavior in the last column was exercised. |
 | Pending | 100 | A command or a related interaction needs a check, often on the signed installed app. |
-| Gap | 275 | A useful behavior or option is missing or incomplete. |
+| Gap | 274 | A useful behavior or option is missing or incomplete. |
 | Out of scope | 56 | Shatter is a capture app. |
 | Windows | 29 | The exact Windows mechanism has no macOS counterpart. |
 | Access | 38 | A provider, potential charge, additional permission or control of another app is involved. |
@@ -406,8 +406,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Live foreground slider | Gap | The Mac uses Vision. Use two files with the reveal view for comparison. |
 | DirectML | Windows | A Windows acceleration API. |
 | ICO export | Ran | `icon FILE --out icon.ico`. |
-| Pick ICO resolutions | Gap | No icon depth or custom size list in the command. |
-| 8-bit palette ICO | Gap | No icon depth or custom size list in the command. |
+| Pick ICO resolutions | Ran | `icon FILE --sizes 1,24,48,73,256 --out icon.ico` wrote five PNG frames with exactly those dimensions. The Workflows form exposes Sizes. |
+| 8-bit palette ICO | Gap | ICO frames use full color and alpha. |
 | Order inputs | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
 | Pixel spacing | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |
 | Wrap into rows | Ran | `combine A B C --direction horizontal --gap 12 --wrap 2 --align bottom --fill '#C1DCFF' --out rows.png` produced 512 × 372. |

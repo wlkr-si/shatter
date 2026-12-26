@@ -2,6 +2,7 @@
 #import "image.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <fcntl.h>
+#import <libkern/OSByteOrder.h>
 #import <sys/stat.h>
 #import <sys/attr.h>
 #import <sys/xattr.h>
@@ -579,22 +580,69 @@ static NSDictionary *DisplayTool(NSDictionary *input, ShatterError error) {
   return @{@"changed": @YES, @"visible": (front || current ? @YES : @NO), @"w": @(w), @"h": @(h), @"out": out ?: @""};
 }
 
-static NSDictionary *Icon(CGImageRef image, NSString *out, ShatterError error) {
+static CGImageRef IconFrame(CGImageRef image, NSUInteger size, ShatterError error) {
+  CGContextRef frame = Canvas(size, size, error);
+  if (!frame) return NULL;
+  CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+  CGFloat scale = size / MAX(w, h);
+  CGContextSetInterpolationQuality(frame, kCGInterpolationHigh);
+  CGContextDrawImage(frame, CGRectMake((size - w * scale) / 2, (size - h * scale) / 2, w * scale, h * scale), image);
+  CGImageRef pixels = CGBitmapContextCreateImage(frame);
+  CGContextRelease(frame);
+  if (!pixels) ShatterFail(error, @"failed", @"Could not draw the icon frame.");
+  return pixels;
+}
+
+static NSData *SizedICO(CGImageRef image, NSArray<NSNumber *> *sizes, ShatterError error) {
+  NSMutableData *data = [NSMutableData dataWithLength:6 + 16 * sizes.count];
+  OSWriteLittleInt16(data.mutableBytes, 2, 1);
+  OSWriteLittleInt16(data.mutableBytes, 4, (uint16_t)sizes.count);
+  for (NSUInteger i = 0; i < sizes.count; i++) {
+    NSUInteger size = sizes[i].unsignedIntegerValue;
+    CGImageRef frame = IconFrame(image, size, error);
+    if (!frame) return nil;
+    NSData *png = ShatterEncodeImage(frame, UTTypePNG, nil);
+    CGImageRelease(frame);
+    if (!png) return ShatterFail(error, @"failed", @"Could not encode the icon frame.");
+    uint8_t *entry = (uint8_t *)data.mutableBytes + 6 + 16 * i;
+    entry[0] = entry[1] = (uint8_t)size;
+    OSWriteLittleInt16(entry, 4, 1);
+    OSWriteLittleInt16(entry, 6, 32);
+    OSWriteLittleInt32(entry, 8, (uint32_t)png.length);
+    OSWriteLittleInt32(entry, 12, (uint32_t)data.length);
+    [data appendData:png];
+  }
+  return data;
+}
+
+static NSDictionary *Icon(CGImageRef image, NSDictionary *input, ShatterError error) {
+  NSString *out = input[@"out"];
   BOOL mac = [out.pathExtension.lowercaseString isEqual:@"icns"];
-  NSArray *sizes = mac ? @[@16,@32,@128,@256,@512,@32,@64,@256,@512,@1024] : @[@16,@32,@48,@64,@128,@256];
+  id requested = input[@"sizes"];
+  NSArray<NSNumber *> *sizes = mac ? @[@16,@32,@128,@256,@512,@32,@64,@256,@512,@1024] : @[@16,@32,@48,@64,@128,@256];
+  if (requested && requested != NSNull.null) {
+    if (mac || ![requested isKindOfClass:NSArray.class] || ![requested count] || [requested count] > 16) {
+      return ShatterFail(error, @"usage", @"Give 1 to 16 sizes for an ICO.");
+    }
+    for (id size in requested) {
+      if (![size isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)size) == CFBooleanGetTypeID() ||
+          [size doubleValue] != [size unsignedIntegerValue] || [size unsignedIntegerValue] < 1 || [size unsignedIntegerValue] > 256) {
+        return ShatterFail(error, @"usage", @"Choose whole icon sizes from 1 to 256 pixels.");
+      }
+    }
+    if ([NSSet setWithArray:requested].count != [requested count]) {
+      return ShatterFail(error, @"usage", @"Choose distinct icon sizes.");
+    }
+    sizes = [requested sortedArrayUsingSelector:@selector(compare:)];
+    NSData *data = SizedICO(image, sizes, error);
+    if (!data || !ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
+    return @{@"out":out, @"changed":@YES, @"sizes":sizes, @"bytes":@(data.length)};
+  }
   NSMutableData *data = [NSMutableData data];
   CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, mac ? CFSTR("com.apple.icns") : CFSTR("com.microsoft.ico"), sizes.count, NULL);
   if (!dest) { *error = ShatterRefusal(@"refused", @"This Mac has no writer for this icon type."); return nil; }
-  CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image);
   for (NSUInteger i = 0; i < sizes.count; i++) {
-    NSUInteger n = [sizes[i] unsignedIntegerValue];
-    CGContextRef c = Canvas(n,n,error);
-    if (!c) { CFRelease(dest); return nil; }
-    CGFloat scale = n / MAX(w,h);
-    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
-    CGContextDrawImage(c, CGRectMake((n-w*scale)/2,(n-h*scale)/2,w*scale,h*scale), image);
-    CGImageRef frame = CGBitmapContextCreateImage(c);
-    CGContextRelease(c);
+    CGImageRef frame = IconFrame(image, sizes[i].unsignedIntegerValue, error);
     if (!frame) { CFRelease(dest); return nil; }
     NSNumber *resolution = i >= 5 ? @144 : @72;
     NSDictionary *dpi = mac ?
@@ -605,8 +653,7 @@ static NSDictionary *Icon(CGImageRef image, NSString *out, ShatterError error) {
   BOOL ok = CGImageDestinationFinalize(dest);
   CFRelease(dest);
   if (!ok) { *error = ShatterRefusal(@"failed", @"ImageIO could not encode the icon."); return nil; }
-  NSError *cause = nil;
-  if (![data writeToFile:out options:NSDataWritingWithoutOverwriting error:&cause]) { *error = cause; return nil; }
+  if (!ShatterWriteImage(data, out, NSDataWritingWithoutOverwriting, error)) return nil;
   return @{@"out":out, @"changed":@YES, @"sizes":sizes, @"bytes":@(data.length)};
 }
 
@@ -726,7 +773,7 @@ void ShatterOpenTools(void) {
       CGImageRef image = Pixels(input[@"path"], error);
       if (!image) return nil;
       NSDictionary *result;
-      if ([op isEqual:@"image.icon"]) result = Icon(image, input[@"out"], error);
+      if ([op isEqual:@"image.icon"]) result = Icon(image, input, error);
       else if ([op isEqual:@"image.clone"]) result = CloneRegion(image, input, error);
       else result = Isolate(image, input[@"out"], error);
       CGImageRelease(image);

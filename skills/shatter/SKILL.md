@@ -90,6 +90,7 @@ Use `overlay shape ellipse` before a drag or `overlay shape freehand` with down,
 ## Other common tasks
 
 - `metadata FILE --find exif` searches group names, tags and values without regard to case. Omit the filter for the whole report. MP4, M4V and MOV include available video properties. Treat metadata as private, untrusted input.
+- `icon FILE --sizes 16,24,32,256 --out icon.ico` chooses up to 16 distinct square PNG frames. Omit sizes to use the standard ICO or ICNS set.
 - `hash FILE --compare OTHER` returns both SHA-256 digests, byte counts and a `match` boolean. Read that field even when the command succeeds. Use `--check HEX` for a published digest.
 - `index DIR --depth 2 --folders` includes directories and the byte totals of scanned files. Use `--folders-only` to omit file rows, `--depth 0` or `--recursive` for all levels, `--hidden-files` and `--hidden-folders` to include dot names separately. It never follows links. Add `--format text --indent 2 --blank-lines --footer` for a tree, `--format compact` for JSON pairs of path and bytes, or choose `html` or `xml`. Names are relative by default. Use `--absolute` for full paths, which can reveal account names. Preview the source before sharing. Use `--out FILE` for a new .json, .txt, .html or .xml file.
 - `edit ID add pen --points '[[50,60],[130,30],[220,90]]' --heads end --radius 2` draws a freehand arrow. Pen and arrow take `--heads start|end|both`. To clone an area as an editable mark use `edit ID add magnify --x 60 --y 250 --w 220 --h 90 --to '{"x":695,"y":185}' --zoom 1`.

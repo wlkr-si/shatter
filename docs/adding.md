@@ -1,25 +1,79 @@
-# Adding an area
+# Adding a request
 
-Use Blood 0.0.21. Run `tools/dev up`, then `tools/dev status --json`. Each checkout gets a separate launchd job. `tools/dev home` prints its root, `tools/dev down` stops it. To pick a short private root, export SHATTER_DEV_HOME first. Use absolute paths in requests. Try a native call with `tools/dev native image.info "{\"path\":\"$PWD/examples/code.png\"}" --json`.
+Use Blood 0.0.21 from the repository root. Start with a command name, one `ask` string and a JSON reply. Give the window and MCP the same request as the CLI. Keep pure decisions in `core/`, state and files in `engine/`, and Apple framework calls in `native/`.
 
-1. In `engine/area.blood`, use `namespace shatter.engine` and `pub fn area(request: str) -> str needs { World }`. Return one JSON object. Add `"area" => area(request),` to `answer` in `engine/dispatch.blood`. Events go in `event` there. Use `home()`, `dev()`, `shatter.native.call(op, json)`, `shatter.text(request, "path")`, `shatter.flag(request, "dry")`, `shatter.field(request, "value")`, `shatter.put(json, key, encodedValue)` and `shatter.refuse("usage", message)`. Check dry before side effects. Never register global keys when dev() is true.
-2. In `cli/area.blood`, use `namespace shatter.cli` and `pub fn area_command(args: Vec<str>, dry: bool) -> str needs { World }`. Add `"area" => area_command(args, dry),` to `command` in `cli/main.blood`. args[0] is the verb. --json and --dry-run have been removed. Return `ask(json)` or `usage(message)`. Quote strings with `shatter.quote(s)`.
-3. Add `entry("area PATH", "area", "What it does", true),` to `commands` in `core/describe.blood`. The last argument means it changes something. Mention the command in `skills/shatter/SKILL.md`.
-4. In `core/settings.blood` add one `setting("show_something", "boolean", .Bool { value: false }, "What it switches on"),` to `schema`. Give defaults as std.json.Value. Keep credentials out of settings.
+## Worked example
 
-Run `tools/check` and prove the command in the signed dev app. Commit, then `tools/land`.
+This example adds a read-only `dimensions` command by reusing `image.info`. Substitute your own name and operation. Blood picks up new files in each package automatically.
 
-For any new capture source call `ingest(path, request)` inside the engine. Pass an absolute file path and a JSON object with source, name, scale, x, y, display, app, bundle, title, tags and dry as available. The result is the capture object including id, original, thumb and changed, or a refusal. The source file stays yours.
+1. Create `engine/dimensions.blood`. Return the original refusal when another operation fails.
 
-Use `capture(id)` in the engine to resolve an ID or latest into a JSON record. For a short change to state, call `let lock = state_lock()?` and `defer { std.sys.Fs.close(move lock) ?? () }`. Keep native work outside that lock. History list and search return items. History show returns the record itself.
+```blood
+namespace shatter.engine
 
-The signed app includes the Rune window by default. For resident work alone use `SHATTER_WINDOW=0 tools/dev up`. A full build calls `app/bundle`, which acquires a build slot itself.
+pub fn dimensions(request: str) -> str needs { World } {
+    let info = picture(shatter.put_text(request, "ask", "image.info"))
+    if !shatter.text(info, "code").is_empty() { return info }
+    let w = shatter.field(info, "w").encode()
+    let h = shatter.field(info, "h").encode()
+    "{\"w\":$w,\"h\":$h}"
+}
+```
 
-Read a setting with `setting_value("save_folder").as_str() ?? ""` in the engine. The schema accepts string, boolean, integer, number, array and object. `settings.list` returns settings, `settings.set` takes key and value, and `settings.apply` takes an object named values.
+2. Add `"dimensions" => dimensions(request),` to the match in `answer` in `engine/dispatch.blood`, before the fallback. Use the checked `request` after `visible_request`. Keep `input` out of the handler.
+
+3. Create `cli/dimensions.blood`. The command receives the verb at index zero, with `--json` and `--dry-run` already removed.
+
+```blood
+namespace shatter.cli
+
+pub fn dimensions_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() != 2 { return usage("Use dimensions PATH|ID.") }
+    let request = "{\"ask\":\"dimensions\",\"dry\":$dry}"
+    ask(shatter.put_text(request, "path", picture_source(args[1])))
+}
+```
+
+4. Add `"dimensions" => dimensions_command(args, dry),` to `command` in `cli/main.blood`. In `commands` in `core/describe.blood`, add `entry("dimensions PATH|ID", "dimensions", "Read the picture size in pixels", false),`. The final flag says whether the command changes anything. Include the command in `skills/shatter/SKILL.md`.
+
+5. Prove the command, direct request and refusal on the signed development resident. The sample should give `{"w":1200,"h":800}` by both routes. Omitting the path should return `usage` and exit 2.
+
+```sh
+tools/check
+SHATTER_WINDOW=0 tools/dev up --built
+tools/dev status --json
+tools/dev describe dimensions --json
+tools/dev dimensions examples/code.png --json
+tools/dev ask "{\"ask\":\"dimensions\",\"path\":\"$PWD/examples/code.png\"}" --json
+tools/dev dimensions --json
+tools/dev down
+```
+
+Each checkout gets its own launchd job. Set `SHATTER_DEV_HOME` before starting to choose a short, private path. `tools/dev home` prints it. Omit `SHATTER_WINDOW=0` for a window build. Run `tools/dev up` without `--built` to recompile after editing. Commit the working change and use `tools/land` to rebase, check and push.
+
+## Changing state
+
+Use `shatter.text`, `shatter.field` and `shatter.flag` to read a request. Use `shatter.put_text` for a string and `shatter.put` for encoded JSON. Return `shatter.refuse("usage", message)` for invalid input. Refusal codes and exit statuses live in `core/protocol.blood`.
+
+Validate before checking `shatter.flag(request, "dry")`. A dry run returns `dry:true` and `changed:false` before any side effect. Report `changed:false` on a repeat that needs no work. For short state changes in a function that fails with `std.sys.IoError`, use `let lock = state_lock()?` and `defer { std.sys.Fs.close(move lock) ?? () }`. Keep native work outside the lock.
+
+For long jobs use `action_request(args, dry)` in the CLI for `COMMAND start|status|stop`. Validate the target before reserving a session. Refuse a competing start as `busy`. Keep status readable during startup and shutdown. Use a session ID to ignore late ticks, make stop repeatable and bound any wait. Send events to `event` in `engine/dispatch.blood`. See `record` and `scroll` for examples.
+
+For a new setting, add a typed default to `schema` in `core/settings.blood`, for example `setting("show_something", "boolean", .Bool { value: false }, "What it switches on"),`. Add range checks to `check_setting`. Read it in the engine with `setting_value("show_something").as_bool() ?? false`. Settings list, get, set and apply use the schema. Keep credentials out of settings and global hotkeys off in development.
+
+## Native work
+
+Call `shatter.native.call(op, json)` from the engine. Register the operation with `ShatterRegister` or, for AppKit work, `ShatterRegisterMain`. For a new file, add it to `c_sources` in `native/package.blood`, declare its opening function in `native/bridge.h`, call it once in `Open` in `native/bridge.m` and update the table in [architecture.md](architecture.md). Use `support.h` for paths, rectangles and refusals, and `image.h` for oriented pictures and encoding.
+
+Try a file operation with `tools/probe image.info "{\"path\":\"$PWD/examples/code.png\"}"`. Only the signed resident may use ScreenCaptureKit. Keep pixels in native code and pass paths across the bridge.
+
+## Capture sources
+
+Call `ingest(path, request)` with an absolute path. Supply source, name, scale, x, y, display, app, bundle, title, tags and dry when available. It returns a capture record or refusal. The input stays yours. Use `capture(id)` to resolve an ID or `latest`.
 
 ## Files picked by the caller
 
-Send file arguments through `ask(request)` in `cli/main.blood`. It calls `staged_ask(request, patience_ns)` in `cli/stage.blood`. Give inputs absolute paths in `path`, `from`, `file`, `input_path`, `value_path`, `paths`, `files`, `images`, `inputs`, `left`, `right` or `background`, and give one destination as `out`. The helper also visits image paths in mark, marks, edit, layers and effects. Extend `input_key` in `core/paths.blood` for new file fields. Leave IDs and latest alone.
+Send file arguments through `ask(request)` in `cli/main.blood`. It calls `staged_ask(request, patience_ns)` in `cli/stage.blood`. Give inputs absolute paths in `path`, `from`, `file`, `input_path`, `value_path`, `paths`, `files`, `images`, `inputs`, `left`, `right` or `background`, and give one destination as `out`. The helper also visits image paths in `mark`, `marks`, `edit`, `layers`, `effects` and `append_effects`. Use `picture_source` for a path field that accepts IDs or `with_source` for separate `id` and `path` fields.
 
 For a guarded folder the command clones the selected input to a private directory in run/inbox, retaining the basename. Write outputs to the supplied out and return only when done. The command publishes from run/outbox without overwriting an existing file, and replaces temporary names in the reply. Persistent assets must be copied into the capture folder before replying. The next launch sweeps abandoned transfers and unfinished imports.
 

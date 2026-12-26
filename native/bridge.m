@@ -25,6 +25,7 @@ static void Open(void) {
     ShatterOpenText();
     ShatterOpenPin();
     ShatterOpenRecord();
+    ShatterOpenCut();
     ShatterOpenFilm();
     ShatterOpenStitch();
     ShatterOpenDesk();

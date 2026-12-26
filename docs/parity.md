@@ -646,8 +646,8 @@ The [overview](https://getsharex.com/), linked guides, [action recipes](https://
 | Target bitrate | Ran | `video sample --bitrate 96000` and `--bitrate 2000000` produced 109499 and 1767981 bps at 640 × 360. `video render --bitrate 180000` gave 184691 bps. `record start --sample --codec hevc --bitrate 260000 --out FILE.mp4` preserved the encoded HEVC stream. Targets are averages. |
 | HDR tone-mapping control | Gap | No matching encoder choice in `describe video`. |
 | FFmpeg arguments | Gap | No matching encoder choice in `describe video`. |
-| Lossless trim selector | Gap | `video trim --lossless` handles independent GIF ranges only. MP4 cuts still re-encode the selected range. |
-| Keyframe seek | Gap | The trimming command takes times. It does not promise packet-level lossless cuts. |
+| Lossless trim selector | Ran | `video trim rotated.mov --lossless --from 2.4 --to 5 --out cut.mov` kept 2–5 s and 90° rotation. MP4 and MOV each matched 73 source video and 2 × 143 audio packet digests. A saved cover rendered before trimming. |
+| Keyframe seek | Ran | `video keyframes rotated.mov` returned 0, 2 and 4 seconds, matching the sync packets in FFprobe. |
 | Twelve-frame scrub preview | Ran | `shot FILE --page Editor --do "wait Playhead"` showed twelve samples across the timeline of a generated video. |
 | Play | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play"` changed Play to Pause on a silent sample. |
 | Pause | Ran | `shot FILE --page Editor --tree --do "wait Playhead" --do "press play" --do "wait Pause" --do "press Pause"` returned to Play. Three play and pause cycles worked in one shot, as did Space. |

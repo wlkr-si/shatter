@@ -85,6 +85,7 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "status" => with_timed_status(resident_status()),
         "record.export" => export_recording(request, client),
         _ if name.starts_with("record.") => record(request),
+        "video.keyframes" | "video.trim" => movie_request(request, client),
         "video.join" => join_video(request, client),
         "video.edit" | "video.render" => video_edit(request, client),
         _ if name.starts_with("video.") => video(request, client),

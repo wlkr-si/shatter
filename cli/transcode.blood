@@ -1,0 +1,27 @@
+namespace shatter.cli
+
+pub fn movie_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() < 3 || args[2].starts_with("--") { return usage("Give a video file or capture ID.") }
+    let request = with_source(action_request(args, dry), args[2])
+    let i: u64 = 3
+    while i < args.len() {
+        let option = args[i]
+        if option == "--lossless" {
+            request = shatter.put(request, "lossless", "true")
+            i += 1
+            continue
+        }
+        if i + 1 >= args.len() { return usage("Give a value after $option.") }
+        let value = args[i + 1]
+        match option {
+            "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
+            "--from" | "--to" => {
+                if !shatter.parse_json(value).is_number() { return usage("Give seconds after $option.") }
+                request = shatter.put(request, option[2..].clone(), value)
+            }
+            _ => return usage("Unknown video option $option."),
+        }
+        i += 2
+    }
+    ask(request)
+}

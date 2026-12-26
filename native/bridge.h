@@ -26,6 +26,7 @@ CGContextRef _Nullable ShatterApplyEffects(CGImageRef image, NSArray *effects, S
 void ShatterOpenText(void);
 void ShatterOpenPin(void);
 void ShatterOpenRecord(void);
+void ShatterOpenCut(void);
 NSDictionary *ShatterRecordingInputs(void);
 void ShatterOpenFilm(void);
 void ShatterOpenStitch(void);

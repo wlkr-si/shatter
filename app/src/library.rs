@@ -942,11 +942,11 @@ pub fn view(s: &Window, k: Look, width: f32) -> El {
             )))
             .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
     }
-    if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() {
+    if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {
         let body = col().w_full().grow(1.).center().pb(52.);
         return if l.denied {
             body.child(permission(k))
-        } else if !l.shortcut.is_empty() && s.pending == 0 {
+        } else if !l.shortcut.is_empty() {
             body.child(k.label(&settings::symbols(&l.shortcut), k.soft, 28., 500.).role("status").key("capture-shortcut"))
         } else {
             body

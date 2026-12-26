@@ -1,0 +1,50 @@
+namespace shatter.engine
+
+priv fn media_options(request: str, allowed: Vec<str>) -> str {
+    if (std.json.decode<std.json.Value>(request) ?? .Null) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            if key == "ask" || key == "dry" { continue }
+            if !allowed.contains(key) { return "Unknown option $key." }
+            let value = values[i].clone()
+            let valid = match key {
+                "path" | "out" => (value.as_str() ?? "").starts_with("/"),
+                "codec" => (value.as_str() ?? "") == "h264" || (value.as_str() ?? "") == "hevc",
+                "at" | "from" | "to" => (value.as_f64() ?? -1.0) >= 0.0,
+                "duration" => (value.as_f64() ?? 0.0) > 0.0,
+                _ => (value.as_u64() ?? 0) > 0 && (value.as_u64() ?? 0) <= 2147483647,
+            }
+            if !valid { return "Invalid value for $key." }
+        }
+    }
+    ""
+}
+
+pub fn video(request: str) -> str needs { World } {
+    let op = shatter.text(request, "ask")
+    let options: Vec<str> = match op {
+        "video.info" => ["path"],
+        "video.sample" => ["out", "fps", "duration", "codec"],
+        "video.frame" => ["path", "out", "width", "at"],
+        "video.sheet" => ["path", "out", "width", "columns", "rows"],
+        "video.trim" => ["path", "out", "from", "to"],
+        "video.gif" => ["path", "out", "width", "fps", "max_bytes"],
+        _ => return shatter.refuse("usage", "Choose video info, sample, frame, sheet, trim or gif."),
+    }
+    let issue = media_options(request, options)
+    if !issue.is_empty() { return shatter.refuse("usage", issue) }
+    if op != "video.sample" && shatter.text(request, "path").is_empty() { return shatter.refuse("usage", "Give a video path.") }
+    if op != "video.info" {
+        let out = shatter.text(request, "out")
+        if out.is_empty() { return shatter.refuse("usage", "Give a new file with --out PATH.") }
+        if std.sys.Fs.exists(out) ?? false { return shatter.refuse("conflict", "Choose a new output file.") }
+        if shatter.flag(request, "dry") {
+            if op != "video.sample" {
+                let info = shatter.native.call("video.info", request)
+                if !shatter.text(info, "code").is_empty() { return info }
+            }
+            return "{\"changed\":false,\"dry\":true,\"path\":${shatter.quote(out)}}"
+        }
+    }
+    shatter.native.call(op, request)
+}

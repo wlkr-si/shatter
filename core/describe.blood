@@ -11,6 +11,12 @@ pub fn commands() -> Vec<Command> {
     [
         entry("import FILE [--name NAME] [--tag TAG]", "import", "Keep an original and thumbnail in the library", true),
         entry("status", "status", "See the resident and its home", false),
+        entry("video info PATH", "video.info", "Read duration, dimensions, frame rate, codec and audio tracks", false),
+        entry("video sample --out MP4 [--duration SEC] [--fps N] [--codec h264|hevc]", "video.sample", "Make a moving sample without capturing the screen", true),
+        entry("video frame PATH --out PNG [--at SEC] [--width PX]", "video.frame", "Save one video frame", true),
+        entry("video sheet PATH --out PNG [--columns N] [--rows N] [--width PX]", "video.sheet", "Make a contact sheet with times", true),
+        entry("video trim PATH --out MP4 [--from SEC] [--to SEC]", "video.trim", "Save a segment of a video", true),
+        entry("video gif PATH --out GIF [--fps N] [--width PX] [--max-bytes N]", "video.gif", "Make a looping GIF within a byte limit", true),
         entry("ask JSON", "", "Send a single request to the resident", true),
         entry("describe", "describe", "List commands and refusal codes", false),
     ]

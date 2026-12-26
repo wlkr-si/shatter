@@ -28,6 +28,7 @@ priv fn command(args: Vec<str>, dry: bool) -> str needs { World } {
             if !input.is_object() { return usage("Give native OP a JSON object.") }
             ask("{\"ask\":\"native\",\"op\":${shatter.quote(args[1])},\"input\":${std.json.encode(input)},\"dry\":$dry}")
         }
+        "video" => video_command(args, dry),
         "--help" | "help" | "describe" => shatter.describe(),
         "--version" => "{\"version\":\"${shatter.VERSION}\"}",
         _ => usage("Run shatter --help for commands."),

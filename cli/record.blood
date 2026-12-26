@@ -1,0 +1,31 @@
+namespace shatter.cli
+
+pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    let verb = args.get(1) ?? ""
+    let op = "video.$verb"
+    let request = "{\"ask\":\"$op\",\"dry\":$dry}"
+    let i: u64 = 2
+    if verb != "sample" {
+        if i >= args.len() || args[i].starts_with("--") { return usage("Give the video file first.") }
+        request = shatter.put(request, "path", shatter.quote(absolute(args[i])))
+        i += 1
+    }
+    while i < args.len() {
+        let option = args[i].clone()
+        if !option.starts_with("--") || i + 1 >= args.len() { return usage("Give a value after each video option.") }
+        let key = option[2..].clone().replace("-", "_")
+        if key == "ask" || key == "dry" || key == "path" { return usage("Unknown option $option.") }
+        let value = args[i + 1].clone()
+        let encoded = match key {
+            "out" => shatter.quote(absolute(value)),
+            "codec" => shatter.quote(value),
+            _ => {
+                if !(std.json.decode<std.json.Value>(value) ?? .Null).is_number() { return usage("Expected a number after $option.") }
+                value.clone()
+            }
+        }
+        request = shatter.put(request, key, encoded)
+        i += 2
+    }
+    ask(request)
+}

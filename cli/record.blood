@@ -36,7 +36,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
         if key == "ask" || key == "dry" || key == "path" || key == "paths" { return usage("Unknown option $option.") }
         let value = args[i + 1].clone()
         if option == "--max-kb" {
-            request = picture_limit(request, option, value)
+            request = picture_option(request, option, value)
             if !shatter.text(request, "code").is_empty() { return request }
             i += 2
             continue
@@ -45,8 +45,7 @@ pub fn video_command(args: Vec<str>, dry: bool) -> str needs { World } {
             "out" => shatter.quote(absolute(value)),
             "codec" | "palette" | "dither" => shatter.quote(value),
             "quality" => {
-                let quality = std.num.parse_f64(value) ?? -1.0
-                if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
+                let quality = quality_percent(value) ?? return usage("Choose a quality from 0 to 100.")
                 if verb == "sample" { "$quality" } else { "${quality / 100.0}" }
             }
             _ => {

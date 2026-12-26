@@ -198,7 +198,7 @@ pub fn desk_command(args: Vec<str>, dry: bool) -> str needs { World } {
         "toast.show" | "toast.open" if values.len() == 1 || (op == "toast.show" && values.len() == 3 && values[1] == "--out") => {
             if values.len() == 3 { request = shatter.put_text(request, "out", absolute(values[2])) }
             let value = values[0]
-            let path = if op == "toast.show" && (value == "latest" || shatter.capture_id(value)) { value.clone() } else { absolute(value) }
+            let path = if op == "toast.show" { picture_source(value) } else { absolute(value) }
             ask(shatter.put_text(request, "path", path))
         }
         _ => usage("Use keys list|set|press, tray state|shot|press, toast state|show|shot|press|open or sound play|render|import."),

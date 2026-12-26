@@ -7,16 +7,24 @@ priv fn picture_flag(option: str) -> str {
     }
 }
 
-priv fn picture_limit(input: str, option: str, value: str) -> str {
-    let n = std.num.parse_u64(value) ?? 0
-    let multiplier: u64 = if option == "--max-kb" { 1024 } else { 1 }
-    if n == 0 || n > 2147483647 / multiplier { return usage("Give a positive size limit.") }
-    shatter.put(input, "max_bytes", "${n * multiplier}")
+priv fn quality_percent(value: str) -> Option<f64> {
+    let quality = std.num.parse_f64(value) ?? return .None
+    if quality >= 0.0 && quality <= 100.0 { .Some(quality) } else { .None }
 }
 
 priv fn picture_option(input: str, option: str, value: str) -> str {
     let field = option_key(option)
     match option {
+        "--max-kb" | "--max-bytes" => {
+            let n = std.num.parse_u64(value) ?? 0
+            let multiplier: u64 = if option == "--max-kb" { 1024 } else { 1 }
+            if n == 0 || n > 2147483647 / multiplier { return usage("Give a positive size limit.") }
+            shatter.put(input, "max_bytes", "${n * multiplier}")
+        }
+        "--quality" => {
+            let quality = quality_percent(value) ?? return usage("Choose a quality from 0 to 100.")
+            shatter.put(input, "quality", std.json.encode(quality / 100.0))
+        }
         "--png-colors" | "--png-level" | "--bmp-depth" | "--jpeg-above-kb" => {
             let n = std.num.parse_u64(value) ?? return usage("Give a whole number for $option.")
             if option == "--jpeg-above-kb" {

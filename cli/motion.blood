@@ -2,9 +2,7 @@ namespace shatter.cli
 
 pub fn film_command(args: Vec<str>, dry: bool) -> str needs { World } {
     if args.len() < 3 || args[2].starts_with("--") { return usage("Give a picture or capture ID, then --out STRIP.png or --out FILM.mp4.") }
-    let source = args[2]
-    let file = if shatter.capture_id(source) || source == "latest" { source.clone() } else { absolute(source) }
-    let request = shatter.put_text(action_request(args, dry), "path", file)
+    let request = shatter.put_text(action_request(args, dry), "path", picture_source(args[2]))
     let i: u64 = 3
     while i < args.len() {
         let key = args[i]

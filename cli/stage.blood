@@ -12,7 +12,7 @@ priv struct Transfer {
 }
 
 priv fn stage_path(mut transfer: Transfer, value: str, output: bool) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    if value.is_empty() || value == "latest" || shatter.capture_id(value) { return value.clone() }
+    if value.is_empty() || capture_reference(value) { return value.clone() }
     let path = absolute(value)
     let resolved = std.sys.Fs.resolve(path)?
     if !(output && transfer.stage_output) && !shatter.guarded_path(path) && !shatter.guarded_path(resolved) { return value.clone() }

@@ -78,15 +78,7 @@ priv fn export_command(args: Vec<str>, dry: bool) -> str needs { World } {
         match args[i] {
             "--out" => { request = shatter.put_text(request, "out", absolute(value)) }
             "--format" => { request = shatter.put_text(request, "format", value) }
-            "--max-kb" | "--max-bytes" => {
-                request = picture_limit(request, args[i], value)
-                if !shatter.text(request, "code").is_empty() { return request }
-            }
-            "--quality" => {
-                let quality = std.num.parse_f64(value) ?? -1.0
-                if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
-                request = shatter.put(request, "quality", std.json.encode(quality / 100.0))
-            }
+            "--max-kb" | "--max-bytes" | "--quality" |
             "--png-colors" | "--png-level" | "--png-filter" | "--jpeg-chroma" | "--bmp-depth" => {
                 request = picture_option(request, args[i], value)
                 if !shatter.text(request, "code").is_empty() { return request }

@@ -148,6 +148,6 @@ priv fn compare_options(args: Vec<str>, start: u64, input: str) -> str needs { W
 }
 
 priv fn since_command(args: Vec<str>, dry: bool) -> str needs { World } {
-    if args.len() < 2 || (args[1] != "latest" && !shatter.capture_id(args[1])) { return usage("Use shatter since ID [--out DIFF.png].") }
+    if args.len() < 2 || !capture_reference(args[1]) { return usage("Use shatter since ID [--out DIFF.png].") }
     compare_options(args, 2, "{\"ask\":\"since\",\"dry\":$dry,\"id\":${shatter.quote(args[1])}}")
 }

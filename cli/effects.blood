@@ -25,14 +25,9 @@ priv fn effect_options(args: Vec<str>, start: u64, base: str, allow_out: bool, a
             "--fill" if batch => { req = shatter.put_text(req, "fill", value) }
             "--out" if allow_out && !batch => { req = shatter.put_text(req, "out", absolute(value)) }
             "--format" if allow_out => { req = shatter.put_text(req, "format", value) }
-            "--max-kb" | "--max-bytes" if allow_out => {
-                req = picture_limit(req, args[i], value)
+            "--max-kb" | "--max-bytes" | "--quality" if allow_out => {
+                req = picture_option(req, args[i], value)
                 if !shatter.text(req, "code").is_empty() { return req }
-            }
-            "--quality" if allow_out => {
-                let quality = std.num.parse_f64(value) ?? -1.0
-                if !(quality >= 0.0 && quality <= 100.0) { return usage("Choose a quality from 0 to 100.") }
-                req = shatter.put(req, "quality", "${quality / 100.0}")
             }
             "--effects" if allow_effects => {
                 let .List { items } = shatter.parse_json(json_input(value, "[", 262_144)) else {

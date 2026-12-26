@@ -47,7 +47,7 @@ pub fn picture_command(args: Vec<str>, dry: bool) -> str needs { World } {
                 input = shatter.put_text(input, "text", value)
             }
             "--max-kb" | "--max-bytes" if op == "image.convert" || op == "image.thumb" => {
-                input = picture_limit(input, option, value)
+                input = picture_option(input, option, value)
                 if !shatter.text(input, "code").is_empty() { return input }
             }
             "--format" if op == "image.convert" => { input = shatter.put_text(input, "format", value) }

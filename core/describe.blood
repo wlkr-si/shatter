@@ -231,6 +231,7 @@ pub fn commands() -> Vec<Command> {
         entry("keep", "keep.apply", "Apply capture retention or preview what would move to trash", true),
         entry("backup make FILE [--captures --originals|--flattened]", "backup.make", "Back up settings and captures. --originals keeps edits and undo, --flattened keeps only the finished pictures", true),
         entry("backup check FILE", "backup.check", "Check a backup and list uploader credentials to enter again", false),
+        entry("backup recover --dry-run [--offset N] | --keep-current", "backup.recover", "Preview each interrupted restore file or keep the current library and set the whole restore aside", true),
         entry("backup restore FILE", "backup.restore", "Restore a backup and keep replaced files in trash", true),
         entry("system open FILE [open|import|edit|text|pin|upload]", "system.open", "Open a file as Finder or Services would", true),
         entry("system link URL", "system.link", "Open an allowed shatter:// link", true),

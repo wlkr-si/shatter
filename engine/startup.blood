@@ -152,16 +152,27 @@ priv fn sweep_abandoned() needs { World } {
     if removed > 0 || rescued > 0 { note("cleanup", "removed=$removed recovered=$rescued") }
 }
 
-pub fn sweep_transfers() needs { World } fails { std.sys.IoError } {
+pub fn start_library() -> std.sys.EnvMap needs { World } fails { std.sys.IoError } {
+    let env = launch_environment()?
+    library()?
+    for name in ["saved", "inbox", "outbox"] { library_dir("${home()}/run/$name")? }
+    if (try recover_restore()).is_err() {
+        let path = restore_journal()
+        let .Some(identity) = journal_key()? else { fail std.sys.IoError { kind: .Invalid, path } }
+        return env.set("SHATTER_INTERRUPTED_RESTORE", identity) ?? { fail std.sys.IoError { kind: .Invalid, path } }
+    }
+    sweep_transfers()?
+    sweep_credentials()
+    finish_copies()
+    env
+}
+
+priv fn sweep_transfers() needs { World } fails { std.sys.IoError } {
     sweep_scroll()?
-    recover_restore()?
     sweep_abandoned()
     let root = "${home()}/run"
-    library_dir(saved_queue())?
     for name in ["inbox", "outbox"] {
         let folder = "$root/$name"
-        if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 448)? }
-        if !(std.sys.Fs.lstat(folder)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: folder } }
         for item in std.sys.Fs.list(folder)? {
             if item.name.starts_with("transfer-") && !live_transfer(item.name) { std.sys.Fs.remove_tree("$folder/${item.name}")? }
         }

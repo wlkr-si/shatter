@@ -1,0 +1,72 @@
+namespace shatter.engine
+
+priv const RECOVERY_HINT: str = "Shatter couldn’t read the restore journal. Run shatter backup recover --dry-run."
+
+priv fn journal_key() -> Option<str> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    try { .Some(watch_key(std.sys.Fs.lstat(restore_journal())?)) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None,
+        e => fail e,
+    }
+}
+
+priv fn pending_restore() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let .Some(key) = std.sys.Env.var("SHATTER_INTERRUPTED_RESTORE") else { return false }
+    (journal_key() ?? .None) == .Some(key)
+}
+
+priv fn restore_warning(reply: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if !pending_restore() { return reply.clone() }
+    shatter.put_text(reply, "warning", RECOVERY_HINT)
+}
+
+priv fn list_recovery(from: str, to: str, depth: u64, mut skip: u64, mut rows: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if depth > 32 { fail std.sys.IoError { kind: .Invalid, path: from.clone() } }
+    if std.sys.Fs.lstat(from)?.kind is .Dir {
+        let names = [entry.name.clone() for entry in std.sys.Fs.list(from)?]
+        names.sort()
+        for name in names {
+            list_recovery("$from/$name", "$to/$name", depth+1, mut skip, mut rows)?
+            if rows.len() > 512 { return }
+        }
+        if !names.is_empty() { return }
+    }
+    if skip > 0 { skip -= 1; return }
+    rows.push("{\"from\":${shatter.quote(from)},\"to\":${shatter.quote(to)}}")
+}
+
+priv fn recovery_result(request: str) -> str needs { World } fails { std.sys.IoError } {
+    let dry = shatter.flag(request, "dry")
+    let offset = shatter.field(request, "offset").as_u64() ?? 0
+    if !dry && (!shatter.flag(request, "keep_current") || offset != 0) {
+        return shatter.refuse("refused", "Preview with shatter backup recover --dry-run. Use --keep-current to keep the current library and set the interrupted restore aside.")
+    }
+    let active = restore_journal()
+    let .Some(key) = journal_key()? else { return "{\"changed\":false,\"dry\":$dry,\"files\":[]}" }
+    if !pending_restore() { return shatter.refuse("busy", "Wait for the restore to finish or restart Shatter.") }
+    let dest = "${home()}/trash/interrupted-$key"
+    if !(std.sys.Fs.lstat("${home()}/trash")?.kind is .Dir) || backup_has(dest)? {
+        return shatter.refuse("conflict", "Check the recovery folder in Shatter’s Trash. No files were moved.")
+    }
+    let reply = "{\"changed\":${!dry},\"dry\":$dry,\"folder\":${shatter.quote(dest)}}"
+    if dry {
+        let rows: Vec<str> = []
+        let skip = offset
+        list_recovery(active, dest, 0, mut skip, mut rows)?
+        if rows.len() > 512 {
+            let _ = rows.pop() ?? ""
+            reply = shatter.put(reply, "next_offset", "${offset+512}")
+        }
+        return shatter.put(reply, "files", "[${std.text.join(rows, ",")}]")
+    }
+    let lock = state_lock()?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    if !pending_restore() { return shatter.refuse("conflict", "The interrupted restore changed. Preview it again.") }
+    let moved = move_copy(active, dest)
+    if !shatter.flag(moved, "changed") { return moved }
+    shatter.native.Apple.watch_changed()
+    reply
+}
+
+priv fn recovery_request(request: str) -> str needs { World } {
+    try { recovery_result(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}

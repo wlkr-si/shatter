@@ -272,11 +272,7 @@ priv fn serve() -> u8 needs { World } fails { std.sys.IoError } {
     let lock = std.sys.Fs.open("$root/run/shatter.lock", .ReadWriteCreateNoFollow)?
     defer { std.sys.Fs.close(move lock) ?? () }
     std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
-    let env = shatter.engine.launch_environment()?
-    shatter.engine.library()?
-    shatter.engine.sweep_transfers()?
-    shatter.engine.sweep_credentials()
-    shatter.engine.finish_copies()
+    let env = shatter.engine.start_library()?
     let path = door()
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
     let listener = std.sys.Unix.listen_with_mode(path, 64, 384)?

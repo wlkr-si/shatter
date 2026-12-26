@@ -29,7 +29,11 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
     if shatter.text(input,"ask") == "video.gif" && edited_gif(input,client) is .Some(reply) { return reply }
     let request = visible_request(input, client) catch { HeldBack { reply } => return reply }
     let name = shatter.text(request, "ask")
+    if (name == "backup.restore" || name == "uploader.restore" || name == "restore" || name == "trash.empty" || name == "history.remove" || name == "keep.apply") && pending_restore() {
+        return shatter.refuse("refused", "$name is paused because Shatter could not read or finish the interrupted restore. Run shatter backup recover --dry-run.")
+    }
     match name {
+        "backup.recover" => recovery_request(request),
         "pin.open" | "pin.list" | "pin.set" | "pin.shot" | "pin.copy" | "pin.close" => pin(request),
         "codes.read" | "codes.make" => codes(request),
         "text.read" | "text.languages" => read_text(request),
@@ -93,7 +97,8 @@ pub fn answer_client(input: str, client: i32, disconnected: || -> bool) -> str n
         "history.folder" | "history.progress" => import_folder(request, disconnected),
         "history.complete" | "history.edit" | "history.links" | "history.rename" => history(request),
         "history" | "history.list" | "history.stats" | "history.search" | "history.show" | "history.tag" | "history.remove" | "restore" => history(request),
-        "settings.list" | "settings.get" => settings(request),
+        "settings.list" => restore_warning(settings(request)),
+        "settings.get" => settings(request),
         "settings.set" | "settings.apply" => desktop_filter(settings(request)),
         "skill" => skill(),
         "logs" => logs(shatter.field(request, "limit").as_u64() ?? 50),

@@ -82,6 +82,7 @@ pub fn resident_status() -> str needs { World } {
         }
     } else { r#"{"open":false,"page":"","capturable":false,"id":null}"# }
     let unreadable: Vec<str> = []
+    if pending_restore() { unreadable.push("run/restore/restore.json") }
     let stored = stored_settings() ?? .Null
     if !stored.is_object() { unreadable.push("settings.json") }
     let options = std.json.object()
@@ -99,5 +100,8 @@ pub fn resident_status() -> str needs { World } {
     let busy = !shatter.text(window, "code").is_empty() || overlay || shatter.flag(recording, "active") || scroll || pins > 0
     let usage = library_usage()
     let status = "{\"library\":$usage,\"indexing\":${shatter.quote(Search.status())},\"index_retries\":${Search.retry_count()},\"running\":true,\"version\":\"${shatter.VERSION}\",\"pid\":${std.sys.Process.pid()},\"home\":${shatter.quote(root)},\"dev\":${dev()},\"no_keys\":${no_keys()},\"login\":$login,\"busy\":$busy,\"overlay\":$overlay,\"pins\":$pins,\"scroll\":$scroll,\"window\":$window,\"recording\":${shatter.quote(shatter.text(recording, "state"))},\"permissions\":{\"screen\":$screen},\"missing\":${std.json.encode(missing)},\"settings\":${std.json.encode(options.finish())},\"unreadable\":${std.json.encode(unreadable)},\"errors\":${std.json.encode(recent(5, true))}}"
+    if pending_restore() {
+        status = restore_warning(shatter.put(status, "recovery", r#"{"reason":"interrupted-restore","preview":"shatter backup recover --dry-run","keep":"shatter backup recover --keep-current"}"#))
+    }
     if restriction.is_empty() { status } else { shatter.put_text(status, "screen_restriction", restriction) }
 }

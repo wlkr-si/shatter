@@ -546,6 +546,7 @@ impl Window {
             }
             *top = on;
         });
+        prefs["startup_warning"] = reply["warning"].clone();
         self.library.prefs = prefs;
     }
     fn library_preferences(&mut self) {
@@ -1246,6 +1247,17 @@ fn permission(k: Look, leading: f32) -> El {
             s.run(|| ask(json!({"ask":"window.permission","front":true})), |_, _| {})
         }))
 }
+fn library_alerts(mut page: El, l: &Library, k: Look, leading: f32) -> El {
+    if let Some(warning) = l.prefs["startup_warning"].as_str() {
+        page = page.child(
+            row().pl(leading).pr(24.).pb(8.).w_full().child(
+                k.label(warning, k.danger, 14., 500.).wrap().min_w(0.).shrink().role("alert").key("startup-warning"),
+            ),
+        );
+    }
+    if l.denied { page.child(permission(k, leading)) } else { page }
+}
+
 pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     let l = &s.library;
     if let Some(c) = &l.compare {
@@ -1287,10 +1299,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
             .child(preview(s, k, it).w_full().min_h(0.).grow(1.));
     }
     if l.items.is_empty() && l.query.text.is_empty() && l.undo.is_empty() && s.pending == 0 {
-        let mut page = col().w_full().grow(1.);
-        if l.denied {
-            page = page.child(permission(k, leading));
-        }
+        let page = library_alerts(col().w_full().grow(1.), l, k, leading);
         let mut body = col().w_full().grow(1.).center().pb(52.).gap(12.).child(k.label("No captures yet", k.ink, 16., 500.));
         let shortcut = field(&l.prefs, "hotkey_region");
         if !l.denied && !shortcut.is_empty() {
@@ -1375,9 +1384,7 @@ pub fn view(s: &Window, k: Look, width: f32, leading: f32) -> El {
     } else {
         page = page.child(header.child(trailing.child(filter).child(search)));
     }
-    if l.denied {
-        page = page.child(permission(k, leading))
-    }
+    page = library_alerts(page, l, k, leading);
     let inspected = l.position().map(|pos| &l.items[l.visible[pos]]).filter(|item| l.details && item.current());
     let pane = l.picks.len() == 1 && !l.details && l.prefs["library_preview"] == true;
     let cols = ((width - 34.) / (218. * k.scale.min(1.4))).floor();

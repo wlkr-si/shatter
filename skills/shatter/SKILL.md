@@ -131,6 +131,7 @@ For approved live capture, `screen permission` checks access without prompting, 
 - `image convert FILE --out X.png --png-colors 128 --dither` uses a palette. Use `--png-level 0-9` and `--png-filter none|sub|up|average|paeth` to control lossless PNG compression.
 - Use `--bmp-depth 1|4|8|16|24|32` for BMP, `--jpeg-chroma 4:4:4|4:2:2|4:2:0` for JPEG with installed ffmpeg (`ffmpeg_path`), and `icon FILE --out X.ico --depth 8` for palette icon frames.
 - `save ID --jpeg-above-kb 500` writes JPEG with a matching extension if the encoded PNG exceeds 500 KiB. The reply gives the actual path and format.
+- If `status` reports `recovery`, preview `backup recover --dry-run` and follow `next_offset` with `--offset N`. Ask before `backup recover --keep-current`. It keeps the current library and moves the interrupted restore intact to the reported folder, safe from Trash empty.
 - `backup make FILE --captures --originals` keeps private originals and edits. Use `--flattened` for rendered copies. Check archives with `backup check FILE`. Ask before restoring a backup, enabling retention, emptying Trash or uninstalling.
 
 ## MCP

@@ -176,7 +176,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, shatter.native.Apple, std.tasks.PoolTasks, shatter.engine.ResidentTimer(), shatter.engine.ResidentSearch(), shatter.engine.ResidentWorkflows(), shatter.engine.ResidentNetwork() } {
         std.sys.Process.ignore_sigpipe()
         let input = std.os.args()
-        let env = std.sys.Env.snapshot()
+        let env = std.sys.Env.snapshot().unset("SHATTER_INTERRUPTED_RESTORE")
         if !shatter.native.Apple.installed() {
             let root = std.sys.Env.var_non_empty("SHATTER_HOME") ?? ""
             let base = std.sys.Fs.resolve(root) ?? ""

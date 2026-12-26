@@ -64,6 +64,7 @@ priv fn used_captures() -> str needs { World } {
 priv struct KeepLimits { days: u64, bytes: u64 }
 
 priv fn keep_limits() -> KeepLimits needs { World } {
+    if pending_restore() { return KeepLimits { days: 0, bytes: 0 } }
     KeepLimits {
         days: setting_value("keep_days").as_u64() ?? 0,
         bytes: setting_value("keep_bytes").as_u64() ?? 0,

@@ -47,7 +47,7 @@ pub fn state_lock() -> std.os.Fd needs { std.sys.Fs, std.sys.Env, std.sys.Clock 
     let lock = std.sys.Fs.open("${home()}/run/state.lock", .ReadWriteCreateNoFollow)?
     errdefer { std.sys.Fs.close(move lock) ?? () }
     wait_exclusive(lock, 1, 2)?
-    if std.sys.Fs.exists(restore_journal())? { fail std.sys.IoError { kind: .WouldBlock, path: restore_journal() } }
+    if journal_key()? is .Some(key) && std.sys.Env.var("SHATTER_INTERRUPTED_RESTORE") != .Some(key) { fail std.sys.IoError { kind: .WouldBlock, path: restore_journal() } }
     lock
 }
 

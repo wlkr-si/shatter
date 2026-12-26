@@ -19,6 +19,13 @@ pub fn system_command(args: Vec<str>, dry: bool) -> str needs { World } {
 
 pub fn backup_command(args: Vec<str>, dry: bool) -> str needs { World } {
     let action = args.get(1) ?? ""
+    if action == "recover" {
+        let keep = args.len() == 3 && args[2] == "--keep-current"
+        let offset = if dry && args.len() == 4 && args[2] == "--offset" {
+            std.num.parse_u64(args[3]) ?? { return usage("Give the next offset from the preview.") }
+        } else if keep || args.len() == 2 { 0 } else { return usage("Use backup recover --dry-run or backup recover --keep-current.") }
+        return ask("{\"ask\":\"backup.recover\",\"dry\":$dry,\"keep_current\":$keep,\"offset\":$offset}")
+    }
     if args.len() < 3 { return usage("Use backup make FILE [--captures --originals|--flattened], backup check FILE or backup restore FILE.") }
     let path = shatter.quote(absolute(args[2]))
     if action == "make" {

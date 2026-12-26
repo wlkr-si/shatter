@@ -418,7 +418,7 @@ priv fn backup_make(out: str, request: str) -> str needs { World } fails { std.s
     }
     let reply = "{\"path\":${shatter.quote(out)},\"captures\":$copies,\"originals\":$originals,\"files\":${paths.len()},\"dry\":$dry,\"changed\":${!dry}}"
     if flat {
-        let note = "$flattened of $kept captures had edits. The archive holds their finished pictures. Their edits, undo and originals are left out."
+        let note = "$flattened of $kept captures had edits. The archive holds the finished media. It leaves out edits, undo, source files for edited captures and private recording pointer events."
         reply = shatter.put(shatter.put(reply, "flattened", "$flattened"), "note", shatter.quote(note))
     }
     if dry { return reply }

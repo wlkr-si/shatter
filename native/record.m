@@ -841,10 +841,11 @@ static CMTime HostTime(void) { return CMClockGetTime(CMClockGetHostTimeClock());
   int _shownSecond;
   NSError *_startupFailure;
   NSMutableArray *_events;
+  NSMutableOrderedSet<NSString *> *_apps;
   CGRect _bounds;
   CGSize _pixels;
   uint32_t _downs;
-  CGWindowID _front;
+  NSUInteger _front;
   double _nextWindow;
   double _nextPoint;
   BOOL _truncated;
@@ -970,6 +971,8 @@ static ShatterRecording *current;
   int x = -1, y = -1;
   if (!_stream) {
     _front = elapsed < 10 ? 1 : 2;
+    [_apps addObject:@"Sample"];
+    if (_front == 2) [_apps addObject:@"Sample Preview"];
     x = lround(_pixels.width * (.5 + 75. / 640 * sin(elapsed * M_PI / 2)));
     y = lround(_pixels.height * (.5 - 75. / 360 * cos(elapsed * M_PI / 2)));
   } else {
@@ -981,7 +984,11 @@ static ShatterRecording *current;
       for (NSDictionary *item in windows) {
         if ([item[(id)kCGWindowLayer] intValue] || [item[(id)kCGWindowOwnerPID] intValue] == getpid()) continue;
         CGWindowID wid = [item[(id)kCGWindowNumber] unsignedIntValue];
-        if (!_front) _front = wid;
+        NSString *owner = item[(id)kCGWindowOwnerName];
+        if (!_front && owner.length) {
+          [_apps addObject:owner];
+          _front = [_apps indexOfObject:owner] + 1;
+        }
         if (!target) break;
         if (wid == target) {
           CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)item[(id)kCGWindowBounds], &_bounds);
@@ -1001,7 +1008,7 @@ static ShatterRecording *current;
   }
   NSArray *last = _events.lastObject;
   click = click && x >= 0;
-  if (!click && last && [last[1] intValue] == x && [last[2] intValue] == y && [last[4] unsignedIntValue] == _front) return;
+  if (!click && last && [last[1] intValue] == x && [last[2] intValue] == y && [last[4] unsignedIntegerValue] == _front) return;
   if (_events.count >= 150000) { _truncated = YES; return; }
   [_events addObject:@[@(llround(elapsed * 1000)), @(x), @(y), @(click ? 1 : 0), @(_front)]];
 }
@@ -1123,7 +1130,7 @@ static ShatterRecording *current;
     dispatch_async(recorderQueue, ^{
       if (current != self) return;
       if (result && self->_events) {
-        recordTrace = @{@"events":self->_events, @"truncated":@(self->_truncated),
+        recordTrace = @{@"events":self->_events, @"apps":self->_apps.array, @"truncated":@(self->_truncated),
                         @"burned":@((BOOL)(self.stream != nil && [self.options[@"pointer"] ?: @YES boolValue]))};
       }
       self.stream = nil;
@@ -1298,7 +1305,10 @@ static ShatterRecording *current;
   dispatch_sync(recorderQueue, ^{ cancelled = self->_stopRequested; });
   if (cancelled) return NO;
   _pixels = CGSizeMake(w, h);
-  if (!options[@"gif_out"]) _events = [NSMutableArray array];
+  if (!options[@"gif_out"]) {
+    _events = [NSMutableArray array];
+    _apps = [NSMutableOrderedSet orderedSet];
+  }
   _writer = [ShatterWriter new];
   if (![_writer open:_url width:w height:h fps:_fps options:options live:YES error:error]) return NO;
   if (_stream) {

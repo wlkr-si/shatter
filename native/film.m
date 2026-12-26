@@ -4,7 +4,13 @@
 extern AVURLAsset *ShatterReadMovie(NSDictionary *input, NSError **error);
 extern CGImageRef ShatterMarkedImage(CGImageRef source, size_t w, size_t h, NSArray *marks, BOOL preserveAlpha);
 
-static CMTime Stamp(double seconds) { return CMTimeMakeWithSeconds(seconds, 60000); }
+static const CMTimeScale FilmTimeScale = 600000;
+
+static CMTime Stamp(double seconds) { return CMTimeMakeWithSeconds(seconds, FilmTimeScale); }
+
+static double Presentation(CMSampleBufferRef sample) {
+  return CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+}
 
 static AVAssetReaderTrackOutput *Frames(AVAssetReader *reader, AVAssetTrack *track, OSType type, NSError **error) {
   NSDictionary *format = @{(id)kCVPixelBufferPixelFormatTypeKey:@(type), (id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
@@ -147,14 +153,15 @@ static CIColor *Color(NSString *hex) {
   }
   CGFloat pad = back ? round([back[@"pad"] ?: @64 doubleValue]) : 0;
   CGFloat w = _crop.size.width + 2*pad, h = _crop.size.height + 2*pad;
-  CGFloat scale = MIN(1, MIN([plan[@"width"] doubleValue]/w, 4096./h));
-  _canvas = CGRectMake(0, 0, 2*floor(w*scale/2), 2*floor(h*scale/2));
-  if (_canvas.size.width < 2 || _canvas.size.height < 2 || _canvas.size.width*_canvas.size.height > 9437184) {
+  CGFloat scale = MIN(1, MIN(MIN([plan[@"width"] doubleValue]/w, 4096./h), sqrt(9437184./(w*h))));
+  _canvas = CGRectMake(0, 0, MAX(2, 2*floor(w*scale/2)), MAX(2, 2*floor(h*scale/2)));
+  if (CGRectIsEmpty(_crop)) {
     ShatterFail(error, @"refused", @"Choose a different crop or a smaller output width.");
     return NO;
   }
-  _inset = CGRectInset(_canvas, round(pad*scale), round(pad*scale));
-  if (_inset.size.width < 1 || _inset.size.height < 1) return NO;
+  CGFloat padX = MIN(round(pad*scale), floor((_canvas.size.width-1)/2));
+  CGFloat padY = MIN(round(pad*scale), floor((_canvas.size.height-1)/2));
+  _inset = CGRectInset(_canvas, padX, padY);
   if (!back) return YES;
   CGContextRef c = Canvas(_canvas.size);
   if (!c) return NO;
@@ -215,6 +222,7 @@ static CIColor *Color(NSString *hex) {
 }
 
 - (CIImage *)frame:(CVPixelBufferRef)pixel time:(double)t {
+  if (!pixel) return [[CIImage imageWithColor:CIColor.blackColor] imageByCroppingToRect:_canvas];
   CIImage *image = [[CIImage imageWithCVPixelBuffer:pixel] imageByApplyingTransform:_orientation];
   CGRect view = _crop;
   NSMutableArray *labels = [NSMutableArray array];
@@ -236,11 +244,14 @@ static CIColor *Color(NSString *hex) {
     } else if ([kind isEqual:@"zoom"]) {
       double fade = MIN(t-[m[@"from"] doubleValue],[m[@"to"] doubleValue]-t);
       double f = MIN(1,fade/.32);
-      double scale = 1+([m[@"zoom"] doubleValue]-1)*f*f*(3-2*f);
+      double scale = [m[@"zoom"] doubleValue];
       CGFloat dx = _crop.size.width - _crop.size.width/scale, dy = _crop.size.height - _crop.size.height/scale;
-      view = CGRectMake(_crop.origin.x + dx*MIN(1,MAX(0,([m[@"x"] doubleValue]-_crop.origin.x)/_crop.size.width)),
+      CGRect target = CGRectMake(_crop.origin.x + dx*MIN(1,MAX(0,([m[@"x"] doubleValue]-_crop.origin.x)/_crop.size.width)),
                         _crop.origin.y + dy*MIN(1,MAX(0,(_source.height-[m[@"y"] doubleValue]-_crop.origin.y)/_crop.size.height)),
                         _crop.size.width-dx,_crop.size.height-dy);
+      CGFloat blend = f*f*(3-2*f);
+      view = CGRectMake(view.origin.x + (target.origin.x-view.origin.x)*blend, view.origin.y + (target.origin.y-view.origin.y)*blend,
+                        view.size.width + (target.size.width-view.size.width)*blend, view.size.height + (target.size.height-view.size.height)*blend);
     } else if ([kind isEqual:@"text"] || [kind isEqual:@"arrow"]) [labels addObject:m];
   }
   if (_cursor) image = [self pointer:t over:image];
@@ -305,33 +316,46 @@ static NSDictionary *Poster(AVAsset *movie, AVAssetTrack *track, NSDictionary *p
   double first = [plan[@"spans"][0][@"from"] doubleValue];
   AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
   if (!reader) return nil;
-  reader.timeRange = CMTimeRangeFromTimeToTime(Stamp(first), movie.duration);
   AVAssetReaderTrackOutput *frames = Frames(reader, track, kCVPixelFormatType_32BGRA, error);
   if (!frames) return nil;
-  while (reader.status == AVAssetReaderStatusReading) @autoreleasepool {
-    CMSampleBufferRef sample = [frames copyNextSampleBuffer];
-    if (!sample) break;
-    @try {
-      double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
-      BOOL visible = NO;
-      for (NSDictionary *span in plan[@"spans"]) {
-        if (t >= [span[@"from"] doubleValue] && t < [span[@"to"] doubleValue]) { visible = YES; break; }
-      }
-      if (!visible) continue;
-      CIImage *image = [film frame:CMSampleBufferGetImageBuffer(sample) time:t];
-      if (!image) return nil;
-      CGFloat scale = MIN(1, 1280./MAX(image.extent.size.width,image.extent.size.height));
-      image = [image imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
-      CGImageRef frame = [film.context createCGImage:image fromRect:image.extent];
-      if (!frame) return nil;
-      NSData *data = ShatterEncodeImage(frame,UTTypePNG,nil);
-      CGImageRelease(frame);
-      [reader cancelReading];
-      if (!data || !ShatterWriteImage(data,plan[@"out"],NSDataWritingWithoutOverwriting,error)) return nil;
-      return @{@"changed":@YES};
-    } @finally { CFRelease(sample); }
+  CMSampleBufferRef held = NULL;
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:30];
+  @try {
+    while (reader.status == AVAssetReaderStatusReading) @autoreleasepool {
+      if (until.timeIntervalSinceNow < 0) return ShatterFail(error, @"timeout", @"Try a shorter movie.");
+      CMSampleBufferRef sample = [frames copyNextSampleBuffer];
+      if (!sample) break;
+      if (Presentation(sample) > first) { CFRelease(sample); break; }
+      if (held) CFRelease(held);
+      held = sample;
+      if (Presentation(held) == first) break;
+    }
+    if (reader.status == AVAssetReaderStatusFailed) { *error = reader.error; return nil; }
+    CIImage *image = [film frame:held ? CMSampleBufferGetImageBuffer(held) : NULL time:first];
+    if (!image) return nil;
+    CGFloat scale = MIN(1, 1280./MAX(image.extent.size.width,image.extent.size.height));
+    image = [image imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
+    CGImageRef frame = [film.context createCGImage:image fromRect:image.extent];
+    if (!frame) return nil;
+    NSData *data = ShatterEncodeImage(frame,UTTypePNG,nil);
+    CGImageRelease(frame);
+    if (!data || !ShatterWriteImage(data,plan[@"out"],NSDataWritingWithoutOverwriting,error)) return nil;
+    return @{@"changed":@YES};
+  } @finally {
+    if (held) CFRelease(held);
+    if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
   }
-  return ShatterFail(error, @"refused", @"Keep at least one frame.");
+}
+
+static NSArray<NSNumber *> *VisualEdges(NSArray *marks) {
+  NSSet *visual = [NSSet setWithArray:@[@"redact", @"pixelate", @"zoom", @"text", @"arrow"]];
+  NSMutableSet *edges = [NSMutableSet set];
+  for (NSDictionary *mark in marks) {
+    if (![visual containsObject:mark[@"kind"]]) continue;
+    if (mark[@"from"]) [edges addObject:mark[@"from"]];
+    if (mark[@"to"]) [edges addObject:mark[@"to"]];
+  }
+  return [edges.allObjects sortedArrayUsingSelector:@selector(compare:)];
 }
 
 static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *plan, NSError **error) {
@@ -352,6 +376,7 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
       AVVideoCompressionPropertiesKey:compression, AVVideoColorPropertiesKey:@{AVVideoColorPrimariesKey:AVVideoColorPrimaries_ITU_R_709_2,
       AVVideoTransferFunctionKey:AVVideoTransferFunction_ITU_R_709_2,AVVideoYCbCrMatrixKey:AVVideoYCbCrMatrix_ITU_R_709_2}};
   AVAssetWriterInput *video = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
+  video.mediaTimeScale = FilmTimeScale;
   NSDictionary *attrs = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
       (id)kCVPixelBufferWidthKey:@(size.width),(id)kCVPixelBufferHeightKey:@(size.height),(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
   AVAssetWriterInputPixelBufferAdaptor *pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:video sourcePixelBufferAttributes:nil];
@@ -359,7 +384,6 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   [writer addInput:video];
   AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:movie error:error];
   if (!reader) return nil;
-  reader.timeRange = CMTimeRangeFromTimeToTime(Stamp([spans.firstObject[@"from"] doubleValue]),Stamp([spans.lastObject[@"to"] doubleValue]));
   AVAssetReaderTrackOutput *frames = Frames(reader,track,kCVPixelFormatType_32BGRA,error);
   if (!frames) return nil;
   AVAssetReader *audioReader = nil;
@@ -379,8 +403,12 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
   if (![writer startWriting]) { *error = writer.error; return nil; }
   [writer startSessionAtSourceTime:kCMTimeZero];
   BOOL ended = NO, silent = !sound;
-  NSUInteger index = 0, count = 0;
-  double last = -1;
+  NSArray<NSNumber *> *edges = VisualEdges(plan[@"marks"] ?: @[]);
+  NSUInteger index = 0, edge = 0, count = 0;
+  CMTime last = kCMTimeInvalid, end = Stamp(duration);
+  double boundary = [spans.firstObject[@"from"] doubleValue];
+  BOOL exhausted = NO;
+  CMSampleBufferRef held = NULL, pending = NULL;
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:115];
   CVPixelBufferPoolRef pool = NULL;
   @try {
@@ -405,38 +433,57 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
       }
       if (!ended && video.readyForMoreMediaData) {
         advanced = YES;
-        CMSampleBufferRef sample = [frames copyNextSampleBuffer];
-        if (!sample) {
-          if (reader.status != AVAssetReaderStatusCompleted) { *error = reader.error; return nil; }
+        if (index == spans.count) {
           [video markAsFinished];
           ended = YES;
           continue;
         }
+        if (!pending && !exhausted) {
+          pending = [frames copyNextSampleBuffer];
+          if (!pending && reader.status != AVAssetReaderStatusCompleted) { *error = reader.error; return nil; }
+          exhausted = !pending;
+        }
+        NSDictionary *span = spans[index];
+        double from = [span[@"from"] doubleValue], to = [span[@"to"] doubleValue];
+        double at = [span[@"at"] doubleValue], rate = [span[@"rate"] doubleValue];
+        double t = pending ? Presentation(pending) : INFINITY;
+        BOOL forced = boundary < to && t > boundary;
+        if (forced) {
+          t = boundary;
+          while (edge < edges.count && edges[edge].doubleValue <= t) edge++;
+          boundary = edge < edges.count ? MIN(to, edges[edge].doubleValue) : to;
+        } else if (t >= to) {
+          index++;
+          if (index < spans.count) boundary = [spans[index][@"from"] doubleValue];
+          continue;
+        } else {
+          if (held) CFRelease(held);
+          held = pending;
+          pending = NULL;
+          if (t == boundary && boundary < to) continue;
+        }
+        if (t < from) continue;
+        CMTime stamp = Stamp(at + (t-from)/rate);
+        if (CMTimeCompare(stamp, end) >= 0 || (count && CMTimeCompare(stamp, last) <= 0)) continue;
+        if (!forced && (CMTimeCompare(stamp, Stamp(at + (boundary-from)/rate)) >= 0 ||
+                        (rate > 1 && count && CMTimeGetSeconds(CMTimeSubtract(stamp, last)) < .95/MAX(30,fps)))) continue;
+        CVPixelBufferRef pixel = NULL;
+        CIImage *image = [film frame:held ? CMSampleBufferGetImageBuffer(held) : NULL time:t];
+        if (!image || CVPixelBufferPoolCreatePixelBuffer(NULL,pool,&pixel) != kCVReturnSuccess)
+          return ShatterFail(error, @"failed", @"Cannot draw this frame. Try a smaller movie.");
+        BOOL ok;
         @try {
-          double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
-          while (index < spans.count && t >= [spans[index][@"to"] doubleValue]) index++;
-          if (index == spans.count || t < [spans[index][@"from"] doubleValue]) continue;
-          NSDictionary *span = spans[index];
-          double at = [span[@"at"] doubleValue] + (t-[span[@"from"] doubleValue])/[span[@"rate"] doubleValue];
-          if (at >= duration || at-last < .95/fps) continue;
-          CVPixelBufferRef pixel = NULL;
-          CIImage *image = [film frame:CMSampleBufferGetImageBuffer(sample) time:t];
-          if (!image || CVPixelBufferPoolCreatePixelBuffer(NULL,pool,&pixel) != kCVReturnSuccess)
-            return ShatterFail(error, @"failed", @"Cannot draw this frame. Try a smaller movie.");
-          BOOL ok;
-          @try {
-            [film.context render:image toCVPixelBuffer:pixel bounds:film.canvas colorSpace:NULL];
-            ok = [pixels appendPixelBuffer:pixel withPresentationTime:Stamp(count ? at : 0)];
-          } @finally { CVPixelBufferRelease(pixel); }
-          if (!ok) { *error = writer.error; return nil; }
-          last = at;
-          count++;
-        } @finally { CFRelease(sample); }
+          [film.context render:image toCVPixelBuffer:pixel bounds:film.canvas colorSpace:NULL];
+          ok = [pixels appendPixelBuffer:pixel withPresentationTime:stamp];
+        } @finally { CVPixelBufferRelease(pixel); }
+        if (!ok) { *error = writer.error; return nil; }
+        last = stamp;
+        count++;
       }
       if (!advanced) [NSThread sleepForTimeInterval:.001];
     }
     if (!count) return ShatterFail(error, @"refused", @"Keep at least one frame.");
-    [writer endSessionAtSourceTime:Stamp(duration)];
+    [writer endSessionAtSourceTime:end];
     dispatch_semaphore_t finished = dispatch_semaphore_create(0);
     [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(finished); }];
     if (dispatch_semaphore_wait(finished,dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC)))
@@ -446,6 +493,8 @@ static NSDictionary *Compose(AVAsset *movie, AVAssetTrack *track, NSDictionary *
     if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
     if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
     if (audioReader.status == AVAssetReaderStatusReading) [audioReader cancelReading];
+    if (held) CFRelease(held);
+    if (pending) CFRelease(pending);
     if (pool) CVPixelBufferPoolRelease(pool);
   }
   NSNumber *bytes = nil;

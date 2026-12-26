@@ -80,7 +80,7 @@ captures/20261225-213012-4f2a/
   meta.json      id, at, kind, w, h, scale, x, y, display, app, bundle, title, source, name, tags, saved, shared
   edit.json      the edit document, absent until edited
   render.png     made from original and edit, safe to delete
-  events.json    private movie pointer samples [ms, x, y, click, front window ID], burned and truncated flags
+  events.json    private movie pointer samples [ms, x, y, click, app index], app names and burned and truncated flags
   text.json      words with boxes, absent until read
   thumb.jpg
 workflows/  uploaders/  effects/  trash/

@@ -243,19 +243,25 @@ fn inspector(v: &Movie, k: Look, width: f32) -> El {
         12.,
         400.,
     )));
-    pane = pane.child(row().gap(6.).child(timed(k, v, "trim", "Trim")).child(timed(k, v, "cut", "Cut")).child(timed(k, v, "speed", "2×")));
+    let column = (width - 12.) / 3.;
+    pane = pane.child(
+        row().gap(6.)
+            .child(timed(k, v, "trim", "Trim").w(column))
+            .child(timed(k, v, "cut", "Cut").w(column))
+            .child(timed(k, v, "speed", "2×").w(column)),
+    );
     let mute = if let Some(m) = v.find("audio") {
         json!({"action":"set","mark_id":m["id"],"mark":{"volume":if number(m,"volume")==0. {1} else {0}}})
     } else {
         json!({"action":"add","mark":{"kind":"audio","volume":0}})
     };
     pane = pane.child(
-        row().gap(6.).child(apply(k, "movie-mute", if number(&v.state["plan"], "volume") == 0. { "Unmute" } else { "Mute" }, mute)).child(apply(
+        row().gap(6.).child(apply(k, "movie-mute", if number(&v.state["plan"], "volume") == 0. { "Unmute" } else { "Mute" }, mute).w(column)).child(apply(
             k,
             "movie-idle",
             "Cut stills",
             json!({"action":"add","idle":"cut"}),
-        )),
+        ).w(2. * column + 6.)),
     );
     pane = pane.child(row().w_full().center_y().justify_between().pt(7.).child(title("Edits")).child(k.label(
         &v.marks().len().to_string(),

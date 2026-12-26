@@ -532,6 +532,9 @@ pub fn watch(handle: AppHandle<Window>) {
                 time = now;
                 handle.update(move |s, _| {
                     words::invalidate(s);
+                    if preferences {
+                        s.library_preferences();
+                    }
                     if let Some(data) = importing
                         && data["active"] == true
                         && let Some(v) = &mut s.library.viewer
@@ -539,11 +542,8 @@ pub fn watch(handle: AppHandle<Window>) {
                         v.progress = format!("{} of {}", data["done"], data["total"]);
                         return;
                     }
-                    if preferences {
-                        s.library_preferences();
-                        if !changed && !restarted && !date_changed && !text_changed && !shared {
-                            return;
-                        }
+                    if preferences && !changed && !restarted && !date_changed && !text_changed && !shared {
+                        return;
                     }
                     if s.page == "Library" {
                         if restarted {

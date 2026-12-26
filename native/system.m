@@ -1,12 +1,42 @@
 #import "bridge.h"
 #import <copyfile.h>
 #import <sys/stat.h>
+#import <sys/mount.h>
 #import <fcntl.h>
 #import <unistd.h>
+#import <libproc.h>
+#import <signal.h>
 
 static NSView *shareAnchor;
 static NSSharingServicePicker *sharePicker;
-static NSMutableDictionary<NSString *, NSArray<NSURL *> *> *pickedFiles;
+static NSMutableDictionary<NSString *, NSArray *> *pickedFiles;
+static NSLock *systemState;
+static NSMutableDictionary<NSString *, NSNumber *> *fileSizes;
+static NSMutableDictionary<NSString *, NSNumber *> *workflowUses;
+static uint64_t sizeGeneration, librarySize, captureSize, trashSize;
+static BOOL sizeReady;
+static NSString *newestCapture;
+
+static void UpdateSize(NSString *key, NSNumber *value) {
+  uint64_t before = fileSizes[key].unsignedLongLongValue;
+  uint64_t after = value.unsignedLongLongValue;
+  librarySize = librarySize - before + after;
+  if ([key hasPrefix:@"captures/"]) captureSize = captureSize - before + after;
+  if ([key hasPrefix:@"trash/"]) trashSize = trashSize - before + after;
+  if (after) fileSizes[key] = value;
+  else [fileSizes removeObjectForKey:key];
+  if (![key hasPrefix:@"captures/"]) return;
+  if (after && (!newestCapture || [key compare:newestCapture] == NSOrderedDescending)) newestCapture = key;
+  if (!after && [key isEqual:newestCapture]) {
+    newestCapture = nil;
+    for (NSString *candidate in fileSizes) {
+      if ([candidate hasPrefix:@"captures/"] && (!newestCapture || [candidate compare:newestCapture] == NSOrderedDescending)) {
+        newestCapture = candidate;
+      }
+    }
+  }
+}
+
 
 static NSArray<NSURL *> *PastedFiles(NSPasteboard *board) {
   return [board readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}] ?: @[];
@@ -25,6 +55,23 @@ static BOOL QueueFiles(NSArray<NSURL *> *urls, NSString *action) {
     pickedFiles[batch] = urls;
   }
   ShatterEmit(@"system.files", @{@"batch":batch, @"names":names, @"action":action});
+  return YES;
+}
+
+static BOOL QueueServiceImage(NSPasteboard *board, NSString *action) {
+  NSData *data = [board dataForType:NSPasteboardTypePNG];
+  NSString *name = @"Service Picture.png";
+  if (!data) {
+    data = [board dataForType:NSPasteboardTypeTIFF];
+    name = @"Service Picture.tiff";
+  }
+  if (!data.length || data.length > 64 * 1024 * 1024) return NO;
+  NSString *batch = NSUUID.UUID.UUIDString;
+  @synchronized (pickedFiles) {
+    if (pickedFiles.count >= 8) return NO;
+    pickedFiles[batch] = @[data];
+  }
+  ShatterEmit(@"system.files", @{@"batch":batch, @"names":@[name], @"action":action});
   return YES;
 }
 
@@ -69,7 +116,10 @@ void ShatterSystemTray(NSView *view) {
   [app replyToOpenOrPrint:QueueFiles(urls, @"import") ? NSApplicationDelegateReplySuccess : NSApplicationDelegateReplyFailure];
 }
 - (void)shatterService:(NSPasteboard *)board userData:(NSString *)action error:(NSString **)error {
-  if (!QueueFiles(PastedFiles(board), action ?: @"import") && error) *error = @"Choose up to 32 files in Finder.";
+  NSString *chosen = action ?: @"import";
+  if (!QueueFiles(PastedFiles(board), chosen) && !QueueServiceImage(board, chosen) && error) {
+    *error = @"Choose a picture or up to 32 files.";
+  }
 }
 @end
 
@@ -90,15 +140,21 @@ static NSDictionary *CopiedPick(NSDictionary *input, NSError **error) {
     return nil;
   }
   NSUInteger index = number.unsignedIntegerValue;
-  NSURL *url = nil;
+  id picked = nil;
   @synchronized (pickedFiles) {
     NSArray *files = pickedFiles[batch];
-    if (index < files.count) url = files[index];
+    if (index < files.count) picked = files[index];
   }
-  if (!url) {
+  if (!picked) {
     *error = ShatterRefusal(@"not-found", @"Choose the file again in Finder.");
     return nil;
   }
+  if ([picked isKindOfClass:NSData.class]) {
+    if ([picked writeToFile:out options:NSDataWritingWithoutOverwriting error:nil]) return @{};
+    *error = ShatterRefusal(@"failed", @"The selected picture could not be staged.");
+    return nil;
+  }
+  NSURL *url = picked;
   BOOL scoped = [url startAccessingSecurityScopedResource];
   int source = open(url.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
   int target = -1;
@@ -123,6 +179,91 @@ static NSDictionary *CopiedPick(NSDictionary *input, NSError **error) {
 
 void ShatterOpenSystem(void) {
   pickedFiles = [NSMutableDictionary dictionary];
+  systemState = [NSLock new];
+  fileSizes = [NSMutableDictionary dictionary];
+  workflowUses = [NSMutableDictionary dictionary];
+  ShatterRegister(@"system.space", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *path = input[@"path"];
+    struct statfs stat;
+    if (![path isKindOfClass:NSString.class] || statfs(path.fileSystemRepresentation, &stat) != 0) {
+      *error = ShatterRefusal(@"failed", @"Shatter could not measure free disk space.");
+      return nil;
+    }
+    return @{@"bytes":@((uint64_t)stat.f_bavail * stat.f_bsize)};
+  });
+  ShatterRegister(@"system.sizes", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    [systemState lock];
+    NSMutableDictionary *reply = [@{
+      @"bytes":@(librarySize), @"captures":@(captureSize), @"trash":@(trashSize),
+      @"generation":@(sizeGeneration), @"ready":@(sizeReady),
+      @"newest":newestCapture ? [newestCapture substringFromIndex:9] : @""
+    } mutableCopy];
+    if ([input[@"detail"] isEqual:@YES]) reply[@"sizes"] = [fileSizes copy];
+    [systemState unlock];
+    return reply;
+  });
+  ShatterRegister(@"system.size-update", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSDictionary *sizes = input[@"sizes"];
+    NSNumber *generation = input[@"generation"];
+    [systemState lock];
+    BOOL apply = !generation || generation.unsignedLongLongValue == sizeGeneration;
+    if (apply && [sizes isKindOfClass:NSDictionary.class]) {
+      if (generation) {
+        [fileSizes removeAllObjects];
+        librarySize = captureSize = trashSize = 0;
+        newestCapture = nil;
+        sizeReady = YES;
+      }
+      for (NSString *key in sizes) UpdateSize(key, sizes[key]);
+      sizeGeneration++;
+    }
+    [systemState unlock];
+    return @{@"changed":@(apply)};
+  });
+  ShatterRegister(@"system.workflow-uses", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *key = [input[@"id"] isKindOfClass:NSString.class] ? input[@"id"] : @"";
+    int delta = [input[@"delta"] intValue];
+    [systemState lock];
+    if (key.length && delta == 1) workflowUses[key] = @(workflowUses[key].unsignedIntegerValue + 1);
+    if (key.length && delta == -1) {
+      NSUInteger count = workflowUses[key].unsignedIntegerValue;
+      if (count > 1) workflowUses[key] = @(count - 1);
+      else [workflowUses removeObjectForKey:key];
+    }
+    NSArray *keys = [workflowUses.allKeys copy];
+    [systemState unlock];
+    return @{@"ids":keys};
+  });
+  ShatterRegister(@"system.trash", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSString *path = input[@"path"];
+    NSURL *result = nil;
+    if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath ||
+        ![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:path] resultingItemURL:&result error:nil]) {
+      *error = ShatterRefusal(@"failed", @"macOS could not move a Shatter item to Trash.");
+      return nil;
+    }
+    return @{@"path":result.path ?: path};
+  });
+  ShatterRegister(@"system.stop", ^NSDictionary *(NSDictionary *input, NSError **error) {
+    NSNumber *number = input[@"pid"];
+    if (![number isKindOfClass:NSNumber.class] || number.longLongValue <= 1 || number.longLongValue > INT_MAX) {
+      *error = ShatterRefusal(@"usage", @"Shatter could not identify its running app.");
+      return nil;
+    }
+    pid_t pid = number.intValue;
+    char selfPath[PROC_PIDPATHINFO_MAXSIZE];
+    char otherPath[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(pid, otherPath, sizeof(otherPath)) <= 0 ||
+        proc_pidpath(getpid(), selfPath, sizeof(selfPath)) <= 0 || strcmp(selfPath, otherPath) != 0) {
+      *error = ShatterRefusal(@"conflict", @"A different application owns this Shatter home.");
+      return nil;
+    }
+    if (kill(pid, SIGTERM) != 0) {
+      *error = ShatterRefusal(@"failed", @"Shatter could not stop its running app.");
+      return nil;
+    }
+    return @{@"changed":@YES};
+  });
   ShatterRegister(@"system.pick", ^NSDictionary *(NSDictionary *input, NSError **error) {
     return CopiedPick(input, error);
   });

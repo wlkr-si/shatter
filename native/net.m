@@ -948,13 +948,15 @@ static NSDictionary *RemoveAccounts(NSDictionary *input, NSError **error) {
     NSString *name = String(value);
     if (!Account(name) || ![name hasPrefix:@"sxcu-"]) return Reject(error, @"usage", @"A credential reference is invalid.");
   }
+  NSUInteger removed = 0;
   for (NSString *name in names) {
     OSStatus status = RemoveSecret(name);
+    if (status == errSecSuccess) removed++;
     if (status != errSecSuccess && status != errSecItemNotFound) {
       return Reject(error, @"permission", @"Shatter could not remove uploader credentials while the Keychain was unavailable.");
     }
   }
-  return @{@"changed": @YES};
+  return @{@"changed":@(removed > 0), @"removed":@(removed)};
 }
 
 static NSDictionary *Extract(NSString *mode, NSDictionary *input, NSError **error) {

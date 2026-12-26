@@ -45,6 +45,7 @@ pub fn answer(request: str) -> str needs { World } {
         "copy.path" | "copy.folder" | "open" | "reveal" | "print" => file_task(request),
         "name.preview" | "save" => file_action(request),
         "import" => ingest(shatter.text(request, "path"), request),
+        "keep.apply" => keep_request(request),
         "trash.empty" => empty_trash(request),
         "history" | "history.list" | "history.search" | "history.show" | "history.tag" | "history.remove" | "trash" | "restore" => history(request),
         "settings.list" | "settings.get" | "settings.set" | "settings.apply" => settings(request),
@@ -57,7 +58,7 @@ pub fn answer(request: str) -> str needs { World } {
         "native" => {
             if !dev() { return shatter.refuse("refused", "Use tools/dev for native operations.") }
             let op = shatter.text(request, "op")
-            if op == "keys.set" || op.starts_with("secret.") { return shatter.refuse("refused", "That operation is unavailable in development.") }
+            if op == "keys.set" || op == "system.trash" || op == "system.stop" || op.starts_with("system.size") || op == "system.workflow-uses" || op.starts_with("secret.") { return shatter.refuse("refused", "That operation is unavailable in development.") }
             if shatter.flag(request, "dry") { return "{\"changed\":false,\"dry\":true}" }
             shatter.native.call(op, std.json.encode(shatter.field(request, "input")))
         }

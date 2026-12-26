@@ -83,6 +83,12 @@ The person's own copy is saved to the `save_folder` setting, `~/Pictures/Shatter
 
 Backups include settings, workflows, uploader profiles and effect presets with their assets. Add `--captures` for flattened PNG pictures, MP4 movies and fresh thumbnails. Animated images become a single frame. Shatter refuses edited movies. For an editable private archive use `--captures --originals`. This includes original media and metadata, indexed text, thumbnails and edit history. Cached renders, save paths, share links, transfer receipts and workflow approvals stay out of the archive. A profile that needs credentials is listed under `credentials_needed`. Import the original profile again with the same uploader ID to enter the credentials.
 
+## Retention and removal
+
+`status` reports logical bytes for the library, its capture folder and its trash. The totals exclude the run directory. Shatter caches them and measures the library outside the state lock. `keep_days` and `keep_bytes` default to zero. An enabled limit checks at startup, when its setting changes and about once a minute. `keep --dry-run` previews the current limits. Retention moves captures to Shatter’s trash, where `restore ID` can recover them. It keeps the newest capture, captures under an hour old, captures tagged `keep` and captures in use.
+
+`uninstall --dry-run` lists the bundle, login item and CLI link that belong to this copy of Shatter. `uninstall` stops its resident and moves those items to macOS Trash. Add `--library` to move the Shatter library too and remove its Keychain items after the move.
+
 ## After a capture
 
 Every source (hotkey, command, overlay, import, watch folder, recording, scroll) ends in one function in the engine, which stores the capture and then runs a workflow: a list of steps such as save, copy, edit, read text, pin, upload. The default workflow saves and copies.

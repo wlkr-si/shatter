@@ -20,6 +20,8 @@ pub fn schema() -> Vec<Setting> {
         setting("hotkey_text", "string", .Str { value: "" }, "Read text from an area"),
         setting("toast", "boolean", .Bool { value: true }, "Show a draggable preview after capture"),
         setting("sound", "boolean", .Bool { value: false }, "Play the shutter after capture"),
+        setting("keep_days", "integer", std.json.Value.from_u64(0), "Move captures older than this many days to trash. Zero turns off the age limit"),
+        setting("keep_bytes", "integer", std.json.Value.from_u64(0), "Move the oldest captures to trash above this many bytes. Zero turns off the size limit"),
         setting("history_limit", "integer", std.json.Value.from_u64(100), "How many captures to return when no limit is given"),
     ]
 }
@@ -40,6 +42,8 @@ pub fn check_setting(def: Setting, value: std.json.Value) -> str {
         _ => false,
     }
     if !valid { return "Give ${def.key} a ${def.kind} value." }
+    if def.key == "keep_days" && (value.as_u64() ?? 36501) > 36500 { return "Choose keep_days from 0 to 36500." }
+    if def.key == "keep_bytes" && value.as_u64().is_none() { return "Choose zero or a positive byte limit." }
     if def.key == "history_limit" {
         let n = value.as_u64() ?? 0
         if n == 0 || n > 1000 { return "Choose a history limit from 1 to 1000." }

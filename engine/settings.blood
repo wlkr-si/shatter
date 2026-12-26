@@ -65,7 +65,9 @@ priv fn settings_result(request: str) -> str needs { World } fails { std.sys.IoE
                     fail std.sys.IoError { kind, path }
                 }
             }
+            size_change(["settings.json"])
             if before != after { let _ = menu_for(after) }
+            if (edits.get("keep_days") ?? .Null).is_number() || (edits.get("keep_bytes") ?? .Null).is_number() { shatter.native.Apple.watch_changed() }
         }
     }
     for def in shatter.schema() {

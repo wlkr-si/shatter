@@ -83,5 +83,6 @@ pub fn resident_status() -> str needs { World } {
     let scroll = shatter.flag(scrolling, "active") || shatter.flag(scrolling, "running") || shatter.text(scrolling, "state") == "capturing"
     let pins = shatter.field(shatter.native.call("pin.list", "{}"), "pins").len()
     let busy = overlay || shatter.flag(recording, "active") || scroll || pins > 0
-    "{\"running\":true,\"version\":\"${shatter.VERSION}\",\"pid\":${std.sys.Process.pid()},\"home\":${shatter.quote(root)},\"dev\":${dev()},\"login\":$login,\"busy\":$busy,\"overlay\":$overlay,\"pins\":$pins,\"scroll\":$scroll,\"window\":$window,\"recording\":${shatter.quote(shatter.text(recording, "state"))},\"permissions\":{\"screen\":$screen},\"missing\":${std.json.encode(missing)},\"settings\":${std.json.encode(options.finish())},\"unreadable\":${std.json.encode(unreadable)},\"errors\":${std.json.encode(recent(5, true))}}"
+    let usage = library_usage()
+    "{\"library\":$usage,\"running\":true,\"version\":\"${shatter.VERSION}\",\"pid\":${std.sys.Process.pid()},\"home\":${shatter.quote(root)},\"dev\":${dev()},\"login\":$login,\"busy\":$busy,\"overlay\":$overlay,\"pins\":$pins,\"scroll\":$scroll,\"window\":$window,\"recording\":${shatter.quote(shatter.text(recording, "state"))},\"permissions\":{\"screen\":$screen},\"missing\":${std.json.encode(missing)},\"settings\":${std.json.encode(options.finish())},\"unreadable\":${std.json.encode(unreadable)},\"errors\":${std.json.encode(recent(5, true))}}"
 }

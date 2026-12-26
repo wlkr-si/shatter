@@ -75,6 +75,7 @@ priv fn store_capture(path: str, request: str, target: str) -> str needs { World
         errdefer { std.sys.Fs.remove(marker) ?? () }
         std.sys.Fs.rename(stage, dir)?
     } else { std.sys.Fs.rename(stage, dir)? }
+    if target.is_empty() { size_change(["captures/${capture.id}"]) }
     shatter.put(meta, "changed", "true")
 }
 

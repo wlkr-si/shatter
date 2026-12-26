@@ -29,3 +29,85 @@ pub fn backup_command(args: Vec<str>, dry: bool) -> str needs { World } {
     }
     usage("Use backup make FILE [--captures [--originals]], backup check FILE or backup restore FILE.")
 }
+
+priv fn uninstall_reply(plan: Vec<str>, moved: Vec<str>, dry: bool) -> str {
+    "{\"items\":${std.json.encode(plan)},\"trashed\":${std.json.encode(moved)},\"dry\":$dry,\"changed\":${!moved.is_empty()}}"
+}
+
+priv fn uninstall_result(keep_data: bool, dry: bool) -> str needs { World } fails { std.sys.IoError } {
+    let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    let dev = shatter.engine.dev()
+    let user = std.sys.Env.var("HOME") ?? ""
+    let root = home()
+    let label = if dev { std.sys.Env.var("SHATTER_LABEL") ?? "" } else { LABEL }
+    let suffix = "/Contents/MacOS/Shatter"
+    if !exe.ends_with("/Shatter.app$suffix") || user.is_empty() || !user.starts_with("/") {
+        return shatter.refuse("refused", "Run uninstall from the Shatter app bundle.")
+    }
+    let app = exe[0..exe.len() - suffix.len()].clone()
+    if dev {
+        if !label.starts_with("$LABEL.dev.") || label.contains("/") || label.contains("<") || root == "$user/.shatter" || exe == INSTALLED {
+            return shatter.refuse("refused", "Use a separate development app, home and launchd label.")
+        }
+    } else if exe != INSTALLED || root != "$user/.shatter" {
+        return shatter.refuse("refused", "Run uninstall from the installed app with its usual Shatter home.")
+    }
+    if !keep_data && std.sys.Fs.exists(root)? {
+        if std.sys.Fs.resolve(root)? != root || root == user || !root.starts_with("$user/") || app.starts_with("$root/") {
+            return shatter.refuse("refused", "Choose the private Shatter home for this app.")
+        }
+        for name in ["captures", "workflows", "uploaders", "effects", "trash", "run"] {
+            if !(std.sys.Fs.lstat("$root/$name")?.kind is .Dir) {
+                return shatter.refuse("refused", "This folder is not a Shatter library.")
+            }
+        }
+    }
+    let active_plist = if dev { "$root/run/$label.plist" } else { "$user/Library/LaunchAgents/$label.plist" }
+    let disabled_plist = "$root/run/disabled.plist"
+    let link = "$user/.local/bin/shatter"
+    let plan: Vec<str> = []
+    for path in [active_plist.clone(), disabled_plist] {
+        if !std.sys.Fs.exists(path)? { continue }
+        let file = shatter.engine.read_json(path)?
+        if !(std.sys.Fs.lstat(path)?.kind is .File) || !file.contains("<string>$label</string>") ||
+            !file.contains("<string>${xml(root)}</string>") || !file.contains("<string>${xml(exe)}</string>") {
+            if path == active_plist { return shatter.refuse("conflict", "A different login item uses Shatter’s launchd label.") }
+            continue
+        }
+        plan.push(path.clone())
+    }
+    let is_link = (try std.sys.Fs.lstat(link)) is .Ok(std.sys.Stat { kind: .Symlink, .. })
+    if is_link && (std.sys.Fs.resolve(link) ?? "") == exe { plan.push(link.clone()) }
+    if !keep_data && std.sys.Fs.exists(root)? { plan.push(root.clone()) }
+    plan.push(app.clone())
+    let moved: Vec<str> = []
+    let accounts = if !keep_data && std.sys.Fs.exists(root)? { shatter.engine.library_accounts(root, "")? } else { [] }
+    let credentials = if keep_data || dev { "retained" } else if dry { "would-remove" } else { "removed" }
+    if dry {
+        let preview = uninstall_reply(plan, moved, true)
+        return shatter.put(shatter.put(preview, "credentials", shatter.quote(credentials)), "credential_references", "${accounts.len()}")
+    }
+    let stopped = lifecycle("uninstall", false)
+    if !shatter.text(stopped, "error").is_empty() { return stopped }
+    for path in plan {
+        let result = shatter.native.call("system.trash", "{\"path\":${shatter.quote(path)}}")
+        if !shatter.text(result, "error").is_empty() {
+            return shatter.put(shatter.put(result, "trashed", std.json.encode(moved)), "changed", "${!moved.is_empty()}")
+        }
+        moved.push(shatter.text(result, "path"))
+    }
+    let reply = uninstall_reply(plan, moved, false)
+    let cleaned = if !keep_data && !dev { shatter.engine.drop_accounts(accounts) } else { "{}" }
+    let removed = shatter.field(cleaned, "removed").as_u64() ?? 0
+    if !shatter.text(cleaned, "error").is_empty() {
+        return shatter.put(shatter.put(shatter.put(cleaned, "trashed", std.json.encode(moved)), "keychain_items_removed", "$removed"), "changed", "true")
+    }
+    shatter.put(shatter.put(reply, "credentials", shatter.quote(credentials)), "keychain_items_removed", "$removed")
+}
+
+pub fn uninstall_command(args: Vec<str>, dry: bool) -> str needs { World } {
+    if args.len() != 1 && !(args.len() == 2 && args[1] == "--library") {
+        return usage("Use uninstall [--library] [--dry-run].")
+    }
+    try { uninstall_result(args.len() == 1, dry)? } catch { std.sys.IoError { kind, .. } => shatter.engine.file_error(kind) }
+}

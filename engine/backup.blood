@@ -601,10 +601,20 @@ priv fn backup_exchange(root: str, stage: str, trash: str, items: Vec<BackupMove
     ""
 }
 
+priv fn restore_busy() -> bool needs { World } {
+    let work = used_captures()
+    if shatter.flag(work, "editor") || shatter.field(work, "workflows").len() > 0 { return true }
+    let recording = shatter.native.call("record.state", "{}")
+    let scrolling = shatter.native.call("scroll.state", "{}")
+    let moving = shatter.flag(scrolling, "active") || shatter.flag(scrolling, "running") || shatter.text(scrolling, "state") == "capturing"
+    shatter.flag(recording, "active") || moving || shatter.flag(shatter.native.call("overlay.state", "{}"), "open")
+}
+
 priv fn backup_restore(stage: str, index: BackupIndex, dry: bool, reply: str) -> str needs { World } fails { std.sys.IoError } {
     let root = home()
     let lock = state_lock()?
     defer { std.sys.Fs.close(move lock) ?? () }
+    if !dry && restore_busy() { return shatter.refuse("busy", "Finish the recording, overlay, scrolling capture, editor or workflow before restoring.") }
     let moves = backup_plan(stage, index)?
     let replacing: Vec<str> = []
     for row in moves { if row.previous { replacing.push(row.name.clone()) } }
@@ -632,6 +642,13 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
     }
     let input = shatter.text(request, "path")
     if !input.starts_with("/") { return shatter.refuse("usage", "Give an absolute backup path.") }
+    let usage = shatter.native.call("system.space", "{\"path\":${shatter.quote(home())}}")
+    if system_problem(usage) { return usage }
+    let size = std.sys.Fs.lstat(input)?.len
+    let free = shatter.field(usage, "bytes").as_u64() ?? 0
+    if free < 3_221_225_472 || size > free - 3_221_225_472 {
+        return shatter.refuse("refused", "Leave at least 3 GiB free after unpacking the backup.")
+    }
     let stage = "${home()}/run/inbox/transfer-backup-${std.sys.Clock.now()}"
     std.sys.Fs.create_dir_mode(stage, 448)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
@@ -640,7 +657,10 @@ priv fn backup_result(request: str) -> str needs { World } fails { std.sys.IoErr
     let restoring = action == "backup.restore"
     let secrets = backup_prepare(index, stage, restoring)?
     let reply = "{\"path\":${shatter.quote(input)},\"captures\":${index.captures},\"files\":${index.files.len()},\"credentials_needed\":${std.json.encode(secrets)},\"dry\":$dry,\"changed\":false}"
-    if restoring { backup_restore(stage, index, dry, reply)? } else { reply }
+    if !restoring { return reply }
+    let result = backup_restore(stage, index, dry, reply)?
+    if shatter.flag(result, "changed") { let _ = size_recount() }
+    result
 }
 
 pub fn backup_request(request: str) -> str needs { World } {

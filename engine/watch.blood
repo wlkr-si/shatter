@@ -172,13 +172,27 @@ priv fn watch_once(w: WatchFolder, previous: Map<str, std.sys.Stat>, mut next: M
 
 pub fn watch_loop() needs { World } {
     let previous: Map<str, std.sys.Stat> = Map.new()
+    let last = KeepLimits { days: 0, bytes: 0 }
+    let retain_at: u64 = 0
+    let recount_at: u64 = 0
     while true {
+        if std.sys.Clock.now() >= recount_at {
+            let delay: u64 = if size_recount() { 900 } else { 60 }
+            recount_at = std.sys.Clock.now() + delay * 1_000_000_000
+        }
+        let limits = keep_limits()
+        let retaining = limits.days > 0 || limits.bytes > 0
+        if retaining && (limits != last || std.sys.Clock.now() >= retain_at) {
+            keep_tick(limits)
+            retain_at = std.sys.Clock.now() + 60_000_000_000
+        }
+        last = limits
         let folders = watch_config() ?? []
         let next: Map<str, std.sys.Stat> = Map.new()
         for w in folders {
             try { watch_once(w, previous, mut next)? } catch { std.sys.IoError { .. } => note("watch", "failed") }
         }
-        let changed = shatter.native.Apple.watch_wait(if folders.is_empty() { 0.0 } else { 1.5 })
+        let changed = shatter.native.Apple.watch_wait(if !folders.is_empty() { 1.5 } else if retaining || !shatter.flag(library_usage(), "ready") { 60.0 } else { 900.0 })
         previous = if changed { Map.new() } else { next }
     }
 }

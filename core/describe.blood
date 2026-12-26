@@ -150,6 +150,8 @@ pub fn commands() -> Vec<Command> {
         entry("uploader test ID [--file FILE] [--input-file FILE] [--value-file FILE] [--choice N] [--timeout SEC] [--transfer ID]", "uploader.test", "Try an uploader with an explicit file or text input", true),
         entry("uploader remove ID", "uploader.remove", "Move an uploader to trash", true),
         entry("uploader restore ID", "uploader.restore", "Restore an uploader from trash", true),
+        entry("uninstall [--library]", "", "Move Shatter and its login item to Trash, with the library by request", true),
+        entry("keep", "keep.apply", "Apply capture retention or preview what would move to trash", true),
         entry("backup make FILE [--captures [--originals]]", "backup.make", "Back up settings and optionally flattened captures. --originals includes private sources and edit history", true),
         entry("backup check FILE", "backup.check", "Check a backup and list uploader credentials to enter again", false),
         entry("backup restore FILE", "backup.restore", "Restore a backup and keep replaced files in trash", true),

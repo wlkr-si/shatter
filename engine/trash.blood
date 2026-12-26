@@ -14,6 +14,10 @@ priv fn purge_candidates(folder: str, days: u64) -> Vec<str> needs { World } fai
             let .Ok(capture) = try std.json.decode<shatter.Capture>(meta) else { continue }
             if capture.id == name { names.push(name.clone()) }
         }
+        if (info.kind is .Dir && backup_trash_name(name)) || (info.kind is .File && backup_trash_workflow(name)) {
+            names.push(name.clone())
+            continue
+        }
         if info.kind is .File && name.len() > 14 && name.starts_with("uploader-") && name.ends_with(".sxcu") {
             if share_id_valid(name[9..name.len() - 5]) { names.push(name.clone()) }
         }
@@ -39,6 +43,10 @@ priv fn purge(request: str) -> str needs { World } fails { std.sys.IoError } {
                 if shatter.capture_id(name) {
                     std.sys.Fs.remove_tree(path)?
                     ""
+                } else if backup_trash_name(name) { purge_backup(path)? }
+                else if backup_trash_workflow(name) {
+                    std.sys.Fs.remove(path)?
+                    ""
                 } else {
                     let failure = purge_uploader(path)
                     if failure.is_empty() { std.sys.Fs.remove(path)? }
@@ -50,6 +58,7 @@ priv fn purge(request: str) -> str needs { World } fails { std.sys.IoError } {
                 return shatter.put(reply, "changed", "${!removed.is_empty()}")
             }
             removed.push(name.clone())
+            size_change(["trash/$name"])
         }
     }
     "{\"older\":$days,\"dry\":$dry,\"changed\":${!removed.is_empty()},\"count\":${names.len()},\"items\":${std.json.encode(names)},\"removed\":${std.json.encode(removed)}}"
@@ -57,4 +66,77 @@ priv fn purge(request: str) -> str needs { World } fails { std.sys.IoError } {
 
 pub fn empty_trash(request: str) -> str needs { World } {
     try { purge(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+}
+
+priv fn backup_trash_name(name: str) -> bool {
+    if !name.starts_with("backup-") { return false }
+    (std.num.parse_u64(name[7..name.len()]) ?? 0) > 0
+}
+
+priv fn backup_trash_workflow(name: str) -> bool {
+    if !name.starts_with("workflow-") || !name.ends_with(".json") { return false }
+    let tail = name[9..name.len() - 5].clone()
+    let split = tail.find("-") ?? tail.len()
+    split < tail.len() && (std.num.parse_u64(tail[0..split]) ?? 0) > 0 && shatter.workflow_name(tail[split + 1..tail.len()])
+}
+
+priv fn account_files(path: str, skip: str, trash: bool, mut accounts: Set<str>) needs { World } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return }
+    if !(std.sys.Fs.lstat(path)?.kind is .Dir) { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+    for item in std.sys.Fs.list(path)? {
+        let name = item.name
+        let file = "$path/$name"
+        if file == skip { continue }
+        if trash && item.kind is .Dir && backup_trash_name(name) {
+            account_files("$file/uploaders", skip, false, mut accounts)?
+        } else if item.kind is .File && (name.ends_with(".sxcu") || name.ends_with(".json") && (name.starts_with("share-") || name.starts_with("journal-"))) {
+            let record = read_json(file)?
+            let values = if name.starts_with("journal-") {
+                std.json.decode<Vec<str>>(record) ?? []
+            } else { credential_references(record) }
+            for id in values {
+                if id.starts_with("sxcu-") && share_id_valid(id) { let _ = accounts.insert(id.clone()) }
+            }
+        }
+    }
+}
+
+pub fn library_accounts(root: str, skip: str) -> Vec<str> needs { World } fails { std.sys.IoError } {
+    let accounts: Set<str> = Set.new()
+    account_files("$root/uploaders", skip, false, mut accounts)?
+    account_files("$root/trash", skip, true, mut accounts)?
+    let names: Vec<str> = []
+    for id in accounts.items_view() { names.push(id.clone()) }
+    names.sort()
+    names
+}
+
+pub fn drop_accounts(accounts: Vec<str>) -> str needs { World } {
+    let removed: u64 = 0
+    let index: u64 = 0
+    while index < accounts.len() {
+        let end = std.num.min(index + 256, accounts.len())
+        let batch = accounts.slice(index, end)
+        let reply = shatter.native.call("secret.remove-many", "{\"accounts\":${std.json.encode(batch)}}")
+        if !shatter.text(reply, "error").is_empty() { return shatter.put(reply, "removed", "$removed") }
+        removed += shatter.field(reply, "removed").as_u64() ?? 0
+        index = end
+    }
+    "{\"removed\":$removed}"
+}
+
+priv fn purge_backup(path: str) -> str needs { World } fails { std.sys.IoError } {
+    if !dev() {
+        let wanted: Set<str> = Set.new()
+        account_files("$path/uploaders", "", false, mut wanted)?
+        if !wanted.items_view().is_empty() {
+            let in_use = library_accounts(home(), path)?
+            let inactive: Vec<str> = []
+            for id in wanted.items_view() { if !in_use.contains(id) { inactive.push(id.clone()) } }
+            let removed = drop_accounts(inactive)
+            if !shatter.text(removed, "error").is_empty() { return removed }
+        }
+    }
+    std.sys.Fs.remove_tree(path)?
+    ""
 }

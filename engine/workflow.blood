@@ -298,6 +298,8 @@ priv fn workflow_request(step: str, meta: str, url: str) -> str needs { World } 
 priv fn after_ingest(name: str, doc: str, initial: str) -> str needs { World } {
     let meta = initial.clone()
     let id = shatter.text(meta, "id")
+    workflow_use(id, 1)
+    defer { workflow_use(id, -1) }
     let results: Vec<str> = []
     let url = ""
     let changed = shatter.flag(initial, "changed")
@@ -386,7 +388,12 @@ priv fn workflow_do(request: str) -> str needs { World } fails { std.sys.IoError
 }
 
 pub fn workflow(request: str) -> str needs { World } {
-    try { workflow_do(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    let running = shatter.text(request, "ask") == "workflow.run"
+    if running { workflow_use("*", 1) }
+    defer { if running { workflow_use("*", -1) } }
+    let outcome = try { workflow_do(request)? } catch { std.sys.IoError { kind, .. } => file_error(kind) }
+    if !running && shatter.flag(outcome, "changed") { size_change(["workflows"]) }
+    outcome
 }
 
 pub fn still_policy(request: str) -> str needs { World } {

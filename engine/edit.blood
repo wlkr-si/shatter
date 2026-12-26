@@ -216,6 +216,7 @@ pub fn edit(request: str) -> str needs { World } {
     if shatter.flag(result, "changed") {
         let id = shatter.text(result, "id")
         std.sys.Fs.write_atomic("${home()}/run/library-edits", id) ?? ()
+        if shatter.capture_id(id) { size_change(["captures/$id"]) }
         let path = shatter.quote("${home()}/captures/$id/render.png")
         let _ = shatter.native.call("toast.invalidate", "{\"id\":${shatter.quote(id)}}")
         let _ = shatter.native.call("pin.refresh", "{\"source_id\":${shatter.quote(id)},\"path\":$path}")

@@ -19,7 +19,7 @@ priv fn agent_plist(label: str, exe: str, root: str, dev: bool) -> str {
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>Label</key><string>$label</string>
-<key>ProgramArguments</key><array><string>${xml(exe)}</string><string>serve</string></array>
+<key>ProgramArguments</key><array><string>${xml(exe)}</string></array>
 <key>EnvironmentVariables</key><dict><key>BLOOD_THREADS</key><string>14</string><key>SHATTER_HOME</key><string>${xml(root)}</string>$dev_env</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
@@ -60,16 +60,24 @@ priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.Io
     }
     let domain = "gui/${process_result("/usr/bin/id", ["-u"])?.stdout.trim()}"
     let job = "$domain/$label"
-    let loaded = launchctl(["print", job.clone()])?
+    let job_state = process_result("/bin/launchctl", ["print", job.clone()])?
+    let loaded = job_state.status is .Code { code: 0 }
+    let uninstall = action == "uninstall"
+    if uninstall && loaded && !job_state.stdout.lines().any({ line => line.trim() == "program = $exe" }) {
+        return shatter.refuse("conflict", "A different launchd job uses Shatter’s label.")
+    }
     let state = current()
     let running = shatter.flag(state, "running")
-    let down = action == "down"
+    let down = action == "down" || uninstall
     if dry || (action == "up" && running && loaded && present) || (down && !loaded && !running && !present) {
         return life_reply(running, !dev && present, false, dry)
     }
-    if running && (!loaded || shatter.flag(state, "dev") != dev) {
+    if running && ((!loaded && !uninstall) || shatter.flag(state, "dev") != dev) {
         return shatter.refuse("conflict", "Another resident owns this home.")
     }
+    let active = shatter.field(state, "active_requests").as_u64() ?? 0
+    let window = (shatter.field(state, "window").get("open") ?? .Null).as_bool() ?? false
+    if uninstall && (active > 0 || window) { return shatter.refuse("busy", "Finish open requests and close the Shatter window before uninstalling.") }
     if shatter.flag(state, "busy") || shatter.text(state, "code") == "timeout" {
         let recording = shatter.text(state, "recording")
         let reason = if shatter.flag(state, "overlay") { "Finish the open overlay or close it with shatter overlay close." }
@@ -95,6 +103,19 @@ priv fn manage(action: str, dry: bool) -> str needs { World } fails { std.sys.Io
             if std.sys.Clock.now() > until { return shatter.refuse("timeout", "Shatter is still stopping.") }
             std.time.sleep(std.time.millis(50))
         }
+    }
+    if uninstall {
+        if running && !loaded {
+            let pid = shatter.field(state, "pid").as_u64() ?? 0
+            let stopped = shatter.native.call("system.stop", "{\"pid\":$pid}")
+            if !shatter.text(stopped, "error").is_empty() { return stopped }
+            let until = std.sys.Clock.now() + 6_000_000_000
+            while shatter.flag(current(), "running") {
+                if std.sys.Clock.now() > until { return shatter.refuse("timeout", "Shatter is still stopping.") }
+                std.time.sleep(std.time.millis(50))
+            }
+        }
+        return life_reply(false, false, true, false)
     }
     if down {
         if present { std.sys.Fs.rename(path, "$root/run/disabled.plist")? }

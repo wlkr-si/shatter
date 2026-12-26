@@ -116,7 +116,7 @@ Use examples and new output paths for file work. Ask before capturing the screen
 | Icon converter | Convert image to icon formats | [ShareX](https://getsharex.com/) | `icon FILE --out app.icns` or `icon FILE --out app.ico` |
 | Image beautifier | Add presentation framing and polish | [ShareX](https://getsharex.com/) | `beautify FILE --out framed.png` adds a gradient, shadow and rounded corners |
 | Image combiner | Arrange multiple images in one image | [Image combiner](https://getsharex.com/docs/image-combiner) | `combine A B --direction horizontal --gap 8 --out strip.png`. Default stacking is vertical. |
-| Image comparer | Reveal or diff two images and report similarity | [Image comparer](https://getsharex.com/docs/image-comparer) | `compare LEFT RIGHT --out diff.png` marks changed pixels. Omit --out for counts and similarity alone. The bounding canvas must fit within 64 megapixels. |
+| Image comparer | Reveal or diff two images and report similarity | [Image comparer](https://getsharex.com/docs/image-comparer) | `compare LEFT RIGHT --out diff.png` marks changed pixels. Omit --out for counts, similarity, changed areas, text changes and a temporary preview. The bounding canvas must fit within 64 megapixels. |
 | Image converter | Convert image formats | [ShareX](https://getsharex.com/) | `image convert FILE --out result.jpg` |
 | Image resizer | Resize image files | [ShareX](https://getsharex.com/) | `resize FILES --max 600 --folder NEW_DIR` shrinks a batch proportionally. Use `effects apply` with resize for explicit dimensions. |
 | Image splitter | Split an image into tiles | [ShareX](https://getsharex.com/) | `split FILE --columns 3 --rows 2 --folder NEW_DIR` keeps every pixel, including odd edge sizes. |

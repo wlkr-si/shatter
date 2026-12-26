@@ -87,7 +87,7 @@ Use `toast_corner`, `toast_display`, `toast_size`, `toast_seconds`, `toast_fade_
 
 ## The native door
 
-The executable links only libSystem. Its home and peer checks run before a command can ask the resident. The resident, private workers and commands that need local Apple operations load `Contents/Frameworks/ShatterNative.dylib` once. The loader resolves the real executable, rejects a linked library path and looks up the versioned table `ShatterNative_v1` only in that library. A missing or incompatible library gives `failed`. The resident remains the process that talks to ScreenCaptureKit.
+The executable links only libSystem. Its home and peer checks run before a command can ask the resident. The resident, private workers and commands that need local Apple operations load `Contents/Frameworks/ShatterNative.dylib` once. The loader resolves the real executable, rejects a linked library path and looks up the versioned table only in that library. Its exported name includes the Mach-O UUID of the matching executable. The running process reads its UUID from memory, so an app replacement cannot make it call a different build’s table. A missing or incompatible library gives `failed`. A resident launched by macOS logs the failure and exits successfully so launchd will leave it stopped. The resident remains the process that talks to ScreenCaptureKit.
 
 `tools/bundle` signs the library with the same Apple Development identity and hardened runtime before it signs and verifies the whole app. Keep the app together when upgrading. The command link, resident identifier and designated requirement stay the same.
 

@@ -1,11 +1,15 @@
 #include "api.h"
 #include <dlfcn.h>
 #include <limits.h>
+#include <mach-o/ldsyms.h>
+#include <mach-o/loader.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <unistd.h>
+#include <uuid/uuid.h>
 
 uint64_t shatter_peer_path(int32_t fd, uint8_t *out, size_t capacity) {
   struct sockaddr_un address = {0};
@@ -32,8 +36,20 @@ static void Load(void) {
   memcpy(path + base, library, sizeof library);
   if (!realpath(path, resolved) || strcmp(resolved, path)) return;
   void *handle = dlopen(path, RTLD_LOCAL | RTLD_NOW | RTLD_FIRST);
-  if (handle) apple = dlsym(handle, "ShatterNative_v1");
+  if (!handle) return;
+  const struct load_command *cmd = (const void *)(&_mh_execute_header + 1);
+  for (uint32_t i = 0; i < _mh_execute_header.ncmds; ++i) {
+    if (cmd->cmd == LC_UUID) {
+      char symbol[sizeof("ShatterNative_v1_") + sizeof(uuid_string_t) - 1] = "ShatterNative_v1_";
+      uuid_unparse_upper(((const struct uuid_command *)cmd)->uuid, symbol + sizeof("ShatterNative_v1_") - 1);
+      apple = dlsym(handle, symbol);
+      return;
+    }
+    cmd = (const void *)((const char *)cmd + cmd->cmdsize);
+  }
 }
+
+bool shatter_launched(void) { return getppid() == 1; }
 
 bool shatter_load(void) {
   static pthread_once_t once = PTHREAD_ONCE_INIT;

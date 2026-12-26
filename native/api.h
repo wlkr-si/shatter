@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 const char *ShatterExecutable(void);
+bool shatter_launched(void);
 bool shatter_load(void);
 uint64_t shatter_call(const uint8_t *op, size_t op_length, const uint8_t *json, size_t json_length);
 uint64_t shatter_event(double seconds);

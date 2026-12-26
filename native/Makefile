@@ -13,8 +13,11 @@ opt.asan := -O1 -fsanitize=address -fno-omit-frame-pointer -g
 flags += $(opt.$(mode))
 link := -lz $(addprefix -framework ,$(frameworks))
 
-$(dir)/ShatterNative.dylib: $(objects)
-	clang $(flags) -dynamiclib $(strip.$(mode)) -Wl,-install_name,@executable_path/../Frameworks/ShatterNative.dylib,-exported_symbol,_ShatterNative_v1,-dead_strip -o $@ $^ $(link)
+.PHONY: $(dir)/ShatterNative.dylib
+$(dir)/ShatterNative.dylib: $(objects) build/Shatter
+	uuid=$$(xcrun dwarfdump --uuid build/Shatter | awk 'NR == 1 {print $$2}'); test -n "$$uuid" && \
+	clang $(flags) -dynamiclib $(strip.$(mode)) -Wl,-install_name,@executable_path/../Frameworks/ShatterNative.dylib,-dead_strip \
+	  -Wl,-alias,_ShatterNative_v1,_ShatterNative_v1_$$uuid,-exported_symbol,_ShatterNative_v1_$$uuid -o $@ $(objects) $(link)
 
 $(dir)/probe: $(dir)/native/probe.c.o $(objects)
 	clang $(flags) -o $@ $^ $(link)

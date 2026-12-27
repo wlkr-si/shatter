@@ -472,3 +472,11 @@ For each flagged row, sample the active process at 1 ms intervals. Repeat in rev
 Kept LZW for the clipboard TIFF. In 21 ImageIO runs, uncompressed output took 4.30 ms against 18.67 for LZW but grew the edited code TIFF from 145,308 to 3,843,700 bytes. Deflate took 16.01 ms there but 170.19 versus 52.05 on a noisy frame. Also dropped a trial caching source resolution with the decoded pixels. In 24 alternating copies per build it took 36.57 versus 35.64 ms on the code picture and 238.51 versus 237.42 on a 3840 × 2160 TIFF.
 
 The three builds produced matching bytes for all nine still exports, BGRA preview, prepared card, movie GIF and selection shot. On the landed build `1d839dd`, both original and edited PNG and TIFF pasteboard pixels matched before, including automatic refresh, opaque redactions and 144 DPI display size. Changing the edit during a multi-item copy or drag returned `conflict`, left the named board unchanged and removed the staged files.
+
+## Local build size, December 27
+
+The 60 GiB reserve came from the overnight run. Normal builds now check the volume holding the checkout and stop below 5% free. There are still two build slots. A command that exits with 75 inside a slot returns that code to its caller without running twice.
+
+The Mac started with an existing Blood cache of 194,328 KiB and no `build` or `app/target` directory. I sampled those three directories every three seconds through a signed release build, including a restart of the Rust compiler with the same cache. The high reading across 347 samples was 923.7 MiB above the starting point. The Rust directory accounted for 822.3 MiB of that. This measures local build files. It excludes shared package caches and other processes on the volume.
+
+Optimizing the window for size reduced the signed bundle from 48,610,240 to 44,045,312 bytes. The editor and Library both drew byte-identical 1120 × 760 PNGs from the dashboard example in light mode. Repackaging with `tools/bundle --built` took three seconds, including 0.60 seconds for Cargo to confirm the window was current. A separate checkout sharing an explicit Cargo build directory still refreshes its own window.

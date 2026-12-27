@@ -15,5 +15,5 @@ Read [docs/architecture.md](docs/architecture.md) before changing code, [docs/ed
 - **Privacy.** Never commit a picture of the real screen, a home folder path, or a real person's text. Make pictures from `examples/`.
 - No comments in code. No automated test suites. Prove work on the real app with command output or a picture.
 - Try things in your own home: `tools/dev up` starts your build beside the installed one. Only `tools/install` touches `/Applications/Shatter.app`.
-- Heavy builds go through `tools/slot`, which allows two at a time on this Mac. Land with `tools/land`, which checks, rebases and pushes to `main`.
+- Heavy builds go through `tools/slot`, which allows two at a time and stops below 5% free on the build volume. Measure the bundle and build files separately. Keep temporary batch limits out of normal builds. Land with `tools/land`, which checks, rebases and pushes to `main`.
 - Use plain words in the interface. No helper text to explain a confusing screen, no ornaments, no ticket notches or dashed dividers. Give every control a plain, lasting key.

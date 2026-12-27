@@ -13,7 +13,10 @@ case "$profile" in
   release) output=release ;;
   *) exit 2 ;;
 esac
-(cd app && /usr/bin/lockf -k "$cache/window.lock" ../tools/slot /bin/bash -c 'touch src/main.rs && exec cargo build "$@"' _ --profile "$profile" --locked -j 3)
+(cd app && /usr/bin/lockf -k "$cache/window.lock" ../tools/slot /bin/bash -ec '
+  if [ "$CARGO_BUILD_BUILD_DIR" != "$CARGO_TARGET_DIR" ]; then touch src/main.rs; fi
+  exec cargo build "$@"
+' _ --profile "$profile" --locked -j 3)
 mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources" "$app/Contents/Resources"
 install -m 755 "$CARGO_TARGET_DIR/$output/ShatterWindow" "$helper/Contents/MacOS/ShatterWindow"
 sed 's/@VERSION@/0.0.1/g' app/Info.plist > "$helper/Contents/Info.plist"
